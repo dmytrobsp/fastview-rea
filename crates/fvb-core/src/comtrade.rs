@@ -515,6 +515,14 @@ fn written_format(osc: &Oscillogram) -> DataFormat {
     data_format(&osc.format).unwrap_or(DataFormat::Int16)
 }
 
+/// The shortest `%g` text (6 to 17 significant digits) that reads back as
+/// `v` exactly: a whole number stays whole («1000»), 3333.3333 is not cut to
+/// 3333.33. The rates and the time multiplier are written so, so the file's
+/// time axis is the record's.
+fn fmt_exact(v: f64) -> String {
+    (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
+}
+
 /// The writer with the data's kind chosen.
 fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     use crate::views::fmt_g;
@@ -571,7 +579,7 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
     if by_sections {
         cfg.push_str(&format!("{}\r\n", osc.rate_segs.len()));
         for (rate, end) in &osc.rate_segs {
-            cfg.push_str(&format!("{},{}\r\n", fmt_g(*rate), end));
+            cfg.push_str(&format!("{},{}\r\n", fmt_exact(*rate), end));
         }
     } else {
         cfg.push_str(&format!("0\r\n0,{n}\r\n"));
@@ -579,8 +587,9 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
     // A sample's time stamp: its time in the file's unit (µs, or ns at a
     // nanosecond 2013 record), divided by the time multiplier — ASCII and
     // binary alike, so it reads back as the same time. A file without a
-    // revision has no multiplier line: 1. Binary stamps past 32 bits raise the
-    // multiplier by a whole factor, so the last one fits.
+    // revision has no multiplier line: 1; a multiplier of 0 is written as 1
+    // (stamps × 0 would put every sample at 0). Binary stamps past 32 bits
+    // raise the multiplier by a whole factor, so the last one fits.
     let per_s = osc.stamp_per_second();
     let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
     if rev && rules.time && kind != DataFormat::Ascii && mult > 0.0 {
@@ -595,8 +604,9 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
     cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.start_date, st.start_time, st.trigger_date, st.trigger_time));
     cfg.push_str(&format!("{}\r\n", osc.format));
     if rev {
-        // The multiplier as read, or as raised for the stamps.
-        cfg.push_str(&format!("{}\r\n", fmt_g(if mult != osc.time_mult && osc.time_mult != 0.0 { mult } else { osc.time_mult })));
+        // The multiplier the stamps are divided by: as read (0 as 1), or as
+        // raised for them, in full.
+        cfg.push_str(&format!("{}\r\n", fmt_exact(mult)));
     }
     if rev && rules.tail_lines {
         cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.time_code, st.local_code, st.tmq_code, st.leapsec));
@@ -1940,12 +1950,14 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                 let f: Vec<&[u8]> = line.split(|&c| c == b',').collect();
                 // A row has at least its sample number and stamp; and the
                 // samples (absent fields are missing ones) stay within four
-                // per byte of the data — a full row takes two bytes a field.
+                // per byte of the data — a full row takes two bytes a field,
+                // so only a file of short rows passes it, and it is refused
+                // (not cut short).
                 if f.len() < 2 {
                     continue;
                 }
                 if (stamps.len() + 1) * (na + nd) > 4 * dat.len() + na + nd {
-                    break;
+                    return Err(ComtradeError::Format);
                 }
                 let get = |i: usize| f.get(i).copied().unwrap_or(b"");
                 stamps.push(ascii_stamp(get(1), rules));

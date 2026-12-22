@@ -766,19 +766,69 @@ fn a_utf8_cff_with_a_lower_case_header() {
     assert_eq!((rec.station.as_str(), rec.text_enc), ("Підстанція", Some(Encoding::Utf8)));
 }
 
-/// At 2013 a short ASCII row cannot multiply memory: a line without its stamp is no row, and the samples stay within
-/// four per byte of the data (200 channels, 100 000 short lines).
+/// At 2013 a short ASCII row cannot multiply memory: a line without its stamp is no row, and a file whose rows would
+/// hold more than four samples per byte of the data (only short rows can) is refused, not cut short (200 channels,
+/// 100 000 short lines; 500 and 50 digital channels with two values a row). Full rows open whatever the channel count.
 #[test]
 fn short_ascii_rows_stay_bounded() {
     let started = std::time::Instant::now();
     let text = cfg("2013", 200, 0, &one_rate(100_000), "ASCII", TAIL_2013);
     let rec = parse(&text, &b"1\n".repeat(100_000)).unwrap();
     assert_eq!(rec.sample_count(), 0, "no stamp: no row");
-    let dat = b"1,0\n".repeat(100_000);
-    let rec = parse(&text, &dat).unwrap();
-    assert!(rec.sample_count() * 200 <= 4 * dat.len() + 200, "{} rows", rec.sample_count());
-    assert!(rec.sample_count() > 1000);
+    assert!(matches!(parse(&text, &b"1,0\n".repeat(100_000)), Err(ComtradeError::Format)));
+    for nd in [500, 50] {
+        let text = cfg("2013", 0, nd, &one_rate(300), "ASCII", TAIL_2013);
+        // `n,ts,v1,v2` rows of about ten bytes: 50 samples a row is over four a byte.
+        let short: String = (0..300).map(|k| format!("{},{k},1,0\n", k + 1)).collect();
+        assert!(matches!(parse(&text, short.as_bytes()), Err(ComtradeError::Format)), "{nd}: short rows refused");
+        for eol in ["\r\n", "\n"] {
+            let full: String = (0..300).map(|k| format!("{},{}{}{eol}", k + 1, k * 1000, ",1".repeat(nd))).collect();
+            let rec = parse(&text, full.as_bytes()).unwrap();
+            assert_eq!((rec.sample_count(), rec.digital[nd - 1].samples[299]), (300, true), "{nd}: full rows open");
+        }
+    }
     assert!(started.elapsed() < std::time::Duration::from_secs(3), "{:?}", started.elapsed());
+}
+
+/// Rates and the time multiplier are written in full (the shortest text that reads back the same, whole numbers
+/// still whole): three sections at 1234.5 / 7777.77 / 3333.3333 Hz over 600 000 samples read back within 1 µs; a
+/// multiplier raised from 1.234567 for a 20 000 s binary record reads back within half a stamp.
+#[test]
+fn rates_and_the_multiplier_are_written_in_full() {
+    let rates = "3\r\n1234.5,200000\r\n7777.77,400000\r\n3333.3333,600000\r\n";
+    for (rev, tail, ft) in [("2013", TAIL_2013, "ASCII"), ("1999", "1\r\n", "BINARY")] {
+        let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..600_000).map(|k| (k, vec![(k % 7) as f64], vec![])).collect();
+        let dat = if ft == "ASCII" { rows.iter().enumerate().map(|(k, (ts, v, _))| format!("{},{ts},{}\n", k + 1, v[0])).collect::<String>().into_bytes() } else { binary(ft, 1, &rows) };
+        let rec = parse(&cfg(rev, 1, 0, rates, ft, tail), &dat).unwrap();
+        let (c, _) = write(&rec, Encoding::Cp1251);
+        let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
+        assert!(c.contains("\r\n3\r\n1234.5,200000\r\n7777.77,400000\r\n3333.3333,600000\r\n"), "{rev} {ft}");
+        same_times(&rec, &format!("{rev} {ft}"));
+    }
+    let (c, _) = write(&record("BINARY"), Encoding::Cp1251);
+    assert!(String::from_utf8(c).unwrap().contains("\r\n1\r\n1000,24\r\n"), "whole rates stay whole");
+    // 1.234567 × 4 for 20 000 s: written in full, the last time back within half a stamp.
+    let mut rec = parse(&cfg("2013", 1, 0, "0\r\n0,3\r\n", "BINARY", "1.234567\r\n0,0\r\n0,0\r\n"), &binary("BINARY", 1, &[(0, vec![1.0], vec![]), (10, vec![2.0], vec![]), (20, vec![3.0], vec![])])).unwrap();
+    rec.time = vec![0.0, 10_000.0, 20_000.0];
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+    assert_eq!(back.time_mult, 1.234567 * 4.0, "the raised multiplier in full");
+    assert!((back.time[2] - 20_000.0).abs() <= back.time_mult / 2.0 * 1e-6, "{}", back.time[2]);
+}
+
+/// A multiplier of 0 is written as 1, line and stamps alike, so the times survive.
+#[test]
+fn a_zero_multiplier_is_written_as_one() {
+    let mut rec = parse(&cfg("2013", 1, 0, "0\r\n0,3\r\n", "ASCII", "1\r\n0,0\r\n0,0\r\n"), b"1,0,5\r\n2,1000,6\r\n3,2000,7\r\n").unwrap();
+    rec.time_mult = 0.0;
+    for ft in ["ASCII", "BINARY"] {
+        rec.format = ft.into();
+        let (c, d) = write(&rec, Encoding::Cp1251);
+        let text = comtrade::decode_bytes(&c, Encoding::Cp1251);
+        assert!(text.contains(&format!("\r\n{ft}\r\n1\r\n")), "{ft}: {text}");
+        let back = parse(&text, &d).unwrap();
+        assert_eq!((back.time_mult, back.time.clone()), (1.0, vec![0.0, 0.001, 0.002]), "{ft}");
+    }
 }
 
 /// An ASCII value past the f64 range (`1e400`) is missing, held, at every revision; `nan` / `inf` read 0 as before.

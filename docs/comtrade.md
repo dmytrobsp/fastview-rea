@@ -61,9 +61,10 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 
 Each row is `n,timestamp,A1…Ak,D1…Dm`. Numbers may be written in exponent notation; a number past the range of
 a double (`1e400`) is a missing value at every revision. At 2013 a row is one line, and fields missing at the end of
-a short row are missing values; a line without its stamp is no row, and the rows stop where they would hold more
-than four samples per byte of the data (a full row takes two bytes a field). Up to 1999 the fields are taken in
-order wherever the line ends fall. A blank line, or a trailing ^Z, is not a row.
+a short row are missing values; a line without its stamp is no row, and a file whose rows would hold more than
+four samples per byte of the data (only short rows can: a full row takes two bytes a field) is refused with
+"invalid file format" rather than cut short. Up to 1999 the fields are taken in order wherever the line ends fall.
+A blank line, or a trailing ^Z, is not a row.
 
 ### Binary
 
@@ -129,10 +130,13 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   `tmq_code,leapsec` lines as read.
 - The rate sections are written only where they give the record's times (to 1 µs). Otherwise — a merged record
   whose grid is not the file's sections, or a record timed by its stamps — the `.cfg` has `0` / `0,n` and the
-  time stamps carry the times. «Об’єднати» gives the merged record one section of its own grid.
+  time stamps carry the times. «Об’єднати» gives the merged record one section of its own grid. The rates and
+  `timemult` are written in full: the shortest text that reads back as the same number (a whole number stays
+  whole), so the file's sections are the record's.
 - The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
   `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
-  not divided). A binary stamp that would pass 32 bits raises `timemult` by a whole factor, so the last one fits.
+  not divided; a `timemult` of 0 is written as 1). A binary stamp that would pass 32 bits raises `timemult` by a
+  whole factor, so the last one fits.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
   `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float
