@@ -1166,7 +1166,7 @@ mod tests {
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         let d = app.active_doc().unwrap();
-        let rows = crate::lanes::lane_layout(d, 93.0);
+        let rows = crate::lanes::lane_layout(d);
         let lane = |digital: bool| rows.iter().find(|r| matches!(r.key, ChanKey::Computed(j) if d.pending_of(j).is_some_and(|p| p.pasted.channel.is_err() == digital))).unwrap();
         assert_eq!(lane(true).h, crate::lanecmd::digital_row_h());
         assert!(lane(false).h >= 93.0);
@@ -1200,7 +1200,7 @@ mod tests {
         let n = d.osc.analog.len();
         assert_eq!(order[n..], [ChanKey::Computed(j), ChanKey::Computed(0)]);
         assert_eq!(crate::chandlg::rows(d)[n..n + 2], [ChanKey::Computed(j), ChanKey::Computed(0)]);
-        let lanes: Vec<ChanKey> = crate::lanes::lane_layout(d, 93.0).into_iter().map(|r| r.key).collect();
+        let lanes: Vec<ChanKey> = crate::lanes::lane_layout(d).into_iter().map(|r| r.key).collect();
         let at = |k| lanes.iter().position(|&x| x == k).unwrap();
         assert!(at(ChanKey::Computed(j)) + 1 == at(ChanKey::Computed(0)));
     }
@@ -1645,7 +1645,7 @@ mod tests {
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
-        let keys = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap(), 93.0).into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let keys = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap()).into_iter().map(|r| r.key).collect::<Vec<_>>();
         let j = app.active_doc().unwrap().computed.iter().position(|c| c.formula == PENDING).unwrap();
         assert!(app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Analog(1)], 0));
         let k = keys(&app);
@@ -1663,7 +1663,7 @@ mod tests {
     #[test]
     fn undo_and_redo_of_a_merge_keep_each_channels_height_and_place_by_identity() {
         let mut app = demo_app();
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         let n0 = app.active_doc().unwrap().osc.analog.len();
         let last = ChanKey::Analog(n0 - 1);
         {
@@ -1684,7 +1684,7 @@ mod tests {
             let d = app.active_doc().unwrap();
             let mut per: Vec<(String, Option<f32>, Option<i32>)> = (0..d.osc.analog.len()).map(|i| (d.osc.analog[i].id.clone(), d.chans[i].height, d.chans[i].order)).collect();
             per.sort_by(|a, b| a.0.cmp(&b.0));
-            let lanes: Vec<String> = crate::lanes::lane_layout(d, 93.0).into_iter().filter_map(|r| match r.key { ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()), _ => None }).collect();
+            let lanes: Vec<String> = crate::lanes::lane_layout(d).into_iter().filter_map(|r| match r.key { ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()), _ => None }).collect();
             (per, lanes)
         };
         let merged = state(&app);
@@ -1716,7 +1716,7 @@ mod tests {
     #[test]
     fn lane_steps_undo_and_redo_across_a_merge() {
         let mut app = demo_app();
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         let n0 = app.active_doc().unwrap().osc.analog.len();
         let serial = app.active_doc().unwrap().serial;
         let id4 = app.active_doc().unwrap().osc.analog[4].id.clone();
@@ -1731,7 +1731,7 @@ mod tests {
         let k = at(&app);
         assert_eq!((app.active_doc().unwrap().osc.analog.len(), k), (n0 + 1, 5), "merged before channel 2");
         assert_eq!(app.active_doc().unwrap().chans[k].height, first);
-        let order = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap(), 93.0).into_iter().map(|r| r.key).collect::<Vec<_>>();
+        let order = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap()).into_iter().map(|r| r.key).collect::<Vec<_>>();
         let merged_order = order(&app);
         app.lane_step(serial, |d| {
             d.set_lane_heights(&[vec![ChanKey::Analog(k)]], 120.0, y);
@@ -1798,7 +1798,7 @@ mod tests {
     #[test]
     fn an_undo_across_a_rename_keeps_the_renamed_channels_height_and_place() {
         let mut app = demo_app();
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2)].into();
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -1835,7 +1835,7 @@ mod tests {
         d.hviz[0].chan = Some(ChanKey::Analog(1));
         app.paste_channels_for_merge();
         let d = app.active_doc().unwrap();
-        let rows = crate::lanes::lane_layout(d, 93.0);
+        let rows = crate::lanes::lane_layout(d);
         let pos = rows.iter().position(|r| matches!(r.key, ChanKey::Computed(_))).unwrap();
         assert!(matches!(rows[pos - 1].key, ChanKey::Analog(0)) && matches!(rows[pos + 1].key, ChanKey::Analog(1)), "shown in front of channel 1");
         assert!(d.selection.iter().all(|k| matches!(k, ChanKey::Computed(_))) && d.selection.len() == 1, "the pasted lane comes in selected");

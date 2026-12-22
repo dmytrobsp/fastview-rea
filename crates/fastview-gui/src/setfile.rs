@@ -4,10 +4,11 @@
 //! Read (from the `.cfg` / `.cff` loaders): the tree replaces
 //! the document's, then comments (unless loading settings by `Command::LoadSettings`),
 //! `Oscillogram` (rate, code page — a stored one wins over the guess), every
-//! channel's section, the formula channels, the diagram pairs; the
-//! diagram windows and the view read their own sections (`Circle Chart`,
-//! `Diff Chart`, `Vector Chart`, `Frequency Chart`, `View`) when they attach,
-//! and their toggles write straight into the tree.
+//! channel's section, the formula channels, the diagram pairs, the view's
+//! `View` keys (into the document); the diagram windows read their own
+//! sections (`Circle Chart`, `Diff Chart`, `Vector Chart`, `Frequency Chart`)
+//! when they attach, and their toggles and the view's write straight into the
+//! tree.
 //!
 //! Written only by a save: Save onto the
 //! document's own path rewrites only the `.set`, Save As writes the record
@@ -50,7 +51,7 @@ pub struct SetUi {
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
     pub exit_ok: bool,
-    /// The document whose diagram / view sections the app fields hold, and
+    /// The document whose diagram sections the app fields hold, and
     /// those values as last synchronised.
     pub sync: Option<(usize, ViewSnap)>,
     /// The document (its `serial`) and its change counter ([`crate::app::Tracked`]) as the watch last saw them: while
@@ -60,16 +61,13 @@ pub struct SetUi {
     pub prints: u64,
 }
 
-/// The settings the diagram windows and the view keep in the tree.
+/// The settings the diagram windows keep in the tree.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ViewSnap {
     pub circle: recset::PlaneChart,
     pub diff: recset::PlaneChart,
     pub vector: recset::VectorChart,
     pub freq: recset::FrequencyChart,
-    pub y_analog: i32,
-    pub ruler: i32,
-    pub grid: bool,
 }
 
 /// `Codepage`: the loader stores its guess — 1
@@ -276,6 +274,27 @@ impl Doc {
             }
             self.set.modified = true;
         }
+    }
+
+    /// Set the analog lanes' height at 100 % and write it into the document's settings (`View/YAnalogSize`) as a
+    /// whole number; the document is marked modified when the stored number changes.
+    pub fn set_y_analog(&mut self, y: f32) {
+        self.y_analog = y;
+        let now = y.round() as i32;
+        if now != recset::read_view(self.set.tree.section("View")).y_analog {
+            self.set.tree.section_mut("View").set_int("YAnalogSize", now);
+            self.set.modified = true;
+        }
+    }
+
+    /// Set the time axis's unit and the grid and write both into the document's settings (`View/RulerState`,
+    /// `View/Sells`), marking it modified: the time-axis menu does this on every pick, the ticked one too.
+    pub fn set_ruler(&mut self, unit: TimeUnit, grid: bool) {
+        (self.time_unit, self.show_grid) = (unit, grid);
+        let v = self.set.tree.section_mut("View");
+        v.set_bool("Sells", grid);
+        v.set_int("RulerState", i32::from(crate::persist::ruler_state(unit)));
+        self.set.modified = true;
     }
 
     /// The section key of file channel `i` (analog, then digital).
@@ -1040,9 +1059,13 @@ impl Doc {
         // (Iгальм, Iдиф) in the file → our (Iдиф, Iгальм).
         d.dif_pairs = pairs(d.set.tree.section("Diff Chart"), recset::DIFF_KEYS).into_iter().map(|p| crate::diagram::ChanPair { a: p.b, b: p.a, on: p.on }).collect();
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
-        if let Some(x) = recset::read_view(d.set.tree.section("View")).xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
+        let view = recset::read_view(d.set.tree.section("View"));
+        if let Some(x) = view.xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
             d.xscale = Some(x);
         }
+        d.y_analog = view.y_analog as f32;
+        d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
+        d.show_grid = view.sells;
         SettingsPass { comment_recs, calc }
     }
 
@@ -1156,7 +1179,7 @@ impl App {
         for m in self.docs[di].settings_formulas(pass, None) {
             self.push_batch_alert(di, m);
         }
-        // The diagram windows and the view re-read their sections.
+        // The diagram windows re-read their sections.
         self.setfile.sync = None;
     }
 
@@ -1362,9 +1385,6 @@ impl App {
                 show_persents: i32::from(!q.freq_percent),
                 use_rms: q.freq_use_rms,
             },
-            y_analog: self.y_analog.round() as i32,
-            ruler: i32::from(crate::persist::ruler_state(self.time_unit)),
-            grid: self.show_grid,
         }
     }
 
@@ -1387,29 +1407,23 @@ impl App {
         q.freq_harmonics = s.freq.num_harmonics.max(1) as usize;
         q.freq_percent = s.freq.show_persents == 0;
         q.freq_use_rms = s.freq.use_rms;
-        self.y_analog = s.y_analog as f32;
-        self.time_unit = crate::persist::time_unit(s.ruler.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
-        self.show_grid = s.grid;
     }
 
     fn read_view_snap(d: &Doc) -> ViewSnap {
         let t = &d.set.tree;
-        let v = recset::read_view(t.section("View"));
         ViewSnap {
             circle: recset::read_plane_chart(t.section("Circle Chart"), false),
             diff: recset::read_plane_chart(t.section("Diff Chart"), true),
             vector: recset::read_vector_chart(t.section("Vector Chart")),
             freq: recset::read_frequency_chart(t.section("Frequency Chart"), d.osc.sample_rate, d.osc.line_freq),
-            y_analog: v.y_analog,
-            ruler: v.ruler_state,
-            grid: v.sells,
         }
     }
 
-    /// Every frame: the diagram / view settings follow the active document
+    /// Every frame: the diagram windows' settings follow the active document
     /// (read from its tree when it becomes active, written into it — and the
     /// document marked modified — when a toggle changes them); any other
-    /// change of the saved state marks its document modified.
+    /// change of the saved state marks its document modified. (The view's own
+    /// `View` keys are the document's fields, written by its setters, #464.)
     pub fn track_settings(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
             self.setfile.sync = None;
@@ -1431,16 +1445,6 @@ impl App {
                     }
                     if now.freq != old.freq {
                         recset::write_frequency_chart(t.section_mut("Frequency Chart"), &now.freq);
-                    }
-                    let v = t.section_mut("View");
-                    if now.y_analog != old.y_analog {
-                        v.set_int("YAnalogSize", now.y_analog);
-                    }
-                    if now.ruler != old.ruler {
-                        v.set_int("RulerState", now.ruler);
-                    }
-                    if now.grid != old.grid {
-                        v.set_bool("Sells", now.grid);
                     }
                     self.docs[ai].set.modified = true;
                     self.setfile.sync = Some((ai, now));
@@ -1609,15 +1613,15 @@ mod tests {
             crate::dpi::set_zoom(zoom);
             let mut app = App::new();
             app.dispatch(crate::app::Command::Demo);
-            app.y_analog = 150.0;
-            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i), app.y_analog)).collect();
-            let out = (format!("{:?}", app.view_snap()), lanes);
+            app.docs[0].set_y_analog(150.0);
+            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i), app.docs[0].y_analog)).collect();
+            let out = (format!("{:?} {:?}", app.view_snap(), app.docs[0].set.tree.section("View")), lanes);
             crate::dpi::set_zoom(1.0);
             crate::dpi::set(96);
             out
         };
         let base = state(96, 1.0);
-        assert!(base.0.contains("y_analog: 150"), "{}", base.0);
+        assert!(base.0.contains("\"YAnalogSize\": \"150\""), "{}", base.0);
         for (dpi, zoom) in [(158, 1.0), (96, 2.0), (158, 2.0)] {
             assert_eq!(state(dpi, zoom), base, "{dpi} dpi, zoom {zoom}");
         }
@@ -2594,7 +2598,7 @@ mod tests {
         let cfg = write_record(&dir);
         let mut app = App::new();
         let di = open(&mut app, &cfg);
-        let order = |a: &App, i: usize| crate::lanes::lane_layout(&a.docs[i], 93.0).iter().map(|r| r.key).collect::<Vec<_>>();
+        let order = |a: &App, i: usize| crate::lanes::lane_layout(&a.docs[i]).iter().map(|r| r.key).collect::<Vec<_>>();
         let own = order(&app, di);
         assert!(own.len() >= 4 && app.docs[di].chans.iter().all(|c| c.order.is_none()));
         assert!(app.docs[di].move_lanes(&[own[2]], 0), "the third lane goes to the top");
@@ -2642,6 +2646,36 @@ mod tests {
         assert!(back.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(!text.contains("PanelWidth"), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #464: the lane height, the time axis's unit and the grid are the document's own: written into its settings by
+    /// its setters (the height only when its stored whole number changes, the unit and the grid on every pick), saved,
+    /// and read with the settings at the next open.
+    #[test]
+    fn the_view_keys_are_the_documents_own_and_survive_save_and_reopen() {
+        let dir = temp_dir("view_keys");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        let d = &app.docs[di];
+        assert_eq!((d.y_analog, d.time_unit, d.show_grid, d.set.modified), (crate::oscgeom::Y_ANALOG_DEFAULT, TimeUnit::Milli, true, false), "no keys: the defaults");
+        app.docs[di].set_y_analog(93.4);
+        assert!(!app.docs[di].set.modified, "the default height's whole number: nothing stored");
+        app.docs[di].set_y_analog(120.6);
+        assert!(app.docs[di].set.modified, "the height marks the document");
+        app.docs[di].set_ruler(TimeUnit::Samples, false);
+        assert!(app.save_active());
+        let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(text.contains("YAnalogSize=\"121\"") && text.contains("RulerState=\"4\"") && text.contains("Sells=\"0\""), "{text}");
+        app.docs[di].set_y_analog(121.3);
+        assert!(!app.docs[di].set.modified, "the same stored height");
+        app.docs[di].set_ruler(TimeUnit::Samples, false);
+        assert!(app.docs[di].set.modified, "a pick of the ticked unit marks the document too");
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        let d = &back.docs[bi];
+        assert_eq!((d.y_analog, d.time_unit, d.show_grid, d.set.modified), (121.0, TimeUnit::Samples, false, false));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2806,7 +2840,7 @@ mod tests {
         assert_eq!(d.computed.len(), 1);
         assert_eq!(d.computed[0].name, "U0");
         assert_eq!(d.xscale, Some(0.125));
-        assert_eq!((app.y_analog, app.time_unit, app.show_grid), (121.0, TimeUnit::Samples, false));
+        assert_eq!((d.y_analog, d.time_unit, d.show_grid), (121.0, TimeUnit::Samples, false));
         assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true }]);
         assert!(!d.set.modified);
 
@@ -2822,6 +2856,8 @@ mod tests {
         assert_eq!(d.comments.len(), 1);
         assert_eq!(d.comments[0].kind, CommentKind::Moment { pos: 42 });
         assert!(d.set.modified);
+        // The view's keys are read again: the other file has none, so the defaults (#464).
+        assert_eq!((d.y_analog, d.time_unit, d.show_grid), (crate::oscgeom::Y_ANALOG_DEFAULT, TimeUnit::Milli, true));
 
         // No .set: the legacy `<base>.ini` is read instead.
         let dir2 = temp_dir("ini");

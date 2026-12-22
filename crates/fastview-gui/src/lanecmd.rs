@@ -276,7 +276,7 @@ impl Doc {
 
     /// The selected analog lanes (visible, not pending): each as its members, the owner first.
     pub fn selected_lanes(&self) -> Vec<Vec<ChanKey>> {
-        crate::lanes::lane_layout(self, 0.0)
+        crate::lanes::lane_layout(self)
             .into_iter()
             .filter(|r| matches!(r.key, ChanKey::Analog(_)) || matches!(r.key, ChanKey::Computed(j) if !self.pending_digital(j)))
             .filter(|r| r.members.iter().any(|m| self.selection.contains(m)))
@@ -654,18 +654,18 @@ mod tests {
     }
 
     fn lane_h(app: &App, i: usize) -> f32 {
-        let rows = crate::lanes::lane_layout(doc(app), app.y_analog);
+        let rows = crate::lanes::lane_layout(doc(app));
         rows.iter().find(|r| r.key == ChanKey::Analog(i)).unwrap().h
     }
 
     #[test]
     fn zoom_y_with_a_selection_scales_only_the_selected_lanes() {
         let mut app = demo();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         let before: Vec<f32> = (0..4).map(|i| lane_h(&app, i)).collect();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, y, "the global height stays");
+        assert_eq!(doc(&app).y_analog, y, "the global height stays");
         assert_eq!(lane_h(&app, 1), crate::oscgeom::lane_zoom(y, true));
         for i in [0, 2, 3] {
             assert_eq!(lane_h(&app, i), before[i]);
@@ -682,19 +682,19 @@ mod tests {
         app.dispatch(Command::ZoomY(true));
         let f = doc(&app).height_factor(ChanKey::Analog(1)).unwrap();
         app.active_doc_mut().unwrap().selection.clear();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+        assert_eq!(doc(&app).y_analog, crate::oscgeom::lane_zoom(y, true));
         assert_eq!(doc(&app).height_factor(ChanKey::Analog(1)), Some(f));
     }
 
     #[test]
     fn a_selected_digital_lane_alone_leaves_the_global_rule() {
         let mut app = demo();
-        let y = app.y_analog;
+        let y = doc(&app).y_analog;
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Digital(0));
         app.dispatch(Command::ZoomY(true));
-        assert_eq!(app.y_analog, crate::oscgeom::lane_zoom(y, true));
+        assert_eq!(doc(&app).y_analog, crate::oscgeom::lane_zoom(y, true));
     }
 
     #[test]
@@ -712,7 +712,7 @@ mod tests {
         for _ in 0..30 {
             app.dispatch(Command::ZoomY(false));
         }
-        let low = doc(&app).lane_base_h(ChanKey::Analog(1), app.y_analog);
+        let low = doc(&app).lane_base_h(ChanKey::Analog(1), doc(&app).y_analog);
         assert!((55.0..=70.0).contains(&low), "{low}");
         assert!(!app.is_enabled(&Command::ZoomY(false)));
     }
@@ -785,6 +785,30 @@ mod tests {
             }
         }
         (app, names, curves)
+    }
+
+    /// #464: the time-axis menu's unit and grid are its document's own: a pick writes `View/RulerState` and
+    /// `View/Sells` into that document's settings and marks it (a pick of the ticked unit too); the other document keeps
+    /// its own values, settings and clean state.
+    #[test]
+    fn the_time_axis_menu_sets_its_own_documents_unit_and_grid() {
+        use crate::app::TimeUnit;
+        use crate::lanes::MenuCmd;
+        let mut app = demo();
+        app.dispatch(Command::Demo);
+        assert_eq!(app.docs.len(), 2);
+        let view = |app: &App, i: usize| {
+            let (d, v) = (&app.docs[i], fvb_core::recset::read_view(app.docs[i].set.tree.section("View")));
+            (d.time_unit, d.show_grid, v.ruler_state, v.sells, d.set.modified)
+        };
+        assert_eq!((view(&app, 0), view(&app, 1)), ((TimeUnit::Milli, true, 1, true, false), (TimeUnit::Milli, true, 1, true, false)));
+        app.run_menu_cmd(0, MenuCmd::TimeUnit(TimeUnit::Samples));
+        app.run_menu_cmd(0, MenuCmd::Grid);
+        assert_eq!(view(&app, 0), (TimeUnit::Samples, false, 4, false, true));
+        assert_eq!(view(&app, 1), (TimeUnit::Milli, true, 1, true, false), "the other document keeps its own");
+        app.run_menu_cmd(1, MenuCmd::TimeUnit(TimeUnit::Milli));
+        assert_eq!(view(&app, 1), (TimeUnit::Milli, true, 1, true, true), "the ticked unit writes and marks too");
+        assert_eq!(view(&app, 0), (TimeUnit::Samples, false, 4, false, true));
     }
 
     #[test]
@@ -866,7 +890,7 @@ mod tests {
         assert_eq!(digital_row_h(), 71.0, "scaled with the chrome (150 %)");
         crate::dpi::set(96);
         let app = demo();
-        let rows = crate::lanes::lane_layout(doc(&app), app.y_analog);
+        let rows = crate::lanes::lane_layout(doc(&app));
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
         // No other user reads the constants.
         for (name, src) in [("lanes.rs", include_str!("lanes.rs")), ("printout.rs", include_str!("printout.rs")), ("main.rs", include_str!("main.rs")), ("merge_ui.rs", include_str!("merge_ui.rs")), ("app.rs", include_str!("app.rs"))] {

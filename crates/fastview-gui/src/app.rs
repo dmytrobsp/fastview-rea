@@ -956,6 +956,12 @@ pub struct Doc {
     /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
     /// own document's width (#456).
     pub panel_w: Option<f32>,
+    /// The analog lanes' height at 100 % (`View/YAnalogSize`), the time axis's unit (`View/RulerState`) and whether
+    /// the grid shows (`View/Sells`), as this document's settings hold them (read with them; [`Doc::set_y_analog`] and
+    /// [`Doc::set_ruler`] write them back). Each tab group draws its own document's values (#464).
+    pub y_analog: f32,
+    pub time_unit: TimeUnit,
+    pub show_grid: bool,
     /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
     /// Where the vertical bar's last command put its position and the offset that left (a command sets the position to
@@ -1124,6 +1130,9 @@ impl Doc {
             hscroll_pos: None,
             xscale: None,
             panel_w: None,
+            y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            time_unit: TimeUnit::Milli,
+            show_grid: true,
             vscroll: 0.0,
             vbar_pos: None,
             diff_band: true,
@@ -2025,8 +2034,6 @@ pub struct App {
     /// Each slid-out group's divider rect, and whether it is being dragged.
     pub dock_dividers: PaneMap<egui::Rect>,
     pub divider_drag: PaneMap<bool>,
-    pub time_unit: TimeUnit,
-    pub show_grid: bool,
 
     // formula editor
     /// «Додати нову формулу» while open.
@@ -2081,8 +2088,6 @@ pub struct App {
     pub level_edit: Option<(usize, String)>,
     /// The visor being dragged.
     pub vizir_drag: Option<crate::lanes::VizDrag>,
-    /// Analog lane height `View/YAnalogSize` (global, persisted).
-    pub y_analog: f32,
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
@@ -2452,8 +2457,6 @@ impl App {
             strip_inset: [0.0; 4],
             dock_dividers: PaneMap::new(),
             divider_drag: PaneMap::new(),
-            time_unit: TimeUnit::Milli,
-            show_grid: true,
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
@@ -2480,7 +2483,6 @@ impl App {
             comment_drag: None,
             level_edit: None,
             vizir_drag: None,
-            y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
@@ -2971,14 +2973,17 @@ impl App {
             }
             Command::ZoomY(grow) => {
                 // Selected lanes change their own height factor (one undo step for all of them, #394); with none
-                // selected `View/YAnalogSize` changes and follows through `track_settings`.
-                let y = self.y_analog;
-                if let Some(serial) = self.active_doc().filter(|d| !d.selected_lanes().is_empty()).map(|d| d.serial) {
-                    self.lane_step(serial, |d| {
+                // selected the active document's `View/YAnalogSize` changes.
+                match self.active_doc().map(|d| (d.serial, d.y_analog, d.selected_lanes().is_empty())) {
+                    Some((serial, y, false)) => self.lane_step(serial, |d| {
                         d.zoom_selected_lanes(grow, y);
-                    });
-                } else {
-                    self.y_analog = crate::oscgeom::lane_zoom(y, grow);
+                    }),
+                    Some((_, y, true)) => {
+                        if let Some(d) = self.active_doc_mut() {
+                            d.set_y_analog(crate::oscgeom::lane_zoom(y, grow));
+                        }
+                    }
+                    None => {}
                 }
             }
             Command::AreaScale(p) => self.change_area_scale(p),
@@ -3148,11 +3153,10 @@ impl App {
         }
     }
 
-    /// Save the view preferences (`View`: XScale, YAnalogSize, RulerState,
-    /// Sells) after every zoom / ruler / grid change.
-    /// `View/XScale` of the active document (the zoom writes it into the
-    /// settings tree); the other `View` keys follow through
-    /// `track_settings`.
+    /// `View/XScale` of the active document after a horizontal zoom (written
+    /// into its settings tree); the other `View` keys are written by the
+    /// document's own setters ([`Doc::set_y_analog`], [`Doc::set_ruler`],
+    /// [`Doc::set_panel_w`]).
     pub fn persist_view(&mut self) {
         if let Some(d) = self.active_doc_mut() {
             if let Some(f) = d.xscale {
@@ -4679,11 +4683,11 @@ mod tests {
         assert!(!empty.can_save());
         let mut app = demo_app();
         app.view_width = 1000.0;
-        app.y_analog = 500.0;
+        app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
         d.xscale = Some(1.0);
         assert_eq!(app.zoom_enabled(), [false, true, false, true], "at the limits: YAnalogSize 500, f = 1");
-        app.y_analog = 70.0;
+        app.active_doc_mut().unwrap().y_analog = 70.0;
         let fit = crate::oscgeom::fit_scale(1000.0, app.active_doc().unwrap().osc.sample_count());
         app.active_doc_mut().unwrap().xscale = Some(fit);
         assert_eq!(app.zoom_enabled(), [true, false, true, false], "70 px and the fit scale");

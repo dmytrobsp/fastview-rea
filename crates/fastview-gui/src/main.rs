@@ -2334,6 +2334,15 @@ mod window_tests {
             self.idle(2);
         }
 
+        /// One more frame's painted shapes.
+        fn shapes(&mut self) -> Vec<egui::epaint::ClippedShape> {
+            let t = self.ctx.input(|i| i.time) + 0.05;
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), modifiers: self.held, ..Default::default() };
+            dialogs::take_dialog_tabs(&self.ctx, &mut raw);
+            let app = &mut self.app;
+            self.ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes
+        }
+
         fn wheel(&mut self, at: Pos2) {
             self.run(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -1.0), modifiers: Default::default() }]);
             self.idle(1);
@@ -6269,7 +6278,7 @@ mod window_tests {
         let tab = w.app.doc_tab_rects[other].center();
         let (_, client) = w.app.view_rects.expect("the view was drawn");
         let d = &w.app.docs[first];
-        let rows = lanes::lane_layout(d, w.app.y_analog);
+        let rows = lanes::lane_layout(d);
         let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
         let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
         w.app.rect_zoom = app::RectZoom::Armed;
@@ -7213,7 +7222,7 @@ mod window_tests {
                 w.idle(3);
                 assert_eq!(w.app.active, Some(a), "{case}");
                 let (_, client) = w.app.view_rects.expect("the active group's view");
-                let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+                let rows = lanes::lane_layout(&w.app.docs[a]);
                 let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
                 if mode == "double" {
                     let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
@@ -7269,7 +7278,7 @@ mod window_tests {
             }
             w.idle(3);
             let (_, client) = w.app.view_rects.expect("the active group's view");
-            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
             w.press(Primary, at, at + Vec2::new(0.0, 30.0));
             let dragged = (w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height);
@@ -7379,6 +7388,86 @@ mod window_tests {
             assert_eq!(w.app.active, Some(a), "{case}");
             assert_eq!(w.app.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
             assert_eq!(stored(&w, o), Some(format!("{}", auto[o] + 20.0)), "{case}: the other document's width stays");
+        }
+    }
+
+    /// #464: two tab groups, the demo record in each: the lane height, the time axis's unit and the grid are each
+    /// document's own. The other group's document has taller lanes, its ruler in samples and no grid: each group draws
+    /// its own document's (the active group on the left and on the right); the vertical zoom changes the active document's height
+    /// only, and a press that activates the other group leaves both documents' values as they were. (Before, every
+    /// group drew the active document's height, unit and grid, and an activation carried them over.)
+    #[test]
+    fn each_tab_group_draws_its_own_documents_lane_height_ruler_and_grid() {
+        use egui::epaint::ColorMode::Solid;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            // Side by side: each view is tall enough for the taller lane.
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            let mut client = [Rect::NOTHING; 2];
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                w.idle(3);
+                client[i] = w.app.view_rects.expect("the active group's view").1;
+            }
+            w.app.docs[o].set_y_analog(300.0);
+            w.app.docs[o].set_ruler(app::TimeUnit::Samples, false);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            assert!((lane_h(&w, o) - lane_h(&w, a)).abs() > 50.0, "{case}: the first lanes differ in height");
+            // What each group's view draws: the first lane's bottom line, the ruler's labels in ms, the grid's lines.
+            let drawn = |w: &mut Win, i: usize| {
+                let c = client[i];
+                let (mut first_line, mut ms, mut grid) = (f32::INFINITY, 0, 0);
+                let ms_unit = format!(" {}", crate::i18n::tr("unit-ms"));
+                for s in w.shapes() {
+                    match &s.shape {
+                        egui::Shape::LineSegment { points: [p, q], stroke } if c.contains(*p) && c.contains(*q) => {
+                            if stroke.color == Solid(crate::theme::LINE) && p.y == q.y && (p.x - c.left()).abs() < 0.5 && p.y > c.top() {
+                                first_line = first_line.min(p.y - c.top());
+                            }
+                            grid += usize::from(stroke.color == Solid(crate::theme::GRID) && p.x == q.x);
+                        }
+                        egui::Shape::Text(t) if c.contains(t.pos) => ms += usize::from(t.galley.text().ends_with(&ms_unit)),
+                        _ => {}
+                    }
+                }
+                (first_line, ms > 0, grid > 0)
+            };
+            let check = |w: &mut Win, what: &str| {
+                for (i, own) in [(a, true), (o, false)] {
+                    let (line, ms, grid) = drawn(w, i);
+                    assert!((line - lane_h(w, i)).abs() <= 1.5, "{case}, {what}: group of document {i} draws its own lane height: {line} (lane {})", lane_h(w, i));
+                    assert_eq!((ms, grid), (own, own), "{case}, {what}: group of document {i} draws its own ruler unit and grid");
+                }
+            };
+            assert_eq!(w.app.active, Some(a), "{case}");
+            check(&mut w, "the first group active");
+            // The vertical zoom with no lane selected: the active document's height only.
+            w.app.docs[a].selection.clear();
+            let y = w.app.docs[a].y_analog;
+            w.app.dispatch(app::Command::ZoomY(true));
+            assert_eq!((w.app.docs[a].y_analog, w.app.docs[o].y_analog), (crate::oscgeom::lane_zoom(y, true), 300.0), "{case}");
+            let stored = |w: &Win, i: usize| w.app.docs[i].set.tree.section("View").and_then(|s| s.attrs.get("YAnalogSize").cloned());
+            let zoomed = crate::oscgeom::lane_zoom(y, true);
+            assert_eq!(stored(&w, a), Some(format!("{}", zoomed.round() as i32)), "{case}: written into the active document's settings");
+            assert!(w.app.docs[a].set.modified, "{case}: which marks it");
+            assert_eq!(stored(&w, o), Some("300".to_string()), "{case}: the other document's stored height stays");
+            check(&mut w, "after the zoom");
+            // A press in the other group's plot activates it: neither document's values change.
+            let at = Pos2::new(client[o].right() - 40.0, client[o].top() + 20.0);
+            w.press(egui::PointerButton::Primary, at, at);
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            let values = |w: &Win, i: usize| (w.app.docs[i].y_analog, w.app.docs[i].time_unit, w.app.docs[i].show_grid);
+            assert_eq!(values(&w, o), (300.0, app::TimeUnit::Samples, false), "{case}");
+            assert_eq!(values(&w, a), (zoomed, app::TimeUnit::Milli, true), "{case}");
+            check(&mut w, "the other group active");
         }
     }
 
@@ -7596,7 +7685,7 @@ mod window_tests {
                 assert_eq!(w.app.active, Some(a), "{case}");
                 let (_, client) = w.app.view_rects.expect("the active group's view");
                 let d = &w.app.docs[a];
-                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let rows = lanes::lane_layout(d);
                 let top = |li: usize| client.top() + rows[..li].iter().map(|r| r.h).sum::<f32>();
                 let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
                 let xk = |k: usize| client.left() + w.app.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
@@ -7644,7 +7733,7 @@ mod window_tests {
                 }
                 if mode == "reorder" {
                     let d = &w.app.docs[a];
-                    let lanes: Vec<ChanKey> = lanes::lane_layout(d, w.app.y_analog).iter().map(|r| r.key).take(3).collect();
+                    let lanes: Vec<ChanKey> = lanes::lane_layout(d).iter().map(|r| r.key).take(3).collect();
                     assert_eq!(lanes, [ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Analog(1)], "{case}: lane 2 moved between lanes 0 and 1");
                 }
             }
@@ -7687,7 +7776,7 @@ mod window_tests {
             let (mut w, a) = setup();
             let o = 1 - a;
             let (_, client) = w.app.view_rects.expect("the active group's view");
-            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h / 2.0);
             w.press(Secondary, at, at);
             let serial = w.app.docs[a].serial;
@@ -8227,7 +8316,7 @@ mod window_tests {
             let mut w = Win::new();
             let (rows, same) = {
                 let d = w.app.active_doc().unwrap();
-                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let rows = lanes::lane_layout(d);
                 let unit = |li: usize| match rows[li].key {
                     app::ChanKey::Analog(i) => Some(d.osc.analog[i].unit.clone()),
                     _ => None,
@@ -8396,7 +8485,7 @@ mod window_tests {
         w.idle(3);
         let client = w.app.view_rects.expect("the view").1;
         let (to, c0, cs) = {
-            let rows = lanes::lane_layout(w.app.active_doc().unwrap(), w.app.y_analog);
+            let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let d = w.app.active_doc().unwrap();
             let unit = |li: usize| match rows[li].key {
                 app::ChanKey::Analog(i) => Some(d.osc.analog[i].unit.clone()),
@@ -8560,7 +8649,7 @@ mod window_tests {
             };
             assert!(freq.contains(to), "the window lies over the frequency diagram");
             let client = w.app.view_rects.expect("the view").1;
-            let rows = lanes::lane_layout(w.app.active_doc().unwrap(), w.app.y_analog);
+            let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let a = Pos2::new(client.left() + 40.0, client.top() + rows[0].h / 2.0);
             w.run(vec![egui::Event::PointerMoved(a), ev(a, true)]);
             let steps = ((to - a).length() / 6.0).ceil().max(1.0) as usize;
@@ -9501,7 +9590,7 @@ mod window_tests {
             d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Computed(0)), value: lo + (hi - lo) * 0.3 };
             d.hviz[1] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 0.0 };
         }
-        let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let rows = lanes::lane_layout(app.active_doc().unwrap());
         let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
         let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
         let grip = |li: usize| Pos2::new(left / 2.0, top(li + 1) - dpi::zs(1.0));

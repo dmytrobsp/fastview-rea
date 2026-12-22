@@ -830,10 +830,10 @@ impl App {
     /// greyed with no document.
     pub fn zoom_enabled(&self) -> [bool; 4] {
         let Some(d) = self.active_doc() else { return [false; 4] };
-        let y = self.y_analog.round() as i32;
+        let y = d.y_analog.round() as i32;
         let [grow_x, shrink_x] = d.zoom_x_enabled(self.client_width());
         // With lanes selected the vertical steps act on them (design §2.1).
-        let [grow_y, shrink_y] = d.zoom_selected_enabled(self.y_analog).unwrap_or([y < 500, y > 70]);
+        let [grow_y, shrink_y] = d.zoom_selected_enabled(d.y_analog).unwrap_or([y < 500, y > 70]);
         [grow_y, shrink_y, grow_x, shrink_x]
     }
 

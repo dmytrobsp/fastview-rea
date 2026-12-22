@@ -306,7 +306,7 @@ impl Doc {
     /// Moves the lanes of the channels `keys` (each lane with its group) before row `slot` of the lane layout
     /// ([`DropZone::Between`]), keeping their relative order. Returns whether the order changed.
     pub fn move_lanes(&mut self, keys: &[ChanKey], slot: usize) -> bool {
-        let rows = crate::lanes::lane_layout(self, 0.0);
+        let rows = crate::lanes::lane_layout(self);
         let movable: Vec<bool> = rows.iter().map(|r| !self.pending_lane(r.key) && !matches!(r.key, ChanKey::Digital(_)) && !crate::lanes::is_discrete(self, r)).collect();
         let moved = |t: usize| movable[t] && rows[t].members.iter().any(|m| keys.contains(m));
         let block: Vec<usize> = (0..rows.len()).filter(|&t| moved(t)).collect();
@@ -391,7 +391,7 @@ mod tests {
     }
 
     fn rows_tops(app: &App) -> (Vec<Row>, Vec<f32>) {
-        let rows = crate::lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let rows = crate::lanes::lane_layout(app.active_doc().unwrap());
         let mut y = 0.0;
         let tops = rows.iter().map(|r| {
             let t = y;
@@ -403,7 +403,7 @@ mod tests {
     }
 
     fn keys(app: &App) -> Vec<ChanKey> {
-        crate::lanes::lane_layout(app.active_doc().unwrap(), app.y_analog).iter().map(|r| r.key).collect()
+        crate::lanes::lane_layout(app.active_doc().unwrap()).iter().map(|r| r.key).collect()
     }
 
     #[test]
@@ -480,9 +480,9 @@ mod tests {
         app.dispatch(Command::Redo);
         assert_eq!(factors(&app), zoomed);
         app.active_doc_mut().unwrap().selection.clear();
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         app.dispatch(Command::ZoomY(true));
-        assert!(app.y_analog > y);
+        assert!(app.active_doc().unwrap().y_analog > y);
         assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the global height is no step");
     }
 
@@ -517,7 +517,7 @@ mod tests {
         let mut app = app3();
         app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
         let serial = app.active_doc().unwrap().serial;
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0, y));
         let x = app.active_doc().unwrap().computed[0].height;
         assert!(x.is_some());
@@ -654,13 +654,13 @@ mod tests {
             d.selection = [analog[0], analog[1]].into_iter().collect();
             d.combine_selected();
         }
-        let rows = crate::lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let rows = crate::lanes::lane_layout(app.active_doc().unwrap());
         let g = rows.iter().position(|r| r.members.len() == 2).expect("the group lane");
         let members = rows[g].members.clone();
         let n = rows.iter().filter(|r| !matches!(r.key, ChanKey::Digital(_))).count();
         assert!(n >= 2);
         assert!(app.active_doc_mut().unwrap().move_lanes(&[members[0]], n));
-        let rows = crate::lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let rows = crate::lanes::lane_layout(app.active_doc().unwrap());
         let last_analog = rows.iter().rposition(|r| !matches!(r.key, ChanKey::Digital(_))).unwrap();
         assert_eq!(rows[last_analog].members, members, "the whole group went to the end of the analog lanes");
     }
@@ -689,7 +689,7 @@ mod tests {
             assert!(d.combine_selected());
             d.selection.clear();
         }
-        let y = app.y_analog;
+        let y = app.active_doc().unwrap().y_analog;
         let moved_key = *analog.last().unwrap();
         {
             let d = app.active_doc_mut().unwrap();

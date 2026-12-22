@@ -139,15 +139,16 @@ pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w:
 /// Lane order and heights: visible analog channels
 /// (a group's members pulled together at its first member), computed
 /// channels, then digital channels; pending pasted lanes sit at their
-/// insertion point (`Computed::before`). Analog lanes `YAnalogSize` high (a
+/// insertion point (`Computed::before`). Analog lanes the document's `YAnalogSize` high (a
 /// group at least its members' header rows), discrete rows `lanecmd::digital_row_h`. No stretch.
-pub fn lane_layout(doc: &crate::app::Doc, y_analog: f32) -> Vec<Row> {
-    lane_layout_with(doc, y_analog, true)
+pub fn lane_layout(doc: &crate::app::Doc) -> Vec<Row> {
+    lane_layout_with(doc, true)
 }
 
 /// [`lane_layout`], the lanes' own height factors (the ones dragged with the mouse) honoured or not: a page printed at
 /// 100 % (#395) lays every analog lane out at the global height.
-pub fn lane_layout_with(doc: &crate::app::Doc, y_analog: f32, factors: bool) -> Vec<Row> {
+pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
+    let y_analog = doc.y_analog;
     let mut rows: Vec<Row> = Vec::new();
     let mut groups: std::collections::HashMap<u32, usize> = std::collections::HashMap::new();
     // A visible analog-kind channel: its own lane, or a member of its
@@ -858,14 +859,14 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
 
 /// A level's range for its edit's commit: the scale its lane is drawn on (a group lane's union, a formula channel's
 /// displayed series), the whole record; `None` when the channel does not resolve (#405).
-fn level_range(doc: &crate::app::Doc, y_analog: f32, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
+fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64, f64)> {
     use crate::app::ChanKey;
     match chan {
         ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
         ChanKey::Computed(j) if j >= doc.computed.len() => None,
         ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
         ChanKey::Digital(_) => None,
-        _ => lane_layout(doc, y_analog).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
+        _ => lane_layout(doc).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
 
@@ -1628,7 +1629,8 @@ impl App {
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
-        let (time_unit, show_grid, y_analog) = (self.time_unit, self.show_grid, self.y_analog);
+        // This group's document's own lane height, time unit and grid (#464).
+        let (time_unit, show_grid, y_analog) = (self.docs[ai].time_unit, self.docs[ai].show_grid, self.docs[ai].y_analog);
         let full = ui.available_rect_before_wrap();
         // The view's id is its document's, not the next automatic one: the groups are drawn with the active one last, so
         // an automatic id changes when a press in another group activates it, and that press would find the view
@@ -1644,7 +1646,7 @@ impl App {
                 let area = self.mdi_area;
                 let d = &self.docs[ai];
                 let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
-                let lanes_h: f32 = lane_layout(d, y_analog).iter().map(|r| r.h).sum::<f32>();
+                let lanes_h: f32 = lane_layout(d).iter().map(|r| r.h).sum::<f32>();
                 let w = if area.width() > 0.0 { g::view_width_at_creation(area.width(), area.height(), lanes_h, band, g::WinMetrics::at(crate::dpi::dpi())) } else { full.width() };
                 let n = d.osc.sample_count();
                 self.docs[ai].xscale = Some(g::initial_scale(pref, w, n));
@@ -1660,7 +1662,7 @@ impl App {
 
         // ---- layout ----
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
-        let rows = lane_layout(doc, y_analog);
+        let rows = lane_layout(doc);
         let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
@@ -2893,11 +2895,10 @@ impl App {
     /// The level edit's commit.
     fn finish_level(&mut self, ai: usize, text: &str) {
         let v = crate::chandlg::wtof(text);
-        let y_analog = self.y_analog;
         let d = &mut self.docs[ai];
         let target = d.comment_hot;
         let range = target.and_then(|t| d.comments.get(t)).and_then(|c| match c.kind {
-            crate::comments::CommentKind::Level { chan, .. } => level_range(d, y_analog, chan),
+            crate::comments::CommentKind::Level { chan, .. } => level_range(d, chan),
             _ => None,
         });
         if let (Some(t), Some((lo, hi))) = (target, range) {
@@ -2930,7 +2931,7 @@ impl App {
         }
         // Paste: the clipboard format and no pending channel.
         let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
-        let (time_unit, grid, band) = (self.time_unit, self.show_grid, doc.diff_band);
+        let (time_unit, grid, band) = (doc.time_unit, doc.show_grid, doc.diff_band);
         let diags = self.channel_menu_diagrams(ai);
         let mut chosen: Option<MenuCmd> = None;
         // The keyboard state: reset for a new menu, rows counted afresh.
@@ -3080,16 +3081,12 @@ impl App {
             // the ticked one too — writes `View/Sells` and `View/RulerState`
             // and marks the document modified.
             MenuCmd::TimeUnit(_) | MenuCmd::Grid => {
-                match cmd {
-                    MenuCmd::TimeUnit(u) => self.time_unit = u,
-                    _ => self.show_grid = !self.show_grid,
-                }
-                let (grid, ruler) = (self.show_grid, i32::from(crate::persist::ruler_state(self.time_unit)));
                 if let Some(d) = self.docs.get_mut(ai) {
-                    let v = d.set.tree.section_mut("View");
-                    v.set_bool("Sells", grid);
-                    v.set_int("RulerState", ruler);
-                    d.set.modified = true;
+                    let (unit, grid) = match cmd {
+                        MenuCmd::TimeUnit(u) => (u, d.show_grid),
+                        _ => (d.time_unit, !d.show_grid),
+                    };
+                    d.set_ruler(unit, grid);
                 }
             }
             // The difference band: a per-document toggle, no modified mark.
@@ -3718,7 +3715,7 @@ mod menu_tests {
         /// Centre of stats-panel row `li`, from the layout `lanes_ui` uses
         /// (central panel margin 8 px, no scroll).
         fn row(&self, li: usize) -> Pos2 {
-            let rows = lane_layout(self.app.active_doc().unwrap(), self.app.y_analog);
+            let rows = lane_layout(self.app.active_doc().unwrap());
             let top: f32 = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>();
             Pos2::new(40.0, top + rows[li].h / 2.0)
         }
@@ -3731,7 +3728,7 @@ mod menu_tests {
 
         /// Rows whose centre is above the bottom band.
         fn rows(&self) -> usize {
-            let n = lane_layout(self.app.active_doc().unwrap(), self.app.y_analog).len();
+            let n = lane_layout(self.app.active_doc().unwrap()).len();
             (0..n).take_while(|&li| self.row(li).y < self.plot_bottom()).count()
         }
 
@@ -3756,7 +3753,7 @@ mod menu_tests {
         for screen_h in 90..=130 {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            app.y_analog = 400.0;
+            app.active_doc_mut().unwrap().y_analog = 400.0;
             let ctx = egui::Context::default();
             for k in 0..3 {
                 let raw = egui::RawInput {
@@ -3770,7 +3767,7 @@ mod menu_tests {
                 });
             }
             let (full, client) = app.view_rects.expect("the view was drawn");
-            let lanes: f32 = lane_layout(app.active_doc().unwrap(), app.y_analog).iter().map(|r| r.h).sum();
+            let lanes: f32 = lane_layout(app.active_doc().unwrap()).iter().map(|r| r.h).sum();
             assert!(lanes > full.height() + 200.0, "the lanes are far taller than the view");
             let bar = client.right() < full.right();
             // The horizontal bar's band is 16 rows (the demo record scrolls), so a frame's height
@@ -3816,22 +3813,22 @@ mod menu_tests {
     fn lane_height_is_the_larger_of_the_height_and_the_headers_need() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         for r in &rows {
             let want = if matches!(r.key, ChanKey::Digital(_)) { 47.0 } else { 8.0 + 20.0 * 3.0 + 30.0 };
             assert_eq!(r.h, want, "{:?}: default RMS + H1 rows, 93 lifted to 98", r.key);
         }
         // Min / Max on: five text rows, 138.
         h.app.active_doc_mut().unwrap().chans[0].stats = crate::app::StatRows { minmax: true, rms: true, a1: true };
-        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, 8.0 + 20.0 * 5.0 + 30.0);
+        assert_eq!(lane_layout(h.doc())[0].h, 8.0 + 20.0 * 5.0 + 30.0);
         // A tall lane keeps its height; a short one cannot go under the need.
-        h.app.y_analog = 300.0;
-        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, 300.0);
-        h.app.y_analog = 55.0;
-        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, 138.0);
+        h.app.active_doc_mut().unwrap().y_analog = 300.0;
+        assert_eq!(lane_layout(h.doc())[0].h, 300.0);
+        h.app.active_doc_mut().unwrap().y_analog = 55.0;
+        assert_eq!(lane_layout(h.doc())[0].h, 138.0);
         // No stat rows at all: the name row and the toggle row.
         h.app.active_doc_mut().unwrap().chans[0].stats = crate::app::StatRows { minmax: false, rms: false, a1: false };
-        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, 8.0 + 20.0 + 30.0);
+        assert_eq!(lane_layout(h.doc())[0].h, 8.0 + 20.0 + 30.0);
     }
 
     /// The header scales with the chrome like the rest (150 %: 8 -> 12, 20 -> 30, 30 -> 45).
@@ -3842,7 +3839,7 @@ mod menu_tests {
         let m = crate::laneheader::metrics();
         assert_eq!((m.row, m.marker_row), (30.0, 45.0));
         assert_eq!(m.need(3), 12.0 + 90.0 + 45.0);
-        assert!(lane_layout(h.doc(), h.app.y_analog)[0].h >= m.need(3));
+        assert!(lane_layout(h.doc())[0].h >= m.need(3));
         crate::dpi::set(96);
     }
 
@@ -3854,12 +3851,12 @@ mod menu_tests {
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].group = Some(7);
         d.chans[1].group = Some(7);
-        let n = lane_layout(h.doc(), h.app.y_analog).len();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let n = lane_layout(h.doc()).len();
+        let rows = lane_layout(h.doc());
         assert_eq!(rows[0].members, [ChanKey::Analog(0), ChanKey::Analog(1)]);
         assert_eq!(rows[0].h, 8.0 + 20.0 * 6.0 + 30.0, "two members of three lines (name, RMS, H1) and one toggle row");
         h.app.active_doc_mut().unwrap().chans[0].stats = crate::app::StatRows { minmax: false, rms: false, a1: false };
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         assert_eq!(rows[0].h, 8.0 + 20.0 * 4.0 + 30.0, "each member's own flags decide");
         assert_eq!(rows.len(), n);
     }
@@ -3909,7 +3906,7 @@ mod menu_tests {
     #[test]
     fn a_plot_drag_into_the_stats_panel_drops_after_the_delay() {
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let unit = |li: usize| match rows[li].key {
             Lane::Analog(i) => Some(h.doc().osc.analog[i].unit.clone()),
             _ => None,
@@ -3932,7 +3929,7 @@ mod menu_tests {
     #[test]
     fn dragging_a_channel_onto_another_lane_combines_them() {
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let unit = |li: usize| match rows[li].key {
             Lane::Analog(i) => Some(h.doc().osc.analog[i].unit.clone()),
             _ => None,
@@ -3970,7 +3967,7 @@ mod menu_tests {
     /// on its caption over another lane of the unit: nothing grouped).
     #[test]
     fn a_channel_dropped_on_a_slid_out_pane_over_the_view_drops_nowhere() {
-        let unit = |h: &Harness, li: usize| match lane_layout(h.doc(), h.app.y_analog)[li].key {
+        let unit = |h: &Harness, li: usize| match lane_layout(h.doc())[li].key {
             Lane::Analog(i) => Some(h.doc().osc.analog[i].unit.clone()),
             _ => None,
         };
@@ -3983,7 +3980,7 @@ mod menu_tests {
                 h.cover = Some((id, egui::Order::Foreground, Rect::from_min_size(Pos2::new(to.x + 100.0, to.y - 20.0), Vec2::new(300.0, 40.0))));
                 h.frame(vec![]);
             }
-            let (Lane::Analog(c0), Lane::Analog(cs)) = (lane_layout(h.doc(), h.app.y_analog)[0].key, lane_layout(h.doc(), h.app.y_analog)[same].key) else { unreachable!() };
+            let (Lane::Analog(c0), Lane::Analog(cs)) = (lane_layout(h.doc())[0].key, lane_layout(h.doc())[same].key) else { unreachable!() };
             // Release at x 200 past the stats panel, over the cover when there is one.
             let b = Pos2::new(to.x + 200.0, to.y);
             let a = h.row(0);
@@ -4008,7 +4005,7 @@ mod menu_tests {
     fn dragging_a_formula_lane_onto_a_merged_lane() {
         let mut h = Harness::new();
         assert!(h.app.append_computed(&[("X".into(), "Ub".into())]).is_some());
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let from = rows.iter().position(|r| r.key == Lane::Computed(0)).expect("the formula lane");
         let to = rows.iter().position(|r| r.key == Lane::Analog(1)).expect("a file lane");
         let rate = h.doc().osc.int_rate_hz();
@@ -4066,7 +4063,7 @@ mod menu_tests {
         h.app.paste_channels_for_merge();
         h.frame(vec![]);
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let file = rows.iter().position(|r| matches!(r.key, Lane::Analog(_))).expect("a file lane");
         let (pk, fk) = (rows[pend].key, rows[file].key);
@@ -4115,7 +4112,7 @@ mod menu_tests {
         h.app.paste_channels_for_merge();
         h.frame(vec![]);
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let pd = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_digital(j))).expect("a pasted digital lane");
         let file = rows.iter().position(|r| matches!(r.key, Lane::Analog(_))).unwrap();
         let (pdk, fk) = (rows[pd].key, rows[file].key);
@@ -4218,9 +4215,9 @@ mod menu_tests {
         h.wheel(at, -1.0, egui::Modifiers::CTRL);
         assert_eq!(h.doc().xscale.unwrap(), f0);
         h.wheel(at, 1.0, egui::Modifiers::ALT);
-        assert_eq!(h.app.y_analog, 121.0, "Alt+wheel: lane height ×1.3");
+        assert_eq!(h.doc().y_analog, 121.0, "Alt+wheel: lane height ×1.3");
         // (The lanes fill the tall test screen only when they are tall.)
-        h.app.y_analog = 600.0;
+        h.app.active_doc_mut().unwrap().y_analog = 600.0;
         h.frame(vec![]);
         h.wheel(at, -1.0, egui::Modifiers::NONE);
         assert!(h.doc().vscroll < 0.0, "plain wheel scrolls the lanes");
@@ -4436,7 +4433,7 @@ mod menu_tests {
         d.xscale = Some(1.0);
         h.frame(vec![]);
         h.frame(vec![]);
-        let row = lane_layout(h.doc(), h.app.y_analog).into_iter().find(|r| r.key == Lane::Computed(0)).expect("the formula lane");
+        let row = lane_layout(h.doc()).into_iter().find(|r| r.key == Lane::Computed(0)).expect("the formula lane");
         (h, row)
     }
 
@@ -4535,7 +4532,7 @@ mod menu_tests {
             h.frame(vec![]);
             h.frame(vec![]);
             // Marks of the channel's colour inside the first lane (the lanes of one phase share a colour).
-            let (mid, half) = (h.row(0).y, lane_layout(h.doc(), h.app.y_analog)[0].h / 2.0);
+            let (mid, half) = (h.row(0).y, lane_layout(h.doc())[0].h / 2.0);
             h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 48 && m.vertices[0].color == color && (m.vertices[0].pos.y - mid).abs() < half)).count()
         };
         assert!(own(false) > 0, "the lane with finite samples draws");
@@ -4633,7 +4630,7 @@ mod menu_tests {
         h.frame(vec![]);
         let (full, _) = h.app.view_rects.unwrap();
         let left = full.left() + h.app.view_left;
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
         // A mark is the twelve unit squares of `sample_mark` in one mesh: the sample on the divider spans x - 2 ..= x + 1.
@@ -4680,7 +4677,7 @@ mod menu_tests {
             h.wheel(at, 1.0, egui::Modifiers::CTRL);
         }
         let doc = h.doc();
-        let rows = lane_layout(doc, h.app.y_analog);
+        let rows = lane_layout(doc);
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let client_h = SCREEN.y - 16.0 - HSCROLL_H;
         let vbar = rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 > client_h;
@@ -4727,7 +4724,7 @@ mod menu_tests {
     #[test]
     fn the_vertical_scroll_bar_starts_a_column_right_of_the_plot() {
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let bars: Vec<Rect> = h
@@ -4763,12 +4760,12 @@ mod menu_tests {
     #[test]
     fn the_vertical_scroll_bars_thumb_is_sized_by_its_page() {
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let doc = h.doc();
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
-        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
         let bar = h
             .shapes
             .iter()
@@ -4959,7 +4956,7 @@ mod menu_tests {
     #[test]
     fn the_idle_vertical_thumbs_end_rows_are_paler_than_its_body() {
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let thumb = h
@@ -5017,12 +5014,12 @@ mod menu_tests {
     #[test]
     fn the_vertical_scroll_bars_thumb_reaches_the_end_and_steps_back_from_it() {
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let doc = h.doc();
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
-        let content: f32 = lane_layout(doc, h.app.y_analog).iter().map(|r| r.h).sum();
+        let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
         let bar = h
             .shapes
             .iter()
@@ -5060,7 +5057,7 @@ mod menu_tests {
     #[test]
     fn the_bars_command_position_is_gone_once_the_offset_moves_another_way() {
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let bar = h
@@ -5167,7 +5164,7 @@ mod menu_tests {
     #[test]
     fn a_rect_zoomed_curve_is_clipped_to_its_lane() {
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let (top, lh) = (8.0f32, rows[0].h);
         h.app.dispatch(Command::RectZoom);
         h.frame(vec![]);
@@ -5190,7 +5187,7 @@ mod menu_tests {
         // Tall lanes bring the vertical scroll bar; the default ones do not.
         for (y_analog, bar) in [(400.0, true), (g::Y_ANALOG_DEFAULT, false)] {
             let mut h = Harness::new();
-            h.app.y_analog = y_analog;
+            h.app.active_doc_mut().unwrap().y_analog = y_analog;
             h.frame(vec![]);
             let (full, plot) = h.app.view_rects.expect("the view was drawn");
             assert_eq!(plot.width() < full.width(), bar, "the vertical bar at {y_analog}");
@@ -5228,7 +5225,7 @@ mod menu_tests {
     fn the_horizontal_zoom_reads_the_client_width_without_the_vertical_bar() {
         use crate::oscgeom as g;
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         let (full, plot) = h.app.view_rects.expect("the view was drawn");
         assert!(plot.width() < full.width(), "the vertical bar is shown");
@@ -5236,7 +5233,7 @@ mod menu_tests {
             .find(|&n| g::fit_scale(full.width(), n) != g::fit_scale(plot.width(), n))
             .expect("a record length where the two fit scales differ");
         let mut h = cut_harness(n);
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
         let (full, plot) = h.app.view_rects.unwrap();
@@ -5363,13 +5360,13 @@ mod menu_tests {
         assert!(!texts(&h).iter().any(|t| t == "ГВ1"), "an on-screen ГВ has no label");
         // Tall lanes scrolled so lane 0 is above the view: the label hangs
         // at the top.
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.app.active_doc_mut().unwrap().vscroll = -1000.0;
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(texts(&h).iter().any(|t| t == "ГВ1"), "an out-of-view ГВ is labelled");
         h.app.active_doc_mut().unwrap().vscroll = 0.0;
-        h.app.y_analog = 93.0;
+        h.app.active_doc_mut().unwrap().y_analog = 93.0;
         // Three close visors: one merged label.
         let d = h.app.active_doc_mut().unwrap();
         let k = d.first + 40;
@@ -5522,7 +5519,7 @@ mod menu_tests {
         assert!(h.doc().chans.iter().all(|c| !c.stats.rms), "all had RMS: cleared on all");
         h.app.dispatch(Command::StatsRow(1));
         // RMS was set again: name, RMS, H1, Min and Max.
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         assert_eq!(rows[0].h, 8.0 + 20.0 * 5.0 + 30.0, "name + RMS + H1 + Min + Max and the toggle row");
         assert_eq!(rows[1].h, rows[0].h);
     }
@@ -5545,12 +5542,12 @@ mod menu_tests {
 
     /// The top of lane `li` on the screen (the central panel's margin 8, no scroll).
     fn lane_top(h: &Harness, li: usize) -> f32 {
-        8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>()
+        8.0 + lane_layout(h.doc())[..li].iter().map(|r| r.h).sum::<f32>()
     }
 
     /// The centre of lane `li`'s marker `t`, which must be shown.
     fn marker_pos(h: &Harness, li: usize, t: crate::laneheader::Marker) -> Pos2 {
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let on = crate::laneheader::markers_on(h.doc(), &rows[li].members);
         let rects = crate::laneheader::marker_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h, &on);
         rects.iter().find(|(x, _)| *x == t).expect("the marker is shown").1.center()
@@ -5609,15 +5606,15 @@ mod menu_tests {
             let mut h = Harness::new();
             let label = |h: &Harness, s: &str| texts(h).iter().any(|(t, ..)| t == s);
             assert!(!["-DC", "-1", "RMS"].iter().any(|s| label(&h, s)), "no marker with nothing on (dpi {dpi})");
-            let rows = lane_layout(h.doc(), h.app.y_analog);
+            let rows = lane_layout(h.doc());
             let h0 = rows[0].h;
             let d = h.app.active_doc_mut().unwrap();
             d.chans[0].remove_dc = true;
             d.chans[0].mode = ValueMode::Rms;
             h.frame(vec![]);
             assert!(label(&h, "-DC") && label(&h, "RMS") && !label(&h, "-1"), "only the markers that are on (dpi {dpi})");
-            assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].h, h0, "the lane does not jump");
-            let rows = lane_layout(h.doc(), h.app.y_analog);
+            assert_eq!(lane_layout(h.doc())[0].h, h0, "the lane does not jump");
+            let rows = lane_layout(h.doc());
             let m = crate::laneheader::metrics();
             assert_eq!(markers_on(h.doc(), &rows[0].members), [Marker::Dc, Marker::Rms]);
             let (dc, rms) = (marker_pos(&h, 0, Marker::Dc), marker_pos(&h, 0, Marker::Rms));
@@ -5636,7 +5633,7 @@ mod menu_tests {
             assert!(marker_pos(&h, 0, Marker::Rms).x > dc.x);
             h.button(marker_pos(&h, 0, Marker::Rms), egui::PointerButton::Primary);
             assert!(!label(&h, "RMS"));
-            assert!(markers_on(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0].members).is_empty());
+            assert!(markers_on(h.doc(), &lane_layout(h.doc())[0].members).is_empty());
         }
         crate::dpi::set(96);
     }
@@ -5672,14 +5669,14 @@ mod menu_tests {
         d.chans[2].invert = true;
         d.chans[1].mode = ValueMode::Rms;
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         assert_eq!(markers_on(h.doc(), &rows[0].members), [Marker::Invert, Marker::Rms], "any member shows the marker");
         h.button(marker_pos(&h, 0, Marker::Invert), egui::PointerButton::Primary);
         assert!(h.doc().chans.iter().take(3).all(|c| !c.invert), "every member that had it is cleared, none switched on");
         assert_eq!(h.doc().chans[1].mode, ValueMode::Rms, "the other marker is untouched");
         h.button(marker_pos(&h, 0, Marker::Rms), egui::PointerButton::Primary);
         assert!(h.doc().chans.iter().take(3).all(|c| c.mode != ValueMode::Rms));
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         assert!(markers_on(h.doc(), &rows[0].members).is_empty());
     }
 
@@ -5688,7 +5685,7 @@ mod menu_tests {
     fn the_header_rows_follow_the_stat_toggles() {
         use crate::laneheader::{lines, Stat};
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let stats = |h: &Harness| lines(h.doc(), &rows[0]).iter().map(|l| l.stat).collect::<Vec<_>>();
         assert_eq!(stats(&h), [None, Some(Stat::Rms), Some(Stat::H1)]);
         h.app.dispatch(Command::StatsRow(0));
@@ -5755,7 +5752,7 @@ mod menu_tests {
     fn the_name_takes_its_name_colour() {
         let mut h = Harness::new();
         let id = h.doc().osc.analog[0].id.clone();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let uw = crate::laneheader::lane_unit_chars(h.doc(), rows.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane"), h.doc().main_cursor);
         let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw, h.doc().main_cursor).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
@@ -5771,7 +5768,7 @@ mod menu_tests {
     fn a_discrete_row_draws_a_solid_bar_and_its_value() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
         assert_eq!(rows[li].h, 47.0);
         let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("the demo's first discrete channel turns on");
@@ -5802,7 +5799,7 @@ mod menu_tests {
     fn the_curve_colour_command_colours_a_discrete_bar() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
         let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("on somewhere");
         h.app.active_doc_mut().unwrap().main_cursor = k_on;
@@ -5834,7 +5831,7 @@ mod menu_tests {
         h.app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Analog));
         h.frame(vec![]);
         h.frame(vec![]);
-        let content: f32 = lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.h).sum();
+        let content: f32 = lane_layout(h.doc()).iter().map(|r| r.h).sum();
         assert!(content + 75.0 < 1400.0);
         assert_eq!(ruler_bottom(&h), Some(8.0 + content + band(&h)), "directly under the last lane");
         // The empty view under the ruler is not the time axis: a right click there opens nothing, on the ruler it does.
@@ -5847,7 +5844,7 @@ mod menu_tests {
         h.frame(vec![]);
         // Lanes taller than the view: pinned to the bottom.
         h.app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Analog));
-        h.app.y_analog = 650.0;
+        h.app.active_doc_mut().unwrap().y_analog = 650.0;
         h.frame(vec![]);
         h.frame(vec![]);
         assert_eq!(ruler_bottom(&h), Some(h.plot_bottom() + band(&h)), "pinned");
@@ -5972,7 +5969,7 @@ mod menu_tests {
     fn a_channel_drag_scrolls_at_the_top_and_bottom_edges() {
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         let o = h.row(0);
         h.frame(vec![egui::Event::PointerMoved(o), ev(o, true)]);
@@ -6119,7 +6116,7 @@ mod menu_tests {
         crate::dpi::set(96);
         let key = |key, pressed| egui::Event::Key { key, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
         let name_at = |h: &Harness, li: usize| {
-            let top: f32 = 8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>();
+            let top: f32 = 8.0 + lane_layout(h.doc())[..li].iter().map(|r| r.h).sum::<f32>();
             Pos2::new(30.0, top + crate::laneheader::metrics().top + crate::laneheader::metrics().row / 2.0)
         };
         let open = |h: &mut Harness, li: usize| {
@@ -6171,7 +6168,7 @@ mod menu_tests {
     }
 
     fn name_pos(h: &Harness, li: usize) -> Pos2 {
-        let top: f32 = 8.0 + lane_layout(h.doc(), h.app.y_analog)[..li].iter().map(|r| r.h).sum::<f32>();
+        let top: f32 = 8.0 + lane_layout(h.doc())[..li].iter().map(|r| r.h).sum::<f32>();
         Pos2::new(30.0, top + crate::laneheader::metrics().top + crate::laneheader::metrics().row / 2.0)
     }
 
@@ -6427,7 +6424,7 @@ mod menu_tests {
         h.frame(vec![]);
         assert!(h.app.rename_edit.is_some());
         // Scrolled so that the lane's name row is half above the view.
-        let h0 = lane_layout(h.doc(), h.app.y_analog)[0].h;
+        let h0 = lane_layout(h.doc())[0].h;
         h.app.active_doc_mut().unwrap().vscroll = -(h0 - 5.0);
         h.frame(vec![]);
         h.frame(vec![]);
@@ -6551,7 +6548,7 @@ mod menu_tests {
     fn the_level_edit_on_a_group_lane_takes_the_lane_scale() {
         use crate::comments::{Comment, CommentKind};
         let mut h = group_with_formula();
-        let hi = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0]).1;
+        let hi = row_range(h.doc(), &lane_layout(h.doc())[0]).1;
         let own = chan_range(h.doc(), 0).1;
         assert!(hi > own * 1.5, "the formula reaches further ({hi} vs {own})");
         h.app.active_doc_mut().unwrap().comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }));
@@ -6565,7 +6562,7 @@ mod menu_tests {
     fn a_level_line_on_a_group_lane_is_placed_on_the_lane_scale() {
         let mut h = group_with_formula();
         let d = h.doc();
-        let rows = lane_layout(d, h.app.y_analog);
+        let rows = lane_layout(d);
         let tops = [0.0f32];
         let ranges = [row_range(d, &rows[0])];
         let (lo, hi) = ranges[0];
@@ -6596,7 +6593,7 @@ mod menu_tests {
     /// The drawn row of a horizontal visor of value `v` on the lane at `li` (the screen's own mapping).
     fn hviz_row(h: &Harness, li: usize, v: f64) -> f32 {
         let d = h.doc();
-        let rows = lane_layout(d, h.app.y_analog);
+        let rows = lane_layout(d);
         let top: f32 = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>();
         let vr = visor_window(d, &rows[li], row_range(d, &rows[li]));
         hviz_y(v, top, rows[li].h, vr.0, vr.1)
@@ -6617,7 +6614,7 @@ mod menu_tests {
         let at = Pos2::new(h.app.view_left + 500.0, h.row(1).y);
         shift_press(&mut h, at, egui::PointerButton::Primary);
         assert!(h.doc().hviz[0].shown && h.doc().hviz[0].chan == Some(ChanKey::Computed(0)), "{:?}", h.doc().hviz[0]);
-        let (lo, hi) = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[1]);
+        let (lo, hi) = row_range(h.doc(), &lane_layout(h.doc())[1]);
         assert!((lo..=hi).contains(&h.doc().hviz[0].value), "{} in {lo}..{hi}", h.doc().hviz[0].value);
         shift_press(&mut h, at + Vec2::new(0.0, 12.0), egui::PointerButton::Secondary);
         assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(0)));
@@ -6633,7 +6630,7 @@ mod menu_tests {
     #[test]
     fn a_horizontal_visor_is_dragged_between_a_record_and_a_computed_lane() {
         let mut h = record_and_formula_lanes();
-        let v = row_range(h.doc(), &lane_layout(h.doc(), h.app.y_analog)[0]);
+        let v = row_range(h.doc(), &lane_layout(h.doc())[0]);
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(0)), value: (v.0 + v.1) / 2.0 };
         h.frame(vec![]);
         let x = h.app.view_left + 500.0;
@@ -6692,7 +6689,7 @@ mod menu_tests {
         d.chans[0].group = Some(7);
         d.computed[0].group = Some(7);
         h.frame(vec![]);
-        let lane = lane_layout(h.doc(), h.app.y_analog)[0].clone();
+        let lane = lane_layout(h.doc())[0].clone();
         assert!(lane.key == Lane::Analog(0) && lane.members.contains(&ChanKey::Computed(0)), "the record channel leads: {:?}", lane.key);
         assert!(grab(&mut h, 0), "on a non-lead member of a group lane");
         let d = h.app.active_doc_mut().unwrap();
@@ -6702,14 +6699,14 @@ mod menu_tests {
         // Reordered: the formula lane goes above the record lane.
         assert!(h.app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Computed(0)], 0));
         h.frame(vec![]);
-        assert_eq!(lane_layout(h.doc(), h.app.y_analog)[0].key, Lane::Computed(0));
+        assert_eq!(lane_layout(h.doc())[0].key, Lane::Computed(0));
         assert!(grab(&mut h, 0), "after the lane moved up");
         // Merged into one group lane with the record channel.
         let d = h.app.active_doc_mut().unwrap();
         d.chans[0].group = Some(7);
         d.computed[0].group = Some(7);
         h.frame(vec![]);
-        let row_of = lane_layout(h.doc(), h.app.y_analog).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
+        let row_of = lane_layout(h.doc()).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
         assert!(grab(&mut h, row_of), "on the group lane");
         // Hidden: no line, no grab, nothing breaks; shown again it is back.
         h.app.active_doc_mut().unwrap().computed[0].visible = false;
@@ -6719,7 +6716,7 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().computed[0].visible = true;
         h.frame(vec![]);
         h.frame(vec![]);
-        let row_of = lane_layout(h.doc(), h.app.y_analog).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
+        let row_of = lane_layout(h.doc()).iter().position(|r| r.has(ChanKey::Computed(0))).unwrap();
         assert!(grab(&mut h, row_of), "shown again");
         // Dissolving the group takes the visor back to never placed.
         h.app.active_doc_mut().unwrap().dissolve_groups(&[ChanKey::Analog(0)]);
@@ -6954,7 +6951,7 @@ mod menu_tests {
     #[test]
     fn rectangle_zoom_windows_the_lane_and_reset_zoom_clears_it() {
         let mut h = Harness::new();
-        let r0 = lane_layout(h.doc(), h.app.y_analog)[0].clone();
+        let r0 = lane_layout(h.doc())[0].clone();
         let top = 8.0;
         h.app.dispatch(Command::RectZoom);
         assert_eq!(h.app.rect_zoom, RectZoom::Armed);
@@ -7580,7 +7577,7 @@ ASCII
     fn scrolling_and_renaming_end_in_the_refresh_all() {
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let mut h = Harness::new();
-        h.app.y_analog = 400.0;
+        h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         let o = h.row(0);
         h.frame(vec![egui::Event::PointerMoved(o), ev(o, true)]);
@@ -7642,7 +7639,7 @@ ASCII
         h.app.paste_channels_for_merge();
         h.frame(vec![]);
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let o = h.row(pend) + Vec2::new(400.0, 0.0);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -7793,7 +7790,7 @@ ASCII
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
         let d = app.active_doc().unwrap();
-        let rows = lane_layout(d, app.y_analog);
+        let rows = lane_layout(d);
         let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
         let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
         let panel = crate::laneheader::panel_width_set(d, app.view_width, d.panel_w);
@@ -8122,8 +8119,8 @@ ASCII
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
                 let mut h = Harness::new();
-                h.app.y_analog = 300.0;
-                let rows = lane_layout(h.doc(), h.app.y_analog);
+                h.app.active_doc_mut().unwrap().y_analog = 300.0;
+                let rows = lane_layout(h.doc());
                 for r in &rows {
                     let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(47.0) } else { crate::dpi::zs(300.0) };
                     assert_eq!(r.h, want, "{:?} at {dpi} dpi, zoom {zoom}", r.key);
@@ -8132,10 +8129,10 @@ ASCII
                     assert_eq!(rows.iter().map(|r| r.h).collect::<Vec<_>>().first().copied(), Some(600.0), "a 300 lane is 600 high at zoom 2");
                     assert_eq!(rows.last().map(|r| r.h), Some(94.0), "a discrete row is 47 x 2");
                 }
-                assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0), h.app.y_analog), 300.0, "stored heights stay in 100 % units");
+                assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0), h.doc().y_analog), 300.0, "stored heights stay in 100 % units");
                 // The default (93) is lifted to the header's need, itself scaled.
-                h.app.y_analog = crate::oscgeom::Y_ANALOG_DEFAULT;
-                let r = &lane_layout(h.doc(), h.app.y_analog)[0];
+                h.app.active_doc_mut().unwrap().y_analog = crate::oscgeom::Y_ANALOG_DEFAULT;
+                let r = &lane_layout(h.doc())[0];
                 assert_eq!(r.h, crate::dpi::zs(93.0).max(crate::laneheader::lane_need(h.doc(), r)), "{dpi} dpi, zoom {zoom}");
             });
         }
@@ -8181,7 +8178,7 @@ ASCII
             crate::dpi::set(96);
             crate::dpi::with_zoom(zoom, || {
                 let mut h = Harness::new();
-                h.app.y_analog = 400.0;
+                h.app.active_doc_mut().unwrap().y_analog = 400.0;
                 h.frame(vec![]);
                 h.frame(vec![]);
                 let at = h.row(0);
@@ -8412,7 +8409,7 @@ ASCII
                 }
                 h.frame(vec![]);
                 h.frame(vec![]);
-                let rows = lane_layout(h.doc(), h.app.y_analog);
+                let rows = lane_layout(h.doc());
                 let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
                 let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
                 let widths: Vec<f32> = h.shapes.iter().filter_map(|c| match &c.shape { Shape::Path(p) if p.points.iter().all(|q| (q.y - mid).abs() < half) && p.points.len() > 10 => Some(p.stroke.width), _ => None }).collect();
@@ -8444,11 +8441,11 @@ ASCII
 
     /// The y of lane `li`'s bottom border in the harness's view (margin 8).
     fn border_y(h: &Harness, li: usize) -> f32 {
-        8.0 + lane_layout(h.doc(), h.app.y_analog)[..=li].iter().map(|r| r.h).sum::<f32>()
+        8.0 + lane_layout(h.doc())[..=li].iter().map(|r| r.h).sum::<f32>()
     }
 
     fn heights(h: &Harness) -> Vec<f32> {
-        lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.h).collect()
+        lane_layout(h.doc()).iter().map(|r| r.h).collect()
     }
 
     /// Presses at `from` and moves (a few frames) to `to`, the button still down.
@@ -8537,7 +8534,7 @@ ASCII
         assert!(h.app.active_doc_mut().unwrap().combine_selected());
         h.app.active_doc_mut().unwrap().selection.clear();
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let g = rows.iter().position(|r| r.members.len() == 2).expect("the group lane");
         let from = Pos2::new(60.0, border_y(&h, g) - 1.0);
         let h0 = rows[g].h;
@@ -8559,7 +8556,7 @@ ASCII
         let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
         hold(&mut h, from, from + Vec2::new(0.0, -3000.0));
         release(&mut h, from + Vec2::new(0.0, -3000.0));
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         assert_eq!(rows[0].h, crate::laneheader::lane_need(h.doc(), &rows[0]).max(crate::lanecmd::LANE_H_MIN), "no lower than the header's need");
     }
 
@@ -8634,7 +8631,7 @@ ASCII
         h.app.paste_channels_for_merge();
         h.frame(vec![]);
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_digital(j) || h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
         assert!(p >= 1 && crate::lanesize::resizable(h.doc(), &rows[p - 1]));
         let b = border_y(&h, p - 1);
@@ -8687,7 +8684,7 @@ ASCII
             d.selection = [Lane::Analog(0)].into_iter().collect();
         }
         h.frame(vec![]);
-        let li = lane_layout(h.doc(), h.app.y_analog).len() - 1;
+        let li = lane_layout(h.doc()).len() - 1;
         let at = Pos2::new(60.0, border_y(&h, li) + 1.0);
         h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
         h.frame(vec![]);
@@ -8709,7 +8706,7 @@ ASCII
             assert!((heights(&h)[0] - (before[0] + 60.0)).abs() <= 1.0 + k * 0.5, "{} against {}", heights(&h)[0], before[0] + 60.0);
             // The stored height is in 100 % units: back at 96 dpi and zoom 1 the lane is that many pixels.
             let f = h.doc().height_factor(Lane::Analog(0)).expect("a factor");
-            assert!((f * h.app.y_analog - (before[0] + 60.0) / k).abs() <= 1.0, "{f}");
+            assert!((f * h.doc().y_analog - (before[0] + 60.0) / k).abs() <= 1.0, "{f}");
         });
         crate::dpi::set(96);
     }
@@ -8860,7 +8857,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let before = analog_keys(&h);
-        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc(), h.app.y_analog)[li].h).collect();
+        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc())[li].h).collect();
         let target = Pos2::new(60.0, tops[2] + 4.0);
         drag_row_to(&mut h, 0, target);
         h.frame(vec![ev_button(target, false)]);
@@ -8881,7 +8878,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let serial = h.doc().serial;
-        let y = h.app.y_analog;
+        let y = h.doc().y_analog;
         h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0, y));
         let one = h.doc().chans[1].height;
         h.frame(vec![]);
@@ -8985,7 +8982,7 @@ ASCII
     }
 
     fn analog_keys(h: &Harness) -> Vec<ChanKey> {
-        lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.key).filter(|k| !matches!(k, Lane::Digital(_))).collect()
+        lane_layout(h.doc()).iter().map(|r| r.key).filter(|k| !matches!(k, Lane::Digital(_))).collect()
     }
 
     #[test]
@@ -8993,7 +8990,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let before = analog_keys(&h);
-        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc(), h.app.y_analog)[li].h).collect();
+        let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc())[li].h).collect();
         // The border above lane 2: a few pixels below it, inside lane 2.
         let target = Pos2::new(60.0, tops[2] + 4.0);
         drag_row_to(&mut h, 0, target);
@@ -9032,7 +9029,7 @@ ASCII
         let first = want.remove(0);
         want.push(first);
         assert_eq!(analog_keys(&h), want);
-        let all: Vec<ChanKey> = lane_layout(h.doc(), h.app.y_analog).iter().map(|r| r.key).collect();
+        let all: Vec<ChanKey> = lane_layout(h.doc()).iter().map(|r| r.key).collect();
         assert!(all[n..].iter().all(|k| matches!(k, Lane::Digital(_))), "the discrete rows stay below the analog lanes");
     }
 
@@ -9065,7 +9062,7 @@ ASCII
         // The existing combine test drops on the middles; here the zone function says so for every analog lane.
         crate::dpi::set(96);
         let h = Harness::new();
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let tops: Vec<f32> = (0..rows.len()).map(|li| border_y(&h, li) - rows[li].h).collect();
         for li in 0..rows.iter().take_while(|r| !is_discrete(h.doc(), r)).count() {
             assert_eq!(crate::lanesize::drop_zone(h.doc(), &rows, &tops, tops[li] + rows[li].h / 2.0), Some(crate::lanesize::DropZone::Lane(li)));
@@ -9453,7 +9450,7 @@ ASCII
         h.app.paste_channels_for_merge();
         h.frame(vec![]);
         h.frame(vec![]);
-        let rows = lane_layout(h.doc(), h.app.y_analog);
+        let rows = lane_layout(h.doc());
         let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
         let y = 8.0 + rows[..p].iter().map(|r| r.h).sum::<f32>() + rows[p].h / 2.0;
         let header = Pos2::new(8.0 + h.app.view_left - 2.0, y);
@@ -9475,13 +9472,13 @@ ASCII
         h.app.active_doc_mut().unwrap().digital_visible.iter_mut().for_each(|v| *v = false);
         h.frame(vec![]);
         // Make the last lane end 1 px above the plot's bottom, so its band reaches into the axis band.
-        let li = lane_layout(h.doc(), h.app.y_analog).len() - 1;
+        let li = lane_layout(h.doc()).len() - 1;
         let want = h.plot_bottom() - 1.0;
-        h.app.y_analog = ((want - 8.0) / (li + 1) as f32).floor();
+        h.app.active_doc_mut().unwrap().y_analog = ((want - 8.0) / (li + 1) as f32).floor();
         h.frame(vec![]);
-        let key = lane_layout(h.doc(), h.app.y_analog)[li].key;
-        let hh = lane_layout(h.doc(), h.app.y_analog)[li].h + (want - border_y(&h, li));
-        let y = h.app.y_analog;
+        let key = lane_layout(h.doc())[li].key;
+        let hh = lane_layout(h.doc())[li].h + (want - border_y(&h, li));
+        let y = h.doc().y_analog;
         h.app.active_doc_mut().unwrap().set_lane_heights(&[vec![key]], hh, y);
         h.frame(vec![]);
         let b = border_y(&h, li);
