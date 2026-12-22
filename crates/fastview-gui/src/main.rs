@@ -1354,8 +1354,10 @@ impl App {
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
-        // list's ▾): a press on the ribbon or the status bar leaves it there (#186).
-        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
+        // list's ▾): a press on the ribbon or the status bar leaves it there (#186). Only a control of the frame itself
+        // (the background layer): a dialog's control that lies over such a control (a scrolled dialog over the ▾) is no
+        // frame control, and would lose the focus to the modal rule below (#460).
+        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.keep_focus_rects.clear();
         self.focus_other.clear();
         let panes = self.pane_keys();
@@ -2118,15 +2120,14 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
-    /// #460: every dialog fits the work area at every display scale. Each dialog opened on a 1366 px wide screen 768 px
-    /// high (and its 728 px work area above a task bar) at 100 / 125 / 150 / 165 % lies inside it, its caption and ✕
-    /// too; a client taller than the room scrolls (`FV_DLG_FIT=1` prints each dialog's window).
-    #[test]
-    fn every_dialog_fits_the_work_area_at_every_scale() {
+    /// How a test opens a dialog on the demo record.
+    type OpenDialog = fn(&mut App);
+
+    /// A way to open each of the program's dialogs on the demo record, by name.
+    fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         use crate::diagram::DiagCmd;
         use app::Command as C;
-        type Open = fn(&mut App);
-        let dialogs: &[(&str, Open)] = &[
+        let dialogs: Vec<(&str, OpenDialog)> = vec![
             ("diagram comment", |a| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
             ("channels", |a| a.dispatch(C::ChannelsDialog)),
             ("header comment text", |a| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
@@ -2160,9 +2161,18 @@ mod window_tests {
                 a.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
             }),
         ];
+        dialogs
+    }
+
+    /// #460: every dialog fits the work area at every display scale. Each dialog opened on a 1366 px wide screen 768 px
+    /// high (and its 728 px work area above a task bar) at 100 / 125 / 150 / 165 % lies inside it, its caption and ✕
+    /// too; a client taller than the room scrolls (`FV_DLG_FIT=1` prints each dialog's window).
+    #[test]
+    fn every_dialog_fits_the_work_area_at_every_scale() {
+        let dialogs = every_dialog();
         let show = std::env::var_os("FV_DLG_FIT").is_some();
         let mut bad = Vec::new();
-        for &(name, open) in dialogs {
+        for &(name, open) in &dialogs {
             for dpi in [96u32, 120, 144, 158] {
                 for h in [768.0f32, 728.0] {
                     dpi::set(dpi);
@@ -2188,6 +2198,92 @@ mod window_tests {
         }
         dpi::set(96);
         assert!(bad.is_empty(), "outside the work area: {bad:#?}");
+    }
+
+    /// #460: in every dialog whose client scrolls at 165 % on a 728 px and a 560 px work area (the record parameters,
+    /// the program settings, the ratios, quick analysis, the frequency settings, the pair dialog, the two comment
+    /// texts; save as PDF first scrolls on 400 px and is taken there too), Tab and Shift+Tab give the focus to the stop they move to, which keeps it, and bring it into the
+    /// dialog's view: round the ring both ways (forward after the client is wheeled to its end), in every pass after
+    /// the key the focus is that stop's, and once the scroll has landed the stop lies inside the dialog below its
+    /// caption (a stop taller than the view, from its top). Stops below and above the view are reached. (The finder and the add-formula dialog are left out: their
+    /// folder / function tree keeps a focus of its own, which egui's focus does not hold.)
+    #[test]
+    fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
+        dpi::set(158);
+        let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+        let (mut below, mut above) = (0, 0);
+        let mut scrolled: Vec<String> = Vec::new();
+        for h in [728.0f32, 560.0, 400.0] {
+            for (name, open) in every_dialog() {
+                // 400 px only for the dialog that first scrolls there (save as PDF), to keep the test short.
+                if matches!(name, "finder" | "add formula") || (h < 500.0 && name != "save as PDF") {
+                    continue;
+                }
+                let name = format!("{name} at {h} px");
+                let mut app = demo(&[]);
+                open(&mut app);
+                let ctx = egui::Context::default();
+                let size = Vec2::new(1366.0, h);
+                frames(&mut app, &ctx, size, vec![vec![]; 8]);
+                // The tallest dialog shown, below its caption.
+                let win = || {
+                    let seen: Vec<egui::Id> = ctx.data(|d| d.get_temp::<(u64, Vec<egui::Id>, Vec<egui::Id>)>(egui::Id::new("fv_dlg_seen"))).map(|v| v.1).unwrap_or_default();
+                    let r = seen.iter().filter_map(|&id| ctx.memory(|m| m.area_rect(id))).max_by(|a, b| a.height().total_cmp(&b.height()))?;
+                    Some(Rect::from_min_max(Pos2::new(r.left(), r.top() + dialogs::caption_h()), r.max))
+                };
+                // Only a dialog that fills the work area's height scrolls (the system's print windows draw nothing here),
+                // and only one with tab stops is Tabbed (the channel list has none: its rows scroll in the list).
+                if win().is_none_or(|w| w.height() < size.y - 8.0 - dialogs::caption_h()) {
+                    continue;
+                }
+                let before = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to")));
+                frames(&mut app, &ctx, size, vec![tab(false), vec![]]);
+                if ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))) == before {
+                    continue;
+                }
+                scrolled.push(name.clone());
+                for shift in [true, false] {
+                    if !shift {
+                        let w = win().unwrap();
+                        let at = Pos2::new(w.left() + 6.0, w.center().y);
+                        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -10.0), modifiers: egui::Modifiers::NONE };
+                        frames(&mut app, &ctx, size, vec![vec![egui::Event::PointerMoved(at), wheel], vec![], vec![], vec![egui::Event::PointerGone], vec![]]);
+                    }
+                    for step in 0..30 {
+                        // Between passes `read_response` reports the pass before the last: after the key's pass it gives the
+                        // place the stop had before the key; after the fourth pass, its place once scrolled.
+                        let mut target = None;
+                        for (k, events) in [tab(shift), vec![], vec![], vec![]].into_iter().enumerate() {
+                            frames(&mut app, &ctx, size, vec![events]);
+                            let at = format!("{name}, shift {shift}, step {step}, pass {k}");
+                            if k == 0 {
+                                let pass = ctx.cumulative_pass_nr();
+                                target = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|t| t.1 + 1 == pass).map(|t| t.0);
+                            }
+                            let to = target.unwrap_or_else(|| panic!("{at}: Tab moved to no stop"));
+                            assert_eq!(ctx.memory(|m| m.focused()), Some(to), "{at}: the stop Tab moved to has the focus");
+                            let r = ctx.read_response(to).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the stop is not drawn"));
+                            let w = win().unwrap().expand(0.5);
+                            if k == 0 {
+                                below += usize::from(r.bottom() > w.bottom());
+                                above += usize::from(r.top() < w.top());
+                            } else if k == 3 {
+                                // A stop taller than the view (a long multi-line edit) shows from its top.
+                                let shown = if r.height() > w.height() { (w.top()..=w.top() + 8.0).contains(&r.top()) } else { w.contains_rect(r) };
+                                assert!(shown, "{at}: the focused stop {r:?} lies outside the dialog's view {w:?}");
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        for want in ["record parameters", "settings", "quick analysis", "frequency settings", "pair"] {
+            assert!(scrolled.contains(&format!("{want} at 560 px")), "{want} scrolls at 560 px and was Tabbed: {scrolled:?}");
+        }
+        assert!(scrolled.contains(&"save as PDF at 400 px".to_string()), "save as PDF scrolls at 400 px and was Tabbed: {scrolled:?}");
+        assert!(scrolled.contains(&"record parameters at 728 px".to_string()), "{scrolled:?}");
+        assert!(below > 0 && above > 0, "Tab reached stops below and above the view ({below} below, {above} above)");
+        dpi::set(96);
     }
 
     /// The dialogs draw in the language chosen (#348): the channel display, the ratios, the record parameters and the
@@ -2445,6 +2541,15 @@ mod window_tests {
             self.run(vec![egui::Event::PointerMoved(to)]);
             self.run(vec![ev(to, false)]);
             self.idle(2);
+        }
+
+        /// One more frame's painted shapes.
+        fn shapes(&mut self) -> Vec<egui::epaint::ClippedShape> {
+            let t = self.ctx.input(|i| i.time) + 0.05;
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), modifiers: self.held, ..Default::default() };
+            dialogs::take_dialog_tabs(&self.ctx, &mut raw);
+            let app = &mut self.app;
+            self.ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes
         }
 
         fn wheel(&mut self, at: Pos2) {
@@ -6382,7 +6487,7 @@ mod window_tests {
         let tab = w.app.doc_tab_rects[other].center();
         let (_, client) = w.app.view_rects.expect("the view was drawn");
         let d = &w.app.docs[first];
-        let rows = lanes::lane_layout(d, w.app.y_analog);
+        let rows = lanes::lane_layout(d);
         let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
         let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
         w.app.rect_zoom = app::RectZoom::Armed;
@@ -7326,7 +7431,7 @@ mod window_tests {
                 w.idle(3);
                 assert_eq!(w.app.active, Some(a), "{case}");
                 let (_, client) = w.app.view_rects.expect("the active group's view");
-                let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+                let rows = lanes::lane_layout(&w.app.docs[a]);
                 let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
                 if mode == "double" {
                     let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
@@ -7382,7 +7487,7 @@ mod window_tests {
             }
             w.idle(3);
             let (_, client) = w.app.view_rects.expect("the active group's view");
-            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
             w.press(Primary, at, at + Vec2::new(0.0, 30.0));
             let dragged = (w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height);
@@ -7492,6 +7597,194 @@ mod window_tests {
             assert_eq!(w.app.active, Some(a), "{case}");
             assert_eq!(w.app.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
             assert_eq!(stored(&w, o), Some(format!("{}", auto[o] + 20.0)), "{case}: the other document's width stays");
+        }
+    }
+
+    /// #464: two tab groups, the demo record in each: the lane height, the time axis's unit and the grid are each
+    /// document's own. The other group's document has taller lanes, its ruler in samples and no grid: each group draws
+    /// its own document's (the active group on the left and on the right); the vertical zoom changes the active document's height
+    /// only, and a press that activates the other group leaves both documents' values as they were. (Before, every
+    /// group drew the active document's height, unit and grid, and an activation carried them over.)
+    #[test]
+    fn each_tab_group_draws_its_own_documents_lane_height_ruler_and_grid() {
+        use egui::epaint::ColorMode::Solid;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::Demo);
+            w.idle(2);
+            // Side by side: each view is tall enough for the taller lane.
+            w.app.new_group_after(1, 0, true);
+            w.idle(3);
+            assert_eq!(w.app.group_count(), 2, "{case}");
+            let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+            let o = 1 - a;
+            let mut client = [Rect::NOTHING; 2];
+            for i in [o, a] {
+                w.app.active = Some(i);
+                w.app.touch_front();
+                w.idle(3);
+                client[i] = w.app.view_rects.expect("the active group's view").1;
+            }
+            w.app.docs[o].set_y_analog(300.0);
+            w.app.docs[o].set_ruler(app::TimeUnit::Samples, false);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            assert!((lane_h(&w, o) - lane_h(&w, a)).abs() > 50.0, "{case}: the first lanes differ in height");
+            // What each group's view draws: the first lane's bottom line, the ruler's labels in ms, the grid's lines.
+            let drawn = |w: &mut Win, i: usize| {
+                let c = client[i];
+                let (mut first_line, mut ms, mut grid) = (f32::INFINITY, 0, 0);
+                let ms_unit = format!(" {}", crate::i18n::tr("unit-ms"));
+                for s in w.shapes() {
+                    match &s.shape {
+                        egui::Shape::LineSegment { points: [p, q], stroke } if c.contains(*p) && c.contains(*q) => {
+                            if stroke.color == Solid(crate::theme::LANE_BORDER) && p.y == q.y && (p.x - c.left()).abs() < 0.5 && p.y > c.top() {
+                                first_line = first_line.min(p.y - c.top());
+                            }
+                            grid += usize::from(stroke.color == Solid(crate::theme::GRID) && p.x == q.x);
+                        }
+                        egui::Shape::Text(t) if c.contains(t.pos) => ms += usize::from(t.galley.text().ends_with(&ms_unit)),
+                        _ => {}
+                    }
+                }
+                (first_line, ms > 0, grid > 0)
+            };
+            let check = |w: &mut Win, what: &str| {
+                for (i, own) in [(a, true), (o, false)] {
+                    let (line, ms, grid) = drawn(w, i);
+                    assert!((line - lane_h(w, i)).abs() <= 1.5, "{case}, {what}: group of document {i} draws its own lane height: {line} (lane {})", lane_h(w, i));
+                    assert_eq!((ms, grid), (own, own), "{case}, {what}: group of document {i} draws its own ruler unit and grid");
+                }
+            };
+            assert_eq!(w.app.active, Some(a), "{case}");
+            check(&mut w, "the first group active");
+            // The vertical zoom with no lane selected: the active document's height only.
+            w.app.docs[a].selection.clear();
+            let y = w.app.docs[a].y_analog;
+            w.app.dispatch(app::Command::ZoomY(true));
+            assert_eq!((w.app.docs[a].y_analog, w.app.docs[o].y_analog), (crate::oscgeom::lane_zoom(y, true), 300.0), "{case}");
+            let stored = |w: &Win, i: usize| w.app.docs[i].set.tree.section("View").and_then(|s| s.attrs.get("YAnalogSize").cloned());
+            let zoomed = crate::oscgeom::lane_zoom(y, true);
+            assert_eq!(stored(&w, a), Some(format!("{}", zoomed.round() as i32)), "{case}: written into the active document's settings");
+            assert!(w.app.docs[a].set.modified, "{case}: which marks it");
+            assert_eq!(stored(&w, o), Some("300".to_string()), "{case}: the other document's stored height stays");
+            check(&mut w, "after the zoom");
+            // A press in the other group's plot activates it: neither document's values change.
+            let at = Pos2::new(client[o].right() - 40.0, client[o].top() + 20.0);
+            w.press(egui::PointerButton::Primary, at, at);
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            let values = |w: &Win, i: usize| (w.app.docs[i].y_analog, w.app.docs[i].time_unit, w.app.docs[i].show_grid);
+            assert_eq!(values(&w, o), (300.0, app::TimeUnit::Samples, false), "{case}");
+            assert_eq!(values(&w, a), (zoomed, app::TimeUnit::Milli, true), "{case}");
+            check(&mut w, "the other group active");
+        }
+    }
+
+    /// Two tab groups side by side, the demo record in each, the active one on the left or on the right: the window,
+    /// the active document `a`, the other `o`, and each document's view client rectangle. Nothing is selected; the
+    /// other document has 300 px lanes, its ruler in samples and no grid (#464).
+    fn two_groups_other_tall(active_left: bool) -> (Win, usize, usize, [Rect; 2]) {
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        assert_eq!(w.app.group_count(), 2);
+        let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+        let o = 1 - a;
+        let mut client = [Rect::NOTHING; 2];
+        for i in [o, a] {
+            w.app.active = Some(i);
+            w.app.touch_front();
+            w.idle(3);
+            client[i] = w.app.view_rects.expect("the active group's view").1;
+        }
+        for d in &mut w.app.docs {
+            d.selection.clear();
+        }
+        w.app.docs[o].set_y_analog(300.0);
+        w.app.docs[o].set_ruler(app::TimeUnit::Samples, false);
+        w.idle(2);
+        assert_eq!(w.app.active, Some(a));
+        (w, a, o, client)
+    }
+
+    /// #464: a lane-height drag in the other group's view gives the lane a factor of that document's own height: the
+    /// other document at 300 px, the active one at 93, its first lane's border dragged 30 px down (the press activates
+    /// its group) ends near 330 px; Ctrl+Z takes it back exactly, and the first document's heights and history stay.
+    /// Alt+wheel over the now inactive first group's view then changes that document's height only.
+    #[test]
+    fn a_lane_drag_and_alt_wheel_in_a_group_use_its_own_documents_height() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            let before = lane_h(&w, o);
+            assert_eq!(before, 300.0, "{case}");
+            let at = Pos2::new(client[o].left() + 50.0, client[o].top() + before - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            let f = w.app.docs[o].chans[0].height.expect("the dragged lane's factor");
+            assert!((f - 330.0 / 300.0).abs() < 0.01, "{case}: a factor of the document's own height: {f}");
+            assert!((lane_h(&w, o) - 330.0).abs() <= 1.0, "{case}: {}", lane_h(&w, o));
+            assert_eq!(w.app.docs[o].undo.len(), 1, "{case}");
+            w.held = egui::Modifiers::CTRL;
+            w.key(egui::Key::Z);
+            w.held = egui::Modifiers::NONE;
+            assert_eq!((w.app.docs[o].chans[0].height, lane_h(&w, o)), (None, before), "{case}: undone exactly");
+            let first = &w.app.docs[a];
+            assert!(first.chans.iter().all(|c| c.height.is_none()) && first.undo.is_empty() && first.redo.is_empty(), "{case}: the first document is untouched");
+            // Alt+wheel over the first group's view, which is not active now.
+            let over = Pos2::new(client[a].right() - 60.0, client[a].top() + 40.0);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+            w.held = egui::Modifiers::ALT;
+            w.run(vec![egui::Event::PointerMoved(over), wheel]);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(o), "{case}: the wheel activates nothing");
+            let ya = crate::oscgeom::lane_zoom(crate::oscgeom::Y_ANALOG_DEFAULT, true);
+            assert_eq!((w.app.docs[a].y_analog, w.app.docs[o].y_analog), (ya, 300.0), "{case}: the hovered group's document zoomed");
+        }
+    }
+
+    /// #464: the time-axis menu opened in a group's view ticks its own document's unit and grid: «Відліки» and no
+    /// «Сітка» in the other document's view, «Мілісекунди» and «Сітка» in the first one's.
+    #[test]
+    fn the_time_axis_menu_ticks_its_own_documents_unit_and_grid() {
+        use egui::PointerButton::Secondary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            for (i, unit, grid) in [(o, "rmenu-samples", false), (a, "rmenu-milliseconds", true)] {
+                let d = &w.app.docs[i];
+                let content: f32 = lanes::lane_layout(d).iter().map(|r| r.h).sum();
+                let band = crate::oscgeom::ruler_h() + if d.diff_band { crate::oscgeom::diff_band_h() } else { 0.0 };
+                let plot_bottom = (client[i].top() + content).min(client[i].bottom() - band);
+                let at = Pos2::new(client[i].center().x, plot_bottom + 5.0);
+                w.press(Secondary, at, at);
+                assert_eq!(w.app.active, Some(i), "{case}");
+                assert!(w.app.lane_menu.is_some_and(|m| m.kind == lanes::LaneMenuKind::TimeAxis), "{case}: the time-axis menu of document {i}");
+                let shapes = w.shapes();
+                let texts: Vec<(String, Rect)> = shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                        _ => None,
+                    })
+                    .collect();
+                let ticked = |label: &str| {
+                    let row = texts.iter().find(|t| t.0 == crate::i18n::tr(label)).unwrap_or_else(|| panic!("{case}: the row {label}")).1;
+                    texts.iter().any(|t| (t.0 == "•" || t.0 == "✓") && (t.1.center().y - row.center().y).abs() < 4.0)
+                };
+                for u in ["rmenu-microseconds", "rmenu-milliseconds", "rmenu-seconds", "rmenu-absolute", "rmenu-samples"] {
+                    assert_eq!(ticked(u), u == unit, "{case}: document {i}, {u}");
+                }
+                assert_eq!(ticked("rmenu-grid"), grid, "{case}: document {i}, the grid");
+                w.key(egui::Key::Escape);
+                w.idle(2);
+                assert!(w.app.lane_menu.is_none(), "{case}");
+            }
         }
     }
 
@@ -7709,7 +8002,7 @@ mod window_tests {
                 assert_eq!(w.app.active, Some(a), "{case}");
                 let (_, client) = w.app.view_rects.expect("the active group's view");
                 let d = &w.app.docs[a];
-                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let rows = lanes::lane_layout(d);
                 let top = |li: usize| client.top() + rows[..li].iter().map(|r| r.h).sum::<f32>();
                 let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
                 let xk = |k: usize| client.left() + w.app.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
@@ -7757,7 +8050,7 @@ mod window_tests {
                 }
                 if mode == "reorder" {
                     let d = &w.app.docs[a];
-                    let lanes: Vec<ChanKey> = lanes::lane_layout(d, w.app.y_analog).iter().map(|r| r.key).take(3).collect();
+                    let lanes: Vec<ChanKey> = lanes::lane_layout(d).iter().map(|r| r.key).take(3).collect();
                     assert_eq!(lanes, [ChanKey::Analog(0), ChanKey::Analog(2), ChanKey::Analog(1)], "{case}: lane 2 moved between lanes 0 and 1");
                 }
             }
@@ -7800,7 +8093,7 @@ mod window_tests {
             let (mut w, a) = setup();
             let o = 1 - a;
             let (_, client) = w.app.view_rects.expect("the active group's view");
-            let rows = lanes::lane_layout(&w.app.docs[a], w.app.y_analog);
+            let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h / 2.0);
             w.press(Secondary, at, at);
             let serial = w.app.docs[a].serial;
@@ -8340,7 +8633,7 @@ mod window_tests {
             let mut w = Win::new();
             let (rows, same) = {
                 let d = w.app.active_doc().unwrap();
-                let rows = lanes::lane_layout(d, w.app.y_analog);
+                let rows = lanes::lane_layout(d);
                 let unit = |li: usize| match rows[li].key {
                     app::ChanKey::Analog(i) => Some(d.osc.analog[i].unit.clone()),
                     _ => None,
@@ -8509,7 +8802,7 @@ mod window_tests {
         w.idle(3);
         let client = w.app.view_rects.expect("the view").1;
         let (to, c0, cs) = {
-            let rows = lanes::lane_layout(w.app.active_doc().unwrap(), w.app.y_analog);
+            let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let d = w.app.active_doc().unwrap();
             let unit = |li: usize| match rows[li].key {
                 app::ChanKey::Analog(i) => Some(d.osc.analog[i].unit.clone()),
@@ -8673,7 +8966,7 @@ mod window_tests {
             };
             assert!(freq.contains(to), "the window lies over the frequency diagram");
             let client = w.app.view_rects.expect("the view").1;
-            let rows = lanes::lane_layout(w.app.active_doc().unwrap(), w.app.y_analog);
+            let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let a = Pos2::new(client.left() + 40.0, client.top() + rows[0].h / 2.0);
             w.run(vec![egui::Event::PointerMoved(a), ev(a, true)]);
             let steps = ((to - a).length() / 6.0).ceil().max(1.0) as usize;
@@ -9637,7 +9930,7 @@ mod window_tests {
             d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Computed(0)), value: lo + (hi - lo) * 0.3 };
             d.hviz[1] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 0.0 };
         }
-        let rows = lanes::lane_layout(app.active_doc().unwrap(), app.y_analog);
+        let rows = lanes::lane_layout(app.active_doc().unwrap());
         let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
         let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
         let grip = |li: usize| Pos2::new(left / 2.0, top(li + 1) - dpi::zs(1.0));

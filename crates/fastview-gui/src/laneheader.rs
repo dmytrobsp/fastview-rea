@@ -817,7 +817,7 @@ mod tests {
             }
             let vchars = value_chars(doc);
             let narrow = panel_width_in(doc, 600.0);
-            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let rows = crate::lanes::lane_layout(doc);
             let cols = Cols::for_units(&ctx, narrow, doc, lane_unit_chars(doc, &rows[1], 0));
             assert!(cols.value_room < vchars, "the value column is cut in a narrow panel: {}", cols.value_room);
             assert_eq!(Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0)).value_room, vchars, "not in a wide one");
@@ -853,7 +853,7 @@ mod tests {
             let (doc, k) = sweep_docs().pop().expect("the E-notation document");
             let vchars = value_chars(&doc);
             assert_eq!(vchars, VALUE_CHARS_E);
-            let layout = crate::lanes::lane_layout(&doc, 150.0);
+            let layout = crate::lanes::lane_layout(&doc);
             let r = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane");
             let uw = lane_unit_chars(&doc, r, k);
             let mut checked = 0;
@@ -909,6 +909,7 @@ mod tests {
                 osc.analog[0].samples.iter_mut().for_each(|v| *v *= 1.234_567_8e15);
             }
             let mut doc = Doc::new(osc, "synthetic".into());
+            doc.y_analog = 150.0;
             for c in &mut doc.chans {
                 c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
             }
@@ -999,7 +1000,7 @@ mod tests {
                     let _ = ctx.run(egui::RawInput::default(), |_| {});
                     let m = metrics();
                     for (doc, k) in &docs {
-                        let layout = crate::lanes::lane_layout(doc, 150.0);
+                        let layout = crate::lanes::lane_layout(doc);
                         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("the first discrete lane").clone();
                         // A merged lane too: its members' units differ (the right edge and the shared column are checked).
@@ -1161,7 +1162,7 @@ lane-stat-max = Max:
                 let m = metrics();
                 let cell = mono_w(&ctx, "0", m.font.size);
                 for (doc, k) in &sweep_docs() {
-                    let layout = crate::lanes::lane_layout(doc, 150.0);
+                    let layout = crate::lanes::lane_layout(doc);
                     let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                     let panel = panel_width(doc);
                     let rows = paint_sweep(&ctx, doc, *k, &[(analog, false)], &[panel]).remove(0).2;
@@ -1178,7 +1179,7 @@ lane-stat-max = Max:
                 }
                 let demo = &sweep_docs()[0].0;
                 assert!(unit_chars(demo) < UNIT_CHARS, "the demo's units are shorter than the old four-character reserve");
-                assert!(lane_unit_chars(demo, &crate::lanes::lane_layout(demo, 150.0)[0], sweep_docs()[0].1) <= unit_chars(demo));
+                assert!(lane_unit_chars(demo, &crate::lanes::lane_layout(demo)[0], sweep_docs()[0].1) <= unit_chars(demo));
             });
         }
         crate::dpi::set(96);
@@ -1194,11 +1195,12 @@ lane-stat-max = Max:
             osc.analog[i].samples.iter_mut().for_each(|v| *v *= f);
         }
         let mut doc = Doc::new(osc, "synthetic".into());
+        doc.y_analog = 150.0;
         for c in &mut doc.chans {
             c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
         }
         let k = doc.osc.sample_count() / 3 + 7;
-        let layout = crate::lanes::lane_layout(&doc, 150.0);
+        let layout = crate::lanes::lane_layout(&doc);
         let lanes: Vec<_> = (0..2).map(|i| layout.iter().find(|r| r.has(ChanKey::Analog(i))).expect("lane").clone()).collect();
         (doc, k, lanes)
     }
@@ -1326,7 +1328,7 @@ lane-stat-max = Max:
         assert_eq!(m.name_font_in(&bare, style(true, true)).family, FontFamily::Monospace, "a bare context has no formatted faces");
         let (mut doc, k) = sweep_docs().remove(0);
         let k = &k;
-        let layout = crate::lanes::lane_layout(&doc, 150.0);
+        let layout = crate::lanes::lane_layout(&doc);
         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone();
         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("discrete").clone();
         let name = crate::lanes::lane_stats(&doc, &ChanKey::Analog(0), *k).0;
@@ -1372,7 +1374,7 @@ lane-stat-max = Max:
 
     /// The shapes of one analog header and one discrete row of `doc` (screen or print).
     fn header_shapes(ctx: &egui::Context, doc: &Doc, k: usize, print: bool) -> Vec<egui::Shape> {
-        let layout = crate::lanes::lane_layout(doc, 150.0);
+        let layout = crate::lanes::lane_layout(doc);
         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone();
         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("discrete").clone();
         let out = ctx.run(egui::RawInput::default(), |ctx| {
