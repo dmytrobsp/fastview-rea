@@ -44,9 +44,10 @@ What CASTOR does not do (yet, or on purpose) is in [docs/KNOWN-LIMITS.md](docs/K
 
 ## Formats
 
-- **COMTRADE** records: `.cfg` + `.dat` (ASCII, BINARY, binary32; the 1991, 1999 and 2013 revisions) and the
-  single-file `.cff` (2013), read and written, with the `.hdr` and the other sections that come with a record. Names
-  are read as UTF-8 or in the Cyrillic code pages (1251, 866, KOI8-R).
+- **COMTRADE** records: `.cfg` + `.dat` (ASCII, BINARY, BINARY32, FLOAT32; the 1991, 1999 and 2013 revisions) and
+  the single-file `.cff` (2013), read and written, with the `.hdr` and the other sections that come with a record.
+  Names are read as UTF-8 or in the Cyrillic code pages (1251, 866, KOI8-R). The rules CASTOR follows at each
+  revision are in [docs/comtrade.md](docs/comtrade.md).
 - **`.set`** record settings (channel colours, scales, computed channels, comments), read and written beside a record.
 - **`.fvb`** characteristic libraries: XML (UTF-8 or UTF-16) of blocks, characteristics, their parameters and
   geometry, every number an expression in the formula language. The bundled `assets/library.uk.fvb` and

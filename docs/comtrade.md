@@ -1,0 +1,156 @@
+# COMTRADE in CASTOR
+
+How CASTOR reads and writes COMTRADE records, revision by revision. The rules follow IEEE C37.111-1999 and
+IEEE C37.111-2013 / IEC 60255-24:2013; where a revision has no such rule (1991), CASTOR keeps its earlier reading.
+The code is `crates/fvb-core/src/comtrade.rs`. `Rules::of(rev_year)` holds one switch per rule, so moving a rule to
+another revision changes one line. The tests are `crates/fvb-core/tests/comtrade_2013_rules.rs` (one synthetic
+record per rule), `comtrade_2013.rs`, `formats.rs` and `record_header.rs`.
+
+## The revision
+
+The third field of the `.cfg`'s first line (`station_name,rec_dev_id,rev_year`) is the revision. If it is missing
+or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 1999, and 2013 and later as 2013.
+
+| Rule | 1991 | 1999 | 2013 |
+|---|---|---|---|
+| Missing-data markers | no | yes | yes |
+| Time axis from the rate sections, `timemult` on the stamps only | no | yes | yes |
+| Dates day / month / year | no (month first) | yes | yes |
+| ASCII data: a row is one line, an empty field is missing | no | no | yes |
+| Binary sample numbers from any start | no | no | yes |
+| `timemult`, `time_code,local_code`, `tmq_code,leapsec` by position | no | no | yes |
+
+## The `.cfg`
+
+- **Line 2**, `TT,##A,##D`. The letters A and D may be in either case.
+- **Analog lines**, `An,ch_id,ph,ccbm,uu,a,b,skew,min,max,primary,secondary,PS`. A numeric field is read by its
+  leading number, so exponent notation works (`5E-1`). PS (`P` or `S`) may be in either case. A 1991 line has
+  only the first ten fields; primary and secondary then default to 1 and PS to S. A sample's value is
+  `a · x + b`, where an SI prefix of the unit (`kV`) multiplies `a`. `min` and `max` are not used when reading.
+  `skew` is kept and written back, but the samples are not shifted by it.
+- **Digital lines**, `Dn,ch_id,ph,ccbm,y` (1991: `Dn,ch_id,y`). The normal state `y` is kept and written back.
+- **`lf`**, the line frequency.
+- **`nrates`**, then a `samp,endsamp` line per rate. `endsamp` is the number of the section's last sample, counted
+  from 1. With `nrates = 0` one `0,endsamp` line follows, and the time-stamp column is the time axis.
+- **The two time stamps** (first sample, trigger) are `date,time`, kept as written. From 1999 the date is
+  dd/mm/yyyy; in 1991 it is mm/dd/yy. If the second field is above 12 the two are swapped, so a date written the
+  other way round still reads. A two-digit year gets 2000 added. The time is `hh:mm:ss.ffffff` and may have any
+  number of fractional digits (2013 allows nanoseconds). Both fields may be empty.
+- **The data-file type**: `ASCII`, `BINARY`, `BINARY32` or `FLOAT32`, in any letter case. Any other type is
+  refused with "invalid file format". The line is written back as read.
+- **`timemult`** (from 1999) multiplies the time-stamp column only.
+- **`time_code,local_code`** (2013): the time zone of the record's stamps, and the time zone of the recording
+  site. Each is written `0`, or a sign and hours with an optional `h` and minutes (`+5`, `-5h30`). `x` or an empty
+  field means unknown. The record parameters show the stamps in UTC (the stamp less `time_code`; an unknown
+  `time_code` counts as UTC) or in the site's local time (UTC plus `local_code`; an unknown `local_code` leaves
+  the stamp in its own zone).
+- **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept and written
+  back, and nothing else uses them.
+- At 2013 the lines after the data-file type are read by position. An empty `timemult` line reads as 1, and an
+  empty time-code line keeps the time-quality line in its place.
+
+## The data file
+
+### ASCII
+
+Each row is `n,timestamp,A1…Ak,D1…Dm`. Numbers may be written in exponent notation. At 2013 a row is one line, and
+fields missing at the end of a short row are missing values. Up to 1999 the fields are taken in order wherever the
+line ends fall. A blank line, or a trailing ^Z, is not a row.
+
+### Binary
+
+All numbers are little-endian. Each record is:
+
+| Field | BINARY | BINARY32 | FLOAT32 |
+|---|---|---|---|
+| sample number | uint32 | uint32 | uint32 |
+| time stamp | uint32 | uint32 | uint32 |
+| each analog value | int16 | int32 | IEEE 754 float32 |
+| digital channels | 16 per uint16 word, the first channel in bit 0 | same | same |
+
+The record size follows from the channel counts. At 2013 the sample numbers may start anywhere. If they do not run
+on at the standard size but do at a size an older writer used, that size is taken. There are two such sizes:
+4-byte values under `BINARY` (older builds of CASTOR wrote revision-2013 records so), and a digital part packed into
+bytes. Up to 1999 the sample numbers of the first records must read 1, 2, 3, 4, and the digital part falls back to
+bytes when they do not; at 1999 a `BINARY32` record numbered otherwise is refused.
+
+### Missing data (from 1999)
+
+A missing analog sample holds the channel's previous value, and a missing first sample becomes `b`. Holding the
+value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
+with ordinary numbers; a held run reads as a constant. The markers are:
+
+| Type | Missing sample |
+|---|---|
+| ASCII | `99999`, or an empty field |
+| BINARY | −32768 (0x8000) |
+| BINARY32 | −2147483648 (0x80000000) |
+| FLOAT32 | the most negative float (−3.4028235·10³⁸, 0xFF7FFFFF), or NaN |
+| binary time stamp | 0xFFFFFFFF; the sample takes the previous sample's time |
+| ASCII time stamp | an empty field; the same |
+
+Revision 1991 has no markers: there −32768 is an ordinary value.
+
+### The time axis (from 1999)
+
+With at least one rate section and every `samp` above 0, the times come from the rate sections. The first sample is
+at 0, and each later one is 1 / samp after the one before it, at the rate of the section it belongs to. Samples
+past the last `endsamp` go on at the last rate. `timemult` does not apply here. Otherwise (`nrates = 0`, or a
+`samp` of 0) the time is the stamp × `timemult` µs, with stamps read as unsigned 32-bit numbers. Either way the
+times are rounded to whole microseconds.
+
+In 1991 an ASCII row's time is its stamp × the multiplier. A binary record's time is k / R × the multiplier, where
+R is the record's integer rate (the mean of several rates, snapped to a standard rate).
+
+## Writing
+
+- The `.cfg` is written with CR LF line ends. It has the revision as read and the analog, digital, rate and stamp
+  lines; from 1999 it also has primary / secondary / PS and `timemult`, and at 2013 the `time_code,local_code` and
+  `tmq_code,leapsec` lines as read.
+- The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
+  int32 and FLOAT32 float values. From 1999 a value never lands on a missing-data marker: it stops one step short
+  (−32767, −2147483647, the float next to the most negative one). The binary time stamp is then unsigned and
+  stops short of 0xFFFFFFFF.
+- Every type at 2013 reads back as it was written, as `.cfg` / `.dat` and as `.cff`.
+
+## `.cff` (2013)
+
+A `.cff` is one file with sections in this order:
+
+```
+--- file type: CFG ---
+--- file type: INF ---
+--- file type: HDR ---
+--- file type: DAT ASCII ---          (ASCII data, to the end of the file)
+--- file type: DAT BINARY: n ---      (BINARY32, FLOAT32 likewise; n data bytes follow)
+```
+
+- **Reading.** Section headers are found in any letter case. A section's text runs from the line after its
+  header (CR LF or LF) to the next header. The DAT byte count is the number after the colon. Without a count the
+  data runs to the end of the file. The data starts right after the header line's CR LF (or LF) and is read in the
+  type the CFG section names. A file an older build of CASTOR wrote (int32 rows under `DAT BINARY: n---` for a
+  record whose type line says `ASCII`) still reads.
+- **Writing.** Only records of revision 2013 or later can be written as `.cff`. CASTOR writes CFG, then the INF and
+  HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
+  the record's type.
+
+## Text
+
+The `.cfg` (and a `.cff`'s text) is UTF-8 when it starts with a byte order mark. A BOM-less revision-2013 file is
+UTF-8 when it is valid UTF-8 and every character is in Latin, Greek, Cyrillic, general punctuation, letter-like
+symbols, arrows or mathematical operators. Otherwise the program's encoding setting decides (Windows-1251 by
+default, or 866, KOI8-R, UTF-8). A record read as UTF-8 is written back all in UTF-8, with the BOM it came with.
+
+## What is not supported
+
+- A record with no analog channel does not open (it is refused with "invalid file format").
+- A channel's `skew` is kept but the samples are not shifted by it.
+- A BOM-less revision-2013 `.cfg` whose names use characters outside the set above (CJK, for example) is read in
+  the program's encoding, which can show those names garbled; a BOM fixes it.
+- `tmq_code` and `leapsec` are kept but not shown or used.
+
+## The standard
+
+IEEE C37.111-1999 and IEEE C37.111-2013 / IEC 60255-24:2013, "Common format for transient data exchange
+(COMTRADE) for power systems". The publishers sell the texts; a preview of the first pages of IEC 60255-24:2013 is
+public: <https://cdn.standards.iteh.ai/samples/18630/bd064b107fa141a0b814bf73e8a5c86d/IEC-60255-24-2013.pdf>.
