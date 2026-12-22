@@ -216,6 +216,23 @@ fn calc_ib_from_ia_ic_when_isolated() {
     assert!(id < 1e-6, "with computed Ib the residual should be ~0, got {id}");
 }
 
+/// A folder under the system temp directory, removed (with what it holds) when dropped, a panic included.
+struct TempDir(std::path::PathBuf);
+
+impl TempDir {
+    fn new(name: String) -> TempDir {
+        let dir = TempDir(std::env::temp_dir().join(name));
+        std::fs::create_dir_all(&dir.0).unwrap();
+        dir
+    }
+}
+
+impl Drop for TempDir {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
+}
+
 #[test]
 fn cfg_encoding_decoders() {
     // "Ua" + Cyrillic "фаза" in three single-byte code pages must decode right.
@@ -234,11 +251,12 @@ fn cfg_encoding_decoders() {
         cfg.extend_from_slice(&bytes);
         cfg.extend_from_slice(cfg_tail.as_bytes());
         // decode_text_enc is private; exercise it through a temp file + load_with.
-        let dir = std::env::temp_dir().join(format!("fvtest_{:?}", enc));
-        std::fs::create_dir_all(&dir).unwrap();
-        std::fs::write(dir.join("x.cfg"), &cfg).unwrap();
-        std::fs::write(dir.join("x.dat"), dat).unwrap();
-        let rec = comtrade::load_with(dir.join("x.cfg"), enc).expect("load");
+        // A folder of this process's own, so concurrent test runs never share the files; removed when the guard
+        // drops, a panic included.
+        let dir = TempDir::new(format!("fvtest_{:?}_{}", enc, std::process::id()));
+        std::fs::write(dir.0.join("x.cfg"), &cfg).unwrap();
+        std::fs::write(dir.0.join("x.dat"), dat).unwrap();
+        let rec = comtrade::load_with(dir.0.join("x.cfg"), enc).expect("load");
         assert_eq!(rec.analog[0].id, "фаза", "encoding {:?}", enc);
     }
 }

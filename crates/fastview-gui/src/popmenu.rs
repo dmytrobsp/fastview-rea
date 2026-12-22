@@ -178,9 +178,9 @@ pub fn area_id(base: &str, serial: u64) -> egui::Id {
 
 // The pop-up menus in the flat look (design `2026-12-09-castor-layout` §4, §3.6): white, a 1 pt `line` border,
 // radius 6, the hot row on `sunken`, a checked item's mark in `accent`, separators in `line`, ink in `text`.
-const MFC_GROUND: Color32 = crate::theme::WINDOW;
-const MFC_RULE: Color32 = crate::theme::LINE;
-const MFC_TEXT: Color32 = crate::theme::TEXT;
+const MENU_GROUND: Color32 = crate::theme::WINDOW;
+const MENU_RULE: Color32 = crate::theme::LINE;
+const MENU_TEXT: Color32 = crate::theme::TEXT;
 /// The icon ink of an enabled row.
 const ROW_ICON: Color32 = crate::theme::ICON;
 /// The image column's width: the 16 px image + 8, stretched at > 100 %.
@@ -195,19 +195,19 @@ pub fn row_pitch() -> f32 {
 }
 
 /// A popup menu's frame and image column around `add` (the rows).
-pub fn mfc_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    mfc_frame_with(ui, true, true, add)
+pub fn menu_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    menu_frame_with(ui, true, true, add)
 }
 
-/// [`mfc_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
+/// [`menu_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
 /// images and descriptions has none), and with a context menu's pixel
 /// clear above and below its rows (`pad`) or without, as a ribbon
 /// panel menu has it (e.g. the status bar's and the QAT's).
-pub fn mfc_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+pub fn menu_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     // White, a 1 pt `line` border round the rows, radius 6 (egui's stroke on the frame's edge).
     let frame = egui::Frame::none()
-        .fill(MFC_GROUND)
-        .stroke(Stroke::new(1.0f32, MFC_RULE))
+        .fill(MENU_GROUND)
+        .stroke(Stroke::new(1.0f32, MENU_RULE))
         .rounding(crate::dpi::s(crate::theme::RADIUS))
         .inner_margin(egui::Margin::same(crate::dpi::s(4.0)));
     frame
@@ -235,7 +235,7 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     use crate::oscgeom::PixelLines;
     // The menu at least as wide as its title.
     let size = crate::dpi::font(12.0);
-    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MFC_TEXT).size().x)).unwrap_or(0.0);
+    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MENU_TEXT).size().x)).unwrap_or(0.0);
     ui.set_min_width(tw + 12.0);
     let bh = crate::dpi::s(17.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, bh + 2.0), egui::Sense::hover());
@@ -243,7 +243,7 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     let band = Rect::from_x_y_ranges(w, r.top()..=r.top() + bh);
     ui.painter().rect_filled(band, 0.0, crate::theme::SUNKEN);
     crate::lanes::bold_text(ui.painter(), Pos2::new(band.left() + 5.0, band.top() + 2.0), title, egui::FontId::proportional(size), crate::theme::MUTED);
-    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A large item: its 32 px image, a bold title and the description under
@@ -253,7 +253,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     let wrap = ui.max_rect().width() - side - 21.0;
-    let gal = ui.painter().layout(desc.to_string(), font.clone(), MFC_TEXT, wrap);
+    let gal = ui.painter().layout(desc.to_string(), font.clone(), MENU_TEXT, wrap);
     let h = (s(22.0) + gal.size().y + 6.0).max(side + 16.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
@@ -262,7 +262,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
         hot_bar(ui.painter(), row);
     }
     icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
-    let ink = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let ink = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     crate::lanes::bold_text(ui.painter(), Pos2::new(row.left() + side + 11.0, row.top() + 4.0), label, font, ink);
     ui.painter().galley(Pos2::new(row.left() + side + 11.0, row.top() + s(20.0)), gal, ink);
     resp
@@ -278,7 +278,7 @@ pub fn separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A ribbon panel menu's separator: 4 px with the item spacing — the
@@ -288,7 +288,7 @@ pub fn panel_separator(ui: &mut egui::Ui) {
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 3.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// The hot item's bar: a `sunken` fill, radius 4, inset 2 px from the menu's edges.
@@ -313,7 +313,7 @@ pub fn menu_style(style: &mut egui::Style) {
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    style.visuals.override_text_color = Some(MFC_TEXT);
+    style.visuals.override_text_color = Some(MENU_TEXT);
 }
 
 /// A menu row as Win32 draws it: a check-mark column (a tick for a
@@ -359,7 +359,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     } else if !enabled && hot {
         grey_bar(ui.painter(), bar);
     }
-    let col = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let col = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
         // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
@@ -543,14 +543,16 @@ pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (P
     }
 }
 
-/// Where a popup menu at `at` may be: the window's client as far as the work area of the monitor
-/// at the menu's point reaches (the monitor whose area holds the point; a menu cannot leave the window,
-/// #209), in
+/// Where a popup menu at `at` may be: the client of the window it opens in (the main window, or an
+/// outside diagram window, #436) as far as the work area of the monitor at the menu's point reaches
+/// (the monitor whose area holds the point; a menu cannot leave the window, #209), in that window's
 /// points; the screen elsewhere.
 pub fn bounds(ctx: &egui::Context, #[cfg_attr(not(windows), allow(unused_variables))] at: Pos2) -> Rect {
     let screen = ctx.screen_rect();
     #[cfg(windows)]
-    if let Some(w) = work_in_client(ctx.pixels_per_point(), at) {
+    let window = menu_window(ctx.viewport_id(), crate::minsize::frame().map(|h| h as isize), crate::views::outside::viewport_window);
+    #[cfg(windows)]
+    if let Some(w) = window.and_then(|h| work_in_client(h, ctx.pixels_per_point(), at)) {
         let r = screen.intersect(w);
         if r.width() > 50.0 && r.height() > 50.0 {
             return r;
@@ -570,12 +572,36 @@ pub fn work_at(monitors: &[(Rect, Rect)], p: Pos2) -> Option<Rect> {
     monitors.iter().min_by(|a, b| dist(&a.0).total_cmp(&dist(&b.0))).map(|m| m.1)
 }
 
-/// The work area of the monitor at the client point `at` of our frame, in the frame's client points.
+/// The window a popup menu drawn in viewport `vp` lies in: the main window (`main`) for the main
+/// viewport, an outside diagram window (`outside` finds it by its viewport) for its own (#436); none
+/// for a viewport without a known window (its client alone then bounds the menu).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn menu_window(vp: egui::ViewportId, main: Option<isize>, outside: impl FnOnce(egui::ViewportId) -> Option<isize>) -> Option<isize> {
+    if vp == egui::ViewportId::ROOT {
+        main
+    } else {
+        outside(vp)
+    }
+}
+
+/// The work area at the client point `at` of a window whose client corner is at `origin` (screen
+/// pixels) and which draws at `ppp` pixels per point, among `monitors` (monitor rect, work rect;
+/// screen pixels; [`work_at`]), in that window's client points.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn work_in_points(monitors: &[(Rect, Rect)], origin: Pos2, ppp: f32, at: Pos2) -> Option<Rect> {
+    let k = 1.0 / ppp;
+    let pt = |r: &Rect| Rect::from_min_max(((r.min - origin) * k).to_pos2(), ((r.max - origin) * k).to_pos2());
+    let mons: Vec<(Rect, Rect)> = monitors.iter().map(|(m, w)| (pt(m), pt(w))).collect();
+    work_at(&mons, at)
+}
+
+/// The work area of the monitor at the client point `at` of window `hwnd` (ours), in its client
+/// points at `ppp`.
 #[cfg(windows)]
-fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
-    use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
+fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    let hwnd = crate::minsize::frame()?;
+    let hwnd = hwnd as HWND;
     let mut origin = POINT { x: 0, y: 0 };
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
         // SAFETY: `data` is the Vec below, alive for the enumeration.
@@ -595,10 +621,9 @@ fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
         }
         EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut found as *mut _ as LPARAM);
     }
-    let k = 1.0 / ppp;
-    let rect = |r: &RECT| Rect::from_min_max(Pos2::new((r.left - origin.x) as f32 * k, (r.top - origin.y) as f32 * k), Pos2::new((r.right - origin.x) as f32 * k, (r.bottom - origin.y) as f32 * k));
+    let rect = |r: &RECT| Rect::from_min_max(Pos2::new(r.left as f32, r.top as f32), Pos2::new(r.right as f32, r.bottom as f32));
     let mons: Vec<(Rect, Rect)> = found.iter().map(|(m, w)| (rect(m), rect(w))).collect();
-    work_at(&mons, at)
+    work_in_points(&mons, Pos2::new(origin.x as f32, origin.y as f32), ppp, at)
 }
 
 /// [`menu_origin`] for the area `id`, whose height is last pass's (an area's first pass is a hidden
@@ -859,7 +884,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let mut sub_rect = None;
     let pad = menu.pad;
     let frame_ui = |ui: &mut egui::Ui, f: &mut dyn FnMut(&mut egui::Ui)| {
-        mfc_frame_with(ui, true, pad, |ui| {
+        menu_frame_with(ui, true, pad, |ui| {
             f(ui);
             // Unpadded, the last row's 22 px bar still ends the menu.
             if !pad {
@@ -1161,7 +1186,7 @@ mod tests {
             let mut r = Rect::NOTHING;
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| {
                 let a = egui::Area::new(id).fixed_pos(Pos2::new(100.0, 0.0)).constrain(true).show(ctx, |ui| {
-                    mfc_frame(ui, |ui| {
+                    menu_frame(ui, |ui| {
                         cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
                                 mark_item_hot(ui, &format!("row {n}"), true, None, false);
@@ -1264,6 +1289,33 @@ mod tests {
         assert_eq!(work_at(&ms, Pos2::new(2500.0, 300.0)), Some(m2.1));
         assert_eq!(work_at(&ms, Pos2::new(3300.0, 900.0)), Some(m2.1), "nearest");
         assert_eq!(work_at(&[], Pos2::ZERO), None);
+    }
+
+    /// #436: a menu is kept inside the work area of the monitor the window it opens in is on, in that
+    /// window's points: the main window on a 100 % monitor, an outside diagram window on a second one
+    /// at 150 % — each maps the monitors from its own client corner at its own scale.
+    #[test]
+    fn a_menu_takes_the_work_area_of_its_own_windows_monitor_at_its_scale() {
+        // Monitor 1: 1920 × 1080 at 100 %, the taskbar 40 px; monitor 2 to its right: 2880 × 1620 at 150 %,
+        // the taskbar 72 px (pixels).
+        let m1 = (Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)), Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0)));
+        let m2 = (Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1620.0)), Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1548.0)));
+        let ms = [m1, m2];
+        // The main window's client at (100, 50) on monitor 1, at 1.0.
+        assert_eq!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(300.0, 900.0)), Some(Rect::from_min_max(Pos2::new(-100.0, -50.0), Pos2::new(1820.0, 990.0))));
+        // An outside window's client at (2400, 1200) on monitor 2, at 1.5: a menu near its foot is kept above
+        // that monitor's taskbar, 232 points below the window's corner ((1548 - 1200) / 1.5).
+        let outside = work_in_points(&ms, Pos2::new(2400.0, 1200.0), 1.5, Pos2::new(50.0, 200.0));
+        assert_eq!(outside, Some(Rect::from_min_max(Pos2::new(-320.0, -800.0), Pos2::new(1600.0, 232.0))));
+        // Read from the main window's corner and scale instead, it would be monitor 1's area, far off.
+        assert_ne!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(50.0, 200.0)), outside);
+        // The window: the main one for the main viewport, an outside diagram window for its own viewport (never
+        // the main one), none for a viewport whose window is not known.
+        let vp = crate::views::outside::viewport_id(7);
+        let known = |v: egui::ViewportId| (v == vp).then_some(0x2222);
+        assert_eq!(menu_window(egui::ViewportId::ROOT, Some(0x1111), known), Some(0x1111));
+        assert_eq!(menu_window(vp, Some(0x1111), known), Some(0x2222));
+        assert_eq!(menu_window(crate::views::outside::viewport_id(8), Some(0x1111), known), None);
     }
 
     /// The arrow's timer: a row per 80 ms, the remainder carried.

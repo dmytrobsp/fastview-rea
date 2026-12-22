@@ -12,8 +12,10 @@
 //!   and characteristic names, in every copy a diagram holds) and the «none» entry of a block list. The status fields
 //!   are remade by the status bar on the language it sees changed. A text already written (a status line, a name in a
 //!   record) stays as it was: it is data (design 6.4).
+//! * **A reload** ([`App::reload_user_languages`], #387): opening the settings reads the files again, so a translator
+//!   sees an edit without a restart and the dialog offers a file added since; problems are reported as at start.
 //! * **The template** ([`App::write_language_template`]) writes `languages/template/en.ftl` into the settings folder
-//!   and opens the folder.
+//!   and opens the folder ([`crate::shell`]).
 
 use crate::app::App;
 use crate::i18n::{self, tr, tr_args, Arg, LangIssue};
@@ -94,18 +96,6 @@ pub fn ensure_template(languages: &std::path::Path) -> bool {
     !file.exists() && i18n::write_template(&file).is_ok()
 }
 
-/// The program and arguments that show `dir` in the platform's file manager (Explorer, Finder, the desktop's opener).
-pub fn folder_command(dir: &std::path::Path) -> (&'static str, Vec<std::ffi::OsString>) {
-    let program = if cfg!(windows) {
-        "explorer.exe"
-    } else if cfg!(target_os = "macos") {
-        "open"
-    } else {
-        "xdg-open"
-    };
-    (program, vec![dir.as_os_str().to_owned()])
-}
-
 /// `Settings Parameters/Language`: the language the user chose (absent: follow the operating system).
 pub const SETTING: &str = "Language";
 
@@ -129,6 +119,23 @@ impl App {
             self.store.save();
         }
         true
+    }
+
+    /// Read the user's language files again from [`App::lang_dirs`] (#387; when the settings open): an edited key shows
+    /// at once, a new file is an available language, a removed one is gone (its language falls back to the default).
+    /// The bundled library's names follow; the problems found are reported on the status line as at start-up.
+    pub fn reload_user_languages(&mut self) {
+        let Some(dirs) = self.lang_dirs.clone() else { return };
+        let before = i18n::language();
+        let loaded = i18n::load_user_languages(&dirs);
+        let code = i18n::language();
+        if code != before {
+            self.status.clear();
+        }
+        self.relocalize_library(&code);
+        if let Some(m) = issues_text(&loaded.issues) {
+            self.status = m;
+        }
     }
 
     /// The names of the bundled library (and of the «none» entry) in the language `code`, in the full library and in
@@ -173,12 +180,11 @@ impl App {
         };
     }
 
-    /// Each frame: open the folder a command asked for (the template's).
+    /// Each frame: open the folder a command asked for (the template's) in the file manager ([`crate::shell`]; a test
+    /// only records it).
     pub fn open_requested_folder(&mut self) {
         if let Some(dir) = self.open_folder.take() {
-            // The file manager, not the browser that `open_url` hands a file:// address to.
-            let (program, args) = folder_command(&dir);
-            let _ = std::process::Command::new(program).args(args).spawn();
+            crate::shell::open_folder(&dir);
         }
     }
 }
@@ -269,13 +275,6 @@ mod tests {
     }
 
     /// The folder opens in the platform's file manager (the browser would show a directory listing).
-    #[test]
-    fn the_folder_opens_in_the_file_manager() {
-        let (program, args) = folder_command(std::path::Path::new("some dir"));
-        assert_eq!(program, if cfg!(windows) { "explorer.exe" } else if cfg!(target_os = "macos") { "open" } else { "xdg-open" });
-        assert_eq!(args, [std::ffi::OsString::from("some dir")], "the path as one argument, not an address");
-    }
-
     /// The command writes the template into the folder it is given, asks for the folder to be opened and says so in the
     /// language of the moment; a place that cannot be written gives the failure line.
     #[test]
@@ -289,13 +288,62 @@ mod tests {
         assert!(langs.join("template").join("en.ftl").is_file());
         assert_eq!(app.open_folder.as_deref(), Some(langs.as_path()));
         assert_eq!(app.status, tr_args("language-template-written", &[("path", langs.display().to_string().into())]));
-        app.open_folder = None;
+        // The frame's opening: in a test only recorded, no file manager on the screen.
+        crate::shell::clear();
+        app.open_requested_folder();
+        assert!(app.open_folder.is_none());
+        assert_eq!(crate::shell::opened(), [langs.display().to_string()]);
         std::fs::write(dir.join("blocked"), "").unwrap();
         app.write_language_template_in(Some(dir.join("blocked")));
         assert!(app.open_folder.is_none());
         assert_ne!(app.status, tr_args("language-template-written", &[("path", dir.join("blocked").display().to_string().into())]));
         app.write_language_template_in(None);
         assert!(app.status.contains(&tr("language-template-no-folder")), "{}", app.status);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #387: opening the settings reads the user's language files again: an edited key shows at once, a new file is a
+    /// language the dialog offers, a deleted one is gone (its language falls back to the default), and a broken file
+    /// is reported on the status line as at start-up. An app without the folders (a test's) reloads nothing.
+    #[test]
+    fn opening_the_settings_reloads_the_user_language_files() {
+        let _g = i18n::isolate();
+        let dir = temp("reload");
+        let (en, de) = (dir.join("en.ftl"), dir.join("de.ftl"));
+        std::fs::write(&en, "ribbon-group-file = Menu\n").unwrap();
+        init(std::slice::from_ref(&dir), Some("en"), &[]);
+        assert_eq!(tr("ribbon-group-file"), "Menu");
+        let mut app = App::new();
+        app.persist = false;
+        std::fs::write(&en, "ribbon-group-file = Menu 2\n").unwrap();
+        std::fs::write(&de, "language-name = Deutsch\nribbon-group-file = Datei\n").unwrap();
+        app.dispatch(crate::app::Command::Settings);
+        assert_eq!(tr("ribbon-group-file"), "Menu", "no folders: nothing reloaded");
+        app.show_settings = false;
+        app.lang_dirs = Some(vec![dir.clone()]);
+        app.dispatch(crate::app::Command::Settings);
+        assert!(app.show_settings);
+        assert_eq!((i18n::language(), tr("ribbon-group-file")), ("en".to_owned(), "Menu 2".to_owned()), "the edit shows");
+        assert!(i18n::available_languages().iter().any(|(c, n)| c == "de" && n == "Deutsch"), "the new file is offered");
+        assert!(app.status.is_empty(), "no problems: {}", app.status);
+        assert!(app.set_interface_language("de"));
+        // The bundled library's names in the user language (its English ones), the «none» entry included.
+        let names = |app: &App| app.full_library.blocks.iter().map(|b| b.name.clone()).collect::<Vec<_>>();
+        let none = |app: &App| app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
+        let en_names = names(&app);
+        assert!(en_names.iter().all(|n| !n.chars().any(|c| ('\u{400}'..='\u{4ff}').contains(&c))), "no Cyrillic: {en_names:?}");
+        assert_eq!(none(&app), "None");
+        std::fs::remove_file(&de).unwrap();
+        std::fs::write(dir.join("xx.ftl"), "language-name = { \n").unwrap();
+        app.show_settings = false;
+        app.dispatch(crate::app::Command::Settings);
+        assert_eq!(i18n::language(), "uk", "the deleted language falls back to the default");
+        assert!(app.status.contains("xx.ftl"), "the broken file is reported: {}", app.status);
+        // The library's names followed the language back to Ukrainian, as a fresh app's are.
+        let uk_names = names(&App::new());
+        assert_ne!(uk_names, en_names);
+        assert_eq!(names(&app), uk_names, "the bundled library renamed on the reload");
+        assert_eq!(none(&app), "Немає");
         let _ = std::fs::remove_dir_all(&dir);
     }
 

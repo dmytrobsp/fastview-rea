@@ -514,7 +514,7 @@ impl App {
         let own_hdr = d.hdr_text();
         let own = HeaderSide { title: &d.title(), station: &d.osc.station, block: &d.osc.device, start: &own_start, comment: &own_hdr };
         let other = HeaderSide { title: &rec.title, station: &rec.station_id, block: &rec.block_id, start: &rec.start_time, comment: &rec.hdr_file };
-        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr));
+        d.hdr = Some(merged_header(&own, &other, &crate::i18n::tr_with));
         d.hdr_cp = crate::setfile::cp_of(1);
         d.hdr_pasted = true;
         d.merge_offset = 0.0;

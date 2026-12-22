@@ -200,7 +200,7 @@ impl App {
             open = false;
         }
         // The one selected window becomes active, the dialog
-        // ends (IDOK).
+        // ends (OK).
         if activate && dlg.sel.len() == 1 {
             if let Some(i) = dlg.sel.first().and_then(|&s| self.doc_by_serial(s)) {
                 self.dispatch(crate::app::Command::ActivateDoc(i));

@@ -58,6 +58,7 @@ a temporary adapter on the `Default Switch` (a few seconds of network, then remo
 provisions the guest as `clone.sh` does (records, harness, ours) and makes the disk read-only. Files in
 `$env:USERPROFILE\fastview-vm` (`FV_VMROOT`): `fv-base.vhdx` and `fv-base.cred.xml` (the guest credential, encrypted
 with your Windows user's DPAPI key: only you on this PC read it).
+Switches of `hyperv-base.ps1`: `-Iso` (required), `-Records` (default `FV_RECORDS`, else `Downloads` in your profile; `hyperv.ps1 new` does not read it: the records are in the base, and a clone inherits them), `-Ours`, `-Root` (default `FV_VMROOT`), `-Name` (default `fv-base`), `-Harness`, `-ActivationSwitch` (default `Default Switch`), `-NoActivate` (skip the activation; the evaluation then expires sooner), `-KeepOnFail` (leave a failed build for a look; it prints the commands that remove it), `-Cpus`, `-Memory`, `-DiskSize`, `-InstallTimeoutMin`.
 Never start or change the base after that. To test the script itself, build under another `-Name` and `-Root`.
 
 **The commands** are `clone.sh`'s, with the same environment (`FV_CLONE` = a state file naming the clone, one per

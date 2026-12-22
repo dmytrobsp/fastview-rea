@@ -1636,7 +1636,11 @@ impl App {
         let Some(ai) = self.active else { return };
         let (time_unit, show_grid, y_analog) = (self.time_unit, self.show_grid, self.y_analog);
         let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, Sense::click_and_drag());
+        // The view's id is its document's, not the next automatic one: the groups are drawn with the active one last, so
+        // an automatic id changes when a press in another group activates it, and that press would find the view
+        // without a hover of the frame before (a grip there would not take it, #456).
+        ui.advance_cursor_after_rect(full);
+        let resp = ui.interact(full, egui::Id::new(("fv_lanes_view", self.docs[ai].serial)), Sense::click_and_drag());
         self.view_width = full.width();
         {
             let pref = self.xscale_pref;
@@ -1663,7 +1667,7 @@ impl App {
         // ---- layout ----
         let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
         let rows = lane_layout(doc, y_analog);
-        let left_w = crate::laneheader::panel_width_set(doc, full.width(), self.panel_w);
+        let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
         self.view_left = left_w;
         let content_h: f32 = rows.iter().map(|r| r.h).sum();
         // Each window scroll bar only while there is something to scroll
@@ -1945,7 +1949,7 @@ impl App {
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
             actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
         } else if let Some(p) = edge_press {
-            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: self.panel_w }));
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
         }
         // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
         // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
@@ -2625,7 +2629,8 @@ impl App {
                 }
                 Act::PanelStart(p) => self.panel_resize = Some(p),
                 Act::PanelWidth(w) => {
-                    self.panel_w = Some(w);
+                    // The drag acts only in its own document's view: this document.
+                    d.set_panel_w(Some(w));
                     self.last_grip = None;
                     if let Some(r) = &mut self.panel_resize {
                         r.engaged = true;
@@ -2633,12 +2638,13 @@ impl App {
                 }
                 Act::PanelEnd => {
                     if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
-                        self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, self.panel_w));
+                        let after = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| d.panel_w);
+                        self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, after));
                     }
                 }
                 Act::PanelReset => {
-                    let serial = d.serial;
-                    let before = self.panel_w.take();
+                    let (serial, before) = (d.serial, d.panel_w);
+                    d.set_panel_w(None);
                     self.push_view_step(serial, crate::lanesize::ViewStep::panel(before, None));
                 }
                 Act::ClearSelection => d.selection.clear(),
@@ -2950,7 +2956,7 @@ impl App {
             .fixed_pos(crate::popmenu::menu_pos(ctx, menu_id, menu.pos, None))
             .constrain_to(crate::popmenu::bounds(ctx, menu.pos))
             .show(ctx, |ui| {
-                crate::popmenu::mfc_frame(ui, |ui| {
+                crate::popmenu::menu_frame(ui, |ui| {
                     crate::popmenu::cut_to_screen(ui, menu_id, menu.pos, None, |ui| {
                         let mut pick = |c: MenuCmd| chosen = Some(c);
                         match menu.kind {
@@ -3386,7 +3392,7 @@ fn diagram_submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, 
         .fixed_pos(at)
         .constrain_to(crate::popmenu::bounds(&ctx, at))
         .show(&ctx, |ui| {
-            crate::popmenu::mfc_frame(ui, |ui| {
+            crate::popmenu::menu_frame(ui, |ui| {
                 for (i, r) in rows.iter().enumerate() {
                     // The submenu's rows: hot and picked by its own keys, not counted among the menu's.
                     let hot = k.in_sub && k.sub_hot == Some(i);
@@ -6341,7 +6347,7 @@ mod menu_tests {
     fn a_press_in_the_rename_field_over_the_panel_edge_starts_no_panel_drag() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        h.app.panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
+        h.app.active_doc_mut().unwrap().panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
         h.frame(vec![]);
         h.frame(vec![]);
         h.app.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
@@ -7796,7 +7802,7 @@ ASCII
         let rows = lane_layout(d, app.y_analog);
         let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
         let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
-        let panel = crate::laneheader::panel_width_set(d, app.view_width, app.panel_w);
+        let panel = crate::laneheader::panel_width_set(d, app.view_width, d.panel_w);
         let shown = crate::laneheader::shown_name(&ctx, d, rows[0].key, false, &name, panel, unit_w, d.main_cursor);
         assert!(shown.0.is_empty() && shown.1, "the name is cut to nothing in a {panel} px panel: {shown:?}");
         let m = crate::laneheader::metrics();
@@ -8716,12 +8722,12 @@ ASCII
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
             let auto = h.app.view_left;
-            h.app.panel_w = Some(auto + 40.0);
+            h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
             h.button(at, egui::PointerButton::Primary);
             h.button(at, egui::PointerButton::Primary);
-            assert_eq!(h.app.panel_w, None, "dx {dx}");
+            assert_eq!(h.doc().panel_w, None, "dx {dx}");
             assert!(!h.doc().v_shown[0], "dx {dx}");
         }
     }
@@ -8829,7 +8835,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(60.0, 0.0));
         assert_eq!(h.app.view_left, auto + 60.0, "live");
         release(&mut h, from + Vec2::new(60.0, 0.0));
-        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         // The cap: 40 % of the view.
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(4000.0, 0.0));
@@ -8840,12 +8846,12 @@ ASCII
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(-4000.0, 0.0));
         release(&mut h, from + Vec2::new(-4000.0, 0.0));
-        assert_eq!(h.app.panel_w, Some(crate::lanesize::PANEL_DRAG_MIN));
+        assert_eq!(h.doc().panel_w, Some(crate::lanesize::PANEL_DRAG_MIN));
         // A double click on the edge: automatic again.
         let at = Pos2::new(edge(&h) - 1.0, 120.0);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         assert_eq!(h.app.view_left, auto);
     }
 
@@ -8863,7 +8869,7 @@ ASCII
         let from = Pos2::new(left, 120.0);
         hold(&mut h, from, from + Vec2::new(40.0, 0.0));
         release(&mut h, from + Vec2::new(40.0, 0.0));
-        assert_eq!(h.app.panel_w, None, "the visor was grabbed, not the edge");
+        assert_eq!(h.doc().panel_w, None, "the visor was grabbed, not the edge");
     }
 
     // ---- #394: the grips' changes are undo steps ----
@@ -8936,23 +8942,23 @@ ASCII
         let from = edge(&h);
         hold(&mut h, from, from + Vec2::new(60.0, 0.0));
         release(&mut h, from + Vec2::new(60.0, 0.0));
-        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         assert_eq!(h.doc().undo.len(), 1, "one step for the whole drag");
         idle(&mut h, 0.5);
         let at = edge(&h);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert_eq!((h.app.panel_w, h.doc().undo.len()), (None, 2));
+        assert_eq!((h.doc().panel_w, h.doc().undo.len()), (None, 2));
         h.app.undo();
-        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         h.app.undo();
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         h.frame(vec![]);
         assert_eq!(h.app.view_left, auto);
         h.app.redo();
-        assert_eq!(h.app.panel_w, Some(auto + 60.0));
+        assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         h.app.redo();
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         assert!(h.doc().redo.is_empty());
     }
 
@@ -9004,9 +9010,9 @@ ASCII
         h.app.dispatch(Command::Redo);
         assert_eq!(h.doc().chans[0].height, None, "no redo during the panel drag");
         release(&mut h, edge + Vec2::new(40.0, 0.0));
-        assert!(h.app.panel_w.is_some() && h.doc().redo.is_empty());
+        assert!(h.doc().panel_w.is_some() && h.doc().redo.is_empty());
         h.app.undo();
-        assert_eq!((h.app.panel_w, h.doc().chans[1].height), (None, one));
+        assert_eq!((h.doc().panel_w, h.doc().chans[1].height), (None, one));
     }
 
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
@@ -9211,7 +9217,7 @@ ASCII
         // The panel's edge: the automatic width stays; the header press selects the lane at that height.
         let at = Pos2::new(8.0 + h.app.view_left - 1.0, h.row(1).y);
         click(&mut h, at);
-        assert_eq!(h.app.panel_w, None);
+        assert_eq!(h.doc().panel_w, None);
         assert_eq!(h.doc().selection, [Lane::Analog(1)].into_iter().collect());
         assert!(!h.doc().set.modified && heights(&h) == before);
         // A still click on the border in the plot does nothing: the resize cursor was showing, so no visor is placed.
@@ -9501,7 +9507,7 @@ ASCII
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
             let auto = h.app.view_left;
-            h.app.panel_w = Some(auto + 40.0);
+            h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
             h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
@@ -9514,7 +9520,7 @@ ASCII
             }
             h.frame(vec![]);
             h.button(at, egui::PointerButton::Primary);
-            assert_eq!(h.app.panel_w, None, "dx {dx}");
+            assert_eq!(h.doc().panel_w, None, "dx {dx}");
         }
     }
 

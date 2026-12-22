@@ -33,6 +33,21 @@ pub fn legacy_dir() -> Option<PathBuf> {
     Some(config_base()?.join("fastview-rea"))
 }
 
+/// The folder the settings folders live in: `%APPDATA%`, else `$XDG_CONFIG_HOME`, else `~/.config`. In a test a
+/// folder of the test process's own under the system temp directory ([`test_base`]), so no test reads or writes the
+/// user's settings, language files or template.
+#[cfg(test)]
+fn config_base() -> Option<PathBuf> {
+    Some(test_base())
+}
+
+/// Tests: the folder that stands for `%APPDATA%` (`<temp>/castor-test-<process id>`).
+#[cfg(test)]
+pub fn test_base() -> PathBuf {
+    std::env::temp_dir().join(format!("castor-test-{}", std::process::id()))
+}
+
+#[cfg(not(test))]
 fn config_base() -> Option<PathBuf> {
     std::env::var_os("APPDATA")
         .map(PathBuf::from)

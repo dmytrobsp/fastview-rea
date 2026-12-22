@@ -263,6 +263,12 @@ def git_out(*args):
     return r.stdout.strip() if r.returncode == 0 else ""
 
 
+def git_line(*args):
+    """git's output without its final newline only (blanks inside or at the ends of a value are kept), or ""."""
+    r = subprocess.run(["git", *args], capture_output=True, encoding="utf-8", errors="surrogateescape")
+    return r.stdout.rstrip("\r\n") if r.returncode == 0 else ""
+
+
 def names_base(tip, start=None):
     """The commit the names rule diffs TIP against. The cut: NAMES_SINCE when TIP descends from it, otherwise their
     merge base (a branch made from an older commit: only its own changes count). START's merge base with TIP when it
@@ -296,17 +302,18 @@ def check_names_since(tip, start, where, problems):
 
 
 def comment_chars():
-    """The characters git's comment lines may start with: core.commentChar (`#` by default; with `auto`, git picks
-    one of these, so any of them)."""
-    c = git_out("config", "core.commentChar")
-    return "#;@!$%^&|:" if c == "auto" else (c or "#")
+    """The prefixes git's comment lines may start with, a tuple: core.commentString (git 2.45 and later, any string;
+    it wins over core.commentChar), else core.commentChar (`#` by default). With `auto`, git picks one character
+    of these, so any of them."""
+    c = git_line("config", "core.commentString") or git_line("config", "core.commentChar")
+    return tuple("#;@!$%^&|:") if c == "auto" else (c or "#",)
 
 
 def check_message(text, where, problems, comments=None):
     """A commit message. Stored (COMMENTS None): every line, as git keeps it. Being written (the commit-msg hook):
     git's comment lines (starting with one of COMMENTS) are skipped, and everything below a scissors line."""
     for n, line in enumerate(text.split("\n"), 1):
-        if comments and line[:1] in comments:
+        if comments and line.startswith(comments):
             if ">8" in line and "-----" in line:
                 break
             continue
@@ -314,13 +321,30 @@ def check_message(text, where, problems, comments=None):
             problems.append(f"{where}: a dropped name in the commit message, line {n}")
 
 
+def staged_is_gitlink(path):
+    """Whether the staged PATH is a gitlink (mode 160000, a submodule)."""
+    try:
+        return git("ls-files", "--stage", "-z", "--", path).startswith("160000 ")
+    except (UnicodeError, ValueError, OSError, subprocess.CalledProcessError):
+        return False
+
+
 def check_staged(problems):
     e = git("config", "user.email").strip()
     if not email_ok(e):
         problems.append("git config user.email is not an approved address for this repository")
     for line in git("diff", "--cached", "--name-only", "--diff-filter=AMR", "-z").split("\0"):
+        if line and staged_is_gitlink(line):
+            continue  # a submodule's commit id: there is no content in this repository to check
         if line:
-            size = int(git("cat-file", "-s", f":{line}").strip())
+            try:
+                size = int(git("cat-file", "-s", f":{line}").strip())
+            except (UnicodeError, ValueError, OSError, subprocess.CalledProcessError):
+                # A path git printed that this platform cannot pass back (Windows: bytes that are not UTF-8, a CR):
+                # it cannot be sized, so it cannot be checked, so the commit fails with this, not a traceback.
+                problems.append(f"staged: the path {ascii(line)} cannot be read here (its name has a character this "
+                                "system cannot pass on; rename the file)")
+                continue
             check_path(line, size, "staged", problems)
     # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
     diff = git("diff", "--cached", *PATCH, "-M", "-U0")

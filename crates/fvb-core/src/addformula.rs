@@ -609,7 +609,7 @@ impl NameError {
 
 /// The first rule of the name control: an empty text or one
 /// starting with a digit fails (the bad-name message; the typed name is not taken).
-pub fn ddx_name_ok(text: &str) -> bool {
+pub fn name_first_char_ok(text: &str) -> bool {
     !text.chars().next().is_none_or(|c| c.is_ascii_digit())
 }
 

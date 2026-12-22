@@ -1,0 +1,14 @@
+# Starting another program or opening an address goes through `crate::shell` (fastview-gui/src/shell.rs) only: a test
+# then records the request instead of putting a window on the screen. The few other places that must run a program
+# carry an `#[allow(clippy::disallowed_methods)]` with the reason next to it.
+disallowed-methods = [
+    { path = "std::process::Command::spawn", reason = "start programs through crate::shell (tests must not start any)" },
+    { path = "std::process::Command::status", reason = "start programs through crate::shell (tests must not start any)" },
+    { path = "std::process::Command::output", reason = "start programs through crate::shell (tests must not start any)" },
+    { path = "egui::Context::open_url", reason = "open addresses through crate::shell::open_url (tests must not open any)" },
+    # The same doors opened another way. Each exists on one platform only, so the path may not resolve on the others.
+    { path = "std::os::unix::process::CommandExt::exec", reason = "start programs through crate::shell (tests must not start any)", allow-invalid = true },
+    { path = "windows_sys::Win32::UI::Shell::ShellExecuteW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
+    { path = "windows_sys::Win32::UI::Shell::ShellExecuteExW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
+    { path = "windows_sys::Win32::System::Threading::CreateProcessW", reason = "start programs through crate::shell (tests must not start any)", allow-invalid = true },
+]

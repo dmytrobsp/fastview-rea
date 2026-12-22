@@ -139,7 +139,8 @@ pub enum ExprError {
 }
 
 impl ExprError {
-    /// The key of the message in the interface languages (`formula-error-*`).
+    /// The key of the message box text in the interface languages (`formula-message-*`, with the parameters
+    /// [`FormulaError::text`] gives).
     pub fn key(&self) -> &'static str {
         match self {
             ExprError::UnexpectedEof
@@ -147,23 +148,24 @@ impl ExprError {
             | ExprError::Expected(_)
             | ExprError::UnknownFunction(_)
             | ExprError::Trailing
-            | ExprError::NonIntegerPower => "formula-error-syntax",
-            ExprError::UnknownIdent(_) => "formula-error-variable",
-            ExprError::ArgCount(..) => "formula-error-arg-count",
-            ExprError::NeedsChannel(_) => "formula-error-needs-channel",
-            ExprError::BadChannelName(_) => "formula-error-bad-channel-name",
-            ExprError::NotDefined { .. } => "formula-error-not-defined",
-            ExprError::InvalidResult => "formula-error-invalid-result",
+            | ExprError::NonIntegerPower => "formula-message-syntax",
+            ExprError::UnknownIdent(_) => "formula-message-variable",
+            ExprError::ArgCount(..) => "formula-message-arg-count",
+            ExprError::NeedsChannel(_) => "formula-message-needs-channel",
+            ExprError::BadChannelName(_) => "formula-message-bad-channel-name",
+            ExprError::NotDefined { .. } => "formula-message-not-defined",
+            ExprError::InvalidResult => "formula-message-invalid-result",
         }
     }
 }
 
 /// An [`ExprError`] together with the formula text it came from, displayed
-/// as the message box shows it: "<formula>: <message>", except
-/// [`ExprError::ArgCount`] / [`ExprError::NeedsChannel`], built as "<message>: '<formula>'",
+/// as the message box shows it: in Ukrainian and English "<formula>: <message>", except
+/// [`ExprError::ArgCount`] / [`ExprError::NeedsChannel`], "<message>: '<formula>'",
 /// and [`ExprError::BadChannelName`], the bare message (the resolver throws it with
 /// no text; «Швидкий аналіз»
-/// with a formula on a name the record no longer has).
+/// with a formula on a name the record no longer has). The order is each language's: one message per error with the
+/// formula as a parameter ([`FormulaError::text`]).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub struct FormulaError {
     pub formula: String,
@@ -171,14 +173,13 @@ pub struct FormulaError {
 }
 
 impl FormulaError {
-    /// The message box text in the interface language (`tr` makes the `formula-error-*` keys).
-    pub fn text(&self, tr: crate::Tr) -> String {
-        let message = tr(self.error.key());
+    /// The message box text in the interface language: `tr` makes the [`ExprError::key`] message with the parameter
+    /// `formula` (the formula's text), and for [`ExprError::NotDefined`] `owner` (the definition's name) and `ident`
+    /// (the name it may not use).
+    pub fn text(&self, tr: crate::TrArgs) -> String {
         match &self.error {
-            ExprError::ArgCount(..) | ExprError::NeedsChannel(_) => format!("{message}: '{}'", self.formula),
-            ExprError::BadChannelName(_) => message,
-            ExprError::NotDefined { owner, ident } => format!("{owner}: '{ident}' -  {message}"),
-            _ => format!("{}: {message}", self.formula),
+            ExprError::NotDefined { owner, ident } => tr(self.error.key(), &[("owner", owner.as_str().into()), ("ident", ident.as_str().into())]),
+            _ => tr(self.error.key(), &[("formula", self.formula.as_str().into())]),
         }
     }
 }
