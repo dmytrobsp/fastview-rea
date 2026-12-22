@@ -891,3 +891,24 @@ fn every_cfg_number_goes_back_in_full() {
         }
     }
 }
+
+/// Whole numbers below 10¹⁵ go out in plain digits; larger ones keep the shortest exact `%g`; a value that is not
+/// finite is never written: it goes out as 0 (a = +inf is saved and read back as 0, not as `1.#INF` → 1).
+#[test]
+fn whole_and_non_finite_numbers_in_the_cfg() {
+    for (v, t) in [(1e6, "1000000"), (1.5e6, "1500000"), (2e6, "2000000"), (1234567.0, "1234567"), (-0.0, "0"), (1000.0, "1000")] {
+        assert_eq!(comtrade::fmt_exact(v), t);
+    }
+    let big = comtrade::fmt_exact(1e15);
+    assert_eq!(big.parse::<f64>().unwrap(), 1e15, "{big}");
+    for v in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
+        assert_eq!(comtrade::fmt_exact(v), "0");
+    }
+    let mut rec = parse(&cfg("2013", 1, 0, &one_rate(2), "ASCII", TAIL_2013), b"1,0,4\r\n2,1000,6\r\n").unwrap();
+    rec.analog[0].a = f64::INFINITY;
+    rec.analog[0].skew = 2e6;
+    let (c, d) = write(&rec, Encoding::Cp1251);
+    let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
+    assert!(c.contains(",V,0,1,2000000,"), "{c}");
+    assert_eq!((parse(&c, &d).unwrap().analog[0].a, parse(&c, &d).unwrap().analog[0].skew), (0.0, 2e6));
+}

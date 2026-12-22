@@ -519,8 +519,17 @@ fn written_format(osc: &Oscillogram) -> DataFormat {
 /// `v` exactly: a whole number stays whole («1000»), 3333.3333 is not cut to
 /// 3333.33. Every number of the `.cfg` is written so (a, b, skew, the ratios,
 /// the line frequency, the rates, the time multiplier), so a saved record
-/// reads back with the same fields, values and time axis.
-fn fmt_exact(v: f64) -> String {
+/// reads back with the same fields, values and time axis. A whole number
+/// below 10¹⁵ is written in plain digits («1000000», not «1e+06»). A value
+/// that is not finite (NaN, ±inf) is never written: it goes out as «0».
+pub fn fmt_exact(v: f64) -> String {
+    if !v.is_finite() {
+        return "0".into();
+    }
+    if v.fract() == 0.0 && v.abs() < 1e15 {
+        // `+ 0.0`: −0 is written «0».
+        return format!("{:.0}", v + 0.0);
+    }
     (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
 }
 
