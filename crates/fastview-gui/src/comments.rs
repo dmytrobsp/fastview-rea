@@ -257,14 +257,14 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
         CommentKind::Moment { pos } => {
             let x = (geo.x_of)(pos as f64);
             bubble(p, Pos2::new(x - zs(3.0), geo.top + zs(16.0)), col);
-            p.vline(x, geo.top + zs(30.0)..=geo.v_bottom, Stroke::new(if sel { zs(3.0) } else { crate::oscgeom::line_w() }, col));
+            p.vline(x, geo.top + zs(30.0)..=geo.v_bottom, Stroke::new(if sel { crate::dpi::zline(3.0) } else { crate::oscgeom::line_w() }, col));
             Pos2::new(x + zs(3.0), geo.top + zs(30.0))
         }
         CommentKind::Level { chan, value, from, to } => {
             let ly = (geo.value_y)(chan, value)?;
             let y = ly.draw;
             let (x1, x2) = ((geo.x_of)(from.min(to) as f64), (geo.x_of)(from.max(to) as f64));
-            p.hline(x1..=x2, y, Stroke::new(zs(3.0), col));
+            p.hline(x1..=x2, y, Stroke::new(crate::dpi::zline(3.0), col));
             // The ends: dots about 10 px across.
             for x in [x1, x2] {
                 p.circle(Pos2::new(x, y), zs(4.0), Color32::from_rgb(255, 0, 0), Stroke::new(crate::oscgeom::line_w(), col));
@@ -289,7 +289,7 @@ fn draw(p: &egui::Painter, c: &Comment, sel: bool, geo: &Geo, font: &FontId) -> 
         CommentKind::Area { chan_from, chan_to, from, to } => {
             let r = area_rect(from, to, chan_from, chan_to, geo)?;
             p.rect_filled(r, 0.0, crate::theme::alpha(255, 0, 0, 64));
-            p.rect_stroke(r, 0.0, Stroke::new(zs(3.0), col));
+            p.rect_stroke(r, 0.0, Stroke::new(crate::dpi::zline(3.0), col));
             if !c.hidden {
                 p.text(Pos2::new(r.left() + zs(5.0), r.bottom() - zs(5.0)), Align2::LEFT_BOTTOM, c.info(geo.us, geo.abs), font.clone(), TEXT);
             }

@@ -268,12 +268,13 @@ impl OscView<'_> {
                 // The run ends and the ticks are whole pixels of the channel area's scale (design §2).
                 let px = g::DigitalPx::now();
                 let shapes = g::digital_shapes(&on, s.len(), first, f, plot_right - left, px);
+                // On whole device pixels (off Windows at egui's fractional scale too, #383).
                 for (a, b) in shapes.runs {
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1)), 0.0, fill);
+                    pp.rect_filled(g::device_rect(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1))), 0.0, fill);
                 }
                 for t in shapes.ticks {
                     let x = left + px.tick_left(t);
-                    pp.rect_filled(Rect::from_min_max(Pos2::new(x, span.0), Pos2::new(x + px.w, span.1)), 0.0, fill);
+                    pp.rect_filled(g::device_rect(Rect::from_min_max(Pos2::new(x, span.0), Pos2::new(x + px.w, span.1))), 0.0, fill);
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
@@ -378,7 +379,7 @@ impl OscView<'_> {
         let on = |i: usize| own.get(i).map_or(d.samples.get(i).copied().unwrap_or(false), |v| *v != 0.0);
         let px = g::DigitalPx::now();
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs, px.tail) {
-            pp.rect_filled(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1)), 0.0, fill);
+            pp.rect_filled(g::device_rect(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1))), 0.0, fill);
         }
         paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
     }
@@ -772,8 +773,13 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
     // Whole pixels, unfeathered, the point rounded as the line's (`oscgeom::aliased_runs`). The line's pen of `pen`
     // pixels starts ⌊(pen − 1) / 2⌋ before the rounded point, so its middle is at `round(q) − ⌊(pen − 1) / 2⌋ + pen / 2`:
     // the box is centred there (at 100 %: `round(q) − 2`, as GDI's Ellipse above).
+    // Off Windows at egui's fractional scale (`d` device pixels a point, #383) the ring is laid out in device pixels:
+    // its box and pen in whole device pixels, the point rounded as the curve's (`aliased_runs_at`), given back in points.
+    let d = crate::dpi::device();
+    let (m, pen, q) = if d == 1.0 { (m, pen, q) } else { ((m * d).round(), (pen * d).round().max(1.0), Pos2::new(q.x * d, q.y * d)) };
     let lead = ((pen - 1.0) / 2.0).floor();
     let (x, y) = ((q.x.round() - lead + pen / 2.0 - m / 2.0).floor(), (q.y.round() - lead + pen / 2.0 - m / 2.0).floor());
+    let px = |i: i32, j: i32| Rect::from_min_size(Pos2::new((x + i as f32) / d, (y + j as f32) / d), Vec2::splat(1.0 / d));
     let n = m as i32;
     let c = m / 2.0;
     let (r_out, r_in) = (c * c, (c - pen).max(0.0).powi(2));
@@ -781,16 +787,16 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
     let mut mesh = egui::Mesh::default();
     for j in 0..n {
         for i in 0..n {
-            let d = d2(i, j);
-            if d < r_out && d >= r_in {
-                mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + i as f32, y + j as f32), Vec2::splat(1.0)), color);
+            let dd = d2(i, j);
+            if dd < r_out && dd >= r_in {
+                mesh.add_colored_rect(px(i, j), color);
             }
         }
     }
     for j in 0..n {
         for i in 0..n {
             if d2(i, j) < r_in {
-                mesh.add_colored_rect(Rect::from_min_size(Pos2::new(x + i as f32, y + j as f32), Vec2::splat(1.0)), Color32::WHITE);
+                mesh.add_colored_rect(px(i, j), Color32::WHITE);
             }
         }
     }
@@ -1025,7 +1031,7 @@ fn draw_series(
         let mut mesh = egui::Mesh::default();
         let pen = g::line_w();
         for line in polyline_runs(&samples, through_nonfinite) {
-            for r in g::aliased_runs(&line, pen) {
+            for r in g::aliased_runs_at(&line, pen, crate::dpi::device()) {
                 mesh.add_colored_rect(r, color);
             }
         }
@@ -8214,6 +8220,109 @@ ASCII
             });
         }
         crate::dpi::set(96);
+    }
+
+    /// #383: off Windows at egui's fractional scale the frame's thin lines and the curves are whole device pixels wide
+    /// and on whole device pixels: at 1.25 / 1.5 pixels a point (CASTOR's own scale 100 % there) every horizontal
+    /// line in the theme's line colour is `round(ppp)` pixels wide centred on a pixel row's centre (odd) or edge (even),
+    /// and every corner of the curves' meshes lies on a device pixel's corner.
+    #[test]
+    fn the_thin_lines_and_curves_are_whole_device_pixels_at_a_fractional_scale() {
+        crate::dpi::set(96);
+        for ppp in [1.25f32, 1.5] {
+            crate::dpi::with_device(ppp, || {
+                let mut h = Harness::new();
+                h.ctx.set_pixels_per_point(ppp);
+                h.frame(vec![]);
+                h.frame(vec![]);
+                let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                let line = crate::theme::LINE;
+                let mut lines = 0;
+                let mut corners = 0;
+                for s in &h.shapes {
+                    match &s.shape {
+                        Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(line) && points[0].y == points[1].y => {
+                            let w = stroke.width * ppp;
+                            assert!((w - ppp.round()).abs() < 1e-3, "ppp {ppp}: a line {w} device pixels wide");
+                            assert!(on_grid(points[0].y - stroke.width / 2.0), "ppp {ppp}: a line at {} is off the device grid", points[0].y);
+                            lines += 1;
+                        }
+                        Shape::Mesh(m) => {
+                            for v in &m.vertices {
+                                assert!(on_grid(v.pos.x) && on_grid(v.pos.y), "ppp {ppp}: a curve corner at {:?} is off the device grid", v.pos);
+                                corners += 1;
+                            }
+                        }
+                        _ => {}
+                    }
+                }
+                assert!(lines > 0 && corners > 0, "ppp {ppp}: {lines} lines, {corners} corners");
+            });
+        }
+    }
+
+    /// #383: off Windows at egui's fractional scale the discrete bars (their runs and, zoomed out, their ticks) and the
+    /// sample marks lie on whole device pixels: every bar's edges and every mark pixel's corners are on the device grid,
+    /// a mark's box is `round(4 · ppp)` device pixels. At one pixel a point the bars and the marks are unchanged.
+    #[test]
+    fn the_bars_and_marks_are_on_whole_device_pixels_at_a_fractional_scale() {
+        crate::dpi::set(96);
+        let bars = |h: &Harness| -> Vec<Rect> {
+            let fill = h.app.docs[0].bar_color_of(ChanKey::Digital(0));
+            h.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::Rect(r) if r.fill == fill && r.rect.width() < 2000.0 => Some(r.rect),
+                _ => None,
+            }).collect()
+        };
+        let mark = |at: Pos2| -> Vec<Rect> {
+            let ctx = egui::Context::default();
+            let rect = Rect::from_min_size(Pos2::ZERO, Vec2::new(60.0, 60.0));
+            let out = ctx.run(egui::RawInput { screen_rect: Some(rect), ..Default::default() }, |ctx| {
+                sample_mark(&egui::Painter::new(ctx.clone(), egui::LayerId::background(), rect), at, Color32::RED);
+            });
+            out.shapes.iter().flat_map(|s| match &s.shape {
+                Shape::Mesh(m) => m.vertices.chunks(4).map(|q| Rect::from_points(&q.iter().map(|v| v.pos).collect::<Vec<_>>())).collect::<Vec<_>>(),
+                _ => Vec::new(),
+            }).collect()
+        };
+        // The whole record (its trip's run and the ticks of a zoomed-out view) and a closer view of the run.
+        for xscale in [0.01, 0.1] {
+            let mut h = Harness::new();
+            h.app.docs[0].xscale = Some(xscale);
+            h.frame(vec![]);
+            let base = bars(&h);
+            assert!(!base.is_empty(), "the discrete lane's bars are drawn");
+            let same = crate::dpi::with_device(1.0, || {
+                h.frame(vec![]);
+                bars(&h)
+            });
+            assert_eq!(base, same, "one pixel a point: unchanged");
+            for ppp in [1.25f32, 1.5] {
+                crate::dpi::with_device(ppp, || {
+                    h.ctx.set_pixels_per_point(ppp);
+                    h.frame(vec![]);
+                    h.frame(vec![]);
+                    let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                    let b = bars(&h);
+                    assert!(!b.is_empty(), "ppp {ppp}");
+                    for r in &b {
+                        assert!([r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|&v| on_grid(v)), "ppp {ppp}, xscale {xscale}: a bar {r:?} off the device grid");
+                    }
+                });
+                h.ctx.set_pixels_per_point(1.0);
+            }
+        }
+        let at = Pos2::new(30.3, 27.6);
+        assert_eq!(mark(at), crate::dpi::with_device(1.0, || mark(at)), "one pixel a point: the mark unchanged");
+        for ppp in [1.25f32, 1.5] {
+            crate::dpi::with_device(ppp, || {
+                let px = mark(at);
+                let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+                assert!(!px.is_empty() && px.iter().all(|r| [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|&v| on_grid(v))), "ppp {ppp}: a mark pixel off the device grid");
+                let bbox = px.iter().fold(px[0], |a, r| a.union(*r));
+                assert!((bbox.width() * ppp - (4.0 * ppp).round()).abs() < 1e-3, "ppp {ppp}: the mark is {} device pixels", bbox.width() * ppp);
+            });
+        }
     }
 
     // ---- the curves, the marks and the discrete bars at the display and channel-area scale (design §2, unit D) ----
