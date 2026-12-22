@@ -258,6 +258,9 @@ pub struct Rules {
     /// The lines after the data-file type are positional: `timemult` (empty: 1), `time_code,local_code`,
     /// `tmq_code,leapsec`, an empty line counting as an empty field.
     pub tail_lines: bool,
+    /// The data file's time stamps count nanoseconds when the `.cfg`'s start stamp has more than six fractional
+    /// digits (nanosecond resolution), microseconds otherwise ([`Oscillogram::stamp_per_second`]).
+    pub ns_stamps: bool,
 }
 
 impl Rules {
@@ -269,6 +272,7 @@ impl Rules {
             ascii_rows: rev_year >= 2013,
             record_size: rev_year >= 2013,
             tail_lines: rev_year >= 2013,
+            ns_stamps: rev_year >= 2013,
         }
     }
 }
@@ -276,6 +280,20 @@ impl Rules {
 impl Oscillogram {
     pub fn sample_count(&self) -> usize {
         self.time.len()
+    }
+
+    /// The data file's time-stamp units per second: 10⁹ where the revision ties the unit to the `.cfg` stamps'
+    /// resolution ([`Rules::ns_stamps`]) and the start stamp (the trigger stamp when the start is empty) has more
+    /// than six fractional digits, else 10⁶.
+    pub fn stamp_per_second(&self) -> f64 {
+        let st = &self.stamps;
+        let time = if st.start_time.trim().is_empty() { &st.trigger_time } else { &st.start_time };
+        let digits = time.split_once('.').map_or(0, |(_, f)| f.trim_start().chars().take_while(char::is_ascii_digit).count());
+        if Rules::of(self.rev_year).ns_stamps && digits > 6 {
+            1e9
+        } else {
+            1e6
+        }
     }
 
     /// Samples per nominal period for DFT windows: the integer rate div trunc(f)
@@ -555,14 +573,19 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
     if rev && rules.tail_lines {
         cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.time_code, st.local_code, st.tmq_code, st.leapsec));
     }
-    let us = |k: usize| round_fv(osc.time.get(k).copied().unwrap_or(0.0) * 1e6);
+    // A sample's time stamp: its time in the file's unit (µs, or ns at a
+    // nanosecond 2013 record), divided by the time multiplier — ASCII and
+    // binary alike, so it reads back as the same time.
+    let per_s = osc.stamp_per_second();
+    let mult = if osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
+    let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     // A sample read as missing goes back as the revision's marker.
     let gone = |ch: &AnalogChannel, k: usize| rules.missing && ch.missing.get(k) == Some(&true);
     let mut dat = Vec::new();
     if kind == DataFormat::Ascii {
         let mut text = String::new();
         for k in 0..n {
-            text.push_str(&format!("{},{}", k + 1, us(k)));
+            text.push_str(&format!("{},{}", k + 1, stamp(k)));
             for ch in &osc.analog {
                 if gone(ch, k) {
                     text.push_str(", 99999");
@@ -584,10 +607,9 @@ fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataForm
         // Where the revision has missing-data markers, a value never lands on
         // one (it saturates one step short) and the stamp is unsigned, short of
         // 0xFFFFFFFF.
-        let mult = if osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
         for k in 0..n {
             dat.extend_from_slice(&(k as i32 + 1).to_le_bytes());
-            let stamp = round_fv(us(k) / mult);
+            let stamp = stamp(k);
             if rules.time {
                 dat.extend_from_slice(&(stamp.clamp(0.0, f64::from(u32::MAX - 1)) as u32).to_le_bytes());
             } else {
@@ -1463,7 +1485,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 
 /// A record time stamp as the parameters bar shows it.
 ///
-/// Without a COMTRADE 2013 `local_code` (trimmed) the raw form
+/// Without a COMTRADE 2013 `time_code` or `local_code` (trimmed) the raw form
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction's digits as
 /// written + « (UTC)» or the local-time mark in the interface language
@@ -1473,7 +1495,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 /// offset (an unknown local code leaves the stamps' own zone).
 pub fn format_stamp(date: &str, time: &str, rev_year: i32, time_code: &str, local_code: &str, utc: bool, tr: crate::Tr) -> String {
     let code = local_code.trim();
-    if code.is_empty() {
+    if code.is_empty() && time_code.trim().is_empty() {
         return raw_stamp(date, time, rev_year);
     }
     let Some((y, mo, d)) = stamp_date(date, rev_year) else {
@@ -1580,7 +1602,8 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
         .and_then(|s| s.trim().trim_end_matches(['D', 'd']).parse::<usize>().ok())
         .unwrap_or(0);
 
-    let mut analog = Vec::with_capacity(n_analog);
+    // The counts are reserved no further than the lines the file has.
+    let mut analog = Vec::with_capacity(n_analog.min(lines.len()));
     for _ in 0..n_analog {
         let l = next(&mut li)?;
         let f: Vec<&str> = l.split(',').collect();
@@ -1622,7 +1645,7 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
         });
     }
 
-    let mut digital = Vec::with_capacity(n_digital);
+    let mut digital = Vec::with_capacity(n_digital.min(lines.len()));
     for _ in 0..n_digital {
         let l = next(&mut li)?;
         let f: Vec<&str> = l.split(',').collect();
@@ -1683,19 +1706,9 @@ fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
         next(&mut li).map_or(1.0, |s| c_atof(s.as_bytes()))
     };
 
-    // Build the per-sample time base from the rate sections.
-    let total = rates.last().map(|r| r.end_sample).unwrap_or(0);
-    let mut time = Vec::with_capacity(total);
-    let mut t = 0.0;
-    let mut prev_end = 0usize;
-    for r in &rates {
-        let dt = if r.rate > 0.0 { 1.0 / r.rate } else { 0.0 } * timemult;
-        for _ in prev_end..r.end_sample {
-            time.push(t);
-            t += dt;
-        }
-        prev_end = r.end_sample;
-    }
+    // The time axis is built with the data ([`parse_dat`]), sized by what
+    // the data file holds, not by the `.cfg`'s endsamp.
+    let time = Vec::new();
     let sample_rate = rates.first().map(|r| r.rate).unwrap_or(0.0);
 
     // ASCII, BINARY, BINARY32 or FLOAT32 in any letter case; anything else is
@@ -1858,9 +1871,16 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
         }
     }
     let cancelled = || prog.is_some_and(Progress::cancelled);
-    let n = rec.time.len();
     let na = rec.analog.len();
     let nd = rec.digital.len();
+    // The samples reserved: the last endsamp, no more than the data file
+    // can hold (an ASCII row takes at least two bytes a field).
+    let row_bytes = match fmt {
+        DataFormat::Ascii => 2 * (2 + na + nd),
+        DataFormat::Int16 => 8 + 2 * na + 2 * nd.div_ceil(16),
+        _ => 8 + 4 * na + 2 * nd.div_ceil(16),
+    };
+    let n = rec.rate_segs.last().map_or(0, |s| s.1).min(dat.len() / row_bytes + 1);
     for ch in rec.analog.iter_mut() {
         ch.samples = Vec::with_capacity(n);
     }
@@ -1954,6 +1974,11 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                 if fmt == DataFormat::Int16 {
                     sizes.extend([(size_of(4), DataFormat::Int32), (packed, DataFormat::Int16)]);
                 }
+                if fmt == DataFormat::Int32 {
+                    // Older builds wrote int16 values under BINARY32 (and in a
+                    // `.cff` of an ASCII record) at revisions other than 2013.
+                    sizes.push((size_of(2), DataFormat::Int16));
+                }
                 sizes.into_iter().find(|&(s, _)| runs_on(s)).unwrap_or((std_len, fmt))
             } else {
                 // The readers test the record size against the data (BINARY and BINARY32): the
@@ -2021,12 +2046,14 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
                         }
                         _ => {
                             let v = f32::from_le_bytes(word(off));
-                            (f64::from(v), v == -f32::MAX || v.is_nan())
+                            (f64::from(v), v == -f32::MAX)
                         }
                     };
                     // Every type folds in the unit multiplier:
                     // unit · a · raw + b.
-                    push_sample(ch, (!(rules.missing && marker)).then_some(raw));
+                    // A non-finite FLOAT32 value (NaN, ±inf) is no value at
+                    // all: missing at every revision.
+                    push_sample(ch, (!(rules.missing && marker) && raw.is_finite()).then_some(raw));
                     off += width(kind);
                 }
                 // The digital bits, byte by byte (byte b / 8,
@@ -2051,14 +2078,15 @@ fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&P
         if !rec.rate_segs.is_empty() && rec.rate_segs.iter().all(|&(rate, _)| rate > 0.0) {
             rate_times(&rec.rate_segs, rows)
         } else {
-            // The stamps × the multiplier, whole µs; a missing stamp takes
-            // the previous sample's time.
+            // The stamps × the multiplier, in whole µs (whole ns at a
+            // nanosecond record); a missing stamp takes the previous sample's time.
+            let per_s = rec.stamp_per_second();
             let mut last = 0.0;
             stamps
                 .iter()
                 .map(|t| {
                     if let Some(t) = t {
-                        last = round_fv(t * mult) / 1e6;
+                        last = round_fv(t * mult) / per_s;
                     }
                     last
                 })

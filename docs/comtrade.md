@@ -19,6 +19,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 | ASCII data: a row is one line, an empty field is missing | no | no | yes |
 | Binary sample numbers from any start | no | no | yes |
 | `timemult`, `time_code,local_code`, `tmq_code,leapsec` by position | no | no | yes |
+| Data-file time stamps in ns when the `.cfg` stamps have nine fractional digits | no | no | yes |
 
 ## The `.cfg`
 
@@ -48,7 +49,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   site. Each is written `0`, or a sign and hours with an optional `h` and minutes (`+5`, `-5h30`). `x` or an empty
   field means unknown. The record parameters show the stamps in UTC (the stamp less `time_code`; an unknown
   `time_code` counts as UTC) or in the site's local time (UTC plus `local_code`; an unknown `local_code` leaves
-  the stamp in its own zone).
+  the stamp in its own zone). With neither code the stamp is shown as written.
 - **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept and written
   back, and nothing else uses them.
 - At 2013 the lines after the data-file type are read by position. An empty `timemult` line reads as 1, and an
@@ -76,7 +77,7 @@ All numbers are little-endian. Each record is:
 The record size follows from the channel counts. At 2013 the sample numbers may start anywhere. If they do not run
 on at the standard size but do at a size an older writer used, that size is taken. There are two such sizes:
 4-byte values under `BINARY` (older builds of CASTOR wrote revision-2013 records so), and a digital part packed into
-bytes. Up to 1999 the sample numbers of the first records must read 1, 2, 3, 4, and the digital part falls back to
+bytes; under `BINARY32`, 2-byte values (older builds wrote those at revisions other than 2013). Up to 1999 the sample numbers of the first records must read 1, 2, 3, 4, and the digital part falls back to
 bytes when they do not; at 1999 a `BINARY32` record numbered otherwise is refused.
 
 ### Missing data (from 1999)
@@ -93,7 +94,7 @@ ordinary samples. A formula channel has no marks (its values are computed from t
 | ASCII | `99999`, or an empty field |
 | BINARY | −32768 (0x8000) |
 | BINARY32 | −2147483648 (0x80000000) |
-| FLOAT32 | the most negative float (−3.4028235·10³⁸, 0xFF7FFFFF), or NaN |
+| FLOAT32 | the most negative float (−3.4028235·10³⁸, 0xFF7FFFFF); NaN and ±infinity are missing at every revision |
 | binary time stamp | 0xFFFFFFFF; the sample takes the previous sample's time |
 | ASCII time stamp | an empty field; the same |
 
@@ -104,8 +105,13 @@ Revision 1991 has no markers: there −32768 is an ordinary value.
 With at least one rate section and every `samp` above 0, the times come from the rate sections. The first sample is
 at 0, and each later one is 1 / samp after the one before it, at the rate of the section it belongs to. Samples
 past the last `endsamp` go on at the last rate. `timemult` does not apply here. Otherwise (`nrates = 0`, or a
-`samp` of 0) the time is the stamp × `timemult` µs, with stamps read as unsigned 32-bit numbers. Either way the
-times are rounded to whole microseconds.
+`samp` of 0) the time is the stamp × `timemult`, with stamps read as unsigned 32-bit numbers. The stamp's unit is
+the microsecond, except at 2013 when the `.cfg`'s start stamp (the trigger stamp when the start is empty) has more
+than six fractional digits: the record then has nanosecond resolution and the stamps count nanoseconds. Rate times
+are rounded to whole microseconds, stamp times to whole units of the stamp.
+
+The sample count comes from the data file, not from the `.cfg`: an `endsamp` beyond the data reserves no memory
+for samples that are not there, and a channel count beyond the `.cfg`'s lines is refused.
 
 In 1991 an ASCII row's time is its stamp × the multiplier. A binary record's time is k / R × the multiplier, where
 R is the record's integer rate (the mean of several rates, snapped to a standard rate).
@@ -115,6 +121,8 @@ R is the record's integer rate (the mean of several rates, snapped to a standard
 - The `.cfg` is written with CR LF line ends. It has the revision as read and the analog, digital, rate and stamp
   lines; from 1999 it also has primary / secondary / PS and `timemult`, and at 2013 the `time_code,local_code` and
   `tmq_code,leapsec` lines as read.
+- The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
+  `timemult`, ASCII and binary alike, so a record timed by its stamps reads back at the same times.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
   `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float

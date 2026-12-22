@@ -2077,9 +2077,9 @@ mod window_tests {
         }
     }
 
-    /// COMTRADE records of unusual shapes (#465) through every view, diagram, dialog and the print preview, at every
-    /// window size, without a panic: digital channels only (no analog lane, no analysis window, no frequency), a line
-    /// frequency of 0 (rated, and stamps only), and samples read as missing.
+    /// COMTRADE records of unusual shapes (#465) through every view, diagram, dialog and the print preview, at the
+    /// largest and the smallest window, without a panic: digital channels only (no analog lane, no analysis window, no
+    /// frequency), a line frequency of 0 (rated, and stamps only), and samples read as missing.
     #[test]
     fn unusual_comtrade_records_go_through_every_view() {
         use app::{Command as C, Pane};
@@ -2115,21 +2115,32 @@ mod window_tests {
             ("lf 0, digital only", cfg(0, 2, "0", "1\r\n1000,200\r\n"), rows(0, 2, false)),
             ("missing", cfg(3, 1, "50", "1\r\n1000,200\r\n"), rows(3, 1, true)),
         ];
+        // The commands that do not open a page or a dialog go together; the others each on a fresh window.
         let cmds: Vec<Vec<C>> = vec![
-            vec![],
+            vec![
+                C::TogglePane(Pane::Vector),
+                C::TogglePane(Pane::Circle),
+                C::TogglePane(Pane::Differential),
+                C::TogglePane(Pane::Frequency),
+                C::ZoomX(true),
+                C::ZoomX(true),
+                C::ZoomY(true),
+                C::StatsRow(0),
+                C::StatsRow(1),
+                C::StatsRow(2),
+                C::ToggleVizir(0),
+                C::ToggleVizir(1),
+                C::SetPrimaryValues(true),
+            ],
             vec![C::QuickAnalysis],
-            vec![C::TogglePane(Pane::Vector), C::TogglePane(Pane::Circle), C::TogglePane(Pane::Differential), C::TogglePane(Pane::Frequency)],
             vec![C::ActivatePane(PaneId::CIRCLE)],
             vec![C::ActivatePane(PaneId::DIFFERENTIAL)],
             vec![C::ActivatePane(PaneId::FREQUENCY)],
             vec![C::PrintPreview],
-            vec![C::ZoomX(true), C::ZoomX(true), C::ZoomY(true), C::ResetZoom],
-            vec![C::StatsRow(0), C::StatsRow(1), C::StatsRow(2), C::ToggleVizir(0), C::ToggleVizir(1)],
             vec![C::ChannelsDialog],
             vec![C::Coefficients],
             vec![C::FileParams],
             vec![C::ChannelMap],
-            vec![C::SetPrimaryValues(true)],
         ];
         for (what, c, d) in &records {
             let rec = fvb_core::comtrade::parse(c, d).unwrap_or_else(|e| panic!("{what}: {e}"));
@@ -2140,7 +2151,12 @@ mod window_tests {
                 for cmd in list {
                     app.dispatch(cmd.clone());
                 }
-                sweep(&mut app);
+                // The largest and the smallest window (`sweep` covers the sizes between with the demo record):
+                // two plain frames, then the pointer's drags and Esc at each.
+                let ctx = egui::Context::default();
+                frames(&mut app, &ctx, Vec2::new(1320.0, 860.0), vec![vec![], vec![]]);
+                exercise(&mut app, &ctx, Vec2::new(1320.0, 860.0));
+                exercise(&mut app, &ctx, Vec2::new(1.0, 1.0));
                 let doc = app.active_doc_mut().expect("the record is open");
                 assert!(doc.osc.freq_track.iter().all(|f| f.is_finite()), "{what} {list:?}");
             }

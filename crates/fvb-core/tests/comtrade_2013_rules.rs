@@ -550,3 +550,127 @@ fn a_merge_drops_the_missing_marks() {
     let merged = fvb_core::merge::merge(&rec, &[], 0.0, &[0.0], &[]);
     assert!(merged.analog[0].missing.is_empty());
 }
+
+// ---- Round 2: the stamps' unit, timemult on write, robustness -----------------------------------------------------
+
+/// At 2013 the data file's time stamps count nanoseconds when the `.cfg` stamps carry nine fractional digits
+/// (nanosecond resolution), microseconds with six; 1999 always counts microseconds. A nanosecond record saves its
+/// stamps in nanoseconds and reads back the same.
+#[test]
+fn nanosecond_stamps_at_2013() {
+    let ns = |text: String| text.replace("10:20:30.000000\r\n", "10:20:30.000000000\r\n").replace("10:20:30.001000\r\n", "10:20:30.001000000\r\n");
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..3).map(|k| (k * 1000, vec![k as f64], vec![])).collect();
+    let stamps_only = "0\r\n0,3\r\n";
+    let rec = parse(&ns(cfg("2013", 1, 0, stamps_only, "BINARY", TAIL_2013)), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(rec.stamp_per_second(), 1e9);
+    assert_eq!(rec.time, [0.0, 0.000001, 0.000002], "ns");
+    let rec_a = parse(&ns(cfg("2013", 1, 0, stamps_only, "ASCII", TAIL_2013)), b"1,0,0\r\n2,1000,1\r\n3,2000,2\r\n").unwrap();
+    assert_eq!(rec_a.time, rec.time, "ASCII alike");
+    // Six digits: µs. 1999 with nine digits: µs.
+    assert_eq!(parse(&cfg("2013", 1, 0, stamps_only, "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap().time, [0.0, 0.001, 0.002]);
+    assert_eq!(parse(&ns(cfg("1999", 1, 0, stamps_only, "BINARY", "1\r\n")), &binary("BINARY", 1, &rows)).unwrap().time, [0.0, 0.001, 0.002]);
+    // Written in ns, read back the same (binary and ASCII).
+    for r in [&rec, &rec_a] {
+        let (c, d) = write(r, Encoding::Cp1251);
+        let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+        assert_eq!(back.time, r.time, "{}", r.format);
+    }
+    let (_, d) = write(&rec, Encoding::Cp1251);
+    assert_eq!(u32::from_le_bytes([d[14], d[15], d[16], d[17]]), 1000, "the second stamp in ns");
+}
+
+/// The writer divides the stamps by timemult for ASCII as for binary, at every revision: a stamps-only ASCII
+/// record with timemult 2 reads back at the same times.
+#[test]
+fn ascii_stamps_are_written_in_timemult_units() {
+    for (rev, tail) in [("2013", "2\r\n0,0\r\n0,0\r\n"), ("1999", "2\r\n"), ("1991", "2\r\n")] {
+        let text = cfg(rev, 1, 0, "0\r\n0,3\r\n", "ASCII", tail);
+        let rec = parse(&text, b"1,0,5\r\n2,500,6\r\n3,1000,7\r\n").unwrap();
+        assert_eq!(rec.time, [0.0, 0.001, 0.002], "{rev}");
+        let (c, d) = write(&rec, Encoding::Cp1251);
+        assert!(String::from_utf8(d.clone()).unwrap().starts_with("1,0, 5\r\n2,500, 6\r\n"), "{rev}: stamps in timemult units");
+        let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
+        assert_eq!(back.time, rec.time, "{rev}");
+    }
+}
+
+/// A FLOAT32 ±inf is no value: missing (held), never in the plot or the analysis.
+#[test]
+fn float32_infinities_are_missing() {
+    let rows = vec![(0, vec![2.0], vec![]), (1000, vec![f64::INFINITY], vec![]), (2000, vec![f64::NEG_INFINITY], vec![]), (3000, vec![6.0], vec![])];
+    for rev in ["2013", "1991"] {
+        let rec = parse(&cfg(rev, 1, 0, &one_rate(4), "FLOAT32", TAIL_2013), &binary("FLOAT32", 1, &rows)).unwrap();
+        assert_eq!(samples(&rec, 0), [v(2.0), v(2.0), v(2.0), v(6.0)], "{rev}");
+    }
+}
+
+/// Older builds wrote int16 values under BINARY32 at revisions other than 2013 (and in a `.cff` of an ASCII record):
+/// such rows still read at 2013 and later.
+#[test]
+fn older_builds_int16_rows_at_a_later_revision() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..6).map(|k| (k * 1000, vec![k as f64 * 3.0 - 7.0], vec![k == 4])).collect();
+    let int16 = binary("BINARY", 1, &rows);
+    let rec = parse(&cfg("2016", 1, 1, &one_rate(6), "binary32", TAIL_2013), &int16).unwrap();
+    assert_eq!(samples(&rec, 0), (0..6).map(|k| v(k as f64 * 3.0 - 7.0)).collect::<Vec<_>>());
+    assert!(rec.digital[0].samples[4]);
+    let file = [format!("--- file type: CFG ---\r\n{}--- file type: DAT BINARY: {}---\r\n", cfg("2016", 1, 1, &one_rate(6), "ASCII", TAIL_2013), int16.len()).into_bytes(), int16].concat();
+    let (rec, _) = parse_cff(&file, Encoding::Cp1251).unwrap();
+    assert_eq!(samples(&rec, 0), (0..6).map(|k| v(k as f64 * 3.0 - 7.0)).collect::<Vec<_>>(), "an older .cff of an ASCII record at 2016");
+}
+
+/// An absurd endsamp or channel count reserves no more than the data file can hold: the real data loads, or the
+/// record is refused, at once.
+#[test]
+fn absurd_counts_reserve_no_more_than_the_data() {
+    let started = std::time::Instant::now();
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..5).map(|k| (k * 1000, vec![k as f64], vec![])).collect();
+    for ft in ["BINARY", "ASCII"] {
+        let dat = if ft == "ASCII" { b"1,0,0\r\n2,1000,1\r\n3,2000,2\r\n4,3000,3\r\n5,4000,4\r\n".to_vec() } else { binary(ft, 1, &rows) };
+        let rec = parse(&cfg("2013", 1, 0, "1\r\n1000,2000000000\r\n", ft, TAIL_2013), &dat).unwrap();
+        assert_eq!((rec.sample_count(), samples(&rec, 0)), (5, vec![v(0.0), v(1.0), v(2.0), v(3.0), v(4.0)]), "{ft}");
+        assert!(rec.analog[0].samples.capacity() < 100, "{ft}: reserved {}", rec.analog[0].samples.capacity());
+    }
+    let text = cfg("2013", 1, 0, &one_rate(5), "BINARY", TAIL_2013).replacen("1,1A,0D", "4000000000,4000000000A,0D", 1);
+    assert!(parse(&text, &binary("BINARY", 1, &rows)).is_err());
+    let text = cfg("2013", 1, 0, &one_rate(5), "BINARY", TAIL_2013).replacen("1,1A,0D", "4000000001,1A,4000000000D", 1);
+    assert!(parse(&text, &binary("BINARY", 1, &rows)).is_err());
+    assert!(started.elapsed() < std::time::Duration::from_secs(5), "{:?}", started.elapsed());
+}
+
+/// A `time_code` without a `local_code` still formats the stamp: UTC is the stamp less the time code.
+#[test]
+fn a_time_code_without_a_local_code() {
+    let tr = |_: &str| "local".to_string();
+    assert_eq!(comtrade::format_stamp("01/02/2024", "12:00:00.000000", 2013, "+2", "", true, &tr), "01.02.2024, 10:00:00.000000 (UTC)");
+    assert_eq!(comtrade::format_stamp("01/02/2024", "12:00:00.000000", 2013, "+2", "", false, &tr), "01.02.2024, 12:00:00.000000 (local)");
+    assert_eq!(comtrade::format_stamp("01/02/2024", "12:00:00.000000", 2013, "", "", true, &tr), "01/02/2024, 12:00:00.000000");
+}
+
+/// A record of digital channels only merges (the merge takes its rate from the digital channels).
+#[test]
+fn a_digital_only_record_merges() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..40).map(|k| (k * 1000, vec![], vec![k % 3 == 0])).collect();
+    let rec = parse(&cfg("2013", 0, 1, &one_rate(40), "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap();
+    let merged = fvb_core::merge::merge(&rec, &[], 0.0, &[], &[false]);
+    assert!(merged.analog.is_empty() && !merged.digital[0].samples.is_empty());
+    assert!(merged.time.iter().all(|t| t.is_finite()));
+}
+
+/// Revision 1991 reads as it always did: no missing markers (−32768, 99999 are values), month-first dates, an ASCII
+/// row's own stamp × timemult, a binary record's k / R × timemult (two rates: uniform at the snapped mean), the fields
+/// in order across line ends, BINARY32 numbered otherwise refused, no lines after timemult.
+#[test]
+fn revision_1991_is_unchanged() {
+    let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..4).map(|k| (k * 7, vec![if k == 1 { -32768.0 } else { k as f64 }], vec![])).collect();
+    let rec = parse(&cfg("1991", 1, 0, "2\r\n1000,2\r\n2000,4\r\n", "BINARY", "2\r\n"), &binary("BINARY", 1, &rows)).unwrap();
+    assert_eq!(samples(&rec, 0), [v(0.0), v(-32768.0), v(2.0), v(3.0)]);
+    assert!(rec.analog[0].missing.is_empty());
+    assert_eq!(rec.rate_r, 1600.0, "the snapped mean");
+    assert_eq!(rec.time, [0.0, 0.00125, 0.0025, 0.00375], "k / R × 2");
+    let rec = parse(&cfg("1991", 2, 0, "2\r\n1000,2\r\n2000,4\r\n", "ASCII", "2\r\n"), b"1,0,99999,1\r\n2,7,\r\n3,4\r\n3,14,5,6\r\n4,21,7,8\r\n").unwrap();
+    assert_eq!(samples(&rec, 0), [v(99999.0), v(3.0), v(5.0), v(7.0)], "fields in order across the line end");
+    assert_eq!(rec.time, [0.0, 0.000014, 0.000028, 0.000042], "the stamps × 2");
+    assert_eq!(comtrade::stamp_date_text("01/02/2024", 1991).as_deref(), Some("02/01/2024"));
+    assert!(matches!(parse(&cfg("1991", 1, 0, &one_rate(4), "BINARY32", ""), &binary("BINARY32", 7, &rows)), Err(ComtradeError::Format)));
+    assert_eq!(rec.stamps.time_code, "");
+}

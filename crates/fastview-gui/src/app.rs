@@ -3857,6 +3857,15 @@ pub(crate) mod stale_flags {
 mod tests {
     use super::*;
 
+    /// #465: a record of digital channels only exports its time column (no analog channel to read).
+    #[test]
+    fn a_digital_only_record_exports_its_time_column() {
+        let cfg = "S,D,2013\r\n2,0A,2D\r\n1,D1,,,0\r\n2,D2,,,0\r\n50\r\n1\r\n1000,3\r\n01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000\r\nASCII\r\n1\r\n0,0\r\n0,0\r\n";
+        let osc = fvb_core::comtrade::parse(cfg, b"1,0,1,0\r\n2,1000,0,1\r\n3,2000,1,1\r\n").unwrap();
+        let d = Doc::new(osc, "rec.cfg".into());
+        assert_eq!(App::csv_string(&d), "t\n0\n0.001\n0.002\n");
+    }
+
     /// A record with a «Гц» channel opens corrected; «Не
     /// коригувати» recomputes with the fixed window; the next channel
     /// change turns the correction back on.
