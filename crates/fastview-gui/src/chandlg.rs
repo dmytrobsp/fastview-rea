@@ -68,8 +68,9 @@ pub struct ChannelsDlg {
     /// The formatting columns are shown (the «Форматування» toggle pressed; #469). Read from the program's settings
     /// when the dialog opens.
     pub formatting: bool,
-    /// The toggle's rect at the last frame (for tests).
+    /// The toggle's rect and id at the last frame (for tests).
     pub toggle_rect: Option<Rect>,
+    pub toggle_id: Option<egui::Id>,
 }
 
 /// The channel rows: the analog channels (file channels, then the computed
@@ -1034,7 +1035,7 @@ fn toggle_rect(ui: &egui::Ui, strip: Rect) -> Rect {
 /// `accent` outline) while the formatting columns are shown, `sunken` under the pointer, `pressed` while held. A tab
 /// stop of the dialog: Space, or Enter (the dialog turns it into Space on a focused button), toggles it. Returns the
 /// toggle's click.
-fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> bool {
+fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> (bool, egui::Id) {
     let resp = ui.interact(r, ui.id().with("fv_ch_formatting"), Sense::click()).on_hover_text(tr("chan-formatting-tip"));
     let focused = crate::dialogs::tab_stop(ui, resp.id, crate::dialogs::StopKind::Button);
     let (fill, edge) = match (resp.is_pointer_button_down_on(), resp.hovered(), on) {
@@ -1068,7 +1069,7 @@ fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> bool {
     if focused && crate::dialogs::cues(ui) {
         crate::dialogs::focus_rect(ui.painter(), t.expand2(Vec2::new(2.0, 1.0)));
     }
-    resp.clicked_by(egui::PointerButton::Primary) || (resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Space)))
+    (resp.clicked_by(egui::PointerButton::Primary) || (resp.has_focus() && ui.input(|i| i.key_pressed(egui::Key::Space))), resp.id)
 }
 
 impl App {
@@ -1111,8 +1112,9 @@ impl App {
         let mut renamed: Vec<(String, String)> = Vec::new();
         // A colour cell clicked: what the colour dialog changes and the colour it starts from.
         let mut pick_colour: Option<(crate::app::ColorTarget, Color32)> = None;
-        // The «Форматування» toggle pressed.
+        // The «Форматування» toggle pressed, and the width of the columns it shows or hides.
         let mut toggled = false;
+        let mut fmt_w = 0.0;
         crate::dialogs::dlg(ctx, tr("chan-title")).tool().margin(0.0)
             .collapsible(false)
             .resizable(false)
@@ -1159,7 +1161,11 @@ impl App {
                 st.list_h = Some(list.height());
                 let tr_rect = toggle_rect(ui, strip);
                 st.toggle_rect = Some(tr_rect);
-                toggled = format_toggle(ui, tr_rect, st.formatting);
+                let (clicked, id) = format_toggle(ui, tr_rect, st.formatting);
+                toggled = clicked;
+                st.toggle_id = Some(id);
+                // The formatting columns' width: the window's change when they are shown or hidden.
+                fmt_w = col_x(COLS) - col_x(FORMAT_COLS);
                 ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
                 crate::dialogs::frame_outline(ui.painter(), list);
                 let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
@@ -1352,6 +1358,15 @@ impl App {
         if toggled {
             st.formatting = !st.formatting;
             self.keep_channels_formatting(st.formatting);
+            // The window keeps its right edge, so the toggle stays under the pointer: its left edge moves by the
+            // columns' width. A window that grows past the work area's left edge is moved back inside, as at its
+            // opening (`dialogs::work_area_fit`).
+            let title = tr("chan-title");
+            if let Some(win) = ctx.memory(|m| m.area_rect(egui::Id::new(&title))) {
+                let size = Vec2::new(win.width() + if st.formatting { fmt_w } else { -fmt_w }, win.height());
+                let at = crate::dialogs::work_area_fit(Pos2::new(win.right() - size.x, win.top()), size, ctx.screen_rect());
+                crate::dialogs::move_dialog(ctx, &title, at);
+            }
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
@@ -2279,7 +2294,7 @@ mod ui_tests {
         // The keyboard: Tab to the toggle, Space shows them, Enter hides them again.
         h.key(egui::Key::Tab);
         let id = h.ctx.memory(|m| m.focused());
-        assert!(id.is_some(), "the toggle takes the focus");
+        assert_eq!(id, h.app.dlg.channels.as_ref().unwrap().toggle_id, "the toggle takes the focus");
         h.key(egui::Key::Space);
         assert!(h.app.dlg.channels.as_ref().unwrap().formatting, "Space");
         assert_eq!(h.app.store.view.get(FORMATTING_KEY).map(String::as_str), Some("1"));
@@ -2287,6 +2302,90 @@ mod ui_tests {
         assert!(!h.app.dlg.channels.as_ref().unwrap().formatting, "Enter");
         assert!(h.app.dlg.channels.is_some(), "Enter leaves the dialog open");
         assert_eq!(h.ctx.memory(|m| m.focused()), id, "the focus stays on the toggle");
+    }
+
+    /// #469 review, Minor 1: a click on the toggle saves the program's settings at once (a crash after it keeps the
+    /// state); frames without a click save nothing.
+    #[test]
+    fn the_formatting_toggle_saves_the_settings_at_once() {
+        let mut h = Harness::new();
+        h.app.persist = true;
+        h.app.dispatch(Command::ChannelsDialog);
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        let saves = || crate::persist::SAVES.with(std::cell::Cell::get);
+        let before = saves();
+        for _ in 0..3 {
+            h.frame(vec![]);
+        }
+        assert_eq!(saves(), before, "nothing saved without a click");
+        let toggle = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap();
+        h.click(toggle.center());
+        assert!(!h.app.dlg.channels.as_ref().unwrap().formatting);
+        assert_eq!(saves(), before + 1, "saved once, at the click");
+        assert_eq!(h.app.store.view.get(FORMATTING_KEY).map(String::as_str), Some("0"));
+    }
+
+    /// #469 review, Minor 5: the window keeps its right edge when the columns are shown or hidden, so the toggle stays
+    /// under the pointer — two clicks at one place hide the columns, then show them again (100 % and 165 %).
+    #[test]
+    fn the_formatting_toggle_stays_under_the_pointer() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut h = Harness::new();
+            h.app.dispatch(Command::ChannelsDialog);
+            for _ in 0..3 {
+                h.frame(vec![]);
+            }
+            let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
+            let at = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center();
+            let right = win(&h).right();
+            for shown in [false, true] {
+                h.click(at);
+                let st = h.app.dlg.channels.as_ref().unwrap();
+                assert_eq!(st.formatting, shown, "{dpi} dpi: the click at {at:?} hit the toggle");
+                assert!(st.toggle_rect.unwrap().contains(at), "{dpi} dpi: the toggle {:?} still under {at:?}", st.toggle_rect);
+                assert!((win(&h).right() - right).abs() <= 0.5, "{dpi} dpi: the right edge kept: {:?}", win(&h));
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #469 review, Minor 3: an OK on the colour a channel already shows changes nothing — from the «Канали» cell and
+    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar and a
+    /// formula channel's colour: no custom mark (the automatic colour keeps following the channel's place), nothing
+    /// for the `.set`, no undo step.
+    #[test]
+    fn an_ok_on_the_colour_shown_changes_nothing() {
+        for via_menu in [false, true] {
+            let mut h = Harness::new();
+            h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+            h.app.docs[0].computed[0].custom_color = false;
+            h.app.dispatch(Command::ChannelsDialog);
+            h.frame(vec![]);
+            h.frame(vec![]);
+            let grid = dlg_rows(&h.app.docs[0]);
+            for k in [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Computed(0)] {
+                let shown = h.app.docs[0].curve_color_of(k);
+                let fields = |d: &Doc| (d.chans[1].color, d.chans[1].custom_color, d.dig(0).color, d.computed[0].color, d.computed[0].custom_color);
+                let (was, undo0) = (fields(&h.app.docs[0]), h.app.docs[0].undo.len());
+                if via_menu {
+                    h.app.docs[0].selection = [k].into_iter().collect();
+                    h.app.color_target = crate::app::ColorTarget::Curve;
+                    h.app.color_dialog = h.app.docs[0].first_selected_color();
+                } else {
+                    let row = grid.iter().position(|&r| r == DlgRow::Chan(k)).expect("a row");
+                    h.click(ch_cell(h.ch_origin(), Some(row), CURVE_COLOR_COL));
+                }
+                assert_eq!(h.app.color_dialog, Some(shown), "{k:?}: the dialog on the colour shown");
+                colour_ok(&mut h, shown);
+                let d = &h.app.docs[0];
+                assert_eq!(fields(d), was, "{k:?}, menu {via_menu}: nothing changed");
+                assert_eq!(d.undo.len(), undo0, "{k:?}, menu {via_menu}: no undo step");
+            }
+            assert!(!h.app.docs[0].chans[1].custom_color && h.app.docs[0].dig(0).color.is_none() && !h.app.docs[0].computed[0].custom_color);
+        }
     }
 
     /// Round 3 (the maintainer): every mark of the «Канали» grid — the check boxes of the diagram columns, of «Ж К П»,

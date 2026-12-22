@@ -560,26 +560,22 @@ impl Doc {
     }
 
     /// One channel's curve colour as its own (its custom-colour mark set); a discrete channel's is its bar colour.
-    /// The menu's OK does this for each selected channel, the «Канали» dialog's curve-colour cell for its own one.
+    /// The menu's OK does this for each selected channel, the «Канали» dialog's curve-colour cell for its own one. The
+    /// colour the channel already shows changes nothing: an automatic colour stays automatic (it keeps following the
+    /// channel's place), and nothing new goes into the `.set` (#469).
     pub fn set_color_of(&mut self, k: ChanKey, col: eframe::egui::Color32) {
+        let exists = match k {
+            ChanKey::Analog(i) => i < self.chans.len(),
+            ChanKey::Computed(j) => j < self.computed.len(),
+            ChanKey::Digital(i) => i < self.osc.digital.len(),
+        };
+        if !exists || self.curve_color_of(k) == col {
+            return;
+        }
         match k {
-            ChanKey::Analog(i) => {
-                if let Some(c) = self.chans.get_mut(i) {
-                    (c.color, c.custom_color) = (col, true);
-                }
-            }
-            ChanKey::Computed(i) => {
-                // A discrete bar with no colour of its own is black: an OK on that colour changes nothing.
-                let keep = self.pending_digital(i) && col == crate::app::NAME_COLOR && self.bar_color_of(k) == col;
-                if let Some(c) = self.computed.get_mut(i).filter(|_| !keep) {
-                    (c.color, c.custom_color) = (col, true);
-                }
-            }
-            ChanKey::Digital(i) => {
-                if i < self.osc.digital.len() && !(self.dig(i).color.is_none() && col == crate::app::NAME_COLOR) {
-                    self.dig_mut(i).color = Some(col);
-                }
-            }
+            ChanKey::Analog(i) => (self.chans[i].color, self.chans[i].custom_color) = (col, true),
+            ChanKey::Computed(j) => (self.computed[j].color, self.computed[j].custom_color) = (col, true),
+            ChanKey::Digital(i) => self.dig_mut(i).color = Some(col),
         }
     }
 
