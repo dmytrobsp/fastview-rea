@@ -1663,20 +1663,19 @@ mod tests {
     #[test]
     fn undo_and_redo_of_a_merge_keep_each_channels_height_and_place_by_identity() {
         let mut app = demo_app();
-        let y = app.active_doc().unwrap().y_analog;
         let n0 = app.active_doc().unwrap().osc.analog.len();
         let last = ChanKey::Analog(n0 - 1);
         {
             let d = app.active_doc_mut().unwrap();
-            d.set_lane_heights(&[vec![last], vec![ChanKey::Analog(3)]], 150.0, y);
-            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 120.0, y);
+            d.set_lane_heights(&[vec![last], vec![ChanKey::Analog(3)]], 150.0);
+            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 120.0);
             assert!(d.move_lanes(&[last], 0));
             d.selection = [ChanKey::Analog(2)].into();
         }
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         // A change made after the paste, so the snapshot taken at the paste does not have it.
-        app.active_doc_mut().unwrap().set_lane_heights(&[vec![ChanKey::Analog(4)]], 135.0, y);
+        app.active_doc_mut().unwrap().set_lane_heights(&[vec![ChanKey::Analog(4)]], 135.0);
         app.active_doc_mut().unwrap().main_cursor = 5;
         app.merge_records();
         // Each analog channel's (id, height factor, place) and the lanes' ids in order.
@@ -1716,11 +1715,10 @@ mod tests {
     #[test]
     fn lane_steps_undo_and_redo_across_a_merge() {
         let mut app = demo_app();
-        let y = app.active_doc().unwrap().y_analog;
         let n0 = app.active_doc().unwrap().osc.analog.len();
         let serial = app.active_doc().unwrap().serial;
         let id4 = app.active_doc().unwrap().osc.analog[4].id.clone();
-        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 150.0, y));
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 150.0));
         let first = app.active_doc().unwrap().chans[4].height;
         assert!(first.is_some());
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2)].into();
@@ -1734,7 +1732,7 @@ mod tests {
         let order = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap()).into_iter().map(|r| r.key).collect::<Vec<_>>();
         let merged_order = order(&app);
         app.lane_step(serial, |d| {
-            d.set_lane_heights(&[vec![ChanKey::Analog(k)]], 120.0, y);
+            d.set_lane_heights(&[vec![ChanKey::Analog(k)]], 120.0);
             assert!(d.move_lanes(&[ChanKey::Analog(k)], 0));
         });
         let second = (app.active_doc().unwrap().chans[k].height, order(&app));
@@ -1798,15 +1796,14 @@ mod tests {
     #[test]
     fn an_undo_across_a_rename_keeps_the_renamed_channels_height_and_place() {
         let mut app = demo_app();
-        let y = app.active_doc().unwrap().y_analog;
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(2)].into();
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         {
             let d = app.active_doc_mut().unwrap();
             d.osc.analog[4].id = "Renamed X7".into();
-            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 137.0, y);
-            d.set_lane_heights(&[vec![ChanKey::Analog(3)]], 121.0, y);
+            d.set_lane_heights(&[vec![ChanKey::Analog(4)]], 137.0);
+            d.set_lane_heights(&[vec![ChanKey::Analog(3)]], 121.0);
             assert!(d.move_lanes(&[ChanKey::Analog(4)], 0));
         }
         let live = |app: &App| {

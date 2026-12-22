@@ -2003,8 +2003,6 @@ mod dump {
         assert_eq!(diff, 0, "the whole sheet (header and footer too) is the same at DPI 96 and 158: {diff} pixels differ");
     }
 
-    /// The printed plot's grid stands on the ruler's labelled major ticks, as on the screen (no GRID-coloured vertical
-    /// line anywhere else).
     /// #464: a printed record has its own document's lane height, time unit and grid, whichever document is active:
     /// the demo twice, the second with taller lanes, its ruler in samples and no grid, the first active.
     #[test]
@@ -2033,6 +2031,8 @@ mod dump {
         assert!(second.0 > first.0, "the other document's taller lanes take more pages: {first:?} {second:?}");
     }
 
+    /// The printed plot's grid stands on the ruler's labelled major ticks, as on the screen (no GRID-coloured vertical
+    /// line anywhere else).
     #[test]
     fn the_printed_grid_follows_the_labelled_ticks() {
         crate::dpi::set(96);

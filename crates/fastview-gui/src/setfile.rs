@@ -1614,7 +1614,7 @@ mod tests {
             let mut app = App::new();
             app.dispatch(crate::app::Command::Demo);
             app.docs[0].set_y_analog(150.0);
-            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i), app.docs[0].y_analog)).collect();
+            let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i))).collect();
             let out = (format!("{:?} {:?}", app.view_snap(), app.docs[0].set.tree.section("View")), lanes);
             crate::dpi::set_zoom(1.0);
             crate::dpi::set(96);
@@ -2574,7 +2574,8 @@ mod tests {
         assert_eq!(d.dig(0).name_color, Some(egui::Color32::from_rgb(40, 50, 60)));
         assert!(d.chans[1].name_color.is_none());
         // The same factor gives the same lane height after the round trip.
-        assert_eq!(d.lane_base_h(ChanKey::Analog(1), 93.0), (93.0f32 * 1.3010753).round());
+        assert_eq!(d.y_analog, 93.0);
+        assert_eq!(d.lane_base_h(ChanKey::Analog(1)), (93.0f32 * 1.3010753).round());
         // Clearing them drops the keys again; a file without them (an old one) reads as the defaults.
         {
             let d = &mut back.docs[bi];

@@ -217,9 +217,10 @@ impl Doc {
         if selected.iter().any(|l| l.first() == members.first()) { selected } else { vec![members.to_vec()] }
     }
 
-    /// Gives the lanes the height `h` (100 % units, within the limits the vertical zoom has) as a factor of the global
-    /// height `y_analog`; the global height itself is no factor.
-    pub fn set_lane_heights(&mut self, lanes: &[Vec<ChanKey>], h: f32, y_analog: f32) {
+    /// Gives the lanes the height `h` (100 % units, within the limits the vertical zoom has) as a factor of the
+    /// document's height (`y_analog`, `View/YAnalogSize`); that height itself is no factor.
+    pub fn set_lane_heights(&mut self, lanes: &[Vec<ChanKey>], h: f32) {
+        let y_analog = self.y_analog;
         let h = h.round().clamp(LANE_H_MIN, LANE_H_MAX);
         let f = (y_analog > 0.0 && (h - y_analog.round()).abs() >= 0.5).then(|| h / y_analog);
         for m in lanes.iter().flatten() {
@@ -227,7 +228,7 @@ impl Doc {
         }
     }
 
-    /// The lanes follow the global height again.
+    /// The lanes follow the document's height again.
     pub fn reset_lane_heights(&mut self, lanes: &[Vec<ChanKey>]) {
         for m in lanes.iter().flatten() {
             self.set_height_factor(*m, None);
@@ -462,7 +463,7 @@ mod tests {
     }
 
     /// #394: a vertical zoom step on the selected lanes is one undo step for all of them; with no lane selected it
-    /// changes the global height and makes none.
+    /// changes the document's height (`YAnalogSize`) and makes none.
     #[test]
     fn a_zoom_step_on_the_selected_lanes_is_one_undo_step() {
         let mut app = app3();
@@ -483,7 +484,7 @@ mod tests {
         let y = app.active_doc().unwrap().y_analog;
         app.dispatch(Command::ZoomY(true));
         assert!(app.active_doc().unwrap().y_analog > y);
-        assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the global height is no step");
+        assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the document's height is no step");
     }
 
     /// #394 (review): a new step clears the redo history in both mixes — a lane step after an undone record step, a
@@ -517,11 +518,10 @@ mod tests {
         let mut app = app3();
         app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
         let serial = app.active_doc().unwrap().serial;
-        let y = app.active_doc().unwrap().y_analog;
-        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0, y));
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0));
         let x = app.active_doc().unwrap().computed[0].height;
         assert!(x.is_some());
-        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0, y));
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
         app.active_doc_mut().unwrap().computed[1].height = Some(1.5);
         let formula = |app: &App| app.active_doc().unwrap().computed.iter().map(|c| c.height).collect::<Vec<_>>();
         app.dispatch(Command::Undo);
@@ -689,12 +689,11 @@ mod tests {
             assert!(d.combine_selected());
             d.selection.clear();
         }
-        let y = app.active_doc().unwrap().y_analog;
         let moved_key = *analog.last().unwrap();
         {
             let d = app.active_doc_mut().unwrap();
             assert!(d.move_lanes(&[moved_key], 0));
-            d.set_lane_heights(&[vec![analog[2]]], 150.0, y);
+            d.set_lane_heights(&[vec![analog[2]]], 150.0);
         }
         let (ranks, heights) = (app.active_doc().unwrap().chans.iter().map(|c| c.order).collect::<Vec<_>>(), (app.active_doc().unwrap().height_factor(analog[2]), app.active_doc().unwrap().height_factor(moved_key)));
         app.dispatch(Command::Undo);

@@ -220,6 +220,25 @@ mod tests {
         app.cursor_status().unwrap().iter().map(|f| f.kind).collect()
     }
 
+    /// #464: the time fields are in the active document's own unit: two documents, the second in samples.
+    #[test]
+    fn the_time_fields_follow_the_active_documents_own_unit() {
+        let _l = crate::i18n::isolate();
+        crate::i18n::set_language("en");
+        let mut a = app();
+        let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
+        a.add_doc(Doc::new(osc, "second".into()));
+        a.docs[1].time_unit = TimeUnit::Samples;
+        for d in &mut a.docs {
+            (d.main_cursor, d.v_shown) = (20, [true, false, false]);
+        }
+        for (i, in_ms) in [(0, true), (1, false)] {
+            a.active = Some(i);
+            let v = a.cursor_status().unwrap().into_iter().find(|f| f.kind == FieldKind::V(0)).unwrap().value;
+            assert_eq!((v.ends_with(" ms"), v.parse::<i64>().is_ok()), (in_ms, !in_ms), "document {i} active: {v}");
+        }
+    }
+
     fn show(app: &mut App, v: [bool; 3], h: [bool; 2]) {
         let d = app.active_doc_mut().unwrap();
         d.v_shown = v;

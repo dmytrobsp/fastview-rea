@@ -7471,6 +7471,114 @@ mod window_tests {
         }
     }
 
+    /// Two tab groups side by side, the demo record in each, the active one on the left or on the right: the window,
+    /// the active document `a`, the other `o`, and each document's view client rectangle. Nothing is selected; the
+    /// other document has 300 px lanes, its ruler in samples and no grid (#464).
+    fn two_groups_other_tall(active_left: bool) -> (Win, usize, usize, [Rect; 2]) {
+        let mut w = Win::new();
+        w.app.dispatch(app::Command::Demo);
+        w.idle(2);
+        w.app.new_group_after(1, 0, true);
+        w.idle(3);
+        assert_eq!(w.app.group_count(), 2);
+        let a = w.app.docs.iter().position(|d| d.mdi_group == usize::from(!active_left)).unwrap();
+        let o = 1 - a;
+        let mut client = [Rect::NOTHING; 2];
+        for i in [o, a] {
+            w.app.active = Some(i);
+            w.app.touch_front();
+            w.idle(3);
+            client[i] = w.app.view_rects.expect("the active group's view").1;
+        }
+        for d in &mut w.app.docs {
+            d.selection.clear();
+        }
+        w.app.docs[o].set_y_analog(300.0);
+        w.app.docs[o].set_ruler(app::TimeUnit::Samples, false);
+        w.idle(2);
+        assert_eq!(w.app.active, Some(a));
+        (w, a, o, client)
+    }
+
+    /// #464: a lane-height drag in the other group's view gives the lane a factor of that document's own height: the
+    /// other document at 300 px, the active one at 93, its first lane's border dragged 30 px down (the press activates
+    /// its group) ends near 330 px; Ctrl+Z takes it back exactly, and the first document's heights and history stay.
+    /// Alt+wheel over the now inactive first group's view then changes that document's height only.
+    #[test]
+    fn a_lane_drag_and_alt_wheel_in_a_group_use_its_own_documents_height() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            let before = lane_h(&w, o);
+            assert_eq!(before, 300.0, "{case}");
+            let at = Pos2::new(client[o].left() + 50.0, client[o].top() + before - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
+            let f = w.app.docs[o].chans[0].height.expect("the dragged lane's factor");
+            assert!((f - 330.0 / 300.0).abs() < 0.01, "{case}: a factor of the document's own height: {f}");
+            assert!((lane_h(&w, o) - 330.0).abs() <= 1.0, "{case}: {}", lane_h(&w, o));
+            assert_eq!(w.app.docs[o].undo.len(), 1, "{case}");
+            w.held = egui::Modifiers::CTRL;
+            w.key(egui::Key::Z);
+            w.held = egui::Modifiers::NONE;
+            assert_eq!((w.app.docs[o].chans[0].height, lane_h(&w, o)), (None, before), "{case}: undone exactly");
+            let first = &w.app.docs[a];
+            assert!(first.chans.iter().all(|c| c.height.is_none()) && first.undo.is_empty() && first.redo.is_empty(), "{case}: the first document is untouched");
+            // Alt+wheel over the first group's view, which is not active now.
+            let over = Pos2::new(client[a].right() - 60.0, client[a].top() + 40.0);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+            w.held = egui::Modifiers::ALT;
+            w.run(vec![egui::Event::PointerMoved(over), wheel]);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(o), "{case}: the wheel activates nothing");
+            let ya = crate::oscgeom::lane_zoom(crate::oscgeom::Y_ANALOG_DEFAULT, true);
+            assert_eq!((w.app.docs[a].y_analog, w.app.docs[o].y_analog), (ya, 300.0), "{case}: the hovered group's document zoomed");
+        }
+    }
+
+    /// #464: the time-axis menu opened in a group's view ticks its own document's unit and grid: «Відліки» and no
+    /// «Сітка» in the other document's view, «Мілісекунди» and «Сітка» in the first one's.
+    #[test]
+    fn the_time_axis_menu_ticks_its_own_documents_unit_and_grid() {
+        use egui::PointerButton::Secondary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            for (i, unit, grid) in [(o, "rmenu-samples", false), (a, "rmenu-milliseconds", true)] {
+                let d = &w.app.docs[i];
+                let content: f32 = lanes::lane_layout(d).iter().map(|r| r.h).sum();
+                let band = crate::oscgeom::ruler_h() + if d.diff_band { crate::oscgeom::diff_band_h() } else { 0.0 };
+                let plot_bottom = (client[i].top() + content).min(client[i].bottom() - band);
+                let at = Pos2::new(client[i].center().x, plot_bottom + 5.0);
+                w.press(Secondary, at, at);
+                assert_eq!(w.app.active, Some(i), "{case}");
+                assert!(w.app.lane_menu.is_some_and(|m| m.kind == lanes::LaneMenuKind::TimeAxis), "{case}: the time-axis menu of document {i}");
+                let shapes = w.shapes();
+                let texts: Vec<(String, Rect)> = shapes
+                    .iter()
+                    .filter_map(|s| match &s.shape {
+                        egui::Shape::Text(t) => Some((t.galley.text().to_string(), t.visual_bounding_rect())),
+                        _ => None,
+                    })
+                    .collect();
+                let ticked = |label: &str| {
+                    let row = texts.iter().find(|t| t.0 == crate::i18n::tr(label)).unwrap_or_else(|| panic!("{case}: the row {label}")).1;
+                    texts.iter().any(|t| (t.0 == "•" || t.0 == "✓") && (t.1.center().y - row.center().y).abs() < 4.0)
+                };
+                for u in ["rmenu-microseconds", "rmenu-milliseconds", "rmenu-seconds", "rmenu-absolute", "rmenu-samples"] {
+                    assert_eq!(ticked(u), u == unit, "{case}: document {i}, {u}");
+                }
+                assert_eq!(ticked("rmenu-grid"), grid, "{case}: document {i}, the grid");
+                w.key(egui::Key::Escape);
+                w.idle(2);
+                assert!(w.app.lane_menu.is_none(), "{case}");
+            }
+        }
+    }
+
     /// An inline rename belongs to the view of the document it was opened in: with two tab groups (the demo record in
     /// each, the active group on the left and on the right) the text is typed once and only the active record's channel
     /// is renamed; the other record is untouched and not marked modified.

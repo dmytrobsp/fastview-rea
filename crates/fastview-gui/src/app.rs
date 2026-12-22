@@ -353,7 +353,7 @@ pub struct ChanView {
     /// The colour was set by the colour dialog or a `.set`: it no longer
     /// follows the channel's place.
     pub custom_color: bool,
-    /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
+    /// The lane's own height as a factor of the document's height (`YAnalogSize`; `None`: follows it): set by the vertical zoom
     /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
     pub height: Option<f32>,
     /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
@@ -1954,7 +1954,7 @@ pub enum Command {
     ResetZoom,
     /// Horizontal scale ×2 / ÷2 anchored on a visor.
     ZoomX(bool),
-    /// Ribbon items 33 / 36: the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the global one.
+    /// Ribbon items 33 / 36: the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the document's (`YAnalogSize`).
     ZoomY(bool),
     /// Ribbon item 35: the channel-area scale in percent (75 to 200).
     AreaScale(u16),
@@ -2975,8 +2975,8 @@ impl App {
                 // Selected lanes change their own height factor (one undo step for all of them, #394); with none
                 // selected the active document's `View/YAnalogSize` changes.
                 match self.active_doc().map(|d| (d.serial, d.y_analog, d.selected_lanes().is_empty())) {
-                    Some((serial, y, false)) => self.lane_step(serial, |d| {
-                        d.zoom_selected_lanes(grow, y);
+                    Some((serial, _, false)) => self.lane_step(serial, |d| {
+                        d.zoom_selected_lanes(grow);
                     }),
                     Some((_, y, true)) => {
                         if let Some(d) = self.active_doc_mut() {
@@ -4691,6 +4691,16 @@ mod tests {
         let fit = crate::oscgeom::fit_scale(1000.0, app.active_doc().unwrap().osc.sample_count());
         app.active_doc_mut().unwrap().xscale = Some(fit);
         assert_eq!(app.zoom_enabled(), [true, false, true, false], "70 px and the fit scale");
+        // #464: the states follow the active document's own height, not another open document's.
+        let mut two = demo_app();
+        two.dispatch(Command::Demo);
+        two.view_width = 1000.0;
+        two.docs[0].y_analog = 500.0;
+        two.docs[1].y_analog = 70.0;
+        for (i, want) in [(0, [false, true]), (1, [true, false])] {
+            two.active = Some(i);
+            assert_eq!(two.zoom_enabled()[..2], want, "document {i} active");
+        }
         let d = app.active_doc_mut().unwrap();
         assert!(!d.mode_state(ValueMode::Instant).enabled, "no selection: modes greyed");
         assert!(d.stats_row_state(0).enabled);

@@ -146,7 +146,7 @@ pub fn lane_layout(doc: &crate::app::Doc) -> Vec<Row> {
 }
 
 /// [`lane_layout`], the lanes' own height factors (the ones dragged with the mouse) honoured or not: a page printed at
-/// 100 % (#395) lays every analog lane out at the global height.
+/// 100 % (#395) lays every analog lane out at the document's height (`YAnalogSize`).
 pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
     let y_analog = doc.y_analog;
     let mut rows: Vec<Row> = Vec::new();
@@ -176,7 +176,7 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
         };
         if visible {
             // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
-            push(k, crate::dpi::zs(if factors { doc.lane_base_h(k, y_analog) } else { y_analog }), &mut rows, &mut groups);
+            push(k, crate::dpi::zs(if factors { doc.lane_base_h(k) } else { y_analog }), &mut rows, &mut groups);
         }
     }
     for i in 0..=doc.osc.digital.len() {
@@ -1629,8 +1629,8 @@ impl App {
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
-        // This group's document's own lane height, time unit and grid (#464).
-        let (time_unit, show_grid, y_analog) = (self.docs[ai].time_unit, self.docs[ai].show_grid, self.docs[ai].y_analog);
+        // This group's document's own time unit and grid (#464); its lane height is read by `lane_layout`.
+        let (time_unit, show_grid) = (self.docs[ai].time_unit, self.docs[ai].show_grid);
         let full = ui.available_rect_before_wrap();
         // The view's id is its document's, not the next automatic one: the groups are drawn with the active one last, so
         // an automatic id changes when a press in another group activates it, and that press would find the view
@@ -2584,7 +2584,7 @@ impl App {
                 }
                 Act::LaneResizeStart(r) => self.lane_resize = Some(r),
                 Act::LaneHeight(lanes, h) => {
-                    d.set_lane_heights(&lanes, h, y_analog);
+                    d.set_lane_heights(&lanes, h);
                     self.last_grip = None;
                     if let Some(r) = &mut self.lane_resize {
                         r.engaged = true;
@@ -8129,7 +8129,7 @@ ASCII
                     assert_eq!(rows.iter().map(|r| r.h).collect::<Vec<_>>().first().copied(), Some(600.0), "a 300 lane is 600 high at zoom 2");
                     assert_eq!(rows.last().map(|r| r.h), Some(94.0), "a discrete row is 47 x 2");
                 }
-                assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0), h.doc().y_analog), 300.0, "stored heights stay in 100 % units");
+                assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0)), 300.0, "stored heights stay in 100 % units");
                 // The default (93) is lifted to the header's need, itself scaled.
                 h.app.active_doc_mut().unwrap().y_analog = crate::oscgeom::Y_ANALOG_DEFAULT;
                 let r = &lane_layout(h.doc())[0];
@@ -8796,7 +8796,7 @@ ASCII
         assert_eq!((h.doc().undo.len(), h.doc().redo.len()), (1, 0));
     }
 
-    /// #394: a double click on a border (the selected lanes back to the global height) is one undo step.
+    /// #394: a double click on a border (the selected lanes back to the document's height) is one undo step.
     #[test]
     fn a_double_click_reset_of_the_lane_heights_is_one_undo_step() {
         crate::dpi::set(96);
@@ -8878,8 +8878,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let serial = h.doc().serial;
-        let y = h.doc().y_analog;
-        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0, y));
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
         let one = h.doc().chans[1].height;
         h.frame(vec![]);
         let from = Pos2::new(60.0, border_y(&h, 0) - 1.0);
@@ -9478,8 +9477,7 @@ ASCII
         h.frame(vec![]);
         let key = lane_layout(h.doc())[li].key;
         let hh = lane_layout(h.doc())[li].h + (want - border_y(&h, li));
-        let y = h.doc().y_analog;
-        h.app.active_doc_mut().unwrap().set_lane_heights(&[vec![key]], hh, y);
+        h.app.active_doc_mut().unwrap().set_lane_heights(&[vec![key]], hh);
         h.frame(vec![]);
         let b = border_y(&h, li);
         assert!((b - want).abs() < 1.0, "the last lane ends at {b}, wanted {want}");
