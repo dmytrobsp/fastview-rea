@@ -667,6 +667,16 @@ chan-col-name-color = А
 # Tooltip of that header.
 chan-col-name-color-tip = Колір назви
 
+# Tooltip of the header of the channel display window's curve-colour column (a curve over a colour bar).
+chan-col-curve-color-tip = Колір графіка
+
+# The toggle above the channel display window's column headers (an "Aa" icon before it): shows or hides the
+# formatting columns.
+chan-formatting = Форматування
+
+# Tooltip of that toggle.
+chan-formatting-tip = Показати або сховати стовпці форматування: Ж К П, колір графіка, колір назви
+
 ratios-title = Коефіцієнти трансформації
 
 ratios-col-channel = Канал

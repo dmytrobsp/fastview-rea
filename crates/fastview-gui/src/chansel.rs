@@ -541,37 +541,43 @@ impl Doc {
     /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
     /// black unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
-        crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| {
-            let discrete = match k {
-                ChanKey::Digital(_) => true,
-                ChanKey::Computed(j) => self.pending_digital(j),
-                ChanKey::Analog(_) => false,
-            };
-            if discrete { self.bar_color_of(k) } else { self.color_of(k) }
-        })
+        crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| self.curve_color_of(k))
+    }
+
+    /// The colour a channel's curve is drawn in, its automatic colour included: a discrete channel's bar colour
+    /// ([`Doc::bar_color_of`]), any other channel's own colour ([`Doc::color_of`]). The «Канали» dialog's curve-colour
+    /// cell shows it and the colour dialog starts from it.
+    pub fn curve_color_of(&self, k: ChanKey) -> eframe::egui::Color32 {
+        if crate::chandlg::digital_row(self, k) { self.bar_color_of(k) } else { self.color_of(k) }
     }
 
     /// The plot-colour dialog's OK: every selected record, digital ones too, gets
     /// the colour as its own (its custom-colour mark set).
     pub fn set_color_selected(&mut self, col: eframe::egui::Color32) {
         for k in self.selection.clone() {
-            match k {
-                ChanKey::Analog(i) => {
-                    if let Some(c) = self.chans.get_mut(i) {
-                        (c.color, c.custom_color) = (col, true);
-                    }
+            self.set_color_of(k, col);
+        }
+    }
+
+    /// One channel's curve colour as its own (its custom-colour mark set); a discrete channel's is its bar colour.
+    /// The menu's OK does this for each selected channel, the «Канали» dialog's curve-colour cell for its own one.
+    pub fn set_color_of(&mut self, k: ChanKey, col: eframe::egui::Color32) {
+        match k {
+            ChanKey::Analog(i) => {
+                if let Some(c) = self.chans.get_mut(i) {
+                    (c.color, c.custom_color) = (col, true);
                 }
-                ChanKey::Computed(i) => {
-                    // A discrete bar with no colour of its own is black: an OK on that colour changes nothing.
-                    let keep = self.pending_digital(i) && col == crate::app::NAME_COLOR && self.bar_color_of(k) == col;
-                    if let Some(c) = self.computed.get_mut(i).filter(|_| !keep) {
-                        (c.color, c.custom_color) = (col, true);
-                    }
+            }
+            ChanKey::Computed(i) => {
+                // A discrete bar with no colour of its own is black: an OK on that colour changes nothing.
+                let keep = self.pending_digital(i) && col == crate::app::NAME_COLOR && self.bar_color_of(k) == col;
+                if let Some(c) = self.computed.get_mut(i).filter(|_| !keep) {
+                    (c.color, c.custom_color) = (col, true);
                 }
-                ChanKey::Digital(i) => {
-                    if i < self.osc.digital.len() && !(self.dig(i).color.is_none() && col == crate::app::NAME_COLOR) {
-                        self.dig_mut(i).color = Some(col);
-                    }
+            }
+            ChanKey::Digital(i) => {
+                if i < self.osc.digital.len() && !(self.dig(i).color.is_none() && col == crate::app::NAME_COLOR) {
+                    self.dig_mut(i).color = Some(col);
                 }
             }
         }

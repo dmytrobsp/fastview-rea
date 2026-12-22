@@ -365,12 +365,13 @@ pub struct ChanView {
 }
 
 /// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
-/// channel's name colour (the «Канали» dialog's name-colour cell).
+/// channel's curve or name colour (the «Канали» dialog's curve-colour and name-colour cells).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColorTarget {
     #[default]
     Curve,
     Name,
+    CurveOf(ChanKey),
     NameOf(ChanKey),
 }
 

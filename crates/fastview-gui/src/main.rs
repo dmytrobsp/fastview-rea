@@ -9207,6 +9207,12 @@ mod window_tests {
         if std::env::var_os("FV_WINDOW_FORMATS").is_some() {
             mixed_name_formats(&mut app);
         }
+        // `FV_WINDOW_CHAN_FORMATTING=0`: the «Канали» dialog (`channels`) with its formatting columns hidden.
+        if std::env::var("FV_WINDOW_CHAN_FORMATTING").is_ok_and(|s| s == "0") {
+            if let Some(st) = app.dlg.channels.as_mut() {
+                st.formatting = false;
+            }
+        }
         // `namesub`: the channel menu on three selected channels (two analog, one discrete) at (`FV_WINDOW_MENU=x,y`):
         // hover its «Назва» item (`FV_WINDOW_HOVER`) for the format toggles.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "namesub") {
