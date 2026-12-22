@@ -112,7 +112,10 @@ fn warn_if_no_windres() {
         return;
     }
     let tool = format!("{arch}-w64-mingw32-windres");
-    if std::process::Command::new(&tool).arg("--version").output().is_err() {
+    // The build script asks whether MinGW's windres is there (`clippy.toml`'s rule is about the program and its tests).
+    #[allow(clippy::disallowed_methods)]
+    let found = std::process::Command::new(&tool).arg("--version").output().is_ok();
+    if !found {
         println!("cargo:warning={tool} not found: castor.exe is built without its icon resource (install MinGW's binutils or set RC)");
     }
 }

@@ -952,6 +952,10 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
+    /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
+    /// own document's width (#456).
+    pub panel_w: Option<f32>,
     /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
     /// Where the vertical bar's last command put its position and the offset that left (a command sets the position to
@@ -1119,6 +1123,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            panel_w: None,
             vscroll: 0.0,
             vbar_pos: None,
             diff_band: true,
@@ -1228,7 +1233,7 @@ impl Doc {
         // no batch stays silent.
         if let Err(e) = self.evaluate_formula_list_before(show_primary, &[], create, false) {
             if create {
-                self.batch_error = Some(e.text(&crate::i18n::tr));
+                self.batch_error = Some(e.text(&crate::i18n::tr_with));
             }
         }
     }
@@ -1977,6 +1982,9 @@ pub struct App {
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
+    /// The folders of the user's language files (`langs::user_language_dirs`, set by `main`), read again when the
+    /// settings open (#387); `None`: nothing is reloaded (a test's app).
+    pub lang_dirs: Option<Vec<std::path::PathBuf>>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
     /// The diagram windows' menus and dialogs.
@@ -2075,9 +2083,6 @@ pub struct App {
     pub vizir_drag: Option<crate::lanes::VizDrag>,
     /// Analog lane height `View/YAnalogSize` (global, persisted).
     pub y_analog: f32,
-    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
-    /// keys); `None`: the content's width.
-    pub panel_w: Option<f32>,
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
@@ -2323,7 +2328,7 @@ impl Doc {
         let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            return Err(e.text(&crate::i18n::tr));
+            return Err(e.text(&crate::i18n::tr_with));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
@@ -2347,7 +2352,7 @@ impl Doc {
                     d.loose_defs = before.1;
                     d.channels_changed();
                 }
-                Err(e.text(&crate::i18n::tr))
+                Err(e.text(&crate::i18n::tr_with))
             }
         }
     }
@@ -2425,6 +2430,7 @@ impl App {
             source_name,
             library_bundled,
             open_folder: None,
+            lang_dirs: None,
             insts,
             diag: Default::default(),
             docs: Vec::new(),
@@ -2475,7 +2481,6 @@ impl App {
             level_edit: None,
             vizir_drag: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
-            panel_w: None,
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
@@ -2813,7 +2818,10 @@ impl App {
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
-            Command::Settings => self.show_settings = true,
+            Command::Settings => {
+                self.reload_user_languages();
+                self.show_settings = true;
+            }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
@@ -3136,7 +3144,7 @@ impl App {
         let show_primary = self.docs[ai].primary_values();
         // A failing batch is a box with the error's text (the batch posts it; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
@@ -3671,7 +3679,7 @@ impl App {
             UndoStep::View(v) => {
                 match &v {
                     crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
-                    crate::lanesize::ViewStep::Panel { before, after } => self.panel_w = if back { *before } else { *after },
+                    crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                 }
                 UndoStep::View(v)
             }
@@ -4997,7 +5005,7 @@ mod tests {
         let name = app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].characteristics[0].parameters[0].name.clone();
         app.plane_mut(PaneId::CIRCLE).chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
         app.recompute_block(PaneId::CIRCLE);
-        assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box");
+        assert_eq!(app.dlg.alert(), Some("1+: Синтаксична помилка у формулі"), "an MB_OK box");
         assert_eq!(app.plane(PaneId::CIRCLE).chars[&key].figs, before);
     }
 
@@ -5204,13 +5212,13 @@ mod tests {
         app.formula_page.rows[0].1 = "y + 1".into();
         app.formula_page.dirty = true;
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "a later row, though a channel Y exists");
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"), "a later row, though a channel Y exists");
         assert_eq!(app.active_doc().unwrap().computed[0].formula, "Ua*2");
         app.dlg.alerts.clear();
         app.formula_page.rows[0].1 = "Ua*3".into();
         app.formula_page.rows[1].1 = "x + y".into();
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("Y: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "its own name");
+        assert_eq!(app.dlg.alert(), Some("Y: 'y' -  не визначено"), "its own name");
         app.dlg.alerts.clear();
         app.formula_page.rows[1].1 = "x + 1".into();
         app.fp_apply();
@@ -5287,7 +5295,7 @@ mod tests {
         app.fp_kill_active();
         app.quick_open = false;
         app.apply_quick(&g);
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()));
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
         let mut app = demo_app();

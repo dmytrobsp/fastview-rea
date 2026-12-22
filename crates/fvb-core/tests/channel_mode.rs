@@ -55,7 +55,7 @@ fn channel_atom_slots() {
 #[test]
 fn unknown_channel_name_is_an_error() {
     assert_eq!(at("2 zz + 1", 0), Err(ExprError::BadChannelName("zz".into())));
-    assert_eq!(ExprError::BadChannelName("zz".into()).key(), "formula-error-bad-channel-name");
+    assert_eq!(ExprError::BadChannelName("zz".into()).key(), "formula-message-bad-channel-name");
 }
 
 /// Channel functions need a bare channel argument (`NeedsChannel`).

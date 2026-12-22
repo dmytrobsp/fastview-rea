@@ -233,7 +233,7 @@ impl App {
                 }
                 Err(e) => {
                     d.computed = before;
-                    self.dlg.push_alert(e.text(&crate::i18n::tr));
+                    self.dlg.push_alert(e.text(&crate::i18n::tr_with));
                     return;
                 }
             }

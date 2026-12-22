@@ -113,9 +113,10 @@ impl PlaneGeom {
         dg::pan_limits(view.z, self.pan, &view.scale(self.w, self.h, self.max, 1.0), self.unzoomed)
     }
 
-    /// The gate's Ω pixels per unit at zoom `z`.
+    /// The gate's pixels per unit at zoom `z` on the zoom's scale ([`dg::zoom_scale`]: Ω, or power on a plane without
+    /// an Ω scale, #431).
     fn ppu_at(&self, z: f64) -> Option<f64> {
-        dg::plane_scale(self.gate.0, self.gate.1, z, self.max).ppu[0]
+        dg::plane_scale(self.gate.0, self.gate.1, z, self.max).ppu[dg::zoom_scale(self.max)]
     }
 }
 
@@ -1512,7 +1513,7 @@ impl App {
         let mut sc = view.scale(w, h, max, ps);
         // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
         // past it on purpose (#424; the plot is clipped to the grid).
-        if view.fit.is_none() && dg::zoom_resets(char_ext, sc.ppu[0], f64::from(dk())) {
+        if view.fit.is_none() && dg::zoom_resets(char_ext, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
@@ -3406,6 +3407,32 @@ mod tests {
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
         h.wheel(-1.0, egui::Modifiers::CTRL);
         assert_eq!((h.app.insts[PaneId::CIRCLE].view.z, h.app.insts[PaneId::CIRCLE].view.ox, h.app.insts[PaneId::CIRCLE].view.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
+    }
+
+    /// #431: a circle plane that shows only a power locus (no Ω locus, no characteristic) has no Ω scale; it zooms on
+    /// its power scale, by the wheel and by the right button's rectangle alike.
+    #[test]
+    fn a_circle_plane_with_only_a_power_locus_zooms_on_its_power_scale() {
+        let mut h = H::new(PaneId::CIRCLE);
+        let d = h.app.active_doc_mut().unwrap();
+        let n = d.osc.sample_count();
+        let wave: Vec<f64> = (0..n).map(|k| 1e3 * (k as f64 * 0.3).sin()).collect();
+        let mut p = crate::app::Computed::new("P".into(), "Zf: ()".into(), wave, Color32::RED);
+        (p.unit, p.on_circle) = ("W".into(), true);
+        d.computed.push(p);
+        h.frame(vec![], Default::default());
+        let g = h.app.insts[PaneId::CIRCLE].geom.expect("the circle plane painted");
+        assert!(g.max[0] == 0.0 && g.max[1] > 0.0, "only the power scale: {:?}", g.max);
+        h.wheel(1.0, egui::Modifiers::CTRL);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
+        h.wheel(-1.0, egui::Modifiers::CTRL);
+        assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "and back");
+        let at = h.plane_point();
+        h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
+        let v = h.app.insts[PaneId::CIRCLE].view;
+        assert!(v.z > 1.0 && v.fit.is_some_and(|f| f.upc[1] > 0.0), "the rectangle zoomed the power scale: {v:?}");
+        h.frame(vec![], Default::default());
+        assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "and the zoom stays: {:?}", h.app.insts[PaneId::CIRCLE].view);
     }
 
     #[test]

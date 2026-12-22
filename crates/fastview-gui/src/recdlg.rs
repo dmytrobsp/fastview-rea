@@ -713,7 +713,7 @@ impl App {
         self.apply_codepage(ai, offer.choice);
         let show_primary = self.docs[ai].primary_values();
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
@@ -1104,7 +1104,9 @@ impl App {
                         ui.painter().hline(t.x_range(), t.bottom() - 0.5, egui::Stroke::new(1.0f32, egui::Color32::from_rgb(0, 0, 255)));
                     }
                     if resp.clicked() {
-                        ui.ctx().open_url(egui::OpenUrl::new_tab(format!("file:///{}", st.dst_folder.replace('\\', "/"))));
+                        // The folder itself in the file manager: no `file://` address to encode (`#`, `%`), and a
+                        // spawned process, so an offline share cannot freeze the window.
+                        crate::shell::open_folder(std::path::Path::new(&st.dst_folder));
                     }
                 }
                 // «...»: the folder browser starts at the current one.
@@ -2645,7 +2647,7 @@ mod tests {
         app.add_doc(mojibake_doc());
         for ai in 0..2 {
             if let Err(e) = app.docs[ai].run_batch(false) {
-                app.push_batch_alert(ai, e.text(&crate::i18n::tr));
+                app.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
             }
         }
         assert_eq!(app.dlg.alerts.len(), 2, "a box each");

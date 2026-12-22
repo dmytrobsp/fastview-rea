@@ -1522,14 +1522,15 @@ sync-cursor-outside = Візор вийшов за межі осцилограм
 sync-no-transition = Встановіть візор на ділянку переходу від нормального режиму до аварійного
 sync-unstable = Нестаціонарна ділянка. Встановіть червоний візор на ділянку нормального режиму
 
-# Formula errors (the message box of a formula that cannot be evaluated).
-formula-error-syntax = Синтаксична помилка у формулі
-formula-error-variable = Змінну не знайдено
-formula-error-arg-count = Неправильна кількість змінних
-formula-error-needs-channel = Аргумент функції має бути каналом
-formula-error-bad-channel-name = Ім'я каналу задано неправильно.
-formula-error-not-defined = не визначено
-formula-error-invalid-result = Результат недійсний
+# Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
+# "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.
+formula-message-syntax = { $formula }: Синтаксична помилка у формулі
+formula-message-variable = { $formula }: Змінну не знайдено
+formula-message-arg-count = Неправильна кількість змінних: '{ $formula }'
+formula-message-needs-channel = Аргумент функції має бути каналом: '{ $formula }'
+formula-message-bad-channel-name = Ім'я каналу задано неправильно.
+formula-message-not-defined = { $owner }: '{ $ident }' -  не визначено
+formula-message-invalid-result = { $formula }: Результат недійсний
 
 # The record's time stamp in the parameters bar: the mark after a local time (UTC times say "(UTC)").
 record-local-time = Місцевий час
@@ -1538,18 +1539,19 @@ error-bad-file-format = Неправильний формат файлу
 error-cff-revision = У форматі .cff можна зберігати лише осцилограми стандарту COMTRADE'13 і новіші
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
+# Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.
 merge-header-title = CASTOR, Об'єднана осцилограма
-merge-header-sources = Вихідні осцилограми
-merge-header-record = Осцилограма
-merge-header-name = Ім'я осцилограми
-merge-header-station = Станція
-merge-header-block = Номер реєстратора
-merge-header-start = Початок запису
-merge-header-comment = Коментар
+merge-header-sources-line = Вихідні осцилограми:
+merge-header-record-line = { $n }) Осцилограма { $n }
+merge-header-name-line = Ім'я осцилограми: { $value }
+merge-header-station-line = Станція:{ $value }
+merge-header-block-line = Номер реєстратора: { $value }
+merge-header-start-line = Початок запису: { $value }
+merge-header-comment-line = Коментар:
 
-# The words of the channel names the program generates for the differential current (written into the record).
-quick-name-arm = плече
-quick-name-reduced = прив.
-quick-name-turned = пов.
-quick-name-diff = диф.
-quick-name-restraint = гальм.
+# The channel names the program generates for the differential current (written into the record): { $phase } is the
+# phase letter (a, b, c), { $arm } the arm's number (1, 2, …).
+quick-channel-reduced = I{ $phase } плече { $arm } прив.
+quick-channel-turned = I{ $phase } плече { $arm } прив. пов.
+quick-channel-diff = I{ $phase } диф.
+quick-channel-restraint = I{ $phase } гальм.
