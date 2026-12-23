@@ -46,7 +46,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
     let mut focused = stored.unwrap_or(start_focused);
     // A press elsewhere takes the focus — not the one that opened the
     // dialog, in the frame the tree first shows.
-    if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten()).filter(|_| stored.is_some()) {
+    if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| super::input::press_pos(i)).flatten()).filter(|_| stored.is_some()) {
         focused = r.contains(p);
     }
     // A tab stop of its dialog: Tab onto it gives it the focus, Tab off
@@ -88,7 +88,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
     }
     if ui.rect_contains_pointer(inner) {
         // A notch each (egui-winit merges a frame's notches).
-        for dy in ui.input(|i| crate::lanes::wheel_deltas(&i.events)) {
+        for dy in ui.input(|i| super::input::wheel_deltas(&i.events)) {
             off -= dy.signum() * 3.0 * rh;
         }
     }
@@ -96,7 +96,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
     let content = if max_off > 0.0 { Rect::from_min_max(inner.min, Pos2::new(inner.right() - sb, inner.bottom())) } else { inner };
     if max_off > 0.0 {
         let bar = Rect::from_min_max(Pos2::new(content.right(), inner.top()), inner.max);
-        if let Some(v) = crate::lanes::scrollbar(ui, bar, false, off, max_off, page, rh, page, 0.0) {
+        if let Some(v) = super::scrollbar::scrollbar(ui, bar, false, off, max_off, page, rh, page, 0.0) {
             off = v;
         }
     }

@@ -411,7 +411,7 @@ impl<'o> Dlg<'o> {
         let r = win.title_bar(false).collapsible(false).frame(frame).show(ctx, |ui| {
             // The client's fill, under the content (set once its size is known).
             let face = ui.painter().add(egui::Shape::Noop);
-            let font = ui.fonts(|f| crate::lanes::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
+            let font = ui.fonts(|f| super::text::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
             let tw = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), Color32::BLACK).size().x);
             let spacing = ui.spacing().item_spacing;
             ui.spacing_mut().item_spacing = Vec2::ZERO;

@@ -696,7 +696,7 @@ fn message_icon(p: &egui::Painter, r: Rect, icon: MsgIcon) {
         }
         MsgIcon::Question => {
             p.circle_filled(c, 15.5 * k, ACCENT);
-            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", p.ctx().fonts(|f| crate::lanes::bold_font(f, 22.0 * k)).unwrap_or_else(|| egui::FontId::proportional(22.0 * k)), Color32::WHITE);
+            p.text(c + Vec2::new(0.0, 0.5), egui::Align2::CENTER_CENTER, "?", p.ctx().fonts(|f| super::text::bold_font(f, 22.0 * k)).unwrap_or_else(|| egui::FontId::proportional(22.0 * k)), Color32::WHITE);
         }
         MsgIcon::Exclamation => {
             let amber = crate::theme::WARNING;
