@@ -96,6 +96,64 @@ fn wrap_width() -> f32 {
     crate::dpi::measured(210.0, 221.0, 221.0)
 }
 
+/// A plain (one-line) tip's text and frame: the frame is sized from the width of the whole text, which is drawn
+/// on one line, never from the word-wrapped lines. A text wider than the screen less `inset` and the padding is
+/// shortened in the middle with an ellipsis (the start, the drive and folders, and the end, the file name, stay).
+struct PlainLayout {
+    text: String,
+    frame: Vec2,
+}
+
+/// A character that attaches to the one before it (the combining marks, Unicode categories Mn and Me for the common
+/// blocks, the joiner and the variation selectors): the middle cut keeps it with its base.
+fn is_combining(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7
+        | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED
+        | 0x0900..=0x0902 | 0x093A | 0x093C | 0x0941..=0x0948 | 0x094D | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E
+        | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x200D | 0x20D0..=0x20FF | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F)
+}
+
+fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f32, screen_w: f32, inset: f32) -> PlainLayout {
+    use crate::dpi::s;
+    let width = |t: &str| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::BLACK).size().x);
+    // The frame rounds its width, so keep a pixel to spare.
+    let max_w = (screen_w - inset - text_x - s(10.0) - 1.0).max(0.0);
+    let mut text = desc.to_owned();
+    if width(&text) > max_w {
+        // Clusters: a base character with the combining marks that follow it.
+        let mut clusters: Vec<String> = Vec::new();
+        for c in desc.chars() {
+            match clusters.last_mut() {
+                Some(last) if is_combining(c) => last.push(c),
+                _ => clusters.push(c.to_string()),
+            }
+        }
+        let chars = clusters;
+        let cut = |keep: usize| -> String {
+            let head = keep - keep / 2;
+            let tail = keep / 2;
+            let mut t: String = chars[..head].concat();
+            t.push('\u{2026}');
+            t.push_str(&chars[chars.len() - tail..].concat());
+            t
+        };
+        // The most characters kept that still fit.
+        let (mut lo, mut hi) = (0usize, chars.len());
+        while lo < hi {
+            let mid = (lo + hi).div_ceil(2);
+            if width(&cut(mid)) <= max_w {
+                lo = mid;
+            } else {
+                hi = mid - 1;
+            }
+        }
+        text = cut(lo);
+    }
+    let text_w = width(&text);
+    PlainLayout { text, frame: Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) }
+}
+
 fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
@@ -104,16 +162,21 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold_font = crate::ribbon::bold_id(ctx, size);
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x);
-    let lines = wrap(ctx, desc, &font, wrap_width());
     let plain = matches!(img, TipImage::None) && title.is_empty();
+    // A plain tip is one line, sized by `plain_layout`: no wrapping for it.
+    let lines = if plain { Vec::new() } else { wrap(ctx, desc, &font, wrap_width()) };
     let text_x = match img {
         TipImage::Tool(_) => s(29.0),
         TipImage::None => s(10.0),
     };
     let title_font = if bold_title { &bold_font } else { &font };
-    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(if plain { 0.0 } else { width(title, title_font) })).fold(0.0, f32::max);
-    let size = if plain { Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) } else { Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32) };
     let screen = ctx.screen_rect();
+    let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
+    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(width(title, title_font))).fold(0.0, f32::max);
+    let size = match &plain_tip {
+        Some(l) => l.frame,
+        None => Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32),
+    };
     // Kept `inset` px inside the screen's right edge.
     let at = Pos2::new(at.x.min(screen.right() - inset - size.x).max(screen.left()), at.y).round();
     egui::Area::new(egui::Id::new("fv_rtip_area")).order(egui::Order::Tooltip).fixed_pos(at).interactable(false).show(ctx, |ui| {
@@ -124,8 +187,8 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
             // (the toolbar's 22 px cell, the glyph 4 px in)
             crate::diagram_ui::paint_tool(painter, Rect::from_min_size(r.min + Vec2::new(s(5.0), s(2.0)), Vec2::splat(s(22.0))), t, p.icon);
         }
-        if plain {
-            painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, desc, font.clone(), p.text);
+        if let Some(l) = &plain_tip {
+            painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font.clone(), p.text);
             return;
         }
         painter.text(r.min + Vec2::new(text_x, s(8.0)), egui::Align2::LEFT_TOP, title, title_font.clone(), p.text);
@@ -174,5 +237,128 @@ mod tests {
             prev = got.len();
         }
         crate::dpi::set(96);
+    }
+
+    fn ctx_with_fonts() -> egui::Context {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let _ = ctx.run(Default::default(), |_| {});
+        ctx
+    }
+
+    /// The painted text's rect (left at `text_x`, the width it measures) lies inside the frame with the padding.
+    fn assert_text_inside_frame(ctx: &egui::Context, l: &PlainLayout, font: &egui::FontId, text_x: f32) {
+        let drawn = ctx.fonts(|f| f.layout_no_wrap(l.text.clone(), font.clone(), Color32::BLACK).size().x);
+        let pad = crate::dpi::s(10.0);
+        assert!(text_x + drawn + pad <= l.frame.x, "{:?}: text right {} + pad {} > frame {}", l.text, text_x + drawn, pad, l.frame.x);
+        assert!(l.frame.x - (text_x + drawn) < pad + 1.0, "{:?}: the frame is wider than the text and padding", l.text);
+        assert_eq!(l.frame.y, crate::dpi::s(24.0));
+    }
+
+    /// #473: a recent document's path with spaces is drawn on one line, so the frame holds all of it
+    /// (10 px of padding each side, scaled) at 100 % and at 165 %.
+    #[test]
+    fn plain_tip_frame_holds_a_path_with_spaces() {
+        let ctx = ctx_with_fonts();
+        let path = r"C:\Records\New folder (2)\station one feeder 12\record name with spaces.cfg";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, path, &font, text_x, 4000.0, 2.0);
+                assert_eq!(l.text, path, "{dpi}");
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+            });
+        }
+    }
+
+    /// #473: a cut menu label of several words gets a frame that holds the whole label.
+    #[test]
+    fn plain_tip_frame_holds_a_cut_menu_label() {
+        let ctx = ctx_with_fonts();
+        let label = "Save the current record under another name";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, label, &font, text_x, 4000.0, 2.0);
+                assert_eq!(l.text, label);
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+            });
+        }
+    }
+
+    /// #473: a path wider than the screen is shortened in the middle (start and file name kept), and the frame
+    /// and the text stay inside the screen less the inset.
+    #[test]
+    fn plain_tip_wider_than_the_screen_is_shortened_in_the_middle() {
+        let ctx = ctx_with_fonts();
+        let path = r"D:\Archive of records\Region north\Substation 110 kV long name\Feeder 7 line protection\2026 December\event 0042 final copy.cfg";
+        for (dpi, screen_w) in [(96, 400.0f32), (158, 640.0)] {
+            crate::dpi::with_dpi(dpi, || {
+                let font = egui::FontId::proportional(crate::dpi::font(12.0));
+                let text_x = crate::dpi::s(10.0);
+                let l = plain_layout(&ctx, path, &font, text_x, screen_w, 2.0);
+                assert!(l.text.contains('\u{2026}'), "{}", l.text);
+                assert!(l.text.starts_with(r"D:\Archive"), "{}", l.text);
+                assert!(l.text.ends_with("final copy.cfg"), "{}", l.text);
+                assert!(l.frame.x + 2.0 <= screen_w, "{dpi}: frame {} on a screen {screen_w}", l.frame.x);
+                assert_text_inside_frame(&ctx, &l, &font, text_x);
+                // Not cut to nothing: most of the room is used.
+                assert!(l.frame.x > screen_w * 0.8, "{}: frame {}", l.text, l.frame.x);
+            });
+        }
+    }
+
+    /// #473: the middle cut never separates a combining mark from its base.
+    #[test]
+    fn plain_tip_cut_keeps_combining_marks_with_their_base() {
+        let ctx = ctx_with_fonts();
+        let font = egui::FontId::proportional(12.0);
+        // "e" + U+0301 repeated: every other char is a combining accent.
+        let path: String = std::iter::repeat_n("e\u{301}x\u{323}\u{301} ", 40).collect();
+        for screen_w in [60.0f32, 90.0, 133.0, 200.0, 301.0] {
+            let l = plain_layout(&ctx, &path, &font, 10.0, screen_w, 2.0);
+            let (head, tail) = l.text.split_once('\u{2026}').expect("cut");
+            assert!(!head.chars().next().is_some_and(is_combining), "{screen_w}");
+            assert!(!tail.chars().next().is_some_and(is_combining), "{screen_w}: {tail:?} starts with a mark");
+            assert!(!head.is_empty() || !tail.is_empty() || screen_w < 70.0);
+        }
+    }
+
+    /// #473: `paint` itself draws a plain tip's frame around the whole one-line text, also when the text with
+    /// spaces is wider than the description wrap width.
+    #[test]
+    fn paint_frames_the_whole_plain_text() {
+        use eframe::egui::epaint::Shape;
+        fn collect(s: &Shape, rects: &mut Vec<Rect>, texts: &mut Vec<Rect>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|x| collect(x, rects, texts)),
+                Shape::Rect(r) => rects.push(r.rect),
+                Shape::Text(t) => texts.push(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => {}
+            }
+        }
+        let ctx = ctx_with_fonts();
+        let desc = "station one feeder twelve record name with many spaces in it and then some more words after";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
+                // (an area shows from its second pass)
+                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                for _ in 0..2 {
+                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                }
+                let (mut rects, mut texts) = (Vec::new(), Vec::new());
+                for cs in &out.shapes {
+                    collect(&cs.shape, &mut rects, &mut texts);
+                }
+                let frame = rects.iter().copied().max_by(|a, b| a.width().total_cmp(&b.width())).expect("a frame");
+                let text = texts.iter().copied().max_by(|a, b| a.width().total_cmp(&b.width())).expect("the text");
+                assert!(text.width() > wrap_width(), "{dpi}: the text must be wider than the wrap width");
+                assert!(frame.contains_rect(text), "{dpi}: frame {frame:?} does not enclose the text {text:?}");
+                assert!(frame.right() - text.right() >= crate::dpi::s(10.0) - 1.0, "{dpi}: no right padding");
+            });
+        }
     }
 }
