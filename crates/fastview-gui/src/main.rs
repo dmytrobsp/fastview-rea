@@ -2206,43 +2206,41 @@ mod window_tests {
         assert!(!app.show_about);
     }
 
-    /// How a test opens a dialog on the demo record.
-    type OpenDialog = fn(&mut App);
+    /// How a test opens a dialog on the demo record; the path is an empty folder of the test's own, for the finder.
+    type OpenDialog = fn(&mut App, &std::path::Path);
 
     /// A way to open each of the program's dialogs on the demo record, by name.
     fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         use crate::diagram::DiagCmd;
         use app::Command as C;
         let dialogs: Vec<(&str, OpenDialog)> = vec![
-            ("diagram comment", |a| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
-            ("channels", |a| a.dispatch(C::ChannelsDialog)),
-            ("header comment text", |a| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
-            ("names encoding", |a| {
+            ("diagram comment", |a, _| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
+            ("channels", |a, _| a.dispatch(C::ChannelsDialog)),
+            ("header comment text", |a, _| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
+            ("names encoding", |a, _| {
                 let doc = a.docs[0].serial;
                 a.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc, choice: fvb_core::comtrade::Encoding::Cp1251, rows: vec![(fvb_core::comtrade::Encoding::Cp1251, "cp1251", "Ua".into())] });
             }),
-            ("ratios", |a| a.dispatch(C::Coefficients)),
-            ("settings", |a| a.dispatch(C::Settings)),
-            ("record parameters", |a| a.dispatch(C::FileParams)),
-            ("channel map", |a| a.dispatch(C::ChannelMap)),
+            ("ratios", |a, _| a.dispatch(C::Coefficients)),
+            ("settings", |a, _| a.dispatch(C::Settings)),
+            ("record parameters", |a, _| a.dispatch(C::FileParams)),
+            ("channel map", |a, _| a.dispatch(C::ChannelMap)),
             // Ours off Windows (on Windows the system's windows, which open nothing here).
-            ("print", |a| a.dispatch(C::Print)),
-            ("page setup", |a| a.dispatch(C::PageSetup)),
-            ("save as PDF", |a| a.dispatch(C::SavePdf)),
-            ("about", |a| a.dispatch(C::About)),
-            ("quick analysis", |a| a.dispatch(C::QuickAnalysis)),
-            // The finder on an empty folder of its own (not the user's documents: it scans its folder).
-            ("finder", |a| {
-                let dir = std::env::temp_dir().join("castor-dlg-fit-finder");
-                let _ = std::fs::create_dir_all(&dir);
+            ("print", |a, _| a.dispatch(C::Print)),
+            ("page setup", |a, _| a.dispatch(C::PageSetup)),
+            ("save as PDF", |a, _| a.dispatch(C::SavePdf)),
+            ("about", |a, _| a.dispatch(C::About)),
+            ("quick analysis", |a, _| a.dispatch(C::QuickAnalysis)),
+            // The finder on the test's empty folder (not the user's documents: it scans its folder).
+            ("finder", |a, dir| {
                 a.store.view.insert("FileFinder/Path".into(), dir.to_string_lossy().into_owned());
                 a.open_finder();
             }),
-            ("add formula", |a| a.open_formula_dlg()),
-            ("windows", |a| a.open_windows_dialog()),
-            ("colour", |a| a.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
-            ("frequency settings", |a| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
-            ("pair", |a| {
+            ("add formula", |a, _| a.open_formula_dlg()),
+            ("windows", |a, _| a.open_windows_dialog()),
+            ("colour", |a, _| a.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
+            ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
+            ("pair", |a, _| {
                 let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
                 a.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
             }),
@@ -2256,6 +2254,8 @@ mod window_tests {
     #[test]
     fn every_dialog_fits_the_work_area_at_every_scale() {
         let dialogs = every_dialog();
+        // Removed when the test ends, a panic included.
+        let finder = tempfile::tempdir().unwrap();
         let show = std::env::var_os("FV_DLG_FIT").is_some();
         let mut bad = Vec::new();
         for &(name, open) in &dialogs {
@@ -2263,7 +2263,7 @@ mod window_tests {
                 for h in [768.0f32, 728.0] {
                     dpi::set(dpi);
                     let mut app = demo(&[]);
-                    open(&mut app);
+                    open(&mut app, finder.path());
                     let ctx = egui::Context::default();
                     let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1366.0, h));
                     frames(&mut app, &ctx, screen.size(), vec![vec![]; 8]);
@@ -2286,6 +2286,20 @@ mod window_tests {
         assert!(bad.is_empty(), "outside the work area: {bad:#?}");
     }
 
+    /// The every-dialog tests open the finder on a folder of the test's own, which goes when the test ends: no folder
+    /// shared by two test runs at once, none left in the temporary folder.
+    #[test]
+    fn the_every_dialog_finder_scans_a_folder_of_the_tests_own() {
+        let (_, open) = every_dialog().into_iter().find(|(n, _)| *n == "finder").unwrap();
+        let finder = tempfile::tempdir().unwrap();
+        let dir = finder.path().to_path_buf();
+        let mut app = demo(&[]);
+        open(&mut app, &dir);
+        assert_eq!(app.store.view.get("FileFinder/Path").map(std::path::PathBuf::from), Some(dir.clone()));
+        drop(finder);
+        assert!(!dir.exists(), "removed");
+    }
+
     /// #460: in every dialog whose client scrolls at 165 % on a 728 px and a 560 px work area (the record parameters,
     /// the program settings, the ratios, quick analysis, the frequency settings, the pair dialog, the two comment
     /// texts; save as PDF first scrolls on 400 px and is taken there too), Tab and Shift+Tab give the focus to the stop they move to, which keeps it, and bring it into the
@@ -2299,6 +2313,7 @@ mod window_tests {
         let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
         let (mut below, mut above) = (0, 0);
         let mut scrolled: Vec<String> = Vec::new();
+        let finder = tempfile::tempdir().unwrap();
         for h in [728.0f32, 560.0, 400.0] {
             for (name, open) in every_dialog() {
                 // 400 px only for the dialog that first scrolls there (save as PDF), to keep the test short.
@@ -2307,7 +2322,7 @@ mod window_tests {
                 }
                 let name = format!("{name} at {h} px");
                 let mut app = demo(&[]);
-                open(&mut app);
+                open(&mut app, finder.path());
                 let ctx = egui::Context::default();
                 let size = Vec2::new(1366.0, h);
                 frames(&mut app, &ctx, size, vec![vec![]; 8]);
@@ -7834,6 +7849,60 @@ mod window_tests {
         }
     }
 
+    /// #394 (final review): with two tab groups, a document zoom is an undo step of its own document. The active
+    /// document's first lane border is dragged (a lane step), the selection is cleared and the ribbon's vertical zoom-in
+    /// pressed; two Alt+wheel notches over the other group's view zoom that document (two steps, one a notch). Ctrl+Z
+    /// takes back the active document's zoom and keeps its drag, Ctrl+Y applies the zoom again; the other document
+    /// keeps its zoom until it is active and undoes its own steps.
+    #[test]
+    fn a_document_zoom_is_an_undo_step_of_its_own_document() {
+        use egui::PointerButton::Primary;
+        for active_left in [false, true] {
+            let case = format!("active left {active_left}");
+            let (mut w, a, o, client) = two_groups_other_tall(active_left);
+            let lane_h = |w: &Win, i: usize| lanes::lane_layout(&w.app.docs[i])[0].h;
+            let at = Pos2::new(client[a].left() + 50.0, client[a].top() + lane_h(&w, a) - 1.0);
+            w.press(Primary, at, at + Vec2::new(0.0, 30.0));
+            assert_eq!(w.app.active, Some(a), "{case}");
+            let dragged = w.app.docs[a].chans[0].height;
+            assert!(dragged.is_some() && w.app.docs[a].undo.len() == 1, "{case}: the drag is one step");
+            w.app.docs[a].selection.clear();
+            let ya = w.app.docs[a].y_analog;
+            w.app.dispatch(app::Command::ZoomY(true));
+            let up = crate::oscgeom::lane_zoom(ya, true);
+            // Two Alt+wheel notches over the other group's view, which is not active.
+            let over = Pos2::new(client[o].right() - 60.0, client[o].top() + 40.0);
+            let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+            w.held = egui::Modifiers::ALT;
+            w.run(vec![egui::Event::PointerMoved(over), wheel.clone(), wheel]);
+            w.held = egui::Modifiers::NONE;
+            w.idle(2);
+            assert_eq!(w.app.active, Some(a), "{case}: the wheel activates nothing");
+            let o1 = crate::oscgeom::lane_zoom(300.0, true);
+            let o2 = crate::oscgeom::lane_zoom(o1, true);
+            let state = |w: &Win, i: usize| (w.app.docs[i].y_analog, w.app.docs[i].undo.len(), w.app.docs[i].redo.len());
+            assert_eq!((state(&w, a), state(&w, o)), ((up, 2, 0), (o2, 2, 0)), "{case}: each document has its own steps");
+            let ctrl = |w: &mut Win, k: egui::Key| {
+                w.held = egui::Modifiers::CTRL;
+                w.key(k);
+                w.held = egui::Modifiers::NONE;
+            };
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((ya, 1, 1), dragged), "{case}: the zoom is undone, the drag stays");
+            assert_eq!(state(&w, o), (o2, 2, 0), "{case}: the other document keeps its zoom");
+            ctrl(&mut w, egui::Key::Y);
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((up, 2, 0), dragged), "{case}: the zoom again");
+            w.app.active = Some(o);
+            w.app.touch_front();
+            w.idle(2);
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(state(&w, o), (o1, 1, 1), "{case}: one notch undone");
+            ctrl(&mut w, egui::Key::Z);
+            assert_eq!(state(&w, o), (300.0, 0, 2), "{case}: both");
+            assert_eq!((state(&w, a), w.app.docs[a].chans[0].height), ((up, 2, 0), dragged), "{case}: the first document is untouched");
+        }
+    }
+
     /// #464: the time-axis menu opened in a group's view ticks its own document's unit and grid: «Відліки» and no
     /// «Сітка» in the other document's view, «Мілісекунди» and «Сітка» in the first one's.
     #[test]
@@ -9995,7 +10064,7 @@ mod window_tests {
     /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
     /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held), `drop` (a
     /// channel dragged near the border between two lanes: the insertion line) or `formats` (names in a mix of formats,
-    /// a lane whose zero line lies next to its border).
+    /// a lane whose zero line lies next to its border) or `noband` (the difference band hidden).
     #[test]
     fn lanes_dump() {
         let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
@@ -10008,6 +10077,10 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        // `noband`: the difference band hidden (only the ruler under the last lane).
+        if state == "noband" {
+            app.active_doc_mut().unwrap().diff_band = false;
+        }
         // `formats`: the names in a mix of formats and a lane whose zero line lies next to its border (#453, #454).
         if state == "formats" {
             mixed_name_formats(&mut app);

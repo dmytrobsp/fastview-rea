@@ -1,8 +1,13 @@
 # Known limits
 
-What CASTOR does not do, or does only in part, on purpose or for now. Each line names its issue; a limit the
-maintainer accepted has its issue closed with the `accepted` label, and reopening the issue reopens the decision.
-Work still planned is an open issue, not a line here.
+What CASTOR does not do, or does only in part, on purpose or for now. Each line names its issue:
+
+- a limit on purpose: the maintainer accepted it, its issue is closed (most with the `accepted` label), and reopening
+  the issue reopens the decision;
+- a limit for now: CASTOR lives with it today, and the line points to the open issue that would lift it; the line
+  goes when that issue is done.
+
+Planned work that lifts no limit listed here (a new feature, an improvement) is an open issue only, not a line here.
 
 ## Records
 

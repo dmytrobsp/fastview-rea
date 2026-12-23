@@ -9,8 +9,9 @@
 //! - **Lane order**: the channels dragged by the header (as to combine them) and dropped near a lane border (not on a
 //!   lane's middle, which combines) move there; the insertion line shows where. The order is kept as a place number
 //!   per channel (`LaneOrder`, saved in `.set`); a record whose channels have none keeps its own order.
-//! - **Undo** (#394): each finished height drag, double-click reset, lane move and vertical zoom step on the selected
-//!   lanes, and each finished panel-width drag or reset, is one step of the document's undo history ([`ViewStep`]).
+//! - **Undo** (#394): each finished height drag, double-click reset, lane move and vertical zoom step (on the selected
+//!   lanes, or with none selected on the document's height), and each finished panel-width drag or reset, is one step
+//!   of the document's undo history ([`ViewStep`]).
 //!
 //! The geometry is plain functions of the lane rectangles so that the painting, the hit tests and the tests read the
 //! same numbers; every length is the design's at 100 %, taken through `dpi::zs`.
@@ -178,9 +179,9 @@ pub struct LaneViewState {
 }
 
 /// A finished change of the view that is one undo step (#394): a lane-height drag or reset (every lane it acted on
-/// together), a lane move, a vertical zoom step on the selected lanes; a panel-width drag or reset. It holds only what
-/// the change touched, as it was before and after, so undoing it leaves alone every other lane and every change made
-/// outside the history.
+/// together), a lane move, a vertical zoom step on the selected lanes; a vertical zoom step with no lane selected; a
+/// panel-width drag or reset. It holds only what the change touched, as it was before and after, so undoing it leaves
+/// alone every other lane and every change made outside the history.
 #[derive(Debug, Clone, PartialEq)]
 ///
 /// A load of the settings from a file is no change outside the history: it is a step of its own
@@ -191,6 +192,8 @@ pub enum ViewStep {
     Lanes { before: LaneViewState, after: LaneViewState },
     /// The channel panel's width (`Doc::panel_w`).
     Panel { before: Option<f32>, after: Option<f32> },
+    /// The document's lane height at 100 % (`Doc::y_analog`, `View/YAnalogSize`), which every lane's factor scales.
+    Height { before: f32, after: f32 },
 }
 
 impl ViewStep {
@@ -211,6 +214,11 @@ impl ViewStep {
     /// The panel step, `None` when the width did not change.
     pub(crate) fn panel(before: Option<f32>, after: Option<f32>) -> Option<ViewStep> {
         (before != after).then_some(ViewStep::Panel { before, after })
+    }
+
+    /// The document-height step, `None` when the height did not change (a zoom at its limit).
+    pub(crate) fn height(before: f32, after: f32) -> Option<ViewStep> {
+        (before != after).then_some(ViewStep::Height { before, after })
     }
 }
 
@@ -468,7 +476,8 @@ mod tests {
     }
 
     /// #394: a vertical zoom step on the selected lanes is one undo step for all of them; with no lane selected it
-    /// changes the document's height (`YAnalogSize`) and makes none.
+    /// changes the document's height (`YAnalogSize`), which is one step of its own: undo gives the height back and
+    /// writes it into the document's settings, redo applies it again.
     #[test]
     fn a_zoom_step_on_the_selected_lanes_is_one_undo_step() {
         let mut app = app3();
@@ -488,8 +497,80 @@ mod tests {
         app.active_doc_mut().unwrap().selection.clear();
         let y = app.active_doc().unwrap().y_analog;
         app.dispatch(Command::ZoomY(true));
-        assert!(app.active_doc().unwrap().y_analog > y);
-        assert_eq!((app.active_doc().unwrap().undo.len(), app.active_doc().unwrap().redo.len()), (1, 0), "the document's height is no step");
+        let up = crate::oscgeom::lane_zoom(y, true);
+        let doc = |app: &App| {
+            let d = app.active_doc().unwrap();
+            let stored = d.set.tree.section("View").and_then(|s| s.attrs.get("YAnalogSize").cloned());
+            (d.y_analog, stored, d.undo.len(), d.redo.len())
+        };
+        let text = |y: f32| Some(format!("{}", y.round() as i32));
+        assert_eq!(doc(&app), (up, text(up), 2, 0), "the document's height is a step");
+        assert_eq!(factors(&app), zoomed, "the lanes keep their factors");
+        app.dispatch(Command::Undo);
+        assert_eq!(doc(&app), (y, text(y), 1, 1), "undone: the height and its stored number");
+        assert_eq!(factors(&app), zoomed, "the lane step before it stays");
+        app.dispatch(Command::Redo);
+        assert_eq!(doc(&app), (up, text(up), 2, 0), "redone");
+        app.dispatch(Command::Undo);
+        app.dispatch(Command::Undo);
+        assert_eq!((doc(&app), factors(&app)), ((y, text(y), 0, 2), before), "both steps undone in turn");
+        // Each step (a button press, a wheel notch) is a step of its own, like the selected lanes'; one at the limit
+        // changes nothing and makes none.
+        let mut app = app3();
+        app.active_doc_mut().unwrap().selection.clear();
+        app.active_doc_mut().unwrap().set_y_analog(510.0);
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!((app.active_doc().unwrap().y_analog, app.active_doc().unwrap().undo.len()), (510.0, 0), "no step above 500");
+        app.dispatch(Command::ZoomY(false));
+        app.dispatch(Command::ZoomY(false));
+        assert_eq!(app.active_doc().unwrap().undo.len(), 2);
+        app.dispatch(Command::Undo);
+        assert_eq!(app.active_doc().unwrap().y_analog, crate::oscgeom::lane_zoom(510.0, false));
+    }
+
+    /// #394 (final review): a lane's border dragged (a lane step), the selection cleared and the document zoomed in:
+    /// Ctrl+Z takes back the zoom, not the drag, and Ctrl+Y applies the zoom again.
+    #[test]
+    fn an_undo_after_a_document_zoom_takes_back_the_zoom_not_the_drag_before_it() {
+        let mut app = app3();
+        let serial = app.active_doc().unwrap().serial;
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
+        let dragged = app.active_doc().unwrap().chans[0].height;
+        assert!(dragged.is_some());
+        app.active_doc_mut().unwrap().selection.clear();
+        let y = app.active_doc().unwrap().y_analog;
+        app.dispatch(Command::ZoomY(true));
+        let up = crate::oscgeom::lane_zoom(y, true);
+        let state = |app: &App| (app.active_doc().unwrap().y_analog, app.active_doc().unwrap().chans[0].height);
+        assert_eq!(state(&app), (up, dragged));
+        app.dispatch(Command::Undo);
+        assert_eq!(state(&app), (y, dragged), "the zoom is undone, the drag stays");
+        app.dispatch(Command::Redo);
+        assert_eq!(state(&app), (up, dragged), "the zoom again");
+        app.dispatch(Command::Undo);
+        app.dispatch(Command::Undo);
+        assert_eq!(state(&app), (y, None), "then the drag");
+    }
+
+    /// #394 (final review): a document zoom clears the redo history. Zoom the selected lanes, undo, clear the
+    /// selection, zoom the whole document: Ctrl+Y then has nothing to apply, so the old lane step never lands on a
+    /// height it did not see.
+    #[test]
+    fn a_document_zoom_clears_the_redo_history() {
+        let mut app = app3();
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        app.dispatch(Command::ZoomY(true));
+        assert!(app.active_doc().unwrap().chans[0].height.is_some());
+        app.dispatch(Command::Undo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().redo.len()), (None, 1));
+        app.active_doc_mut().unwrap().selection.clear();
+        let y = app.active_doc().unwrap().y_analog;
+        app.dispatch(Command::ZoomY(true));
+        let up = crate::oscgeom::lane_zoom(y, true);
+        assert!(app.active_doc().unwrap().redo.is_empty(), "the document zoom cleared the redo of the lane step");
+        app.dispatch(Command::Redo);
+        assert_eq!((app.active_doc().unwrap().chans[0].height, app.active_doc().unwrap().y_analog), (None, up), "nothing to redo");
     }
 
     /// #394 (review): a new step clears the redo history in both mixes — a lane step after an undone record step, a
