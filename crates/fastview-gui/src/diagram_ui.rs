@@ -1127,7 +1127,7 @@ impl App {
                 paint_tool(ui.painter(), rect, *tool, col);
                 // A prompt without «\n» is both title and description.
                 let (desc, title) = tip.split_once('\n').unwrap_or((tip.as_str(), tip.as_str()));
-                crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::Tool(*tool), title, desc, false);
+                crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::Tool(&|p, r, c| paint_tool(p, r, *tool, c)), title, desc, false);
                 if resp.clicked() {
                     fire = Some(cmd.clone());
                 }
