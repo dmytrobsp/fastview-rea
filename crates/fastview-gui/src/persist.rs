@@ -9,7 +9,10 @@ use std::path::PathBuf;
 
 #[derive(Debug, Default, Clone, PartialEq)]
 pub struct Store {
-    /// The `View` settings: XScale, YAnalogSize, RulerState, Sells.
+    /// The program-wide view settings, under `Section/Key` names: `View/AreaScale`, the recent files (`MRU/<n>`), the
+    /// workspace (`Workspace/…`), the print setup (`Print Parameters/…`), the file finder's (`FileFinder/…`), the
+    /// diagrams' property heights (`<Diagram>\Properties Height`) and `ChannelsDialog/Formatting`. A record's own
+    /// view (XScale, YAnalogSize, RulerState, Sells, PanelWidth) is in its `.set`, not here.
     pub view: HashMap<String, String>,
     /// `Settings Parameters`: Dst folder,
     /// UTC for Comtrade2013, Display Encoding.
