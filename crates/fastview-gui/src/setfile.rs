@@ -3331,8 +3331,11 @@ mod tests {
         assert!(app.docs[di].set.modified, "the document differs from the loaded settings: still modified");
         app.dispatch(Command::Redo);
         assert_eq!(seen(&app, di), loaded, "Ctrl+Y: the loaded settings again");
+        // Saved after the load: its undo changes the settings again, which marks the document modified.
+        app.docs[di].set.modified = false;
         app.dispatch(Command::Undo);
         assert_eq!(seen(&app, di), pre);
+        assert!(app.docs[di].set.modified, "the undo marks the document modified");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3533,6 +3536,34 @@ mod tests {
         assert_eq!(seen(&app, di), pre);
         app.dispatch(Command::Redo);
         assert_eq!(seen(&app, di), loaded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: across the undo and redo of a load, what names a file channel on the diagrams follows the name the load
+    /// gave it, while a name of a loaded formula channel is never taken for the one it replaced: a vector angle
+    /// reference on the loaded formula keeps its name, a horizontal visor on it is no longer placed.
+    #[test]
+    fn a_settings_loads_undo_takes_no_formula_channel_for_a_rename() {
+        let dir = temp_dir("loadundonames");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        app.load_settings_from(di, &set);
+        let i0 = app.docs[di].computed.iter().position(|c| c.name == "I0").map(ChanKey::Computed).unwrap();
+        let reference = |app: &App| app.opts(PaneId::VECTOR).vec_angle_ref.clone();
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Phase A".into());
+        app.dispatch(Command::Undo);
+        assert_eq!(reference(&app).as_deref(), Some("Ua"), "the file channel's name taken back");
+        app.dispatch(Command::Redo);
+        assert_eq!(reference(&app).as_deref(), Some("Phase A"), "and given again");
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("I0".into());
+        app.docs[di].hviz[0] = crate::app::HVizir { shown: true, chan: Some(i0), value: 1.0 };
+        app.dispatch(Command::Undo);
+        assert_eq!(app.docs[di].computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X"]);
+        assert_eq!(reference(&app).as_deref(), Some("I0"), "X is not I0 renamed");
+        assert_eq!(app.docs[di].hviz[0], crate::app::HVizir::default(), "the visor on I0 is not moved onto X");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
