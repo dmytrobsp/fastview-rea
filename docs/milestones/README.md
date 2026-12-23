@@ -12,6 +12,8 @@ The workflow around it: [Running a milestone](../agents/workflow.md#running-a-mi
   2026-12-14).
 - [0.9.0](0.9.0.md) — several diagrams per type, diagram windows outside the main window, zoom and pan of the planes
   (released 2026-12-18).
+- [0.10.0](0.10.0.md) — CASTOR stands alone; channel-name formats and colours, black lane lines, per-group views,
+  COMTRADE 1999 / 2013, undo for view and settings changes (released 2026-12-23).
 
 Older ledgers are archived. The `IMPROVEMENTS.md` and `ACCEPTED-DIFFERENCES.md` that older ledgers name were retired in
 0.10.0; live limits are in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md).
