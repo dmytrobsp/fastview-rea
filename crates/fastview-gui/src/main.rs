@@ -75,6 +75,7 @@ mod tips;
 mod util;
 mod vector;
 mod views;
+mod widgets;
 mod winframe;
 mod windows_dlg;
 mod winkeys;

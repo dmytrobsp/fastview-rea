@@ -13,6 +13,7 @@ use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+pub(crate) use crate::widgets::input::{press_pos, wheel_deltas};
 
 /// Stats-panel width before the first measurement: the header's minimum.
 pub const LEFT_W_DEFAULT: f32 = crate::laneheader::PANEL_MIN;
@@ -753,16 +754,6 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
     .into_iter()
     .filter_map(|(on, g)| on.then_some(g))
     .collect()
-}
-
-/// Where this frame's button press happened: egui's press origin, or —
-/// when the release came in the same frame (a quick click, which egui
-/// clears it for) — the press event's own position.
-pub(crate) fn press_pos(i: &egui::InputState) -> Option<egui::Pos2> {
-    i.pointer.press_origin().or_else(|| i.events.iter().find_map(|e| match e {
-        egui::Event::PointerButton { pos, pressed: true, .. } => Some(*pos),
-        _ => None,
-    }))
 }
 
 /// The side of a sample's mark, whole pixels of the channel area's scale: 4 at 100 % (design §2).
@@ -3510,34 +3501,6 @@ pub fn visor_key_presses(ctx: &egui::Context) -> Vec<(egui::Key, egui::Modifiers
 /// The comment menu (a comment under the pointer), relabelled by the comment's kind:
 /// a moment (a visor) or a level line (the `kind` argument of the `kmenu-*` keys);
 /// «Змінити рівень» exists only for a level line.
-/// The wheel events of a frame as single wheel steps in the view's
-/// pixels: a notch (a line) is 120, a page three notches, points as they
-/// come.
-pub fn wheel_deltas(events: &[egui::Event]) -> Vec<f32> {
-    let mut out = Vec::new();
-    for e in events {
-        let egui::Event::MouseWheel { unit, delta, .. } = e else { continue };
-        let d = delta.x + delta.y;
-        // egui-winit merges a frame's notches into one event (two
-        // notches in a slow frame come as 2.0 lines): whole lines are
-        // split back into one step a notch.
-        let whole = d.abs().round();
-        if *unit == egui::MouseWheelUnit::Line && whole >= 1.0 && (d.abs() - whole).abs() < 1e-3 {
-            out.extend(std::iter::repeat_n(d.signum() * g::WHEEL_NOTCH_PX, whole as usize));
-            continue;
-        }
-        let px = match unit {
-            egui::MouseWheelUnit::Line => d * g::WHEEL_NOTCH_PX,
-            egui::MouseWheelUnit::Page => d * 3.0 * g::WHEEL_NOTCH_PX,
-            egui::MouseWheelUnit::Point => d,
-        };
-        if px != 0.0 {
-            out.push(px);
-        }
-    }
-    out
-}
-
 fn comment_menu(ui: &mut egui::Ui, c: &crate::app::Comment, i: usize, pick: &mut dyn FnMut(MenuCmd)) {
     let kind: &str = match c.kind_no() {
         1 => "visor",
