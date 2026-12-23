@@ -3,7 +3,7 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; the next milestone «Порядок у коді» agreed).
+Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; milestone 0.10.1 open).
 
 ## Latest release
 
@@ -48,12 +48,9 @@ Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; the next milestone «Пор�
 
 ## In flight
 
-- No milestone is open. **Next, agreed with the maintainer on 2026-12-23: «Порядок у коді»**, a refactoring milestone
-  with no behaviour change, from the architecture review at the end of 0.10.0. Its first units make the gates faster:
-  the publish guard in one pass, an optimised test build profile, nextest and a shared compile cache. Then a layer of
-  shared widgets, and splits of `App`, `lanes_ui`, `plane_ui` and the long dialogs. Every unit is proven by the
-  existing tests and goldens unchanged. The issues are filed when the milestone opens.
-- The repository rename to `castor` is the owner's action. The old-name links that remain after it are #388.
+- **Milestone 0.10.1 is open** ([ledger](milestones/0.10.1.md), issues #485–#496): code order, which means
+  refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. First
+  the publish guard in one pass (#485), a faster test profile (#486) and a layer of shared widgets (#488).
 
 ## Next topics
 

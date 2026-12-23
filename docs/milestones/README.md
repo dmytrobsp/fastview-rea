@@ -14,6 +14,7 @@ The workflow around it: [Running a milestone](../agents/workflow.md#running-a-mi
   (released 2026-12-18).
 - [0.10.0](0.10.0.md) — CASTOR stands alone; channel-name formats and colours, black lane lines, per-group views,
   COMTRADE 1999 / 2013, undo for view and settings changes (released 2026-12-23).
+- [0.10.1](0.10.1.md) — code order: refactoring with no behaviour change, and faster gates (in progress).
 
 Older ledgers are archived. The `IMPROVEMENTS.md` and `ACCEPTED-DIFFERENCES.md` that older ledgers name were retired in
 0.10.0; live limits are in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md).
