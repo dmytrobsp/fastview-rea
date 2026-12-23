@@ -583,17 +583,45 @@ mod tests {
 
     /// Every key of the shipped languages is read by the program: as a literal in its source or the engine's, or
     /// under a prefix the code builds keys from at run time. A key nobody reads is a string a translator translates and nobody sees.
+    /// Test code does not count: a key only a test reads is still a key the program never shows.
     #[test]
     fn every_shipped_key_is_read_by_the_program() {
-        // Keys built at run time: the finder's month and weekday names, the ribbon's tips and their previews.
-        const BUILT: [&str; 3] = ["finder-month-", "finder-weekday-", "tip-"];
+        // Keys built at run time: the finder's month and weekday names; the ribbon's tips (`tip-<id>-title|desc`) and
+        // their previews (`tip-preview-<id>-title|desc`), which must name an id the code spells as a literal.
+        const BUILT: [&str; 2] = ["finder-month-", "finder-weekday-"];
+        /// The source without its test code: a file of tests is left out; a top-level `#[cfg(test)]` item
+        /// (a module, a `mod x;`) is cut from its attribute to its closing `}` in the first column.
+        fn strip_tests(text: &str) -> String {
+            let mut out = String::new();
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                if line.trim_end() != "#[cfg(test)]" || line.starts_with(' ') {
+                    out.push_str(line);
+                    out.push('\n');
+                    continue;
+                }
+                // The item: one line when it ends with `;` or closes itself, else up to a lone `}`.
+                let Some(first) = lines.next() else { break };
+                let first = first.trim_end();
+                if !(first.ends_with(';') || (first.contains('{') && first.ends_with('}'))) {
+                    for l in lines.by_ref() {
+                        if l.trim_end() == "}" {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        }
         fn sources(dir: &std::path::Path, out: &mut String) {
             for e in std::fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
                 if p.is_dir() {
-                    sources(&p, out);
-                } else if p.extension().is_some_and(|x| x == "rs") {
-                    out.push_str(&std::fs::read_to_string(&p).unwrap());
+                    if p.file_name().is_some_and(|n| n != "tests") {
+                        sources(&p, out);
+                    }
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.file_stem().unwrap().to_string_lossy().ends_with("tests") {
+                    out.push_str(&strip_tests(&std::fs::read_to_string(&p).unwrap()));
                 }
             }
         }
@@ -603,10 +631,18 @@ mod tests {
         for dir in [here.join("src"), here.join("../fvb-core/src")] {
             sources(&dir, &mut src);
         }
+        let literal = |s: &str| src.contains(&format!("\"{s}\""));
         let mut unread = Vec::new();
         for (code, text) in [("en", EN), ("uk", UK)] {
-            for key in text.lines().filter_map(|l| l.split_once(" =").map(|(k, _)| k)).filter(|k| !k.is_empty() && !k.starts_with([' ', '#'])) {
-                if !src.contains(&format!("\"{key}\"")) && !BUILT.iter().any(|b| key.starts_with(b)) {
+            let keys = text.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k.trim_end())).filter(|k| {
+                !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+            for key in keys {
+                let tip_id = key
+                    .strip_prefix("tip-preview-")
+                    .or_else(|| key.strip_prefix("tip-"))
+                    .and_then(|r| r.strip_suffix("-title").or_else(|| r.strip_suffix("-desc")));
+                if !(literal(key) || BUILT.iter().any(|b| key.starts_with(b)) || tip_id.is_some_and(literal)) {
                     unread.push(format!("{code}: {key}"));
                 }
             }
