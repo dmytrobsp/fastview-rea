@@ -1880,6 +1880,8 @@ pub enum UndoStep {
     Record(Box<DocSnapshot>),
     /// A change of the lanes' heights or places or of the panel's width (#394).
     View(crate::lanesize::ViewStep),
+    /// A load of the settings from a file (#478): the document's settings on the other side of it.
+    Settings(Box<crate::setfile::SettingsSnapshot>),
 }
 
 impl UndoStep {
@@ -1888,14 +1890,15 @@ impl UndoStep {
     pub fn record(&self) -> Option<&DocSnapshot> {
         match self {
             UndoStep::Record(s) => Some(s),
-            UndoStep::View(_) => None,
+            UndoStep::View(_) | UndoStep::Settings(_) => None,
         }
     }
 }
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]); visors, comments, the merge
+/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
+/// ([`UndoStep::Settings`]); visors, comments, the merge
 /// offset and the modified flag live outside it and are never restored, but a level / area comment that the
 /// restore of another step dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
@@ -3639,7 +3642,21 @@ impl App {
     /// values, RMS, phasors, pending lanes) are rebuilt from the restored
     /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
     /// ones the snapshot kept come back.
-    fn restore(d: &mut Doc, mut s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
+    fn restore(d: &mut Doc, s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
+        Self::restore_with(d, s, None)
+    }
+
+    /// [`App::restore`]; with `sweep` (the undo or redo of a settings load, #478) the formula channels of the two
+    /// sides are other channels, as the load deletes every formula channel and makes its own: a review element on a
+    /// formula channel being left is dropped (kept in the step, as one the restore drops), and no name of one is taken
+    /// for a rename; `Some(true)` (a redo, which is the load again) drops, as the load does, the elements kept unbound
+    /// too when there was any formula channel.
+    pub(crate) fn restore_with(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+        let formulas: BTreeSet<ChanKey> = match sweep {
+            Some(_) => (0..d.computed.len()).filter(|&j| crate::setfile::is_formula(&d.computed[j])).map(ChanKey::Computed).collect(),
+            None => BTreeSet::new(),
+        };
+        let kept_go = sweep == Some(true) && !formulas.is_empty();
         // The lanes' heights and places change by lane steps only: a record step does not take them back.
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
@@ -3660,9 +3677,18 @@ impl App {
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
         // level / area comment the same way, or is dropped.
-        let renamed = d.renamed_since(&keys_before);
+        let mut renamed = d.renamed_since(&keys_before);
+        if sweep.is_some() {
+            renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)) || !formulas.contains(k));
+        }
         d.rebind_hviz(hviz_names, false, &renamed);
-        let dropped = d.rebind_comments(comment_names, &renamed);
+        let gone = |c: &crate::comments::Comment| match &c.kind {
+            crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
+            crate::comments::CommentKind::Area { chan_from, chan_to, .. } => formulas.contains(chan_from) || formulas.contains(chan_to),
+            crate::comments::CommentKind::Kept(_) => kept_go,
+            crate::comments::CommentKind::Moment { .. } => false,
+        };
+        let dropped = d.rebind_comments(comment_names, &renamed, gone);
         d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
@@ -3712,6 +3738,7 @@ impl App {
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
     /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width (#394).
+    /// A settings load gives back the settings from before it, everything read from them included (#478).
     pub fn undo(&mut self) {
         self.step_history(true);
     }
@@ -3746,6 +3773,11 @@ impl App {
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                 }
                 UndoStep::View(v)
+            }
+            UndoStep::Settings(s) => {
+                let mut cur = d.settings_snapshot();
+                cur.record.dropped = self.put_settings(ai, *s, !back);
+                UndoStep::Settings(Box::new(cur))
             }
         };
         let d = &mut self.docs[ai];

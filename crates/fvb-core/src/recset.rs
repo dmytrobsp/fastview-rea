@@ -225,20 +225,24 @@ impl SetTree {
 
     /// Read a file as the record loader does: `path` when it exists, else
     /// the path minus its last three characters + `ini`. A
-    /// missing file loads nothing (the parser swallows the open error).
-    pub fn load_path(&mut self, path: &std::path::Path) {
+    /// missing file loads nothing (the parser swallows the open error). Returns whether a file was read.
+    pub fn load_path(&mut self, path: &std::path::Path) -> bool {
         let p = if path.exists() {
             path.to_path_buf()
         } else {
             let s = path.to_string_lossy();
             let n = s.chars().count();
             if n <= 3 {
-                return;
+                return false;
             }
             std::path::PathBuf::from(format!("{}ini", s.chars().take(n - 3).collect::<String>()))
         };
-        if let Ok(b) = std::fs::read(p) {
-            self.load_bytes(&b);
+        match std::fs::read(p) {
+            Ok(b) => {
+                self.load_bytes(&b);
+                true
+            }
+            Err(_) => false,
         }
     }
 }

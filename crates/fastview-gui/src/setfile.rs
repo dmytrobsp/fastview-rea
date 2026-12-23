@@ -537,11 +537,12 @@ impl Doc {
     /// (an undo / redo keeps them in the step it leaves, #414). A moment stays.
     /// `renamed` ([`Doc::renamed_since`]): a name no channel has any more finds the channel that had it before by its
     /// place, so a comment follows its channel across a rename that the restore took back or did again.
-    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)]) -> Vec<DroppedComment> {
+    /// A comment `gone` says of is dropped (and returned) whatever its names find.
+    pub(crate) fn rebind_comments(&mut self, names: Vec<[Option<String>; 2]>, renamed: &[(String, ChanKey)], gone: impl Fn(&Comment) -> bool) -> Vec<DroppedComment> {
         let comments = std::mem::take(&mut self.comments);
         let mut dropped = Vec::new();
         for (at, (c, names)) in comments.into_iter().zip(names).enumerate() {
-            match self.rebound_comment(&c, &names, renamed) {
+            match self.rebound_comment(&c, &names, renamed).filter(|_| !gone(&c)) {
                 Some(kept) => self.comments.push(kept),
                 None => dropped.push(DroppedComment { at, comment: c, names }),
             }
@@ -590,7 +591,7 @@ impl Doc {
     /// an element already naming a missing channel goes; the hot element
     /// is cleared. Returns whether any channel went.
     pub fn removing_channels(&mut self, remove: impl FnOnce(&mut Doc)) -> bool {
-        self.removing_channels_inner(remove, false)
+        self.removing_channels_inner(remove, false).is_some()
     }
 
     /// The sweep alone, as the rollback of a failed quick analysis runs it after deleting the channels
@@ -600,8 +601,11 @@ impl Doc {
         self.removing_channels_inner(|_| {}, true);
     }
 
-    fn removing_channels_inner(&mut self, remove: impl FnOnce(&mut Doc), force: bool) -> bool {
+    /// [`Doc::removing_channels`] (`None`: no channel went), with the review elements the sweep dropped, each with its
+    /// place in the list and its channels' names, for the undo of a settings load to give back (#478).
+    fn removing_channels_inner(&mut self, remove: impl FnOnce(&mut Doc), force: bool) -> Option<Vec<DroppedComment>> {
         let before = (self.computed.len(), self.osc.digital.len());
+        let full = self.comment_names();
         let names: Vec<Vec<String>> = self
             .comments
             .iter()
@@ -615,31 +619,29 @@ impl Doc {
         let hnames = self.hviz_names();
         remove(self);
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
-            return false;
+            return None;
         }
         // The places behind the removed ones moved; so did the indices -C remembers.
         self.hide_memo.unchanged.clear();
         self.recolor();
         let comments = std::mem::take(&mut self.comments);
-        self.comments = comments
-            .into_iter()
-            .zip(names)
-            .filter_map(|(mut c, n)| {
-                match &mut c.kind {
-                    CommentKind::Moment { .. } => {}
-                    CommentKind::Level { chan, .. } => *chan = self.key_by_name(&n[0])?,
-                    CommentKind::Area { chan_from, chan_to, .. } => {
-                        *chan_from = self.key_by_name(&n[0])?;
-                        *chan_to = self.key_by_name(&n[1])?;
-                    }
-                    CommentKind::Kept(_) => return None,
-                }
-                Some(c)
-            })
-            .collect();
+        let mut dropped = Vec::new();
+        for (at, ((c, n), full)) in comments.into_iter().zip(names).zip(full).enumerate() {
+            let mut kept = c.clone();
+            let found = match &mut kept.kind {
+                CommentKind::Moment { .. } => Some(()),
+                CommentKind::Level { chan, .. } => self.key_by_name(&n[0]).map(|k| *chan = k),
+                CommentKind::Area { chan_from, chan_to, .. } => self.key_by_name(&n[0]).zip(self.key_by_name(&n[1])).map(|(a, b)| (*chan_from, *chan_to) = (a, b)),
+                CommentKind::Kept(_) => None,
+            };
+            match found {
+                Some(()) => self.comments.push(kept),
+                None => dropped.push(DroppedComment { at, comment: c, names: full }),
+            }
+        }
         self.rebind_hviz(hnames, true, &[]);
         self.comment_hot = None;
-        true
+        Some(dropped)
     }
 
     /// `AliasName`: the displayed name when it differs from the file's.
@@ -955,6 +957,8 @@ fn mode_of(f: u32) -> ValueMode {
 pub(crate) struct SettingsPass {
     comment_recs: Option<Vec<CommentRec>>,
     calc: Vec<(String, String)>,
+    /// The review elements dropped with the formula channels the read deleted (#478).
+    swept: Vec<DroppedComment>,
 }
 
 impl Doc {
@@ -984,8 +988,9 @@ impl Doc {
         d.osc.rate_r = f64::from(osc.get_int("DiscretisationFrequensy", d.osc.rate_r as i32));
         // They are deleted one by one by name, which
         // sweeps the review list (`Command::LoadSettings`; at an open there are none yet).
+        let mut swept = Vec::new();
         if d.computed.iter().any(is_formula) {
-            d.removing_channels(|d| d.computed.retain(|c| !is_formula(c)));
+            swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c)), false).unwrap_or_default();
             d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
             d.channels_changed();
         }
@@ -1078,14 +1083,14 @@ impl Doc {
         d.y_analog = view.y_analog as f32;
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
-        SettingsPass { comment_recs, calc }
+        SettingsPass { comment_recs, calc, swept }
     }
 
     /// The second half: the formula channels (the batch), then the new channels' own sections and the
     /// comments. The alerts it raises (a failing batch) are returned for the caller to show.
     pub(crate) fn settings_formulas(&mut self, pass: SettingsPass, prog: Option<&fvb_core::comtrade::Progress>) -> Vec<String> {
         let d = self;
-        let SettingsPass { comment_recs, calc } = pass;
+        let SettingsPass { comment_recs, calc, .. } = pass;
         let mut alerts = Vec::new();
         if !calc.is_empty() {
             // The rows join the record's definition list in the file's order and the batch runs over the whole
@@ -1184,15 +1189,18 @@ impl App {
     /// Read the settings for document `di`; `from_command` =
     /// `Command::LoadSettings` (comments are not re-read).
     /// (An open reads them on the loader's thread, [`Doc::finish_open`].)
-    pub fn apply_record_settings(&mut self, di: usize, from_command: bool) {
-        let Some(d) = self.docs.get_mut(di) else { return };
-        let pass = d.settings_read(from_command);
+    /// Returns the review elements dropped with the formula channels the read deleted.
+    pub fn apply_record_settings(&mut self, di: usize, from_command: bool) -> Vec<DroppedComment> {
+        let Some(d) = self.docs.get_mut(di) else { return Vec::new() };
+        let mut pass = d.settings_read(from_command);
+        let swept = std::mem::take(&mut pass.swept);
         self.recompute_doc(di);
         for m in self.docs[di].settings_formulas(pass, None) {
             self.push_batch_alert(di, m);
         }
         // The diagram windows re-read their sections.
         self.setfile.sync = None;
+        swept
     }
 
     /// «Налаштування з файлу…»: pick a `.set`, read it
@@ -1209,11 +1217,24 @@ impl App {
         });
     }
 
+    /// The load of document `di`'s settings from `path` («Налаштування з файлу…») is one step of its undo history
+    /// (#478): an undo gives back the settings tree and everything read from it as they were before the load
+    /// ([`SettingsSnapshot`]), a redo the loaded ones; the redo history goes. A file that cannot be read changes
+    /// nothing, the history included.
     pub fn load_settings_from(&mut self, di: usize, path: &std::path::Path) {
-        self.docs[di].drop_bar_position();
-        self.docs[di].set.tree.load_path(path);
-        self.apply_record_settings(di, true);
-        self.docs[di].set.modified = true;
+        let Some(d) = self.docs.get_mut(di) else { return };
+        let mut tree = d.set.tree.clone();
+        if !tree.load_path(path) {
+            return;
+        }
+        let mut before = d.settings_snapshot();
+        d.drop_bar_position();
+        d.set.tree = tree;
+        before.record.dropped = self.apply_record_settings(di, true);
+        let d = &mut self.docs[di];
+        d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
+        d.redo.clear();
+        d.set.modified = true;
         // Then the diagrams' refresh: the block re-picked by name (the
         // values stay — the same document).
         if self.active == Some(di) {
@@ -1600,8 +1621,79 @@ impl App {
     }
 }
 
-/// A level / area comment an undo / redo dropped because its channel went (#414): its place in the list, the comment
-/// as it was, and the names of its channel(s) then, by which it is put back.
+/// The document's settings as one side of a settings load (#478, [`crate::app::UndoStep::Settings`]): the settings
+/// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the review
+/// elements the load dropped with its formula channels), the lanes' heights and places, the panel width, the view's
+/// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it.
+#[derive(Clone)]
+pub struct SettingsSnapshot {
+    pub(crate) record: crate::app::DocSnapshot,
+    lanes: crate::lanesize::LaneViewState,
+    tree: SetTree,
+    panel_w: Option<f32>,
+    y_analog: f32,
+    time_unit: TimeUnit,
+    show_grid: bool,
+    xscale: Option<f64>,
+    dif_pairs: Vec<crate::diagram::ChanPair>,
+    rx_pairs: Vec<crate::diagram::ChanPair>,
+    codepage: Encoding,
+    cp_raw: Option<i32>,
+}
+
+impl Doc {
+    /// The document's side of a settings load as it stands ([`SettingsSnapshot`]).
+    pub(crate) fn settings_snapshot(&self) -> SettingsSnapshot {
+        SettingsSnapshot {
+            record: App::snapshot_of_doc(self),
+            lanes: self.lane_view_state(),
+            tree: self.set.tree.clone(),
+            panel_w: self.panel_w,
+            y_analog: self.y_analog,
+            time_unit: self.time_unit,
+            show_grid: self.show_grid,
+            xscale: self.xscale,
+            dif_pairs: self.dif_pairs.clone(),
+            rx_pairs: self.rx_pairs.clone(),
+            codepage: self.codepage,
+            cp_raw: self.cp_raw,
+        }
+    }
+}
+
+impl App {
+    /// Puts the settings side `s` into document `di` for an undo or (`redo`) a redo of a settings load (#478): the
+    /// record as a record step restores it, but with the formula channels of the two sides as other channels
+    /// ([`App::restore_with`], whose dropped review elements are returned for the step left); then the lanes, the tree
+    /// and the view's values as they were. The diagrams re-read the document, which is marked modified.
+    pub(crate) fn put_settings(&mut self, di: usize, s: SettingsSnapshot, redo: bool) -> Vec<DroppedComment> {
+        let d = &mut self.docs[di];
+        let names = d.chan_names();
+        d.codepage = s.codepage;
+        d.cp_raw = s.cp_raw;
+        let dropped = App::restore_with(d, s.record, Some(redo));
+        d.put_lane_view_state(&s.lanes);
+        let after = d.chan_names();
+        // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
+        // other side is another channel); the pairs are the side's own.
+        self.carry_restored_names(di, (names.0, Vec::new()), (after.0, Vec::new()));
+        let d = &mut self.docs[di];
+        d.set.tree = s.tree;
+        (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
+        (d.dif_pairs, d.rx_pairs) = (s.dif_pairs, s.rx_pairs);
+        d.drop_bar_position();
+        d.set.modified = true;
+        self.setfile.sync = None;
+        if self.active == Some(di) {
+            self.refresh_blocks();
+        }
+        dropped
+    }
+}
+
+/// A level / area comment an undo / redo dropped because its channel went (#414), or a review element a settings load
+/// dropped with its formula channel (#478): its place in the list, the comment as it was, and the names of its
+/// channel(s) then, by which it is put back.
 #[derive(Debug, Clone, PartialEq)]
 pub struct DroppedComment {
     at: usize,
@@ -3150,6 +3242,297 @@ mod tests {
         let d = &app.docs[di];
         assert_eq!(d.computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["X"]);
         assert!(d.loose_defs.is_empty() && d.def_order.is_empty());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// What a settings load sets and an undo of it gives back (#478).
+    #[derive(Debug, Clone, PartialEq)]
+    struct Seen {
+        y: f32,
+        panel: Option<f32>,
+        ruler: (TimeUnit, bool),
+        heights: Vec<Option<f32>>,
+        colours: Vec<(egui::Color32, egui::Color32, egui::Color32)>,
+        styles: Vec<NameStyle>,
+        names: Vec<String>,
+        formulas: Vec<String>,
+        comments: Vec<Comment>,
+        pairs: (Vec<crate::diagram::ChanPair>, Vec<crate::diagram::ChanPair>),
+        tree: SetTree,
+    }
+
+    fn seen(app: &App, di: usize) -> Seen {
+        let d = &app.docs[di];
+        let rows = crate::chandlg::rows(d);
+        Seen {
+            y: d.y_analog,
+            panel: d.panel_w,
+            ruler: (d.time_unit, d.show_grid),
+            heights: d.chans.iter().map(|c| c.height).collect(),
+            colours: d.colour_state(),
+            styles: rows.iter().map(|&k| d.name_style_of(k)).collect(),
+            names: d.osc.analog.iter().map(|c| c.id.clone()).collect(),
+            formulas: d.computed.iter().map(|c| c.name.clone()).collect(),
+            comments: d.comments.clone(),
+            pairs: (d.dif_pairs.clone(), d.rx_pairs.clone()),
+            tree: d.set.tree.clone(),
+        }
+    }
+
+    /// A synthetic `.set` (#478): the document's height 200, the panel 250 wide, channel Ua renamed, coloured, bold
+    /// and italic and twice as high, one formula channel.
+    fn write_loaded_set(dir: &Path) -> PathBuf {
+        let p = dir.join("loaded.set");
+        let xml = "<settings><category name=\"View\" YAnalogSize=\"200\" PanelWidth=\"250\"/>\
+            <category name=\"Ua\" AliasName=\"Phase A\" CustomColorSet=\"1\" colorCustom=\"255\" NameFormat=\"3\" LaneHeight=\"2\"/>\
+            <category name=\"CalculatedChannels\" Channel0=\"I0,Ia+Ib+Ic\"/></settings>";
+        std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        p
+    }
+
+    fn history(app: &App, di: usize) -> (usize, usize) {
+        (app.docs[di].undo.len(), app.docs[di].redo.len())
+    }
+
+    /// #478: the document zoomed from 93 to 121, a `.set` with the height 200 loaded: Ctrl+Z gives back the state right
+    /// before the load (121 and every other value), Ctrl+Y the loaded one (200); the load is one step and clears redo.
+    #[test]
+    fn a_settings_load_is_one_undo_step() {
+        let dir = temp_dir("loadundo");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        app.docs[di].selection.clear();
+        assert_eq!(app.docs[di].y_analog, 93.0);
+        app.dispatch(Command::ZoomY(true));
+        assert_eq!(app.docs[di].y_analog, 121.0);
+        // Outside the history: the time axis's unit and the grid.
+        app.docs[di].set_ruler(TimeUnit::Samples, false);
+        // A redo entry the load clears: a lane step made and undone.
+        let serial = app.docs[di].serial;
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 150.0));
+        app.dispatch(Command::Undo);
+        let (undo, redo) = history(&app, di);
+        assert_eq!(redo, 1);
+        let pre = seen(&app, di);
+        app.docs[di].set.modified = false;
+        app.load_settings_from(di, &set);
+        let loaded = seen(&app, di);
+        assert_eq!((loaded.y, loaded.panel, loaded.ruler), (200.0, Some(250.0), (TimeUnit::Milli, true)));
+        assert_eq!((loaded.names[0].as_str(), loaded.heights[0], loaded.formulas.clone()), ("Phase A", Some(2.0), vec!["I0".to_string()]));
+        assert_ne!(loaded.colours, pre.colours);
+        assert_ne!(loaded.styles, pre.styles);
+        assert_eq!(history(&app, di), (undo + 1, 0), "one step; the redo history goes");
+        assert!(app.docs[di].set.modified);
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, di), pre, "Ctrl+Z: every value from right before the load, the settings tree too");
+        assert_eq!(history(&app, di), (undo, 1));
+        assert!(app.docs[di].set.modified, "the document differs from the loaded settings: still modified");
+        app.dispatch(Command::Redo);
+        assert_eq!(seen(&app, di), loaded, "Ctrl+Y: the loaded settings again");
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, di), pre);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: a colour change and a name-format change before a load, then the load: each undo takes back one of them,
+    /// in order, and the redos do them again.
+    #[test]
+    fn the_record_steps_before_a_settings_load_come_back_in_order() {
+        let dir = temp_dir("loadundorec");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        let s0 = seen(&app, di);
+        let d = &mut app.docs[di];
+        let before = App::snapshot_of_doc(d);
+        d.set_color_of(ChanKey::Analog(0), egui::Color32::from_rgb(0, 200, 0));
+        App::push_undo(d, before);
+        let s1 = seen(&app, di);
+        app.docs[di].selection = [ChanKey::Analog(0)].into();
+        app.toggle_name_part(di, crate::app::NamePart::Underline);
+        let s2 = seen(&app, di);
+        assert!(s0.colours != s1.colours && s1.styles != s2.styles);
+        app.load_settings_from(di, &set);
+        let s3 = seen(&app, di);
+        assert_eq!(history(&app, di), (3, 0));
+        // The record steps do not hold the tree, which the format and colour changes wrote into: compare without it.
+        let no_tree = |s: &Seen| Seen { tree: SetTree::default(), ..s.clone() };
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, di), s2, "the load undone");
+        app.dispatch(Command::Undo);
+        assert_eq!(no_tree(&seen(&app, di)), no_tree(&s1), "then the format");
+        app.dispatch(Command::Undo);
+        assert_eq!(no_tree(&seen(&app, di)), no_tree(&s0), "then the colour");
+        app.dispatch(Command::Redo);
+        app.dispatch(Command::Redo);
+        assert_eq!(no_tree(&seen(&app, di)), no_tree(&s2));
+        app.dispatch(Command::Redo);
+        assert_eq!(seen(&app, di), s3, "the load again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: a lane-height drag and a panel-width change before a load: the undos take back the load, then the panel,
+    /// then the lane, each to the value it left.
+    #[test]
+    fn the_view_steps_before_a_settings_load_come_back_in_order() {
+        let dir = temp_dir("loadundoview");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        let serial = app.docs[di].serial;
+        let at = |app: &App| (app.docs[di].chans[0].height, app.docs[di].panel_w, app.docs[di].y_analog);
+        let s0 = at(&app);
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
+        let dragged = app.docs[di].chans[0].height;
+        assert!(dragged.is_some());
+        let before = app.docs[di].panel_w;
+        app.docs[di].set_panel_w(Some(300.0));
+        app.push_view_step(serial, crate::lanesize::ViewStep::panel(before, Some(300.0)));
+        let s2 = seen(&app, di);
+        app.load_settings_from(di, &set);
+        assert_eq!(at(&app), (Some(2.0), Some(250.0), 200.0));
+        assert_eq!(history(&app, di), (3, 0));
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, di), s2, "the load undone: the drag's height and the panel's 300 are back");
+        app.dispatch(Command::Undo);
+        assert_eq!(at(&app), (dragged, None, s0.2), "then the panel");
+        app.dispatch(Command::Undo);
+        assert_eq!(at(&app), s0, "then the drag");
+        app.dispatch(Command::Redo);
+        app.dispatch(Command::Redo);
+        assert_eq!(at(&app), (dragged, Some(300.0), s0.2));
+        app.dispatch(Command::Redo);
+        assert_eq!(at(&app), (Some(2.0), Some(250.0), 200.0), "the load again");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: with two documents, a load into one (here not the active one) is a step of its history only: the other's
+    /// undo and redo stay as they were.
+    #[test]
+    fn a_settings_load_leaves_the_other_documents_history_alone() {
+        let (dir_a, dir_b) = (temp_dir("loadundo_a"), temp_dir("loadundo_b"));
+        let mut app = App::new();
+        app.persist = false;
+        let a = open(&mut app, &write_record(&dir_a));
+        let b = open(&mut app, &write_record(&dir_b));
+        assert_ne!(a, b);
+        let set = write_loaded_set(&dir_a);
+        let sb = app.docs[b].serial;
+        app.lane_step(sb, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
+        app.lane_step(sb, |d| d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 160.0));
+        app.active = Some(b);
+        app.dispatch(Command::Undo);
+        let b_hist = (app.docs[b].undo.clone(), app.docs[b].redo.clone());
+        let b_seen = seen(&app, b);
+        let a_pre = seen(&app, a);
+        assert_eq!(history(&app, b), (1, 1));
+        app.load_settings_from(a, &set);
+        assert_eq!(history(&app, a), (1, 0));
+        let same = |x: &[crate::app::UndoStep], y: &[crate::app::UndoStep]| {
+            let view = |s: &crate::app::UndoStep| match s {
+                crate::app::UndoStep::View(v) => Some(v.clone()),
+                _ => None,
+            };
+            x.len() == y.len() && x.iter().zip(y).all(|(p, q)| view(p).is_some() && view(p) == view(q))
+        };
+        assert!(same(&app.docs[b].undo, &b_hist.0) && same(&app.docs[b].redo, &b_hist.1), "the other document's history stays");
+        assert_eq!(seen(&app, b), b_seen);
+        // Ctrl+Z / Ctrl+Y act on the active document: B's redo is still there, and A's load is undone in A.
+        app.dispatch(Command::Redo);
+        assert_eq!(history(&app, b), (2, 0));
+        app.active = Some(a);
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, a), a_pre);
+        assert_eq!(history(&app, b), (2, 0));
+        let _ = std::fs::remove_dir_all(&dir_a);
+        let _ = std::fs::remove_dir_all(&dir_b);
+    }
+
+    /// #478: a load whose file cannot be read (missing; a folder) changes nothing: no step, the redo history kept, the
+    /// settings and the modified mark as they were.
+    #[test]
+    fn a_failed_settings_load_changes_no_history() {
+        let dir = temp_dir("loadundofail");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let serial = app.docs[di].serial;
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 160.0));
+        app.dispatch(Command::Undo);
+        app.docs[di].set.modified = false;
+        let pre = seen(&app, di);
+        let folder = dir.join("folder.set");
+        std::fs::create_dir_all(&folder).unwrap();
+        for path in [dir.join("missing.set"), folder] {
+            app.load_settings_from(di, &path);
+            assert_eq!(history(&app, di), (1, 1), "{}", path.display());
+            assert_eq!(seen(&app, di), pre);
+            assert!(!app.docs[di].set.modified);
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: the review elements a load drops with the formula channels it deletes (one on a formula channel, one kept
+    /// unbound) come back, in their places, with its undo; a redo drops them again, as the load did. One placed after
+    /// the load on a loaded formula channel goes with the undo and comes back with the redo. A loaded formula channel
+    /// is never taken for a rename of the one it replaced.
+    #[test]
+    fn an_undone_settings_load_gives_back_the_comments_it_dropped() {
+        let dir = temp_dir("loadundocomments");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
+        let j = app.docs[di].computed.iter().position(|c| c.name == "X").unwrap();
+        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false };
+        let on_x = level(ChanKey::Computed(j), "on X");
+        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false };
+        let rec = CommentRec { kind: CommentKindRec::Level { channel: "nowhere".into(), y: 0.0, from: 1, to: 2 }, text: "kept".into(), locked: false, visible: true };
+        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false };
+        let pre = vec![on_x.clone(), moment.clone(), kept.clone()];
+        app.docs[di].comments = pre.clone();
+        app.load_settings_from(di, &set);
+        assert_eq!(app.docs[di].comments, vec![moment.clone()], "the level went with X, the kept one with the sweep");
+        let i0 = app.docs[di].computed.iter().position(|c| c.name == "I0").map(ChanKey::Computed).unwrap();
+        let on_i0 = level(i0, "on I0");
+        app.docs[di].comments.push(on_i0.clone());
+        app.dispatch(Command::Undo);
+        assert_eq!(app.docs[di].comments, pre, "the dropped ones are back, in their places; the one on I0 went");
+        app.dispatch(Command::Redo);
+        assert_eq!(app.docs[di].comments, vec![moment.clone(), on_i0.clone()], "as after the load");
+        app.dispatch(Command::Undo);
+        assert_eq!(app.docs[di].comments, pre);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: the diagram pairs come back as they were before a load that swapped two channels' names (each now has
+    /// the other's), not renamed along with the names the undo takes back; the redo gives the loaded pairs again.
+    #[test]
+    fn an_undone_settings_load_gives_back_the_diagram_pairs() {
+        let dir = temp_dir("loadundopairs");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let pair = |a: &str, b: &str| crate::diagram::ChanPair { a: a.into(), b: b.into(), on: true };
+        app.docs[di].rx_pairs = vec![pair("Ua", "Ub")];
+        let set = dir.join("swap.set");
+        let xml = "<settings><category name=\"Ua\" AliasName=\"Ub\"/><category name=\"Ub\" AliasName=\"Ua\"/>\
+            <category name=\"Circle Chart\"><category name=\"Channels\"><category name=\"0\" ActiveResist=\"Ia\" ReactiveResist=\"Ib\"/></category></category></settings>";
+        std::fs::write(&set, fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let pre = seen(&app, di);
+        app.load_settings_from(di, &set);
+        let loaded = seen(&app, di);
+        assert_eq!((&loaded.names[..2], &loaded.pairs.1), (&["Ub".to_string(), "Ua".to_string()][..], &vec![pair("Ia", "Ib")]));
+        app.dispatch(Command::Undo);
+        assert_eq!(seen(&app, di), pre);
+        app.dispatch(Command::Redo);
+        assert_eq!(seen(&app, di), loaded);
         let _ = std::fs::remove_dir_all(&dir);
     }
 }
