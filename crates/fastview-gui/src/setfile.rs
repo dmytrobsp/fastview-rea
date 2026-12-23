@@ -1219,16 +1219,17 @@ impl App {
 
     /// The load of document `di`'s settings from `path` («Налаштування з файлу…») is one step of its undo history
     /// (#478): an undo gives back the settings tree and everything read from it as they were before the load
-    /// ([`SettingsSnapshot`]), a redo the loaded ones; the redo history goes. A file that cannot be read changes
-    /// nothing, the history included.
+    /// ([`SettingsSnapshot`]), a redo the loaded ones; the redo history goes. A file that cannot be read changes no
+    /// setting and no history (the kept bar position goes, as after any confirmed dialog).
     pub fn load_settings_from(&mut self, di: usize, path: &std::path::Path) {
         let Some(d) = self.docs.get_mut(di) else { return };
+        // The dialog was confirmed (#232), whatever the file holds.
+        d.drop_bar_position();
         let mut tree = d.set.tree.clone();
         if !tree.load_path(path) {
             return;
         }
         let mut before = d.settings_snapshot();
-        d.drop_bar_position();
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
         let d = &mut self.docs[di];
