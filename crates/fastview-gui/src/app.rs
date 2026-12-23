@@ -3735,10 +3735,11 @@ impl App {
 
     /// Undo: the current record goes to redo, the top of undo
     /// is restored. No modified mark or recompute of formulas.
+    /// A settings load gives back the settings from before it, everything read from them included, and marks the
+    /// document modified (#478).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
     /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width (#394).
-    /// A settings load gives back the settings from before it, everything read from them included (#478).
     pub fn undo(&mut self) {
         self.step_history(true);
     }
