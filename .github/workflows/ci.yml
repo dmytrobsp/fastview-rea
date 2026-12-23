@@ -243,8 +243,9 @@ jobs:
     name: Release
     needs: legs
     # The release goes out with the archives that were built: Linux and
-    # Windows always, macOS when it got a runner.
-    if: startsWith(github.ref, 'refs/tags/v')
+    # Windows always, macOS when it got a runner. `legs` alone decides: the
+    # implicit success() would also look at the matrices behind it.
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') && needs.legs.result == 'success' }}
     runs-on: ubuntu-latest
     permissions:
       contents: write
