@@ -391,11 +391,17 @@ impl OscView<'_> {
     }
 
     /// Whether a lane's border at `border_y` and a rule at `rule_y` (both as `g::px_at` gives them, a rule of the
-    /// lane-border thickness `lw`) are on adjoining rows, so that both drawn would make a rule thicker than `lw` (#454):
-    /// the lane's border is then left out and the rule stands alone. `border_w` is the border's own stroke.
-    pub fn border_merges(border_y: f32, border_w: f32, rule_y: f32, lw: f32) -> bool {
-        let (border_bottom, rule_top) = (border_y + border_w / 2.0, rule_y - lw / 2.0);
-        border_bottom >= rule_top - 0.25 && border_y <= rule_y + 0.25
+    /// lane-border thickness `lw`) are on adjoining device rows, so that both drawn would make a rule thicker than `lw`
+    /// (#454): the lane's border is then left out and the rule stands alone. `border_w` is the border's own stroke and
+    /// `ppp` the device pixels per point. Both are snapped as `px_hline` draws them, and they merge exactly when their
+    /// rows touch or overlap, never across an empty row.
+    pub fn border_merges(border_y: f32, border_w: f32, rule_y: f32, lw: f32, ppp: f32) -> bool {
+        let rows = |y: f32, w: f32| {
+            let c = g::px_snap(ppp, y, w);
+            (((c - w / 2.0) * ppp).round() as i64, ((c + w / 2.0) * ppp).round() as i64)
+        };
+        let (b, r) = (rows(border_y, border_w), rows(rule_y, lw));
+        b.1 >= r.0 && r.1 >= b.0
     }
 
     /// The time ruler (flat: design §3.4) with its bottom at `bottom`: a white
@@ -1749,9 +1755,10 @@ impl App {
         // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
         // border is left out, so the rule is `lw` thick, not twice that.
         let rule_y = g::px_at(plot_bottom, lw);
+        let ppp = painter.ctx().pixels_per_point();
         for (li, r) in rows.iter().enumerate() {
             let y = border_y(li, r);
-            if !OscView::border_merges(y, lw, rule_y, lw) {
+            if !OscView::border_merges(y, lw, rule_y, lw, ppp) {
                 lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, crate::theme::LANE_BORDER));
             }
         }
@@ -8296,6 +8303,25 @@ ASCII
         }
     }
 
+    /// #454 (round 3): a lane border merges into the rule only when their device rows touch or overlap; a fractional lane
+    /// end 0.2 px above the rule with an empty device row between keeps its border, a touching border still merges.
+    #[test]
+    fn a_border_merges_into_the_rule_only_across_no_empty_row() {
+        for lw in [1.0f32, 2.0] {
+            let rule = g::px_at(100.0, lw);
+            // The border of a lane ending exactly at the rule's top: touching.
+            assert!(OscView::border_merges(g::px_at(100.0 - lw, lw), lw, rule, lw, 1.0), "lw {lw}: touching merges");
+            // Overlapping.
+            assert!(OscView::border_merges(g::px_at(100.0 - lw / 2.0, lw), lw, rule, lw, 1.0), "lw {lw}: overlapping merges");
+            // A lane end 0.2 px above the rule's line (fractional layout): one empty row between border and rule.
+            let end = 100.0 - 0.2;
+            let border = g::px_at(end - lw, lw);
+            assert!(!OscView::border_merges(border, lw, rule, lw, 1.0), "lw {lw}: an empty row between keeps the border");
+            // A border far above never merges.
+            assert!(!OscView::border_merges(g::px_at(50.0, lw), lw, rule, lw, 1.0), "lw {lw}: far above");
+        }
+    }
+
     /// #454 (round 4, the maintainer): the border under every lane and the panel / plot divider share one colour,
     /// `LANE_BORDER`, which is the palette's text colour (black; there is no dark theme); the grid stays grey and the
     /// zero line keeps its light grey. The border runs across the panel and the plot, the divider down the lanes.
@@ -8327,7 +8353,10 @@ ASCII
             let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
             let bottom = (client.top() + doc.vscroll + content + band).min(client.bottom());
             let plot_bottom = bottom - band;
-            let ends_at_rule = lane_layout(doc).iter().scan(client.top() + doc.vscroll, |y, r| { *y += r.h; Some(*y) }).filter(|&end| (end - plot_bottom).abs() < 0.5).count();
+            let lw = g::line_w();
+            let (rule_y, ppp) = (g::px_at(plot_bottom, lw), h.ctx.pixels_per_point());
+            // The production rule: the lane's border row (as drawn) adjoins the rule's.
+            let ends_at_rule = lane_layout(doc).iter().scan(client.top() + doc.vscroll, |y, r| { *y += r.h; Some(*y) }).filter(|&end| OscView::border_merges(g::px_at(end - lw, lw), lw, rule_y, lw, ppp)).count();
             // A one-pixel line is drawn on its row's centre.
             let shape_y = |y: f32| g::px_at(y, g::line_w()) + if g::line_w() == 1.0 { 0.5 } else { 0.0 };
             (shape_y(plot_bottom), shape_y(bottom - g::ruler_h()), ends_at_rule)

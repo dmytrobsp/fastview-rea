@@ -515,7 +515,7 @@ impl App {
         rules.push(g::px_at(dy + total - band, lw));
         for (li, r) in rows.iter().enumerate() {
             let y = dy + paged.tops[li] + r.h - 1.0;
-            if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw)) {
+            if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw, 1.0)) {
                 lp.hline(x0..=right, y, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
             }
         }
@@ -2982,56 +2982,61 @@ mod dump {
         let long = idx(&|p, c| c == crate::theme::LANE_BORDER && p[0].y == p[1].y && p[1].x - p[0].x > 100.0);
         assert!(!grid.is_empty() && divider.len() == 2 && grey_divider.is_empty() && !long.is_empty(), "{} {} {} {}", grid.len(), divider.len(), grey_divider.len(), long.len());
         assert!(long[0] > *grid.last().unwrap(), "paper: the borders after the grid");
-        // Every full-width horizontal separator on paper is black, the ruler's top line (and the band's edges) included,
-        // each where the layout puts it, and where a lane ends right at one of them its border does not double it. A
-        // one-page print, and a two-page one whose page-break ruler is drawn too.
-        let pages_of = |setup: PageSetup| app_pages(&app, setup);
-        let two = [PageSetup { at_100: true, portrait: false, margins: [4000; 4] }, PageSetup { at_100: true, ..PageSetup::default() }]
-            .into_iter()
-            .find(|&s| pages_of(s) >= 2)
-            .expect("a setup that prints on two pages");
-        for band in [false, true] {
-            app.active_doc_mut().unwrap().diff_band = band;
-            // Also a page exactly as tall as the lanes and the ruler (+ band): the last lane ends right at the rule.
-            let mut tight = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
-            let band_h = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
-            tight.page_h = lanes::lane_layout_with(&app.docs[0], tight.lane_factors).iter().map(|r| r.h).sum::<f32>() + band_h;
-            tight.pages = 1;
-            let plans = [(app.print_job(0, Device::sheet(&setup, 96.0), setup).plan, 1), (app.print_job(0, Device::sheet(&two, 96.0), two).plan, 2), (tight, 1)];
-            for (plan, want_pages) in plans {
-                assert!(plan.pages >= want_pages, "{} pages", plan.pages);
-                let lw = crate::dpi::with_dpi_zoom(96, plan.zoom, g::line_w);
-                for slice in 0..plan.pages {
-                    let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
-                    let full = |c: Color32| -> Vec<f32> { out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && points[1].x - points[0].x > 100.0 => Some(points[0].y), _ => None }).collect() };
-                    let lanes = lanes::lane_layout_with(&app.docs[0], plan.lane_factors).len();
-                    assert!(full(crate::theme::LINE).is_empty(), "paper, band {band}, {} pages: no full-width line is left grey", plan.pages);
-                    let mut black = full(crate::theme::LANE_BORDER);
-                    black.sort_by(f32::total_cmp);
-                    // The lines are as many as the lanes + the rulers' top lines + the band's, less the borders a rule replaced.
-                    assert!(black.len() <= lanes + plan.pages + usize::from(band), "paper, band {band}, {} pages: {black:?}", plan.pages);
-                    // No two black lines touch (a doubled rule): every gap is wider than a rule.
-                    assert!(black.windows(2).all(|w| w[1] - w[0] > lw + 0.75), "paper, band {band}, {} pages, slice {slice}: no doubled rule: {black:?}", plan.pages);
-                    // Where the lines are: the last page's band top and ruler top; each earlier page's break ruler's top.
-                    let page = plan.page_h;
-                    let total = plan.pages as f32 * page;
-                    let dy = -(slice as f32) * page;
-                    let rband = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
-                    // A one-pixel line is drawn on its row's centre.
-                    let has = |y: f32| black.iter().filter(|&&b| b == y + if lw == 1.0 { 0.5 } else { 0.0 }).count();
-                    let ruler_y = g::px_at(dy + total - g::ruler_h(), lw);
-                    assert_eq!(has(ruler_y), 1, "paper, band {band}, {} pages, slice {slice}: the ruler's top line at dy + total - ruler_h ({ruler_y}), once: {black:?}", plan.pages);
-                    if band {
-                        let band_y = g::px_at(dy + total - rband, lw);
-                        assert_eq!(has(band_y), 1, "paper, band {band}, {} pages, slice {slice}: the band's top line at dy + total - band ({band_y}), once: {black:?}", plan.pages);
-                    }
-                    if plan.pages > 1 {
-                        let brk = g::px_at(dy + page - g::ruler_h(), lw);
-                        assert_eq!(has(brk), 1, "paper, band {band}, slice {slice}: the page-break ruler's top line ({brk}), once: {black:?}");
+        // Also at an area zoom of 1.65 (a two pixel rule): pages are laid out at the screen's area zoom unless at 100 %.
+        for area in [1.0f32, 1.65] {
+            app.set_area_zoom(area);
+            // Every full-width horizontal separator on paper is black, the ruler's top line (and the band's edges) included,
+            // each where the layout puts it, and where a lane ends right at one of them its border does not double it. A
+            // one-page print, and a two-page one whose page-break ruler is drawn too.
+            let pages_of = |setup: PageSetup| app_pages(&app, setup);
+            let two = [PageSetup { at_100: area == 1.0, portrait: false, margins: [4000; 4] }, PageSetup { at_100: area == 1.0, ..PageSetup::default() }]
+                .into_iter()
+                .find(|&s| pages_of(s) >= 2)
+                .expect("a setup that prints on two pages");
+            for band in [false, true] {
+                app.active_doc_mut().unwrap().diff_band = band;
+                // Also a page exactly as tall as the lanes and the ruler (+ band): the last lane ends right at the rule.
+                let mut tight = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+                let band_h = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+                tight.page_h = lanes::lane_layout_with(&app.docs[0], tight.lane_factors).iter().map(|r| r.h).sum::<f32>() + band_h;
+                tight.pages = 1;
+                let plans = [(app.print_job(0, Device::sheet(&setup, 96.0), setup).plan, 1), (app.print_job(0, Device::sheet(&two, 96.0), two).plan, 2), (tight, 1)];
+                for (plan, want_pages) in plans {
+                    assert!(plan.pages >= want_pages, "{} pages", plan.pages);
+                    let lw = crate::dpi::with_dpi_zoom(96, plan.zoom, g::line_w);
+                    for slice in 0..plan.pages {
+                        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+                        let full = |c: Color32| -> Vec<f32> { out.shapes.iter().filter_map(|s| match &s.shape { egui::Shape::LineSegment { points, stroke } if stroke.color == solid(c) && points[0].y == points[1].y && points[1].x - points[0].x > 100.0 => Some(points[0].y), _ => None }).collect() };
+                        let lanes = lanes::lane_layout_with(&app.docs[0], plan.lane_factors).len();
+                        assert!(full(crate::theme::LINE).is_empty(), "paper, band {band}, {} pages: no full-width line is left grey", plan.pages);
+                        let mut black = full(crate::theme::LANE_BORDER);
+                        black.sort_by(f32::total_cmp);
+                        // The lines are as many as the lanes + the rulers' top lines + the band's, less the borders a rule replaced.
+                        assert!(black.len() <= lanes + plan.pages + usize::from(band), "paper, band {band}, {} pages: {black:?}", plan.pages);
+                        // No two black lines touch (a doubled rule): every gap is wider than a rule.
+                        assert!(black.windows(2).all(|w| w[1] - w[0] > lw + 0.75), "paper, band {band}, {} pages, slice {slice}: no doubled rule: {black:?}", plan.pages);
+                        // Where the lines are: the last page's band top and ruler top; each earlier page's break ruler's top.
+                        let page = plan.page_h;
+                        let total = plan.pages as f32 * page;
+                        let dy = -(slice as f32) * page;
+                        let rband = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+                        // A one-pixel line is drawn on its row's centre.
+                        let has = |y: f32| black.iter().filter(|&&b| b == y + if lw == 1.0 { 0.5 } else { 0.0 }).count();
+                        let ruler_y = g::px_at(dy + total - g::ruler_h(), lw);
+                        assert_eq!(has(ruler_y), 1, "paper, band {band}, {} pages, slice {slice}: the ruler's top line at dy + total - ruler_h ({ruler_y}), once: {black:?}", plan.pages);
+                        if band {
+                            let band_y = g::px_at(dy + total - rband, lw);
+                            assert_eq!(has(band_y), 1, "paper, band {band}, {} pages, slice {slice}: the band's top line at dy + total - band ({band_y}), once: {black:?}", plan.pages);
+                        }
+                        if plan.pages > 1 {
+                            let brk = g::px_at(dy + page - g::ruler_h(), lw);
+                            assert_eq!(has(brk), 1, "paper, band {band}, slice {slice}: the page-break ruler's top line ({brk}), once: {black:?}");
+                        }
                     }
                 }
             }
         }
+        app.set_area_zoom(1.0);
     }
 
     /// The number of pages `setup` prints the channel area on.
