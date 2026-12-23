@@ -232,6 +232,31 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 - **Judged on its merits**: what the issue and the maintainer's answers ask, sensible behaviour, tests that pin it;
   small deviations from a design or mock-up (a pixel, a font width) are noted, not chased.
 
+## The gates and their speed
+
+`tools/gates.sh` runs clippy, the whole test suite, the publish guard and the conflict-marker check. Since 0.10.1 the
+dev / test profile (root `Cargo.toml`) builds the dependencies at `opt-level = 2` without debug info, and our own
+crates with line tables only (backtraces keep file and line). The Windows-target clippy pass is skipped on a host
+whose triple is that target (it is a separate tree and checks everything twice); on Linux it stays the cross-check.
+
+Measured on the Windows PC (28 cores; another build was running at the same time, so treat seconds as rough),
+before / after:
+
+| Step | Before | After |
+|---|---|---|
+| clippy, cold | 83 s | 71 s |
+| clippy, Windows target, cold (skipped here now) | 78 s | – |
+| test build, cold | 125 s | 159 s (dependencies are optimised once) |
+| test build, warm | 0 s | 0 s |
+| `castor` test executable | 479 MB | 112 MB |
+| test run, `castor` binary | 595 s | 606 s |
+
+The test list (`cargo test --workspace -- --list`) and the 1728 passing tests are identical. The run time did not
+move: the slow tests (printing / rasterising, over a minute each) spend their time in our own unoptimised code, not in
+the dependencies. A trial with `opt-level = 2` on our own `fastview-gui` crate (not adopted here: out of this unit's scope) took
+`printout::tests::the_miniature_is_always_the_wanted_size` from 111 s to 6 s; that is the lever, through U5's optimised
+raster crate, and nextest comes after.
+
 ## Verification and honesty
 
 - Every unit says what was checked how: **UNIT** (tests), **VM** (ours in a Windows clone, with what was
