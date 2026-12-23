@@ -8346,7 +8346,11 @@ ASCII
         let zero = at(&hline(crate::theme::ZERO_LINE, true));
         assert!(!grid.is_empty() && divider.len() == 2 && !long.is_empty() && !zero.is_empty());
         assert!(long[0] > *grid.last().unwrap(), "the borders after the grid");
-        assert!(zero[0] > *long.last().unwrap(), "the zero lines still over the borders"); 
+        assert!(zero[0] > *long.last().unwrap(), "the zero lines still over the borders");
+        // The band's grid lines (they start below the client's top) come before the band's top line and the ruler's top line.
+        let any_grid = at(&|s: &Shape| matches!(s, Shape::LineSegment { points, stroke } if stroke.color == solid(crate::theme::GRID) && points[0].x == points[1].x));
+        assert!(any_grid.len() > grid.len(), "the difference band has grid lines of its own");
+        assert!(all_long[all_long.len() - 2] > *any_grid.last().unwrap(), "the band's lines after its grid");
     }
 
     /// The frame's line widths are whole device pixels at every scale (`zs(1)`): the lane separators, the zero line
