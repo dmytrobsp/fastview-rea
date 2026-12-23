@@ -316,7 +316,7 @@ mod tests {
         let ctx = ctx_with_fonts();
         let font = egui::FontId::proportional(12.0);
         // "e" + U+0301 repeated: every other char is a combining accent.
-        let path: String = std::iter::repeat("e\u{301}x\u{323}\u{301} ").take(40).collect();
+        let path: String = std::iter::repeat_n("e\u{301}x\u{323}\u{301} ", 40).collect();
         for screen_w in [60.0f32, 90.0, 133.0, 200.0, 301.0] {
             let l = plain_layout(&ctx, &path, &font, 10.0, screen_w, 2.0);
             let (head, tail) = l.text.split_once('\u{2026}').expect("cut");
@@ -331,7 +331,7 @@ mod tests {
     #[test]
     fn paint_frames_the_whole_plain_text() {
         use eframe::egui::epaint::Shape;
-        fn collect<'a>(s: &'a Shape, rects: &mut Vec<Rect>, texts: &mut Vec<Rect>) {
+        fn collect(s: &Shape, rects: &mut Vec<Rect>, texts: &mut Vec<Rect>) {
             match s {
                 Shape::Vec(v) => v.iter().for_each(|x| collect(x, rects, texts)),
                 Shape::Rect(r) => rects.push(r.rect),
