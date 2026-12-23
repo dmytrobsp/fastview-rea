@@ -63,8 +63,8 @@ the tokens and sizes needed to build are copied into this file.
 - Licences: Inter (OFL 1.1), Roboto Mono (Apache 2.0), `fluent-bundle` (Apache 2.0 / MIT); licence files ship next
   to the fonts. Static TTF instances only (see §5).
 - Text that is file data or file syntax is never translated (§6.4).
-- The original no longer binds (since 0.7.3): each unit deletes or rewrites the pixel-parity tests of what it
-  replaces and keeps the behaviour tests.
+- The new layout replaces the old looks: each unit deletes or rewrites the pixel tests of the looks it replaces and
+  keeps the behaviour tests.
 
 ## 1. Window structure (top to bottom)
 
@@ -341,7 +341,7 @@ maintainer's glyphs on the same grid). `Mini` and `paint_mini` move from `ribbon
   `ApplicationLook`; the window-dump state `skin<k>`.
 - Stays: every command; docking panes; MDI groups; dialogs (restyled); printing (fonts and header change); keyboard
   shortcuts; keytips for the File menu and the preview.
-- New persisted keys: language; per-lane height factors and name colours (in `.set`); `status_hidden` is migrated to
+- New persisted keys: language; per-lane height factors, name colours and name formats (in `.set`); `status_hidden` is migrated to
   the new field set.
 
 ## 9. Verification
@@ -413,7 +413,7 @@ the status glyphs without buttons (§3.1); RMS vs first-harmonic mode (§3.1); u
 read (§6.3); -A / -C definitions (§2.1); ribbon minimising and keytips (§1, §2); the window title (§1); lanes and print
 share one painter (§3.7); discrete rows (§3.2); the channel colour (§3.1, Q4); the number format and groups (§3.1);
 the lane height (§3.1); selection (§3.1); parts not drawn (§3.6); the mock-ups linked (top); dialogs as their own unit
-(§10 i); bundled data (§6.4, Q5); `em_sized` kept and static fonts (§5); font-dependent and parity tests (§5,
+(§10 i); bundled data (§6.4, Q5); `em_sized` kept and static fonts (§5); font-dependent and pixel tests (§5,
 Constraints); egui-i18n replaced (§6.1); file data and written text (§6.4); cached text on a switch (§6.1); the slot
 registry (§6.2); the unit split (§10); narrow windows (§1); the dump's language variable (§9); persisted keys (§8);
 the exe icon (Constraints).
@@ -467,3 +467,41 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-14 / 15 (#409, the controller's reading of the maintainer's 2026-12-09 decision that the name colour and the
   curve colour are set separately): a discrete channel's bar is drawn in its curve colour (black by default), not in
   the name colour (§3.2 "in the name colour" changes accordingly); the name colour colours the name only.
+- 2026-12-21, the maintainer (#453): a channel's name can be bold, italic and underlined, any of them together, beside
+  its name colour; names are plain by default (the 2026-12-11 bold face is no longer the default). The channel menu
+  gets a submenu «Назва» with the three toggles, acting on every selected channel (on for all while one lacks it, off
+  once all have it); the «Канали» dialog gets three columns «Ж» / «К» / «П» ("B" / "I" / "U") after the image columns,
+  a cell per channel and a header click for all of them. The faces are Roboto Mono Bold, Italic and Bold Italic
+  (bundled); the underline is a drawn line at the face's own underline position. The format shows wherever the name
+  colour does (the header, the discrete row, the printed page), is saved per channel in the `.set` as `NameFormat`
+  (a whole number: 1 bold, 2 italic, 4 underline; written only while the name is not plain; a file without it opens
+  plain), and a change is an undo step.
+- 2026-12-21, the maintainer (#454): the border between channel lanes is a darker solid line (`lane_border`,
+  `#7D848E`) on screen and on paper, so it is not mistaken for a lane's zero line, which stays as it was (`#C8C8C8`).
+- 2026-12-21, the maintainer (#453, round 2): the «Канали» dialog also gets a name-colour column («А» / "A" over a
+  colour bar) after «Ж К П»: each channel's swatch; a click opens the colour dialog for that one channel. Colour
+  changes become undoable: the name colour and the curve colour, from the menu and from the dialog, one undo step each
+  and none when nothing changes. A `.set` `NameFormat` that is not a whole number 0–7 reads as plain.
+- 2026-12-21, the maintainer (#453, review): a channel's name colour and name format go with it through
+  copy-for-merge (the clipboard document's `name_color` and `name_format` keys, only while set; a format that is not
+  0–7 reads as plain), onto the pasted lane, and from the pending lane into the merged channel by «Об’єднати».
+- 2026-12-22, the maintainer (#454, #453 round 3): the lane border is painted over the grey vertical lines where they
+  cross — the grid and the panel divider — on screen and on paper (the zero lines, curves, headers and visors stay
+  over it). In the «Канали» dialog every mark (check box, greyed box, name-colour swatch) has one size, 13 px at 100 %
+  scaled with the dialog, centred in its cell.
+- 2026-12-22, the maintainer (#454 round 4): the lane border and the panel / plot divider are black — one token,
+  `lane_border` = the `text` colour (there is no dark theme) — on screen and on paper; the grid stays grey (`grid`) and
+  the zero line light grey. The border lies over the grid lines; the divider has the border's colour, so the short
+  border pieces over it are gone.
+- 2026-12-22, the maintainer (#469): the «Канали» dialog gets a curve-colour column between «Ж К П» and the name
+  colour (its header a curve over the same colour bar as the name colour's «А»): each channel's swatch shows the
+  colour its curve is drawn in, the automatic one included (a discrete channel's bar colour); a click opens the colour
+  dialog for that one channel, the selection untouched, and its OK sets the colour exactly as «Колір графіка…» does
+  (the same field and custom mark, the bar colour of a discrete channel), one undo step, none when the colour stays;
+  `.set` and clipboard unchanged. A strip above the column headers holds a toggle «Форматування» ("Aa" and the text)
+  at its right edge that shows or hides «Ж К П», the curve colour and the name colour together; it looks pressed while
+  they are shown, is a Tab stop (Space / Enter toggle it), and the dialog's width follows the columns shown, its right
+  edge kept so the toggle stays under the pointer (a window that grows past the work area's left edge moves back
+  inside). Shown the first time; then as last left, kept in the program's settings (`ChannelsDialog/Formatting`, saved
+  at once), never in the `.set`. An OK on the colour a channel already shows — from the cell or the menu — changes
+  nothing: an automatic colour stays automatic, no undo step.

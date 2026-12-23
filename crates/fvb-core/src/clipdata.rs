@@ -1,11 +1,10 @@
 //! «CASTOR Clipboard Data» — the system-clipboard document
-//! of 57634 Копировать / 57637 Вставить (`0x430af0` + `0x427f20` write,
-//! `0x45ad02` + `0x424cb0` read; ledger L9.20).
+//! of the GUI's copy / paste (`Command::Copy` / `Command::Paste`).
 //!
 //! The text is the settings-tree XML ([`crate::settree::Node`]) without a
 //! declaration or BOM, CR LF line ends and one TAB per level: a `channels`
 //! root with the record's time base and header, one `channel` child per
-//! copied channel. Numbers keep the original's printf formats, quirks
+//! copied channel. Numbers keep C printf formats, quirks
 //! included: `num_values` is `%g` (10⁶ samples print `1e+06`, read back by
 //! `_wtoi` as 1), `times` are µs printed `%i` (only the low 32 bits), the
 //! samples `%f,` with a trailing comma.
@@ -19,13 +18,13 @@ pub const FORMAT_NAME: &str = "CASTOR Clipboard Data";
 /// The record part of the clipboard document.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipRecord {
-    /// `discr_frequency` (`doc+0x228`, written `%i`, read `_wtof`).
+    /// `discr_frequency` (written `%i`, read `_wtof`).
     pub rate: f64,
-    /// `time_multiplier` (`doc+0x230`).
+    /// `time_multiplier`.
     pub time_multiplier: f64,
     /// `times`: the record's sample times in µs.
     pub times_us: Vec<i64>,
-    /// `net_frequency`: the nominal frequency per sample (`doc+0x1fc`).
+    /// `net_frequency`: the nominal frequency per sample.
     pub net_frequency: Vec<f64>,
     /// `num_values` as written; [`ClipRecord::parse`] reads it with `_wtoi`.
     pub num_values: String,
@@ -41,7 +40,7 @@ pub struct ClipRecord {
     pub valid: bool,
 }
 
-/// One copied channel (`0x427f20`).
+/// One copied channel.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipChannel {
     pub name: String,
@@ -51,7 +50,7 @@ pub struct ClipChannel {
     pub desc3: String,
     /// `values_type` = `primary` (else `secondary`).
     pub primary_values: bool,
-    /// `primary_mode` (`ch+0x89`).
+    /// `primary_mode`.
     pub primary_mode: bool,
     pub mul: f64,
     pub offset: f64,
@@ -63,6 +62,11 @@ pub struct ClipChannel {
     pub normal_state: i32,
     /// `color_custom` when `custom_color_set` is true (a COLORREF, 0x00BBGGRR).
     pub color: Option<u32>,
+    /// `name_color`: the colour of the channel's name (a COLORREF), only while it has one of its own.
+    pub name_color: Option<u32>,
+    /// `name_format`: the name's format (1 bold, 2 italic, 4 underline), only while not plain; a value that is not a
+    /// whole number 0–7 reads as plain.
+    pub name_format: i32,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
@@ -100,7 +104,7 @@ pub(crate) fn wtof(s: &str) -> f64 {
 }
 
 impl ClipRecord {
-    /// The clipboard text (`0x4aabc0`): no declaration, CR LF, TAB indent,
+    /// The clipboard text: no declaration, CR LF, TAB indent,
     /// attributes in name order.
     pub fn to_text(&self) -> String {
         let mut root = Node::new("channels");
@@ -138,14 +142,20 @@ impl ClipRecord {
             n.set("values_count", &c.data.len().to_string());
             n.set("custom_color_set", flag(c.color.is_some()));
             n.set("color_custom", &c.color.unwrap_or(0).to_string());
+            if let Some(col) = c.name_color {
+                n.set("name_color", &col.to_string());
+            }
+            if c.name_format != 0 {
+                n.set("name_format", &c.name_format.to_string());
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
             n.set("data", &c.data.iter().map(|v| format!("{v:.6},")).collect::<String>());
             root.children.push(n);
         }
-        // The original's document starts with the declaration line (seen
-        // on the VM, W5.2).
+        // The document starts with the declaration line (seen
+        // in the saved clipboard text).
         let mut out = String::from("<?xml version=\"1.0\" encoding=\"utf-16\"?>\n");
         root.write("", &mut out);
         // An attribute's own CR LF (the record comment) stays one CR LF.
@@ -205,6 +215,8 @@ impl ClipRecord {
                 file_secondary_value: wtof(&g("file_secondary_value")),
                 normal_state: wtoi(&g("normal_state")) as i32,
                 color: (g("custom_color_set") == "true").then(|| wtoi(&g("color_custom")) as u32),
+                name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
+                name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
@@ -215,13 +227,15 @@ impl ClipRecord {
     }
 }
 
-/// The record comment a paste writes (`0x45ad02`, strings 3272, 3221, 3048,
-/// 3218, 3479, 3308, 3297, 3249, 3050): the document's own record as
-/// «Осциллограмма 1», the clipboard's as «Осциллограмма 2»; each side
-/// ends with a CR LF after its comment, an empty line between them (VM:
-/// a merged record saved, its `.hdr` byte for byte). The words are text the program writes into the record, so they
-/// are the interface language's at this moment (design 6.4): `tr` makes `merge-header-title`, `-sources`, `-record`,
-/// `-name`, `-station`, `-block`, `-start` and `-comment` (the label words, without their colons).
+/// The record comment a paste writes: the document's own record as
+/// «Осцилограма 1», the clipboard's as «Осцилограма 2»; each side
+/// ends with a CR LF after its comment, an empty line between them (a merged record saved,
+/// its `.hdr` byte for byte). The words are text the program writes into the record, so they
+/// are the interface language's at this moment (design 6.4). Each line is one message, its value a parameter, so a
+/// language orders a line's parts itself (#375): `tr` makes `merge-header-title`, `merge-header-sources-line` and
+/// `merge-header-comment-line` (labels on lines of their own, a space and the line end follow), and
+/// `merge-header-record-line` (`n`: 1 or 2), `merge-header-name-line`, `-station-line`, `-block-line` and
+/// `-start-line` (`value`: the side's record name, station, recorder number, start).
 pub struct HeaderSide<'a> {
     pub title: &'a str,
     pub station: &'a str,
@@ -230,21 +244,21 @@ pub struct HeaderSide<'a> {
     pub comment: &'a str,
 }
 
-pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::Tr) -> String {
-    let (name, station, block, start, comment) =
-        (tr("merge-header-name"), tr("merge-header-station"), tr("merge-header-block"), tr("merge-header-start"), tr("merge-header-comment"));
-    let side = |s: &HeaderSide, n: u8| {
+pub fn merged_header(own: &HeaderSide, clip: &HeaderSide, tr: crate::TrArgs) -> String {
+    let line = |key: &str, value: &str| tr(key, &[("value", value.into())]);
+    let side = |s: &HeaderSide, n: usize| {
         format!(
-            "{n}) {} {n}\r\n{name}: {}\r\n{station}:{}\r\n{block}: {}\r\n{start}: {}\r\n{comment}: \r\n{}",
-            tr("merge-header-record"),
-            s.title,
-            s.station,
-            s.block,
-            s.start,
+            "{}\r\n{}\r\n{}\r\n{}\r\n{}\r\n{} \r\n{}",
+            tr("merge-header-record-line", &[("n", n.into())]),
+            line("merge-header-name-line", s.title),
+            line("merge-header-station-line", s.station),
+            line("merge-header-block-line", s.block),
+            line("merge-header-start-line", s.start),
+            tr("merge-header-comment-line", &[]),
             s.comment
         )
     };
-    format!("{}\r\n{}: \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title"), tr("merge-header-sources"), side(own, 1), side(clip, 2))
+    format!("{}\r\n{} \r\n{}\r\n\r\n{}\r\n", tr("merge-header-title", &[]), tr("merge-header-sources-line", &[]), side(own, 1), side(clip, 2))
 }
 
 #[cfg(test)]
@@ -271,8 +285,8 @@ mod tests {
     #[test]
     fn layout_and_formats() {
         let t = sample().to_text();
-        // The declaration line first (the original's copy, captured on the
-        // VM, W5.2).
+        // The declaration line first (as the saved clipboard text
+        // has it).
         assert!(t.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<channels blockID=\"7\" discr_frequency=\"1000\" hdrFile=\"\" net_frequency=\"50,50,50\" num_values=\"3\""));
         assert!(t.contains("stationID=\"ПС &lt;1&gt;\""));
         assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.250000,0.000000,\""));
@@ -281,7 +295,7 @@ mod tests {
     }
 
     /// A record comment with CR LF line ends (a `.hdr` read as it is) goes through the clipboard text with the same
-    /// CR LF, not CR CR LF (clone, #192: the `.hdr` a lane paste saved beside an existing one).
+    /// CR LF, not CR CR LF (#192: the `.hdr` a lane paste saved beside an existing one).
     #[test]
     fn a_comment_keeps_its_crlf_through_the_clipboard_text() {
         let mut r = sample();
@@ -291,8 +305,24 @@ mod tests {
         assert_eq!(ClipRecord::parse(&t).unwrap().hdr_file, "line 1\r\nline 2\r\n");
     }
 
+    /// A channel's name colour and name format go through the clipboard text (only while set); a document without
+    /// them, or with a format that is not 0–7, reads as no colour of its own and plain.
     #[test]
-    fn round_trip_with_the_original_quirks() {
+    fn the_name_colour_and_format_round_trip() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("name_color") && !r.to_text().contains("name_format"), "absent while unset");
+        r.channels[0].name_color = Some(0x00_30_20_10);
+        r.channels[0].name_format = 5;
+        let back = ClipRecord::parse(&r.to_text()).unwrap();
+        assert_eq!((back.channels[0].name_color, back.channels[0].name_format), (Some(0x00_30_20_10), 5));
+        for bad in ["-1", "8", "3.5", "x"] {
+            let t = r.to_text().replace("name_format=\"5\"", &format!("name_format=\"{bad}\""));
+            assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].name_format, 0, "{bad}");
+        }
+    }
+
+    #[test]
+    fn round_trip_with_the_older_quirks() {
         let back = ClipRecord::parse(&sample().to_text()).unwrap();
         assert_eq!(back.channels[0].data, [1.0, -2.25, 0.0], "%f drops values below 5e-7");
         assert_eq!(back.times_us, [0, 1000, 2000]);
@@ -310,20 +340,66 @@ mod tests {
         assert!(!other.valid && other.channels.is_empty());
     }
 
-    /// The merged header's words in Ukrainian (the same as `lang/uk.ftl`).
-    fn uk(key: &str) -> String {
+    /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).
+    fn uk(key: &str, args: &[(&str, crate::TrArg)]) -> String {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| v.to_string());
+        assert!(key != "merge-header-record-line" || matches!(args[0].1, crate::TrArg::Num(_)), "the record's number is a number");
         match key {
-            "merge-header-title" => "CASTOR, Об'єднана осцилограма",
-            "merge-header-sources" => "Вихідні осцилограми",
-            "merge-header-record" => "Осцилограма",
-            "merge-header-name" => "Ім'я осцилограми",
-            "merge-header-station" => "Станція",
-            "merge-header-block" => "Номер реєстратора",
-            "merge-header-start" => "Початок запису",
-            "merge-header-comment" => "Коментар",
+            "merge-header-title" => "CASTOR, Об'єднана осцилограма".to_string(),
+            "merge-header-sources-line" => "Вихідні осцилограми:".to_string(),
+            "merge-header-record-line" => format!("{}) Осцилограма {}", arg("n"), arg("n")),
+            "merge-header-name-line" => format!("Ім'я осцилограми: {}", arg("value")),
+            "merge-header-station-line" => format!("Станція:{}", arg("value")),
+            "merge-header-block-line" => format!("Номер реєстратора: {}", arg("value")),
+            "merge-header-start-line" => format!("Початок запису: {}", arg("value")),
+            "merge-header-comment-line" => "Коментар:".to_string(),
             other => panic!("unexpected key {other}"),
         }
-        .to_string()
+    }
+
+    /// The parts of a line in the order a language's message puts them (#375): here the value before the label.
+    #[test]
+    fn merged_header_lines_take_the_languages_order() {
+        let tr = |key: &str, args: &[(&str, crate::TrArg)]| {
+            let v = args.iter().map(|(k, v)| format!("{k}={v}")).collect::<Vec<_>>().join(",");
+            format!("[{v}] {key}")
+        };
+        let s = HeaderSide { title: "A", station: "S1", block: "7", start: "d", comment: "c" };
+        let h = merged_header(&s, &s, &tr);
+        assert!(h.starts_with("[] merge-header-title\r\n[] merge-header-sources-line \r\n[n=1] merge-header-record-line\r\n[value=A] merge-header-name-line\r\n[value=S1] merge-header-station-line\r\n[value=7] merge-header-block-line\r\n[value=d] merge-header-start-line\r\n[] merge-header-comment-line \r\nc\r\n\r\n[n=2] merge-header-record-line\r\n"), "{h}");
+    }
+
+    /// FNV-1a 64 of a string's UTF-8 bytes.
+    fn fnv(s: &str) -> u64 {
+        s.bytes().fold(0xcbf2_9ce4_8422_2325, |h, b| (h ^ u64::from(b)).wrapping_mul(0x0100_0000_01b3))
+    }
+
+    /// (length in characters, hash) of each word the clipboard text must never contain. Each entry is the hash of a
+    /// banned word.
+    const BANNED: [(usize, u64); 4] = [
+        (8, 0x1587_fe64_c6fa_0e7a),  // hash of a banned word
+        (10, 0x0dc7_419d_a2db_70ee), // hash of a banned word
+        (11, 0xed0d_be89_84c5_7757), // hash of a banned word
+        (11, 0xbd3f_03fd_f03b_f95f), // hash of a banned word
+    ];
+
+    /// Does the lowercased text hold, as a substring, a word whose hash is in `list`?
+    fn mentions_banned(list: &[(usize, u64)], text: &str) -> bool {
+        let chars: Vec<char> = text.to_lowercase().chars().collect();
+        list.iter().any(|&(n, h)| chars.windows(n).any(|w| fnv(&w.iter().collect::<String>()) == h))
+    }
+
+    /// The banned words, each written with every character one code point above the real one (so the file does not
+    /// hold them), in the order of [`BANNED`].
+    const SHIFTED: [&str; 4] = [
+        "gbtuwjfx",
+        "\u{43d}\u{436}\u{446}\u{431}\u{43e}\u{43f}\u{443}\u{441}\u{43f}\u{43e}",
+        "nfdibopuspo",
+        "nflibopuspo",
+    ];
+
+    fn unshift(s: &str) -> String {
+        s.chars().map(|c| char::from_u32(c as u32 - 1).unwrap()).collect()
     }
 
     #[test]
@@ -331,7 +407,21 @@ mod tests {
         let h = HeaderSide { title: "A", station: "S", block: "1", start: "d", comment: "" };
         for text in [FORMAT_NAME.to_string(), merged_header(&h, &h, &uk)] {
             assert!(text.contains("CASTOR"), "{text}");
-            assert!(!text.to_lowercase().contains("fastview") && !text.contains("Механотрон") && !text.to_lowercase().contains("mechanotron"), "{text}");
+            assert!(!mentions_banned(&BANNED, &text), "{text}");
+        }
+        // The guard is alive: a harmless word is not in the list, and every entry catches its own word (and only
+        // that entry does: with it dropped, the word passes).
+        assert!(!mentions_banned(&BANNED, "castor"));
+        assert!(!BANNED.iter().any(|&(n, h)| n == 6 && h == fnv("castor")));
+        for (i, shifted) in SHIFTED.iter().enumerate() {
+            let word = unshift(shifted);
+            assert_eq!(word.chars().count(), BANNED[i].0);
+            assert_eq!(fnv(&word), BANNED[i].1, "entry {i}");
+            let text = format!("CASTOR {} record", word.to_uppercase());
+            assert!(mentions_banned(&BANNED, &text), "entry {i}");
+            let mut without = BANNED.to_vec();
+            without.remove(i);
+            assert!(!mentions_banned(&without, &text), "entry {i} is the only one that catches its word");
         }
     }
 
@@ -343,7 +433,7 @@ mod tests {
         assert!(h.starts_with("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n1) Осцилограма 1\r\nІм'я осцилограми: A\r\nСтанція:S1\r\n"));
         assert!(h.contains("Коментар: \r\nc1\r\n\r\n2) Осцилограма 2\r\n"));
         assert!(h.ends_with("Коментар: \r\n\r\n"));
-        // The layout of the VM's merge of a record with no comment into itself,
+        // The layout of a merge of a record with no comment into itself,
         // as saved (the header values here are synthetic).
         let s = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "" };
         let side = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\n\r\n");

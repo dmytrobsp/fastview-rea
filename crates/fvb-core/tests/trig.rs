@@ -1,12 +1,12 @@
-//! The original's sin / cos, bit for bit (#72): `fvb_core::trig` against msvcr120's own outputs.
+//! The reference sin / cos / tan, bit for bit (#72): `fvb_core::trig` against the reference runtime's own outputs.
 
 use fvb_core::trig::{cos, sin, tan};
 
-/// msvcr120's outputs for synthetic angles (see the file's header): every rounding tie of the
+/// The reference runtime's outputs for synthetic angles (see the file's header): every rounding tie of the
 /// table index in the DFT's twiddle grid, and a sample of the rest.
 fn fixture() -> Vec<(f64, f64, f64)> {
     let h = |s: &str| f64::from_bits(u64::from_str_radix(s, 16).unwrap());
-    include_str!("data/trig_msvcr120.txt")
+    include_str!("data/trig_reference.txt")
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| {
@@ -23,7 +23,7 @@ fn is_tie(x: f64) -> bool {
 }
 
 #[test]
-fn matches_msvcr120_on_the_twiddle_grid() {
+fn matches_the_reference_on_the_twiddle_grid() {
     let rows = fixture();
     assert!(rows.len() > 1000);
     let (mut ties, mut bad) = (0, Vec::new());
@@ -34,12 +34,12 @@ fn matches_msvcr120_on_the_twiddle_grid() {
         }
     }
     assert!(ties > 500, "the fixture holds the rounding ties ({ties})");
-    assert!(bad.is_empty(), "{} differ from msvcr120, first: {:?}", bad.len(), &bad[..bad.len().min(3)]);
+    assert!(bad.is_empty(), "{} differ from the reference, first: {:?}", bad.len(), &bad[..bad.len().min(3)]);
 }
 
-/// Intel's own code rounds a tie of the table index away from zero; msvcr120 goes to even. Among the
+/// Intel's own code rounds a tie of the table index away from zero; the reference goes to even. Among the
 /// twiddle angles that changes one sine, the angle below (both x86-64 and the 32-bit assembly agree
-/// with msvcr120 once ties go to even): Intel's gives ...5c9f, msvcr120's ...5ca0.
+/// with the reference once ties go to even): Intel's gives ...5c9f, the reference's ...5ca0.
 #[test]
 fn a_tie_goes_to_even_not_away() {
     let x = f64::from_bits(0x402a_042d_2a3a_92ad);
@@ -66,7 +66,7 @@ fn quarter_periods_and_specials() {
         assert_eq!(sin(x).to_bits(), x.to_bits(), "sin({x:e})");
         assert_eq!(cos(x), 1.0, "cos({x:e})");
     }
-    // Non-finite: NaN, as the original's runtime.
+    // Non-finite: NaN, as the reference runtime.
     for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(sin(x).is_nan() && cos(x).is_nan(), "{x}");
     }
@@ -97,11 +97,11 @@ fn the_licence_field_names_intels_bsd_code() {
 }
 
 // ---------------------------------------------------------------------------------------------
-// tan (#107): the original's `tg:` / `ctg:` call msvcr120's `_libm_sse2_tan_precise` (0x4c1388).
+// tan (#107): the formulas' `tg:` / `ctg:` call the reference runtime's `_libm_sse2_tan_precise`.
 
 fn tan_fixture() -> Vec<(f64, f64)> {
     let h = |s: &str| f64::from_bits(u64::from_str_radix(s, 16).unwrap());
-    include_str!("data/tan_msvcr120.txt")
+    include_str!("data/tan_reference.txt")
         .lines()
         .filter(|l| !l.starts_with('#') && !l.is_empty())
         .map(|l| {
@@ -112,7 +112,7 @@ fn tan_fixture() -> Vec<(f64, f64)> {
 }
 
 #[test]
-fn tan_matches_msvcr120() {
+fn tan_matches_the_reference() {
     let rows = tan_fixture();
     assert!(rows.len() > 1000);
     let (mut bad, mut std_differs) = (Vec::new(), 0);
@@ -124,11 +124,11 @@ fn tan_matches_msvcr120() {
         }
     }
     assert!(std_differs > 100, "the fixture tells the port from std ({std_differs})");
-    assert!(bad.is_empty(), "{} differ from msvcr120, first: {:?}", bad.len(), &bad[..bad.len().min(3)]);
+    assert!(bad.is_empty(), "{} differ from the reference, first: {:?}", bad.len(), &bad[..bad.len().min(3)]);
 }
 
 /// Intel's own code rounds a tie of the π/32 index (x·32/π exactly k + ½ in doubles) away from zero;
-/// msvcr120 goes to even. Intel's gives ...8df6 here, msvcr120's ...8df5.
+/// the reference goes to even. Intel's gives ...8df6 here, the reference's ...8df5.
 #[test]
 fn tan_tie_goes_to_even_not_away() {
     let x = f64::from_bits(0x4099_31e2_d54f_803d);
@@ -153,7 +153,7 @@ fn tan_specials_and_range() {
     for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(tan(x).is_nan(), "{x}");
     }
-    // From 12 800 on, std's (the original's own reduction differs from Intel's there).
+    // From 12 800 on, std's (the reference runtime's own reduction differs from Intel's there).
     for x in [12_800.0, -12_800.5, 1e5, -1e9, 1e300] {
         assert_eq!(tan(x).to_bits(), x.tan().to_bits());
     }

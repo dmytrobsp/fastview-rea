@@ -19,7 +19,6 @@ design: the earlier PrintDlgEx / GDI draft is superseded (see "History of decisi
 - «Сохранить в PDF…» is a separate command (answer 4) — on all three platforms (controller's ruling (b)).
 - Linux and macOS keep our egui print dialog (without its «Файл PDF…» entry, ruling (b)), page setup and preview;
   their print to CUPS `lp` becomes vector.
-- The original no longer binds: not researched.
 
 ## Goals
 
@@ -622,7 +621,7 @@ Order:
 
 - Printing is vector on every path (was one bitmap per page; the oscillogram slice a 136-ppi bitmap stretched):
   smooth lines and real text on paper and in PDFs. (U5 / U7)
-- Windows: the system print window with a live preview and our five toggles, replacing our copy of the original's
+- Windows: the system print window with a live preview and our five toggles, replacing our egui copy of a print
   dialog (no «Свойства...» button of ours: the driver's options are inside the window). (U7)
 - Windows: the system page setup with our page in its sample; a message box when no printer is installed. (U8)
 - «Сохранить в PDF…» as a command on all platforms (was a printer-list entry). (U5)

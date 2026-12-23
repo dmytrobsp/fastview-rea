@@ -21,14 +21,14 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
    copies. Record windows stay in the main window.
 2. **Dragging:** drag a diagram's caption out of the main window and it becomes its own window; drag that window back
    onto the main window and it docks. A double click toggles.
-3. **No in-window floating any more.** Every floating diagram is a separate Windows window, as the original's
-   mini-frames are. A diagram is either docked (with auto-hide as today) or outside.
+3. **No in-window floating any more.** Every floating diagram is a separate Windows window. A diagram is either
+   docked (with auto-hide as today) or outside.
 4. **The outside window:**
    - it has only the system title bar, with the diagram's name, and no caption of ours inside;
    - it is owned by the main window: always above it, minimised with it, no taskbar button of its own, closed with it;
    - its ✕ hides the diagram (the first of a type) or removes it (an extra copy), like the ✕ of a docked pane.
-5. **The main window's caption** stays drawn active while an outside diagram has the focus, as the original's frame
-   does with its mini-frames.
+5. **The main window's caption** stays drawn active while an outside diagram has the focus, as a main
+   window does with its own tool windows.
 
 **Inside an outside window**
 
@@ -102,8 +102,8 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
     run (decision 14).
   - `PaneId` replaces `Pane` / `docking::Unit` wherever a specific pane is meant: the dock layout, rects, strips,
     tab order, every per-frame list, the egui ids, the open menu and dialogs, print pages and copy focus.
-  - **Workspace keys** stay as today for `n = 0`: spelled out by hand, never derived from `Debug`. The L9.98
-    legacy read keeps working; copies are never stored.
+  - **Workspace keys** stay as today for `n = 0`: spelled out by hand, never derived from `Debug`. The legacy
+    workspace read keeps working; copies are never stored.
 - **`DiagramInst`, one per instance.** It holds:
   - the view: zoom, pan, geometry, toolbar rects;
   - the type's options;
@@ -156,14 +156,18 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   - `WM_NCLBUTTONDBLCLK` on the caption means dock back, instead of maximising;
   - `WM_ENTERSIZEMOVE` / `WM_MOVING` / `WM_EXITSIZEMOVE` drive the drag back;
   - `WM_CLOSE` (✕, Alt+F4) means hide or remove (decision 4);
-  - `WM_NCACTIVATE` keeps the main caption active (decision 5).
+  - `WM_NCACTIVATE` keeps the main caption active (decision 5; replaced by #423: the main caption goes inactive);
+  - `WM_SETCURSOR` with HTERROR and a button down (a press while disabled): the dialog comes forward (decision 10,
+    #433);
+  - `WM_NCLBUTTONDOWN` on the title bar: the drag runs without Windows' snap while the main window touches a screen
+    edge (#432).
 
   The events feed the state machine, so the state machine is unit-tested headless.
 - **Keys (decision 8).** The program's key handling (`handle_keys` and the shortcut table) runs in the child's pass on
   the child's input, with the root's shortcut state. egui-winit's Copy / Paste events in the child are routed the same
   way. The main window's key corrections (`winkeys`) are not reused: the child's pass applies its own.
 - **Menus (decision 7).** A diagram's context menu opened in an outside window is drawn in that window's pass, in its
-  coordinates.
+  coordinates, and kept inside the work area of the monitor that window is on, at that window's scale (#436).
 - **Dialogs (decision 6).** A diagram's dialogs open in the main window.
 - **Per-window lists.** Every per-frame list (`pane_canvas`, `drop_targets`, `pane_tab_rects`, `pane_grid`,
   `canvas_memo`, `dock_rects`, the copy-focus match, the drag cursor) is kept per viewport. A press in the main
@@ -172,6 +176,11 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   screen coordinates, is over that window's drop targets.
 - **Dialogs and the rest (decision 10).**
   - While any modal dialog of ours is up, outside windows are disabled (`EnableWindow(FALSE)`) and stay where they are.
+    A press on a disabled outside window brings the dialog forward (the main window's last active popup: a system
+    dialog it owns, or the main window with our dialog in it): restored if the main window is minimised and activated
+    when another window is in front; when it already is in front, a system dialog's title bar flashes and our
+    dialog's caption goes grey and back four times, 70 ms each (the main window's title bar is our own, so the
+    system's flash would not show there) (#433).
   - System dialogs (open, save, print, folder) are always owned by the main window, never by an active outside window.
 - **Window creation failure.** The first creation for a group is guarded. The spike finds a way to detect a failed
   window without egui's panic (for example, create through a probe pass). If no safe guard exists, outside windows
@@ -196,7 +205,7 @@ window of its own, and several diagrams of each type at once (#156, filed 2026-1
   - The pointer and Ctrl are read from Win32 during the move.
 - **Markers above the dragged window.** An owned window is always above its owner, so markers painted in the main
   window would be hidden under the dragged one. The markers are shown in their own small owned, topmost, no-activate
-  windows, as the original's markers are separate windows. The spike checks that the main window repaints during the
+  windows. The spike checks that the main window repaints during the
   move. If it does not, the marker windows are driven from the subclass.
 - **Double click (decision 2):**
   - on a docked diagram's caption it takes the diagram outside;
@@ -251,7 +260,7 @@ demand.
    - Its code is not merged; its findings set units 3–4.
 1. **instances-a (identity, mechanical).** `PaneId` with `n = 0` only, every key and list per PaneId, workspace keys
    unchanged.
-   - Acceptance: the whole suite green; an old workspace (four-unit and L9.98) restored and stored back identical;
+   - Acceptance: the whole suite green; an old workspace (four-unit and legacy) restored and stored back identical;
      `.set` round trips unchanged; the default layout's window dump pixel-identical.
 2. **instances-b (per-instance state).** `DiagramInst`: views, options, characteristic state without
    `switch_diagram`, the visor choice, copies' channels, print pages and copy per instance, and a test constructor for
@@ -344,4 +353,13 @@ go; unit 6 last.
   comes up there. The dock markers' windows are topmost and not owned.
 - **The visor keys in an outside window (decision 8, as built in the final fixes):** while an outside diagram window has
   the focus, the visor keys act on the active record's view as if the view had the focus. A docked diagram with the
-  focus does not take them, as in the original.
+  focus does not take them.
+- **Windows' snap and the edge markers (#432, the maintainer's choice, 2026-12-21):** Windows 11 shows its edge
+  snap preview once the pointer is within about 72 px of a screen edge (measured at 100 %), so the edge markers of a
+  main window that touches a screen edge lie in that zone and both previews would show at once. Windows decides
+  whether a drag snaps when the drag starts. So while the main window touches a screen edge (maximised, or its
+  client's left, right or top edge within 150 px, grown with its scale, of its monitor's), an outside window's
+  title bar drag runs without Windows' snap: its maximise box is taken away at the press (it greys out during the
+  drag) and given back when the move loop returns. Otherwise the drag snaps as before; Win+arrows always snap. On
+  several monitors, the main window's own monitor edges decide (each client edge against the monitor at that edge),
+  for drags on any monitor.

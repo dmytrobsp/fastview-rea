@@ -1,9 +1,9 @@
-//! «Добавить новую формулу» (DIALOG 359, `AddFormulaDlg`), opened by
-//! «Добавить» of the formula editor (`CQAnFormulaEditorPg`, `0x486df0`):
-//! the template tree on the left, «Название канала:» and the selected
+//! «Додати нову формулу» (`AddFormulaDlg`), opened by
+//! «Додати» of the formula editor (`formula_page`):
+//! the template tree on the left, «Назва каналу:» and the selected
 //! template's form on the right. Selecting a tree item re-creates the form
-//! with its initial values (`0x403280`); a group shows no form and greys OK.
-//! OK checks the name as the original's sequence does (396 / 473, the
+//! with its initial values; a group shows no form and greys OK.
+//! OK checks the name in a fixed sequence (`MSG_BAD_NAME` / `MSG_NAME_TAKEN` of `fvb_core::addformula`, the
 //! dialog stays) and appends the formula the form builds (`fvb_core::addformula::build`) as a computed channel.
 
 use crate::dialogs::MsgIcon;
@@ -19,34 +19,34 @@ pub type Path = Vec<&'static str>;
 /// The dialog while open.
 #[derive(Debug, Clone)]
 pub struct AddFormulaDlg {
-    /// «Название канала:», the edit control's text.
+    /// «Назва каналу:», the edit control's text.
     pub name: String,
-    /// The name member `+0x1c4`: the last text that passed the DDX rule
-    /// (initially the proposed name).
+    /// The name member: the last text that passed the name rule
+    /// ([`af::name_first_char_ok`]; initially the proposed name).
     pub member: String,
     /// The selected tree item.
     pub selected: Path,
-    /// The hosted form: the selected leaf's dialog id (`+0x1cc`); `None` for
+    /// The hosted form: the selected leaf's dialog id; `None` for
     /// a group, which disables OK.
     pub form: Option<u16>,
     /// The form's control texts by id.
     pub values: Values,
-    /// Groups the user folded (the original inserts every group expanded).
+    /// Groups the user folded (every group starts expanded).
     pub collapsed: BTreeSet<Path>,
-    /// Message boxes over the dialog (396 / 473), shown one after another:
-    /// the DDX's 396 is MB_OK (`0x403213`), the member check's 396 / 473
-    /// MB_ICONHAND (`0x4033ed` / `0x403519`).
+    /// Message boxes over the dialog (bad name / name taken), shown one after another:
+    /// the name rule's bad name with the exclamation icon, the member check's bad name /
+    /// name taken with the error icon.
     pub alerts: Vec<(&'static str, MsgIcon)>,
-    /// The formula member `+0x1c8`: empty until an OK passes the name check.
+    /// The formula member: empty until an OK passes the name check.
     pub formula: String,
     /// A field of the hosted form had the focus this frame (its Enter / Esc
-    /// go to the form, `0x401c40` / `0x485d10`).
+    /// go to the form).
     pub form_focus: bool,
     /// Items of the channel lists: the record's analog channels, then the
-    /// computed channels (`0x411c70`).
+    /// computed channels.
     pub channels: Vec<String>,
-    /// Names OK refuses with 473: every channel of the record and every
-    /// computed channel (`0x4033a0`).
+    /// Names OK refuses as taken: every channel of the record and every
+    /// computed channel.
     pub taken: Vec<String>,
     pub sample_rate: f64,
     pub line_freq: f64,
@@ -56,7 +56,7 @@ pub struct AddFormulaDlg {
 }
 
 impl AddFormulaDlg {
-    /// The dialog as `0x401c10` opens it: «Формула» selected, its form shown.
+    /// The dialog as it opens: «Формула» selected, its form shown.
     pub fn new(name: String, channels: Vec<String>, taken: Vec<String>, sample_rate: f64, line_freq: f64) -> Self {
         let mut d = AddFormulaDlg {
             member: name.clone(),
@@ -79,24 +79,23 @@ impl AddFormulaDlg {
         d
     }
 
-    /// TVN_SELCHANGED (`0x403260`): host the item's form, fresh.
+    /// TVN_SELCHANGED: host the item's form, fresh.
     pub fn select(&mut self, path: Path, form: Option<u16>) {
         self.selected = path;
         self.form = form;
         self.values = form.map_or_else(Values::new, |d| af::initial_values(d, &self.channels, self.sample_rate, self.line_freq));
     }
 
-    /// OK (`0x403530`), then (name, formula, unit). `UpdateData(TRUE)`
-    /// runs the DDX rule — a failure shows 396 and leaves the member as it
-    /// was — but its result is ignored: the member is checked (`0x4033a0`,
-    /// 396 / 473 stop here), and only then `CDialog::OnOK` runs `UpdateData`
-    /// again, which repeats the 396 and keeps the dialog open.
+    /// OK, then (name, formula, unit). The name rule runs first — a failure shows the
+    /// bad-name box and leaves the member as it was — but does not stop OK: the member is
+    /// checked (a bad or taken name stops here), the formula built, and only then a failed
+    /// name rule repeats the bad-name box and keeps the dialog open.
     pub fn accept(&mut self) -> Option<(String, String)> {
         self.on_ok().then(|| (self.member.clone(), self.formula.clone()))
     }
 
-    /// Enter / OK in the hosted form (`0x401c40`): the parent's OnOK, then
-    /// EndDialog(IDOK) whatever it did — the caller appends a row from the
+    /// Enter / OK in the hosted form: OK's checks, then the dialog
+    /// ends whatever they did — the caller appends a row from the
     /// two members as they stand (a refused name: the member and the
     /// formula of the last OK that got that far, empty at first).
     pub fn accept_from_form(&mut self) -> (String, String) {
@@ -104,13 +103,13 @@ impl AddFormulaDlg {
         (self.member.clone(), self.formula.clone())
     }
 
-    /// `0x403530`: true when `CDialog::OnOK` ends the dialog. The formula
-    /// is built once the member passes, before the second DDX.
+    /// True when OK ends the dialog. The formula is built once
+    /// the member passes, before the name rule's repeated box.
     fn on_ok(&mut self) -> bool {
         let Some(form) = self.form else { return false };
         let taken: Vec<&str> = self.taken.iter().map(String::as_str).collect();
-        let ddx_ok = af::ddx_name_ok(&self.name);
-        if ddx_ok {
+        let first_ok = af::name_first_char_ok(&self.name);
+        if first_ok {
             self.member = self.name.clone();
         } else {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
@@ -121,7 +120,7 @@ impl AddFormulaDlg {
         }
         let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
-        if !ddx_ok {
+        if !first_ok {
             self.alerts.push((af::MSG_BAD_NAME, MsgIcon::Exclamation));
             return false;
         }
@@ -130,7 +129,7 @@ impl AddFormulaDlg {
 }
 
 impl App {
-    /// «Добавить» of the formula editor: open DIALOG 359 for the active
+    /// «Додати» of the formula editor: open the dialog for the active
     /// record with the proposed name "Канал%i".
     pub fn open_formula_dlg(&mut self) {
         let Some(d) = self.active_doc() else {
@@ -138,12 +137,12 @@ impl App {
             return;
         };
         let computed: Vec<&str> = d.computed.iter().map(|c| c.name.as_str()).collect();
-        // «Канал%i» over the page's rows (`0x486df0`).
+        // «Канал%i» over the page's rows.
         let rows: Vec<&str> = self.formula_page.rows.iter().map(|r| r.0.as_str()).collect();
         let analog = d.osc.analog.iter().map(|c| c.id.clone());
         let channels: Vec<String> = analog.clone().chain(computed.iter().map(|s| s.to_string())).collect();
-        // `0x4033a0` refuses (473, Compare) the record's channels and then
-        // the list at `+0x9c`: the page's rows (VM: a second «X1» refused
+        // The member check refuses as taken (Compare) the record's channels and then
+        // the page's rows (a second «X1» is refused
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
@@ -157,13 +156,13 @@ impl App {
         let modal = st.alerts.is_empty();
         if !modal {
             // The message box has the focus: no typing reaches the dialog
-            // under it, which keeps its looks (VM: only its caption greys).
+            // under it, which keeps its looks (only its caption greys).
             ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Text(_) | egui::Event::Key { key: egui::Key::Tab, .. })));
         }
         st.item_rects.clear();
         st.form_focus = false;
-        // DIALOG 359 (417 × 310 DLU: 626 × 504 px), centred on its owner,
-        // the «Быстрый анализ» sheet (VM).
+        // The dialog (417 × 310 DLU: 626 × 504 px), centred on its owner,
+        // the «Швидкий аналіз» sheet.
         crate::dialogs::dlg(ctx, tr("formula-add-title"))
             .id(egui::Id::new("fv_add_formula"))
             .owner(egui::Id::new("fv_quick_sheet"))
@@ -175,7 +174,7 @@ impl App {
                 use crate::dialogs::{dlu, win_button_en, win_edit, win_label_fit, win_tree, TreeRow};
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(417, 310), egui::Sense::hover());
                 ui.scope(|ui| {
-                    // The template tree (1039): lines, buttons and lines at
+                    // The template tree: lines, buttons and lines at
                     // the root; every group inserted expanded.
                     let mut flat = Vec::new();
                     tree_rows(af::TREE, &mut Vec::new(), &st, &mut flat);
@@ -197,14 +196,14 @@ impl App {
                         st.select(flat[k].0.clone(), flat[k].2);
                     }
                     win_label_fit(ui, dlu(client, 204, 14, 62, 8), &tr("formula-name-label"), true, true);
-                    // The tree, the name edit, OK and Отмена are one span (359 template).
+                    // The tree, the name edit, OK and Cancel are one span (the template).
                     crate::dialogs::group_continue(ui);
                     win_edit(ui, dlu(client, 272, 12, 131, 12), egui::Id::new("af_name"), &mut st.name, false);
-                    // The selected template's form in the place of control
-                    // 1035 (205, 36, 198 × 243).
-                    // The form is a child dialog without DS_CONTROL: its fields
+                    // The selected template's form in the form's place
+                    // (205, 36, 198 × 243).
+                    // The form is a child dialog of its own: its fields
                     // are not in this dialog's tab order (tree, name, OK,
-                    // Отмена).
+                    // Cancel).
                     let place = dlu(client, 205, 36, 198, 243);
                     if let Some(d) = st.form {
                         crate::dialogs::outside_the_spans(ui, |ui| {
@@ -243,10 +242,9 @@ impl App {
                 st.alerts.remove(0);
             }
         } else if modal {
-            // Enter / Esc in the dialog's own controls are its IDOK / IDCANCEL.
-            // The form templates lack DS_CONTROL, so in a form field they go
-            // to the form: `0x401c40` runs the parent's OnOK and closes it
-            // with IDOK whatever happened, `0x485d10` closes it with IDCANCEL.
+            // Enter / Esc in the dialog's own controls are its OK / Cancel.
+            // In a field of the hosted form Enter runs OK's checks and closes
+            // the dialog whatever happened, a row added; Esc cancels.
             if ctx.input(|i| i.key_pressed(egui::Key::Enter)) && st.form.is_some() {
                 if st.form_focus {
                     let (name, formula) = st.accept_from_form();
@@ -267,7 +265,7 @@ impl App {
         match done {
             Some(true) => {
                 if let Some((name, formula)) = st.accept() {
-                    // The row is appended to the formula page (`0x486df0`).
+                    // The row is appended to the formula page.
                     self.fp_add_row(name, formula);
                     return;
                 }
@@ -296,9 +294,8 @@ fn tree_rows(nodes: &[Node], path: &mut Path, st: &AddFormulaDlg, out: &mut Vec<
     }
 }
 
-/// A 16 × 16 glyph per top-level branch (the original's image indices 0,
-/// 5, 2, 4, 3, 1, 6 for Формула, Анализ сигналов, Токи, Напряжения,
-/// Мощности, Сопротивления, Дифференциальная защита — the images ours).
+/// A 16 × 16 glyph per top-level branch («Формула», «Аналіз сигналів», «Струми»,
+/// «Напруги», «Потужності», «Опори», «Диференційний захист»; our own images).
 fn branch_icon(p: &egui::Painter, r: Rect, branch: &str) {
     let (glyph, color) = match branch {
         "ftree-formula" => ("ƒ", egui::Color32::from_rgb(90, 90, 160)),
@@ -465,9 +462,9 @@ fn form_places(dialog: u16) -> Option<&'static [Place]> {
     })
 }
 
-/// A hosted form on its template, from the place of control 1035 (VM:
-/// DIALOG 400's «Формула:» at 1347, 496): 400 its label at (0, 0) over
-/// the edit at (0, 12) 191 × 12 DLU; 488 «Параметры отсутствуют» at (20,
+/// A hosted form on its template, from the form's place (e.g.
+/// form 400's «Формула:»): 400 its label at (0, 0) over
+/// the edit at (0, 12) 191 × 12 DLU; 488 «Параметри відсутні» at (20,
 /// 20); and 401–461, 490, 491 and 1069 — row k's label at (0, 20 + 20k)
 /// 40 × 8, its control at (45, 18 + 20k) 150 DLU wide. Returns false for
 /// the forms laid out otherwise (their own places; ours in `form_ui`).
@@ -718,8 +715,8 @@ mod tests {
         assert_eq!(d.channels.len(), 6);
     }
 
-    /// Selecting «Токи ▸ Ток 3Io» hosts DIALOG 402; OK appends a row to the
-    /// formula page (no channel until «Рассчитать»).
+    /// Selecting «Струми ▸ Струм 3Io» hosts form 402; OK appends a row to the
+    /// formula page (no channel until «Розрахувати»).
     #[test]
     fn builds_a_template_channel() {
         let mut h = Harness::new();
@@ -735,8 +732,8 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty(), "nothing computed yet");
     }
 
-    /// A name already among the page's rows is taken (`0x4033a0`'s list
-    /// at `+0x9c`; VM: a second «X1» → 473, the dialog stays).
+    /// A name already among the page's rows is taken (a second «X1» →
+    /// the name-taken box, the dialog stays).
     #[test]
     fn a_rows_name_is_taken() {
         let mut h = Harness::new();
@@ -765,9 +762,9 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// An empty name or one starting with a digit → 396 twice (DDX, then
-    /// `CDialog::OnOK`'s second DDX) while the stale member passes; a record
-    /// channel's name → 473; a bad text over a taken member → 396 then 473.
+    /// An empty name or one starting with a digit → the bad-name box twice (the name rule,
+    /// then its repeat at OK's end) while the stale member passes; a record
+    /// channel's name → name taken; a bad text over a taken member → bad name then name taken.
     /// The dialog stays every time.
     #[test]
     fn name_is_checked() {
@@ -797,8 +794,8 @@ mod tests {
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
-    /// Enter in a form field (`0x401c40`): the parent's OnOK, then the
-    /// dialog ends with IDOK anyway — a taken name leaves the formula
+    /// Enter in a form field: OK's checks, then the
+    /// dialog ends anyway — a taken name leaves the formula
     /// member empty, a bad name keeps the proposal and builds the formula.
     #[test]
     fn enter_in_the_form_always_closes() {

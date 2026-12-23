@@ -15,7 +15,7 @@
 //! through `dpi::zs` / `dpi::zfont` (the display scale times the channel-area scale of ribbon item 35). The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
 
-use crate::app::{ChanKey, Command, Doc, ValueMode};
+use crate::app::{ChanKey, Command, Doc, NameStyle, ValueMode};
 use crate::chansel::ChanFlag;
 use crate::i18n::tr;
 use crate::lanes::{lane_stats, stat_rows, Row};
@@ -50,11 +50,8 @@ pub struct Metrics {
     pub marker_row: f32,
     /// Between markers, and between a chip and its neighbour.
     pub gap: f32,
-    /// The value font: Roboto Mono 15.7.
+    /// The value font: Roboto Mono 15.7; a plain channel name's too ([`Metrics::name_font_in`] for a formatted one).
     pub font: FontId,
-    /// The channel names' font: the same size in Roboto Mono Bold (the family `mono-bold`; the advance is the
-    /// regular face's, so every width computed for [`Metrics::font`] holds for it).
-    pub name_font: FontId,
     /// A character cell of it as the design counts it (0.6 em): it sizes the panel ([`panel_width`]) only. The
     /// columns inside the panel are laid out from the painter's measured widths ([`Cols`]), which egui rounds to whole
     /// pixels per glyph (10 px at 15.7, not 9.42).
@@ -73,17 +70,28 @@ pub fn metrics() -> Metrics {
         marker_row: crate::dpi::zs(30.0),
         gap: crate::dpi::zs(4.0),
         font: FontId::new(size, FontFamily::Monospace),
-        name_font: FontId::new(size, FontFamily::Name("mono-bold".into())),
         cw: size * ADVANCE,
         small: FontId::proportional(crate::dpi::zfont(11.0)),
     }
 }
 
+/// The family of a channel name's face for its format (#453): Roboto Mono, its Bold, Italic or Bold Italic. Every face
+/// has the regular one's advance, so every width computed for [`Metrics::font`] holds for a formatted name too.
+pub fn name_family(style: NameStyle) -> FontFamily {
+    match (style.bold, style.italic) {
+        (false, false) => FontFamily::Monospace,
+        (true, false) => FontFamily::Name("mono-bold".into()),
+        (false, true) => FontFamily::Name("mono-italic".into()),
+        (true, true) => FontFamily::Name("mono-bold-italic".into()),
+    }
+}
+
 impl Metrics {
-    /// The names' font in this context: the bold face when the fonts have it (the application's), else the value font
-    /// (a bare context has only the defaults).
-    pub fn name_font_in(&self, ctx: &egui::Context) -> FontId {
-        if ctx.fonts(|f| f.families().contains(&self.name_font.family)) { self.name_font.clone() } else { self.font.clone() }
+    /// A name's font in this context for its format: the face of [`name_family`] when the fonts have it (the
+    /// application's), else the value font (a bare context has only the defaults).
+    pub fn name_font_in(&self, ctx: &egui::Context, style: NameStyle) -> FontId {
+        let family = name_family(style);
+        if ctx.fonts(|f| f.families().contains(&family)) { FontId::new(self.font.size, family) } else { self.font.clone() }
     }
 
     /// A lane of `lines` text rows needs this much height: 8 + 20 × lines + the marker row (30, reserved always).
@@ -190,16 +198,27 @@ const EPS: f32 = 1e-3;
 /// The width of `t` in the header's monospace family at `size`, as the painter lays it out (the same galley: egui
 /// rounds each glyph's advance to whole pixels, so a character of Roboto Mono 15.7 is 10 px wide, not 15.7 × 0.6).
 fn mono_w(ctx: &egui::Context, t: &str, size: f32) -> f32 {
-    ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), FontId::new(size, FontFamily::Monospace), Color32::WHITE).size().x)
+    font_w(ctx, t, &FontId::new(size, FontFamily::Monospace))
+}
+
+/// The width of `t` in `font` as the painter lays it out.
+fn font_w(ctx: &egui::Context, t: &str, font: &FontId) -> f32 {
+    ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::WHITE).size().x)
 }
 
 /// `text` cut with "…" to the measured `width` at `size` (the longest head that, trimmed, fits with it); empty when not
 /// even "…" fits. Whether it was cut.
 pub fn cut_to(ctx: &egui::Context, text: &str, size: f32, width: f32) -> (String, bool) {
-    if mono_w(ctx, text, size) <= width + EPS {
+    cut_in(ctx, text, &FontId::new(size, FontFamily::Monospace), width)
+}
+
+/// [`cut_to`] in a given font: a channel name in its format's face (an italic face is narrower than the regular one:
+/// Roboto Mono Italic's advance is 1202 / 2048 em against 1229, so an italic name keeps more of its characters).
+pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (String, bool) {
+    if font_w(ctx, text, font) <= width + EPS {
         return (text.to_owned(), false);
     }
-    if mono_w(ctx, "…", size) > width + EPS {
+    if font_w(ctx, "…", font) > width + EPS {
         return (String::new(), true);
     }
     let chars: Vec<char> = text.chars().collect();
@@ -208,7 +227,7 @@ pub fn cut_to(ctx: &egui::Context, text: &str, size: f32, width: f32) -> (String
     let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
     while lo < hi {
         let mid = (lo + hi).div_ceil(2);
-        if mono_w(ctx, &cutting(mid), size) <= width + EPS {
+        if font_w(ctx, &cutting(mid), font) <= width + EPS {
             lo = mid;
         } else {
             hi = mid - 1;
@@ -314,7 +333,7 @@ pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, 
         let number = number_unit(st.7, &st.1).map(|(n, _)| n);
         Cols::for_units(ctx, panel_w, doc, unit_w).name_w(ctx, &m, number.as_deref())
     };
-    cut_to(ctx, name, m.font.size, w)
+    cut_in(ctx, name, &m.name_font_in(ctx, doc.name_style_of(key)), w)
 }
 
 /// The width a discrete row's name may take in a panel `panel_w` wide: the whole text area less the one-character value
@@ -562,6 +581,26 @@ fn face(p: &egui::Painter, rect: Rect, hot: bool) {
     p.rect(rect.shrink(w / 2.0), crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
 }
 
+/// A name's text placed at `at` by `align`, underlined when asked: a drawn line, as long as the text's advance, at the
+/// face's underline position under the baseline and as thick as the face asks (at least the channel area's thin
+/// line, [`crate::oscgeom::line_w`]). Screen and print paint the same shapes. Returns the text's rectangle.
+pub(crate) fn text_underlined(p: &egui::Painter, at: Pos2, align: Align2, text: &str, font: FontId, color: Color32, underline: bool) -> Rect {
+    let size = font.size;
+    let galley = p.layout_no_wrap(text.to_owned(), font, color);
+    let rect = align.anchor_size(at, galley.size());
+    // egui's baseline of the row (a glyph's `pos.y`): the em-sized face draws its glyphs lower by its own shift.
+    let baseline = galley.rows.first().and_then(|r| r.glyphs.first()).map(|g| g.pos.y);
+    p.galley(rect.min, galley, color);
+    if let (true, Some(base)) = (underline, baseline) {
+        use crate::oscgeom::PixelLines;
+        let (below, thick) = crate::name_underline();
+        let w = (thick * size).max(crate::oscgeom::line_w()).round().max(1.0);
+        let y = rect.top() + base + below * size;
+        p.px_hline(rect.left()..=rect.right(), crate::oscgeom::px_at(y, w), Stroke::new(w, color));
+    }
+    rect
+}
+
 /// What the header paints with: the panel `x0 .. x0 + panel_w`, the sample at visor 1, whether it is a print, the
 /// pointer.
 #[derive(Clone, Copy)]
@@ -586,18 +625,19 @@ impl Paint<'_> {
         self.x0 + self.panel_w - metrics().pad_x
     }
 
-    /// One text row in the columns `cols`: `left` (the text, its font size, its colour) at the name column, `number`
-    /// right-aligned in a value column `room` characters wide (cut with "…" to its measured width), `unit`
-    /// left-aligned in the unit column. Returns the left text's rectangle (empty text: none drawn, a zero-width one).
+    /// One text row in the columns `cols`: `left` (the text, its font, its colour, whether it is underlined) at the
+    /// name column, `number` right-aligned in a value column `room` characters wide (cut with "…" to its measured
+    /// width), `unit` left-aligned in the unit column. Returns the left text's rectangle (empty text: none drawn, a
+    /// zero-width one).
     #[allow(clippy::too_many_arguments)]
-    fn row_text(&self, p: &egui::Painter, m: &Metrics, cols: &Cols, y: f32, left: (&str, FontId, Color32), value: Option<(String, String)>, room: usize) -> Rect {
+    fn row_text(&self, p: &egui::Painter, m: &Metrics, cols: &Cols, y: f32, left: (&str, FontId, Color32, bool), value: Option<(String, String)>, room: usize) -> Rect {
         let cy = y + m.row / 2.0;
         let unit_left = self.x0 + cols.unit_left;
-        let (t, font, col) = left;
+        let (t, font, col, underline) = left;
         let name_rect = if t.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, y), Vec2::new(0.0, m.row))
         } else {
-            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, font, col)
+            text_underlined(p, Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, font, col, underline)
         };
         if let Some((n, u)) = value {
             // A narrow panel cuts the number (the full value is in the tooltip).
@@ -621,12 +661,14 @@ impl Paint<'_> {
         for LineText { line, name, value } in texts {
             let rect = match line.stat {
                 None => {
-                    let (short, _) = cut_to(p.ctx(), &name, m.font.size, cols.name_w(p.ctx(), &m, value.as_ref().map(|v| v.0.as_str())));
-                    self.row_text(&p, &m, &cols, y, (&short, m.name_font_in(p.ctx()), doc.name_color_of(line.member)), value, cols.value_room)
+                    let style = doc.name_style_of(line.member);
+                    let font = m.name_font_in(p.ctx(), style);
+                    let (short, _) = cut_in(p.ctx(), &name, &font, cols.name_w(p.ctx(), &m, value.as_ref().map(|v| v.0.as_str())));
+                    self.row_text(&p, &m, &cols, y, (&short, font, doc.name_color_of(line.member), style.underline), value, cols.value_room)
                 }
                 Some(s) => {
                     let fitted = stat_fit(p.ctx(), &cols, s);
-                    self.row_text(&p, &m, &cols, y, (&fitted.label, FontId::new(fitted.size, FontFamily::Monospace), theme::TEXT), value, fitted.room)
+                    self.row_text(&p, &m, &cols, y, (&fitted.label, FontId::new(fitted.size, FontFamily::Monospace), theme::TEXT, false), value, fitted.room)
                 }
             };
             if line.stat.is_none() {
@@ -667,12 +709,14 @@ impl Paint<'_> {
         let inverted = matches!(key, ChanKey::Digital(i) if doc.dig(i).invert);
         // The name's room from the measured widths: the value column one character wide, «−» after the name.
         let cols = Cols::new(p.ctx(), self.panel_w, 1);
-        let (short, _) = cut_to(p.ctx(), name, m.font.size, discrete_name_w(p.ctx(), &m, &cols, self.panel_w, has_value, inverted));
+        let style = doc.name_style_of(key);
+        let font = m.name_font_in(p.ctx(), style);
+        let (short, _) = cut_in(p.ctx(), name, &font, discrete_name_w(p.ctx(), &m, &cols, self.panel_w, has_value, inverted));
         let cy = top + h / 2.0;
         let rect = if short.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
         } else {
-            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, m.name_font_in(p.ctx()), doc.name_color_of(key))
+            text_underlined(&p, Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, &short, font, doc.name_color_of(key), style.underline)
         };
         if inverted && !short.is_empty() {
             p.text(Pos2::new(rect.right() + cols.cells(1) * 0.5, cy), Align2::LEFT_CENTER, "−", m.font.clone(), theme::MUTED);
@@ -755,7 +799,7 @@ mod tests {
     }
 
     /// A view narrower than the old floor (4 name characters + the value and unit columns) at a large display and
-    /// channel-area scale (165 %, item 35 at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
+    /// channel-area scale (165 %, the area at 200 %): the panel is at most 40 % of it (the plot keeps 60 %), the name
     /// is cut first, then the value column, whose full text is the tooltip's.
     #[test]
     fn a_narrow_view_keeps_sixty_percent_for_the_plot() {
@@ -773,7 +817,7 @@ mod tests {
             }
             let vchars = value_chars(doc);
             let narrow = panel_width_in(doc, 600.0);
-            let rows = crate::lanes::lane_layout(doc, app.y_analog);
+            let rows = crate::lanes::lane_layout(doc);
             let cols = Cols::for_units(&ctx, narrow, doc, lane_unit_chars(doc, &rows[1], 0));
             assert!(cols.value_room < vchars, "the value column is cut in a narrow panel: {}", cols.value_room);
             assert_eq!(Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0)).value_room, vchars, "not in a wide one");
@@ -809,7 +853,7 @@ mod tests {
             let (doc, k) = sweep_docs().pop().expect("the E-notation document");
             let vchars = value_chars(&doc);
             assert_eq!(vchars, VALUE_CHARS_E);
-            let layout = crate::lanes::lane_layout(&doc, 150.0);
+            let layout = crate::lanes::lane_layout(&doc);
             let r = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane");
             let uw = lane_unit_chars(&doc, r, k);
             let mut checked = 0;
@@ -865,6 +909,7 @@ mod tests {
                 osc.analog[0].samples.iter_mut().for_each(|v| *v *= 1.234_567_8e15);
             }
             let mut doc = Doc::new(osc, "synthetic".into());
+            doc.y_analog = 150.0;
             for c in &mut doc.chans {
                 c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
             }
@@ -955,7 +1000,7 @@ mod tests {
                     let _ = ctx.run(egui::RawInput::default(), |_| {});
                     let m = metrics();
                     for (doc, k) in &docs {
-                        let layout = crate::lanes::lane_layout(doc, 150.0);
+                        let layout = crate::lanes::lane_layout(doc);
                         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("the first discrete lane").clone();
                         // A merged lane too: its members' units differ (the right edge and the shared column are checked).
@@ -1009,6 +1054,39 @@ mod tests {
         assert!(fails.is_empty(), "{} of {cases} painted headers have overlapping texts; the first of each kind:
 {}", fails.len(), firsts.iter().map(|s| s.as_str()).collect::<Vec<_>>().join("
 "));
+    }
+
+    /// #371: a stat label longer than any shipped one (a user language) is fitted to the panel's actual width: cut with
+    /// "…" so it never reaches the number (its full text is the tooltip's).
+    #[test]
+    fn a_long_user_stat_label_is_cut_to_the_actual_name_column() {
+        use std::sync::Arc;
+        let _g = crate::i18n::isolate();
+        let src = "lane-stat-rms = Root mean square value of the signal:
+lane-stat-h1 = H1:
+lane-stat-min = Min:
+lane-stat-max = Max:
+";
+        let res = fluent_bundle::FluentResource::try_new(src.to_owned()).expect("the user file parses");
+        crate::i18n::write(|l| l.set_user(vec![("xx".to_owned(), Arc::new(res))]));
+        assert!(crate::i18n::set_language("xx"));
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let m = metrics();
+        let mut cut_seen = false;
+        for panel in (80..=700).step_by(4) {
+            let cols = Cols::new(&ctx, panel as f32, 8);
+            let fit = stat_fit(&ctx, &cols, Stat::Rms);
+            let label_right = m.pad_x + mono_w(&ctx, &fit.label, fit.size);
+            assert!(fit.label.is_empty() || label_right + m.gap <= cols.number_left(fit.room) + EPS, "panel {panel}: {fit:?} reaches the number");
+            cut_seen |= fit.label_cut;
+            if !fit.label_cut {
+                assert_eq!(fit.label, tr("lane-stat-rms"), "panel {panel}: whole when nothing is cut");
+            }
+        }
+        assert!(cut_seen, "the narrow panels cut the long label");
+        // Even the widest panel cuts it by the registered slot: the tooltip then has the full text.
+        assert!(stat_fit(&ctx, &Cols::new(&ctx, 700.0, 8), Stat::Rms).label_cut, "the slot cuts a label longer than the registered width");
     }
 
     /// A name is cut with "…" to its measured width (never past it), not at all when it fits, and is empty when not
@@ -1084,7 +1162,7 @@ mod tests {
                 let m = metrics();
                 let cell = mono_w(&ctx, "0", m.font.size);
                 for (doc, k) in &sweep_docs() {
-                    let layout = crate::lanes::lane_layout(doc, 150.0);
+                    let layout = crate::lanes::lane_layout(doc);
                     let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("channel 0's lane").clone();
                     let panel = panel_width(doc);
                     let rows = paint_sweep(&ctx, doc, *k, &[(analog, false)], &[panel]).remove(0).2;
@@ -1101,7 +1179,7 @@ mod tests {
                 }
                 let demo = &sweep_docs()[0].0;
                 assert!(unit_chars(demo) < UNIT_CHARS, "the demo's units are shorter than the old four-character reserve");
-                assert!(lane_unit_chars(demo, &crate::lanes::lane_layout(demo, 150.0)[0], sweep_docs()[0].1) <= unit_chars(demo));
+                assert!(lane_unit_chars(demo, &crate::lanes::lane_layout(demo)[0], sweep_docs()[0].1) <= unit_chars(demo));
             });
         }
         crate::dpi::set(96);
@@ -1117,11 +1195,12 @@ mod tests {
             osc.analog[i].samples.iter_mut().for_each(|v| *v *= f);
         }
         let mut doc = Doc::new(osc, "synthetic".into());
+        doc.y_analog = 150.0;
         for c in &mut doc.chans {
             c.stats = crate::app::StatRows { rms: true, a1: true, minmax: true };
         }
         let k = doc.osc.sample_count() / 3 + 7;
-        let layout = crate::lanes::lane_layout(&doc, 150.0);
+        let layout = crate::lanes::lane_layout(&doc);
         let lanes: Vec<_> = (0..2).map(|i| layout.iter().find(|r| r.has(ChanKey::Analog(i))).expect("lane").clone()).collect();
         (doc, k, lanes)
     }
@@ -1209,35 +1288,152 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// Channel names are painted in Roboto Mono Bold (the family `mono-bold`) on screen and in print (one painter);
-    /// the face has the regular one's advance, so every width computed for the value font holds for it.
+    /// A channel name is painted in its format's face (#453) on screen and in print (one painter): plain Roboto Mono by
+    /// default, its Bold, Italic or Bold Italic as set; every face has the regular one's advance, so every width
+    /// computed for the value font holds for it.
     #[test]
-    fn channel_names_are_bold_with_the_regular_advance() {
+    fn channel_names_take_their_format_with_the_regular_advance() {
         crate::dpi::set(96);
         let ctx = fonts_ctx();
         let m = metrics();
-        assert_eq!(m.name_font_in(&ctx).family, FontFamily::Name("mono-bold".into()));
+        let style = |bold, italic| NameStyle { bold, italic, underline: false };
+        let fams = [
+            (style(false, false), FontFamily::Monospace),
+            (style(true, false), FontFamily::Name("mono-bold".into())),
+            (style(false, true), FontFamily::Name("mono-italic".into())),
+            (style(true, true), FontFamily::Name("mono-bold-italic".into())),
+        ];
         let w = |fam: FontFamily| ctx.fonts(|f| f.layout_no_wrap("Назва каналу Ua 0123".to_owned(), FontId::new(m.font.size, fam), Color32::WHITE).size().x);
-        assert_eq!(w(FontFamily::Name("mono-bold".into())), w(FontFamily::Monospace), "the same advance");
+        for (st, fam) in &fams {
+            assert_eq!(&m.name_font_in(&ctx, *st).family, fam);
+            // Bold keeps the regular advance; the italic faces are narrower (1202 / 2048 em against 1229).
+            let (got, regular) = (w(fam.clone()), w(FontFamily::Monospace));
+            if st.italic {
+                assert!(got < regular && got >= regular * 0.9, "narrower: {fam:?} {got} / {regular}");
+            } else {
+                assert_eq!(got, regular, "the same advance: {fam:?}");
+            }
+            // The face of the family is the one bundled for it, not a fallback.
+            let first = ctx.fonts(|f| f.lock().fonts.definitions().families.get(fam).and_then(|l| l.first().cloned()));
+            let want = match (st.bold, st.italic) {
+                (false, false) => "roboto-mono",
+                (true, false) => "roboto-mono-bold",
+                (false, true) => "roboto-mono-italic",
+                (true, true) => "roboto-mono-bold-italic",
+            };
+            assert_eq!(first.as_deref(), Some(want));
+        }
         let bare = egui::Context::default();
         let _ = bare.run(egui::RawInput::default(), |_| {});
-        assert_eq!(m.name_font_in(&bare).family, FontFamily::Monospace, "a bare context has no bold face");
-        let (doc, k) = &sweep_docs()[0];
-        let layout = crate::lanes::lane_layout(doc, 150.0);
+        assert_eq!(m.name_font_in(&bare, style(true, true)).family, FontFamily::Monospace, "a bare context has no formatted faces");
+        let (mut doc, k) = sweep_docs().remove(0);
+        let k = &k;
+        let layout = crate::lanes::lane_layout(&doc);
         let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone();
         let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("discrete").clone();
-        for print in [false, true] {
-            let out = ctx.run(egui::RawInput::default(), |ctx| {
-                let lp = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
-                let hp = Paint { doc, x0: 0.0, panel_w: panel_width(doc), k_main: *k, print, hover: None };
-                hp.analog(&lp, &analog, 0.0, analog.h);
-                hp.discrete(&lp, discrete.key, 1000.0, discrete.h, "d", true);
-            });
-            let fam_of = |t: &str| out.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Text(s) if s.galley.text().starts_with(t) => Some(s.galley.job.sections[0].format.font_id.family.clone()), _ => None });
-            let name = crate::lanes::lane_stats(doc, &ChanKey::Analog(0), *k).0;
-            assert_eq!(fam_of(&name[..4]), Some(FontFamily::Name("mono-bold".into())), "analog name (print {print})");
-            assert_eq!(fam_of("d"), Some(FontFamily::Name("mono-bold".into())), "discrete name (print {print})");
+        let name = crate::lanes::lane_stats(&doc, &ChanKey::Analog(0), *k).0;
+        for (st, fam) in fams {
+            doc.chans[0].name_style = st;
+            doc.dig_mut(0).name_style = st;
+            for print in [false, true] {
+                let out = ctx.run(egui::RawInput::default(), |ctx| {
+                    let lp = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+                    let hp = Paint { doc: &doc, x0: 0.0, panel_w: panel_width(&doc), k_main: *k, print, hover: None };
+                    hp.analog(&lp, &analog, 0.0, analog.h);
+                    hp.discrete(&lp, discrete.key, 1000.0, discrete.h, "d", true);
+                });
+                let fam_of = |t: &str| out.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Text(s) if s.galley.text().starts_with(t) => Some(s.galley.job.sections[0].format.font_id.family.clone()), _ => None });
+                assert_eq!(fam_of(&name[..4]), Some(fam.clone()), "analog name (print {print})");
+                assert_eq!(fam_of("d"), Some(fam.clone()), "discrete name (print {print})");
+            }
         }
+    }
+
+    /// A name is cut in its own face (#453): an italic one, narrower, keeps more of its characters in the same room
+    /// and never runs past it; the tooltip's test ([`shown_name`]) cuts it the same way.
+    #[test]
+    fn a_name_is_cut_in_its_own_face() {
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let m = metrics();
+        let name = "a-very-long-channel-name-indeed";
+        let regular = m.name_font_in(&ctx, NameStyle::default());
+        let italic = m.name_font_in(&ctx, NameStyle { italic: true, ..NameStyle::default() });
+        let room = font_w(&ctx, &name[..20], &regular);
+        let (r, _) = cut_in(&ctx, name, &regular, room);
+        let (i, _) = cut_in(&ctx, name, &italic, room);
+        assert!(i.chars().count() > r.chars().count(), "{i} / {r}");
+        assert!(font_w(&ctx, &i, &italic) <= room + EPS);
+        let (mut doc, k) = sweep_docs().remove(0);
+        let long = "Ж".repeat(80);
+        let regular_cut = shown_name(&ctx, &doc, ChanKey::Analog(0), false, &long, panel_width(&doc), unit_chars(&doc), k).0;
+        doc.chans[0].name_style.italic = true;
+        let italic_cut = shown_name(&ctx, &doc, ChanKey::Analog(0), false, &long, panel_width(&doc), unit_chars(&doc), k).0;
+        assert!(italic_cut.chars().count() > regular_cut.chars().count(), "{italic_cut} / {regular_cut}");
+    }
+
+    /// The shapes of one analog header and one discrete row of `doc` (screen or print).
+    fn header_shapes(ctx: &egui::Context, doc: &Doc, k: usize, print: bool) -> Vec<egui::Shape> {
+        let layout = crate::lanes::lane_layout(doc);
+        let analog = layout.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane").clone();
+        let discrete = layout.iter().find(|r| r.key == ChanKey::Digital(0)).expect("discrete").clone();
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let lp = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::EVERYTHING);
+            let hp = Paint { doc, x0: 0.0, panel_w: panel_width(doc), k_main: k, print, hover: None };
+            hp.analog(&lp, &analog, 0.0, analog.h);
+            hp.discrete(&lp, discrete.key, 1000.0, discrete.h, "d", true);
+        });
+        out.shapes.into_iter().map(|c| c.shape).collect()
+    }
+
+    /// An underlined name (#453) has a line in the name's colour under it, as long as the name's text, below its
+    /// baseline and above the next row; screen and print alike. A name not underlined has none.
+    #[test]
+    fn an_underlined_name_has_a_line_under_it() {
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let ctx = fonts_ctx();
+            let m = metrics();
+            let (mut doc, k) = sweep_docs().remove(0);
+            let k = &k;
+            let col = Color32::from_rgb(9, 8, 7);
+            doc.chans[0].name_color = Some(col);
+            doc.dig_mut(0).name_color = Some(col);
+            let lines = |shapes: &[egui::Shape]| -> Vec<(f32, f32, f32, f32)> {
+                shapes.iter().filter_map(|s| match s {
+                    egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(col) && points[0].y == points[1].y => Some((points[0].x, points[1].x, points[0].y, stroke.width)),
+                    _ => None,
+                }).collect()
+            };
+            for print in [false, true] {
+                assert!(lines(&header_shapes(&ctx, &doc, *k, print)).is_empty(), "plain: no line");
+            }
+            doc.chans[0].name_style.underline = true;
+            doc.dig_mut(0).name_style = NameStyle { bold: true, italic: true, underline: true };
+            for print in [false, true] {
+                let shapes = header_shapes(&ctx, &doc, *k, print);
+                let texts: Vec<Rect> = shapes.iter().filter_map(|s| match s {
+                    egui::Shape::Text(t) if t.galley.job.sections[0].format.color == col || t.override_text_color == Some(col) || t.fallback_color == col => Some(t.visual_bounding_rect()),
+                    _ => None,
+                }).collect();
+                let got = lines(&shapes);
+                assert_eq!(got.len(), 2, "one line under each name ({dpi} dpi, print {print}): {got:?}");
+                for (&(x0, x1, y, w), r) in got.iter().zip(&texts) {
+                    assert!(w >= crate::oscgeom::line_w() && w <= crate::oscgeom::line_w() + 1.0, "as thick as a thin line: {w}");
+                    assert!((x0 - r.left()).abs() < 2.0 && x1 > r.right() - 3.0 && x1 < r.right() + 3.0, "as long as the text: {x0}..{x1} for {r:?}");
+                    assert!(y > r.center().y + m.font.size * 0.2 && y < r.center().y + m.row / 2.0 + m.font.size * 0.2, "under the baseline, in the row: {y} for {r:?}");
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// Roboto Mono's underline (the `post` table) sits under the baseline of the em-sized copy: about a third of an em
+    /// under egui's row baseline and about 0.05 em thick.
+    #[test]
+    fn the_underline_metrics_come_from_the_face() {
+        let (below, thick) = crate::name_underline();
+        assert!((0.25..0.45).contains(&below) && (0.03..0.08).contains(&thick), "{below} {thick}");
     }
 
     /// The unit width is kept between calls but follows the record's units (the ADC-counts view has none).

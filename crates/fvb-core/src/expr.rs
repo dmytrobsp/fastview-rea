@@ -1,18 +1,17 @@
 //! Expression evaluator for the formula language (`Calculator`).
 //!
-//! Reconstructed from the decompiled original (its executable, see
-//! `docs/original/` L1/L2), not inferred from the data:
+//! Its rules, pinned by tests:
 //!
-//! * **Tokenizer** (`FUN_00418c40`): the formula is lowercased (text inside
+//! * **Tokenizer**: the formula is lowercased (text inside
 //!   `[...]` keeps its case), only U+0020 is skipped, and at each position the
-//!   static token table (`FUN_00401000`, 70 entries) is tried *in table order*
+//!   static token table (70 entries) is tried *in table order*
 //!   as a plain prefix match — so `pi` splits `pid` into `pi` + `d`. Numbers are
 //!   digits and `.` (no exponent, no leading `.`, at most one `.`); identifiers
 //!   start with a letter, `_` or `"` (quoted names run to the next `"`); `[...]`
 //!   is a DIMENSION token, ignored after an atom. A `,` followed by `,` or `)`
 //!   gets a `null` value inserted. Unknown identifiers are an error even when
 //!   they sit in a part of the formula the parser later ignores.
-//! * **Grammar** (`0x419af0` .. `0x41f960`), recursive descent that evaluates
+//! * **Grammar**, recursive descent that evaluates
 //!   directly:
 //!
 //! ```text
@@ -28,53 +27,51 @@
 //!   Consequences pinned by tests: `-2^2 = 4`, `2^3^2 = 8` (the rest of the
 //!   formula after the first `^`-chain is dropped), `--2` is an error, trailing
 //!   tokens are ignored, `sin:30` (bare atom argument) is legal.
-//! * **Values** carry a scalar and a complex pair (`+0x18`, `+8/+0x10` of the
-//!   0x28-byte operand). Numbers/variables set both (`re = v, im = 0`);
+//! * **Values** carry a scalar and a complex pair. Numbers/variables set both (`re = v, im = 0`);
 //!   `+ - * /` update both; `sin cos tg ctg sqrt exp ^ re im` write only the
 //!   scalar, `mod:` reads only the complex pair. The formula's result is the
 //!   scalar of its single top-level value.
 //! * Trig arguments are **degrees**, converted as `v * pi / 180` (in that
 //!   order); `ctg = 1 / tan`; there are no domain checks (IEEE inf/NaN flow
 //!   through); `^` needs an integer exponent, `n = 0 -> 1`, `n > 0` is repeated
-//!   multiplication and `n < 0` returns the base unchanged (original bug).
+//!   multiplication and `n < 0` returns the base unchanged (a quirk kept for compatibility with existing files).
 //!
-//! Variables are resolved by name through a [`Context`] map, mirroring the
-//! name-keyed map lookup in the original binary.
+//! Variables are resolved by name through a [`Context`] map.
 
 use num_complex::Complex64;
 use std::collections::HashMap;
 use std::f64::consts::PI;
 
 /// The oscillogram side of the formula language's channel mode (the
-/// original's `CalcChannels`, vtable `0x4c65c4`): channel lookup by name and
-/// the per-channel methods the channel functions call (ledger L6).
+/// channel provider): channel lookup by name and
+/// the per-channel methods the channel functions call.
 pub trait Channels {
-    /// Resolve an identifier to a channel (vtable slot 0); `None` makes the
+    /// Resolve an identifier to a channel; `None` makes the
     /// tokenizer drop the identifier.
     fn resolve(&self, name: &str) -> Option<usize>;
-    /// Instantaneous value at `idx` (`FUN_00426020`).
+    /// Instantaneous value at `idx`.
     fn sample(&self, ch: usize, idx: usize) -> f64;
     /// A channel reference after one of the analysis functions (tokens 0x30–0x39) reads its scalar through
-    /// `FUN_00426120` instead: the same as [`Channels::sample`] unless the channel's data is stored in primary
+    /// the late accessor instead: the same as [`Channels::sample`] unless the channel's data is stored in primary
     /// values (#30).
     fn sample_late(&self, ch: usize, idx: usize) -> f64 {
         self.sample(ch, idx)
     }
-    /// RMS fundamental phasor at `idx` (`FUN_00428ac0`).
+    /// RMS fundamental phasor at `idx`.
     fn phasor(&self, ch: usize, idx: usize) -> Complex64;
-    /// True RMS over one period ending at `idx` (`FUN_004272a0(idx, 1)`).
+    /// True RMS over one period ending at `idx`.
     fn rms(&self, ch: usize, idx: usize) -> f64;
-    /// Mean over one period ending at `idx` (`FUN_00426c90(idx, 1)`).
+    /// Mean over one period ending at `idx`.
     fn a0(&self, ch: usize, idx: usize) -> f64;
-    /// RMS magnitude of harmonic `n` at `idx` (`FUN_00426240`).
+    /// RMS magnitude of harmonic `n` at `idx`.
     fn fourie(&self, ch: usize, n: i32, idx: usize) -> f64;
-    /// Fault (emergency) component at `idx` (`FUN_00427670`).
+    /// Fault (emergency) component at `idx`.
     fn fault(&self, ch: usize, idx: usize) -> f64;
     /// Frequency at `idx` (vtable slot 1: the nominal frequency).
     fn frequency(&self, idx: usize) -> f64;
     /// Samples before `arg:` is valid (vtable slot 2: one period).
     fn warmup(&self) -> usize;
-    /// Channel ratio k (`+0xf0`): primary/secondary conversion applied to
+    /// Channel ratio k: primary/secondary conversion applied to
     /// displayed values.
     fn ratio_k(&self, _ch: usize) -> f64 {
         1.0
@@ -87,7 +84,7 @@ pub trait Channels {
     fn ratio_s(&self, _ch: usize) -> f64 {
         1.0
     }
-    /// The channel's canonical unit `+0x7c` ("" for ADC codes, `0x414c30`).
+    /// The channel's canonical unit ("" for ADC codes).
     fn unit(&self, _ch: usize) -> String {
         String::new()
     }
@@ -105,8 +102,7 @@ struct Env<'a> {
 /// Variable/parameter environment: name -> value.
 pub type Context = HashMap<String, f64>;
 
-/// Evaluation errors. The messages are the original's string-table entries
-/// (`0x157`, `0x42f`, `0x430`, `0x431`); the original shows them as
+/// Evaluation errors. The variants map to message keys through [`ExprError::key`]; they are shown as
 /// `"<formula>: <message>"` (see [`FormulaError`]). `Display` is a plain English text for logs and tests; the
 /// interface text is [`ExprError::key`] through [`FormulaError::text`].
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
@@ -129,21 +125,22 @@ pub enum ExprError {
     NonIntegerPower,
     #[error("the function argument must be a channel")]
     NeedsChannel(&'static str),
-    /// 0x162: no channel of that name (channel mode).
+    /// No channel of that name (channel mode).
     #[error("the channel name is not valid")]
     BadChannelName(String),
-    /// 0x1d4: a formula names the definition being built or one after it (`0x4194fb`; the text is the
-    /// definition's name, the offending identifier and string 468).
+    /// A formula names the definition being built or one after it (the text is the
+    /// definition's name, the offending identifier and the "is not defined" message).
     #[error("{owner}: '{ident}' - is not defined")]
     NotDefined { owner: String, ident: String },
-    /// 0x42e: a computed channel whose samples are neither all scalar nor all
+    /// A computed channel whose samples are neither all scalar nor all
     /// complex.
     #[error("the result is not valid")]
     InvalidResult,
 }
 
 impl ExprError {
-    /// The key of the message in the interface languages (`formula-error-*`).
+    /// The key of the message box text in the interface languages (`formula-message-*`, with the parameters
+    /// [`FormulaError::text`] gives).
     pub fn key(&self) -> &'static str {
         match self {
             ExprError::UnexpectedEof
@@ -151,23 +148,24 @@ impl ExprError {
             | ExprError::Expected(_)
             | ExprError::UnknownFunction(_)
             | ExprError::Trailing
-            | ExprError::NonIntegerPower => "formula-error-syntax",
-            ExprError::UnknownIdent(_) => "formula-error-variable",
-            ExprError::ArgCount(..) => "formula-error-arg-count",
-            ExprError::NeedsChannel(_) => "formula-error-needs-channel",
-            ExprError::BadChannelName(_) => "formula-error-bad-channel-name",
-            ExprError::NotDefined { .. } => "formula-error-not-defined",
-            ExprError::InvalidResult => "formula-error-invalid-result",
+            | ExprError::NonIntegerPower => "formula-message-syntax",
+            ExprError::UnknownIdent(_) => "formula-message-variable",
+            ExprError::ArgCount(..) => "formula-message-arg-count",
+            ExprError::NeedsChannel(_) => "formula-message-needs-channel",
+            ExprError::BadChannelName(_) => "formula-message-bad-channel-name",
+            ExprError::NotDefined { .. } => "formula-message-not-defined",
+            ExprError::InvalidResult => "formula-message-invalid-result",
         }
     }
 }
 
 /// An [`ExprError`] together with the formula text it came from, displayed
-/// as the original's message box does: "<formula>: <message>", except
-/// 0x430 / 0x431, built as "<message>: '<formula>'" (`0x41fd00`,
-/// `0x41fe80`), and 0x162, the bare message (the resolver throws it with
-/// no text, `0x42ef9f` / `0x42f1cf` → `0x42dfe0`; VM: «Быстрый анализ»
-/// with a formula on a name the record no longer has).
+/// as the message box shows it: in Ukrainian and English "<formula>: <message>", except
+/// [`ExprError::ArgCount`] / [`ExprError::NeedsChannel`], "<message>: '<formula>'",
+/// and [`ExprError::BadChannelName`], the bare message (the resolver throws it with
+/// no text; «Швидкий аналіз»
+/// with a formula on a name the record no longer has). The order is each language's: one message per error with the
+/// formula as a parameter ([`FormulaError::text`]).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 pub struct FormulaError {
     pub formula: String,
@@ -175,14 +173,13 @@ pub struct FormulaError {
 }
 
 impl FormulaError {
-    /// The message box text in the interface language (`tr` makes the `formula-error-*` keys).
-    pub fn text(&self, tr: crate::Tr) -> String {
-        let message = tr(self.error.key());
+    /// The message box text in the interface language: `tr` makes the [`ExprError::key`] message with the parameter
+    /// `formula` (the formula's text), and for [`ExprError::NotDefined`] `owner` (the definition's name) and `ident`
+    /// (the name it may not use).
+    pub fn text(&self, tr: crate::TrArgs) -> String {
         match &self.error {
-            ExprError::ArgCount(..) | ExprError::NeedsChannel(_) => format!("{message}: '{}'", self.formula),
-            ExprError::BadChannelName(_) => message,
-            ExprError::NotDefined { owner, ident } => format!("{owner}: '{ident}' -  {message}"),
-            _ => format!("{}: {message}", self.formula),
+            ExprError::NotDefined { owner, ident } => tr(self.error.key(), &[("owner", owner.as_str().into()), ("ident", ident.as_str().into())]),
+            _ => tr(self.error.key(), &[("formula", self.formula.as_str().into())]),
         }
     }
 }
@@ -198,10 +195,10 @@ impl std::fmt::Display for FormulaError {
     }
 }
 
-/// Formula functions (token ids 0x08..0x3f of the original table). Only the
+/// Formula functions (token ids 0x08..0x3f of the token table). Only the
 /// ones that are pure math are evaluated here; the channel/analysis accessors
 /// are recognised (so tokenizing and argument counts match) but evaluating them
-/// without an oscillogram channel is an error, as in the original (`0x431`).
+/// without an oscillogram channel is [`ExprError::NeedsChannel`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Func {
     Sin,
@@ -220,7 +217,7 @@ pub enum Func {
     Channel(&'static str),
 }
 
-/// Token table in the original's array order (`FUN_00401000`): name, id.
+/// Token table in array order: name, id.
 /// Ids 0x1e/0x1f sit after 0x22 in the array; prefix matching follows this
 /// order. Names without a trailing `:` (`pi`, `null`) match as bare prefixes.
 const TABLE: &[(&str, u8)] = &[
@@ -293,7 +290,7 @@ const TABLE: &[(&str, u8)] = &[
 
 impl Func {
     /// Function for a table id, with its exact argument count (checked by
-    /// `FUN_0041fd00`; `None` = not checked, as for `frequency:`).
+    /// the argument-count rule; `None` = not checked, as for `frequency:`).
     fn from_id(id: u8) -> Option<(Func, &'static str, Option<usize>)> {
         let name = TABLE.iter().find(|(_, i)| *i == id)?.0;
         let (f, n) = match id {
@@ -327,8 +324,7 @@ impl Func {
     }
 }
 
-/// One operand: the scalar slot and the complex pair, updated independently
-/// exactly as in the original's 0x28-byte value element.
+/// One operand: the scalar slot and the complex pair, updated independently.
 #[derive(Debug, Clone, Copy, PartialEq)]
 struct Value {
     v: f64,
@@ -375,7 +371,7 @@ enum Tok {
     End,
 }
 
-/// Parsed node. Lists (`(a, b)`) are kept because the original's operands are
+/// Parsed node. Lists (`(a, b)`) are kept because the operands are
 /// vectors: operators act on the first element of each side and keep the
 /// left side's length.
 #[derive(Debug, Clone, PartialEq)]
@@ -398,11 +394,11 @@ enum Node {
 pub struct Expr {
     src: String,
     /// The parse result; a formula that does not parse is kept and reports
-    /// its error when evaluated, as the original (which stores the text and
-    /// tokenizes on evaluation) does.
+    /// its error when evaluated (the text is stored and
+    /// tokenized on evaluation).
     root: Result<Box<Node>, ExprError>,
     /// Every identifier the tokenizer saw, including ones in ignored trailing
-    /// input — the original resolves them all while tokenizing.
+    /// input — they are all resolved while tokenizing.
     idents: Vec<String>,
 }
 
@@ -425,7 +421,7 @@ impl Expr {
     /// Parse a formula in channel mode (the formula editor's computed
     /// channels): identifiers are resolved to channels by `chans`, and an
     /// identifier that resolves to nothing is dropped from the token stream,
-    /// as the original's tokenizer does.
+    /// as the tokenizer does.
     pub fn parse_channels(src: &str, chans: &dyn Channels) -> Result<Expr, ExprError> {
         let e = Expr::compile(src, Some(chans), None);
         match &e.root {
@@ -434,9 +430,9 @@ impl Expr {
         }
     }
 
-    /// [`Expr::parse_channels`] for the definition `owner` of a batch (`0x415780`): an identifier equal, ignoring
+    /// [`Expr::parse_channels`] for the definition `owner` of a batch: an identifier equal, ignoring
     /// case, to the name of a definition from this one on (`guard`: its own name and the later ones) is the
-    /// error 0x1d4 before any channel lookup (`0x419074`–`0x4194fb`), #30.
+    /// [`ExprError::NotDefined`] before any channel lookup, #30.
     pub fn parse_channels_guarded(src: &str, chans: &dyn Channels, owner: &str, guard: &[String]) -> Result<Expr, ExprError> {
         let e = Expr::compile(src, Some(chans), Some((owner, guard)));
         match &e.root {
@@ -468,7 +464,7 @@ impl Expr {
 
     /// Evaluate against a [`Context`]; returns the scalar of the single
     /// top-level value. Identifier resolution is case-insensitive (keys are
-    /// stored lowercased): the original lowercases the formula before lookup,
+    /// stored lowercased): the formula is lowercased before lookup,
     /// and the shipped library relies on it (`ДЗМф2_Rср` vs `ДЗМФ2_Rср`).
     pub fn eval(&self, ctx: &Context) -> Result<f64, ExprError> {
         self.eval_env(Env { ctx, chans: None, idx: 0 })
@@ -480,7 +476,7 @@ impl Expr {
     }
 
     /// Channel-mode evaluation at `idx` returning the scalar if its flag bit
-    /// 0 is set and the complex pair if bit 1 is set (`0x415780`).
+    /// 0 is set and the complex pair if bit 1 is set.
     pub fn eval_sample(&self, ctx: &Context, chans: &dyn Channels, idx: usize) -> Result<(Option<f64>, Option<Complex64>), ExprError> {
         let v = self.eval_value(Env { ctx, chans: Some(chans), idx })?;
         Ok(((v.f & 1 != 0).then_some(v.v), (v.f & 2 != 0).then(|| v.z())))
@@ -514,10 +510,10 @@ impl Expr {
     }
 }
 
-/// The unit of a channel-mode formula (`0x415bd0`, run after the samples):
+/// The unit of a channel-mode formula (run after the samples):
 /// the text of a `[...]` where the evaluation stopped (the grammar stops at
 /// the same token for every sample); else the dimension walk from the start
-/// (`0x415d10`…`0x4166b0`) — the text of the `[...]` where the walk stops,
+/// — the text of the `[...]` where the walk stops,
 /// or the unit it carried. A formula that does not parse has none.
 pub fn formula_unit(src: &str, chans: &dyn Channels) -> String {
     let Ok((toks, _)) = tokenize(src, Some(chans), None) else { return String::new() };
@@ -541,8 +537,7 @@ pub fn formula_unit(src: &str, chans: &dyn Channels) -> String {
 /// as the tokenizer passes it to the resolver (lower-cased) — written as
 /// `"new"`; everything else is kept as typed. The scan is the
 /// tokenizer's (functions, numbers, `[...]`, quoted and bare names); a
-/// formula it rejects comes back unchanged. Ours alone (no counterpart in
-/// the original): a reference follows its channel across «Кодировка».
+/// formula it rejects comes back unchanged. A reference follows its channel across an encoding change.
 pub fn rename_channel_refs(src: &str, rename: &dyn Fn(&str) -> Option<String>) -> String {
     // The lower-cased text as the tokenizer scans it, with each of its
     // char boundaries' place in `src`.
@@ -605,7 +600,7 @@ pub fn eval_str(src: &str, ctx: &Context) -> Result<f64, ExprError> {
 }
 
 fn tokenize(src: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[String])>) -> Result<(Vec<Tok>, Vec<String>), ExprError> {
-    // Lowercase outside [...] (`0x418ca4`..`0x418cee` restore bracketed text).
+    // Lowercase outside [...] (bracketed text is restored).
     let mut s = String::with_capacity(src.len());
     let mut in_dim = false;
     for c in src.chars() {
@@ -677,7 +672,7 @@ fn tokenize(src: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[Stri
         return Err(ExprError::UnexpectedChar(c, pos));
     }
 
-    // Evaluating one of the analysis functions (tokens 0x30–0x39, `0x41a1ca`) retags every later channel token
+    // Evaluating one of the analysis functions (tokens 0x30–0x39) retags every later channel token
     // 0x41 to 0x46 (#30).
     let mut late = false;
     for t in &mut toks {
@@ -699,8 +694,8 @@ fn tokenize(src: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[Stri
     Ok((out, idents))
 }
 
-/// An identifier: a variable, or in channel mode a channel (`0x419126`;
-/// `CalcChannels` never returns null — an unknown name is error 0x162).
+/// An identifier: a variable, or in channel mode a channel (the channel
+/// provider never returns null — an unknown name is [`ExprError::BadChannelName`]).
 fn ident(name: &str, chans: Option<&dyn Channels>, guard: Option<(&str, &[String])>, toks: &mut Vec<Tok>, idents: &mut Vec<String>) -> Result<(), ExprError> {
     match chans {
         None => {
@@ -736,7 +731,7 @@ impl Parser {
         &self.toks[self.pos]
     }
 
-    /// `0x4196b0`: consuming the END token is a syntax error (so is a
+    /// Consuming the END token is a syntax error (so is a
     /// missing `)` — the group's unchecked step consumes END).
     fn advance(&mut self) -> Result<(), ExprError> {
         if self.pos + 1 >= self.toks.len() {
@@ -815,7 +810,7 @@ impl Parser {
         self.atom()
     }
 
-    /// `0x41f390`: `'(' list` then one token consumed as the `)` without
+    /// `'(' list` then one token consumed as the `)` without
     /// checking it, or a single bare atom. `()` leaves the `)` in place.
     fn group(&mut self) -> Result<Vec<Node>, ExprError> {
         if !self.peek_op(0x06) {
@@ -830,7 +825,7 @@ impl Parser {
         Ok(items)
     }
 
-    /// `0x41f960`: number, variable, `pi`, `null`; a following DIMENSION
+    /// Number, variable, `pi`, `null`; a following DIMENSION
     /// (`[...]` unit text) is skipped.
     fn atom(&mut self) -> Result<Node, ExprError> {
         let n = match self.peek().clone() {
@@ -851,7 +846,7 @@ impl Parser {
     }
 }
 
-/// The dimension walk (`0x415d10`…`0x4166b0`): the evaluator's levels over
+/// The dimension walk: the evaluator's levels over
 /// the same tokens, each filling element 0 of the list it is given. The
 /// left operand's unit wins; `^` and the functions in `unit_rule` set it;
 /// no level loops on a `[...]`, so the walk ends at the first one met
@@ -877,7 +872,7 @@ impl Walk<'_> {
         matches!(self.peek(), Tok::Op(o) if ops.contains(o))
     }
 
-    /// `0x415d10`: further items each walked into a fresh list and appended.
+    /// Further items each walked into a fresh list and appended.
     fn list(&mut self, out: &mut Vec<String>) {
         self.add(out);
         while self.op(&[0x00]) {
@@ -888,7 +883,7 @@ impl Walk<'_> {
         }
     }
 
-    /// `0x415fa0` / `0x4160d0`: right operands are walked and dropped.
+    /// Right operands are walked and dropped.
     fn add(&mut self, out: &mut Vec<String>) {
         self.mul(out);
         while self.op(&[0x01, 0x02]) {
@@ -905,7 +900,7 @@ impl Walk<'_> {
         }
     }
 
-    /// `0x416200`: one `^`, the exponent dropped, the unit cleared.
+    /// One `^`, the exponent dropped, the unit cleared.
     fn pow(&mut self, out: &mut Vec<String>) {
         self.unary(out);
         if self.op(&[0x05]) {
@@ -922,7 +917,7 @@ impl Walk<'_> {
         self.func(out);
     }
 
-    /// `0x416360`: most function tokens are consumed here; absig, frequency,
+    /// Most function tokens are consumed here; absig, frequency,
     /// uncn, pk and the two power / amplitude reductions are left to the
     /// leaf, so their argument group is never walked.
     fn func(&mut self, out: &mut Vec<String>) {
@@ -939,7 +934,7 @@ impl Walk<'_> {
         }
     }
 
-    /// `0x4165f0`: a group walks its list into the same list, then one
+    /// A group walks its list into the same list, then one
     /// token is consumed unchecked as the `)`.
     fn primary(&mut self, out: &mut Vec<String>) {
         if self.op(&[0x06]) {
@@ -951,7 +946,7 @@ impl Walk<'_> {
         }
     }
 
-    /// `0x4166b0`: pi, null and numbers have no unit; a channel its own;
+    /// Pi, null and numbers have no unit; a channel its own;
     /// anything else leaves it. One token is always consumed.
     fn leaf(&mut self, out: &mut [String]) {
         match self.peek() {
@@ -963,11 +958,11 @@ impl Walk<'_> {
     }
 }
 
-/// The unit a function token gives (`0x416360`'s table; "cut" = the list
+/// The unit a function token gives ("cut" = the list
 /// truncated to one element): trigonometric, sqrt, exp, arg, fault → "";
 /// cosui, fourie → "" cut; frequency → "Hz"; ib, 3i0, i1, i2 → "A"; the
-/// voltage functions and uniik → "V"; pf* → "W"; zf / zk / zl → "Ohm"
-/// (string 3060); the power / amplitude reductions → «ном»; tormsumcur →
+/// voltage functions and uniik → "V"; pf* → "W"; zf / zk / zl → "Ohm";
+/// the power / amplitude reductions → «ном»; tormsumcur →
 /// its second argument's; chan → cut; the rest keep the first argument's.
 fn unit_rule(id: u8, out: &mut Vec<String>) {
     let set = |out: &mut Vec<String>, u: &str| {
@@ -998,7 +993,7 @@ fn first(vals: &[Value]) -> Result<Value, ExprError> {
     vals.first().copied().ok_or(ExprError::Expected("operand"))
 }
 
-/// Degree argument converted exactly as the original: `v * pi / 180`.
+/// Degree argument converted as `v * pi / 180`.
 fn rad(v: f64) -> f64 {
     v * PI / 180.0
 }
@@ -1014,8 +1009,8 @@ fn eval_node(n: &Node, env: Env) -> Result<Vec<Value>, ExprError> {
             vec![Value::real(v)]
         }
         Node::Chan(ch) | Node::ChanLate(ch) => {
-            // 0x41f960: scalar = instantaneous value, complex = phasor, flags 7. After an analysis function
-            // the scalar comes from `0x426120` (token 0x46, `0x41fae7`).
+            // Scalar = instantaneous value, complex = phasor, flags 7. After an analysis function
+            // the scalar comes from the late accessor (token 0x46).
             let c = env.chans.ok_or(ExprError::NeedsChannel("chan"))?;
             let z = c.phasor(*ch, env.idx);
             vec![Value {
@@ -1036,7 +1031,7 @@ fn eval_node(n: &Node, env: Env) -> Result<Vec<Value>, ExprError> {
             out
         }
         Node::Neg(a) => {
-            // 0x419fc0: negate all three slots; flags kept, channel dropped.
+            // Negate all three slots; flags kept, channel dropped.
             let mut vals = eval_node(a, env)?;
             let x = first(&vals)?;
             vals[0] = Value { v: -x.v, re: -x.re, im: -x.im, ch: None, ..x };
@@ -1064,7 +1059,7 @@ fn eval_node(n: &Node, env: Env) -> Result<Vec<Value>, ExprError> {
     })
 }
 
-/// Binary operator handlers (jump table `0x41f944`): flags = lhs & rhs, the
+/// Binary operator handlers: flags = lhs & rhs, the
 /// channel pointer is cleared.
 fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
     let f = x.f & y.f;
@@ -1083,7 +1078,7 @@ fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
             Value { v: x.v / y.v, re, im, f, ch: None }
         }
         _ => {
-            // 0x41f7cb: integer exponent only; scalar only.
+            // Integer exponent only; scalar only.
             let n = y.v as i32;
             if f64::from(n) != y.v {
                 return Err(ExprError::NonIntegerPower);
@@ -1097,7 +1092,7 @@ fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
     })
 }
 
-/// `FUN_00420ca0`: complex division (Smith's scaled form, as MSVC `<complex>`): w = im/re where |re| > |im|
+/// Complex division (Smith's scaled form, as MSVC `<complex>`): w = im/re where |re| > |im|
 /// strictly, else re/im; a NaN part, a zero divisor or a zero / NaN scaled denominator give NaN in both parts.
 fn complex_div(ar: f64, ai: f64, br: f64, bi: f64) -> (f64, f64) {
     if br.is_nan() || bi.is_nan() {
@@ -1119,9 +1114,8 @@ fn complex_div(ar: f64, ai: f64, br: f64, bi: f64) -> (f64, f64) {
     }
 }
 
-/// A channel argument: the value must carry the channel flag (else error
-/// 0x431). A flagged value without a channel (e.g. `rms:(a+b)`) dereferences
-/// a null channel in the original; we report the same error.
+/// A channel argument: the value must carry the channel flag (else [`ExprError::NeedsChannel`]). A flagged value without a channel (e.g. `rms:(a+b)`) dereferences
+/// a null channel; the same error is reported.
 fn channel_arg<'a>(x: Value, name: &'static str, env: Env<'a>) -> Result<(&'a dyn Channels, usize), ExprError> {
     match (x.f & 4 != 0, x.ch, env.chans) {
         (true, Some(ch), Some(c)) => Ok((c, ch)),
@@ -1129,11 +1123,10 @@ fn channel_arg<'a>(x: Value, name: &'static str, env: Env<'a>) -> Result<(&'a dy
     }
 }
 
-/// Function cases (jump table `0x41f2a4`, index = token id − 8).
+/// Function cases (index = token id − 8).
 fn call(f: Func, name: &'static str, a: &[Value], env: Env) -> Result<Value, ExprError> {
     // `frequency:` ignores its argument; the formula dialog writes it with
-    // none ("Frequency: ()", `0x4129e0` case 0x1e8). What the original's
-    // evaluator does with the empty vector is not reversed: a scalar result.
+    // none ("Frequency: ()"). The empty vector gives a scalar result.
     if a.is_empty() && name == "frequency:" {
         return Ok(Value::real(0.0).scalar(env.chans.map_or(0.0, |c| c.frequency(env.idx))));
     }
@@ -1178,7 +1171,7 @@ fn call(f: Func, name: &'static str, a: &[Value], env: Env) -> Result<Value, Exp
     })
 }
 
-/// Flag-bit-2 check of a channel argument (`0x41fe80`, error 0x431).
+/// Flag-bit-2 check of a channel argument ([`ExprError::NeedsChannel`]).
 fn check(x: Value, name: &'static str) -> Result<(), ExprError> {
     if x.f & 4 != 0 {
         Ok(())
@@ -1187,7 +1180,7 @@ fn check(x: Value, name: &'static str) -> Result<(), ExprError> {
     }
 }
 
-/// Divide, with a zero divisor replaced by 1e-6 (`0x418b70`).
+/// Divide, with a zero divisor replaced by 1e-6.
 fn safe(x: f64) -> f64 {
     if x == 0.0 {
         1e-6
@@ -1196,7 +1189,7 @@ fn safe(x: f64) -> f64 {
     }
 }
 
-/// The original's rounding (`FUN_00411bf0`): floor unless at least half-way.
+/// Rounds down unless at least half-way.
 fn round_fv(x: f64) -> f64 {
     let f = x.floor();
     if (f - x).abs() >= 0.5 {
@@ -1206,7 +1199,7 @@ fn round_fv(x: f64) -> f64 {
     }
 }
 
-/// The channel/analysis accessors (ledger L6, `docs/original/specs/calc-channels.md`).
+/// The channel/analysis accessors.
 fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, ExprError> {
     let idx = env.idx;
     let x = first(a)?;
@@ -1245,12 +1238,12 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
         // vtable slot 1; the `.fvb` Calculator returns 0.0. The argument is
         // parsed and ignored.
         "frequency:" => out(env.chans.map_or(0.0, |c| c.frequency(idx))),
-        // 0x41ad96: sum of the three complex values, scalar = |sum|.
+        // Sum of the three complex values, scalar = |sum|.
         "3i0:" | "3u0:" => {
             let z = a[0].z() + a[1].z() + a[2].z();
             Value::both(z.norm(), z)
         }
-        // 0x41a796 / 0x41aa6e: (2A − B − C ± j√3(B − C)) / 6, scalar = |.|.
+        // (2A − B − C ± j√3(B − C)) / 6, scalar = |.|.
         "i1:" | "i2:" | "u1f:" | "u2f:" => {
             let (pa, pb, pc) = (a[0].z(), a[1].z(), a[2].z());
             let j3 = j * rt3 * (pb - pc);
@@ -1258,18 +1251,17 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let z = if name == "i1:" || name == "u1f:" { num + j3 } else { num - j3 } / 6.0;
             Value::both(z.norm(), z)
         }
-        // 0x41b712 / 0x41b87d: from two line voltages.
+        // From two line voltages.
         "u1l:" | "u2l:" => {
             let (pa, pb) = (a[0].z(), a[1].z());
             let j3 = j * rt3 * pb;
             let z = if name == "u1l:" { 2.0 * pa + pb + j3 } else { 2.0 * pa + pb - j3 } / 6.0;
             Value::both(z.norm(), z)
         }
-        // 0x41a611: c − (a + b).
+        // C − (a + b).
         "ib:" => lin(a[2].v - (a[0].v + a[1].v), a[2].z() - (a[0].z() + a[1].z()), a[0].f & a[1].f & a[2].f),
         "ulf:" => lin(a[0].v - a[1].v, a[0].z() - a[1].z(), a[0].f & a[1].f),
         "ull:" => lin(-(a[0].v + a[1].v), -(a[0].z() + a[1].z()), a[0].f & a[1].f),
-        // 0x41ae4d / 0x41b078 / 0x41b2a2.
         "ua:" | "ub:" | "uc:" => {
             for e in &a[..3] {
                 check(*e, name)?;
@@ -1284,17 +1276,15 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             };
             lin(v / 3.0, z / 3.0, a[0].f & a[1].f & a[2].f)
         }
-        // 0x41c105.
         "uncn:" => {
             let z = a[1].z() + a[2].z() - a[0].z() + (a[3].z() - a[4].z()) / rt3;
             Value::both(z.norm(), z)
         }
-        // 0x41c37b.
         "pk:" => {
             let m = x.z().norm();
             out(if m <= 0.001 { 1.0 } else { x.re / m })
         }
-        // 0x41c414 / 0x41c4b2 / 0x41c756: complex power, scalar 0.
+        // Complex power, scalar 0.
         "pf:" => lin(0.0, a[0].z().conj() * a[1].z(), 2),
         "pf3wm:" => lin(
             0.0,
@@ -1302,7 +1292,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             a[0].f & a[2].f & a[4].f & 2,
         ),
         "pf2wm:" => lin(0.0, a[0].z() * a[1].z().conj() - a[2].z() * a[3].z().conj(), a[0].f & a[2].f & 2),
-        // 0x41c8d2 / 0x41ccc7: loop impedances with a minimum-current gate.
+        // Loop impedances with a minimum-current gate.
         "zf:" | "zk:" => {
             check(a[0], name)?;
             check(a[1], name)?;
@@ -1326,9 +1316,9 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let (re, im) = complex_div(e0.re, e0.im, den.re, den.im);
             Value { v: e0.v / e1.v, re, im, f: e0.f & e1.f & 2, ch: None }
         }
-        // 0x41d072: U/(I1 − I2) with a minimum-current gate on
+        // U/(I1 − I2) with a minimum-current gate on
         // |I1/k1 − I2/k2| (below it: division by zero). The divide helper
-        // (0x418b00) gives Z = a/b, s = a.s/b.s, flags a & b & 2.
+        // gives Z = a/b, s = a.s/b.s, flags a & b & 2.
         "zl:" => {
             let (u, i1, i2) = (a[0], a[1], a[2]);
             let (dv, dz) = (i1.v - i2.v, i1.z() - i2.z());
@@ -1337,7 +1327,6 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let (re, im) = complex_div(u.re, u.im, dz.re, dz.im);
             Value { v: u.v / dv, re, im, f: u.f & i1.f & i2.f & 2, ch: None }
         }
-        // 0x41f123 / 0x41f151.
         "chan:" => {
             check(x, name)?;
             Value { f: 3, ch: None, ..x }
@@ -1347,12 +1336,12 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             check(a[1], name)?;
             lin(a[0].v + a[1].v, a[0].z() + a[1].z(), 3)
         }
-        // 0x41d27a / 0x41d3ae / 0x41d51a / 0x41d67b: coefficient-scaled channel.
+        // Coefficient-scaled channel.
         "coeffpriv:" => scaled(x, a[1].v / safe(sr(x))),
         "coefftt:" => scaled(x, a[1].v / safe(a[2].v) / safe(sr(x))),
         "coeffpowerpriv:" => scaled(x, a[1].v / safe(a[2].v / safe(rt3 * a[3].v)) / safe(sr(x))),
         "coeffamppriv:" => scaled(x, a[1].v / safe(a[2].v) / safe(sr(x))),
-        // 0x41e386: winding-group (triangle) currents.
+        // Winding-group (triangle) currents.
         "grstriangleia:" | "grstriangleib:" | "grstriangleic:" => {
             for e in &a[..3] {
                 check(*e, name)?;
@@ -1377,13 +1366,12 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let sc = sr(a[0]);
             lin(v / sc, z / sc, 3)
         }
-        // 0x41e903.
         "grssumcur:" => {
             check(x, name)?;
             let (v, z) = a.iter().fold((0.0, Complex64::default()), |(v, z), e| (v + r(*e) * e.v, z + e.z() * r(*e)));
             lin(v / r(x), z / r(x), 3)
         }
-        // 0x41ec06 / 0x41ed88 / 0x41efa4: restraint currents (Z keeps arg 0).
+        // Restraint currents (Z keeps arg 0).
         "tormsumcur:" => {
             check(a[1], name)?;
             let sum: f64 = a[1..25].iter().map(|e| (e.z() * r(*e)).norm()).sum();
@@ -1400,7 +1388,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
             let mx = a.iter().map(|e| (e.z() * r(*e)).norm()).fold(f64::NEG_INFINITY, f64::max);
             Value { v: mx / r(x), f: 3, ch: None, ..x }
         }
-        // 0x41d7a7: symmetrical components rotated by the winding group.
+        // Symmetrical components rotated by the winding group.
         "grsposlia:" | "grsposlib:" | "grsposlic:" => {
             for e in &a[..3] {
                 check(*e, name)?;
@@ -1429,7 +1417,7 @@ fn channel_func(name: &'static str, a: &[Value], env: Env) -> Result<Value, Expr
     })
 }
 
-/// Integer complex power by binary exponentiation (`0x420670`); a negative
+/// Integer complex power by binary exponentiation; a negative
 /// exponent gives the reciprocal.
 fn int_pow(z: Complex64, n: i32) -> Complex64 {
     let (mut acc, mut base, mut k) = (Complex64::new(1.0, 0.0), z, n.unsigned_abs());
@@ -1451,7 +1439,7 @@ fn int_pow(z: Complex64, n: i32) -> Complex64 {
 mod complex_div_tests {
     use super::complex_div;
 
-    /// `0x420ca0` takes w = im/re only where |re| > |im| strictly; at equal magnitudes w = re/im, which gives an
+    /// w = im/re is taken only where |re| > |im| strictly; at equal magnitudes w = re/im, which gives an
     /// exact zero its sign: (3 + 3i) / (2 − 2i) has the real part −0, not +0 (the `>=` mutation gives +0).
     #[test]
     fn the_equal_magnitude_branch_takes_the_reciprocal_ratio() {

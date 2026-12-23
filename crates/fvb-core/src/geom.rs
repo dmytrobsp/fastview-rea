@@ -1,21 +1,21 @@
 //! Geometry engine: evaluate a characteristic's figures into operate/reset
-//! regions, reproducing the original renderer (ledger L4).
+//! regions, with a GDI-compatible region builder.
 //!
-//! Each figure (`PolygonF`, `PolypointF`, `Circle`, `EllipseF` in the original)
+//! Each figure (`PolygonF`, `PolypointF`, `Circle`, `EllipseF`)
 //! builds its own region through a GDI path (`BeginPath` / `Polygon|Ellipse` /
 //! `EndPath` / `PathToRegion`, ALTERNATE fill). Regions are then folded
 //! **sequentially in document order, separately for each mode**: the first
 //! figure of a mode starts the region (its `type` is ignored) and every later
 //! one is combined into it with `CombineRgn(rgn, rgn, fig, type)` —
-//! `and`/`or`/`xor`/`not` = RGN_AND/OR/XOR/DIFF (paint `0x43a4a0`).
+//! `and`/`or`/`xor`/`not` = RGN_AND/OR/XOR/DIFF.
 //!
 //! An open polypoint (`closed="off"`) is still a filled region: while painting,
-//! the original closes it through a box five view-widths wide around the window
-//! (`0x40ae40`, see [`close_open_polypoint`]); without a view (its autoscale
+//! it is closed through a box five view-widths wide around the window
+//! (see [`close_open_polypoint`]); without a view (its autoscale
 //! pass) it closes straight back to the first point.
 //!
-//! The original works in integer pixels (round-half-up world→device); we keep
-//! world coordinates, so edges can differ from the original by under a pixel.
+//! Painting works in integer pixels (round-half-up world→device); here the
+//! world coordinates are kept, so edges can differ by under a pixel.
 
 use crate::expr::{Context, Expr, FormulaError};
 use crate::model::*;
@@ -57,11 +57,11 @@ pub struct CharGeometry {
 }
 
 /// Half-extent beyond which a consecutive-line intersection is treated as a
-/// runaway (near-parallel edges) and dropped. The original has no guard: the
-/// inf/NaN becomes `0x80000000` in device space and GDI fails.
+/// runaway (near-parallel edges) and dropped: without the guard the
+/// inf/NaN would become `0x80000000` in device space and GDI would fail.
 const BIG: f64 = 1.0e6;
 
-/// Determinant tolerance used by the polypoint closing code (`0x40ae40`).
+/// Determinant tolerance used by the polypoint closing code.
 const DET_EPS: f64 = 1e-6;
 
 fn simplify_ring(ring: Contour) -> IShapes {
@@ -94,8 +94,8 @@ fn combine(rgn: IShapes, fig: &IShapes, op: Combine) -> IShapes {
     }
 }
 
-/// A figure's evaluated numbers — the output of the original's figure vtable
-/// slot 2, kept between evaluations.
+/// A figure's evaluated numbers — the output of a figure's
+/// evaluation, kept between evaluations.
 #[derive(Debug, Clone, PartialEq)]
 pub enum FigureValues {
     Polygon(Vec<EvalLine>),
@@ -129,7 +129,7 @@ pub fn evaluate_figure(p: &Primitive, ctx: &Context) -> Result<FigureValues, For
 /// Evaluate a characteristic's figures in document order into `figs` (one slot
 /// per figure; `None` = never evaluated). On the first error evaluation stops:
 /// earlier figures hold their new values, the failing and later ones keep
-/// their previous ones — there is no per-figure fallback in the original.
+/// their previous ones — there is no per-figure fallback.
 pub fn evaluate_figures(
     ch: &Characteristic,
     ctx: &Context,
@@ -142,7 +142,7 @@ pub fn evaluate_figures(
     Ok(())
 }
 
-/// Evaluate a whole block as `FUN_00409260` does after any settings change:
+/// Evaluate a whole block after any settings change:
 /// for each characteristic in order, rebuild its variable map from its
 /// settings and vars, then evaluate its figures. One `try` covers the loop, so
 /// the first error abandons the rest of the block — characteristics after it
@@ -158,7 +158,7 @@ pub fn evaluate_block<'a>(
 }
 
 /// Evaluate every figure of `ch` with no view: open polypoints close straight
-/// back to their first point (the original's autoscale pass).
+/// back to their first point (the autoscale pass).
 pub fn evaluate(ch: &Characteristic, ctx: &Context) -> Result<CharGeometry, FormulaError> {
     evaluate_in_view(ch, ctx, None)
 }
@@ -175,8 +175,8 @@ pub fn evaluate_in_view(
     Ok(build_geometry(ch, &figs, view))
 }
 
-/// Build the operate and reset regions from evaluated figure values (the
-/// original's vtable slot 3 + the CombineRgn fold of paint `0x43a4a0`).
+/// Build the operate and reset regions from evaluated figure values (a figure's
+/// region builder, then the CombineRgn fold used when painting).
 pub fn build_geometry(ch: &Characteristic, figs: &[Option<FigureValues>], view: Option<View>) -> CharGeometry {
     build_geometry_fine(ch, figs, view, None)
 }
@@ -213,8 +213,8 @@ pub fn depends_on_view(ch: &Characteristic) -> bool {
 
 fn build_mode(ch: &Characteristic, figs: &[Option<FigureValues>], mode: Mode, view: Option<View>, fine: Option<(View, f64)>) -> ModeGeometry {
     // `None` until the first figure of this mode starts the region. A figure
-    // whose region is degenerate (zero area) still starts it: the original
-    // substitutes a 1x1-pixel rectangle, which we treat as empty. A figure
+    // whose region is degenerate (zero area) still starts it: a
+    // 1x1-pixel rectangle is substituted, which we treat as empty. A figure
     // that was never evaluated is treated as degenerate.
     let mut region: Option<IShapes> = None;
     for (i, p) in ch.primitives.iter().enumerate().filter(|(_, p)| p.mode() == mode) {
@@ -263,7 +263,7 @@ fn figure_region(p: &Primitive, v: &FigureValues, view: Option<View>, fine: Opti
             height,
             angle,
         } => {
-            // width/height are full axes (the original halves them).
+            // width/height are full axes (not halved).
             if width.abs() < 1e-9 || height.abs() < 1e-9 {
                 return Vec::new();
             }
@@ -362,26 +362,26 @@ fn combine_rows(a: RowSet, b: &RowSet, op: Combine) -> RowSet {
     out
 }
 
-/// A characteristic's extent for the plane scale (`0x4387d0`): for each
+/// A characteristic's extent for the plane scale: for each
 /// mode every figure builds its own integer region at scale 1, origin 0
 /// (device y = −world y), the regions fold by their ops as when painting,
 /// and the extent is the largest |edge| of the fold's box (`GetRgnBox`).
 /// Per figure: polygon / polypoint vertices round to the nearest unit,
-/// ties up (`0x409c00`, `0x40ae40`), and the path converts to a region by
+/// ties up, and the path converts to a region by
 /// [`scan_region`]'s rule, which loses the row of a lone top vertex (a
-/// diamond's apex reaching 51 scales as 50; #226, clone); a circle is the
-/// `Ellipse` of its box rounded outward, drawn into a path (`0x40a170`), so
+/// diamond's apex reaching 51 scales as 50; #226); a circle is the
+/// `Ellipse` of its box rounded outward, drawn into a path, so
 /// — GDI's compatible mode, the DC's default — without the box's right and
 /// bottom edges, its Béziers flattened and converted by [`scan_region`] as
 /// they are, not rounded to the grid: an even box's tips lie off the lattice,
-/// so the tip row and column have no pixel (VM: «Защита генераторов
+/// so the tip row and column have no pixel («Защита генераторов
 /// (с 2025 г.в.)» scales to 64 Ом, an 8 Ом cell, not 65 / 9; 92 probes, bare
 /// and clipped by a band of rows, #283); an ellipse is drawn into a path as the box
 /// ⌊−a/2⌋…⌈a/2⌉−1 × ⌊−b/2⌋…⌈b/2⌉−1 (no right or bottom edge), the path read
 /// back, its points turned about the origin, rounded and moved to
-/// (R(cx), R(−cy)), and the turned path converted to a region (`0x40a5d0`),
+/// (R(cx), R(−cy)), and the turned path converted to a region,
 /// so the lost top row falls after the turn, in device space, while the
-/// left column stays (a clone's ellipse 82 wide at x −10 scales to 51, a
+/// left column stays (an ellipse 82 wide at x −10 scales to 51, a
 /// 20 Ом cell, where the circle's rule gave 50; #194, #242). A figure whose
 /// region is empty — or whose box has no width or no height — is a 1 × 1
 /// rectangle instead: a polygon's at its first point (⌈x⌉, −⌈y⌉), (0, 0)
@@ -409,13 +409,13 @@ pub fn integer_extent(ch: &Characteristic, figs: &[Option<FigureValues>]) -> f64
 }
 
 /// The pixels GDI's `PathToRegion` gives a closed path of device points
-/// (`BeginPath`, `Polygon`, `EndPath`, ALTERNATE fill; #226, #242, clones):
+/// (`BeginPath`, `Polygon`, `EndPath`, ALTERNATE fill; #226, #242):
 /// a pixel is in when the lattice point at its top-left corner is inside the
 /// path, an edge's left and top side counting as inside and its right and
 /// bottom side as outside. So a row whose crossings are all one point —
 /// the row of a lone top vertex, also of a top edge that slants — has no
 /// pixel, while a flat top edge, a left apex, a right apex and a bottom apex
-/// keep theirs (a clone: apexes of every slope at 51, thin ones included).
+/// keep theirs (apexes of every slope at 51, thin ones included).
 /// Returned as bands of equal rows ([`RowSet`]).
 fn scan_region(ring: &[Pt]) -> RowSet {
     /// A guard against a runaway figure (a million rows of a near-parallel pair of lines): above it the figure is
@@ -496,7 +496,7 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
 }
 
 /// The polygon a Bézier path (3k + 1 points) flattens to. Modelled (fitted to
-/// clone probes, not read from GDI's code) as GDI's adaptive flattening of each
+/// measured probes, not read from GDI's code) as GDI's adaptive flattening of each
 /// cubic: the curve is halved again and again at its parameter's
 /// midpoint (so its vertices lie at parameters k / 2ⁿ, the step per piece and
 /// not per curve) until the control polygon of the piece is flat, its second
@@ -504,7 +504,7 @@ fn ellipse_path(l: f64, t: f64, r: f64, b: f64) -> [Pt; 13] {
 /// coordinate, and the vertices are kept to GDI's 28.4 fixed point (a
 /// sixteenth of a pixel, nearest). The bound is the half-pixel tolerance of a
 /// cubic's flatness, ⅔ = ½ · 4⁄3 (from the curve's distance to its chord being
-/// at most ¾ of the larger second difference); it is fitted: clone probes of
+/// at most ¾ of the larger second difference); it is fitted: probes of
 /// turned ellipses at the edge of a plane-scale step (#242, #272), 150 of 151
 /// equal where a power-of-two step count per curve was wrong on 24 (the
 /// threshold may lie anywhere in 0.63 – 0.67; the sixteenth rounding is what
@@ -555,12 +555,12 @@ fn device_region(v: &FigureValues) -> RowSet {
             let r = radius.abs();
             // The `Ellipse` of the box rounded outward, drawn into a path in
             // GDI's compatible mode — the box's right and bottom edges left
-            // out (L9.285) — and converted by `PathToRegion` straight away
-            // (`0x40a170`; the ellipse's goes through `GetPath`, which rounds
+            // out — and converted by `PathToRegion` straight away
+            // (the ellipse's goes through `GetPath`, which rounds
             // its points to the grid). The path's tips lie off the lattice
             // when the box has an even width (its centre half a unit from the
             // grid), and a tip's row or column has no pixel then: the lost top
-            // row and left column of clone probes (60 of them equal, #194,
+            // row and left column of probes (60 of them equal, #194,
             // #283), none lost for an odd width.
             let (l, t, rt, b) = ((cx - r).floor(), (-(cy + r)).floor(), (cx + r).ceil() - 1.0, (r - cy).ceil() - 1.0);
             let region = if rt > l && b > t && b - t <= 3_000_000.0 {
@@ -582,7 +582,7 @@ fn device_region(v: &FigureValues) -> RowSet {
             // edge, as the circle's), the path read back, its points turned,
             // rounded and moved, and the turned path converted to a region: the
             // scan conversion's lost row falls after the turn, in device space
-            // (`0x40a5d0`; clones, #194, #242).
+            // (#194, #242).
             let (l, t, r, bt) = ((-a / 2.0).floor(), (-b / 2.0).floor(), (a / 2.0).ceil() - 1.0, (b / 2.0).ceil() - 1.0);
             let (ox, oy) = (rnd(*cx), rnd(-cy));
             // Device y points down: the turn is mirrored.
@@ -600,7 +600,7 @@ fn device_region(v: &FigureValues) -> RowSet {
     }
 }
 
-/// Close an open polypoint the way `0x40ae40` does while painting.
+/// Close an open polypoint the way painting does.
 ///
 /// 1. If the lines of the first segment (p1→p0) and the last segment
 ///    (p[n-2]→p[n-1]) meet beyond both ends, that point closes the polygon.
@@ -732,7 +732,7 @@ fn eval_points(points: &[(Expr, Expr)], ctx: &Context) -> Result<Vec<Pt>, Formul
 }
 
 /// Intersection of a polygon's previous line `a` with the current line `b`,
-/// with the original's per-type formulas (`0x409860`); `None` if not finite
+/// with the per-type formulas; `None` if not finite
 /// (parallel lines). A line of invalid type puts the vertex at the origin.
 pub fn line_intersection(a: &EvalLine, b: &EvalLine) -> Option<Pt> {
     let (k1, b1, k2, b2) = (a.k, a.b, b.k, b.b);
@@ -759,7 +759,7 @@ pub fn line_intersection(a: &EvalLine, b: &EvalLine) -> Option<Pt> {
 }
 
 /// Build the vertex loop of a `<polygon>`: vertex i = line[i-1] ∩ line[i]
-/// (vertex 0 = last ∩ first), as fed to GDI `Polygon` by `0x409c00`.
+/// (vertex 0 = last ∩ first), as fed to GDI `Polygon`.
 /// Self-intersections are resolved by the even-odd fill in [`simplify_ring`].
 pub fn polygon_from_lines(lines: &[EvalLine]) -> Option<Vec<Pt>> {
     let n = lines.len();

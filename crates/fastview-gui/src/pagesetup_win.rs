@@ -1,6 +1,6 @@
 //! The system page setup on Windows (#263, design §4.8 / U8): comdlg32's `PageSetupDlgW` with our page in its sample.
 //!
-//! «Параметры страницы» runs the system dialog from a message posted to the frame, never inside a frame
+//! «Параметри сторінки» runs the system dialog from a message posted to the frame, never inside a frame
 //! ([`crate::sysdlg::Job::Outside`], #190). The printer button and the paper choice are greyed (the maintainer's answer
 //! 7: the page setup keeps margins and orientation, as before); the dialog's page-paint hook draws the active
 //! document's first page, laid out for the margins and orientation the dialog shows now, into the sample. With no
@@ -70,7 +70,7 @@ pub fn failure_text(code: u32) -> String {
     crate::i18n::tr_args("pagesetup-failed", &[("code", format!("0x{code:04X}").into())])
 }
 
-/// «Параметры страницы»: the system dialog, outside the frame; the page setup is stored when it ends in OK.
+/// «Параметри сторінки»: the system dialog, outside the frame; the page setup is stored when it ends in OK.
 pub fn open(app: &mut App) {
     let setup = app.print.setup;
     let serial = app.active.and_then(|d| app.docs.get(d)).map(|d| d.serial);

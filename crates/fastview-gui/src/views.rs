@@ -1,4 +1,4 @@
-//! Diagram views (круговая/дифференциальная/векторная/частотная/быстрый анализ)
+//! Diagram views (circle / differential / vector / frequency / quick analysis)
 //! over the active document. The oscillogram (lane) view lives in
 //! `lanes.rs`.
 
@@ -15,8 +15,8 @@ pub fn set_float_corner(ctx: &egui::Context, corner: egui::Vec2) {
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_float_corner"), corner));
 }
 
-/// The property grids' row pitch: 17 / 23 / 27 px at 100 / 125 / 150 % on a clone (CMFCPropertyGridCtrl's
-/// row height is its font's height + 4; the grid's font is taller than the dialogs' base unit says).
+/// The property grids' row pitch: 17 / 23 / 27 px at 100 / 125 / 150 % (a row is its font's height + 4; the grid's
+/// font is taller than the dialogs' base unit says).
 fn grid_row_h() -> f32 {
     crate::dpi::measured(17.0, 23.0, 27.0)
 }
@@ -28,7 +28,7 @@ impl App {
         }
     }
 
-    /// The diagram docking panes (`0x474e10`, L9.92 / L9.101): each pane a
+    /// The diagram docking panes: each pane a
     /// unit — docked in a container on a frame edge, beside another
     /// (splitting its slot) or as a tab of another's tabbed group (tabs at
     /// the bottom), floating in its own window or pinned to an auto-hide
@@ -51,8 +51,8 @@ impl App {
         self.dock_rects.clear();
         let shown = self.groups_shown();
         let mut roots: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Docked && self.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).cloned().collect();
-        // In the docking manager's list order: each block spans the space
-        // the earlier ones left (`AdjustDockingLayout` `0x1008cd55`).
+        // In the docked blocks' order: each block spans the space
+        // the earlier ones left.
         roots.sort_by_key(|v| self.docks[v.unit].order);
         let across = |e: crate::docking::Edge| matches!(e, crate::docking::Edge::Left | crate::docking::Edge::Right);
         for (k, r) in roots.iter().enumerate() {
@@ -102,8 +102,8 @@ impl App {
             .filter_map(|u| {
                 let mask: Vec<PaneId> = self.docks.members(u).filter(|&m| self.panes.visible(m)).collect();
                 let front = self.panes.front(self.docks.members(u))?;
-                // One visible tab: no strip (the tab control's HideSingleTab,
-                // `0x1013a212`).
+                // One visible tab: no strip (as a tab control with
+                // HideSingleTab).
                 let strip = mask.len() > 1;
                 Some(DockView { unit: u, mask, front, strip })
             })
@@ -123,8 +123,8 @@ impl App {
     }
 
     /// Where a first float opens: the frame's corner plus the offset
-    /// [`set_float_corner`] left (clone: the mini-frame's corner is on the
-    /// spot MFC took at the pane's creation, in screen coordinates — the
+    /// [`set_float_corner`] left (the mini-frame's corner is on the
+    /// spot taken at the pane's creation, in screen coordinates — the
     /// frame's corner when the frame was shown where Windows first put it,
     /// the default frame's spot when a saved or maximised placement moved it
     /// afterwards, #161).
@@ -136,10 +136,10 @@ impl App {
     /// close hides the shown pane, the pin toggles auto-hide, a
     /// double-click floats / redocks, a drag detaches a docked group (or
     /// moves a floating one).
-    /// MFC's pane menu (`0x100ce72c`; the strings 17039 / 17040 / 17088 /
-    /// 17041 / 17042): Плавающее (greyed auto-hidden), Закрепленное
-    /// (greyed auto-hidden), В закладке (always greyed: CanBeTabbedDocument
-    /// is never set), Автоматически скрывать (greyed floating), Скрыть
+    /// The pane menu (`pane-menu-floating`, `-docked`, `-tabbed`, `-autohide`,
+    /// `-hide`): «Плаваюче» (greyed auto-hidden), «Закріплене»
+    /// (greyed auto-hidden), «У вкладці» (always greyed: no pane becomes
+    /// a document tab), «Автоматично ховати» (greyed floating), «Сховати»
     /// (greyed auto-hidden); the checks follow the place.
     fn pane_menu_frame(&mut self, ctx: &egui::Context) {
         use crate::docking::Place;
@@ -160,7 +160,7 @@ impl App {
         let place = self.docks[unit].place;
         let ah = place == Place::AutoHide;
         let entries = vec![
-            // mfc120rus's texts, each with its mnemonic.
+            // Each text with its mnemonic.
             Entry::item(tr("pane-menu-floating"), !ah, Mark::Check(place.floats()), Cmd::Float),
             Entry::item(tr("pane-menu-docked"), !ah, Mark::Check(place == Place::Docked), Cmd::Dock),
             Entry::item(tr("pane-menu-tabbed"), false, Mark::None, Cmd::Tab),
@@ -171,8 +171,8 @@ impl App {
         self.pane_menu = (!out.close).then_some((unit, pane, next, pm));
         let origin = Self::float_origin(ctx);
         match out.chosen {
-            // Docked: a group's active tab floats alone at its recent rect
-            // (`0x100ceb39`–`0x100cec00`), a single pane floats.
+            // Docked: a group's active tab floats alone at its recent rect,
+            // a single pane floats.
             Some(Cmd::Float) if place == Place::Docked => match next {
                 Some(n) => {
                     let rect = self.outside_first_rect(unit, pane).unwrap_or_else(|| self.docks[pane].float_at(origin));
@@ -197,12 +197,12 @@ impl App {
     }
 
     /// What every way of auto-hiding a docked group does first (the caption
-    /// pin, Ctrl + pin, the pane menu's «Автоматически скрывать»; MFC has one
+    /// pin, Ctrl + pin, the pane menu's «Автоматично ховати»; all are one
     /// toggle): the slid-out pane's window is as large as its docked one
-    /// (#126, VM): a lone pane (the bottom Частотная, the right
-    /// Дифференциальная) the same size, its divider outside it, over the
+    /// (#126): a lone pane (the bottom frequency diagram, the right
+    /// differential one) the same size, its divider outside it, over the
     /// view; a tabbed group without the frame its tab control drew (3 px)
-    /// and without a place for the divider (4 px; L9.410); then the group
+    /// and without a place for the divider (4 px); then the group
     /// leaves its slot.
     fn pin_prepare(&mut self, u: PaneId) {
         if self.docks[u].place != crate::docking::Place::Docked {
@@ -212,8 +212,8 @@ impl App {
             let across = if self.docks.edge(u).vertical() { r.width() } else { r.height() };
             let grouped = self.dock_views().iter().any(|g| g.unit == u && g.strip);
             // On a top / bottom edge the group's tab strip lies across the
-            // extent: VM, a bottom group slid out is 48 px lower than docked
-            // at two docked heights (100 %; 125 / 150 % not run: the strip's
+            // extent: a bottom group slid out is 48 px lower than docked at
+            // two docked heights (measured at 100 %; at 125 / 150 % the strip's
             // height twice, a reading of the one constant).
             let lost = if !grouped {
                 0.0
@@ -237,8 +237,7 @@ impl App {
         }
         let origin = Self::float_origin(ctx);
         if act.pin {
-            // Ctrl held at the release (mfc120u `0x100871c7`, GetAsyncKeyState
-            // at `0x10087337`): every shown group on the same edge in the
+            // Ctrl held at the release (GetAsyncKeyState): every shown group on the same edge in the
             // same state goes at once — auto-hidden with no slide, or
             // restored; a plain pin slides the pane shut in 12 steps.
             let ctrl = ctx.input(|i| i.modifiers.ctrl);
@@ -319,19 +318,19 @@ impl App {
             return;
         }
         let outer = ui.max_rect();
-        // A tab pulled out of the strip (`0x10068d0b` / `0x100690b4`).
+        // A tab pulled out of the strip.
         let mut dragged: Option<PaneId> = None;
-        // The tab a left press is held on (the detach's arming: the original
-        // tracks the press itself, not egui's drag decision).
+        // The tab a left press is held on (the detach's arming tracks the
+        // press itself, not egui's drag decision).
         let mut armed: Option<PaneId> = None;
-        // The tab this pass's click landed on: a second click on the same tab is a double-click (`0x10068d99`: the
-        // detach, mode 2); two quick clicks on different tabs are two clicks (#423).
+        // The tab this pass's click landed on: a second click on the same tab is a double-click (the detach); two
+        // quick clicks on different tabs are two clicks (#423).
         let mut clicked: Option<PaneId> = None;
         let mut tabs: Vec<(PaneId, egui::Rect)> = Vec::new();
         // The tab strip: a `line` over the splitter brush, 20 px tabs from 4 px in; the front tab on the `checked` fill
         // in `accent`, a hot one on `sunken`, flat.
         let brush = crate::theme::SPLITTER;
-        // 24 px, 30 / 34 at 125 % / 150 % (VM), its tabs 4 px less.
+        // 24 px, 30 / 34 at 125 % / 150 %, its tabs 4 px less.
         let strip_h = crate::dpi::measured(24.0, 30.0, 34.0);
         let strip = egui::TopBottomPanel::bottom(egui::Id::new(("pane_tabs", v.unit))).show_separator_line(false).exact_height(strip_h).frame(egui::Frame::none().fill(brush)).show_inside(ui, |ui| {
             let band = ui.max_rect();
@@ -369,8 +368,8 @@ impl App {
                     let (rect, _) = ui.allocate_exact_size(egui::vec2(width, strip_h - crate::dpi::s(4.0)), egui::Sense::hover());
                     let r = ui.interact(rect, ui.id().with(("fv_pane_tab", p)), egui::Sense::click_and_drag());
                     // A press on a tab (either button, the front one too)
-                    // gives the group's pane the focus (clone: the tab
-                    // control focuses the pane it shows).
+                    // gives the group's pane the focus (the tab control focuses
+                    // the pane it shows).
                     if r.hovered() && ui.input(|i| i.pointer.primary_pressed() || i.pointer.secondary_pressed()) {
                         self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
                     }
@@ -391,7 +390,7 @@ impl App {
                         self.dispatch(Command::ActivatePane(p));
                     }
                     // A right-click too, and opens the pane's menu there
-                    // (VM: the caption's five items, for that pane).
+                    // (the caption's five items, for that pane).
                     if r.secondary_clicked() {
                         if !on {
                             self.dispatch(Command::ActivatePane(p));
@@ -418,7 +417,7 @@ impl App {
         self.pane_tab_rects.extend(&tabs);
         let double = double_on(ui, egui::Id::new(("fv_pane_tab_last", v.unit)), clicked);
         // Inside the strip a dragged tab passing over another swaps with it
-        // (`0x100690b4`, tab swapping on, more than one tab).
+        // (tab swapping on, more than one tab).
         if let (Some(p), Some(at)) = (dragged, ui.ctx().input(|i| i.pointer.latest_pos())) {
             if strip.response.rect.contains(at) {
                 // Past the other tab's middle, so tabs of unequal widths do
@@ -433,28 +432,28 @@ impl App {
         if let (Some(p), true, None) = (armed, tabs.len() > 1, self.outside.drawing) {
             let ctx = ui.ctx().clone();
             // The four-way move cursor from the press on and while it is
-            // dragged, as a caption's (L9.411; an improvement: the original
-            // keeps the arrow).
+            // dragged, as a caption's, so the drag shows that the pane will
+            // move.
             ctx.set_cursor_icon(egui::CursorIcon::Move);
             self.tab_drag_out(&ctx, &v, p, strip.response.rect);
         }
         // A double-click on a tab of a docked group with more than one tab
-        // floats that pane alone (clone, #124), at its recent floating rect
+        // floats that pane alone (#124), at its recent floating rect
         // as a caption double-click does.
         if let (Some(p), true) = (double, tabs.len() > 1) {
             if self.docks[v.unit].place == crate::docking::Place::Docked && self.dock_drag.is_none() {
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
                 let rect = self.outside_first_rect(v.unit, p).unwrap_or_else(|| self.docks[p].float_at(Self::float_origin(ui.ctx())));
                 self.docks.float_tab(p, v.unit, next, rect);
-                // Clone (FOCUS): the keyboard focus is the floated pane's own
+                // The keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.
                 self.copy_focus = crate::app::CopyFocus::Pane(p);
             } else if self.docks[v.unit].place.floats() && self.dock_drag.is_none() {
                 // In a floating group the same double-click docks that pane
-                // alone where the group was last docked (clone, #162).
+                // alone where the group was last docked (#162).
                 let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
                 self.docks.dock_tab_back(p, v.unit, next);
-                // Clone (FOCUS): the keyboard focus is the docked pane's own
+                // The keyboard focus is the docked pane's own
                 // window.
                 self.copy_focus = crate::app::CopyFocus::Pane(p);
             }
@@ -466,16 +465,16 @@ impl App {
     }
 
     /// One pane of group `v`: its caption (acting on the group), then the
-    /// pane's vertical toolbar on the right edge (550 / 552 / 553;
-    /// Частотная has none) and its window.
+    /// pane's vertical toolbar on the right edge (`toolbar_buttons`;
+    /// the frequency diagram has none) and its window.
     fn pane_body(&mut self, ui: &mut egui::Ui, v: &DockView, p: PaneId, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.docks[v.unit].place;
         // An outside window has the system's title bar only (#156).
         let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_name(p), (!place.floats()).then_some(place == Place::AutoHide)) };
-        // A press on the caption gives the pane the focus (its
-        // WM_LBUTTONDOWN `0x10086d23`: SetFocus on the pane or its one
-        // child window; WM_RBUTTONDOWN `0x10086f01`: on the pane).
+        // A press on the caption gives the pane the focus (a left press:
+        // SetFocus on the pane or its one child window; a right press: on
+        // the pane).
         // (Not in a floating window under a modal dialog: it is disabled.)
         if act.pressed && !(place.floats() && self.modal_up) {
             self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
@@ -495,8 +494,8 @@ impl App {
         // A tabbed group frames its panes under the caption (a `BORDER`
         // line, then 2 px of `SUNKEN`, at the top and
         // sides; 1 px of it at the bottom, the tab strip below). The
-        // vector diagram's window stops a row short: white under it (VM;
-        // the circle diagram's reaches the frame).
+        // vector diagram's window stops a row short: white under it (the
+        // circle diagram's reaches the frame).
         if v.strip {
             let r = ui.available_rect_before_wrap();
             let pnt = ui.painter();
@@ -520,7 +519,7 @@ impl App {
     }
 
     /// A right-click on a property grid (`at`): its pane's menu there, as
-    /// on the caption (VM: «Floating / Docking / …» over «Тип блока»).
+    /// on the caption («Плаваюче / Закріплене / …» over «Тип блоку»).
     fn grid_pane_menu(&mut self, ctx: &egui::Context, v: &DockView, p: PaneId, at: Option<egui::Pos2>) {
         if let Some(at) = at {
             let next = self.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
@@ -552,7 +551,7 @@ impl App {
             }
             Pane::Circle | Pane::Differential => {
                 self.pane_toolbar(ui, p);
-                // The circle window (grid and diagram, `0x437560`) is the drop
+                // The circle window (grid and diagram) is the drop
                 // target, not the toolbar of the pane around it.
                 let window = ui.available_rect_before_wrap();
                 grid_menu = self.char_ui(ui, p);
@@ -571,15 +570,14 @@ impl App {
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
-    /// (SM_CXDRAG / SM_CYDRAG, 4 px on either axis, `>=`, `0x10068657`; grown
-    /// with the display scale as the caption's, L9.411) and outside the strip
-    /// (`0x100690b4` tries the detach only with the pointer off the tab area),
-    /// `CTabbedPane::FloatTab` (`0x1013a259`) floats that pane alone under
-    /// the pointer (the group's own pane hands the group to the next tab);
+    /// (4 px on either axis, `>=`; grown with the
+    /// display scale as the caption's) and outside the strip (the detach is
+    /// tried only with the pointer off the tab area), the pane floats alone
+    /// under the pointer (the group's own pane hands the group to the next tab);
     /// the drag then goes on as a floating caption drag (the markers). The
     /// mini-frame comes up at the create size with the pane's own corner
     /// under the pointer: its outer corner 4 px left of and 27 px above
-    /// it (VM: Круговая pulled out of the group to (1500, 700) floats with
+    /// it (the circle diagram pulled out of the group to (1500, 700) floats with
     /// its frame at (1496, 673)).
     fn tab_drag_out(&mut self, ctx: &egui::Context, v: &DockView, pulled: PaneId, strip: egui::Rect) {
         let (press, now) = ctx.input(|i| (i.pointer.press_origin(), i.pointer.latest_pos()));
@@ -614,7 +612,7 @@ impl App {
             inside.extend(parents.iter().filter(|(_, p)| *p == Some(u)).map(|(v, _)| v.clone()));
             k += 1;
         }
-        // The create sizes (500 wide on the right, Частотная 200 tall) or
+        // The create sizes (500 wide on the right, the frequency diagram 200 tall) or
         // the last drop's; a new drop is a new panel.
         let id = egui::Id::new(("fv_dock", edge as u8, h.unit, hd.gen));
         let natural = inside.iter().map(|v| v.natural()).fold(0.0, f32::max);
@@ -625,10 +623,8 @@ impl App {
             None => natural,
         };
         // Docked at its create size (no saved one), a block is capped once
-        // at half the documents' area the earlier blocks leave
-        // (`DockToFrameWindow` `0x10088f61`, `AdjustRectToClientArea`
-        // `0x1008c750`), then keeps that size however the frame changes
-        // (VM, L9.394).
+        // at half the documents' area the earlier blocks leave, then
+        // keeps that size however the frame changes.
         if hd.extent.is_none() {
             let avail = ctx.available_rect();
             ext = crate::docking::start_extent(ext, if across { avail.width() } else { avail.height() });
@@ -645,8 +641,8 @@ impl App {
         match edge {
             Edge::Left | Edge::Right => {
                 let p = if edge == Edge::Left { egui::SidePanel::left(id) } else { egui::SidePanel::right(id) };
-                // The pane's size plus the 4 px strip (VM: 500 + 4). The
-                // divider goes as far as the pointer takes it (VM): the
+                // The pane's size plus the 4 px strip (500 + 4). The
+                // divider goes as far as the pointer takes it: the
                 // block down to its strip and 2 px, the document area down
                 // to 4 px.
                 let range = least..=(ctx.available_rect().width() - div).max(least);
@@ -712,7 +708,7 @@ impl App {
                     let p = if side == Edge::Left { egui::SidePanel::left(inner) } else { egui::SidePanel::right(inner) };
                     let d = wd.extent.unwrap_or(full.x / 2.0);
                     // The panes beside each other: 4 px of the splitter brush
-                    // between them (VM).
+                    // between them.
                     let slot_gap = crate::dpi::s(crate::docking::SLOT_GAP_PX);
                     let gap = if side == Edge::Left { egui::Margin { right: slot_gap, ..Default::default() } } else { egui::Margin { left: slot_gap, ..Default::default() } };
                     let far = crate::dpi::s(120.0);
@@ -740,7 +736,7 @@ impl App {
         let origin = Self::float_origin(ctx);
         let unit = v.unit;
         let r = self.docks[unit].float_at(origin);
-        // The rect is the mini-frame's outer one (clone: 200 x 200 and
+        // The rect is the mini-frame's outer one (200 x 200 and
         // 500 x 500 outside); egui sizes the content, its frame comes on top.
         let chrome = egui::Frame::window(&ctx.style()).total_margin().sum();
         // The window is placed and sized from `float_rect` alone: egui's own
@@ -776,9 +772,9 @@ impl App {
                 if !self.modal_up {
                     resized = float_edges(ui, unit, r, min_outer);
                 }
-                // MFC's frame disables its floating windows while a modal
-                // dialog is up (clone: «Каналы» open, the mini-frame reads
-                // as disabled): a widget over the whole window, the last
+                // The floating windows are disabled while a modal dialog is
+                // up (the channel dialog open, the mini-frame reads as
+                // disabled): a widget over the whole window, the last
                 // of its layer, takes every click and drag (an egui
                 // disabled window would fade).
                 if self.modal_up {
@@ -837,7 +833,7 @@ impl App {
 
     /// The auto-hide strips of the left, right and top edges, shown before
     /// the ribbon and the bars so that they take the frame's outermost
-    /// space (VM, maximised): a side strip runs from under the caption row
+    /// space (maximised): a side strip runs from under the caption row
     /// to the window's bottom, beside the ribbon, the bars and the status
     /// row; the top strip is the first row of the client, under the
     /// caption's glass (so not seen) with the ribbon pushed down by it.
@@ -853,7 +849,7 @@ impl App {
     }
 
     /// The bottom edge's strip, shown before the status row: the last row
-    /// of the client, below it (VM).
+    /// of the client, below it.
     pub fn strip_bottom(&mut self, ctx: &egui::Context) {
         let views = self.dock_views();
         self.strip_edge(ctx, crate::docking::Edge::Bottom, &views);
@@ -872,7 +868,7 @@ impl App {
         let vertical = edge.vertical();
         let brush = crate::theme::SPLITTER;
         // The strip: 23 px across a side edge, 21 along the top / bottom
-        // one (VM); the buttons 2 px less across, on its outer side, 4 px
+        // one; the buttons 2 px less across, on its outer side, 4 px
         // in along it.
         let across = crate::dpi::s(if vertical { 23.0 } else { 21.0 });
         let cap = if vertical { crate::ribbon::caption_h() } else { 0.0 };
@@ -893,8 +889,8 @@ impl App {
             } else {
                 ui.painter().rect_filled(full, 0.0, egui::Color32::WHITE);
             }
-            // The buttons start 4 px in along the strip, a side one below the caption row (#418: the original's start
-            // 4 px under the window's top, behind the caption's glass, cut the first buttons' names).
+            // The buttons start 4 px in along the strip, a side one below the caption row (#418: a start
+            // 4 px under the window's top, behind the caption's glass, would cut the first buttons' names).
             let mut at = crate::dpi::s(4.0);
             let paint = ui.painter().with_clip_rect(strip);
             // The buttons fit the column like the pane tab row (#418): at their names' lengths while they fit, the
@@ -925,15 +921,41 @@ impl App {
                     win.wheeled = false;
                 }
                 let mut lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
-                // The wheel (or a swipe, x when y is 0) over this group's buttons moves the window a button a line.
+                // The button `len` long at `at` along the strip, on its outer side.
+                let place = |at: f32, len: f32| match edge {
+                    Edge::Left => egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
+                    Edge::Right => egui::Rect::from_min_size(egui::pos2(strip.left() + crate::dpi::s(2.0), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
+                    Edge::Top => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top()), egui::vec2(len, across - crate::dpi::s(2.0))),
+                    Edge::Bottom => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top() + crate::dpi::s(2.0)), egui::vec2(len, across - crate::dpi::s(2.0))),
+                };
+                // The wheel (or a swipe, x when y is 0) over this group's buttons, or over a mark at either end, moves the
+                // window a button a line; a click on a mark moves it one button towards the hidden ones (#420).
+                let margin = crate::dpi::s(4.0);
                 if cap < titles.len() {
                     let span = lens.iter().sum::<f32>();
-                    let start = at;
+                    let start = at - margin;
+                    let span = span + 2.0 * margin;
                     let group = if vertical {
                         egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + start), egui::vec2(strip.width(), span))
                     } else {
                         egui::Rect::from_min_size(egui::pos2(strip.left() + start, strip.top()), egui::vec2(span, strip.height()))
                     };
+                    // The marks' own hit areas: the margin before the first button and after the last, never on a button.
+                    let mut click = 0isize;
+                    if first > 0 && ui.interact(place(at - margin, margin), id.with((v.unit, "before")), egui::Sense::click()).clicked() {
+                        click = -1;
+                    }
+                    if first + cap < titles.len() && ui.interact(place(at + span - 2.0 * margin, margin), id.with((v.unit, "after")), egui::Sense::click()).clicked() {
+                        click = 1;
+                    }
+                    if click != 0 {
+                        let moved = (first as isize + click).clamp(0, (titles.len() - cap) as isize) as usize;
+                        if moved != first {
+                            first = moved;
+                            win.wheeled = true;
+                            lens = crate::docking::strip_lens(&natural[gi][first..first + cap], share);
+                        }
+                    }
                     if ui.rect_contains_pointer(group) {
                         let d = ui.input(|i| if i.raw_scroll_delta.y != 0.0 { i.raw_scroll_delta.y } else { i.raw_scroll_delta.x });
                         win.acc += d;
@@ -953,15 +975,21 @@ impl App {
                     }
                 }
                 ui.ctx().data_mut(|d| d.insert_temp(state, StripWindow { first, first_pane: titles[first], front: v.front, cap, n: titles.len(), wheeled: win.wheeled, acc: win.acc }));
+                // A windowed strip marks each end that has buttons beyond it (#420): a small triangle in the margin
+                // before the first button / after the last, pointing the way they lie.
+                let mark_depth = crate::dpi::s(2.5);
+                let mark_at = |along: f32, toward_start: bool| strip_more_mark(place(along, 0.0).center(), vertical, toward_start, mark_depth, crate::dpi::s(7.0));
+                if first > 0 {
+                    let tri = mark_at(at - crate::dpi::s(2.25), true);
+                    hit.before = Some(tri);
+                    if seen {
+                        paint.add(egui::Shape::convex_polygon(tri.to_vec(), crate::theme::TEXT, egui::Stroke::NONE));
+                    }
+                }
                 for (&t, &len) in titles[first..first + cap].iter().zip(&lens) {
                     let title = pane_name(t);
                     let is_front = t == v.front;
-                    let rect = match edge {
-                        Edge::Left => egui::Rect::from_min_size(egui::pos2(strip.left(), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
-                        Edge::Right => egui::Rect::from_min_size(egui::pos2(strip.left() + crate::dpi::s(2.0), strip.top() + at), egui::vec2(across - crate::dpi::s(2.0), len)),
-                        Edge::Top => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top()), egui::vec2(len, across - crate::dpi::s(2.0))),
-                        Edge::Bottom => egui::Rect::from_min_size(egui::pos2(strip.left() + at, strip.top() + crate::dpi::s(2.0)), egui::vec2(len, across - crate::dpi::s(2.0))),
-                    };
+                    let rect = place(at, len);
                     let fitted = fit_pane_name(ui.ctx(), t, font_px, len - 2.0 * pad);
                     at += len;
                     // A button is hovered where it lies, inside the panel; the window's own buttons, above the strip,
@@ -978,7 +1006,7 @@ impl App {
                     if seen && fitted.cut {
                         crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
                     }
-                    // The strip acts on the press (WM_LBUTTONDOWN).
+                    // The strip acts on the press, not the release.
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
                     if r.hovered() || pressed {
                         hit.on = true;
@@ -988,6 +1016,13 @@ impl App {
                     hit.buttons.push(vis);
                     hit.rects.push(rect);
                     hit.panes.push(t);
+                }
+                if first + cap < titles.len() {
+                    let tri = mark_at(at + crate::dpi::s(2.25), false);
+                    hit.after = Some(tri);
+                    if seen {
+                        paint.add(egui::Shape::convex_polygon(tri.to_vec(), crate::theme::TEXT, egui::Stroke::NONE));
+                    }
                 }
                 hits.push((v.unit, hit));
                 // A group's buttons are set apart from the next group's.
@@ -1034,7 +1069,7 @@ impl App {
         // hidden window's focus to its parent, the frame passes it on to
         // the view).
         // A pane of a tabbed group keeps the focus window it was when it
-        // or its group hides (clone: GetFocus still names the hidden pane
+        // or its group hides (GetFocus still names the hidden pane
         // after the ribbon toggle or the caption «×»); only a group slid
         // back into its strip takes it off.
         if let Some(g) = self.focus_group() {
@@ -1051,34 +1086,34 @@ impl App {
                 self.dispatch(Command::ActivatePane(p));
             }
             // A press on its button gives the pane the focus (the strip's
-            // WM_LBUTTONDOWN, `0x1005f612`: SetFocus on the button's pane;
-            // VM: clicked out, it stays out with the pointer over the view).
+            // left press: SetFocus on the button's pane; clicked out, it stays
+            // out with the pointer over the view).
             if hit.pressed {
                 self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
             }
             // The hide check tests the cursor against the pane's rect
             // joined with its divider's and its button's by position
-            // (`0x10087a4a`: GetCursorPos, PtInRect), not by which window
+            // (GetCursorPos, PtInRect), not by which window
             // is on top there.
             let (pane, divider) = (self.dock_areas.at(v.unit), self.dock_dividers.at(v.unit));
-            // The original's pane starts at the window's top, so its check
-            // covers that too: a side or top pane's region reaches up there
-            // although ours is drawn from the caption row's bottom. With a
-            // top strip beside a side pane the original's starts at the
-            // caption row's bottom, not the window's top (#128, VM: the pointer
-            // resting in the caption row above the pane lets it slide in).
+            // The check covers the window's top too: a side or top pane's
+            // region reaches up there although the pane is drawn from the
+            // caption row's bottom. With a top strip beside a side pane the
+            // region starts at the caption row's bottom, not the window's top
+            // (#128: the pointer resting in the caption row above the pane
+            // lets it slide in).
             let edge = self.docks.edge(v.unit);
             let top_strip = self.strip_inset[crate::docking::Edge::Top as usize] > 0.0;
             let from_top = !(edge == crate::docking::Edge::Bottom || (top_strip && edge.vertical()));
             let pane = pane.map(|a| if from_top { egui::Rect::from_min_max(egui::pos2(a.left(), ctx.screen_rect().top().min(a.top())), a.max) } else { a });
             let inside = pointer.is_some_and(|q| pane.is_some_and(|a| a.contains(q)) || divider.is_some_and(|a| a.contains(q)) || hit.buttons.iter().any(|b| b.contains(q)));
             // Nor while the pane holds the focus: the check returns at once
-            // while its active flag (+0x2c8) is set — at each idle update
-            // the focus window is the pane or a child of it (`0x10089d7d`,
-            // GetFocus / IsChild); a press in its diagram or grid gives it.
+            // while its active flag is set — at each idle update
+            // the focus window is the pane or a child of it (GetFocus /
+            // IsChild); a press in its diagram or grid gives it.
             let focused = self.focus_group() == Some(v.unit);
             // Nor while its dock-bar tooltip is visible, nor a tooltip of
-            // its property grid (`0x10087a4a`); the divider being dragged
+            // its property grid; the divider being dragged
             // holds it too (the cursor stays on the divider).
             let tip = crate::tips::visible_anchor(ctx).is_some_and(|a| pane.is_some_and(|p| p.contains_rect(a)));
             let held = menu_up || focused || tip || self.divider_drag.at(v.unit).unwrap_or(false);
@@ -1096,16 +1131,16 @@ impl App {
     }
 
     /// Slid-out auto-hide groups, over the content beside their strip: a
-    /// side pane spans the frame's height below the caption row (the
-    /// original's starts under its glass), the top and bottom ones its whole
+    /// side pane spans the frame's height below the caption row, the top
+    /// and bottom ones its whole
     /// width; one pane of the group, with no tab strip, and a divider on the
-    /// side facing the content (VM).
+    /// side facing the content.
     fn slid_out_units(&mut self, ctx: &egui::Context, views: &[DockView]) {
         use crate::docking::{Edge, Place, DIVIDER_PX};
         let screen = ctx.screen_rect();
         // A side or top pane starts below the caption row, not under its glass
-        // as the original's does (its caption's pin and close would lie under
-        // the window's own buttons): an improvement, docs/IMPROVEMENTS.md.
+        // (its caption's pin and close would lie under the window's own
+        // buttons).
         let cap = screen.top() + crate::ribbon::caption_h();
         let divider = crate::dpi::s(DIVIDER_PX);
         self.dock_areas.clear();
@@ -1166,7 +1201,7 @@ impl App {
             let one = DockView { strip: false, ..v.clone() };
             self.slide_area(ctx, egui::Id::new(("fv_slide", v.unit)), rect, |app, ui| app.unit_body(ui, one));
             self.slid_ranges.insert(v.unit, [c0, self.pane_canvas.len(), g0, self.pane_grid.len()]);
-            // The divider: dragged, it resizes the pane (VM: the new size
+            // The divider: dragged, it resizes the pane (the new size
             // stays when the pane is shown again).
             let r = self.slide_divider(ctx, egui::Id::new(("fv_slide_div", v.unit)), div, edge.vertical());
             self.divider_drag.insert(v.unit, r.dragged());
@@ -1188,7 +1223,7 @@ impl App {
                 ctx.request_repaint();
             }
         }
-        // The window's own buttons stay at the window's edge (VM) beside a
+        // The window's own buttons stay at the window's edge beside a
         // right strip and on the caption row under a top strip: drawn here,
         // where no panel clips them.
         if self.own_caption && (self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0) {
@@ -1222,15 +1257,15 @@ impl App {
             // (the last claim of an id wins; from the same corner, one rect
             // holds the other, so egui sees no clash).
             ui.interact(rect, id.with("move"), egui::Sense::click());
-            // The pane's window fills the rect (VM: no margin, no outline
+            // The pane's window fills the rect (no margin, no outline
             // around it; #126).
             let fill = ui.visuals().panel_fill;
             ui.painter().rect_filled(rect, 0.0, fill);
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(rect));
             body(self, &mut inner);
             ui.expand_to_include_rect(rect);
-            // MFC's frame, which a modal dialog disables, is the pane's
-            // parent: a widget over the whole pane, the last of its layer,
+            // A modal dialog disables the slid-out pane as it does the
+            // frame: a widget over the whole pane, the last of its layer,
             // takes every click and drag while the dialog is up (as the
             // floating window's).
             if modal {
@@ -1267,7 +1302,7 @@ impl App {
     /// another docked group's pane or the document area, the five-way
     /// group; the marker under the pointer is hot and shows the drop
     /// preview; released on it the group docks there, elsewhere it stays
-    /// floating (`0x100d7313`–`0x100d7445`, `0x10136b50`). Where outside
+    /// floating. Where outside
     /// windows are made (#156) a drag leaving the main window takes the group
     /// outside, and one released inside on no marker leaves it where it was.
     fn dock_drag_frame(&mut self, ctx: &egui::Context) {
@@ -1286,20 +1321,19 @@ impl App {
             self.outside_drag_out(ctx, unit, grab, pos);
         }
         // The edge markers on the frame's client — the whole window with
-        // its 8 px invisible frame: the ribbon draws the caption (VM,
-        // maximised: the top one over the caption row 8 px from the
+        // its 8 px invisible frame: the ribbon draws the caption
+        // (maximised: the top one over the caption row 8 px from the
         // screen's top, the side ones centred on the window's height); the
         // five-way group over the docked group under the pointer (its
         // slot's pane rect) or the document area.
         let scene = self.drop_scene(ctx, Some(unit));
         let markers = scene.markers(pos);
         let host = pos.and_then(|p| scene.target_at(p));
-        // With Ctrl held nothing docks: the move handler returns at once
-        // (`OnMoveMiniFrame` `0x1008c860`), no expected rect (`0x1008c49b`),
-        // no drop (`0x1008a2cd`) — the window just moves.
+        // With Ctrl held nothing docks: no markers are hot, no drop
+        // preview, no drop — the window just moves.
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let hot = pos.and_then(|p| outside::drop_at(&markers, p, ctrl));
-        // The drop preview (`CalcExpectedDockedRect` `0x1008c45d`).
+        // The drop preview: where the group would dock, at the size it would take.
         let fsize = self.docks[unit].float_rect.map_or(self.docks[unit].create_size(), |r| r.size());
         let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), fsize)).unwrap_or_default();
         if self.docks[unit].place == Place::Outside {
@@ -1346,9 +1380,9 @@ impl App {
         }
     }
 
-    /// A stats-panel drag released over a diagram pane (`0x4415b0`, kinds
+    /// A stats-panel drag released over a diagram pane (kinds
     /// 2 / 4 / 8): each dragged channel not on the diagram is put on it
-    /// (35000+i; the circle diagram only takes Ohm / VA channels,
+    /// (`DiagCmd::ToggleChan`; the circle diagram only takes Ohm / VA channels,
     /// CompareNoCase) and the document is marked modified.
     pub fn pane_drop(&mut self, ui: &egui::Ui, rect: egui::Rect, pane: PaneId) {
         let ctx = ui.ctx();
@@ -1356,7 +1390,7 @@ impl App {
         let (released, pos) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.latest_pos()));
         let Some(drag) = egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx) else { return };
         // The window under the pointer takes the drop: not a diagram that a
-        // floating or slid-out window lies over (clone).
+        // floating or slid-out window lies over.
         let panes = self.pane_keys();
         // Nor one an outside window lies over (#156: that window's diagram takes it, `outside_channel_drop`).
         let over = pos.filter(|p| rect.contains(*p) && !ctx.layer_id_at(*p).is_some_and(|l| l != ui.layer_id() && is_pane_window_layer(l, &panes)) && !self.over_outside(ctx, *p));
@@ -1371,14 +1405,14 @@ impl App {
         self.drop_channels(&drag.keys(), pane);
     }
 
-    /// The drop's work on a pane (`0x4415b0`): every dragged channel whose
-    /// bit for the pane is clear gets the pane's command 35000+i, which sets
-    /// it (`0x46f100`, `0x48f590`; recompute, modified mark) — file and
+    /// The drop's work on a pane: every dragged channel whose
+    /// bit for the pane is clear gets the pane's `DiagCmd::ToggleChan`, which sets
+    /// it (recompute, modified mark) — file and
     /// formula channels alike, the vector and frequency panes without any
     /// test of the channel (#103). The circle diagram only takes channels of
     /// an Ohm / VA unit that are not pending (CompareNoCase on the canonical
-    /// unit, `0x414c30`; none in ADC mode). A digital channel never reaches a
-    /// pane: the drag payload stops at `doc+0x1d8` (analog-kind records).
+    /// unit; none in ADC mode). A digital channel never reaches a
+    /// pane: the drag payload holds analog-kind records only.
     pub fn drop_channels(&mut self, keys: &[ChanKey], pane: PaneId) {
         // A copy's choice is its own: the same test, nothing marked (#156).
         if pane.n != 0 {
@@ -1429,7 +1463,7 @@ impl App {
     }
 
     /// The MDI area: what the docking panes and bars leave (under the
-    /// ribbon, beside the diagrams — seen on the VM). Each tab group's
+    /// ribbon, beside the diagrams). Each tab group's
     /// strip sits inside it over its view; no frame in the tab's colour
     /// (#407).
     fn view_oscillogram(&mut self, ctx: &egui::Context) {
@@ -1446,12 +1480,11 @@ impl App {
             }
         }
         self.touch_front();
-        // A press in another group activates its document first (MFC's
-        // mouse activation), and the view takes the click as well (VM: the
-        // визир moves).
+        // A press in another group activates its document first, and the
+        // view takes the click as well (the visor moves).
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
-        // Not on a group's ▾ button: that press activates nothing (clone —
-        // the title stays, the button holds the focus).
+        // Not on a group's ▾ button: that press activates nothing (the
+        // title stays, the button holds the focus).
         let on_list_button = |p: egui::Pos2| self.list_buttons.iter().any(|r| r.contains(p));
         if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_list_button(p)) {
             if let Some(h) = self.mdi_rects.iter().position(|r| r.contains(p)) {
@@ -1567,7 +1600,7 @@ impl App {
         let moved = |r: &egui::Response| r.interact_pointer_pos().zip(ui.ctx().input(|i| i.pointer.press_origin())).map(|(p, o)| if v { p.x - o.x } else { p.y - o.y });
         if resp.dragged() {
             if let Some(d) = moved(&resp) {
-                // The drag bar (`0x1013f622`), kept within 40 px of the
+                // The drag bar, kept within 40 px of the
                 // neighbours' far ends.
                 let span = win.union(self.mdi_wins[g + 1]);
                 let zone = crate::mdi::zone();
@@ -1587,25 +1620,24 @@ impl App {
             }
         }
     }
-    // ---- Круговая / Дифференциальная: characteristics + impedance overlay ----
+    // ---- Circle / differential diagrams: characteristics + impedance overlay ----
     /// Circle / differential pane: the block and settings grid above the
-    /// plot behind a splitter (200 px, 50 px .. height − 150), as the
-    /// original's pane.
+    /// plot behind a splitter (200 px, 50 px .. height − 150).
     /// Returns where the property grid was right-clicked: the grid leaves
-    /// WM_CONTEXTMENU to its pane, which shows its own menu (VM).
+    /// the right-click to its pane, which shows its own menu.
     fn char_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Option<egui::Pos2> {
         let h = ui.available_height();
         // `Properties Height` of «Circle Diagram» / «Diff Diagram»
-        // (default 200, persisted on every re-layout — `0x4376e0`). Only a
-        // drag clamps it to [50, pane − 150] (`0x437900` / `0x443390`); the
-        // layout takes it as it is, however small the pane (VM, L9.399).
+        // (default 200, persisted on every re-layout). Only a
+        // drag clamps it to [50, pane − 150]; the
+        // layout takes it as it is, however small the pane.
         let key = format!("{}\\Properties Height", if pane.kind == Pane::Differential { "Diff Diagram" } else { "Circle Diagram" });
         let stored = self.store.view.get(&key).and_then(|v| v.parse::<f32>().ok()).unwrap_or(200.0);
         // Keyed by the diagram, not its number: a diagram renumbered by a close keeps its grid (#426).
         let ukey = self.insts[pane].uid;
         let grid_id = char_grid_id(ukey);
-        // The original's drag (`0x437900`) acts only once the cursor's y differs from the press's
-        // (`0x437890`): a latch per drag, set at the first vertical move and kept until the release.
+        // The drag acts only once the cursor's y differs from the press's:
+        // a latch per drag, set at the first vertical move and kept until the release.
         let latch = grid_id.with("__snap");
         let dragging = ui.ctx().dragged_id() == Some(grid_id.with("__resize")) && {
             let y = ui.ctx().input(|i| i.pointer.latest_pos()).map(|p| p.y);
@@ -1623,15 +1655,15 @@ impl App {
             .show_separator_line(false)
             .default_height(stored)
             .height_range(50.0..=if dragging { top } else { top.max(stored) })
-            // The property grid is a white list (seen on the VM), from the
+            // The property grid is a white list, from the
             // pane's client corner, a white column and row after it.
             .frame(egui::Frame::none().fill(egui::Color32::WHITE).inner_margin(egui::Margin { left: 0.0, right: 1.0, top: 0.0, bottom: 1.0 }))
             .show_inside(ui, |ui| {
                 // The grid fills its splitter part however few its rows. It
                 // scrolls by whole 17 px rows with the window scroll bar
                 // (Windows 11's, as the tree's) taking 17 px of its width
-                // whenever the rows overflow (VM: the value column — and
-                // «Тип блока»'s ▾ — narrower by it), the wheel three rows a
+                // whenever the rows overflow (the value column — and
+                // «Тип блоку»'s ▾ — narrower by it), the wheel three rows a
                 // notch. The rows' height is last frame's.
                 let inner = ui.max_rect();
                 ui.allocate_rect(inner, egui::Sense::hover());
@@ -1640,7 +1672,7 @@ impl App {
                 // (the rows and the scroll bar at the system DPI: `dpi`)
                 let (row, bar_w) = (grid_row_h(), crate::dpi::s(17.0));
                 let page = (inner.height() / row).floor() * row;
-                // The window scroll bar's range as MFC sets it (clone: with
+                // The window scroll bar's range (with
                 // P rows in view and N in all, the wheel and the bar reach
                 // N - P + 2 rows down, a page of P - 2 sizing the thumb);
                 // it is there when the rows overflow the window.
@@ -1656,7 +1688,7 @@ impl App {
                         off -= dy.signum() * 3.0 * row;
                     }
                 }
-                // A row selected by a key comes into view (EnsureVisible).
+                // A row selected by a key comes into view, the scroll moved as little as possible.
                 if let Some(j) = ui.data_mut(|d| d.remove_temp::<usize>(ui_grid_ensure_id(ukey))) {
                     off = ensure_row_visible(off, page, row, j);
                 }
@@ -1672,7 +1704,7 @@ impl App {
                 child.set_clip_rect(content.intersect(ui.clip_rect()));
                 self.char_side_panel(&mut child, pane);
                 let h = child.min_rect().height();
-                // The name / value divider on down the empty list (VM).
+                // The name / value divider on down the empty list.
                 let below = content.top() - off + h;
                 if below < content.bottom() {
                     use crate::oscgeom::PixelLines;
@@ -1693,16 +1725,16 @@ impl App {
         let strip_col = crate::theme::SPLITTER;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
             // The splitter: a 1 px `LINE` line under the grid,
-            // then 5 px of the frame's splitter brush (`0x438110`).
+            // then 5 px of the frame's splitter brush.
             ui.spacing_mut().item_spacing.y = 0.0;
             let (strip, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), plane_strip_h()), egui::Sense::hover());
             ui.painter().rect_filled(strip, 0.0, strip_col);
             ui.painter().px_hline(strip.x_range(), strip.top(), egui::Stroke::new(1.0f32, crate::theme::LINE));
             // The plane window: its border at the sides and bottom (its top
             // is the line above the strip), a white column before the
-            // toolbar (VM); the plane drawn in its client area.
+            // toolbar; the plane drawn in its client area.
             // The plane window begins under the line: its top 5 rows are
-            // the splitter's brush, which its layout counts (VM: the cells
+            // the splitter's brush, which its layout counts (the cells
             // from line + 11, not + 16). The diagrams reserve those rows as
             // `s(5)` (unit B), so the strip is the line plus `s(5)`.
             let outer = ui.available_rect_before_wrap();
@@ -1718,12 +1750,12 @@ impl App {
         grid_menu
     }
 
-    /// The block property grid (`BlockPropertyGrid`, an MFC property grid
-    /// with no header, text (40, 40, 40), the name column half the width):
-    /// «Тип блока» (string 3483) choosing the block (`0x407cc0`),
+    /// The block property grid (a property grid with no header, text
+    /// (40, 40, 40), the name column half the width):
+    /// «Тип блоку» (`pane-block-type`) choosing the block,
     /// then one group per characteristic — its row carries, at the right, a
     /// 12 × 12 box framed in the characteristic's colour with a tick while
-    /// it is shown (`0x407dc0`; a click there toggles it, `0x4075c0`) — and
+    /// it is shown (a click there toggles it) — and
     /// its parameters as text rows; an edit re-evaluates the whole block.
     fn char_side_panel(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         const TEXT: egui::Color32 = egui::Color32::from_rgb(40, 40, 40);
@@ -1733,20 +1765,20 @@ impl App {
         // cell filled `CHECKED` with the focus, `SUNKEN` without.
         let w = ui.available_width();
         let name_w = (w / 2.0).floor();
-        // The rows follow the grid's font, the MFC global font of the
+        // The rows follow the grid's font, the one font of all the
         // property grids: 17 / 23 / 27 px at 100 / 125 / 150 %
-        // (clone, #173; the dialogs' base units gave 21 / 26).
+        // (#173; the dialogs' base units would give 21 / 26).
         let row_h = grid_row_h();
         let ukey = self.insts[pane].uid;
         // The rows' state (selection, focus, the block's edit and list, the open groups) by the diagram's own grid,
         // not by the chain of the group's ids: a renumbered group keeps it (#426).
         let gid = char_grid_id(ukey);
-        // Rows edge to edge (VM: a 17 px pitch).
+        // Rows edge to edge (a 17 px pitch).
         ui.spacing_mut().item_spacing.y = 0.0;
         let line = egui::Stroke::new(1.0f32, crate::theme::BORDER);
         let sel_id = gid.with("fv_grid_sel");
         let focus_id = gid.with("fv_grid_focus");
-        // The rebuild selects «Тип блока» (`0x407750`).
+        // The rebuild selects «Тип блоку».
         let selected: egui::Id = ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type"));
         let focused = ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false);
         let sel_fill = if focused { crate::theme::CHECKED } else { crate::theme::SUNKEN };
@@ -1777,12 +1809,11 @@ impl App {
             (r, egui::Rect::from_min_max(egui::pos2(nr.right() + 1.0, body.top()), body.max))
         };
         ui.spacing_mut().item_spacing.y = 0.0;
-        // «Тип блока»: its text, and on the selected row the list's button
+        // «Тип блоку»: its text, and on the selected row the list's button
         // (15 px at the value's right); the list drops from the cell.
         let type_key = sel_id.with("type");
-        // The names' ink where the original's is (VM, «Защита
-        // трансформаторов (с 2025 г.в.)»): «Тип блока» 6 px in, the groups'
-        // and parameters' 22–23 (our «Т» starts 2.5 px into its cell).
+        // The names' ink (measured on a library block name): «Тип блоку» 6 px in, the groups' and
+        // parameters' 22–23 (the «Т» starts 2.5 px into its cell).
         let (_, vr) = row(ui, type_key, &tr("pane-block-type"), false, 3.0, false);
         // The rows in order, for the keys.
         let mut order: Vec<(egui::Id, GridRow)> = vec![(type_key, GridRow::Type)];
@@ -1790,7 +1821,7 @@ impl App {
         let names: Vec<String> = self.plane(pane).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let shown = self.plane(pane).block_text.clone().or_else(|| names.get(prev).cloned()).unwrap_or_default();
         let combo = ui.interact(vr, gid.with("fv_grid_type_value"), egui::Sense::click());
-        // «Тип блока» stepped by ↓ / ↑ (below): its in-place edit, the text
+        // «Тип блоку» stepped by ↓ / ↑ (below): its in-place edit, the text
         // selected, until Enter, Esc or a click; holds the text before.
         let type_edit_id = gid.with("fv_grid_type_edit");
         let type_edit: Option<Option<String>> = ui.data(|d| d.get_temp(type_edit_id));
@@ -1809,7 +1840,7 @@ impl App {
             // A 15 px drop-down button: `sunken`, `pressed` under the pointer, a flat arrow.
             let bt = egui::Rect::from_min_max(egui::pos2(vr.right() - crate::dpi::s(15.0), vr.top()), vr.max);
             let hot = combo.hovered() && ui.ctx().pointer_hover_pos().is_some_and(|q| bt.contains(q));
-            // Pressed (VM): while its list is down and after the list
+            // Pressed: while its list is down and after the list
             // closes by a key, until the next press — a (251, 140, 61)
             // left edge, the face (252, 153, 61) → (254, 181, 89).
             let down_id = list_id.with("down");
@@ -1833,9 +1864,9 @@ impl App {
             select.set(Some(type_key));
         }
         // The in-place combo's drop-down list: a Win32 list the value
-        // cell's width under it, long names cut at its edge (VM).
+        // cell's width under it, long names cut at its edge.
         if ui.data(|d| d.get_temp::<bool>(list_id.with("open")).unwrap_or(false)) {
-            // Under the row's line, from 3 px left of the value (VM: x 1791
+            // Under the row's line, from 3 px left of the value (x 1791
             // for a value from 1794, row 258 under a 241–256 row).
             let under = egui::Rect::from_min_max(egui::pos2(vr.left() - 3.0, vr.top()), egui::pos2(vr.right(), vr.bottom() + 1.0));
             if let Some(i) = crate::dialogs::combo_popup_in(ui, under, list_id, &names, Some(prev), grid_row_h() - 4.0, egui::FontId::proportional(crate::dpi::font(12.0))) {
@@ -1843,14 +1874,14 @@ impl App {
             }
         }
         // A click in any value area marks the document modified, «Тип
-        // блока»'s included (`0x4075c0` → `0x407c40`).
+        // блоку»'s included.
         let mut touched = combo.clicked();
         if self.plane(pane).block_idx != prev {
             self.plane_mut(pane).selected_char = None;
-            // The rebuild evaluates, then saves (`0x407cc0` → `0x407750`).
+            // The rebuild evaluates, then saves.
             self.ensure_block_state(pane);
             self.save_block(pane);
-            // The rebuild (`0x407750`) ends with ExpandAll: every group open.
+            // The rebuild ends with ExpandAll: every group open.
             let c = self.plane(pane);
             if let Some(blk) = c.library.blocks.get(c.block_idx) {
                 let b = c.block_idx;
@@ -1883,7 +1914,7 @@ impl App {
             if !open {
                 ui.painter().px_vline(c.x, c.y - 2.0..=c.y + 2.0, sign);
             }
-            // The grid drops a double-click on a group row (`0x407640`): the
+            // The grid drops a double-click on a group row: the
             // second click of a pair does nothing.
             let once = |r: egui::Response| r.clicked() && !r.double_clicked();
             if once(ui.interact(toggle.expand(2.0), gid.with(("fv_grid_tg", b, *ci)), egui::Sense::click())) {
@@ -1893,10 +1924,10 @@ impl App {
                 self.plane_mut(pane).selected_char = Some(*ci);
             }
             if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
-                // `0x407dc0`: Rectangle(right − 14, top + 3, right − 2,
+                // Rectangle(right − 14, top + 3, right − 2,
                 // top + 15) with a pen in the operate colour and a brush in
-                // the palette's fourth column; when visible, image 0 of
-                // bitmap 470 (13 × 13) — a dark slate tick, ours drawn.
+                // the palette's fourth column; when visible, a 13 × 13
+                // dark slate tick, drawn here.
                 let (ir, ig, ib) = crate::diagram::CHAR_PALETTE[*ci % 9][3];
                 let bx = egui::Rect::from_min_size(egui::pos2(r.right() - 15.0, r.top() + 2.0 + ((r.height() - 17.0) / 2.0).floor()), egui::vec2(12.0, 12.0));
                 ui.painter().rect_filled(bx, 0.0, egui::Color32::from_rgb(ir, ig, ib));
@@ -1922,19 +1953,18 @@ impl App {
                 if let Some(st) = self.plane_mut(pane).chars.get_mut(&(b, *ci)) {
                     let text = st.settings.entry(p.clone()).or_default();
                     // The edit in its cell, its line centred 4 px in as
-                    // «Тип блока»'s, on a child that leaves the row's
+                    // «Тип блоку»'s, on a child that leaves the row's
                     // 17 px allocation alone (`put` moved the next row to
-                    // the edit's bottom: 16–19 px pitches, VM 17).
+                    // the edit's bottom: 16–19 px pitches instead of 17).
                     let font = egui::FontId::proportional(crate::dpi::font(12.0));
                     let top = ((vr.height() - ui.fonts(|f| f.row_height(&font))) / 2.0).max(0.0);
                     let margin = egui::Margin { left: 4.0, right: 4.0, top, bottom: 0.0 };
                     let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(vr));
                     let resp = cell.add_sized(vr.size(), egui::TextEdit::singleline(text).frame(false).text_color(TEXT).font(font).margin(margin));
                     order.push((key, GridRow::Param(resp.id, *ci, pi)));
-                    // The stock in-place edit (CMFCPropertyGridCtrl, INFERRED):
-                    // Esc restores the text, a commit (Enter, focus lost)
-                    // reaches OnPropertyChanged (`0x407580`) only when the
-                    // text changed.
+                    // The grid's in-place edit: Esc restores the text, a
+                    // commit (Enter, focus lost) re-evaluates the block only
+                    // when the text changed.
                     let before_id = resp.id.with("fv_grid_before");
                     if resp.clicked() || resp.gained_focus() {
                         select.set(Some(key));
@@ -1961,8 +1991,8 @@ impl App {
                 }
             }
         }
-        // CMFCPropertyGridCtrl's keys while it has the focus and no edit is
-        // open (INFERRED from MFC): ↑ / ↓ / Home / End move the selection;
+        // The grid's keys while it has the focus and no edit is
+        // open: ↑ / ↓ / Home / End move the selection;
         // on a group Enter toggles it, + / → open and − / ← close it; on a
         // parameter F4 or Enter opens its edit, a typed character opens it
         // with that character in place of the text.
@@ -1977,14 +2007,14 @@ impl App {
             });
             let [up, down, home, end, enter, f4, open_key, close_key] = keys;
             let last = order.len().saturating_sub(1);
-            // PgUp / PgDn (clone): the selection and the window both move
+            // PgUp / PgDn: the selection and the window both move
             // by a page, P - 1 rows (P: the rows in view), kept inside the
             // rows and the scroll range.
             let (pg_up, pg_down) = ui.input(|i| (i.key_pressed(egui::Key::PageUp), i.key_pressed(egui::Key::PageDown)));
             let page_rows = ui.data(|d| d.get_temp::<i32>(grid_rows_id(ukey))).unwrap_or(2).saturating_sub(1).max(1) as usize;
-            // «Тип блока» alone (no block's rows): ↓ / ↑ step its value in
+            // «Тип блоку» alone (no block's rows): ↓ / ↑ step its value in
             // an in-place edit and Enter keeps the text — the block is not
-            // loaded (VM: «Нет» → «Защита линий» → «… генераторов»,
+            // loaded («Немає» → «Захист ліній» → «… генераторів»,
             // after Enter no rows and no characteristics); Esc restores it.
             // With rows below, the keys move the selection.
             let sole_type = order.len() == 1 && matches!(order.get(at), Some((_, GridRow::Type)));
@@ -2024,8 +2054,8 @@ impl App {
             };
             if let Some(j) = to {
                 select.set(Some(order[j].0));
-                // MFC scrolls a key-selected row into view (EnsureVisible):
-                // the grid's scroll reads the row's place.
+                // A key-selected row is scrolled into view
+                // ([`ensure_row_visible`]): the grid's scroll reads the row's place.
                 ui.data_mut(|d| d.insert_temp(ui_grid_ensure_id(ukey), j));
                 // As a click on the group's row does.
                 if let GridRow::Group(.., ci) = order[j].1 {
@@ -2048,7 +2078,7 @@ impl App {
                             ui.memory_mut(|m| m.request_focus(edit));
                         }
                     }
-                    // F4 on «Тип блока» does nothing (VM; MFC drops the list
+                    // F4 on «Тип блоку» does nothing (the list drops
                     // only from an open in-place edit).
                     _ => {}
                 }
@@ -2058,7 +2088,7 @@ impl App {
             ui.data_mut(|d| d.insert_temp(sel_id, k));
         }
         // The grid has the focus after a press inside it, until one outside.
-        // A press ends «Тип блока»'s in-place edit, its text kept.
+        // A press ends «Тип блоку»'s in-place edit, its text kept.
         let area = ui.min_rect();
         if let Some(q) = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.interact_pos()).flatten()) {
             ui.data_mut(|d| d.insert_temp(focus_id, area.contains(q)));
@@ -2070,16 +2100,16 @@ impl App {
                 d.set.modified = true;
             }
         }
-        // «Тип блока»'s value click saves the active block too (slot 94),
-        // over a saved name the library lacks; the cell keeps its text (VM:
-        // stepped to «… линии», Enter, a click and ↓ give «… генераторов»).
+        // «Тип блоку»'s value click saves the active block too, over a
+        // saved name the library lacks; the cell keeps its text
+        // (stepped to «… лінії (диференційний)», Enter, a click and ↓ give «… генераторів»).
         if self.plane(pane).block_idx != prev {
             self.plane_mut(pane).block_text = None;
         } else if combo.clicked() {
             self.save_block(pane);
         }
-        // A parameter commit (`0x407580`) re-evaluates, then the block is
-        // saved into the document (`0x408cf0`), as after a visibility click.
+        // A parameter commit re-evaluates, then the block is
+        // saved into the document, as after a visibility click.
         if changed {
             self.recompute_block(pane);
         }
@@ -2088,7 +2118,7 @@ impl App {
         }
     }
 
-    // ---- Быстрый анализ ----
+    // ---- Quick analysis ----
 }
 
 /// The property grid's panel of the diagram whose [`crate::diaginst::DiagramInst::uid`] is `ukey` (its rows'
@@ -2144,8 +2174,8 @@ pub(crate) fn renumber_ui_state(ctx: &egui::Context, before: &[PaneId], gone: Pa
 }
 
 /// The scroll offset that shows grid row `j` (`row` px each) in a window of
-/// `page` px, moved as little as possible (CMFCPropertyGridCtrl's
-/// EnsureVisible): up to the row's top, or down to its bottom.
+/// `page` px, moved as little as possible: up to the row's top, or down to
+/// its bottom.
 fn ensure_row_visible(off: f32, page: f32, row: f32, j: usize) -> f32 {
     let (top, bottom) = (j as f32 * row, (j as f32 + 1.0) * row);
     if top < off {
@@ -2171,6 +2201,18 @@ pub struct StripHit {
     pub panes: Vec<PaneId>,
     /// The buttons as laid out, not clipped to the panel (for the fit checks).
     pub rects: Vec<egui::Rect>,
+    /// The triangles marking buttons hidden before the window's first one and after its last (#420).
+    pub before: Option<[egui::Pos2; 3]>,
+    pub after: Option<[egui::Pos2; 3]>,
+}
+
+/// The triangle marking hidden strip buttons: centred at `c`, `depth` long along the strip and `breadth` across it,
+/// its tip towards the start of the strip (`toward_start`) or its end.
+fn strip_more_mark(c: egui::Pos2, vertical: bool, toward_start: bool, depth: f32, breadth: f32) -> [egui::Pos2; 3] {
+    let (d, b) = (depth / 2.0, breadth / 2.0);
+    let sign = if toward_start { -1.0 } else { 1.0 };
+    let at = |along: f32, across: f32| if vertical { egui::pos2(c.x + across, c.y + along) } else { egui::pos2(c.x + along, c.y + across) };
+    [at(sign * d, 0.0), at(-sign * d, -b), at(-sign * d, b)]
 }
 
 /// A group as it shows: its own unit, its visible tabs, the
@@ -2184,7 +2226,7 @@ pub(crate) struct DockView {
 }
 
 impl DockView {
-    /// Its create size across its edge: 500, Частотная alone 200.
+    /// Its create size across its edge: 500, the frequency diagram alone 200.
     fn natural(&self) -> f32 {
         crate::dpi::s(if self.mask.iter().all(|p| p.kind == Pane::Frequency) { 200.0 } else { 500.0 })
     }
@@ -2324,7 +2366,7 @@ pub fn is_slid_pane_layer(l: egui::LayerId, panes: &[(PaneId, u64)]) -> bool {
     slid_pane_unit(l, panes).is_some()
 }
 
-/// Whether a channel dropped on a diagram of type `kind` goes on it (`0x4415b0`, [`App::drop_channels`]): the
+/// Whether a channel dropped on a diagram of type `kind` goes on it ([`App::drop_channels`]): the
 /// vector and frequency diagrams take any analog-kind channel, the circle one only a channel of an Ohm / VA unit not
 /// pending a merge, the differential one none.
 fn drop_takes(d: &crate::app::Doc, k: ChanKey, kind: Pane) -> bool {
@@ -2376,7 +2418,7 @@ pub(crate) fn pane_title(p: Pane) -> String {
 
 /// What a caption did this frame.
 /// A docking container: the panes sit 2 px inside it, against the
-/// splitters (MFC's docking bars), not egui's 8 px panel margin; a group
+/// splitters (the docking bars), not egui's 8 px panel margin; a group
 /// beside another inside the container adds none.
 /// A diagram window's border: 1 px of `line` on the sides asked for — top, left, right, bottom.
 fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool; 4]) {
@@ -2397,7 +2439,7 @@ fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool
 }
 
 /// A docked container: 4 px of the frame's splitter brush on the side
-/// facing the document area (VM, Office 2007 Blue: (191, 219, 255) between
+/// facing the document area (Office 2007 Blue: (191, 219, 255) between
 /// the document's border and the pane), nothing on the others.
 /// A docked panel's size: as last dragged by its [`grip`], else `default`.
 fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
@@ -2405,10 +2447,10 @@ fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::R
 }
 
 /// A docked panel's 4 px divider strip — on the inner side of the panel
-/// on `edge` of its slot — as its only resize grip: MFC's pane divider is
-/// that strip (L9.109); egui's own grab reaches 5 px past the edge, into
-/// the neighbour (VM: a press 2 px inside the oscillogram view starts a
-/// lane drag in the original, not a resize). Call first in the panel;
+/// on `edge` of its slot — as its only resize grip: the pane's divider is
+/// that strip; egui's own grab reaches 5 px past the edge, into
+/// the neighbour (a press 2 px inside the oscillogram view starts a
+/// lane drag, not a resize). Call first in the panel;
 /// returns the size a drag just gave the panel.
 fn grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, range: std::ops::RangeInclusive<f32>) -> Option<f32> {
     use crate::docking::Edge;
@@ -2511,24 +2553,24 @@ struct CaptionAct {
 
 /// A docking-pane caption: the title, the pin (`pinned` None when the pane
 /// floats — a mini-frame has none) and a close button that only hides the
-/// pane; the caption itself takes double-clicks and drags. As the VM shows
-/// it (Office 2007 blue): 20 px with a 1 px light top edge on a flat band,
+/// pane; the caption itself takes double-clicks and drags. Drawn (Office
+/// 2007 blue): 20 px with a 1 px light top edge on a flat band,
 /// the title 4 px in in the 9 pt UI font, the close and pin glyphs flat
 /// 1 px drawings 11 / 26 px from the right edge.
 fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pinned: Option<bool>) -> CaptionAct {
     use crate::dpi::s;
-    // 29 / 33 px at 125 % / 150 % (VM: MFC's caption from the system
+    // 29 / 33 px at 125 % / 150 % (the caption grows with the system
     // font), its font, inset and buttons grown with it.
     let h = crate::docking::pane_caption_h();
     let mut act = CaptionAct::default();
     // The caption takes double-clicks and drags; registered first, so its
     // buttons, drawn over it, keep their clicks.
-    // The pane's window right under it (VM: no gap).
+    // The pane's window right under it (no gap).
     ui.spacing_mut().item_spacing.y = 0.0;
     let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), h), egui::Sense::hover());
     let resp = ui.interact(rect, ui.id().with("fv_pane_caption"), egui::Sense::click_and_drag());
-    // A double-click: two clicks on the caption within the system double-click time (Windows' default 500 ms;
-    // WM_LBUTTONDBLCLK on the caption), with no click elsewhere between them (#423).
+    // A double-click: two clicks on the caption within the system double-click time (Windows' default 500 ms),
+    // with no click elsewhere between them (#423).
     act.double = double_on(ui, ui.id().with("fv_pane_caption_last"), resp.clicked().then_some(())).is_some();
     // The buttons (the close at 11 px from the right edge, the pin at 26)
     // never start a drag: a press that began on one is no caption press.
@@ -2564,7 +2606,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     let d = crate::dpi::half(3.5);
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
-    // MFC's plain tips under the pointer (mfc120rus; VM «Close» / «Auto Hide»).
+    // Plain tips under the pointer («Close» / «Auto Hide»).
     crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
@@ -2638,7 +2680,7 @@ fn edge_ix(e: crate::docking::Edge) -> usize {
 /// A row of the parameter grid, for its keys.
 #[derive(Clone, Copy)]
 enum GridRow {
-    /// «Тип блока».
+    /// «Тип блоку».
     Type,
     /// A characteristic: its open state's id, whether it is open, its index.
     Group(egui::Id, bool, usize),
@@ -2648,7 +2690,7 @@ enum GridRow {
 
 /// The drag feedback (a tab dragged off its strip, a group edge dragged): CASTOR's flat style, a thin `accent`
 /// outline (`outline`: the drop target) or a solid `accent` bar (not `outline`: the edge being moved), on top of
-/// everything (the MFC dithered black pattern is gone).
+/// everything (no dithered black pattern).
 pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, outline: bool) {
     let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_drag_outline")));
     let accent = crate::theme::palette().accent;
@@ -2821,6 +2863,90 @@ mod pane_tests {
                         }
                     }
                 }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #420: a windowed strip marks each end that has hidden buttons beyond it with a small triangle in the margin
+    /// (not overlapping a button, inside the strip's window); one that fits, or the end the window already reaches,
+    /// has none.
+    #[test]
+    fn a_windowed_strip_marks_the_ends_that_have_hidden_buttons() {
+        use crate::docking::Edge;
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            for edge in [Edge::Left, Edge::Right, Edge::Top, Edge::Bottom] {
+                for (copies, front) in [(1usize, 0usize), (8, 0), (8, 4), (8, 8)] {
+                    let size = 600.0;
+                    let (app, _ctx, _, host, members) = strip_run(edge, copies, front, size);
+                    let hit = &app.strip_hits[host];
+                    let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
+                    let first = members.iter().position(|m| *m == hit.panes[0]).unwrap();
+                    let last = first + hit.panes.len();
+                    assert_eq!(hit.before.is_some(), first > 0, "{tag}: a mark before: {:?}", hit.panes);
+                    assert_eq!(hit.after.is_some(), last < members.len(), "{tag}: a mark after: {:?}", hit.panes);
+                    if copies == 1 {
+                        assert!(hit.before.is_none() && hit.after.is_none(), "{tag}: a strip that fits has none");
+                    }
+                    let along = |p: egui::Pos2| if edge.vertical() { p.y } else { p.x };
+                    for (mark, toward_start) in [(hit.before, true), (hit.after, false)] {
+                        let Some(tri) = mark else { continue };
+                        let (lo, hi) = tri.iter().map(|p| along(*p)).fold((f32::MAX, f32::MIN), |(l, h), v| (l.min(v), h.max(v)));
+                        assert!(lo >= -0.5 && hi <= size + 0.5, "{tag}: inside the strip");
+                        for r in &hit.rects {
+                            let (a, b) = if edge.vertical() { (r.top(), r.bottom()) } else { (r.left(), r.right()) };
+                            let gap = crate::dpi::s(1.0) - 0.01;
+                            assert!(hi <= a - gap || lo >= b + gap, "{tag}: the mark {tri:?} touches a button {r:?}: a clear gap of a point is kept");
+                        }
+                        // The mark lies on the side its buttons lie.
+                        let (a0, a1) = (along(hit.rects[0].min), along(hit.rects.last().unwrap().max));
+                        assert!(if toward_start { hi <= a0 + 0.01 } else { lo >= a1 - 0.01 }, "{tag}: on the side of the hidden buttons");
+                    }
+                }
+            }
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #420: a click on a mark, or the wheel over it, steps the window one button towards the hidden ones; a click
+    /// beside a mark on a button is still that button's, and a mark takes no press for the strip.
+    #[test]
+    fn a_strip_mark_steps_the_window_and_takes_no_button_click() {
+        use crate::docking::Edge;
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            for edge in [Edge::Left, Edge::Right, Edge::Bottom] {
+                let (mut app, ctx, _, host, members) = strip_run(edge, 8, 0, 600.0);
+                let tag = format!("{dpi} dpi {edge:?}");
+                let first = |app: &App| members.iter().position(|m| *m == app.strip_hits[host].panes[0]).unwrap();
+                let centre = |t: [egui::Pos2; 3]| egui::pos2((t[0].x + t[1].x + t[2].x) / 3.0, (t[0].y + t[1].y + t[2].y) / 3.0);
+                let click = |app: &mut App, at: egui::Pos2| {
+                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    strip_frame(app, &ctx, 600.0, vec![egui::Event::PointerMoved(at)]);
+                    strip_frame(app, &ctx, 600.0, vec![ev(true)]);
+                    let pressed = app.strip_hits[host].pressed || app.strip_hits[host].on;
+                    strip_frame(app, &ctx, 600.0, vec![ev(false)]);
+                    strip_frame(app, &ctx, 600.0, vec![]);
+                    pressed
+                };
+                assert_eq!(first(&app), 0, "{tag}");
+                let after = centre(app.strip_hits[host].after.expect("a mark after"));
+                assert!(!click(&mut app, after), "{tag}: the mark is no button");
+                assert_eq!(first(&app), 1, "{tag}: a click on the mark after steps one button on");
+                let before = centre(app.strip_hits[host].before.expect("a mark before"));
+                assert!(!click(&mut app, before), "{tag}: the mark is no button");
+                assert_eq!(first(&app), 0, "{tag}: a click on the mark before steps back");
+                // The wheel over a mark.
+                let after = centre(app.strip_hits[host].after.unwrap());
+                let line = ctx.options(|o| o.line_scroll_speed);
+                strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(after)]);
+                strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -line), modifiers: Default::default() }]);
+                strip_frame(&mut app, &ctx, 600.0, vec![]);
+                assert_eq!(first(&app), 1, "{tag}: the wheel over the mark steps");
+                // A button beside the marks is still a button: its press is the strip's.
+                let button = app.strip_hits[host].buttons[0].center();
+                assert!(click(&mut app, button), "{tag}: a press on a button still reaches the strip");
             }
         }
         crate::dpi::set(96);

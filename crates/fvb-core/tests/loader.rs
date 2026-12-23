@@ -1,7 +1,5 @@
-//! `.fvb` loading and characteristic evaluation pinned to the decompiled
-//! original (ledger L5): loader `FUN_0040c7e0`, attribute lookup
-//! `FUN_00408ab0`, block evaluation `FUN_00409260` / `SetVariable`
-//! `FUN_004083b0`.
+//! `.fvb` loading and characteristic evaluation pinned by tests: the loader,
+//! attribute lookup, and block evaluation (`SetVariable`).
 
 use fvb_core::geom::{build_geometry, evaluate_figures};
 use fvb_core::*;
@@ -16,7 +14,7 @@ fn settings(pairs: &[(&str, &str)]) -> Settings {
 }
 
 /// A missing expression attribute is stored as "" and only fails when
-/// evaluated, with the original's syntax-error message.
+/// evaluated, with the syntax-error message.
 #[test]
 fn missing_expression_fails_at_evaluation_not_load() {
     let l = lib(r#"<characteristic name="c"><circle mode="on" xcenter="0" ycenter="0"/></characteristic>"#);
@@ -24,10 +22,10 @@ fn missing_expression_fails_at_evaluation_not_load() {
     let cx = ch.context(&HashMap::new()).unwrap();
     let err = evaluate(ch, &cx).unwrap_err();
     assert_eq!(err.formula, "");
-    assert_eq!(err.text(&|k| format!("<{k}>")), ": <formula-error-syntax>");
+    assert_eq!(err.text(&|k, a: &[(&str, fvb_core::TrArg)]| format!("{}: <{k}>", a[0].1)), ": <formula-message-syntax>");
 }
 
-/// Value compares are exact and case-sensitive (`CString::Compare`).
+/// Value compares are exact and case-sensitive.
 #[test]
 fn attribute_values_are_case_sensitive() {
     let l = lib(
@@ -81,7 +79,7 @@ fn settings_are_formulas_and_scoping_is_single_pass() {
     // A default cannot see a later parameter.
     let l = lib(r#"<characteristic name="c"><parameter name="A" default="b"/><parameter name="B" default="1"/></characteristic>"#);
     let err = l.blocks[0].characteristics[0].context(&HashMap::new()).unwrap_err();
-    assert_eq!(err.text(&|k| format!("<{k}>")), "b: <formula-error-variable>");
+    assert_eq!(err.text(&|k, a: &[(&str, fvb_core::TrArg)]| format!("{}: <{k}>", a[0].1)), "b: <formula-message-variable>");
 }
 
 /// One failing formula abandons the rest of the block: earlier
@@ -103,7 +101,7 @@ fn block_evaluation_stops_at_the_first_error() {
     let mut figs: Vec<Vec<Option<FigureValues>>> = vec![vec![stale.clone()], vec![stale.clone(), stale.clone()], vec![stale.clone()]];
     let set: Vec<Settings> = chars.iter().map(|_| settings(&[("r", "2")])).collect();
     let err = evaluate_block(chars.iter().zip(set.iter()).zip(figs.iter_mut()).map(|((c, s), f)| (c, s, f))).unwrap_err();
-    assert_eq!(err.text(&|k| format!("<{k}>")), "r/q: <formula-error-variable>");
+    assert_eq!(err.text(&|k, a: &[(&str, fvb_core::TrArg)]| format!("{}: <{k}>", a[0].1)), "r/q: <formula-message-variable>");
     let fresh = Some(FigureValues::Circle { center: [0.0, 0.0], radius: 2.0 });
     assert_eq!(figs[0], vec![fresh.clone()]);
     assert_eq!(figs[1], vec![fresh, stale.clone()]);

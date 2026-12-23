@@ -1,5 +1,4 @@
-//! Oscillogram file formats pinned to the original (ledger L3,
-//! `docs/original/specs/formats.md`).
+//! Oscillogram file formats pinned by tests.
 
 use fvb_core::comtrade::{self, parse_cff, write_cff, CffSections, ComtradeError, Encoding};
 
@@ -10,56 +9,78 @@ fn demo() -> comtrade::Oscillogram {
     comtrade::parse(CFG, DAT).unwrap()
 }
 
-/// `.cfg` data-file types: exactly ASCII, BINARY or binary32 (0x45158a).
+/// `.cfg` data-file types: ASCII, BINARY, BINARY32 and FLOAT32 in any letter
+/// case (IEEE C37.111-2013); anything else is `Format`.
 #[test]
 fn cfg_file_type_spellings() {
-    for bad in ["FLOAT32", "BINARY32", "ascii"] {
+    for ok in ["ascii", "Ascii", " ASCII "] {
+        let cfg = CFG.replacen("\nASCII", &format!("\n{ok}"), 1);
+        assert_eq!(comtrade::parse(&cfg, DAT).unwrap().analog[0].samples.len(), demo().analog[0].samples.len(), "{ok}");
+    }
+    for bad in ["FLOAT64", "BIN", "ASCII16", ""] {
         let cfg = CFG.replacen("\nASCII", &format!("\n{bad}"), 1);
         assert!(matches!(comtrade::parse(&cfg, DAT), Err(ComtradeError::Format)), "{bad}");
     }
     assert_eq!(ComtradeError::Format.text(&|k| format!("<{k}>")).as_deref(), Some("<error-bad-file-format>"));
 }
 
-/// Our `.cff` writer's sections read back through the original's reader
-/// rules. The samples do not: the data is int32 rows (revision 2013)
-/// whatever the format line says, which the reader takes as that line's
-/// kind — the original's own `.cff` of an «ASCII» record opens as zeros
-/// (VM).
+/// Our `.cff` writer's sections and samples read back: an «ASCII» record's
+/// data section is ASCII rows under `DAT ASCII`.
 #[test]
 fn cff_round_trip() {
     let mut osc = demo();
     osc.rev_year = 2013;
     osc.rev_text = "2013".into();
-    let sections = CffSections { hdr: Some("заголовок\r\n".into()), ..Default::default() };
+    let sections = CffSections { hdr: Some("заголовок\r\n".into()), inf: Some("[Public Record_Information]\r\n".into()), ..Default::default() };
     let bytes = write_cff(&osc, &sections, comtrade::Encoding::Cp1251).unwrap();
     let text = String::from_utf8_lossy(&bytes);
     assert!(text.starts_with("--- file type: CFG ---\r\n"));
-    assert!(text.contains("--- file type: DAT BINARY: "));
+    assert!(text.contains("\r\n--- file type: INF ---\r\n[Public Record_Information]\r\n--- file type: HDR ---\r\n"), "the standard's order");
+    assert!(text.contains("\r\n--- file type: DAT ASCII ---\r\n1,0, "));
     let (back, secs) = parse_cff(&bytes, Encoding::Cp1251).unwrap();
+    // The same samples as the record saved as .cfg / .dat (both write the ADC codes).
+    let plain = saved(&osc);
     assert_eq!(back.analog.len(), osc.analog.len());
+    assert!(osc.analog.iter().zip(&back.analog).zip(&plain.analog).all(|((a, b), c)| b.samples == c.samples && b.samples.len() == a.samples.len()));
+    assert_eq!(back.time, osc.time);
     assert_eq!(secs.hdr.as_deref(), Some("заголовок\r\n"));
 }
 
-/// The `.cff` data is binary for an «ASCII» record too — int32 number,
-/// int32 time, int32 values (revision 2013), the digital words — and the
-/// format line stays «ASCII» (VM, the original's file byte for byte).
+/// Older builds wrote every `.cff` with int32 rows under `DAT BINARY: n---`,
+/// an «ASCII» record too (its format line kept): such a file still reads.
 #[test]
-fn cff_data_is_binary_for_an_ascii_record() {
+fn an_older_builds_cff_of_an_ascii_record_reads() {
     let mut osc = demo();
     osc.rev_year = 2013;
     osc.rev_text = "2013".into();
-    assert_eq!(osc.format, "ASCII");
-    let bytes = write_cff(&osc, &CffSections::default(), comtrade::Encoding::Cp1251).unwrap();
-    let text = String::from_utf8_lossy(&bytes);
-    assert!(text.contains("\r\nASCII\r\n"));
-    let n = osc.sample_count();
-    let row = 4 + 4 + 4 * osc.analog.len() + 2 * osc.digital.len().div_ceil(16);
-    assert!(text.contains(&format!("--- file type: DAT BINARY: {}---\r\n", n * row)));
-    let at = bytes.windows(3).rposition(|w| w == b"---").unwrap() + 5;
-    assert_eq!(&bytes[at..at + 8], &[1, 0, 0, 0, 0, 0, 0, 0]);
+    let (cfg, _) = comtrade::write(&osc, Encoding::Cp1251);
+    let mut rows = Vec::new();
+    for k in 0..osc.sample_count() {
+        rows.extend((k as i32 + 1).to_le_bytes());
+        rows.extend(((osc.time[k] * 1e6).round() as i32).to_le_bytes());
+        for ch in &osc.analog {
+            rows.extend((ch.adc_code(ch.samples[k]) as i32).to_le_bytes());
+        }
+        let word = osc.digital.iter().enumerate().fold(0u16, |w, (i, d)| w | (u16::from(d.samples[k]) << i));
+        rows.extend(word.to_le_bytes());
+    }
+    let mut file = b"--- file type: CFG ---\r\n".to_vec();
+    file.extend(cfg);
+    file.extend(format!("--- file type: DAT BINARY: {}---\r\n", rows.len()).into_bytes());
+    file.extend(&rows);
+    let (back, _) = parse_cff(&file, Encoding::Cp1251).unwrap();
+    let plain = saved(&osc);
+    assert!(back.analog.iter().zip(&plain.analog).all(|(b, c)| b.samples == c.samples && !b.samples.is_empty()));
+    assert_eq!(back.digital[0].samples, osc.digital[0].samples);
 }
 
-/// The ASCII data writes integers: a value rounding to −0 is «0» (VM).
+/// A record saved as `.cfg` / `.dat` and read back.
+fn saved(osc: &comtrade::Oscillogram) -> comtrade::Oscillogram {
+    let (c, d) = comtrade::write(osc, Encoding::Cp1251);
+    comtrade::parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap()
+}
+
+/// The ASCII data writes integers: a value rounding to −0 is «0».
 #[test]
 fn ascii_data_writes_minus_zero_as_zero() {
     let osc = demo();
@@ -69,7 +90,7 @@ fn ascii_data_writes_minus_zero_as_zero() {
     assert!(text.starts_with("1,0, 0, -71, 71, 0, -1, 1, 0\r\n"));
 }
 
-/// Only COMTRADE'13+ records can be written as `.cff` (error 187).
+/// Only COMTRADE'13+ records can be written as `.cff`.
 #[test]
 fn cff_needs_revision_2013() {
     let osc = demo();
@@ -77,7 +98,7 @@ fn cff_needs_revision_2013() {
     assert!(write_cff(&osc, &CffSections::default(), comtrade::Encoding::Cp1251).is_err());
 }
 
-/// No CFG or DAT section → error 330.
+/// No CFG or DAT section → `Format`.
 #[test]
 fn cff_missing_sections() {
     assert!(matches!(parse_cff(b"--- file type: DAT ASCII: 4 ---\r\n1234", Encoding::Auto), Err(ComtradeError::Format)));
@@ -85,11 +106,11 @@ fn cff_missing_sections() {
     assert!(matches!(parse_cff(no_dat.as_bytes(), Encoding::Auto), Err(ComtradeError::Format)));
 }
 
-/// The DAT byte count is the first digit run on the marker line
-/// (`BINARY32: 100` → 32), and the payload starts one byte after the line's
-/// terminator, which the line reader has consumed (so a CRLF payload is exact).
+/// The DAT byte count is the number after the header's colon (`BINARY32:
+/// 100` → 100), and the payload starts right after the header line's CR LF or
+/// LF; a header in any letter case is found.
 #[test]
-fn cff_dat_line_quirks() {
+fn cff_dat_header() {
     // One analog channel, binary int16: rows of sample#, timestamp, value.
     let cfg = "S,D,2013\r\n1,1A,0D\r\n1,X,,,V,1,0,0,-32768,32767,1,1,S\r\n50\r\n1\r\n1000,2\r\n\
                01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nBINARY\r\n1\r\n";
@@ -98,20 +119,22 @@ fn cff_dat_line_quirks() {
     let mut file = format!("--- file type: CFG ---\r\n{cfg}--- file type: DAT BINARY: {}---\r\n", payload.len()).into_bytes();
     file.extend(&payload);
     let (rec, _) = parse_cff(&file, Encoding::Auto).unwrap();
-    // The line reader consumes the CR LF's CR and the caller steps over one
-    // more byte: a CRLF file's payload is exact (a clone run, #28).
     assert_eq!(rec.analog[0].samples, [100.0, 200.0]);
-    // An LF-only file loses the payload's first byte: the rows slide.
-    let mut lf = format!("--- file type: CFG ---\r\n{cfg}--- file type: DAT BINARY: {}---\n", payload.len()).into_bytes();
-    lf.extend(&payload);
+    // An LF-only file: exact too; and a lower-case header.
+    let lf = [format!("--- file type: cfg ---\n{}--- file type: dat binary: {} ---\n", cfg.replace("\r\n", "\n"), payload.len()).into_bytes(), payload.clone()].concat();
     let (rec_lf, _) = parse_cff(&lf, Encoding::Auto).unwrap();
-    assert_ne!(rec_lf.analog[0].samples, [100.0, 200.0]);
-    // `BINARY32: 100` gives a byte count of 32.
-    let file2 = format!("--- file type: CFG ---\r\n{}--- file type: DAT BINARY32: 100---\r\n{}", CFG.replace('\n', "\r\n"), "x".repeat(200));
-    let r = parse_cff(file2.as_bytes(), Encoding::Auto);
-    // Its 32 bytes are one ASCII field, so no row: the loader's
-    // zero-sample check (`0x450bc1`) answers string 330.
-    assert!(matches!(r, Err(ComtradeError::FormatAt(_))), "{:?}", r.map(|r| r.0.analog.len()));
+    assert_eq!(rec_lf.analog[0].samples, [100.0, 200.0]);
+    // `BINARY32: 24` gives a byte count of 24 (not the 32 of the type's name):
+    // two int32 rows, the bytes after them ignored.
+    let cfg32 = cfg.replace("BINARY", "BINARY32");
+    let row32 = |n: u32, v: i32| [n.to_le_bytes(), 0u32.to_le_bytes(), v.to_le_bytes()].concat();
+    let p32 = [row32(1, -7), row32(2, 70000)].concat();
+    let file32 = [format!("--- file type: CFG ---\r\n{cfg32}--- file type: DAT BINARY32: {} ---\r\n", p32.len()).into_bytes(), p32, b"tail".to_vec()].concat();
+    assert_eq!(parse_cff(&file32, Encoding::Auto).unwrap().0.analog[0].samples, [-7.0, 70000.0]);
+    // `DAT ASCII ---` with no count: the rows to the end of the file.
+    let cfga = cfg.replace("BINARY", "ASCII");
+    let filea = format!("--- file type: CFG ---\r\n{cfga}--- file type: DAT ASCII ---\r\n1,0,5\r\n2,1000,6\r\n");
+    assert_eq!(parse_cff(filea.as_bytes(), Encoding::Auto).unwrap().0.analog[0].samples, [5.0, 6.0]);
 }
 
 /// Writes `rec.cfg` + `rec.dat` into a fresh temp folder; the `.cfg` path.
@@ -123,14 +146,14 @@ fn temp_record(tag: &str, cfg: &str, dat: &[u8]) -> std::path::PathBuf {
     dir.join("rec.cfg")
 }
 
-/// The «Загрузка» counters (DIALOG 492, `0x471870`; ledger L9.31): total
+/// The loading dialog's counters: total
 /// 5·S; ASCII position = bytes consumed (the parse fills 20 %), BINARY
 /// `T − remaining` (100 % already), binary32 no total (0 % throughout);
 /// then ⌊T/(N·C)⌋ per sample of every analog channel, added by the build of the document's derived arrays
 /// ([`Progress::recompute_steps`] / [`Progress::advance`], #32), not by the parse; the bar shows
 /// `((pos·100) mod 2³²)/T`, clamped to 100. A cancel stops the reader.
 #[test]
-fn loading_progress_follows_the_original_counters() {
+fn loading_progress_follows_the_dialog_counters() {
     use comtrade::Progress;
     use std::sync::atomic::Ordering::Relaxed;
     let (n, a, c) = (480u32, 6u32, 7u32);
@@ -170,7 +193,7 @@ fn loading_progress_follows_the_original_counters() {
     assert_eq!(rec.analog[0].samples.len() as u32, n);
     assert_eq!((p.total.load(Relaxed), p.percent()), (0, 0));
     // Cancelled before the first line: nothing is read, and the loader's
-    // zero-sample check (`0x450bc1`) gives string 330 with the record's
+    // zero-sample check gives `FormatAt` with the record's
     // path less its extension.
     let p = Progress::default();
     p.cancel.store(true, Relaxed);
@@ -193,20 +216,19 @@ fn loading_progress_follows_the_original_counters() {
         Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("castor_") && d.ends_with("tmp_cfg"), "{d}"),
         r => panic!("{:?}", r.map(|r| r.0.analog.len())),
     }
-    // The display wraps like the original's 32-bit multiply.
+    // The display wraps like a 32-bit multiply.
     let p = Progress::default();
     p.total.store(1000, Relaxed);
     p.pos.store(42_949_673, Relaxed);
     assert_eq!(p.percent(), 0, "(42 949 673·100) mod 2³² = 4");
 }
 
-/// The `.cfg` / `.dat` writer as the original's (`0x44dfa0`, `0x425530`,
-/// `0x44e680`; checked byte for byte against the original's output on
-/// three records, L9.172): CR LF, `%g` coefficients, min / max from the
+/// The `.cfg` / `.dat` writer's layout: CR LF, coefficients in full (the shortest text that reads back the same,
+/// `0.031846127` kept, whole numbers whole), min / max from the
 /// data, primary / secondary tokens as read, the discrete line with its
 /// normal state, ", " in the data rows, no time-code line.
 #[test]
-fn cfg_dat_writer_as_the_original() {
+fn cfg_dat_writer_layout() {
     let cfg = "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.031846127,0.000000000,0.000000,-2047,2047,2380.000000,1.000000,P\r\n\
                1,D1,,,1\r\n50.000000\r\n1\r\n1000.000000,3\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.001000\r\nASCII\r\n1.000000\r\n";
     let dat = "1,0,10,1\r\n2,1000,-20,0\r\n3,2000,5,1\r\n";
@@ -215,14 +237,14 @@ fn cfg_dat_writer_as_the_original() {
     let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
     assert_eq!(
         c,
-        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.0318461,0,0,-20000,10000,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
+        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.031846127,0,0,-20000,10000,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
          01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.001000\r\nASCII\r\n1\r\n"
     );
     assert_eq!(String::from_utf8(d).unwrap(), "1,0, 10, 1\r\n2,1000, -20, 0\r\n3,2000, 5, 1\r\n");
 }
 
 /// binary32 samples carry the unit multiplier as BINARY does: the store
-/// `0x449200` (called from `0x4522c2`) computes unit · a · raw + b.
+/// computes unit · a · raw + b.
 #[test]
 fn binary32_applies_the_unit_multiplier() {
     let cfg_of = |unit: &str, ty: &str| {
@@ -240,7 +262,7 @@ fn binary32_applies_the_unit_multiplier() {
     assert_eq!(b32.analog[0].samples, vec![m * 2.0 * 10.0 + 0.5, m * 2.0 * 20.0 + 0.5]);
 }
 
-/// The tokenizer's integer (`0x477130`), used for the DAT timestamps and
+/// The tokenizer's integer, used for the DAT timestamps and
 /// digital columns and the `.cfg` rates: a wrapping i32, every '-' flips
 /// the sign, '+' or '.' ends it.
 #[test]
@@ -254,7 +276,7 @@ fn the_tokenizer_integer() {
     assert_eq!(read_int("2147483648"), i32::MIN);
 }
 
-/// The ASCII data reader scans bytes, not lines (`0x451800`): a row is
+/// The ASCII data reader scans bytes, not lines: a row is
 /// 2 + nA + nD fields wherever the line ends fall; a value is C's `atof`
 /// of its field (the leading number: «1.5x» is 1.5, a NUL ends it).
 #[test]
@@ -268,16 +290,18 @@ fn ascii_rows_are_fields_not_lines() {
     assert_eq!(rec.time, [0.0, 0.001, 0.002]);
 }
 
-/// The BINARY reader's record size (`0x451c32`–`0x451cea`): the sample numbers
+/// The BINARY reader's record size: the sample numbers
 /// of the first three records at the computed size must read 1, 2, 3 (the
 /// fourth, 4, only then), else the digital part is taken as `nd/8 + 1` bytes
 /// (nd not a multiple of 16); the computed size itself has a slip for nd = 8..15
-/// mod 16 (one byte too many); binary32 has no fallback (error 330). Seen in a
-/// clone: an int32 data part under a BINARY label read in 21-byte records (#28).
+/// mod 16 (one byte too many); binary32 has no fallback (`Format`). Seen in a
+/// a record with an int32 data part under a BINARY label read in 21-byte records (#28).
+/// This is the rule up to revision 1999 (2013: [`comtrade::Rules::record_size`],
+/// tests in `comtrade_2013_rules.rs`).
 #[test]
 fn binary_record_size_follows_the_sample_number_check() {
     let cfg = |nd: usize, fmt: &str| {
-        format!("S,D,2013\r\n{},6A,{nd}D\r\n{}{}50\r\n1\r\n1234,40\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\n{fmt}\r\n1\r\n0,0\r\n0,0\r\n",
+        format!("S,D,1999\r\n{},6A,{nd}D\r\n{}{}50\r\n1\r\n1234,40\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\n{fmt}\r\n1\r\n0,0\r\n0,0\r\n",
             6 + nd,
             (1..=6).map(|i| format!("{i},C{i},,,V,1,0,0,-32768,32767,1,1,S\r\n")).collect::<String>(),
             (1..=nd).map(|i| format!("{i},D{i},,,0\r\n")).collect::<String>())
@@ -311,18 +335,18 @@ fn binary_record_size_follows_the_sample_number_check() {
     // nd = 24 (= 8 mod 16): the fallback's digital part is nd/8 + 1 = 4 bytes,
     // the standard record's (two words), not 3.
     assert_eq!(first(&load("n24_std", 24, "BINARY", &rows(40, 24)).unwrap()), want(40));
-    // binary32 has no fallback: three rows not numbered 1, 2, 3 is error 330.
-    assert!(matches!(load("z32", 1, "binary32", &vec![0u8; 34 * 40]), Err(ComtradeError::Format)), "error 330");
-    assert!(matches!(load("z32_three", 1, "binary32", &[0u8; 34 * 3]), Err(ComtradeError::Format)), "error 330 with three rows");
-    // The original faults with fewer than three records (or 1, 2, 3 and no fourth);
-    // ours reads them at the computed size.
+    // binary32 has no fallback: three rows not numbered 1, 2, 3 is `Format`.
+    assert!(matches!(load("z32", 1, "binary32", &vec![0u8; 34 * 40]), Err(ComtradeError::Format)), "Format");
+    assert!(matches!(load("z32_three", 1, "binary32", &[0u8; 34 * 3]), Err(ComtradeError::Format)), "Format with three rows");
+    // A reader that dereferences a null pointer would fault with fewer than three records (or 1, 2, 3 and no fourth);
+    // here they are read at the computed size.
     assert_eq!(first(&load("two", 1, "BINARY", &rows(2, 22)).unwrap()), want(2));
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-/// A record with no samples (the original's OSC2 reader, gone since #59, made one from a header-only `.osc`; no
-/// loader of ours does now, but a record built in memory can be one) gives a formula batch the empty channels with the
-/// walk's unit, not a fault: the original reads a stale evaluator position there (`0x415bd0`, undefined; #193).
+/// A record with no samples (an OSC2 reader, gone since #59, made one from a header-only `.osc`; no
+/// loader does now, but a record built in memory can be one) gives a formula batch the empty channels with the
+/// walk's unit, not a fault: a stale evaluator position would be undefined there (#193).
 #[test]
 fn a_record_without_samples_with_a_formula_gives_empty_channels() {
     let mut rec = demo();

@@ -2,7 +2,7 @@
 //! resources: Explorer and shortcuts show the icon). The artwork is our logo drawing (`src/icon_art.rs`,
 //! the same one the window icon uses), rendered here at several sizes into
 //! an .ico (plain 32-bit DIB entries up to 64 px, PNG for the larger ones,
-//! as Microsoft advises); never the original's icon. The resource compiler
+//! as Microsoft advises). The resource compiler
 //! is `rc.exe` (MSVC) or MinGW's `windres` (the Windows GNU host build and
 //! the Linux cross-build), found by the `embed-resource` crate. Other
 //! targets build as before.
@@ -112,7 +112,10 @@ fn warn_if_no_windres() {
         return;
     }
     let tool = format!("{arch}-w64-mingw32-windres");
-    if std::process::Command::new(&tool).arg("--version").output().is_err() {
+    // The build script asks whether MinGW's windres is there (`clippy.toml`'s rule is about the program and its tests).
+    #[allow(clippy::disallowed_methods)]
+    let found = std::process::Command::new(&tool).arg("--version").output().is_ok();
+    if !found {
         println!("cargo:warning={tool} not found: castor.exe is built without its icon resource (install MinGW's binutils or set RC)");
     }
 }
@@ -130,7 +133,7 @@ fn main() {
     fs::write(out.join("castor.ico"), ico()).expect("write castor.ico");
     // Resource 1 is the lowest id: the icon Explorer shows.
     let rc = out.join("castor.rc");
-    // The process's manifest (RT_MANIFEST = 24, id 1): the common controls' version 6, as the original's has, so
+    // The process's manifest (RT_MANIFEST = 24, id 1): the common controls' version 6, so
     // the native controls and dialogs the program shows (the printing status window, the driver's dialogs) take the
     // system's visual styles. Nothing else is declared: the program sets its DPI awareness itself, in code.
     fs::copy("comctl6.manifest", out.join("comctl6.manifest")).expect("copy comctl6.manifest");

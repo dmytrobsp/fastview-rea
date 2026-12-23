@@ -1,10 +1,10 @@
 <#
-hyperv.ps1 - clone.sh on a Windows host: runs of the original and ours in throwaway Hyper-V clones.
+hyperv.ps1 - clone.sh on a Windows host: runs of CASTOR in throwaway Hyper-V clones.
 
   hyperv.ps1 new                     a differencing disk on the base VM (hyperv-base.ps1), boot, wait for the desktop,
                                      refresh the harness scripts and push ours; ready in about a minute (FV_GPU=1: see below)
-  hyperv.ps1 run o|u "<keys>" [record]
-                                     drive.ps1 in the clone: the original (o) or ours (u, in its software runner),
+  hyperv.ps1 run u "<keys>" [record]
+                                     drive.ps1 in the clone: ours (u, in its software runner),
                                      maximised first (not with FV_NOMAX=1), with records\<record> (WIN_1999.cfg by
                                      default, "none" for none; a lone "-" is eaten by powershell.exe -File); FV_FRESH=1 first drops its saved state (a first run);
                                      every SHOT named in the keys lands in $env:FV_SHOTS
@@ -29,10 +29,11 @@ preferred, FV_GPU_NAME = a part of its name or PCI path picks another; MMIO spac
 display driver copied into the guest, a restart, the guest device checked OK; about 5 minutes and 7 GB of overlay, the
 clone is on the host GPU only as far as the host driver allows it). The clone remembers it (a `gpu` line in its state
 file): `run u` then starts ours without -Soft, on its GPU runner, and prints the OpenGL modules the process loaded
-(FV_GPU=0 on a call: the software runner; FV_GPU=1 on a clone without the partition: an immediate error). FV_ORIG and FV_RECORDS belong to hyperv-base.ps1: the original and the
-records are in the base, a clone inherits them. Needs membership in "Hyper-V Administrators"; no elevation.
+(FV_GPU=0 on a call: the software runner; FV_GPU=1 on a clone without the partition: an immediate error). FV_RECORDS
+belongs to hyperv-base.ps1: the records are in the base, a clone inherits them. Needs membership in "Hyper-V
+Administrators"; no elevation.
 
-Layout in the guest as clone.sh: C:\Users\tbuser\fv-test\{FastView5,harness,records,out,ours}. A clone has no network
+Layout in the guest as clone.sh: C:\Users\tbuser\fv-test\{harness,records,out,ours}. A clone has no network
 adapter. Run it as: powershell -NoProfile -ExecutionPolicy Bypass -File tools\vm\hyperv.ps1 <command> ...
 Arguments: give a command with quotes or /options as ONE argument; from Git Bash in single quotes, from PowerShell
 without embedded double quotes (see docs/agents/windows-testing.md, "Calling it").
@@ -348,7 +349,7 @@ function New-Clone {
         Get-VMNetworkAdapter -VM $vm | Remove-VMNetworkAdapter
         Set-VMProcessor -VM $vm -Count 4
         Set-VMMemory -VM $vm -DynamicMemoryEnabled $false
-        Set-VM -VM $vm -AutomaticCheckpointsEnabled $false -AutomaticStopAction TurnOff -Notes (EnvOr 'FV_PURPOSE' 'fastview-rea: runs of the original and ours')
+        Set-VM -VM $vm -AutomaticCheckpointsEnabled $false -AutomaticStopAction TurnOff -Notes (EnvOr 'FV_PURPOSE' 'castor: test runs')
         Set-VMVideo -VM $vm -HorizontalResolution 1280 -VerticalResolution 800 -ResolutionType Single
         Set-VMFirmware -VM $vm -EnableSecureBoot On -SecureBootTemplate MicrosoftWindows
         Enable-VMIntegrationService -VM $vm -Name 'Guest Service Interface'
@@ -382,9 +383,9 @@ try {
     switch ($Action) {
         'new' { New-Clone }
         'run' {
-            if ($Rest.Count -lt 2 -or $Rest[0] -notin 'o', 'u') { Fail 'usage: hyperv.ps1 run o|u "<keys>" [record]' }
+            if ($Rest.Count -lt 2 -or $Rest[0] -ne 'u') { Fail 'usage: hyperv.ps1 run u "<keys>" [record]' }
             $name = Get-CloneName; $cred = Get-Cred
-            $who = $Rest[0]; $keys = $Rest[1]; $rec = if ($Rest.Count -gt 2) { $Rest[2] } else { 'WIN_1999.cfg' }
+            $keys = $Rest[1]; $rec = if ($Rest.Count -gt 2) { $Rest[2] } else { 'WIN_1999.cfg' }
             if (-not $env:FV_NOMAX) { $keys = "% ;x;;$keys" }
             # FV_GPU=1 (a clone made with it): ours on the host GPU's partition, not in its software runner; its loaded
             # modules are listed after the run (opengl32 and the vendor's OpenGL driver show the path).
@@ -392,23 +393,20 @@ try {
             # the partition fails at once (ours' GPU start would fail there and hang its launcher).
             $cloneGpu = Test-CloneGpu
             if ($env:FV_GPU -eq '1' -and -not $cloneGpu) { Fail 'FV_GPU=1: this clone has no GPU partition (made without FV_GPU=1?); hyperv.ps1 rm, then new with FV_GPU=1' }
-            $gpu = ($who -eq 'u') -and $cloneGpu -and ($env:FV_GPU -ne '0')
+            $gpu = $cloneGpu -and ($env:FV_GPU -ne '0')
             $glFile = '_glmods.txt'
             # The module list is taken before a trailing CLOSE (the process is gone after it).
             if ($gpu) { $keys = if ($keys -match ';\s*CLOSE\s*$') { ($keys -replace ';\s*CLOSE\s*$', ";MODULES $glFile;CLOSE") } else { "$keys;MODULES $glFile" } }
-            $exe = if ($who -eq 'o') { "$G\FastView5\FastView.exe" } else { "$G\ours\castor.exe" }
+            $exe = "$G\ours\castor.exe"
             $open = if ($rec -notin '-', '--', 'none') { "$G\records\$rec" } else { '' }
-            $out = Invoke-Command -VMName $name -Credential $cred -ArgumentList $G, $exe, $open, (($who -eq 'u') -and -not $gpu), $keys, $who, ([bool]$env:FV_FRESH) -ScriptBlock {
-                param($G, $exe, $open, $soft, $Keys, $Who, $Fresh)
+            $out = Invoke-Command -VMName $name -Credential $cred -ArgumentList $G, $exe, $open, (-not $gpu), $keys, ([bool]$env:FV_FRESH) -ScriptBlock {
+                param($G, $exe, $open, $soft, $Keys, $Fresh)
                 Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
                 $H = "$G\harness"
                 # OneDrive's setup window takes the foreground in a fresh clone, and the keys act on it.
                 Stop-Process -Name OneDrive, OneDriveSetup -Force -ErrorAction SilentlyContinue
                 & powershell -NoProfile -ExecutionPolicy Bypass -File "$H\cleanup.ps1" *> $null
-                if ($Fresh) {
-                    if ($Who -eq 'o') { Get-ChildItem HKCU:\Software | Get-ChildItem | Where-Object PSChildName -like '*FastView' | Remove-Item -Recurse }
-                    else { Remove-Item -Recurse -Force "$env:APPDATA\fastview-rea", "$env:APPDATA\castor" -ErrorAction SilentlyContinue }
-                }
+                if ($Fresh) { Remove-Item -Recurse -Force "$env:APPDATA\fastview-rea", "$env:APPDATA\castor" -ErrorAction SilentlyContinue }
                 # drive.ps1 is called directly with an ARRAY of arguments: it forwards $args as text, so a hashtable
                 # (-Soft:True, which keys.ps1 rejects) or a nested `powershell -Command "..."` (which loses the
                 # quotes inside -Keys) would break it.
@@ -443,7 +441,7 @@ try {
                 # any other code of the guest's powershell (or one that does not fit an exit code) is 4.
                 $c = [int64]$out.Code
                 $code = if ($c -eq 3 -or $c -eq 124) { [int]$c } else { 4 }
-                Fail "run ${who}: failed in the clone (code $c; the log above says why; 3 = the program died or showed no window, no key was sent; 124 = timeout)" $code
+                Fail "run u: failed in the clone (code $c; the log above says why; 3 = the program died or showed no window, no key was sent; 124 = timeout)" $code
             }
         }
         'push' {

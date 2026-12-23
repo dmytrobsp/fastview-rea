@@ -10,7 +10,7 @@
 //! different languages (or load different user files) do not interfere; **a test that touches the language must hold
 //! an [`isolate`] guard**. (Design 6.1 first said thread-local; process-wide is the ruling of the controller, round 2.)
 //!
-//! * [`tr`] / [`tr_args`] translate a key into the current language; a key missing there falls back to English, a key
+//! * [`tr`] / [`tr_args`] (and [`tr_with`], text arguments, for the core's composed messages) translate a key into the current language; a key missing there falls back to English, a key
 //!   missing everywhere comes back as itself (and panics in unit tests, so a typo is found; see [`allow_missing`]).
 //! * [`set_language`] / [`language`] / [`available_languages`]; shipped are `uk` (the default) and `en`.
 //! * [`load_user_languages`] sets the user's `<code>.ftl` files from folders: a shipped code overrides that language
@@ -302,6 +302,19 @@ pub fn tr_args(key: &str, args: &[(&str, Arg)]) -> String {
     tr_try(key, Some(args)).unwrap_or_else(|| missing(key))
 }
 
+/// [`tr_args`] as the core's composed messages call it (`fvb_core::TrArgs`, #375): `err.text(&i18n::tr_with)`. A
+/// numeric parameter stays a number for Fluent (plural and number variants).
+pub fn tr_with(key: &str, args: &[(&str, fvb_core::TrArg)]) -> String {
+    let args: Vec<(&str, Arg)> = args
+        .iter()
+        .map(|(k, v)| match v {
+            fvb_core::TrArg::Str(s) => (*k, Arg::from(*s)),
+            fvb_core::TrArg::Num(n) => (*k, Arg::Num(*n)),
+        })
+        .collect();
+    tr_args(key, &args)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -509,5 +522,131 @@ mod tests {
         assert_eq!(tr_args("hello", &[("name", "Ola".into())]), "Cześć, Ola!");
         let codes: Vec<String> = available_languages().into_iter().map(|(c, _)| c).collect();
         assert_eq!(codes, ["uk", "en", "de", "pl"]);
+    }
+
+    /// #375: the core's composed texts are single messages with parameters. The shipped languages give the texts as
+    /// before (the formula errors, the merged record's header, the differential channel names), and a user language
+    /// puts the parts in its own order.
+    #[test]
+    fn composed_messages_take_their_parts_as_parameters() {
+        use fvb_core::clipdata::{merged_header, HeaderSide};
+        use fvb_core::expr::{ExprError, FormulaError};
+        use fvb_core::quick::{differential, Arm, Braking, GroupComp, Reduction};
+        let _g = isolate();
+        let err = |error| FormulaError { formula: "rms:(1)".into(), error }.text(&tr_with);
+        let nd = || ExprError::NotDefined { owner: "X".into(), ident: "y".into() };
+        let side = HeaderSide { title: "rec_a.cfg", station: "S-7", block: "1", start: "11/03/2025, 09:41:07.123456", comment: "c" };
+        let header = || merged_header(&side, &side, &tr_with);
+        let arms = [Arm { currents: vec!["Ia".into()], reductions: vec![Reduction::Priv { k: "1".into() }], group: "11".into(), remove_i0: false }];
+        let names = || {
+            let g = differential(1, &arms, &GroupComp::None, &Braking::Max, &[], &tr_with);
+            g.channels.into_iter().map(|(n, _)| n).collect::<Vec<_>>()
+        };
+        // Three phases with a group method: the arms' turned currents.
+        let three = [Arm { currents: vec!["Ia".into(), "Ib".into(), "Ic".into()], ..arms[0].clone() }];
+        let turned = || differential(3, &three, &GroupComp::Posl, &Braking::Max, &[], &tr_with).channels[3].0.clone();
+        assert_eq!(err(ExprError::UnexpectedEof), "rms:(1): Синтаксична помилка у формулі");
+        assert_eq!(err(ExprError::ArgCount("rms", 1, 2)), "Неправильна кількість змінних: 'rms:(1)'");
+        assert_eq!(err(ExprError::BadChannelName("q".into())), "Ім'я каналу задано неправильно.");
+        assert_eq!(err(nd()), "X: 'y' -  не визначено");
+        let side_uk = |n: u8| format!("{n}) Осцилограма {n}\r\nІм'я осцилограми: rec_a.cfg\r\nСтанція:S-7\r\nНомер реєстратора: 1\r\nПочаток запису: 11/03/2025, 09:41:07.123456\r\nКоментар: \r\nc\r\n");
+        assert_eq!(header(), format!("CASTOR, Об'єднана осцилограма\r\nВихідні осцилограми: \r\n{}\r\n{}", side_uk(1), side_uk(2)));
+        assert_eq!(names(), ["Ia плече 1 прив.", "Ia диф.", "Ia гальм."]);
+        assert_eq!(turned(), "Ia плече 1 прив. пов.");
+        set_language("en");
+        assert_eq!(err(ExprError::NeedsChannel("rms")), "The function argument must be a channel: 'rms:(1)'");
+        assert_eq!(err(nd()), "X: 'y' -  is not defined");
+        assert!(header().starts_with("CASTOR, Merged record\r\nSource records: \r\n1) Record 1\r\nRecord name: rec_a.cfg\r\nStation:S-7\r\n"), "{}", header());
+        assert_eq!(names(), ["Ia arm 1 scaled", "Ia diff.", "Ia rest."]);
+        assert_eq!(turned(), "Ia arm 1 scaled rotated");
+        // A translator's language with another word order.
+        let dir = tempfile::tempdir().unwrap();
+        let de = "formula-message-syntax = Syntaxfehler in { $formula }\n\
+                  formula-message-not-defined = { $ident } ist in { $owner } nicht definiert\n\
+                  merge-header-name-line = { $value } (Name)\n\
+                  merge-header-record-line = { $n ->\n    [1] Erste Aufzeichnung\n   *[other] Aufzeichnung { $n }\n}\n\
+                  quick-channel-reduced = { $arm ->\n    [1] Erster Arm\n   *[other] Arm { $arm }\n}: I{ $phase } skaliert\n";
+        std::fs::write(dir.path().join("de.ftl"), de).unwrap();
+        load_user_languages(&[dir.path().to_owned()]);
+        set_language("de");
+        assert_eq!(err(ExprError::UnexpectedEof), "Syntaxfehler in rms:(1)");
+        assert_eq!(err(nd()), "y ist in X nicht definiert");
+        assert!(header().contains("\r\nrec_a.cfg (Name)\r\nStation:S-7\r\n"), "{}", header());
+        // The numbers reach Fluent as numbers: a selector on them takes its numeric variant.
+        assert_eq!(names()[0], "Erster Arm: Ia skaliert");
+        assert!(header().contains("\r\nErste Aufzeichnung\r\n") && header().contains("\r\nAufzeichnung 2\r\n"), "{}", header());
+        // The template tells the translator the parameters.
+        let t = user::template_text();
+        assert!(t.contains("formula-message-not-defined = { $owner }: '{ $ident }' -  is not defined"), "{t}");
+        assert!(t.contains("{ $value } the line's value"), "{t}");
+    }
+
+    /// Every key of the shipped languages is read by the program: as a literal in its source or the engine's, or
+    /// under a prefix the code builds keys from at run time. A key nobody reads is a string a translator translates and nobody sees.
+    /// Test code does not count: a key only a test reads is still a key the program never shows.
+    #[test]
+    fn every_shipped_key_is_read_by_the_program() {
+        // Keys built at run time: the finder's month and weekday names; the ribbon's tips (`tip-<id>-title|desc`) and
+        // their previews (`tip-preview-<id>-title|desc`), which must name an id the code spells as a literal.
+        const BUILT: [&str; 2] = ["finder-month-", "finder-weekday-"];
+        /// The source without its test code: a file of tests is left out; a top-level `#[cfg(test)]` item
+        /// (a module, a `mod x;`) is cut from its attribute to its closing `}` in the first column.
+        fn strip_tests(text: &str) -> String {
+            let mut out = String::new();
+            let mut lines = text.lines();
+            while let Some(line) = lines.next() {
+                if line.trim_end() != "#[cfg(test)]" || line.starts_with(' ') {
+                    out.push_str(line);
+                    out.push('\n');
+                    continue;
+                }
+                // The item: one line when it ends with `;` or closes itself, else up to a lone `}`.
+                let Some(first) = lines.next() else { break };
+                let first = first.trim_end();
+                if !(first.ends_with(';') || (first.contains('{') && first.ends_with('}'))) {
+                    for l in lines.by_ref() {
+                        if l.trim_end() == "}" {
+                            break;
+                        }
+                    }
+                }
+            }
+            out
+        }
+        fn sources(dir: &std::path::Path, out: &mut String) {
+            for e in std::fs::read_dir(dir).unwrap() {
+                let p = e.unwrap().path();
+                if p.is_dir() {
+                    if p.file_name().is_some_and(|n| n != "tests") {
+                        sources(&p, out);
+                    }
+                } else if p.extension().is_some_and(|x| x == "rs") && !p.file_stem().unwrap().to_string_lossy().ends_with("tests") {
+                    out.push_str(&strip_tests(&std::fs::read_to_string(&p).unwrap()));
+                }
+            }
+        }
+        // The program's own source and the engine's, which names its messages' keys.
+        let here = std::path::Path::new(env!("CARGO_MANIFEST_DIR"));
+        let mut src = String::new();
+        for dir in [here.join("src"), here.join("../fvb-core/src")] {
+            sources(&dir, &mut src);
+        }
+        let literal = |s: &str| src.contains(&format!("\"{s}\""));
+        let mut unread = Vec::new();
+        for (code, text) in [("en", EN), ("uk", UK)] {
+            let keys = text.lines().filter_map(|l| l.split_once('=').map(|(k, _)| k.trim_end())).filter(|k| {
+                !k.is_empty() && k.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+            });
+            for key in keys {
+                let tip_id = key
+                    .strip_prefix("tip-preview-")
+                    .or_else(|| key.strip_prefix("tip-"))
+                    .and_then(|r| r.strip_suffix("-title").or_else(|| r.strip_suffix("-desc")));
+                if !(literal(key) || BUILT.iter().any(|b| key.starts_with(b)) || tip_id.is_some_and(literal)) {
+                    unread.push(format!("{code}: {key}"));
+                }
+            }
+        }
+        assert!(unread.is_empty(), "keys no code reads: {unread:?}");
     }
 }

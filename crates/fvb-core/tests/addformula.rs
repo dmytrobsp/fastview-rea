@@ -1,4 +1,4 @@
-//! The formula dialog's templates (DIALOG 359, `fvb_core::addformula`): every
+//! The formula dialog's templates (`fvb_core::addformula`): every
 //! leaf's formula, built from its form's initial state, evaluates on a real
 //! record as a computed channel.
 
@@ -25,7 +25,7 @@ fn every_template_evaluates() {
         let batch = [("X".to_string(), f.clone())];
         let out = evaluate_batch(&osc, &[], &batch, false).unwrap_or_else(|e| panic!("{label} ({dialog}) {f}: {e}"));
         assert_eq!(out[0].samples.len(), osc.time.len(), "{label}");
-        // A template's trailing `[...]` is its unit (`0x415bd0`, step 1).
+        // A template's trailing `[...]` is its unit (step 1).
         if let Some(u) = f.strip_suffix(']').and_then(|s| s.rfind('[').map(|i| &s[i + 1..])) {
             assert_eq!(out[0].unit, u, "{label}");
         }

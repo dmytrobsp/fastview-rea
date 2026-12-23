@@ -1,8 +1,7 @@
-//! Clean-room vector icons for the ribbon, drawn with the egui painter.
+//! Vector icons for the ribbon, drawn with the egui painter.
 //!
-//! These are original line-art icons that evoke the roles of the corresponding
-//! original commands; the proprietary toolbar bitmaps are *not* embedded (they
-//! are kept local, never redistributed — see `.gitignore`).
+//! These are our own line-art icons, each evoking the role of its command; no
+//! bitmap artwork is embedded.
 
 use crate::dpi::img;
 use eframe::egui::{self, Color32, Pos2, Rect, Shape, Stroke, Vec2};
@@ -16,7 +15,7 @@ pub enum Icon {
     Invert,
     RemoveDc,
     Params,
-    /// Print preview (our drawings for MFC's preview category).
+    /// Print preview (our drawings for the preview's ribbon category).
     ZoomIn,
     ZoomOut,
     Pages,
@@ -163,8 +162,7 @@ pub fn paint(painter: &egui::Painter, rect: Rect, icon: Icon, color: Color32) {
     }
 }
 
-/// The glyphs of the channel context menu's small row icons (our drawings; the original's image list is not
-/// reproduced).
+/// The glyphs of the channel context menu's small row icons (our own drawings).
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mini {
     Reset,

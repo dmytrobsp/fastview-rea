@@ -16,6 +16,12 @@ pub const ICON: Color32 = Color32::from_rgb(0x3B, 0x43, 0x50);
 pub const LINE: Color32 = Color32::from_rgb(0xB3, 0xB3, 0xB3);
 /// The pale outline of a button, a drop-down and the slider at rest.
 pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xE1);
+/// The border between two channel lanes and the divider between the channel panel and the plot (#454): the palette's
+/// strongest colour, the text colour (there is one light palette, no dark theme), so a border is never mistaken for a
+/// lane's light [`ZERO_LINE`] and the divider stands apart from the grey [`GRID`] lines.
+pub const LANE_BORDER: Color32 = TEXT;
+/// A lane's zero line: light, under the curves.
+pub const ZERO_LINE: Color32 = Color32::from_rgb(200, 200, 200);
 /// The plot grid.
 #[allow(dead_code)] // read by the lanes unit (h)
 pub const GRID: Color32 = Color32::from_rgb(0xD8, 0xD8, 0xD8);
@@ -90,7 +96,7 @@ impl Palette {
 /// space, `dst + (src − dst)·a/255`): premultiplied in gamma space, which
 /// egui's blending then reproduces. `Color32::from_rgba_unmultiplied`
 /// premultiplies in linear light instead, which brightens the colour and
-/// clamps where layers overlap (VM: the diagram fills, L9.224).
+/// clamps where layers overlap (the diagram fills).
 pub const fn alpha(r: u8, g: u8, b: u8, a: u8) -> Color32 {
     const fn m(c: u8, a: u8) -> u8 {
         ((c as u32 * a as u32 + 127) / 255) as u8
@@ -237,7 +243,7 @@ mod alpha_tests {
         (c.r() as f32 + dst.0 * k, c.g() as f32 + dst.1 * k, c.b() as f32 + dst.2 * k)
     }
 
-    /// The VM's differential plane (L9.224): the green, magenta and cyan
+    /// The differential plane as GDI+ paints it: the green, magenta and cyan
     /// fills at 50/255 stacked over white, last → first.
     #[test]
     fn alpha_stacks_as_gdiplus() {

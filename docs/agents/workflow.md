@@ -1,9 +1,8 @@
 # How work is done on CASTOR
 
 The full workflow behind [AGENTS.md](../../AGENTS.md): where things stand, the queue, running a milestone, a unit
-from brief to merge, recording what the original does, verifying, committing. Runs of the original and of ours on
-Windows have their own page: [windows-testing.md](windows-testing.md). The approach follows the maintainer's other
-project, adapted.
+from brief to merge, recording decisions, verifying, committing. Runs of ours on Windows have their own page:
+[windows-testing.md](windows-testing.md). The approach follows the maintainer's other project, adapted.
 
 ## Where things stand
 
@@ -17,33 +16,33 @@ Read, in this order:
 4. `git log --oneline -20`, `git status`, `python3 tools/milestone/milestone.py ls`, the latest CI runs
    (`gh run list -L 5`).
 
-Never re-run a unit the ledger or `git log` shows done. What the original does is in
-[docs/original/](../original/README.md); older history in `docs/history/`.
+Never re-run a unit the ledger or `git log` shows done.
 
 ## The queue: GitHub Issues
 
-Everything to do is an issue; nothing is queued in a file — not in the record of the original, not in a plan.
+Everything to do is an issue; nothing is queued in a file — not in a doc, not in a plan.
 
 - **Milestones**: one per coming release (`0.4.0`, …) plus `later`. When a release milestone is open, take its
   issues. When none is open, don't pick from `later` on your own: propose a milestone (a few related issues, and why
   they go together); the maintainer decides.
-- **Labels**: the kind (`bug`, `minor`, `feature`, `known-issue`, `improvement` — a deliberate difference from the
-  original); `area:*` (ui, diagrams, formats, formulas, omp, print, scaling, windows, tools, docs, ci); `size:s` / `size:m` /
-  `size:l` (`l` needs a design first); `needs-vm` (needs a run of the original in a Windows clone); `needs-user` (a
-  decision only the maintainer can make); `process` (how the work gets done); `triage` (a report nobody has looked at
-  yet — the issue forms set it); `accepted` (closed: a difference the maintainer accepted, see below).
+- **Labels**: the kind (`bug`, `minor`, `feature`, `known-issue` — a known limitation, `improvement` — a deliberate
+  change to how CASTOR behaves); `area:*` (ui, diagrams, formats, formulas, omp, print, scaling, windows, tools, docs,
+  ci); `size:s` / `size:m` / `size:l` (`l` needs a design first); `needs-vm` (needs a run in a Windows clone);
+  `needs-user` (a decision only the maintainer can make); `process` (how the work gets done); `triage` (a report
+  nobody has looked at yet — the issue forms set it); `accepted` (closed: a limitation the maintainer accepted, see
+  below).
   `-label:triage` is the curated queue.
 - **Commits that fix an issue** say `Fixes #N` (the pull request too).
-- **New items** — a residual difference from the original, a bug found on the way, a review finding outside the
-  unit's scope, a wish the maintainer adds — become issues with public wording. Only the controller files them; for
-  a batch, show the maintainer the drafts first. A residual is never left as a line in the record: the entry links
-  the issue (`Residual: #N`).
-- **Decisions live in docs, issues are their entry points.** A deliberate improvement is recorded in
-  [IMPROVEMENTS.md](../IMPROVEMENTS.md) by the pull request that makes it (the original's behaviour, ours, the
-  reason, the issue). A difference the maintainer accepts — hard to fix for little benefit, almost invisible — is
-  recorded in [ACCEPTED-DIFFERENCES.md](../ACCEPTED-DIFFERENCES.md) (what differs, where it shows, why it isn't fixed, the decision with its
-  date), and its issue is closed as not planned with the `accepted` label and a link to the entry. Only the
-  maintainer accepts a difference; agents propose.
+- **New items** — a residual a unit leaves, a bug found on the way, a review finding outside the unit's scope, a wish
+  the maintainer adds — become issues with public wording. Only the controller files them; for a batch, show the
+  maintainer the drafts first. A residual is never left as a line in a doc: the doc links the issue
+  (`Residual: #N`).
+- **Decisions live in docs, issues are their entry points.** A change of behaviour is explained by the pull request
+  that makes it (what CASTOR did, what it does now, the reason, the issue) and by the code's comments and tests; a
+  large one by its design in [docs/design/](../design/README.md). A limitation the maintainer accepts — hard to lift
+  for little benefit, or out of scope — is a line in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md) (what CASTOR does not do,
+  why, the issue), and its issue is closed as not planned with the `accepted` label and a link to the line. Only the
+  maintainer accepts a limitation; agents propose.
 - **User reports** (often in Ukrainian or Russian) stay open as filed; the controller splits them into issues it can
   work, links them, and doesn't close or comment on the reporter's issue without the maintainer.
 
@@ -59,7 +58,7 @@ questions at the start and looks again at the end.
 - **A `size:l` issue is designed before it is built** ([Designing a large issue](#designing-a-large-issue)): it gets
   its own milestone, or its design is approved before the milestone's first dispatch.
 - **The controller** is the only agent that talks to the maintainer, pushes, opens or edits pull requests, files
-  issues, or writes the record of the original, IMPROVEMENTS.md and the ledger. It plans units and their order, writes
+  issues, or writes KNOWN-LIMITS.md and the ledger. It plans units and their order, writes
   briefs, dispatches implementers and reviewers, answers implementers' questions, runs the merge gate, the final
   review and the report. It keeps its own context lean: short reports, details in scratch files.
 - **Agent ids**: the controller keeps every background agent's id in its scratch folder (`agents.md`: unit, role, id),
@@ -73,11 +72,11 @@ questions at the start and looks again at the end.
   the round done. A notice saying an agent is "waiting on its own background work" means its run is still open: stop
   its leftovers (or have it stop them) before sending it new work.
 - **How many at once**: three implementers that build; at most three Windows clones exist at once (each 6.5 GB of
-  RAM; `<claim tool> slot status` shows the room), so units needing the original's runs are staggered.
+  RAM; `<claim tool> slot status` shows the room), so units needing clone runs are staggered.
 - **The model, chosen per dispatch and always named** (an omitted model silently inherits the session's most
   expensive one):
   - **mechanical** work — a clear spec, one or two files, constants, a batch of similar edits: the fast, cheap model;
-  - **integration and judgment** — several files, reading the original, debugging, clone runs: the standard model;
+  - **integration and judgment** — several files, debugging, clone runs: the standard model;
   - **reviews, the final review, design and fix rounds 4–5**: the most capable model.
   Fewer turns beat a cheaper token: escalate as soon as an implementer is stuck rather than letting it loop.
 - **Rulings, not stalls.** A decision the controller makes without the maintainer — a conflict, an ambiguity, a
@@ -90,7 +89,7 @@ questions at the start and looks again at the end.
 
 1. Agree on the milestone's issues: proposed by the controller when none is open, decided by the maintainer.
 2. The controller reads every issue, its history and the code it touches, then brings, in one message, every question
-   the milestone needs answered (behaviour, a deliberate improvement or not, `needs-user` items) and its batching:
+   the milestone needs answered (behaviour, `needs-user` items) and its batching:
    which units run at once because they touch separate code, which wait for another, which small items are bundled
    into one unit, which model each unit gets, and why. A `size:l` issue is raised here: it moves to a milestone of its
    own, or gets its design first.
@@ -103,10 +102,10 @@ A `size:l` issue (a feature, a subsystem, anything the maintainer wants to shape
 
 1. **Brainstorm** with the maintainer: one question at a time, each with the controller's recommendation; a small
    visual question gets one concrete proposal in prose rather than a list of options. Think through how a click or a
-   key reaches the behaviour before ruling on selection or focus. What the original does is read first (binary,
-   clone), so questions are about choices, not facts.
-2. **Design** in `docs/design/<date>-<topic>.md`: the intent in the maintainer's words, what the original does
-   (prose, addresses as references), goals, non-goals, constraints (the hard rules that bind it), how it will be
+   key reaches the behaviour before ruling on selection or focus. How CASTOR behaves today is read first (the code,
+   a headless dump, a clone), so questions are about choices, not facts.
+2. **Design** in `docs/design/<date>-<topic>.md`: the intent in the maintainer's words, how CASTOR behaves today,
+   goals, non-goals, constraints (the hard rules that bind it), how it will be
    verified (UNIT, VM), and what is decided, what is guessed and what is open.
 3. **A builder's read**: a fresh agent, on the most capable model, reads the design as the one who would build it and
    lists its questions and gaps; the answers go into the design under "Answers for the builder".
@@ -130,19 +129,17 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    (`<scratch>/<milestone>/<unit>/report.md`), not the brief's text. The report file is the unit's memory: every round
    appends to it, a resumed or replaced implementer reads it first, and the reviewer gets it with the brief. The brief
    holds: the issue(s) and the maintainer's answers; the worktree, branch and the main checkout's absolute path
-   (`extracted/` and `CLAUDE.local.md` are only there); the hard rules of AGENTS.md (publishing, user data, shell,
-   identity and trailer, guard); the clone rules of [windows-testing.md](windows-testing.md) with the unit's own
-   `FV_CLONE` file; and the limits: **never `git push`, never `gh pr` / `gh issue` writes, never edit the record of
-   the original, ACCEPTED-DIFFERENCES.md or the milestone ledger** (the report carries the drafts), never run
-   `milestone.py`, **never dispatch subagents** (no reviewers of its own: the review is the controller's); and the
-   background rule: **every background command and Monitor ended before the final message**, stdin closed on any
-   command that might read it, and a refused hand-back answered with SendMessage to the controller. A deliberate
-   improvement adds its own IMPROVEMENTS.md entry in the unit. The controller records the base commit and starts the
-   report watchdog (above).
-2. **Implementation.** Reproduce first (headless or in a clone); read the original in its binary where behaviour must
-   be matched; the test that fails without the fix (shown failing, by reverting the fix); `tools/gates.sh` →
-   GATES-OK; one commit per logical step. The implementer reviews its own diff before reporting, but that never
-   replaces the independent review.
+   (`CLAUDE.local.md` is only there); the hard rules of AGENTS.md (publishing, user data, shell, identity and trailer,
+   guard); the clone rules of [windows-testing.md](windows-testing.md) with the unit's own `FV_CLONE` file; and the
+   limits: **never `git push`, never `gh pr` / `gh issue` writes, never edit KNOWN-LIMITS.md or the milestone
+   ledger** (the report carries the drafts), never run `milestone.py`, **never dispatch subagents** (no reviewers of
+   its own: the review is the controller's); and the background rule: **every background command and Monitor ended
+   before the final message**, stdin closed on any command that might read it, and a refused hand-back answered with
+   SendMessage to the controller. A change users see updates the docs that describe it (README.md, a design) in the
+   unit. The controller records the base commit and starts the report watchdog (above).
+2. **Implementation.** Reproduce first (headless or in a clone); the test that fails without the fix (shown failing,
+   by reverting the fix); `tools/gates.sh` → GATES-OK; one commit per logical step. The implementer reviews its own
+   diff before reporting, but that never replaces the independent review.
 3. **The report** — appended to the report file (each round under its own heading); the message back to the
    controller is only the status line and the file's path. The unit is not done while anything below is open:
    - **Status**, one of four:
@@ -160,12 +157,12 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    - **Follow-ups**: out-of-scope items found, each as a draft issue (title, a few lines, public wording).
    - **Dropped**: true nits only, one line each with why.
    - **Verified how**: UNIT (tests), VM (a clone run, what was seen), NOT (not exercised, and why).
-   - **Drafts**: the pull request body (the record entry in prose — what the original does with addresses as
-     references, what ours did, what it does now, how it was checked — and "Improvements over the original" where
-     any: the original's behaviour, ours, the reason).
+   - **Drafts**: the pull request body (in prose: what CASTOR did, what it does now and why, how it was checked),
+     and a KNOWN-LIMITS.md line where the unit leaves a limitation for the maintainer to accept.
 4. **Controller's check.** The controller runs the publish guard and the user-data check over every new commit and
    the body (`git log -p` of the range and the body in a scratch folder, compared field by field and line by line
-   against the users' records — any value taken from one is a finding, however generic it looks), then pushes
+   against the users' records, where `CLAUDE.local.md` says they are kept — any value taken from one is a finding,
+   however generic it looks), then pushes
    (`git push -u origin <unit branch>`) and opens or updates the pull request (`--base milestone/NAME`, `Fixes #N`,
    milestone set). CI runs on it, and the controller reads that run's result before each review and re-review (`gh pr checks`; a conflicting pull request runs no CI — merge the milestone tip first): a red platform the unit's own Linux gates can't show (a Windows runtime difference, once) goes into the next fix round. The controller doesn't judge the code here: that is the review's job.
 5. **Task review** by an independent reviewer — never the implementer, never a reviewer the implementer dispatched,
@@ -173,7 +170,7 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    - The controller writes a **review package** (the commit list, `git diff --stat` and `git diff -U10` for
      BASE..HEAD, BASE being the commit recorded before dispatch — never `HEAD~1`) to a file and gives the reviewer
      its path, the brief and the report file. The package never enters the controller's context.
-   - Two verdicts are required: **fidelity and spec** (does it do what the issue and the original require — nothing
+   - Two verdicts are required: **spec** (does it do what the issue and the maintainer's answers require — nothing
      missing, extra or misunderstood) and **quality** (correct, tested — each test failing without its fix —, no
      publishing breach), with findings graded Critical / Important / Minor, each with file:line.
    - The controller never pre-judges: no "don't flag X" in a reviewer's prompt.
@@ -183,7 +180,7 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    new breakage in the fix diff joins the list; observations outside it go to the ledger). Rounds 1–3 resume the
    same implementer with the findings verbatim; rounds 4–5 go to a fresh implementer on a more capable model ("a
    prior implementer tried N times; read the report file"). **The implementer checks each finding before acting
-   on it**: it verifies the claim against the code and, where it concerns the original, against the binary; a
+   on it**: it verifies the claim against the code (and, where it concerns a run, in a clone); a
    finding it believes wrong it answers in its report — "not a defect, because …", with the evidence — instead of
    complying. The controller rules on a disputed finding (a ledger line; the re-reviewer sees both sides); agreement
    for its own sake is not a fix. After round 5 the controller adjudicates each open
@@ -194,8 +191,8 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    1. the pull request's head equals the local unit branch; CI green on it;
    2. `milestone.py gate NAME UNIT`; `tools/gates.sh` in the gate worktree on the merge result;
    3. `git push origin milestone/NAME` from the main checkout (GitHub marks the pull request merged);
-   4. the record entry (`docs/original/`) and the ledger line (`<unit>: complete (a..b, review clean)` or with the
-      parked count), committed on `main`; the follow-up issues filed; `milestone.py rm NAME UNIT`.
+   4. the ledger line (`<unit>: complete (a..b, review clean)` or with the parked count), and a KNOWN-LIMITS.md line
+      the maintainer accepted, committed on `main`; the follow-up issues filed; `milestone.py rm NAME UNIT`.
    A red gate: `ungate`, the unit goes back to its implementer (it merges the milestone tip into its branch and
    fixes it); a conflict the same way.
 
@@ -205,27 +202,25 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
    by a fresh reviewer on the most capable model, pointed at the ledger's deferred minors and parked findings to
    triage. Its findings go to **one** fix implementer as a single list, then **one** scoped re-review; residual
    findings are adjudicated as in the breaker. No second fix wave: what is left goes to the maintainer.
-2. The checks: `tools/gates.sh`, the Windows test executable run in a clone, ours against the original in a clone
-   for each fixed issue's scenario.
+2. The checks: `tools/gates.sh`, the Windows test executable run in a clone, ours in a clone for each fixed
+   issue's scenario.
 3. **The milestone pull request** (`milestone/NAME` into `main`) with the report: per unit what changed and how it
-   was verified, the improvements, the follow-ups filed, the health line, and **every ruling the controller made**
+   was verified, the behaviour changes, the follow-ups filed, the health line, and **every ruling the controller made**
    (from the ledger, in order, each with what it costs if wrong). The maintainer says "merge"; the controller merges
    with a merge commit (not squashed, so `Fixes #N` closes the issues), runs the gates on `main`, pushes.
 4. **Cleanup**: unit and gate worktrees removed (`rm`, `end`), the milestone's own branches deleted on GitHub and
    locally, the GitHub milestone closed once nothing is open in it, clones removed. A release follows only on the
    maintainer's word.
 
-## Recording what the original does
+## Recording decisions
 
-[docs/original/](../original/README.md) is the record of the original's behaviour — not a task list.
-
-- An entry per behaviour read or settled: `### L9.N — <behaviour as a sentence>  ·  <status>`; what the original
-  does (addresses as references), what ours did and does now, the test that pins it, how it was checked.
-- Our own words only: no disassembly, no decompiler output, no resource text.
-- Entries come from the unit's pull request body and are written on `main` by the controller at the merge, so units
-  never conflict over the record.
-- A deliberate improvement goes into [IMPROVEMENTS.md](../IMPROVEMENTS.md) too, with the reason; a difference the
-  maintainer accepted into [ACCEPTED-DIFFERENCES.md](../ACCEPTED-DIFFERENCES.md). Neither list is a task list.
+- **Behaviour**: the pull request body says what CASTOR did, what it does now, why and how it was checked; the code's
+  comments say what it does and why, in their own terms; a test pins it.
+- **Large changes**: the design in [docs/design/](../design/README.md), approved before the build.
+- **A milestone**: the start sitting's answers, the rulings and the events in its ledger
+  ([docs/milestones/](../milestones/README.md)), written on `main` by the controller, so units never conflict over it.
+- **Limits**: an accepted limitation as a line in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md), with its issue.
+- None of these is a task list: what is still to do is an issue.
 
 ## Making a change
 
@@ -233,16 +228,14 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 - **Test first**: the failing test, shown failing, then the fix. A test that passes without the fix proves nothing.
 - **Look at ours headless**: `FV_WINDOW_DUMP=<png> FV_WINDOW_SIZE=1280,800 FV_WINDOW_RECORD=<cfg>
   FV_WINDOW_CLICK=x,y FV_WINDOW_HOVER=x,y cargo test -p fastview-gui --bin castor window_dump` (the `window_dump`
-  test lists every knob); compare pixel columns with `convert x.png -crop 1xN+X+Y txt:-` against a clone's shot.
-- **Read the original**: objdump or the REA tools on the original's executable in `extracted/stage1/` (main checkout), MFC in
-  `extracted/mfc/mfc120u.dll`; a sub-agent's claim about the binary is spot-checked by the controller.
-- **Behaviour first**: identical behaviour; small visual differences acceptable; improvements only where the original
-  visibly fails, documented.
+  test lists every knob); read pixel columns with `convert x.png -crop 1xN+X+Y txt:-`.
+- **Judged on its merits**: what the issue and the maintainer's answers ask, sensible behaviour, tests that pin it;
+  small deviations from a design or mock-up (a pixel, a font width) are noted, not chased.
 
 ## Verification and honesty
 
-- Every unit says what was checked how: **UNIT** (tests), **VM** (in a Windows clone, ours and / or the original,
-  with what was seen), **NOT** (written, not exercised — and why). Never round it up.
+- Every unit says what was checked how: **UNIT** (tests), **VM** (ours in a Windows clone, with what was
+  seen), **NOT** (written, not exercised — and why). Never round it up.
 - Evidence before claims: run the command, read the output, then say it passed.
 - A failing test is never put down to the machine: find the cause.
 

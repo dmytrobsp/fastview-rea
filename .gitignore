@@ -2,24 +2,22 @@
 **/*.rs.bk
 Cargo.lock.bak
 
-# Extracted proprietary installer payload (original program, DLLs, help) — kept
-# locally for analysis, never redistributed.
+# Third-party program files (installers, executables, DLLs, help) kept locally,
+# never redistributed; the publish guard refuses these paths too.
 /extracted/
 
-# Raw decompilation / tool dumps (derivative of proprietary code). The distilled,
-# original findings live in docs/original/findings.md which IS tracked.
+# Raw tool output and dumps, kept locally.
 /notes/*.txt
 /notes/*.json
 /notes/*.log
 
-# Extracted UI resource dumps + proprietary toolbar bitmaps (raw RE, kept local)
+# Resource dumps and third-party bitmaps, kept locally.
 /notes/ui/
 
 # Claude Code worktrees and Python caches
 /.claude/
 __pycache__/
 
-# Locally regenerated analysis dumps (tools/regen-dumps.sh) and carved
-# redistributable payloads — derived from the original, never committed.
+# Local analysis dumps and carved redistributable payloads, never committed.
 /dumps/
 /vcr/

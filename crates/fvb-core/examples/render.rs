@@ -66,7 +66,7 @@ fn main() {
     miny = cy0 - span / 2.0;
     maxy = cy0 + span / 2.0;
 
-    // Paint pass: like the original, open polypoints are closed against the
+    // Paint pass: as when painting, open polypoints are closed against the
     // view that the (view-independent) autoscale pass chose.
     for (ci, geo) in items.iter_mut() {
         let ch = &block.characteristics[*ci];

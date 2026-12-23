@@ -1,4 +1,4 @@
-//! The unit of a formula channel (`0x415bd0`, ledger L9.70): a `[...]`
+//! The unit of a formula channel: a `[...]`
 //! where the evaluation stops, else the dimension walk.
 
 use fvb_core::comtrade;
@@ -52,7 +52,7 @@ fn functions_set_or_keep_it() {
     assert_eq!(unit("Re:(Pf:(Ia, Ua))"), "W");
     assert_eq!(unit("Zl:(Ua, Ia, Ib, 1)"), "Ohm");
     assert_eq!(unit("Frequency: ()"), "Hz");
-    // The braking coefficient then 24 currents (form 525).
+    // The braking coefficient then 24 currents (the half-sum-of-magnitudes form).
     assert_eq!(unit(&format!("TormSumCur:(0.5, Ia, Ib{})", ", 0".repeat(22))), "A", "the second argument's");
     assert_eq!(unit("Chan:(Ua)"), "V");
 }

@@ -1,5 +1,4 @@
-//! Geometry of the oscillogram view, as the original computes it (ledger
-//! L9.4, `docs/original/specs/ui-behaviour.md` §3): a sample-indexed horizontal scale
+//! Geometry of the oscillogram view: a sample-indexed horizontal scale
 //! (first visible sample, power-of-two `f`, `px_per_sample()` = 25·k·zoom px per sample at `f = 1`),
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
@@ -20,7 +19,7 @@ pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 pub fn ruler_h() -> f32 {
     crate::dpi::zs(30.0)
 }
-/// Extra height of the difference band (`doc+0x870`, 33033) above the ruler.
+/// Extra height of the difference band (`MenuCmd::DiffBand`) above the ruler.
 pub fn diff_band_h() -> f32 {
     crate::dpi::zs(45.0)
 }
@@ -34,9 +33,23 @@ pub fn wheel_px(delta: f32) -> f32 {
 
 /// The width of a thin line of the channel area (a zero line, a grid line, a separator, a visor, a comment's
 /// hairline, a marker's outline): whole device pixels, 1 / 2 / 2 / 2 / 2 at 100 / 150 / 165 / 175 / 200 % and 3 from
-/// 250 % (design §1: `zs(1)`).
+/// 250 % (design §1: `zs(1)`); where egui's points are not device pixels (off Windows at 125 %, 150 %) whole device
+/// pixels all the same ([`crate::dpi::zline`], #383).
 pub fn line_w() -> f32 {
-    crate::dpi::zs(1.0)
+    crate::dpi::zline(1.0)
+}
+
+/// A fill's rectangle on whole device pixels ([`crate::dpi::device`]): off Windows at egui's fractional scale every
+/// edge rounded to the nearest device pixel's edge, so a filled run is as crisp as at one pixel a point (#383); where a
+/// point is a device pixel (Windows, paper) `r` itself.
+pub fn device_rect(r: eframe::egui::Rect) -> eframe::egui::Rect {
+    let d = crate::dpi::device();
+    if d == 1.0 {
+        r
+    } else {
+        let snap = |v: f32| (v * d).round() / d;
+        eframe::egui::Rect::from_min_max(eframe::egui::pos2(snap(r.min.x), snap(r.min.y)), eframe::egui::pos2(snap(r.max.x), snap(r.max.y)))
+    }
 }
 
 /// The y (or x) to hand `px_hline` / `px_vline` so that a line `w` wide covers the pixel rows `y.floor() ..` (for
@@ -49,7 +62,7 @@ pub fn px_at(y: f32, w: f32) -> f32 {
     }
 }
 
-/// The fit scale (`0x45c430`) at the current work-area scale: start at 1.0 and halve while
+/// The fit scale at the current work-area scale: start at 1.0 and halve while
 /// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
     fit_scale_at(width, n, px_per_sample())
@@ -66,9 +79,9 @@ pub fn fit_scale_at(width: f32, n: usize, pps: f64) -> f64 {
 }
 
 /// Windows' window metrics at a system DPI (GetSystemMetrics), which fix how a default MDI child
-/// is sized and how wide the view's scroll bars are (#147, #45). Measured on clones at 96, 120,
+/// is sized and how wide the view's scroll bars are (#147, #45). Measured on Windows at 96, 120,
 /// 144, 168 and 192 dpi (SM_CXSIZEFRAME, SM_CXPADDEDBORDER, SM_CYCAPTION, SM_CXVSCROLL): the
-/// system DPI's, in physical pixels — the original is system-DPI aware, so none of them scale
+/// system DPI's, in physical pixels — the view's layout is system-DPI aware, so none of them scale
 /// with anything else. All five points follow, with Windows' MulDiv rounding: the caption
 /// `MulDiv(22, dpi, 96) + 1`, the sizing frame `MulDiv(1, dpi, 96) + 3`, the padded border
 /// `MulDiv(4, dpi, 96)`, the scroll bar `MulDiv(17, dpi, 96)`; any other dpi uses them too.
@@ -98,43 +111,43 @@ impl WinMetrics {
 }
 
 /// The shortest view (its client after the horizontal bar) that shows a vertical scroll bar: 74 px at 100 %
-/// (clone, #175: resizing the original's frame step by step, the bar appears when the view goes from 73 to 74
-/// px high, with lanes far taller than the view; none below). Not scaled: measured at 100 / 125 / 150 % as 74
-/// client rows above the horizontal bar each time (clone, #175; the view paints in device pixels at every scale,
-/// L9.406). The smallest lane's 70 px plus an edge of the view is only how the number looks, not its rule.
+/// (#175: resizing the frame step by step, the bar appears when the view goes from 73 to 74 px high, with lanes
+/// far taller than the view; none below). Not scaled: 74 client rows above the horizontal bar at 100 / 125 / 150 %
+/// each time (#175; the view paints in device pixels at every scale). The smallest lane's 70 px plus an edge of
+/// the view is only how the number looks, not its rule.
 #[cfg(test)]
 pub const VBAR_FLOOR: f32 = 74.0;
 
-/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285, clone, the first-run frame stepped
-/// 1 px at a time in both programs by the same path: the original's bar appears at a frame height 1 px later than ours
-/// did at 175 % with the view the same height at that frame, 74 at 125 % once the path is the same).
+/// [`VBAR_FLOOR`] at the system DPI: 75 at exactly 175 % (168 dpi), 74 at every other scale, measured or not (#285:
+/// with the first-run frame stepped 1 px at a time, the bar at 175 % appears at a frame height 1 px later than the
+/// 74 px floor gives, with the view the same height at that frame; at 125 % it is 74).
 pub fn vbar_floor() -> f32 {
     if crate::dpi::dpi() == 168 { 75.0 } else { 74.0 }
 }
 
-/// The width the view measures for its first zoom (`0x45c430`, `GetClientRect` of the view, in its
-/// `OnInitialUpdate` `0x45ab70`), from the MDI client `area_w` × `area_h`, the lanes' total height
+/// The width the view measures for its first zoom (the view's client rectangle when it is first laid out), from
+/// the MDI client `area_w` × `area_h`, the lanes' total height
 /// `lanes_h`, the ruler band's `band` (30, 75 with the difference band) and the system DPI's
 /// window metrics `m`.
 ///
 /// Windows places a new MDI child with CW_USEDEFAULT at the MDI client less one cascade step
-/// ([`WinMetrics::step`]: Wine's `MDI_CalcDefaultChildPos`, and measured on a clone with a plain
+/// ([`WinMetrics::step`]: Wine's `MDI_CalcDefaultChildPos`, and measured on Windows with a plain
 /// MDICLIENT at 96 / 120 / 144 / 168 / 192 dpi) per three steps of its height; the child's frame
 /// takes two sizing borders across (16 px at 100 %) and, below its caption, the same again, the
 /// view's own edge 4 (2 · SM_CXEDGE, never scaled). The view's vertical scroll bar is already
 /// there when the zoom is measured if it has something to scroll: measured with a window-event
-/// log of the original, the view's client went 442 → 442 × 195 (the horizontal bar) → 425 (the
+/// log, the view's client went 442 → 442 × 195 (the horizontal bar) → 425 (the
 /// vertical one) on a maximised start at 100 %, and 184 → 184 × 54 (the horizontal bar only) on a
-/// first run's small frame. Its height there, 54 px, is under the floor ([`VBAR_FLOOR`], pinned on a clone
+/// first run's small frame. Its height there, 54 px, is under the floor ([`VBAR_FLOOR`], pinned
 /// by resizing the frame, #175). Above the floor it is the
-/// original's own scroll-bar rule (`0x45d4a0`): the lanes taller than the view (after its
-/// horizontal bar) less the ruler band plus 2 — a clone at 125 %: one lane (93 px) in a view 166
+/// view's own scroll-bar rule: the lanes taller than the view (after its
+/// horizontal bar) less the ruler band plus 2 — at 125 %: one lane (93 px) in a view 166
 /// high, the band 75 (the difference band shown), is exactly at the limit and shows no bar; at 150 % in 148 it does. On a first
 /// run's small frame the bar is also missing at 125 % / 150 % (the view 9 / 0 px high after its
 /// horizontal bar), opened from the command line or in the running program with the frame shown:
 /// not the frame's visibility.
 ///
-/// At 125 % / 150 % (clone, the original: first run 230 × 113 → view 176 wide, 229 × 86 → 203;
+/// At 125 % / 150 % (measured: first run 230 × 113 → view 176 wide, 229 × 86 → 203;
 /// maximised 568 × 334 → 450 and 571 × 310 → 469 before the bar; a synthetic record's first zoom
 /// at 150 % showed the bar counted in the maximised case, 469 − 26 = 443, and not in the first
 /// run's 203) the rule is the same with the metrics of that DPI.
@@ -149,7 +162,7 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
-/// Initial scale of a new view (`0x45ab70`): the stored `View/XScale`, by default twice the fit scale at 25 px a sample
+/// Initial scale of a new view: the stored `View/XScale`, by default twice the fit scale at 25 px a sample
 /// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
     stored.unwrap_or_else(|| 2.0 * fit_scale_at(width, n, 25.0))
@@ -165,15 +178,15 @@ pub fn visible_count(width: f32, left: f32, f: f64) -> usize {
     }
 }
 
-/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update (`0x45d4a0`)
-/// pulls the first sample down to it, the bar's own steps and thumb stop at it (`0x45d6d0`, `0x45d990`: first =
+/// The largest first sample the horizontal bar reaches: `n − visible` (0 when it all fits). The bar update
+/// pulls the first sample down to it, the bar's own steps and thumb stop at it (first =
 /// ⌊(N − V)·pos / 10000⌋, pos at most 10000), and the bar shows only while `N > V`. The last screen then shows one
-/// column past the last sample: a clone run with a 60-sample record put the first sample at 45 with 15 in view (#291).
+/// column past the last sample: a 60-sample record puts the first sample at 45 with 15 in view (#291).
 pub fn max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible)
 }
 
-/// The zoom-out's own clamp (`0x45c776`–`0x45c7bf`): `n − T − 1` for `T = visible + 1` the whole columns of the new
+/// The zoom-out's own clamp: `n − T − 1` for `T = visible + 1` the whole columns of the new
 /// scale (the bar update that follows only lowers the first sample to [`max_first`], which this stays under).
 pub fn zoom_out_max_first(n: usize, visible: usize) -> usize {
     n.saturating_sub(visible + 2)
@@ -189,26 +202,26 @@ pub fn x_of(k: f64, first: usize, f: f64, left: f32) -> f32 {
     left + ((k - first as f64) * px_per_sample() * f).round() as f32
 }
 
-/// Sample under `x`, rounded to the nearest (ties up) (`0x495980`).
+/// Sample under `x`, rounded to the nearest (ties up).
 pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
     (f64::from(x - left) / (px_per_sample() * f) + first as f64 + 0.5).floor() as i64
 }
 
-/// Ctrl+wheel up (32802): `f ×2` while below 1.0, anchored on a визир:
+/// Ctrl+wheel up (`Command::ZoomX(true)`): `f ×2` while below 1.0, anchored on a visor:
 /// `first' = c − (c − first)/2`.
 pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f >= 1.0 {
         return (f, first);
     }
     let first = match anchor {
-        // Signed int arithmetic as in the original (the anchor may be left of `first`).
+        // Signed integer arithmetic (the anchor may be left of `first`).
         Some(c) => (c as i64 - (c as i64 - first as i64) / 2).max(0) as usize,
         None => first,
     };
     (f * 2.0, first)
 }
 
-/// Ctrl+wheel down (32803): `f ÷2`, not below the fit scale:
+/// Ctrl+wheel down (`Command::ZoomX(false)`): `f ÷2`, not below the fit scale:
 /// `first' = 2·first − c`.
 pub fn zoom_out(f: f64, fit: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f / 2.0 < fit {
@@ -221,7 +234,7 @@ pub fn zoom_out(f: f64, fit: f64, first: usize, anchor: Option<usize>) -> (f64, 
     (f / 2.0, first)
 }
 
-/// Alt+wheel (32800 / 32801): the analog lane height ×1.3 (below 500) or
+/// Alt+wheel (`Command::ZoomY`): the analog lane height ×1.3 (below 500) or
 /// ÷1.3 (above 70), rounded.
 pub fn lane_zoom(y: f32, grow: bool) -> f32 {
     if grow && y < 500.0 {
@@ -233,7 +246,7 @@ pub fn lane_zoom(y: f32, grow: bool) -> f32 {
     }
 }
 
-/// Value → y in a lane (`0x4944a0`): `top + h − 5 − round((v − min)(h − 10)/(max − min))`,
+/// Value → y in a lane: `top + h − 5 − round((v − min)(h − 10)/(max − min))`,
 /// the lane middle when the range is empty.
 /// Where a level line sits: `draw` for the painter, `hit` for the hit test
 /// and the info box (`None`: off-screen, never hit).
@@ -243,11 +256,11 @@ pub struct LevelY {
     pub hit: Option<f32>,
 }
 
-/// A level-line comment's y (`0x471020`): `t = (v − lo)/(hi − lo)` only for
+/// A level-line comment's y: `t = (v − lo)/(hi − lo)` only for
 /// lo ≤ v ≤ hi (else neither drawn nor hit); `y = trunc(top + h − 5 −
 /// (h − 10)·f)` — the whole expression truncated — with f = t, or on a
-/// digital lane 1 when t > 0.5 else 0. The hit test `0x470d20` and the info
-/// anchor `0x471430` take the unsnapped t. An empty window (hi = lo) makes
+/// digital lane 1 when t > 0.5 else 0. The hit test and the info
+/// anchor take the unsnapped t. An empty window (hi = lo) makes
 /// t = 0/0: an analog line lands off-screen, a digital one is drawn at the
 /// bottom (NaN does not exceed 0.5) and cannot be hit.
 pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Option<LevelY> {
@@ -262,7 +275,7 @@ pub fn level_y(v: f64, top: f32, h: f32, lo: f64, hi: f64, digital: bool) -> Opt
     Some(LevelY { draw: draw?, hit })
 }
 
-/// A digital channel's display window (`0x428490`, kind ≠ 0): both ends
+/// A digital channel's display window (kind ≠ 0): both ends
 /// start at the first raw sample; a later 0 sets the low end to 0, a later
 /// 1 the high end to 1 (the invert flag does not enter).
 pub fn digital_window(raw: &[bool]) -> (f64, f64) {
@@ -301,26 +314,26 @@ pub fn value_y(v: f64, top: f32, h: f32, min: f64, max: f64) -> f32 {
 #[inline]
 pub fn value_y_m(v: f64, top: f32, h: f32, min: f64, max: f64, m: ValueMargins) -> f32 {
     // A NaN sample is placed as an infinite one: the lane painter converts the scaled offset with a truncation
-    // (`0x429a43`, `0x429ade`, `0x429810`, `0x4298b0`) that gives the same indefinite integer for NaN and for
-    // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls (`0x429b4c`, `0x429b91`).
+    //  that gives the same indefinite integer for NaN and for
+    // infinity, and no test of NaN lies between it and the Polyline / Ellipse calls.
     // (A lane of nothing but NaN draws nothing at all: a lane-level rule, see `lanes::draw_series`'s callers.)
     let ValueMargins { m5, m10 } = m;
     if max <= min {
-        // The lane's middle in whole pixels (VM: a flat channel of a 93 px
+        // The lane's middle in whole pixels (a flat channel of a 93 px
         // lane on its row 46, not 46.5).
         return top + (h / 2.0).floor();
     }
     let off = (v - min) * f64::from(h - m10) / (max - min);
     if !off.is_finite() {
-        // An infinite value, or one on an infinite range (a zero ratio, #170): the original's float-to-int
-        // conversion gives its "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
-        // 16-bit coordinates, so the points sit on the lane's lowest row (clone).
+        // An infinite value, or one on an infinite range (a zero ratio, #170): a float-to-int conversion
+        // gives the "indefinite" 0x80000000, the row it makes wraps back to the baseline in GDI's
+        // 16-bit coordinates, so the points sit on the lane's lowest row.
         return top + h - m5;
     }
     top + h - m5 - round_half_up(off) as f32
 }
 
-/// Inverse of [`value_y`] (`0x495b40`).
+/// Inverse of [`value_y`].
 pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     let (m5, m10) = (crate::dpi::zs(5.0), crate::dpi::zs(10.0));
     if max == min || h <= m10 {
@@ -328,15 +341,14 @@ pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     }
     let off = f64::from(top + h - m5 - y);
     if max < min {
-        // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX), the original divides the row by
-        // (h - 10) / (max - min) (`0x495e47`–`0x495e5d`) and the span overflows to minus infinity (#244).
+        // A lane without a finite sample: the window is still (DBL_MAX, -DBL_MAX); the row is divided by
+        // (h - 10) / (max - min) and the span overflows to minus infinity (#244).
         return off / (f64::from(h - m10) / (max - min)) + min;
     }
     min + off * (max - min) / f64::from(h - m10)
 }
 
-/// A channel's vertical window zoom (`ch+0x114` on, window `+0x128` /
-/// `+0x130`, kind `+0x138` = the display mode when it was made: 0
+/// A channel's vertical window zoom (the window's ends and its kind = the display mode when it was made: 0
 /// instantaneous, 1 RMS, 2 first harmonic).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window {
@@ -346,7 +358,7 @@ pub struct Window {
 }
 
 /// The window for the lane fractions `a < b` (from the lane top) of the
-/// range `[lo, hi]` (`0x42afb0`); `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
+/// range `[lo, hi]`; `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
 pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64, kind: u8) -> Option<Window> {
     ((0.0..1.0).contains(&a) && b > 0.0 && b <= 1.0 && a < b).then_some(Window {
         lo: (1.0 - b) * (hi - lo) + lo,
@@ -355,7 +367,7 @@ pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64, kind: u8) -> Opti
     })
 }
 
-/// The range a channel is drawn in (`0x42b640`): its whole-record
+/// The range a channel is drawn in: its whole-record
 /// `[min, max]`, or its window — adapted when the display mode changed
 /// since: an instantaneous window shown as RMS/harmonic is `[0, max |·|]`,
 /// an RMS/harmonic window shown instantaneous is `±1.5·hi`.
@@ -391,7 +403,7 @@ pub fn tick_pitch() -> f32 {
 }
 
 /// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
-/// label on every `label_stride()`-th (`0x464350`).
+/// label on every `label_stride()`-th.
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
     let stride = label_stride();
     let pitch = tick_pitch();
@@ -437,7 +449,7 @@ pub fn group_thousands(v: i64) -> String {
     }
 }
 
-/// The original's rounding (`0x411bf0` / `0x42df60`): `floor(x)` when it is
+/// The view's rounding: `floor(x)` when it is
 /// less than ½ away, else `ceil(x)` — halves go up, also when negative.
 pub fn round_half_up(x: f64) -> i64 {
     let f = x.floor();
@@ -448,14 +460,13 @@ pub fn round_half_up(x: f64) -> i64 {
     }
 }
 
-/// Whole microseconds of `t` seconds (the original keeps sample times as
-/// integer µs, `0x454b40`).
+/// Whole microseconds of `t` seconds (the labels take sample times as
+/// integer µs).
 pub fn micros(t: f64) -> i64 {
     (t * 1e6).round() as i64
 }
 
-/// A time of day `x` seconds as `%02d:%02d:%02d.%03d` (`0x464350`,
-/// `0x466170`): hours modulo 24, whole minutes and seconds, then the
+/// A time of day `x` seconds as `%02d:%02d:%02d.%03d`: hours modulo 24, whole minutes and seconds, then the
 /// fraction in rounded milliseconds (which can print as 1000).
 pub fn time_of_day_text(x: f64) -> String {
     let whole = x.floor() as i64;
@@ -468,7 +479,7 @@ pub fn time_of_day_text(x: f64) -> String {
 /// A ruler label: time `t` (seconds) and sample `k`, both relative to the
 /// trigger, in the ruler unit; the unit follows every label
 /// (design §3.4, "value unit" under each major tick). `start_tod` = the record's start time of day for
-/// «Абсолютное время», which has no unit.
+/// «Абсолютний час», which has no unit.
 pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     let (text, suffix) = match unit {
         TimeUnit::Micro => (group_thousands(micros(t)), format!(" {}", crate::i18n::tr("unit-us"))),
@@ -480,7 +491,7 @@ pub fn ruler_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     format!("{text}{suffix}")
 }
 
-/// A marker's label in the difference band (`0x466170`, not a difference):
+/// A marker's label in the difference band (not a difference):
 /// plain numbers without unit or grouping — µs `%i`, ms rounded `%i`, s
 /// `%.3f`, the absolute time of day, samples `k + 1`.
 pub fn mark_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
@@ -493,8 +504,7 @@ pub fn mark_label(unit: TimeUnit, t: f64, k: i64, start_tod: f64) -> String {
     }
 }
 
-/// The |Δt| label between two band markers (`0x466170` with the difference
-/// flag): as [`mark_label`] but samples are the plain count and the
+/// The |Δt| label between two band markers: as [`mark_label`] but samples are the plain count and the
 /// absolute mode prints the span `h:mm:ss.mmm` from rounded milliseconds
 /// (hours not wrapped).
 pub fn diff_label(unit: TimeUnit, dt: f64, dk: i64) -> String {
@@ -509,9 +519,8 @@ pub fn diff_label(unit: TimeUnit, dt: f64, dk: i64) -> String {
     }
 }
 
-/// The status-bar V difference in absolute mode (string 202,
-/// `0x4951a3`): `%02d.%03d` = seconds within the minute (the minutes are
-/// dropped, as in the original) and rounded milliseconds.
+/// The status-bar V difference in absolute mode: `%02d.%03d` = seconds within the minute (the minutes are
+/// dropped) and rounded milliseconds.
 pub fn status_abs_diff(dt: f64) -> String {
     let mins = dt.floor() as i64 / 60;
     let s = dt - (mins * 60) as f64;
@@ -529,24 +538,24 @@ mod tests {
         assert_eq!(fit_scale(1000.0, 10), 1.0);
         assert_eq!(initial_scale(None, 1000.0, 400), 0.125);
         assert_eq!(initial_scale(Some(0.5), 1000.0, 400), 0.5);
-        // VM: on a 1552 × 955 MDI area (one lane: no vertical bar) the view measured 1212.5…1225 px at
+        // On a 1552 × 955 MDI area (one lane: no vertical bar) the view measured 1212.5…1225 px at
         // its creation (388 samples open at 0.25, 392 at 0.125); the rule gives 1220.
         let w = view_width_at_creation(1552.0, 955.0, 170.0, 30.0, WinMetrics::at(96));
         assert_eq!(w, 1220.0);
         assert_eq!((initial_scale(None, w, 388), initial_scale(None, w, 392)), (0.25, 0.125));
     }
 
-    /// A first run's default frame (230 × 140 MDI area, VM, synthetic records of 1250 Hz): 235 samples
-    /// open at 0.0625, 236 at 0.03125 — the width is 184, not 189 (#69: the original's view showed the
-    /// record half as wide, so a click at the same point put В1 twice as far in ours).
+    /// A first run's default frame (230 × 140 MDI area, synthetic records of 1250 Hz): 235 samples
+    /// open at 0.0625, 236 at 0.03125 — the width is 184, not 189 (#69: at 189 the record opened twice as
+    /// wide, so a click at a given point put В1 at another sample).
     #[test]
-    fn a_default_frames_first_view_zoom_matches_the_originals() {
+    fn a_default_frames_first_view_zoom_fits_its_54_px_view() {
         let w = view_width_at_creation(230.0, 140.0, 670.0, 30.0, WinMetrics::at(96));
         assert_eq!(w, 184.0, "a 54 px view shows no vertical bar");
         assert_eq!((initial_scale(None, w, 235), initial_scale(None, w, 236)), (0.0625, 0.03125));
     }
 
-    /// #175 (clone, 100 %): stepping the original's frame height one pixel at a time, the view's vertical bar
+    /// #175 (100 %): stepping the frame height one pixel at a time, the view's vertical bar
     /// appears when the view (after its horizontal bar) goes from 73 to 74 px high — with lanes far taller than
     /// the view — and is never there below; the same floor decides the first zoom's width.
     #[test]
@@ -566,14 +575,14 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, VM, the record
+    /// #69, a frame restored maximised on 1280 × 800 (the MDI area 566 × 359, the record
     /// on the command line or opened in the running program): 266 samples open at 0.125, 274 at 0.0625
-    /// on the original (a width of 415.6…428.1, the view's vertical bar included); 445 px (ours before)
+    /// (a width of 415.6…428.1, the view's vertical bar included); 445 px (an earlier version)
     /// opened 274 at 0.125.
     #[test]
-    fn a_maximised_starts_first_view_zoom_matches_the_originals() {
+    fn a_maximised_starts_first_view_zoom_counts_the_vertical_bar() {
         let w = view_width_at_creation(566.0, 359.0, 670.0, 30.0, WinMetrics::at(96));
-        assert_eq!(w, 425.0, "the original's view, from its window-event log");
+        assert_eq!(w, 425.0, "the view's width from a window-event log");
         assert!((415.6..428.1).contains(&w), "{w}");
         // A record that fits the view's height has no bar: 17 px wider.
         assert_eq!(view_width_at_creation(566.0, 359.0, 70.0, 30.0, WinMetrics::at(96)), w + 17.0);
@@ -581,7 +590,7 @@ mod tests {
     }
 
     /// #147, #45: at 125 % / 150 % the default MDI child's cascade step, borders and the view's
-    /// bars are the system DPI's metrics (GetSystemMetrics on clones), not the 100 % ones.
+    /// bars are the system DPI's metrics (GetSystemMetrics measured on Windows), not the 100 % ones.
     #[test]
     fn window_metrics_follow_the_system_dpi() {
         let step = |d| WinMetrics::at(d).step();
@@ -589,7 +598,7 @@ mod tests {
         assert_eq!((step(96), step(120), step(144), step(168), step(192)), (26.0, 32.0, 38.0, 44.0, 49.0));
         let m = WinMetrics::at(144);
         assert_eq!((m.border(), m.caption, m.scroll), (11.0, 34.0, 26.0));
-        // The measured table (clones: caption, sizing frame, padded border, scroll bar).
+        // The measured table (caption, sizing frame, padded border, scroll bar).
         for (dpi, c, f, p, s) in [(96, 23.0, 4.0, 4.0, 17.0), (120, 29.0, 4.0, 5.0, 21.0), (144, 34.0, 5.0, 6.0, 26.0), (168, 40.0, 5.0, 7.0, 30.0), (192, 45.0, 5.0, 8.0, 34.0)] {
             assert_eq!(WinMetrics::at(dpi), WinMetrics { caption: c, size_frame: f, padded: p, scroll: s }, "dpi {dpi}");
         }
@@ -600,12 +609,12 @@ mod tests {
         assert_eq!(WinMetrics::at(106), WinMetrics { caption: 25.0, size_frame: 4.0, padded: 4.0, scroll: 19.0 });
     }
 
-    /// The first zoom at 150 % (clone, the original, synthetic records of 1250 Hz): a first run's
+    /// The first zoom at 150 % (measured, synthetic records of 1250 Hz): a first run's
     /// 229 × 86 MDI area gives a view 203 wide (60 samples open at 0.25, the view's 26 px height
     /// shows no bar), a maximised start's 571 × 310 one 443 after the vertical bar (146 samples
-    /// open at 0.125; 469 would open them at 0.25). With the 100 % metrics ours gave 184 and 452.
+    /// open at 0.125; 469 would open them at 0.25). With the 100 % metrics the widths were 184 and 452.
     #[test]
-    fn the_first_zoom_at_150_percent_matches_the_originals() {
+    fn the_first_zoom_at_150_percent_uses_that_dpis_metrics() {
         let m = WinMetrics::at(144);
         let first = view_width_at_creation(229.0, 86.0, 670.0, 30.0, m);
         assert_eq!(first, 203.0);
@@ -617,7 +626,7 @@ mod tests {
         assert_eq!(initial_scale(None, view_width_at_creation(229.0, 86.0, 670.0, 30.0, WinMetrics::at(96)), 60), 0.125, "the 100 % metrics");
     }
 
-    /// And at 125 % (the original's window-event log): a first run's 230 × 113 area is cut by one
+    /// And at 125 % (from a window-event log): a first run's 230 × 113 area is cut by one
     /// 32 px step, the view 176 wide before its bars; a maximised 568 × 334 one by three, 450
     /// before the vertical bar (21 px), 429 after.
     #[test]
@@ -627,7 +636,7 @@ mod tests {
         assert_eq!(view_width_at_creation(568.0, 334.0, 670.0, 30.0, m), 429.0);
         assert_eq!(view_width_at_creation(568.0, 334.0, 70.0, 30.0, m), 450.0);
         // One lane (93 px, band 75) in the 166 px the view has left: exactly at the limit, no bar
-        // (clone: the original's view stayed 450 wide and opened 140 samples at 0.25); a pixel more,
+        // (the view stays 450 wide and opens 140 samples at 0.25); a pixel more,
         // the bar.
         assert_eq!(view_width_at_creation(568.0, 334.0, 93.0, 75.0, m), 450.0);
         assert_eq!(view_width_at_creation(568.0, 334.0, 94.0, 75.0, m), 429.0);
@@ -717,7 +726,7 @@ mod tests {
     #[test]
     fn absolute_time_labels() {
         // Start stamp 23:59:59.9995 → the ruler wraps the hours, rounds the
-        // milliseconds half up (to 1000, as the original prints) and has no unit.
+        // milliseconds half up (to 1000, printed as such) and has no unit.
         let tod = fvb_core::comtrade::time_of_day("23:59:59.9995");
         assert!((tod - 86_399.999_5).abs() < 1e-9);
         assert_eq!(ruler_label(TimeUnit::Absolute, 0.0, 0, tod), "23:59:59.1000");
@@ -742,7 +751,7 @@ mod tests {
 mod level_tests {
     use super::*;
 
-    /// `0x471020`: inside the range y = trunc(top + h − 5 − (h − 10)·t)
+    /// Inside the range y = trunc(top + h − 5 − (h − 10)·t)
     /// (46.5 → 46, not 88 − trunc(41.5)); outside it (e.g. off a zoomed
     /// window) the level line is not drawn.
     #[test]
@@ -759,7 +768,7 @@ mod level_tests {
         assert_eq!(level_y(1.5, 100.0, 20.0, 0.0, 1.0, true), None);
     }
 
-    /// `0x428490`'s digital branch.
+    /// The display window of a digital channel, from its raw samples.
     #[test]
     fn digital_windows_from_raw_samples() {
         assert_eq!(digital_window(&[false, true, false]), (0.0, 1.0));
@@ -770,13 +779,9 @@ mod level_tests {
     }
 }
 
-/// A vertical визир's x relative to the view's left edge (`0x493110`,
-/// `0x49316e`–`0x4936ca`): the sample is looked up among the drawn columns
+/// A vertical visor's x relative to the view's left edge: the sample is looked up among the drawn columns
 /// — offsets 1..=M at `trunc(o·k)` when k = 25·f ≥ 0.5, else the decimated
-/// columns 1..P−1 — and found at `leftW + xrel`; when not found the original
-/// falls back to `trunc((s − first)·k)` **without** leftW (a quirk: a визир
-/// on `first` lands at 0, one just past the right edge is drawn inside the
-/// plot). Ours puts a визир outside the drawn columns at
+/// columns 1..P−1 — and found at `leftW + xrel`. A visor outside the drawn columns goes to
 /// `leftW + trunc((s − first)·k)` (on `first`: `leftW`, the plot's first
 /// column; left of it, left of `leftW`; past the drawn columns, beyond the
 /// plot's edge), so a line is never drawn where the status bar does not say
@@ -803,16 +808,15 @@ pub fn vizir_x(s: usize, first: usize, n: usize, f: f64, left_w: f32, w: f32) ->
     };
     match found {
         Some(x) => left_w + x as f32,
-        // Outside the drawn columns the visor stays where its sample is: on `first` the plot's first column (the
-        // original drew nothing there, #425), left of it left of the plot, right of the drawn columns right of it
-        // (the original's fallback, without leftW, put a visor past the right edge inside the plot, at another
-        // place than the status bar's position).
+        // Outside the drawn columns the visor stays where its sample is: on `first` the plot's first column
+        // (#425), left of it left of the plot, right of the drawn columns right of it (never inside the plot at
+        // another place than the status bar's position).
         None if d < 0 => left_w + (d as f64 * k).floor() as f32,
         None => left_w + (d as f64 * k).trunc() as f32,
     }
 }
 
-/// One В label to draw: which визир's colour, its text, its centre x
+/// One В label to draw: which visor's colour, its text, its centre x
 /// (relative to the view's left edge).
 #[derive(Debug, Clone, PartialEq)]
 pub struct VizLabel {
@@ -821,7 +825,7 @@ pub struct VizLabel {
     pub x: f32,
 }
 
-/// The В label row (`0x4938f3`–`0x49411f`): shown визиры left of the plot
+/// The В label row: shown visors left of the plot
 /// clamp to leftW + 2 + 13·n, past the right edge to W − 5 − 13·n (n per
 /// side, in order В1 В2 В3 — the step is sideways); unclamped labels on the
 /// plot closer than half their widths merge with one space — «В1 В2 [В3]»,
@@ -886,7 +890,7 @@ mod vizir_tests {
     fn vizir_x_is_the_drawn_column_with_the_fallback_quirk() {
         // 25 px per sample (f = 1), first 10, leftW 150, W 1000.
         assert_eq!(vizir_x(14, 10, 480, 1.0, 150.0, 1000.0), 150.0 + 100.0);
-        // On `first` itself: not searched — the plot's first column (the original's fallback gave 0, nothing drawn).
+        // On `first` itself: not searched — the plot's first column (drawn, not at 0).
         assert_eq!(vizir_x(10, 10, 480, 1.0, 150.0, 1000.0), 150.0);
         // Past the right edge: at its own place beyond it, not inside the plot (#425).
         let beyond = 10 + 36;
@@ -915,7 +919,7 @@ mod vizir_tests {
         // В1 apart: «В2 В3» in В2's colour.
         let l = vizir_labels([(true, 300.0), (true, 600.0), (true, 604.0)], 150.0, 1000.0, &w);
         assert_eq!(l.iter().map(|v| v.text.as_str()).collect::<Vec<_>>(), ["В1", "В2 В3"]);
-        // Hidden визиры take no part.
+        // Hidden visors take no part.
         assert!(vizir_labels([(false, 500.0), (false, 0.0), (false, 0.0)], 150.0, 1000.0, &w).is_empty());
     }
 
@@ -934,7 +938,7 @@ mod vizir_tests {
     }
 }
 
-/// The last sample the analog painter draws (`0x4295fc`, `0x429d24`):
+/// The last sample the analog painter draws:
 /// offsets 0..min(⌈W/(k·ratio)⌉, len − first) from `first`, W the plot
 /// width, k = 25·f, `ratio` the lane's [`lane_ratio`].
 pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> Option<usize> {
@@ -943,10 +947,9 @@ pub fn drawn_last(len: usize, first: usize, f: f64, plot_w: f32, ratio: f64) -> 
     (count > 0).then(|| first + count - 1)
 }
 
-/// The painters' scale of a channel with an own rate (`0x4295dc`,
-/// `0x429cf1`, `0x463e2d`): the record's integer rate ÷ the channel's own
-/// rate, 1 when it has none. After «Объединить» and a rate change in
-/// «Параметры файла» (which sets only the record's) it is not 1: the analog
+/// The painters' scale of a channel with an own rate: the record's integer rate ÷ the channel's own
+/// rate, 1 when it has none. After «Об’єднати» and a rate change in
+/// «Параметри файлу…» (which sets only the record's) it is not 1: the analog
 /// painters visit ⌈W/(25f·ratio)⌉ samples — a lane of a record whose rate
 /// was raised stops short of the right edge — and a digital lane's base bar
 /// is ratio times as long.
@@ -1007,8 +1010,8 @@ impl PixelLines for eframe::egui::Painter {
         }
         // Square: four lines — a stroked rect straddles its outline and
         // comes out over two pixels — on GDI's Rectangle pixels: the left
-        // and top edges in, the right and bottom ones out (seen on the VM:
-        // a 16 px box is 16 pixels).
+        // and top edges in, the right and bottom ones out (a 16 px box is
+        // 16 pixels).
         let (rt, bt) = (r.right() - 1.0 / ppp, r.bottom() - 1.0 / ppp);
         let h = s.width / 2.0;
         self.hline(r.left() - h..=rt + h, r.top(), s);
@@ -1018,8 +1021,8 @@ impl PixelLines for eframe::egui::Painter {
     }
 }
 
-/// An aliased polyline as GDI draws it (the analog painters' Polyline,
-/// L9.45): the vertices on whole pixels, each segment's pixels by rounding
+/// An aliased polyline as GDI draws it (the analog painters' Polyline): the vertices on whole pixels, each
+/// segment's pixels by rounding
 /// along its major axis with the end pixel left out (the next segment
 /// starts there), merged into vertical runs — one rectangle per run,
 /// `[x, x + 1) × [y0, y1 + 1)`. Steps are taken per column, so a long record
@@ -1029,7 +1032,29 @@ impl PixelLines for eframe::egui::Painter {
 /// widens every run to `[x, x + w) × [y0, y1 + w)`, moved by `−⌊(w − 1) / 2⌋` on both axes so the pen is centred on
 /// the pixel the 1 px line covered. The same mesh of rectangles at every width (the runs of neighbouring columns
 /// overlap), so the cost does not grow with it; `w = 1` is today's line.
+#[cfg(test)]
 pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
+    aliased_runs_at(pts, w, 1.0)
+}
+
+/// [`aliased_runs`] on a screen of `ppp` device pixels a point (egui's fractional scale off Windows, #383): the vertices
+/// on whole device pixels, the runs one device pixel wide and the pen `w` points rounded to whole device pixels, all
+/// given back in points — every edge on a device pixel's edge, as crisp as at one pixel a point. `ppp == 1` is
+/// [`aliased_runs`] itself.
+pub fn aliased_runs_at(pts: &[eframe::egui::Pos2], w: f32, ppp: f32) -> Vec<eframe::egui::Rect> {
+    if ppp == 1.0 {
+        return device_runs(pts, w);
+    }
+    let dev: Vec<eframe::egui::Pos2> = pts.iter().map(|p| eframe::egui::pos2(p.x * ppp, p.y * ppp)).collect();
+    let mut runs = device_runs(&dev, (w * ppp).round().max(1.0));
+    for r in &mut runs {
+        *r = eframe::egui::Rect::from_min_max(r.min / ppp, r.max / ppp);
+    }
+    runs
+}
+
+/// [`aliased_runs`] in pixels: the vertices, the runs and the pen `w` all in the same whole pixels.
+fn device_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
     use eframe::egui::{pos2, Rect};
     let mut runs = unit_runs(pts);
     let w = w.max(1.0).round();
@@ -1095,7 +1120,7 @@ fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
     runs
 }
 
-/// What the digital painter draws (`0x42a0f0`), x relative to leftW: the
+/// What the digital painter draws, x relative to leftW: the
 /// filled runs (left, right) and, zoomed out, the transition ticks.
 #[derive(Debug, Default, PartialEq)]
 pub struct DigitalShapes {
@@ -1105,7 +1130,7 @@ pub struct DigitalShapes {
 
 /// The pixel sizes the digital painters add to their runs, whole device pixels at the channel area's scale: `w` the
 /// pen (the one pixel a run reaches past the transition sample, a tick's width: `dpi::zs(1)`), `tail` the stub of a
-/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is the original's 1 and 4.
+/// run that reaches the data end (`dpi::zs(4)`). `UNIT` is 1 and 4, the sizes at 100 %.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DigitalPx {
     pub w: f32,
@@ -1118,12 +1143,14 @@ impl DigitalPx {
 
     /// The sizes at the current display and channel-area scale.
     pub fn now() -> Self {
-        DigitalPx { w: crate::dpi::zs(1.0), tail: crate::dpi::zs(4.0) }
+        DigitalPx { w: crate::dpi::zline(1.0), tail: crate::dpi::zs(4.0) }
     }
 
-    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`).
+    /// A tick of width `w` centred on its column `x` (the pen's offset of `aliased_runs`), counted in device pixels
+    /// ([`crate::dpi::device`]: a pen under a point wide off Windows is one device pixel, not moved).
     pub fn tick_left(&self, x: f32) -> f32 {
-        x - ((self.w - 1.0) / 2.0).floor()
+        let d = crate::dpi::device();
+        x - ((self.w * d - 1.0) / 2.0).floor().max(0.0) / d
     }
 }
 
@@ -1132,7 +1159,7 @@ impl DigitalPx {
 /// trunc(i·k) + `px.w` (1), one at the data end + `px.tail` (4); k < 0.5:
 /// columns j = 1..P−1 (P = min(rhu(M·k), W − 4), r = count / P) OR-ed into
 /// runs, a red tick where a column mixes on and off. A run that only starts
-/// at the last visible offset is not drawn (as in the original).
+/// at the last visible offset is not drawn.
 pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f64, plot_w: f32, px: DigitalPx) -> DigitalShapes {
     let mut out = DigitalShapes::default();
     if len == 0 || first >= len {
@@ -1205,14 +1232,14 @@ pub fn digital_shapes(on: &dyn Fn(usize) -> bool, len: usize, first: usize, f: f
     out
 }
 
-/// Time of record sample `i` in µs from a times array in seconds
-/// (`0x454b40`): past the end the last time plus ⌊(i − len + 1)·10⁶/rate⌉
+/// Time of record sample `i` in µs from a times array in seconds:
+/// past the end the last time plus ⌊(i − len + 1)·10⁶/rate⌉
 /// (half up).
 pub fn time_us(t: &[f64], rate: f64, i: usize) -> f64 {
     extrapolated_us(t, i, |n| round_half_up(n * 1e6 / rate) as f64)
 }
 
-/// A channel's own sample time (`0x428b40` with own times): the same, but
+/// A channel's own sample time (a channel with own times): the same, but
 /// the step past the end, (i − len + 1)·10⁶/rate, is not rounded.
 pub fn own_time_us(t: &[f64], rate: f64, i: usize) -> f64 {
     extrapolated_us(t, i, |n| n * 1e6 / rate)
@@ -1232,7 +1259,7 @@ fn extrapolated_us(t: &[f64], i: usize, step: impl Fn(f64) -> f64) -> f64 {
 }
 
 /// A pasted, not yet merged (bit 14) channel against the record: its own
-/// times and rate, the record's, and the merge offset (`doc+0x6d8`).
+/// times and rate, the record's, and the merge offset.
 pub struct PastedTimes<'a> {
     pub own: &'a [f64],
     pub own_rate: f64,
@@ -1242,8 +1269,8 @@ pub struct PastedTimes<'a> {
 }
 
 impl PastedTimes<'_> {
-    /// `0x428b40`: the channel's own time (the record's rate when its own
-    /// is 0); the record's time (`0x454b40`) without own times.
+    /// The channel's own time (the record's rate when its own
+    /// is 0); the record's time without own times.
     fn ct(&self, i: usize) -> f64 {
         if self.own.is_empty() {
             return time_us(self.rec, self.rec_rate, i);
@@ -1253,7 +1280,7 @@ impl PastedTimes<'_> {
     }
 
     /// The own samples around record sample `k` as the stats panel scans
-    /// them (`0x461a24`–`0x461b06`): t = T(k) − offset·10⁶; i = the first own
+    /// them: t = T(k) − offset·10⁶; i = the first own
     /// index **from 1** with ct(i) ≥ t (past the values the times run on at
     /// the own rate), j = i − 1, and frac = (t − ct(j)) / (ct(i) − ct(j)) —
     /// negative before the paste, so the line through samples 0 and 1
@@ -1287,8 +1314,8 @@ impl PastedTimes<'_> {
         (j, i, (t - cj) / (ci - cj))
     }
 
-    /// The vector diagram's phasor of a pasted channel at record sample `k`
-    /// (`0x490120`): its own phasor cache scanned by own time **from index
+    /// The vector diagram's phasor of a pasted channel at record sample `k`:
+    /// its own phasor cache scanned by own time **from index
     /// 0**, v(j) + (v(i) − v(j))·frac, an entry past the cache or with a NaN
     /// part reading 0.
     pub fn phasor_at(&self, k: usize, cache: &[num_complex::Complex64]) -> num_complex::Complex64 {
@@ -1297,7 +1324,7 @@ impl PastedTimes<'_> {
         v(j) + (v(i) - v(j)) * frac
     }
 
-    /// The value at record sample `k` the stats panel reads out (`0x461a24`):
+    /// The value at record sample `k` the stats panel reads out:
     /// v(j) + (v(i) − v(j))·frac over [`Self::bracket`], a sample past the
     /// values reading 0 — so past the last one it falls to 0 within one own
     /// period, then stays 0.
@@ -1310,10 +1337,8 @@ impl PastedTimes<'_> {
         val(j) + (val(i) - val(j)) * frac
     }
 
-    /// A per-index statistic (СКЗ `0x4272a0`, A1 `0x426240`) of a pasted
-    /// channel at record sample `k` (`0x4623d7`–`0x46244d`,
-    /// `0x462624`–`0x46269a`): R(j) + (R(j) − R(i))·frac — the
-    /// interpolation mirrored, as the original computes it.
+    /// A per-index statistic (RMS, A1) of a pasted channel at record sample `k`: R(j) + (R(j) − R(i))·frac — the
+    /// interpolation mirrored (a quirk kept on purpose: the statistics readouts of a pasted channel use it).
     pub fn stat_at(&self, k: usize, n: usize, r: &dyn Fn(usize) -> f64) -> f64 {
         if n == 0 {
             return 0.0;
@@ -1323,8 +1348,8 @@ impl PastedTimes<'_> {
         rj + (rj - r(i)) * frac
     }
 
-    /// The window of a pasted channel's own statistics (`0x427315`):
-    /// round(own rate / 50) — 50 Hz fixed (`0x4d1718`) — or `rec_n` without
+    /// The window of a pasted channel's own statistics:
+    /// round(own rate / 50) — 50 Hz fixed — or `rec_n` without
     /// an own rate.
     pub fn own_period(&self, rec_n: usize) -> usize {
         if self.own_rate == 0.0 {
@@ -1334,7 +1359,7 @@ impl PastedTimes<'_> {
         }
     }
 
-    /// R/r (`0x4295dc`, `0x42ab37`): 1 when the channel has no rate.
+    /// R/r: 1 when the channel has no rate.
     pub fn ratio(&self) -> f64 {
         if self.own_rate == 0.0 {
             1.0
@@ -1343,7 +1368,7 @@ impl PastedTimes<'_> {
         }
     }
 
-    /// The first drawn sample (`0x4293a0`): d = offset − (T(s) − T(0)); when
+    /// The first drawn sample: d = offset − (T(s) − T(0)); when
     /// d < 0 the first one whose own time reaches −d, else 0.
     pub fn first(&self, s: usize) -> usize {
         let d = self.offset * 1e6 - time_us(self.rec, self.rec_rate, s);
@@ -1353,8 +1378,8 @@ impl PastedTimes<'_> {
         (0..).find(|&i| self.ct(i) >= -d).unwrap_or(0)
     }
 
-    /// The x offsets from the plot left of samples `from..to`
-    /// (`0x42ac42`, `0x429930`): x_t = own time + offset; a forward scan
+    /// The x offsets from the plot left of samples `from..to`:
+    /// x_t = own time + offset; a forward scan
     /// keeps T(j) ≤ x_t ≤ T(j+1) (skipped while x_t < T(j));
     /// ((x_t − T(j)) / (T(j+1) − T(j)) + j − s)·25f rounded half up.
     pub fn xs(&self, from: usize, to: usize, s: usize, f: f64) -> Vec<f32> {
@@ -1376,8 +1401,7 @@ impl PastedTimes<'_> {
             .collect()
     }
 
-    /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k)
-    /// (`0x42960f`).
+    /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
         let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
         c.min(n)
@@ -1385,8 +1409,7 @@ impl PastedTimes<'_> {
 
     /// Samples visited by the digital painter: count = min(⌈W/(25f·R/r)⌉ +
     /// 5, N − s) — the record index taken from the channel's count, an
-    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋
-    /// (`0x42ab69`).
+    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋.
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
         let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
         let c = match n.checked_sub(s) {
@@ -1397,7 +1420,7 @@ impl PastedTimes<'_> {
     }
 }
 
-/// A pasted digital lane's rectangles (`0x42ac42`…`0x42ae27`), x offsets
+/// A pasted digital lane's rectangles, x offsets
 /// from the plot left: a run opens at an on sample (a lone last sample
 /// gives x..x+`tail`, 4); it closes at the next off sample, or at the last
 /// visited one, reaching that sample's x (+4 at the channel's last
@@ -1445,7 +1468,7 @@ mod draw_tests {
         // Before the paste: the line through own samples 0 and 1 extended
         // backwards (the scan starts at own index 1).
         assert_eq!((at(0), at(1)), (0.0, 0.5));
-        // СКЗ / A1: R(j) + (R(j) − R(i))·frac, the mirrored interpolation.
+        // RMS / A1: R(j) + (R(j) − R(i))·frac, the mirrored interpolation.
         let r = |m: usize| [10.0, 20.0, 30.0, 40.0, 50.0][m.min(4)];
         // k = 5: t = 1500 µs between own samples 1 and 2.
         assert_eq!(p.stat_at(5, 5, &r), 20.0 + (20.0 - 30.0) * 0.5);
@@ -1455,7 +1478,7 @@ mod draw_tests {
         assert_eq!(at(11), 2.5);
         assert_eq!(at(12), 0.0);
         assert_eq!(at(19), 0.0);
-        // The vector phasor (`0x490120`) scans from own index 0: before the
+        // The vector phasor scans from own index 0: before the
         // paste j wraps, v(j) = 0 and frac ≈ 1 — about the first entry.
         let cache: Vec<num_complex::Complex64> = vals.iter().map(|&v| num_complex::Complex64::new(v, -v)).collect();
         let ph = |k: usize| p.phasor_at(k, &cache);
@@ -1466,7 +1489,7 @@ mod draw_tests {
         let mut nan = cache.clone();
         nan[1].im = f64::NAN;
         assert_eq!(p.phasor_at(4, &nan), num_complex::Complex64::default(), "a NaN part reads 0");
-        // The own step past the end is not rounded (`0x428b40`).
+        // The own step past the end is not rounded.
         assert_eq!(own_time_us(&own, 3000.0, 5), 4000.0 + 1e6 / 3000.0);
         assert_eq!(time_us(&own, 3000.0, 5), 4333.0);
     }
@@ -1568,7 +1591,33 @@ mod draw_tests {
         assert!(flat.iter().all(|r| r.top() == 9.0 && r.bottom() == 12.0), "{flat:?}");
     }
 
-    /// The digital painters' pixel sizes: `UNIT` is the original's (run end 1, data-end stub 4, tick 1 wide); at a scale
+    /// #383: off Windows at egui's fractional scale (1.25 / 1.5 device pixels a point) the curve's runs lie on whole
+    /// device pixels: every edge times `ppp` is whole, the pen is `round(w · ppp)` device pixels, and the runs are those of
+    /// the line drawn in device pixels. At one pixel a point they are [`aliased_runs`] itself.
+    #[test]
+    fn the_aliased_runs_lie_on_whole_device_pixels_at_a_fractional_scale() {
+        let pts: Vec<Pos2> = (0..60).map(|i| Pos2::new(3.0 + i as f32 * 1.7, 30.0 + 25.0 * (i as f32 * 0.9).sin())).collect();
+        assert_eq!(aliased_runs_at(&pts, 2.0, 1.0), aliased_runs(&pts, 2.0));
+        for ppp in [1.25f32, 1.5, 2.0] {
+            for w in [1.0f32 / ppp, 1.0, 2.0] {
+                let runs = aliased_runs_at(&pts, w, ppp);
+                let dev: Vec<Pos2> = pts.iter().map(|p| Pos2::new(p.x * ppp, p.y * ppp)).collect();
+                let want = aliased_runs(&dev, (w * ppp).round().max(1.0));
+                assert_eq!(runs.len(), want.len(), "ppp {ppp}, w {w}");
+                for (r, d) in runs.iter().zip(&want) {
+                    let e = [r.left(), r.top(), r.right(), r.bottom()].map(|v| v * ppp);
+                    assert!(e.iter().all(|v| (v - v.round()).abs() < 1e-3), "ppp {ppp}, w {w}: {r:?} is off the device grid");
+                    assert_eq!(e.map(f32::round), [d.left(), d.top(), d.right(), d.bottom()], "ppp {ppp}, w {w}");
+                }
+            }
+        }
+        // A pen of under a point (one device pixel at 1.25) is not moved off its column.
+        crate::dpi::with_device(1.25, || assert_eq!(DigitalPx { w: 0.8, tail: 4.0 }.tick_left(10.0), 10.0));
+        crate::dpi::with_device(1.5, || assert_eq!(DigitalPx { w: 2.0 / 1.5, tail: 4.0 }.tick_left(10.0), 10.0));
+        crate::dpi::with_device(1.25, || assert_eq!(DigitalPx { w: 2.4, tail: 4.0 }.tick_left(10.0), 10.0 - 0.8));
+    }
+
+    /// The digital painters' pixel sizes: `UNIT` is the 100 % one (run end 1, data-end stub 4, tick 1 wide); at a scale
     /// the run end and the ticks are `w` and the stub `tail`, a tick centred on its column.
     #[test]
     fn the_digital_runs_take_their_pixel_sizes() {

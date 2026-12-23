@@ -1,4 +1,4 @@
-//! Quick analysis as a channel generator (ledger L8, `docs/original/specs/views.md`).
+//! Quick analysis as a channel generator.
 
 use fvb_core::comtrade;
 use fvb_core::quick::*;
@@ -37,8 +37,8 @@ fn symmetric_channels() {
     assert_eq!(names(&g), ["I1", "I2", "3I0", "U1", "U2", "3U0"]);
     assert_eq!(g.channels[0].1, "I1: (Ia, Ib, Ic)");
     assert_eq!(g.channels[5].1, "3U0: (Ua, Ub, Uc)");
-    // Computing Ib: form 401, then I1 / I2 name it as it will be appended —
-    // the record has an «Ib», so "Ib_2" (forms 800 / 801); no 3I0.
+    // Computing Ib: `Ib: (…)`, then I1 / I2 name it as it will be appended —
+    // the record has an «Ib», so "Ib_2"; no 3I0.
     let g = symmetric(Some(&cur(true)), None, &t);
     assert_eq!(names(&g), ["Ib", "I1", "I2"]);
     assert_eq!(g.channels[0].1, "Ib: (Ia, Ic, 0)");
@@ -95,18 +95,40 @@ fn phase_impedances_use_k0() {
     evaluates(&g);
 }
 
-/// The words of the generated names (the keys' texts); these are the original's Russian ones, so the tests pin the
-/// names' structure the way the original made them.
-fn tr(key: &str) -> String {
+/// The words of the generated names (the keys' texts); these are the Russian ones, so the tests pin the
+/// names' structure.
+fn tr(key: &str, args: &[(&str, fvb_core::TrArg)]) -> String {
+    let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map_or_else(|| panic!("{key}: no `{name}`"), |(_, v)| v.to_string());
     match key {
-        "quick-name-arm" => "плечо",
-        "quick-name-reduced" => "прив.",
-        "quick-name-turned" => "пов.",
-        "quick-name-diff" => "диф.",
-        "quick-name-restraint" => "торм.",
+        "quick-channel-reduced" => format!("I{} плечо {} прив.", arg("phase"), arg("arm")),
+        "quick-channel-turned" => format!("I{} плечо {} прив. пов.", arg("phase"), arg("arm")),
+        "quick-channel-diff" => format!("I{} диф.", arg("phase")),
+        "quick-channel-restraint" => format!("I{} торм.", arg("phase")),
         other => panic!("unexpected key {other}"),
     }
-    .to_string()
+}
+
+/// #375: each name is one message with its parts as parameters, so a language may order them (here the arm number
+/// first and the phase last); the formulas name the channels as the language made them.
+#[test]
+fn differential_names_take_the_languages_order() {
+    let tr = |key: &str, args: &[(&str, fvb_core::TrArg)]| {
+        let arg = |name: &str| args.iter().find(|(k, _)| *k == name).map(|(_, v)| v.to_string()).unwrap_or_default();
+        assert!(args.iter().all(|(k, v)| *k != "arm" || matches!(v, fvb_core::TrArg::Num(_))), "the arm's number is a number");
+        match key {
+            "quick-channel-reduced" => format!("{}-arm scaled I{}", arg("arm"), arg("phase")),
+            "quick-channel-turned" => format!("{}-arm rotated I{}", arg("arm"), arg("phase")),
+            "quick-channel-diff" => format!("diff I{}", arg("phase")),
+            "quick-channel-restraint" => format!("rest I{}", arg("phase")),
+            other => panic!("unexpected key {other}"),
+        }
+    };
+    let arms = [Arm { currents: vec!["Ia".into(), "Ib".into(), "Ic".into()], reductions: vec![Reduction::Priv { k: "1".into() }], group: "11".into(), remove_i0: false }];
+    let g = differential(3, &arms, &GroupComp::Posl, &Braking::Max, &taken(), &tr);
+    assert_eq!(names(&g)[..4], ["1-arm scaled Ia", "1-arm scaled Ib", "1-arm scaled Ic", "1-arm rotated Ia"]);
+    assert_eq!(g.dif_pairs[2], ("diff Ic".into(), "rest Ic".into()));
+    assert!(g.channels[3].1.contains(r#""1-arm scaled Ia""#), "{}", g.channels[3].1);
+    assert_eq!(evaluates(&g).len(), 12);
 }
 
 #[test]
@@ -120,7 +142,7 @@ fn differential_currents() {
     let arms = [arm("Ia", "Ib", "Ic"), arm("Ib", "Ic", "Ia")];
     let g = differential(3, &arms, &GroupComp::None, &Braking::Sum { k: "0.5".into() }, &taken(), &tr);
     assert_eq!(g.dif_pairs[0], ("Ia диф.".into(), "Ia торм.".into()));
-    // Every reduction, then every диф., then every торм.
+    // Every reduction, then every differential, then every restraint current.
     assert_eq!(
         names(&g),
         ["Ia плечо 1 прив.", "Ib плечо 1 прив.", "Ic плечо 1 прив.", "Ia плечо 2 прив.", "Ib плечо 2 прив.", "Ic плечо 2 прив.", "Ia диф.", "Ib диф.", "Ic диф.", "Ia торм.", "Ib торм.", "Ic торм."]
@@ -145,7 +167,7 @@ fn differential_currents() {
     assert_eq!(names(&differential(1, &arms, &GroupComp::None, &Braking::Max, &taken(), &tr))[0], "Ia плечо 1 прив.");
 }
 
-/// A taken name gets "_2", "_3", … (0x48bff0).
+/// A taken name gets "_2", "_3", ….
 #[test]
 fn unique_names() {
     let names_taken = vec!["I1".to_string(), "I1_2".to_string()];

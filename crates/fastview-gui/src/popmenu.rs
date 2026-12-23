@@ -1,28 +1,27 @@
 //! A Win32-style popup menu with one level of submenus, for the diagram
-//! windows' context menus and their toolbar drop-downs (MENU 387 / 388 / 355
-//! / 351). Each opening gets its own areas (fresh ids per serial, sized to the
+//! windows' context menus and their toolbar drop-downs. Each opening gets
+//! its own areas (fresh ids per serial, sized to the
 //! items) — egui's shared context-menu area remembers its size across
-//! menus (see ledger L9.1).
+//! menus.
 
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
 
-/// How an item shows its state (SetCheck vs SetRadio of the CMDUI handler).
+/// How an item shows its state (a check or a radio mark, by its enable / check rule).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mark {
     None,
     Check(bool),
     Radio(bool),
-    /// An item's image in the column (the toolbar image the original's
-    /// CMFCPopupMenu finds for its command).
+    /// An item's image in the column (the toolbar image of its command).
     Image(MenuImage),
 }
 
-/// Our drawings of the menu images (VM: 16 × 16, blue).
+/// Our drawings of the menu images (16 × 16, blue).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuImage {
-    /// «Показать все»: the eye with a «+».
+    /// «Показати всі»: the eye with a «+».
     EyePlus,
-    /// «Скрыть все»: the eye with a «−».
+    /// «Приховати всі»: the eye with a «−».
     EyeMinus,
 }
 
@@ -73,13 +72,13 @@ pub struct PopMenu {
     pub sub_hot: Option<usize>,
     pub in_sub: bool,
     /// A context menu's pixel pads above and below its rows; a ribbon
-    /// button's menu has none (VM: «Стиль»).
+    /// button's menu has none (e.g. the scale drop-down's).
     pub pad: bool,
-    /// A menu taller than the screen is cut to it and scrolls (CMFCPopupMenu's scroll mode,
-    /// `0x100dd6a9`–`0x100dd733`): whether it does, and how far it is scrolled.
+    /// A menu taller than the screen is cut to it and scrolls:
+    /// whether it does, and how far it is scrolled.
     pub tall: bool,
     pub scroll: f32,
-    /// Opened from a button or a ribbon element (a parent button in MFC's layout): a menu that fits neither
+    /// Opened from a button or a ribbon element (it has a parent button): a menu that fits neither
     /// below nor above its point compares the room on both sides ([`menu_place`]). Context menus do not.
     pub anchor_top: Option<f32>,
     /// The pass (its window's `cumulative_pass_nr`) whose click opened it, where the opener says
@@ -119,7 +118,7 @@ impl PopMenu {
 }
 
 /// An item the keyboard can land on: an enabled item or a submenu.
-/// The keyboard's stops: every item, disabled ones too (VM: ↓ lands on a
+/// The keyboard's stops: every item, disabled ones too (↓ lands on a
 /// greyed item with a grey bar), and the submenus; not the separators.
 fn selectable<C>(e: &Entry<C>) -> bool {
     matches!(e, Entry::Item { .. } | Entry::Sub { .. })
@@ -179,9 +178,9 @@ pub fn area_id(base: &str, serial: u64) -> egui::Id {
 
 // The pop-up menus in the flat look (design `2026-12-09-castor-layout` §4, §3.6): white, a 1 pt `line` border,
 // radius 6, the hot row on `sunken`, a checked item's mark in `accent`, separators in `line`, ink in `text`.
-const MFC_GROUND: Color32 = crate::theme::WINDOW;
-const MFC_RULE: Color32 = crate::theme::LINE;
-const MFC_TEXT: Color32 = crate::theme::TEXT;
+const MENU_GROUND: Color32 = crate::theme::WINDOW;
+const MENU_RULE: Color32 = crate::theme::LINE;
+const MENU_TEXT: Color32 = crate::theme::TEXT;
 /// The icon ink of an enabled row.
 const ROW_ICON: Color32 = crate::theme::ICON;
 /// The image column's width: the 16 px image + 8, stretched at > 100 %.
@@ -189,26 +188,26 @@ fn col_w() -> f32 {
     crate::dpi::img(16.0) + 8.0
 }
 
-/// A menu row's pitch: 22 px, 24 / 28 at 125 / 150 % (VM: the rows of
+/// A menu row's pitch: 22 px, 24 / 28 at 125 / 150 % (measured: the rows of
 /// the view's menu; the images 20 / 24 px there).
 pub fn row_pitch() -> f32 {
     crate::dpi::measured(22.0, 24.0, 28.0)
 }
 
 /// A popup menu's frame and image column around `add` (the rows).
-pub fn mfc_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
-    mfc_frame_with(ui, true, true, add)
+pub fn menu_frame<R>(ui: &mut egui::Ui, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    menu_frame_with(ui, true, true, add)
 }
 
-/// [`mfc_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
+/// [`menu_frame`] (the image column is no longer drawn: `_column` stays for the callers; a menu of large
 /// images and descriptions has none), and with a context menu's pixel
 /// clear above and below its rows (`pad`) or without, as a ribbon
-/// panel menu has it (VM: the status bar's and the QAT's).
-pub fn mfc_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
+/// panel menu has it (e.g. the status bar's and the QAT's).
+pub fn menu_frame_with<R>(ui: &mut egui::Ui, _column: bool, pad: bool, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     // White, a 1 pt `line` border round the rows, radius 6 (egui's stroke on the frame's edge).
     let frame = egui::Frame::none()
-        .fill(MFC_GROUND)
-        .stroke(Stroke::new(1.0f32, MFC_RULE))
+        .fill(MENU_GROUND)
+        .stroke(Stroke::new(1.0f32, MENU_RULE))
         .rounding(crate::dpi::s(crate::theme::RADIUS))
         .inner_margin(egui::Margin::same(crate::dpi::s(4.0)));
     frame
@@ -236,7 +235,7 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     use crate::oscgeom::PixelLines;
     // The menu at least as wide as its title.
     let size = crate::dpi::font(12.0);
-    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MFC_TEXT).size().x)).unwrap_or(0.0);
+    let tw = ui.fonts(|f| crate::lanes::bold_font(f, size).map(|b| f.layout_no_wrap(title.to_string(), b, MENU_TEXT).size().x)).unwrap_or(0.0);
     ui.set_min_width(tw + 12.0);
     let bh = crate::dpi::s(17.0);
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, bh + 2.0), egui::Sense::hover());
@@ -244,17 +243,17 @@ pub fn title_band(ui: &mut egui::Ui, title: &str) {
     let band = Rect::from_x_y_ranges(w, r.top()..=r.top() + bh);
     ui.painter().rect_filled(band, 0.0, crate::theme::SUNKEN);
     crate::lanes::bold_text(ui.painter(), Pos2::new(band.left() + 5.0, band.top() + 2.0), title, egui::FontId::proportional(size), crate::theme::MUTED);
-    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(w, band.bottom(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A large item: its 32 px image, a bold title and the description under
-/// it (a ribbon menu's entries, VM).
+/// it (a ribbon menu's entries).
 pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, icon: RowIcon) -> egui::Response {
     use crate::dpi::{img, s};
     let side = img(32.0);
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     let wrap = ui.max_rect().width() - side - 21.0;
-    let gal = ui.painter().layout(desc.to_string(), font.clone(), MFC_TEXT, wrap);
+    let gal = ui.painter().layout(desc.to_string(), font.clone(), MENU_TEXT, wrap);
     let h = (s(22.0) + gal.size().y + 6.0).max(side + 16.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(1.0, h), egui::Sense::hover());
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
@@ -263,7 +262,7 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
         hot_bar(ui.painter(), row);
     }
     icon(ui.painter(), Rect::from_min_size(Pos2::new(row.left() + 6.0, row.top() + 3.0), Vec2::splat(side)), if enabled { ROW_ICON } else { crate::theme::palette().disabled() });
-    let ink = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let ink = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     crate::lanes::bold_text(ui.painter(), Pos2::new(row.left() + side + 11.0, row.top() + 4.0), label, font, ink);
     ui.painter().galley(Pos2::new(row.left() + side + 11.0, row.top() + s(20.0)), gal, ink);
     resp
@@ -275,21 +274,21 @@ pub fn separator(ui: &mut egui::Ui) {
     // No width of its own (a popup sizes to its widest row): drawn across
     // the menu's width.
     // 8 px with the item spacing: three clear, the rule, its light line,
-    // three clear (VM).
+    // three clear.
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// A ribbon panel menu's separator: 4 px with the item spacing — the
-/// rule, its light line, two clear (VM, the status bar's menu).
+/// rule, its light line, two clear (e.g. the status bar's menu).
 pub fn panel_separator(ui: &mut egui::Ui) {
     use crate::oscgeom::PixelLines;
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 3.0), egui::Sense::hover());
     let w = ui.max_rect();
     let x = (w.left() + col_w() + 5.0)..=w.right();
-    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MFC_RULE));
+    ui.painter().px_hline(x, r.top(), Stroke::new(1.0f32, MENU_RULE));
 }
 
 /// The hot item's bar: a `sunken` fill, radius 4, inset 2 px from the menu's edges.
@@ -307,14 +306,14 @@ pub(crate) fn grey_bar(p: &egui::Painter, r: Rect) {
 pub fn menu_style(style: &mut egui::Style) {
     style.wrap_mode = Some(egui::TextWrapMode::Extend);
     style.spacing.button_padding = Vec2::new(2.0, 0.0);
-    // Rows 21 px a pixel apart: the 22 px pitch of the original's menus,
-    // and with egui's 6 px separator its 29 px across one (VM).
+    // Rows 21 px a pixel apart: the 22 px pitch of the menus,
+    // and with egui's 6 px separator its 29 px across one.
     style.spacing.item_spacing.y = 1.0;
     style.visuals.widgets.active.bg_stroke = Stroke::NONE;
     style.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
     style.visuals.widgets.inactive.weak_bg_fill = Color32::TRANSPARENT;
     style.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-    style.visuals.override_text_color = Some(MFC_TEXT);
+    style.visuals.override_text_color = Some(MENU_TEXT);
 }
 
 /// A menu row as Win32 draws it: a check-mark column (a tick for a
@@ -328,23 +327,23 @@ pub fn mark_item_hot(ui: &mut egui::Ui, label: &str, enabled: bool, mark: Option
 /// An item's image in the menu's column, painted into a 16 px square.
 pub type RowIcon<'a> = &'a dyn Fn(&egui::Painter, Rect, Color32);
 
-/// [`mark_item_hot`] with the accelerator's text right-aligned (the
-/// original's «Ctrl+C» beside an item, VM).
+/// [`mark_item_hot`] with the accelerator's text right-aligned (e.g.
+/// «Ctrl+C» beside an item).
 pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool) -> egui::Response {
     mark_item_icon(ui, label, keys, enabled, mark, hot, None)
 }
 
 /// [`mark_item_keys`] with the item's image in the column: a checked item
-/// shows its image in the amber box instead of a tick (VM).
+/// shows its image in the amber box instead of a tick.
 pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
-    // The check / image column: the label 31 px in from the menu's edge
-    // (VM); the column, the row and the image grow at > 100 %.
+    // The check / image column: the label 31 px in from the menu's edge;
+    // the column, the row and the image grow at > 100 %.
     let col_x = col_w() + 5.0;
     let pitch = row_pitch();
     let side = crate::dpi::img(16.0);
     let font = egui::TextStyle::Button.resolve(ui.style());
-    // «&» marks the mnemonic: shown underlined (CMFCPopupMenu draws it
-    // always, VM: the pane menu opened by the mouse).
+    // «&» marks the mnemonic: shown underlined always, in a menu opened
+    // by the mouse too (e.g. the pane menu).
     let (label, ul) = split_mnemonic(label);
     let label = label.as_str();
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::PLACEHOLDER);
@@ -353,14 +352,14 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
     // A disabled row: the grey bar under the keyboard only, nothing under
-    // the pointer (VM).
+    // the pointer.
     let bar = Rect::from_min_max(row.min, Pos2::new(row.right(), row.top() + pitch));
     if enabled && (resp.hovered() || hot) {
         hot_bar(ui.painter(), bar);
     } else if !enabled && hot {
         grey_bar(ui.painter(), bar);
     }
-    let col = if enabled { MFC_TEXT } else { crate::theme::palette().disabled() };
+    let col = if enabled { MENU_TEXT } else { crate::theme::palette().disabled() };
     let bx = Rect::from_min_size(Pos2::new(row.left() + 2.0, rect.top() + 1.0), Vec2::splat(pitch - 2.0));
     if let Some(m) = mark {
         // A checked item: its mark (or image) in a `checked` box with an `accent` outline; the mark in `accent`.
@@ -382,7 +381,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     }
     ui.painter().galley(at, galley, col);
     match keys {
-        // A submenu's arrow: a solid triangle (VM).
+        // A submenu's arrow: a solid triangle.
         Some("▸") => {
             let c = Pos2::new(row.right() - crate::dpi::s(12.0), rect.center().y);
             ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-2.0, -4.0), c + Vec2::new(2.0, 0.0), c + Vec2::new(-2.0, 4.0)], col, Stroke::NONE));
@@ -445,8 +444,8 @@ pub fn glyph(mark: Mark) -> Option<&'static str> {
     }
 }
 
-/// MFC copies a menu into its popup dropping a separator that comes first,
-/// follows another one or comes last (`0x100e2fdd`–`0x100e3010`).
+/// Which separators show: one that comes first, follows another one or
+/// comes last is left out.
 pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
     let mut prev_sep = true;
     entries
@@ -510,16 +509,16 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
     chosen
 }
 
-/// Where a popup menu of `size` opens for the point `at` on `screen` (CMFCPopupMenu's layout, mfc120u about
-/// `0x100dd600`–`0x100dd733`; the clone at 125 % and with a work area shrunk by an appbar): at the point when
+/// Where a popup menu of `size` opens for the point `at` on `screen` (checked at
+/// 125 % and with a work area shrunk by an appbar): at the point when
 /// it fits below it. A context menu (`anchor` None: no parent button) then goes upward from the point, its
-/// bottom edge at the point, clamped to the work area's top (the lane menu near the foot, `0x100dd75e`–
-/// `0x100dd7b4`). A menu opened from a button or ribbon element (`anchor` = the button's top; the point is its
+/// bottom edge at the point, clamped to the work area's top (the lane menu near the foot). A menu opened
+/// from a button or ribbon element (`anchor` = the button's top; the point is its
 /// bottom) is tried above the BUTTON (its bottom at the button's top); when it fits neither way the rooms
 /// are measured from the button's top (above: top - work top; below: work bottom - top): at least as much
-/// below keeps the menu under the point, cut to the room below (the ribbon's «Стиль» menu in a 150 px
-/// work area, #290), else it goes to the top of the work area. Horizontally the original moves a menu
-/// past the right edge to 1 px inside the work area; `constrain` leaves it flush (1 px). Difference: ours is
+/// below keeps the menu under the point, cut to the room below (a ribbon button's menu in a 150 px
+/// work area, #290), else it goes to the top of the work area. Horizontally a menu past the right edge
+/// moves to 1 px inside the work area; `constrain` leaves it flush (1 px). The menu is
 /// confined to the window's client (the work area when maximised); a menu taller than that is cut to it
 /// and scrolls (`show`).
 pub fn menu_origin(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> Pos2 {
@@ -544,14 +543,16 @@ pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (P
     }
 }
 
-/// Where a popup menu at `at` may be: the window's client as far as the work area of the monitor
-/// at the menu's point reaches (CMFCPopupMenu's layout takes that monitor, MonitorFromPoint then
-/// GetMonitorInfoW, mfc120u `0x100dcd23`–`0x100dcd5b`; ours cannot leave the window, #209), in
+/// Where a popup menu at `at` may be: the client of the window it opens in (the main window, or an
+/// outside diagram window, #436) as far as the work area of the monitor at the menu's point reaches
+/// (the monitor whose area holds the point; a menu cannot leave the window, #209), in that window's
 /// points; the screen elsewhere.
 pub fn bounds(ctx: &egui::Context, #[cfg_attr(not(windows), allow(unused_variables))] at: Pos2) -> Rect {
     let screen = ctx.screen_rect();
     #[cfg(windows)]
-    if let Some(w) = work_in_client(ctx.pixels_per_point(), at) {
+    let window = menu_window(ctx.viewport_id(), crate::minsize::frame().map(|h| h as isize), crate::views::outside::viewport_window);
+    #[cfg(windows)]
+    if let Some(w) = window.and_then(|h| work_in_client(h, ctx.pixels_per_point(), at)) {
         let r = screen.intersect(w);
         if r.width() > 50.0 && r.height() > 50.0 {
             return r;
@@ -571,12 +572,36 @@ pub fn work_at(monitors: &[(Rect, Rect)], p: Pos2) -> Option<Rect> {
     monitors.iter().min_by(|a, b| dist(&a.0).total_cmp(&dist(&b.0))).map(|m| m.1)
 }
 
-/// The work area of the monitor at the client point `at` of our frame, in the frame's client points.
+/// The window a popup menu drawn in viewport `vp` lies in: the main window (`main`) for the main
+/// viewport, an outside diagram window (`outside` finds it by its viewport) for its own (#436); none
+/// for a viewport without a known window (its client alone then bounds the menu).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn menu_window(vp: egui::ViewportId, main: Option<isize>, outside: impl FnOnce(egui::ViewportId) -> Option<isize>) -> Option<isize> {
+    if vp == egui::ViewportId::ROOT {
+        main
+    } else {
+        outside(vp)
+    }
+}
+
+/// The work area at the client point `at` of a window whose client corner is at `origin` (screen
+/// pixels) and which draws at `ppp` pixels per point, among `monitors` (monitor rect, work rect;
+/// screen pixels; [`work_at`]), in that window's client points.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn work_in_points(monitors: &[(Rect, Rect)], origin: Pos2, ppp: f32, at: Pos2) -> Option<Rect> {
+    let k = 1.0 / ppp;
+    let pt = |r: &Rect| Rect::from_min_max(((r.min - origin) * k).to_pos2(), ((r.max - origin) * k).to_pos2());
+    let mons: Vec<(Rect, Rect)> = monitors.iter().map(|(m, w)| (pt(m), pt(w))).collect();
+    work_at(&mons, at)
+}
+
+/// The work area of the monitor at the client point `at` of window `hwnd` (ours), in its client
+/// points at `ppp`.
 #[cfg(windows)]
-fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
-    use windows_sys::Win32::Foundation::{LPARAM, POINT, RECT};
+fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
     use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    let hwnd = crate::minsize::frame()?;
+    let hwnd = hwnd as HWND;
     let mut origin = POINT { x: 0, y: 0 };
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
         // SAFETY: `data` is the Vec below, alive for the enumeration.
@@ -596,10 +621,9 @@ fn work_in_client(ppp: f32, at: Pos2) -> Option<Rect> {
         }
         EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut found as *mut _ as LPARAM);
     }
-    let k = 1.0 / ppp;
-    let rect = |r: &RECT| Rect::from_min_max(Pos2::new((r.left - origin.x) as f32 * k, (r.top - origin.y) as f32 * k), Pos2::new((r.right - origin.x) as f32 * k, (r.bottom - origin.y) as f32 * k));
+    let rect = |r: &RECT| Rect::from_min_max(Pos2::new(r.left as f32, r.top as f32), Pos2::new(r.right as f32, r.bottom as f32));
     let mons: Vec<(Rect, Rect)> = found.iter().map(|(m, w)| (rect(m), rect(w))).collect();
-    work_at(&mons, at)
+    work_in_points(&mons, Pos2::new(origin.x as f32, origin.y as f32), ppp, at)
 }
 
 /// [`menu_origin`] for the area `id`, whose height is last pass's (an area's first pass is a hidden
@@ -616,10 +640,10 @@ pub fn menu_avail(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f3
 }
 
 
-/// The scroll arrows of a menu taller than the work area (clone, work area shrunk by an appbar):
+/// The scroll arrows of a menu taller than the work area (e.g. a work area shrunk by an appbar):
 /// a 15 px band along the top and the bottom, each shown only while there are rows beyond it, a small
 /// solid triangle in it; the pointer resting on one scrolls the rows a row per 80 ms (the popup's
-/// mouse-move handler starts timer 0xEC16 at 80 ms, `SetTimer` at mfc120u `0x100deaad`), a wheel
+/// mouse-move handler starts an 80 ms timer), a wheel
 /// notch one row (22 px); the menu's top is the work area's top, its height the work area's.
 pub fn arrow_band() -> f32 {
     crate::dpi::s(15.0)
@@ -684,7 +708,7 @@ pub fn view_height(avail: f32) -> f32 {
 fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce(&mut egui::Ui) -> R) -> R {
     let band = arrow_band();
     // The menu keeps its height; a band is there only while rows lie beyond it, and the rows take its room
-    // otherwise (clone). The rows' height is last frame's.
+    // otherwise. The rows' height is last frame's.
     let key = ui.id().with("fv_rows_h");
     let rows_h: f32 = ui.ctx().data(|d| d.get_temp(key)).unwrap_or(f32::INFINITY);
     let room = (avail - slack()).max(band);
@@ -697,8 +721,8 @@ fn scrolled<R>(ui: &mut egui::Ui, avail: f32, scroll: &mut f32, add: impl FnOnce
         ui.painter().add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, 1.5 * -d), c + Vec2::new(3.0, 1.5 * -d), c + Vec2::new(0.0, 1.5 * d)], crate::theme::MUTED, Stroke::NONE));
         if ui.rect_contains_pointer(row) {
             // The timer starts when the pointer comes on the arrow and fires every 80 ms of real time.
-            // Per arrow; a pass in which the pointer was not on it restarts the timer (the original kills
-            // it on leaving, `0x100de7c5`, and starts it on entry, `0x100deaad`).
+            // Per arrow; a pass in which the pointer was not on it restarts the timer (it is killed on
+            // leaving and started on entry).
             let tick = ui.id().with(("fv_tick", up));
             let now = ui.ctx().input(|i| i.time);
             let pass = ui.ctx().cumulative_pass_nr();
@@ -785,7 +809,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     // submenu, ← back out, Enter picks, Esc leaves a submenu first.
     // The open popup owns these keys (Win32's menu loop): taken from the
     // input, so a dialog the chosen item opens in this pass does not see
-    // the Enter that chose it (VM: the frequency «Настройки» by keys).
+    // the Enter that chose it (e.g. the frequency «Налаштування» by keys).
     let (up, down, right, left, enter, esc_key, home, end) = ctx.input_mut(|i| {
         let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
         (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::ArrowRight), k(egui::Key::ArrowLeft), k(egui::Key::Enter), k(egui::Key::Escape), k(egui::Key::Home), k(egui::Key::End))
@@ -819,7 +843,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         if up || down {
             menu.sub_hot = step(sub, menu.sub_hot, down);
         }
-        // Home and End: the first and the last row (clone, the Help menu).
+        // Home and End: the first and the last row (e.g. the Help menu).
         if home || end {
             menu.sub_hot = step(sub, None, home);
         }
@@ -860,7 +884,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let mut sub_rect = None;
     let pad = menu.pad;
     let frame_ui = |ui: &mut egui::Ui, f: &mut dyn FnMut(&mut egui::Ui)| {
-        mfc_frame_with(ui, true, pad, |ui| {
+        menu_frame_with(ui, true, pad, |ui| {
             f(ui);
             // Unpadded, the last row's 22 px bar still ends the menu.
             if !pad {
@@ -898,13 +922,13 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
     let mut rects = vec![root.response.rect];
     if let (Some(i), Some(at)) = (open, sub_rect) {
         if let Some(Entry::Sub { entries: sub, .. }) = entries.get(i) {
-            // CMFCPopupMenu: a submenu that would run past the bottom opens
-            // upward, its bottom at its item's (VM: the frequency pane's
-            // «Каналы» near the screen's foot). Its height is last frame's.
+            // A submenu that would run past the bottom opens
+            // upward, its bottom at its item's (e.g. the frequency pane's
+            // «Канали» near the screen's foot). Its height is last frame's.
             let sub_id = area_id(base, menu.serial).with(("sub", i));
             let h = ctx.memory(|m| m.area_rect(sub_id)).map_or(0.0, |r| r.height());
             // Its border a pixel inside the parent's right one and a pixel
-            // above its item (VM: «Каналы» of the vector pane).
+            // above its item (e.g. «Канали» of the vector pane).
             let y = if at.top() - 1.0 + h > bounds(ctx, at.min).bottom() { at.bottom() + 1.0 - h } else { at.top() - 1.0 };
             let area = egui::Area::new(sub_id)
                 .kind(egui::UiKind::Menu)
@@ -934,7 +958,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
 mod tests {
     use super::*;
 
-    /// `0x100e2fdd`–`0x100e3010`: no separator first, after another one,
+    /// No separator first, after another one,
     /// or last.
     #[test]
     fn a_mnemonic_is_split_out_and_picks_its_item() {
@@ -946,7 +970,7 @@ mod tests {
     }
 
     #[test]
-    fn separators_as_mfc_copies_them() {
+    fn leading_doubled_and_trailing_separators_are_hidden() {
         let i = |n: u8| Entry::item(n.to_string(), true, Mark::None, n);
         let e = vec![Entry::Sep, i(1), Entry::Sep, Entry::Sep, i(2), Entry::Sep];
         assert_eq!(shown_seps(&e), vec![false, true, true, false, true, false]);
@@ -956,7 +980,7 @@ mod tests {
         assert_eq!((glyph(Mark::Check(false)), glyph(Mark::Radio(true))), (None, Some("•")));
     }
 
-    /// A popup's keys (CMFCPopupMenu, VM): ↓ / ↑ stop on every item, a
+    /// A popup's keys: ↓ / ↑ stop on every item, a
     /// disabled one too (Enter there picks nothing), separators skipped; →
     /// opens a submenu on its first item, Esc leaves the submenu only,
     /// Enter picks.
@@ -996,7 +1020,7 @@ mod tests {
     }
 
     /// A menu that does not fit below its point opens upward from it, its bottom edge at the point and
-    /// clamped to the screen's top (the original, on a clone at 125 %), at every scale; one that fits stays.
+    /// clamped to the screen's top, at every scale; one that fits stays.
     #[test]
     fn a_menu_that_does_not_fit_below_opens_upward_from_the_point() {
         let screen = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 800.0));
@@ -1016,8 +1040,8 @@ mod tests {
 
     /// A menu opened from a button or ribbon element that fits neither below its point nor above its
     /// button stays under the point, cut to the room below, when the room below the button's top is at least
-    /// the room above it; otherwise it goes to the work area's top (mfc120u 0x100dd695-0x100dd733, taken only
-    /// with a parent button; clone: the ribbon's «Стиль» menu in a 150 px work area; #290). The rooms are measured
+    /// the room above it; otherwise it goes to the work area's top (only with a parent button; e.g. the
+    /// ribbon button's menu in a 150 px work area; #290). The rooms are measured
     /// from the button's top, and the menu goes above the button (its bottom at the button's top).
     #[test]
     fn an_anchored_menu_that_fits_neither_way_stays_under_the_point_when_there_is_more_room_below() {
@@ -1039,7 +1063,7 @@ mod tests {
 
     /// A context menu has no parent button: the layout's other path keeps the old rule, its bottom at the
     /// point clamped to the work area's top, whatever the room on either side; it is cut to the area only
-    /// (clone: the lane menu in a 332 px work area).
+    /// (e.g. the lane menu in a 332 px work area).
     #[test]
     fn a_context_menu_that_fits_neither_way_goes_to_the_top_not_under_the_point() {
         let area = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 150.0));
@@ -1162,7 +1186,7 @@ mod tests {
             let mut r = Rect::NOTHING;
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| {
                 let a = egui::Area::new(id).fixed_pos(Pos2::new(100.0, 0.0)).constrain(true).show(ctx, |ui| {
-                    mfc_frame(ui, |ui| {
+                    menu_frame(ui, |ui| {
                         cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
                                 mark_item_hot(ui, &format!("row {n}"), true, None, false);
@@ -1244,8 +1268,8 @@ mod tests {
         frame(&mut m, Some(egui::Key::End));
         assert_eq!(m.hot, Some(59));
         assert!(visible(&m));
-        // ↑ walks the whole list and scrolls back up for the rows above the window (the original's keys
-        // wrap inside the rows left in view and never reach them: docs/IMPROVEMENTS.md, #216).
+        // ↑ walks the whole list and scrolls back up for the rows above the window, so every row stays
+        // reachable by the keys (#216).
         for _ in 0..20 {
             frame(&mut m, Some(egui::Key::ArrowUp));
             assert!(visible(&m), "row {:?} at scroll {}", m.hot, m.scroll);
@@ -1265,6 +1289,33 @@ mod tests {
         assert_eq!(work_at(&ms, Pos2::new(2500.0, 300.0)), Some(m2.1));
         assert_eq!(work_at(&ms, Pos2::new(3300.0, 900.0)), Some(m2.1), "nearest");
         assert_eq!(work_at(&[], Pos2::ZERO), None);
+    }
+
+    /// #436: a menu is kept inside the work area of the monitor the window it opens in is on, in that
+    /// window's points: the main window on a 100 % monitor, an outside diagram window on a second one
+    /// at 150 % — each maps the monitors from its own client corner at its own scale.
+    #[test]
+    fn a_menu_takes_the_work_area_of_its_own_windows_monitor_at_its_scale() {
+        // Monitor 1: 1920 × 1080 at 100 %, the taskbar 40 px; monitor 2 to its right: 2880 × 1620 at 150 %,
+        // the taskbar 72 px (pixels).
+        let m1 = (Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1080.0)), Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1920.0, 1040.0)));
+        let m2 = (Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1620.0)), Rect::from_min_max(Pos2::new(1920.0, 0.0), Pos2::new(4800.0, 1548.0)));
+        let ms = [m1, m2];
+        // The main window's client at (100, 50) on monitor 1, at 1.0.
+        assert_eq!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(300.0, 900.0)), Some(Rect::from_min_max(Pos2::new(-100.0, -50.0), Pos2::new(1820.0, 990.0))));
+        // An outside window's client at (2400, 1200) on monitor 2, at 1.5: a menu near its foot is kept above
+        // that monitor's taskbar, 232 points below the window's corner ((1548 - 1200) / 1.5).
+        let outside = work_in_points(&ms, Pos2::new(2400.0, 1200.0), 1.5, Pos2::new(50.0, 200.0));
+        assert_eq!(outside, Some(Rect::from_min_max(Pos2::new(-320.0, -800.0), Pos2::new(1600.0, 232.0))));
+        // Read from the main window's corner and scale instead, it would be monitor 1's area, far off.
+        assert_ne!(work_in_points(&ms, Pos2::new(100.0, 50.0), 1.0, Pos2::new(50.0, 200.0)), outside);
+        // The window: the main one for the main viewport, an outside diagram window for its own viewport (never
+        // the main one), none for a viewport whose window is not known.
+        let vp = crate::views::outside::viewport_id(7);
+        let known = |v: egui::ViewportId| (v == vp).then_some(0x2222);
+        assert_eq!(menu_window(egui::ViewportId::ROOT, Some(0x1111), known), Some(0x1111));
+        assert_eq!(menu_window(vp, Some(0x1111), known), Some(0x2222));
+        assert_eq!(menu_window(crate::views::outside::viewport_id(8), Some(0x1111), known), None);
     }
 
     /// The arrow's timer: a row per 80 ms, the remainder carried.

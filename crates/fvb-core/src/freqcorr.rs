@@ -1,9 +1,9 @@
-//! Correction of computed values by a measured frequency (ledger L9.65):
-//! «Частота для коррекции расчётных значений» (`rec+0x874`). With a
+//! Correction of computed values by a measured frequency:
+//! «Частота для корекції розрахункових значень». With a
 //! frequency channel selected, the per-channel methods integrate over
 //! exactly `P` *measured* periods instead of `N = rate / f_nom` samples:
-//! the phasor / harmonic `0x4267e0`, rms `0x427450`, a0 `0x426df0`, and a
-//! different fault `0x427830`.
+//! the phasor / harmonic, rms, a0, and a
+//! different fault.
 //!
 //! Every method takes `f` = the frequency channel's stored sample at the
 //! window's newest index (no ratio, no flags), 50 when it is 0; the window
@@ -34,7 +34,7 @@ pub struct FreqCorr<'a> {
 /// The frequency units of the candidate test (exact compares).
 const UNITS: [&str; 8] = ["Гц", "ГЦ", "Герц", "ГЕРЦ", "Hz", "HZ", "Herz", "HERZ"]; // not translated: the frequency unit spellings a record carries
 
-/// The candidates (`0x42ebd0` with `0x42aee0`) among the file's analog
+/// The candidates among the file's analog
 /// channels: ph or ccbm exactly «system», or one of the frequency units.
 /// The formula channels' ([`Oscillogram::extra_freq`]) follow them.
 pub fn candidates(osc: &Oscillogram) -> Vec<usize> {
@@ -60,7 +60,7 @@ pub enum Cand {
     Extra(usize),
 }
 
-/// The candidate list in vector order (`0x42ec10`–`0x42eca6`): the file's
+/// The candidate list in vector order: the file's
 /// candidates with the extra ones at their places.
 pub fn ordered(osc: &Oscillogram) -> Vec<Cand> {
     let file = candidates(osc);
@@ -92,7 +92,7 @@ pub fn candidate_names(osc: &Oscillogram) -> Vec<String> {
 }
 
 /// The selected candidate, when it is an extra one: its holder's id. The
-/// gate compares the channel itself (`0x4262b6`), so that channel is not
+/// gate compares the channel itself, so that channel is not
 /// corrected by its own samples.
 pub fn selected_extra(osc: &Oscillogram) -> Option<usize> {
     let k = usize::try_from(osc.freq_sel).ok()?.checked_sub(1)?;
@@ -102,8 +102,8 @@ pub fn selected_extra(osc: &Oscillogram) -> Option<usize> {
     }
 }
 
-/// The tail of `0x42ebd0`: a selection of 0 or past the list becomes 1 when
-/// there is a candidate (so «Не корректировать» does not survive a
+/// The tail of the candidate refresh: a selection of 0 or past the list becomes 1 when
+/// there is a candidate (so «Не коригувати» does not survive a
 /// rebuild); a negative one is kept.
 pub fn refresh_selection(osc: &mut Oscillogram) {
     let n = ordered(osc).len() as i32;
@@ -112,14 +112,14 @@ pub fn refresh_selection(osc: &mut Oscillogram) {
     }
 }
 
-/// The shared gate (`0x4262ac` …): one rate segment, a candidate list, a
+/// The shared gate: one rate segment, a candidate list, a
 /// positive selection. The per-channel part (not the frequency channel
 /// itself, analog only) is [`FreqCorr::for_chan`].
 pub fn of(osc: &Oscillogram) -> Option<FreqCorr<'_>> {
     if osc.segments() != 1 || osc.freq_sel <= 0 {
         return None;
     }
-    // P = rec+0x228 (`0x4267e0`).
+    // P = the record's integer rate.
     let fs = osc.int_rate_hz().trunc();
     match *ordered(osc).get(osc.freq_sel as usize - 1)? {
         Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs }),
@@ -135,7 +135,7 @@ impl<'a> FreqCorr<'a> {
         (ch != self.chan).then_some(self)
     }
 
-    /// The correction at a channel's own rate (`ch+0x108`) when it has one.
+    /// The correction at a channel's own rate when it has one.
     pub fn at_rate(self, own_rate: f64) -> FreqCorr<'a> {
         if own_rate != 0.0 {
             FreqCorr { fs: own_rate, ..self }
@@ -150,7 +150,7 @@ impl<'a> FreqCorr<'a> {
     }
 
     /// The window over `p` measured periods: `(K, τ, dt)`, `None` when it
-    /// is not a usable length (our guard; the original runs on).
+    /// is not a usable length (a guard).
     fn window(&self, f: f64, p: f64) -> Option<(usize, f64, f64)> {
         let dt = 1.0 / self.fs;
         let m = p * self.fs / f;
@@ -175,7 +175,7 @@ impl<'a> FreqCorr<'a> {
         }
     }
 
-    /// `0x4267e0`: harmonic `n` over `p` measured periods (`by_p`: `n` is a
+    /// Harmonic `n` over `p` measured periods (`by_p`: `n` is a
     /// bin of the `p`-period window, so the angle per sample is
     /// `2π·(n/p)·f·dt`), RMS-scaled, sine-referenced at the newest sample:
     /// `(√2·f/p)·Σ w_j·x[idx−j]·(−sin jθ + i·cos jθ)`. Past the frequency
@@ -196,12 +196,12 @@ impl<'a> FreqCorr<'a> {
         s * (2f64.sqrt() * f / p)
     }
 
-    /// The fundamental phasor (`0x428490`'s cache: n = 1 over one period).
+    /// The fundamental phasor (n = 1 over one period).
     pub fn phasor(&self, x: &[f64], idx: usize) -> Complex64 {
         self.harmonic(x, idx, 1.0, false, 1.0)
     }
 
-    /// `0x427450`: `sqrt((f/p)·Σ w_j·x[idx−j]²)`; 0 past the frequency
+    /// `sqrt((f/p)·Σ w_j·x[idx−j]²)`; 0 past the frequency
     /// channel's end.
     pub fn rms(&self, x: &[f64], idx: usize, p: f64) -> f64 {
         let Some(f) = self.f_at(idx) else { return 0.0 };
@@ -213,7 +213,7 @@ impl<'a> FreqCorr<'a> {
         (f / p * s).sqrt()
     }
 
-    /// `0x426df0`: the signed mean `(f/p)·Σ w_j·x[idx−j]` (no √2).
+    /// The signed mean `(f/p)·Σ w_j·x[idx−j]` (no √2).
     pub fn a0(&self, x: &[f64], idx: usize, p: f64) -> f64 {
         let f = self.f_at(idx).unwrap_or(F_ZERO);
         let Some((k, tau, dt)) = self.window(f, p) else { return 0.0 };
@@ -224,7 +224,7 @@ impl<'a> FreqCorr<'a> {
         f / p * s
     }
 
-    /// `0x427830`: the signed second difference against the samples one and
+    /// The signed second difference against the samples one and
     /// two measured periods back, each interpolated linearly:
     /// `x[idx] − 2·x̃(1/f) + x̃(2/f)`; 0 while `idx ≤ ⌊2fs/f⌋`.
     pub fn fault(&self, x: &[f64], idx: usize) -> f64 {
@@ -246,7 +246,7 @@ impl<'a> FreqCorr<'a> {
     }
 }
 
-/// The phasor series of analog channel `ch` (the cache `ch+0x38`): the
+/// The phasor series of analog channel `ch` (the cached series): the
 /// corrected fundamental when `corr` applies to it, else the normal DFT.
 pub fn sliding_phasors(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], n: usize) -> crate::signal::Phasors {
     match corr.and_then(|c| c.for_chan(ch)) {
@@ -297,9 +297,9 @@ pub fn fundamental_at(corr: Option<FreqCorr<'_>>, ch: usize, x: &[f64], i: usize
     }
 }
 
-/// The frequency diagram's bins (`0x426510(k, i, P)`): corrected, bin `k`
+/// The frequency diagram's bins: corrected, bin `k`
 /// is harmonic `k/P` of the measured frequency over `P` measured periods,
-/// bin 0 included, with no harmonic-1 gain (`0x42657b`). `corr` is the
+/// bin 0 included, with no harmonic-1 gain. `corr` is the
 /// channel's own ([`FreqCorr::for_chan`]).
 pub fn spectrum(corr: Option<FreqCorr<'_>>, x: &[f64], i: usize, n: usize, periods: usize, k_max: usize, gain1: f64) -> Vec<f64> {
     match corr {

@@ -1,4 +1,4 @@
-//! Print spooling (ledger L9.22): the printers, their paper and the device a page is laid out for. Windows prints
+//! Print spooling: the printers, their paper and the device a page is laid out for. Windows prints
 //! through the system's print window (`modernprint`, #263) and asks only the printer queries here (the default
 //! printer's paper and resolution for our preview and the page setup); other systems send a vector PDF to CUPS (`lp`).
 
@@ -111,10 +111,9 @@ impl Paper {
     }
 }
 
-/// The paper of `printer`. The original's page setup and preview work on
-/// the application's printer (`0x448a90` takes the default DEVMODE and
-/// hands the result to the application's printer; the greyed «Размер»
-/// shows its form).
+/// The paper of `printer`. The page setup and preview work on the
+/// application's printer (the default DEVMODE, handed to the application's
+/// printer; the greyed «Розмір:» shows its form).
 pub fn paper(printer: &str) -> Option<Paper> {
     #[cfg(test)]
     {
@@ -132,8 +131,8 @@ pub fn device(printer: &str, setup: &PageSetup) -> Device {
     imp::device(printer, setup).unwrap_or_else(|| Device::sheet(setup, PDF_DPI))
 }
 
-/// The print dialog's «Состояние», «Тип», «Место», «Комментарий» (the
-/// common print dialog fills them from the spooler, L9.113): CUPS's state,
+/// The print dialog's «Стан», «Тип:», «Розташування:», «Коментар:» (the
+/// common print dialog fills them from the spooler): CUPS's state,
 /// make and model, location and description.
 #[cfg(not(windows))]
 pub fn details(printer: &str) -> [String; 4] {
@@ -175,8 +174,8 @@ fn cups_option(line: &str, key: &str) -> Option<String> {
 
 /// The paper of a CUPS printer: the starred choice of the `PageSize` line of
 /// `lpoptions -l` («PageSize/Media Size: Letter *A4 …»), in mm portrait.
-/// The original lays pages out on the printer DC's own paper (GDI caps,
-/// L9.22); unknown names give `None` (A4).
+/// Pages are laid out on the printer's own paper (on Windows the printer
+/// DC's GDI caps); unknown names give `None` (A4).
 #[cfg(any(not(windows), test))]
 pub fn cups_paper(lpoptions: &str) -> Option<Paper> {
     let line = lpoptions.lines().find(|l| l.starts_with("PageSize/") || l.starts_with("PageSize:"))?;
@@ -204,7 +203,7 @@ pub fn cups_page_choice(lpoptions: &str) -> Option<&str> {
 /// The printer's hardware margins in mm (portrait l, t, r, b) for `page`
 /// of `paper_mm` from a PPD's `*ImageableArea <page>/…: "llx lly urx ury"`
 /// (points from the sheet's lower left) — the CUPS side of GDI's
-/// printable area (L9.110).
+/// printable area.
 #[cfg(any(not(windows), test))]
 pub fn ppd_margins(ppd: &str, page: &str, paper_mm: (f32, f32)) -> Option<[f32; 4]> {
     let line = ppd.lines().find(|l| l.strip_prefix("*ImageableArea ").is_some_and(|r| r.split(['/', ':']).next() == Some(page)))?;
@@ -222,7 +221,10 @@ pub fn print_pdf(printer: &str, title: &str, pdf: &[u8]) -> Result<(), String> {
     imp::print_pdf(printer, title, pdf)
 }
 
+// CUPS's `lpstat`, `lpoptions` and `lp` run here (Linux / macOS): printer queries and the print job, asked for by the
+// print window, never a window of their own; not through `crate::shell`, which opens things for the user to see.
 #[cfg(not(windows))]
+#[allow(clippy::disallowed_methods)]
 mod imp {
     use super::*;
     use std::process::Command;
@@ -356,8 +358,8 @@ mod imp {
         (list, default)
     }
 
-    /// The printer's DEVMODE with the orientation set (the original writes
-    /// the stored orientation into the default DEVMODE, `0x448c00`).
+    /// The printer's DEVMODE with the orientation set (the stored orientation
+    /// written into the default DEVMODE).
     fn devmode(printer: &str, setup: &PageSetup) -> Option<Vec<u64>> {
         let name = wide(printer);
         // SAFETY: the DEVMODE buffer is sized by DocumentPropertiesW and

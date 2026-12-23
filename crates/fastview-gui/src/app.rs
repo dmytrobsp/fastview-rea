@@ -13,7 +13,7 @@ use std::collections::{BTreeSet, HashMap};
 pub use crate::paneid::{PaneId, PaneMap};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
-/// translated; every block and characteristic keeps its stable `id` (the original Russian name), which the settings
+/// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
 /// files carry, so a record saved under one language's library opens under the other's.
 pub const LIBRARY_UK: &[u8] = include_bytes!("../../../assets/library.uk.fvb");
 pub const LIBRARY_EN: &[u8] = include_bytes!("../../../assets/library.en.fvb");
@@ -33,10 +33,9 @@ pub fn bundled_library(lang: &str) -> Library {
     fvb_core::load_fvb_bytes(bundled_library_bytes(lang)).unwrap_or_else(|e| panic!("bundled library failed to parse: {e}"))
 }
 
-/// The original loads every `*.fvb` in the executable's directory (in
-/// `FindFirstFile` order, i.e. by name on NTFS) into one list. We do the same
-/// and fall back to the bundled copy of the shipped library (the version of the interface language `lang`) when none
-/// is there; the flag tells that it was the bundled one.
+/// Loads every `*.fvb` in the executable's directory (by file name, the order an NTFS directory lists them in) into
+/// one list, and falls back to the bundled copy of the shipped library (the version of the interface language
+/// `lang`) when none is there; the flag tells that it was the bundled one.
 pub fn load_libraries(lang: &str) -> (Library, String, bool) {
     let dir = std::env::current_exe().ok().and_then(|p| p.parent().map(|d| d.to_path_buf()));
     let mut files: Vec<std::path::PathBuf> = dir
@@ -105,32 +104,31 @@ pub fn demo_doc(lang: &str) -> Result<Doc, fvb_core::comtrade::ComtradeError> {
 }
 
 /// Which document view fills the work area: always the oscillogram — the
-/// diagrams are docking panes and «Быстрый анализ» a modal sheet (`quick_ui`).
+/// diagrams are docking panes and «Швидкий аналіз» a modal sheet (`quick_ui`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum View {
-    /// Осциллограмма — the stacked per-channel lanes (the main document view).
+    /// The oscillogram — the stacked per-channel lanes (the main document view).
     Oscillogram,
 }
 
-/// A diagram type: its panes (`0x474e10`) are docking panes beside the
+/// A diagram type: its panes are docking panes beside the
 /// oscillogram, not views replacing it; one pane is a [`PaneId`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum Pane {
-    /// Векторная диаграмма (32809).
+    /// The vector diagram.
     Vector,
-    /// Круговая диаграмма (32808) — tabbed with the vector pane.
+    /// The circle diagram — tabbed with the vector pane.
     Circle,
-    /// Дифференциальная диаграмма (140).
+    /// The differential diagram.
     Differential,
-    /// Частотная диаграмма (32811) — docked below the tab group.
+    /// The frequency diagram — docked below the tab group.
     Frequency,
 }
 
-/// The application title (`AFX_IDS_APP_TITLE` 57344): the main window's
-/// and every message box's caption (`AfxMessageBox` uses `m_pszAppName`).
+/// The application title: the caption of the main window and of every message box.
 pub const APP_TITLE: &str = "CASTOR";
 
-/// The program's name spelled out (shown in «О программе» and on the splash screen).
+/// The program's name spelled out (shown in «Про програму» and on the splash screen).
 pub const APP_EXPANSION: &str = "COMTRADE Analysis & Synthesis Tool for Oscillogram Records";
 
 /// What the splash screen says under the name, in the interface language.
@@ -144,8 +142,8 @@ pub fn about_lines() -> [String; 3] {
     [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
 }
 
-/// The tab auto colours of mfc120u's `CMFCBaseTabCtrl` (more than 256
-/// colours on screen; `0x1006a9a7`), in order.
+/// The colours document tabs take automatically (a screen of more than 256
+/// colours), in order.
 pub const TAB_COLORS: [(u8, u8, u8); 16] = [
     (197, 212, 242),
     (255, 220, 120),
@@ -165,9 +163,9 @@ pub const TAB_COLORS: [(u8, u8, u8); 16] = [
     (202, 202, 213),
 ];
 
-/// The two statics behind the tab colours (`0x102b0588` the last index
-/// given, `0x102b0584` a counter; both start at 0 and are shared by every
-/// tab control of the process).
+/// The two counters behind the tab colours (the last index given and a
+/// counter; both start at 0 and are shared by every tab control of the
+/// process).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct TabAuto {
     pub last: usize,
@@ -176,7 +174,7 @@ pub struct TabAuto {
 
 impl TabAuto {
     /// The colour of a tab without one at position `pos`, whose left
-    /// neighbour has colour `prev` (`0x1006a29c`): `pos` mod 16, unless that
+    /// neighbour has colour `prev`: `pos` mod 16, unless that
     /// is the last index given or the neighbour's colour — then the next
     /// counter value mod 16, each time.
     pub fn assign(&mut self, pos: usize, prev: Option<usize>) -> usize {
@@ -195,7 +193,7 @@ impl TabAuto {
     }
 }
 
-/// The keyboard focus as copy's picture (`0x405160`) sees it.
+/// The keyboard focus as copy's picture sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CopyFocus {
     /// The oscillogram view (or a window without untitled children): the
@@ -210,7 +208,7 @@ pub enum CopyFocus {
     /// closes.
     Grid(PaneId),
     /// A group's pane window itself: its caption or its strip button
-    /// pressed (`0x10086d23` / `0x10086f01`, `0x1005f612`), or its tab.
+    /// pressed, or its tab.
     Pane(PaneId),
     /// A window of the frame that takes the focus and is neither the view
     /// nor a pane's (a button or combo box of the merge bar, the document
@@ -276,14 +274,14 @@ impl Panes {
         members.into_iter().filter(|&p| self.visible(p)).max_by_key(|&p| self.stamp.at(p).unwrap_or(0))
     }
 
-    /// The front tab of the Векторная | Круговая | Дифференциальная panes.
+    /// The front tab of the vector | circle | differential panes.
     #[cfg(test)]
     pub fn shown_tab(&self) -> Option<PaneId> {
         self.front(Self::GROUP)
     }
 }
 
-/// Sub-tabs of the Быстрый анализ panel (mirrors the original's tabbed layout).
+/// Sub-tabs of the quick-analysis panel.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AnalysisTab {
     Symmetric,
@@ -300,22 +298,22 @@ pub type MinMaxCache = std::cell::RefCell<std::collections::HashMap<(usize, Valu
 /// The per-channel value the stats panel and vector/circle views read.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum ValueMode {
-    /// Мгновенные значения — the raw sample at the cursor.
+    /// Instantaneous values — the raw sample at the cursor.
     #[default]
     Instant,
-    /// Среднеквадратичные значения — true one-cycle RMS at the cursor.
+    /// RMS values — true one-cycle RMS at the cursor.
     Rms,
-    /// Первая гармоника — fundamental DFT magnitude at the cursor.
+    /// First harmonic — fundamental DFT magnitude at the cursor.
     FirstHarmonic,
 }
 
-/// Time-axis unit (time-axis context menu 385/386).
+/// Time-axis unit (the time ruler's context menu).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum TimeUnit {
     Micro,
     Milli,
     Sec,
-    /// Time of day from the record's start stamp (33007).
+    /// Time of day from the record's start stamp.
     Absolute,
     Samples,
 }
@@ -325,61 +323,113 @@ pub enum TimeUnit {
 pub struct ChanView {
     pub visible: bool,
     pub color: egui::Color32,
-    /// Инвертировать (negate the trace).
+    /// Invert (negate the trace).
     pub invert: bool,
-    /// Удалить постоянную составляющую (subtract the sliding DC).
+    /// Remove the DC component (subtract the sliding DC).
     pub remove_dc: bool,
-    /// Отображать в отсчётах АЦП (show raw ADC counts instead of scaled units).
+    /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// Vertical window zoom «Приблизить по вертикали» (138), reset by «Вернуть
-    /// к исходному размеру» (141).
+    /// Vertical window zoom (`Command::RectZoom`), reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
-    /// Совместить каналы: channels sharing a group are drawn in one lane (the
-    /// lane of the group's first visible member), as the original's channel
-    /// groups (33035 creates one from the selection, 33037 dissolves it).
+    /// Combined channels: channels sharing a group are drawn in one lane (the
+    /// lane of the group's first visible member); «Сумістити канали» groups
+    /// the selection, «Роз’єднати канали» dissolves the group.
     pub group: Option<u32>,
-    /// Display mode of this channel (bits 7/8/9 of the original's channel
-    /// flags, set on the selected channels by 32820..32822).
+    /// Display mode of this channel (bits 7/8/9 of the `.set`'s channel
+    /// flags), set on the selected channels by `Command::SetValueMode`.
     pub mode: ValueMode,
     pub stats: StatRows,
     pub on_freq: bool,
     pub on_vector: bool,
     pub on_circle: bool,
-    /// Values in primary units (`ch+0x89`, set on every file channel by
-    /// 32867 «Первичные» / 32868 «Вторичные»).
+    /// Values in primary units (set on every file channel by
+    /// `Command::SetPrimaryValues`).
     pub primary: bool,
     /// A merged channel pasted at the analog block's end (`None`) or in
     /// front of the formula channel named, with its lane's creation
-    /// sequence: «Объединить» moves no record (`0x47d990`), so it keeps
+    /// sequence: «Об’єднати» moves no record, so it keeps
     /// that place among the formula channels.
     pub merged_after: Option<(Option<String>, u64)>,
-    /// The colour was set by 33030 or a `.set` (`ch+0x140`): it no longer
+    /// The colour was set by the colour dialog or a `.set`: it no longer
     /// follows the channel's place.
     pub custom_color: bool,
-    /// The lane's own height as a factor of the global `y_analog` (`None`: follows it): set by the vertical zoom
+    /// The lane's own height as a factor of the document's height (`YAnalogSize`; `None`: follows it): set by the vertical zoom
     /// buttons on selected lanes, cleared by «Повернути до початкового розміру» (design §2.1, 33 / 36).
     pub height: Option<f32>,
     /// The lane's place in the order the mouse gave the lanes (`None`: the record's own order; see `lanesize`).
     pub order: Option<i32>,
     /// The colour of the channel's name in its header (`None`: [`NAME_COLOR`]).
     pub name_color: Option<egui::Color32>,
+    /// The format of the channel's name in its header (default plain).
+    pub name_style: NameStyle,
 }
 
-/// What the colour dialog's OK changes on the selected channels.
+/// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
+/// channel's curve or name colour (the «Канали» dialog's curve-colour and name-colour cells).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum ColorTarget {
     #[default]
     Curve,
     Name,
+    CurveOf(ChanKey),
+    NameOf(ChanKey),
 }
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
 
-/// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 СКЗ, 5 A1):
-/// drawn only when set; 32817 / 32818 / 32819 toggle them on every analog
-/// channel at once. A new channel shows СКЗ and A1 (as in the help
-/// screenshots; the constructor default was not read).
+/// The format of a channel's name where the channel area shows it (its header, a discrete row, the printed page):
+/// bold, italic, underlined, any of them together; the default is plain.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct NameStyle {
+    pub bold: bool,
+    pub italic: bool,
+    pub underline: bool,
+}
+
+/// One part of a [`NameStyle`]: what a toggle of the «Назва» submenu or a format column of «Канали» switches.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum NamePart {
+    Bold,
+    Italic,
+    Underline,
+}
+
+impl NamePart {
+    pub const ALL: [NamePart; 3] = [NamePart::Bold, NamePart::Italic, NamePart::Underline];
+}
+
+impl NameStyle {
+    pub fn get(self, part: NamePart) -> bool {
+        match part {
+            NamePart::Bold => self.bold,
+            NamePart::Italic => self.italic,
+            NamePart::Underline => self.underline,
+        }
+    }
+
+    pub fn set(&mut self, part: NamePart, on: bool) {
+        match part {
+            NamePart::Bold => self.bold = on,
+            NamePart::Italic => self.italic = on,
+            NamePart::Underline => self.underline = on,
+        }
+    }
+
+    /// The style as the `.set` keeps it: bit 0 bold, bit 1 italic, bit 2 underline (0 is plain).
+    pub fn bits(self) -> i32 {
+        i32::from(self.bold) | i32::from(self.italic) << 1 | i32::from(self.underline) << 2
+    }
+
+    /// [`NameStyle::bits`] back; other bits are ignored.
+    pub fn from_bits(b: i32) -> NameStyle {
+        NameStyle { bold: b & 1 != 0, italic: b & 2 != 0, underline: b & 4 != 0 }
+    }
+}
+
+/// Stats-panel rows of a channel (channel flag bits 4 Max/Min, 6 RMS, 5 A1):
+/// drawn only when set; `Command::StatsRow` toggles them on every analog
+/// channel at once. A new channel shows RMS and A1.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StatRows {
     pub minmax: bool,
@@ -406,10 +456,10 @@ impl ChanView {
             group: None,
             mode: ValueMode::Instant,
             stats: StatRows::default(),
-            // The channel constructor's ShowFlags 0xE1 (`0x422536`): visible,
-            // the СКЗ / A1 rows, instant values — on no diagram (seen on the
-            // VM: a record opened without a `.set` shows empty frequency and
-            // vector diagrams, and its new `.set` says 225).
+            // The channel constructor's ShowFlags 0xE1: visible,
+            // the RMS / A1 rows, instant values — on no diagram (a record
+            // opened without a `.set` shows empty frequency and vector
+            // diagrams, and its new `.set` says 225).
             on_freq: false,
             on_vector: false,
             on_circle: false,
@@ -419,6 +469,7 @@ impl ChanView {
             height: None,
             order: None,
             name_color: None,
+            name_style: NameStyle::default(),
         }
     }
 }
@@ -427,8 +478,8 @@ impl ChanView {
 #[derive(Debug, Clone)]
 pub struct Computed {
     pub name: String,
-    /// The name the channel was defined under (`ch+0x64`), kept while the shown name is the `.set`'s AliasName
-    /// (`0x427d20` copies it into the shown name, `ch+0x68`, #256): the definition list, the formula editor's rows and
+    /// The name the channel was defined under, kept while the shown name is the `.set`'s AliasName
+    /// (the alias is copied into the shown name, #256): the definition list, the formula editor's rows and
     /// the channel's section in the `.set` keep it. `None`: the shown name is the definition's.
     pub key: Option<String>,
     pub formula: String,
@@ -442,31 +493,31 @@ pub struct Computed {
     pub on_vector: bool,
     pub on_circle: bool,
     /// Shown on the frequency diagram (flag 0x2): formula channels are
-    /// analog records below `doc+0x1d8`, so «Каналы» column 2, the
-    /// frequency menu and «Показать все» reach them (L9.188); off at
+    /// analog-kind channels, so the channel dialog's column 2, the
+    /// frequency menu and «Показати всі» reach them; off at
     /// creation (flags 0xE1).
     pub on_freq: bool,
     pub stats: StatRows,
     /// A pending (pasted) lane's place: in front of this analog / digital
     /// channel (`Digital(n)` = the end of the digital block); `None` for the
-    /// computed section (`0x45ad02` insertion points).
+    /// computed section (where a paste inserts it).
     pub before: Option<ChanKey>,
-    /// Shown on the oscillogram (bit 0; «Каналы» dialog column 1).
+    /// Shown on the oscillogram (bit 0; the channel dialog's column 1).
     pub visible: bool,
     /// The evaluation's values and complex series; `samples` / `phasors`
-    /// are them as the accessor reads them (`0x426020`, `0x428490`'s
-    /// bit-13 phasor): minus the whole-period mean with remove-DC (0x400),
+    /// are them as the sample accessor reads them (and the bit-13 phasor
+    /// cache): minus the whole-period mean with remove-DC (0x400),
     /// negated with invert (0x800, the phasor too).
     pub raw: Vec<f64>,
     pub raw_phasors: Option<Vec<Complex64>>,
     pub invert: bool,
     pub remove_dc: bool,
-    /// «Отображать в отсчетах АЦП» (bit 12) on a pasted analog lane: 32852
-    /// skips bit 13 only, so pending lanes take it (`0x430407`, `0x4304f5`);
-    /// the lane then reads its ADC codes (`0x426020` → `0x422250`).
+    /// «Відображати у відліках АЦП» (bit 12) on a pasted analog lane: the ADC toggle
+    /// skips bit 13 only, so pending lanes take it;
+    /// the lane then reads its ADC codes.
     pub adc_counts: bool,
     /// The display mode (bits 7–9): the lane, its value and Max / Min read
-    /// `display` (`ch+0x2c`), the RMS / first-harmonic series of `samples`.
+    /// `display`, the RMS / first-harmonic series of `samples`.
     pub mode: ValueMode,
     pub display: Vec<f64>,
     /// A pending lane's own samples as the accessor reads them (NaN as 0,
@@ -474,21 +525,20 @@ pub struct Computed {
     /// inverted with the flag); `display` is then its cache per mode.
     pub pending_own: Vec<f64>,
     /// A pasted lane's name bytes and the text last decoded from them, once
-    /// «Кодировка» has re-decoded it (`Doc::set_codepage`).
+    /// «Кодування» has re-decoded it (`Doc::set_codepage`).
     pub name_raw: Option<RawName>,
-    /// A pending analog lane's phasor cache (`ch+0x38`) over
-    /// [`Self::pending_own`] at its own N (`0x428490` → `0x426fc0` /
-    /// `0x4267e0`); the vector diagram interpolates it by own time.
+    /// A pending analog lane's phasor cache over
+    /// [`Self::pending_own`] at its own N; the vector diagram interpolates it
+    /// by own time.
     pub pending_phasors: Vec<Complex64>,
-    /// A channel group (33035): formula channels can be members
-    /// (`0x468c80`).
+    /// A channel group («Сумістити канали»): formula channels can be members.
     pub group: Option<u32>,
-    /// Creation order: a new analog-kind record goes to the block's end
-    /// (`rec+0x58`, `0x42ea36`), so the block's end lists them by it.
+    /// Creation order: a new analog-kind record goes to the block's end,
+    /// so the block's end lists them by it.
     pub seq: u64,
-    /// The colour was set by 33030 or a `.set` (`ch+0x140`).
+    /// The colour was set by the colour dialog or a `.set`.
     pub custom_color: bool,
-    /// The channel's own rate (`ch+0x108`): set only by «Объединить» on the
+    /// The channel's own rate: set only by «Об’єднати» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
     /// As [`ChanView::height`].
@@ -497,18 +547,20 @@ pub struct Computed {
     pub order: Option<i32>,
     /// As [`ChanView::name_color`].
     pub name_color: Option<egui::Color32>,
+    /// As [`ChanView::name_style`].
+    pub name_style: NameStyle,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 
 impl Computed {
-    /// The name of the channel's definition: the list's row, the `.set` section (`ch+0x64`).
+    /// The name of the channel's definition: the list's row, the `.set` section.
     pub fn def_name(&self) -> &str {
         self.key.as_deref().unwrap_or(&self.name)
     }
 
-    /// The canonical unit the readouts and the eligibility tests read
-    /// (`0x414c30`): none in ADC mode (a pasted lane takes the mode).
+    /// The canonical unit the readouts and the eligibility tests read:
+    /// none in ADC mode (a pasted lane takes the mode).
     pub fn canon_unit(&self) -> &str {
         if self.adc_counts {
             ""
@@ -550,6 +602,7 @@ impl Computed {
             height: None,
             order: None,
             name_color: None,
+            name_style: NameStyle::default(),
         }
     }
 
@@ -577,7 +630,7 @@ impl Computed {
         }
     }
 
-    /// The display cache at `k` (`ch+0x2c`).
+    /// The display cache at `k`.
     pub fn shown(&self, k: usize) -> f64 {
         if self.mode == ValueMode::Instant { self.samples.get(k) } else { self.display.get(k) }.copied().unwrap_or(0.0)
     }
@@ -607,7 +660,7 @@ pub use crate::comments::{Comment, CommentEdit};
 
 pub use crate::merge_ui::ClipChan;
 
-/// State of the rectangle vertical zoom (138).
+/// State of the rectangle vertical zoom.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub enum RectZoom {
     Off,
@@ -621,7 +674,7 @@ type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_co
 /// A parsed record with its derived arrays, built on the worker.
 type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
-/// The empty block the library loader `0x40c7e0` puts first in each diagram's block list. Its name is its identity
+/// The empty block the library loader puts first in each diagram's block list. Its name is its identity
 /// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
 /// is shown.
 // not translated: a stored identity, compared as text in saved files (an old file names it so).
@@ -637,7 +690,7 @@ pub fn block_label(name: &str) -> String {
     }
 }
 
-/// A diagram's blocks: «Нет», then the library's blocks with
+/// A diagram's blocks: «Немає», then the library's blocks with
 /// characteristics of that plane.
 pub fn plane_library(full: &Library, dim: Dimension) -> Library {
     let mut l = full.for_dimension(dim);
@@ -646,10 +699,10 @@ pub fn plane_library(full: &Library, dim: Dimension) -> Library {
 }
 
 /// The block a document's saved `SelectedBlock` names: the block whose stable id is that name (what a save writes
-/// and what the original's files carry: the library's Russian names), else the block of that exact name (a library
+/// and what older settings files carry: the library's Russian names), else the block of that exact name (a library
 /// without ids; a name typed by hand), else the one named by the saved name's part after its first « - ». Until
-/// 0.8.0 the bundled library (and the original's) prefixed the block names with a device line and « - »; records
-/// saved then keep the prefixed name, and still find their block (and their уставки) this way. Ids make the choice
+/// 0.8.0 the bundled library (and older libraries) prefixed the block names with a device line and « - »; records
+/// saved then keep the prefixed name, and still find their block (and their settings) this way. Ids make the choice
 /// independent of the interface language: a record saved under the Ukrainian library opens under the English one.
 pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     let by = |n: &str| lib.blocks.iter().position(|b| b.id == n).or_else(|| lib.blocks.iter().position(|b| b.name == n));
@@ -659,7 +712,7 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// AfxComparePath: the same file (both paths made absolute where they
+/// Whether two paths name the same file (both made absolute where they
 /// exist; case ignored where the file system ignores it).
 pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     let full = |p: &std::path::Path| {
@@ -681,7 +734,7 @@ pub struct Loading {
     rx: std::sync::mpsc::Receiver<LoadResult>,
     /// The worker's counters and the cancel flag.
     pub progress: std::sync::Arc<fvb_core::comtrade::Progress>,
-    /// The bar's value and when the 500 ms timer last set it (`0x471870`).
+    /// The bar's value and when the 500 ms timer last set it.
     pub shown: (u32, f64),
 }
 
@@ -689,16 +742,15 @@ pub struct Loading {
 fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) -> ParseResult {
     let lower = path.to_string_lossy().to_lowercase();
     if lower.ends_with(".sto") {
-        // A Configurator-MT record (`0x4563b0`): the name re-built with a
-        // lowercase ".sto" (`0x44c710`), opened, its header read by the
-        // converter (OscillHelper.dll — ⛔, no sample) — never a `.cfg`
-        // beside it. A failed open or header read throws string 124 with
-        // that path (`0x4564cd`–`0x4564fe`); ours stops there.
+        // A Configurator-MT record: the name re-built with a
+        // lowercase ".sto", never a `.cfg` beside it. Reading such files
+        // is not supported: the open fails with `error-read-file` for
+        // that path.
         let sto = path.with_extension("sto");
         return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", sto.display().to_string().into())])));
     }
     if lower.ends_with(".osc") {
-        // An OSC2 record (`0x4524b0`) is not supported (#59): an open that
+        // An OSC2 record is not supported (#59): an open that
         // fails like the `.sto` one, never a `.cfg` beside it.
         return Err(fvb_core::comtrade::ComtradeError::Plain(tr_args("error-read-file", &[("path", path.display().to_string().into())])));
     }
@@ -711,15 +763,15 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     }
 }
 
-/// Parse a record and build its document on the loader's thread: the
-/// original's phase 2 (`0x428490` through the `.set` apply `0x44f5b0`, the
-/// per-sample recompute) runs there too, under the progress dialog.
+/// Parse a record and build its document on the loader's thread: the second
+/// phase (the `.set` apply and the per-sample recompute) runs there too,
+/// under the progress dialog.
 pub(crate) fn open_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) -> LoadResult {
     let name = path.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
     parse_file(path, enc, prog).map(|(osc, cff)| {
         let mut doc = Box::new(Doc::shell(osc, name));
         // The `.set` read, the one counted build and the formula channels (#32, #289): the UI thread only adds the document.
-        // After «Отмена» the document is thrown away: the build stops and no formula batch runs for it.
+        // After Cancel the document is thrown away: the build stops and no formula batch runs for it.
         doc.finish_open(path, cff, enc, prog);
         doc
     })
@@ -754,12 +806,12 @@ pub fn whole_period_mean(s: &[f64], p: usize) -> f64 {
     s[..count].iter().sum::<f64>() / count as f64
 }
 
-/// A channel's values as the channel math reads them (`0x426020`): the ADC
-/// code in ADC mode, minus its DC with «Удалить постоянную», negated with
-/// «Инвертировать».
+/// A channel's values as the channel math reads them: the ADC
+/// code in ADC mode, minus its DC with «Видалити постійну складову», negated with
+/// «Інвертувати».
 pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64), k: f64) -> Vec<f64> {
     let base = if v.adc_counts { adc_codes(c) } else { c.samples.clone() };
-    // `0x426020` subtracts k·`ch+0xf8` — in ADC mode too, where the mean is
+    // The accessor subtracts k·(the stored mean) — in ADC mode too, where the mean is
     // of the codes and the code itself is not scaled (the units mix).
     let dc = if v.adc_counts { k * dc_code } else { dc };
     base.into_iter()
@@ -774,13 +826,12 @@ pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_
         .collect()
 }
 
-/// `ch+0xf0` (`0x428490`): the factor a channel's stored values are shown
-/// with — primary / secondary when primary values are shown of a file
-/// stored in secondary ones (`+0x89` set, `+0x88` clear), secondary /
-/// primary in the converse case (a «P» record shown «Вторичные», the
-/// default: `0x422460` clears `+0x89`), else 1. The division is not guarded:
-/// a zero ratio field (a `.cfg` text atof reads as 0) gives an infinite or
-/// NaN factor, as in the original (clone, #170).
+/// The factor a channel's stored values are shown with — primary /
+/// secondary when primary values are shown of a file stored in secondary
+/// ones, secondary / primary in the converse case (a «P» record shown
+/// in secondary values, the default: a new channel shows secondary values), else 1.
+/// The division is not guarded: a zero ratio field (a `.cfg` text atof reads
+/// as 0) gives an infinite or NaN factor, which is shown as such (#170).
 pub fn display_k(ch: &fvb_core::comtrade::AnalogChannel, show_primary: bool) -> f64 {
     match (show_primary, ch.is_primary) {
         (true, false) => ch.primary / ch.secondary,
@@ -789,7 +840,7 @@ pub fn display_k(ch: &fvb_core::comtrade::AnalogChannel, show_primary: bool) -> 
     }
 }
 
-/// The factor channel `ch` is read with (`ch+0xf0`): [`display_k`], an ADC code is taken as is.
+/// The factor channel `ch` is read with: [`display_k`], an ADC code is taken as is.
 pub fn shown_factor(ch: &fvb_core::comtrade::AnalogChannel, v: &ChanView) -> f64 {
     if v.adc_counts {
         1.0
@@ -798,9 +849,9 @@ pub fn shown_factor(ch: &fvb_core::comtrade::AnalogChannel, v: &ChanView) -> f64
     }
 }
 
-/// Channel `c`'s values as the accessor `0x426020` computes them when the factor `k` is not 1: each
-/// stored sample times `k`, then minus `dc·k` with «Удалить постоянную» (`dc` the mean of the stored
-/// samples, `ch+0xf8`), then negated with «Инвертировать» — `x·k − dc·k`, not `(x − dc)·k`, which
+/// Channel `c`'s values as the sample accessor computes them when the factor `k` is not 1: each
+/// stored sample times `k`, then minus `dc·k` with «Видалити постійну складову» (`dc` the mean of the stored
+/// samples), then negated with «Інвертувати» — `x·k − dc·k`, not `(x − dc)·k`, which
 /// differs in the last bits. `None` where the flagged series is the accessor's already (k = 1, or
 /// ADC codes, which the accessor does not scale).
 pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64, k: f64) -> Option<Vec<f64>> {
@@ -824,7 +875,7 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
     )
 }
 
-/// A horizontal визир (`doc+0x2c8` / `+0x2e0`): shown, the analog-kind channel (a record channel or a computed one,
+/// A horizontal visor: shown, the analog-kind channel (a record channel or a computed one,
 /// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
 /// saved in `.set`.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
@@ -834,9 +885,8 @@ pub struct HVizir {
     pub value: f64,
 }
 
-/// A channel row of the oscillogram view. The original keeps one channel
-/// vector (analog, then discrete); our record splits analog / computed /
-/// digital, so a row is named by its kind and index.
+/// A channel row of the oscillogram view. The record splits analog /
+/// computed / digital channels, so a row is named by its kind and index.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub enum ChanKey {
     Analog(usize),
@@ -889,163 +939,171 @@ pub struct Doc {
     pub osc: Oscillogram,
     pub analysis: Analysis,
     pub name: String,
-    /// Source file path (for re-opening with a different encoding) — MFC's
-    /// path, which a Save As moves.
+    /// Source file path (for re-opening with a different encoding) — the
+    /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from (`doc+0x260`): the save's
+    /// The path the record was opened from: the save's
     /// same-file test compares with it, case-sensitively, and nothing ever
-    /// updates it (`0x44d772`, `0x44da96`).
+    /// updates it.
     pub rec_path: Option<std::path::PathBuf>,
-    /// Vertical визир 1 (`doc+0x284`) — "cursor 1" of the diagrams.
+    /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
-    /// Vertical визир 2 (`doc+0x29c`) — "cursor 2".
+    /// Vertical visor 2 — "cursor 2".
     pub aux_cursor: usize,
-    /// Vertical визир 3 (`doc+0x2b4`).
+    /// Vertical visor 3.
     pub v3_cursor: usize,
-    /// Shown flags of В1 / В2 / В3; a new document shows none (`0x449170`).
+    /// Shown flags of В1 / В2 / В3; a new document shows none.
     pub v_shown: [bool; 3],
-    /// В1 has been shown in this document (placed by a click, 32813, the
-    /// keys): the vector table's value cells wait for it (VM; they
-    /// stay when it is hidden again).
+    /// В1 has been shown in this document (placed by a click, its toggle, the
+    /// keys): the vector table's value cells wait for it (they stay when it
+    /// is hidden again).
     pub v1_placed: bool,
-    /// Horizontal визиры ГВ1 / ГВ2, each on one analog channel's scale.
+    /// Horizontal visors ГВ1 / ГВ2, each on one analog channel's scale.
     pub hviz: [HVizir; 2],
     pub chans: Vec<ChanView>,
     pub computed: Vec<Computed>,
     /// Text sections (HDR/INF/SET) of a record opened from a `.cff`, written
     /// back when it is saved as `.cff`.
     pub cff: fvb_core::comtrade::CffSections,
-    /// (Iдиф, Iторм) channel pairs of the differential diagram (`doc+0x878`).
+    /// (Iдиф, Iгальм) channel pairs of the differential diagram.
     pub dif_pairs: Vec<crate::diagram::ChanPair>,
-    /// (R, X) channel pairs of the circle diagram (DIALOG 554, `doc+0x884`).
+    /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
     pub comments: Vec<Comment>,
     /// Level lines of the `.set` on a channel we do not draw them on (a
-    /// digital or a missing one): the original keeps every `Level_%d` it
-    /// reads (`0x43ff8a`) and saves it back (`0x470b20`), so ours are kept
-    /// and written after the others (L9.89).
-    /// The element under the pointer (`doc+0x854`), drawn selected: set by
+    /// digital or a missing one): every `Level_%d` read is kept and written
+    /// back after the others, so a save loses none.
+    /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
     pub comment_hot: Option<usize>,
     /// Its tab's colour, an index into [`TAB_COLORS`], given when the tab
-    /// is first laid out (`0x1006a29c`).
+    /// is first laid out.
     pub tab_color: Option<usize>,
     /// A number of its own (its MDI child window), kept while others close.
     pub serial: u64,
-    /// Its MDI tab group, 0 the first (`crate::mdi`, L9.263).
+    /// Its MDI tab group, 0 the first (`crate::mdi`).
     pub mdi_group: usize,
     /// When it was last the active document: a group shows its most
     /// recent one in front.
     pub front_stamp: u64,
-    /// Selected channels (the original's per-channel `+0x100` flag): the
+    /// Selected channels: the
     /// target of the channel context menu and the per-channel commands.
     pub selection: BTreeSet<ChanKey>,
-    /// Anchor of a Shift+click range selection (the original's `view+0x114`).
+    /// Anchor of a Shift+click range selection.
     pub sel_anchor: Option<ChanKey>,
-    /// Next free channel-group id (Совместить каналы).
+    /// Next free channel-group id («Сумістити канали»).
     pub next_group: u32,
-    /// Each group's members as the document keeps them (`doc+0x174`): their
-    /// original names' ANSI bytes, resolved by `0x42f020`; a group whose
-    /// name no longer resolves is dissolved after a formula evaluation
-    /// (`0x455c70`). Membership itself is the channels' `group`.
+    /// Each group's members as the document keeps them: their
+    /// original names' ANSI bytes, resolved by name; a group whose
+    /// name no longer resolves is dissolved after a formula evaluation.
+    /// Membership itself is the channels' `group`.
     pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
-    /// Comment placement tool (`doc+0x858`): 0 off, 1 момент времени,
-    /// 2 линия уровня, 3 область (one-shot).
+    /// Comment placement tool: 0 off, 1 time mark,
+    /// 2 level line, 3 area (one-shot).
     pub comment_mode: u8,
-    /// First visible sample (`view+0xfc`).
+    /// First visible sample.
     pub first: usize,
     /// The horizontal scroll bar's position (first sample, samples shown, record's, position) as the
-    /// Shift+wheel left it (`0x45d990` sets the bar and leaves it); valid while those still hold.
+    /// Shift+wheel left it (the step sets the bar and leaves it); valid while those still hold.
     pub hscroll_pos: Option<(usize, usize, usize, usize, i64)>,
-    /// Horizontal scale `f` (`view+0xf0`, a power of two ≤ 1, `px_per_sample()·f` px per
+    /// Horizontal scale `f` (a power of two ≤ 1, `px_per_sample()·f` px per
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
-    /// Vertical scroll offset of the lanes (`view+0xf8`, ≤ 0).
+    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
+    /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
+    /// own document's width (#456).
+    pub panel_w: Option<f32>,
+    /// The analog lanes' height at 100 % (`View/YAnalogSize`), the time axis's unit (`View/RulerState`) and whether
+    /// the grid shows (`View/Sells`), as this document's settings hold them (read with them; [`Doc::set_y_analog`] and
+    /// [`Doc::set_ruler`] write them back). Each tab group draws its own document's values (#464).
+    pub y_analog: f32,
+    pub time_unit: TimeUnit,
+    pub show_grid: bool,
+    /// Vertical scroll offset of the lanes (≤ 0).
     pub vscroll: f32,
-    /// Where the vertical bar's last command put its position and the offset that left (`0x45d870` sets the position to
-    /// the command's value itself, then clamps the offset): the thumb keeps it while the offset is as left.
+    /// Where the vertical bar's last command put its position and the offset that left (a command sets the position to
+    /// its value itself, then clamps the offset): the thumb keeps it while the offset is as left.
     pub vbar_pos: Option<(f32, f32)>,
-    /// «Разница между визирами» band (`doc+0x870`, on for a new document).
+    /// «Різниця між візирами» band (on for a new document).
     pub diff_band: bool,
     /// Per-channel one-cycle RMS of the flagged values.
     pub rms: Vec<Vec<f64>>,
     /// Each analog channel's flagged values times the shown factor `k`, per sample, where `k` is not 1
-    /// (`0x426020`, the accessor every readout reads through: the DFT, phasor, RMS and a0 sum the
+    /// (the sample accessor every readout reads through: the DFT, phasor, RMS and a0 sum the
     /// scaled samples, they do not scale their result; a NaN sample stays NaN here where the accessor
     /// returns 0 — no loader produces NaN today). `None`: the flagged series itself. Rebuilt with
     /// the series by [`Doc::recompute`]; read through [`Doc::shown_samples`].
     pub shown: Vec<Option<Vec<f64>>>,
     /// The record as the channel math sees it: each analog channel's samples
-    /// with its ADC / remove-DC / invert flags applied (`0x426020`).
+    /// with its ADC / remove-DC / invert flags applied.
     pub flagged: Oscillogram,
     /// Bumped whenever the derived series (flagged values, RMS, phasors)
     /// are rebuilt; keys the min / max cache.
     pub series_gen: u64,
     /// Per channel and display mode: the unscaled series' finite min / max
-    /// and its plain min / max (the original keeps them at `+0xa8` /
-    /// `+0xb0`, recomputed when the values change, not per paint).
+    /// and its plain min / max, recomputed when the values change, not per
+    /// paint.
     pub minmax_cache: MinMaxCache,
-    /// Per channel the DC removed by «Удалить постоянную составляющую»: the
+    /// Per channel the DC removed by «Видалити постійну складову»: the
     /// mean over the whole periods from the record start of the values and of
-    /// the ADC codes (`ch+0xf8`, `0x428490`).
+    /// the ADC codes.
     pub dc_mean: Vec<(f64, f64)>,
-    /// Pasted channels waiting for «Объединить» (bit 14) and their offset in
-    /// seconds (`doc+0x6d8`).
+    /// Pasted channels waiting for «Об’єднати» (bit 14) and their offset in
+    /// seconds.
     pub pending: Vec<ClipChan>,
-    /// Definitions of the «Редактор формул» list that have no channel (kill-active `0x486d20` writes the page's
+    /// Definitions of the formula editor's list that have no channel (leaving the page writes its
     /// whole list into the record's definitions without computing it, #31): a row added or loaded and not yet
     /// calculated. A formula channel's own `formula` is its definition.
     pub loose_defs: Vec<(String, String)>,
-    /// Transient: the next [`Doc::recompute`] is the batch of a flag / value-mode command (`0x415780` over the
-    /// list), which also makes channels of the rows that have none (#31).
+    /// Transient: the next [`Doc::recompute`] is the batch of a flag / value-mode command (the formula batch over
+    /// the list), which also makes channels of the rows that have none (#31).
     pub batch_makes_rows: bool,
     /// Transient: the text of the failure that ended the batch of a flag / value-mode command run inside
-    /// [`Doc::recompute`]; the app shows it as the box the original's batch posts (`0x475680`, #174) and clears it.
+    /// [`Doc::recompute`]; the app shows it as the batch's failure box (#174) and clears it.
     pub batch_error: Option<String>,
-    /// The definition list's row order as kill-active last wrote it (↑ / ↓ move rows, `0x487210` / `0x4873a0`):
+    /// The definition list's row order as the formula page last wrote it (↑ / ↓ move rows):
     /// the formula page lists its rows in it.
     pub def_order: Vec<String>,
     pub merge_offset: f64,
-    /// Shown flag of each digital channel (bit 0; «Каналы» dialog column 1; 32845 / 32846 / 32847).
+    /// Shown flag of each digital channel (bit 0; the channel dialog's column 1; the show / hide commands).
     pub digital_visible: Vec<bool>,
     /// What the -A / -D / -C buttons hid, to show again (design §2.1; see `lanecmd`).
     pub hide_memo: crate::lanecmd::HideMemo,
-    /// Each digital channel's value flags (ch+0x60; see [`DigFlags`]).
+    /// Each digital channel's value flags (see [`DigFlags`]).
     pub dig_flags: Vec<DigFlags>,
-    /// The code page the record's names are currently decoded in (`doc+0x6e8`,
-    /// 866 / 1251: file parameters «Кодировка»; see `recdlg`).
+    /// The code page the record's names are currently decoded in (866 /
+    /// 1251: file parameters «Кодування»; see `recdlg`).
     pub codepage: Encoding,
     /// A stored `Oscillogram/Codepage` other than 0 / 1 (65001, 20866 …),
-    /// kept as it is until «Кодировка» is used (#82; the original's
-    /// `doc+0x6e8` holds any int, ANSI for non-zero, and writes it back).
+    /// kept as it is until «Кодування» is used (#82: any int is held, read
+    /// as ANSI for non-zero, and written back).
     pub cp_raw: Option<i32>,
     /// The station's, the recorder's and each channel's name as read (see
     /// [`RawName`]), in step with the channels (`Doc::ensure_name_raw`).
     pub name_raw: Vec<RawName>,
-    /// The record comment (`.hdr` text, 32805) and its code page.
+    /// The record comment (`.hdr` text, `Command::HdrComment`) and its code page.
     pub hdr: Option<String>,
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
     pub hdr_pasted: bool,
     /// The encoding the names were read in (the program's, or the UTF-8 a
-    /// `.cfg` fixes): «Кодировка»'s ANSI — the names as read.
+    /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
     /// The record settings tree and the modified flag (`setfile`).
     pub set: crate::setfile::DocSet,
-    /// This document's history (`doc+0x6ec` undo / `doc+0x700` redo deques,
-    /// no depth limit).
-    pub undo: Vec<DocSnapshot>,
-    pub redo: Vec<DocSnapshot>,
-    /// The print dialog's checkboxes (`view+0xd0`): Осциллограмма,
-    /// Частотная, Векторная, Круговая, Дифференциальная; kept per document,
-    /// also on Отмена, not persisted.
+    /// This document's history (undo / redo stacks, no depth limit).
+    pub undo: Vec<UndoStep>,
+    pub redo: Vec<UndoStep>,
+    /// The print dialog's checkboxes: oscillogram,
+    /// frequency, vector, circle, differential; kept per document,
+    /// also on Cancel, not persisted.
     pub print_ticks: [bool; 5],
     /// Boxes the open raised on the loader's thread (a failing batch of the `.set`'s formulas), shown by the UI
     /// thread when it adds the document.
     pub open_alerts: Vec<String>,
-    /// The bad-channel-name box (`0x162`) has been shown for this record: it shows once per record, and an offer to
-    /// change the names' encoding follows it (ours, #321; [`App::push_batch_alert`]).
+    /// The bad-channel-name box (`ExprError::BadChannelName`) has been shown for this record: it shows once per
+    /// record, and an offer to change the names' encoding follows it (#321; [`App::push_batch_alert`]).
     pub bad_name_noted: bool,
     /// Builds of the derived arrays the document has had since it was made (tests count them: an open builds once, #289).
     #[cfg(test)]
@@ -1057,14 +1115,14 @@ pub struct Doc {
 
 impl Doc {
     /// The kept horizontal-bar position of the Shift+wheel step goes (the views' refresh sets the bar from the
-    /// first sample again, `0x45ac60`): a command that opens a dialog does it when the dialog is confirmed (#232).
+    /// first sample again): a command that opens a dialog does it when the dialog is confirmed (#232).
     pub fn drop_bar_position(&mut self) {
         self.hscroll_pos = None;
     }
 
-    /// The document title the tab, the caption and «Окна...» show: MFC's
-    /// SetPathName → AfxGetFileTitle, the file name with its extension (seen
-    /// on the VM: «QRS_7316.cfg»); a document without a file, its name.
+    /// The document title the tab, the caption and «Вікна» show: its path's
+    /// file name with the extension («QRS_7316.cfg»); a document without a
+    /// file, its name.
     pub fn title(&self) -> String {
         self.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| self.name.clone(), |n| n.to_string_lossy().into_owned())
     }
@@ -1075,7 +1133,7 @@ impl Doc {
 
     /// A document with the record's channels and flags as read but its derived arrays (the shown values, the phasors,
     /// the sliding RMS) not built: an open builds them once, after the `.set` has set the flags, primary-value modes,
-    /// ratios and rate they depend on (#289, the original's single recompute `0x44f5b0` -> `0x428490`), counting the
+    /// ratios and rate they depend on (#289: one recompute, not one per step), counting the
     /// progress as it goes ([`Doc::recompute_counted`]). The channel roles are taken from the record's own names now.
     pub fn shell(osc: Oscillogram, name: String) -> Self {
         Self::construct(osc, name, false)
@@ -1129,6 +1187,10 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            panel_w: None,
+            y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
+            time_unit: TimeUnit::Milli,
+            show_grid: true,
             vscroll: 0.0,
             vbar_pos: None,
             diff_band: true,
@@ -1168,15 +1230,15 @@ impl Doc {
     }
 
     /// Rebuild everything derived from the channel values after a flag
-    /// change (the original's full recompute, `FUN_00428490` per channel):
+    /// change (the full recompute, channel by channel):
     /// the flagged record, its RMS and phasors, and the formula channels.
     #[cfg(test)]
     pub fn recompute(&mut self, show_primary: bool) {
         self.recompute_counted(show_primary, None);
     }
 
-    /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32, L9.332): the original's
-    /// recompute phase (`0x428490`) adds its steps while each channel is rebuilt, so the bar reaches its last value
+    /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32): the recompute phase adds
+    /// its steps while each channel is rebuilt, so the bar reaches its last value
     /// when the build is done, not when the parse is. Half of the phase's steps are added once the shown values and
     /// the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the build at the next
     /// channel (the document is then thrown away, [`Doc::finish_open`]).
@@ -1186,7 +1248,7 @@ impl Doc {
             self.open_recomputes += 1;
         }
         let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
-        // The 32-bit counter wraps as the original's does.
+        // The counter is 32-bit and wraps, as the progress dialog's counter does.
         let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
         let first_half = total / 2;
         #[cfg(test)]
@@ -1207,7 +1269,7 @@ impl Doc {
             self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
         }
         self.flag_digital(false);
-        // The correction reads the frequency channel as stored (L9.65).
+        // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
         let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
         self.analysis = analysis;
@@ -1234,16 +1296,17 @@ impl Doc {
         }
         // The copy was just taken: no name to bring over.
         let create = std::mem::take(&mut self.batch_makes_rows);
-        // The batch's failure is its box (`0x415780` catches and posts, #174); a recompute that is no batch stays silent.
+        // The batch's failure is its box (the batch catches its own error and posts it, #174); a recompute that is
+        // no batch stays silent.
         if let Err(e) = self.evaluate_formula_list_before(show_primary, &[], create, false) {
             if create {
-                self.batch_error = Some(e.text(&crate::i18n::tr));
+                self.batch_error = Some(e.text(&crate::i18n::tr_with));
             }
         }
     }
 
     /// Analog channel `i`'s window of statistics and phasors: its own rate
-    /// ÷ 50 when it has one (`0x428490`), else the record's.
+    /// ÷ 50 when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
         self.osc.period_of(self.osc.analog.get(i).map_or(0.0, |c| c.own_rate)).max(2)
     }
@@ -1253,11 +1316,10 @@ impl Doc {
         fvb_core::freqcorr::of(&self.osc).map(|c| c.at_rate(self.osc.analog.get(i).map_or(0.0, |a| a.own_rate)))
     }
 
-    /// The formulas resolve a channel by its name as shown now (`0x42edf0`
-    /// compares `+0x68`; the original keeps no copy of the record): the
-    /// flagged copy takes the names a change left behind it — «Кодировка»
-    /// re-decodes them in place (`0x4543e0` → `0x425960`, issue #7), a
-    /// rename in «Каналы» or on the lane writes one — none of which
+    /// The formulas resolve a channel by its name as shown now: the
+    /// flagged copy takes the names a change left behind it — «Кодування»
+    /// re-decodes them in place (issue #7), a
+    /// rename in the channel dialog or on the lane writes one — none of which
     /// recomputes.
     pub fn sync_flagged_names(&mut self) {
         for (f, c) in self.flagged.analog.iter_mut().zip(&self.osc.analog) {
@@ -1278,7 +1340,7 @@ impl Doc {
         }
     }
 
-    /// What the quick-analysis pages' channel combos list (L9.151): the file's analog channels, the computed ones,
+    /// What the quick-analysis pages' channel combos list: the file's analog channels, the computed ones,
     /// and the formula editor's definitions that have no channel yet (#31).
     pub fn quick_names(&self) -> Vec<String> {
         let mut v: Vec<String> = self.osc.analog.iter().map(|c| c.id.clone()).chain(self.computed.iter().map(|c| c.name.clone())).collect();
@@ -1290,28 +1352,28 @@ impl Doc {
         v
     }
 
-    /// The batch `0x415780` over the record's formula channels (merged
+    /// The formula batch over the record's formula channels (merged
     /// channels carry no formula to re-evaluate): in order,
     /// each updated as it goes; the first failure stops it (the ones before
     /// keep their new values) and is returned; only a full success sweeps
-    /// the groups (`0x415b97` → `0x455c70`). `new_names`: the definitions that follow the record's in the list
-    /// (the batch of a quick analysis or a new formula, evaluated together with the old ones, `0x416ed6`); a
-    /// formula naming one of them, itself or a later one is the error 0x1d4 (#30).
+    /// the groups. `new_names`: the definitions that follow the record's in the list
+    /// (the batch of a quick analysis or a new formula, evaluated together with the old ones); a
+    /// formula naming one of them, itself or a later one fails with `ExprError::NotDefined` (#30).
     pub fn try_reevaluate_formulas_before(&mut self, show_primary: bool, new_names: &[String]) -> Result<(), fvb_core::expr::FormulaError> {
         self.sync_flagged_names();
         self.evaluate_formula_list_before(show_primary, new_names, true, true)
     }
 
-    /// The batch `0x415780` as the flag / value-mode / stats-row commands run it: like
+    /// The formula batch as the flag / value-mode / stats-row commands run it: like
     /// [`Doc::try_reevaluate_formulas_before`], but the channels it made before a failing row stay (only the quick
-    /// analysis deletes what it added, `0x416f1b`).
+    /// analysis deletes what it added).
     pub fn run_batch(&mut self, show_primary: bool) -> Result<(), fvb_core::expr::FormulaError> {
         self.sync_flagged_names();
         self.evaluate_formula_list_before(show_primary, &[], true, false)
     }
 
     /// [`Doc::try_reevaluate_formulas`] over the flagged copy as it is.
-    /// The record's definition list (the calculation manager's, `doc+0x190`) in its own order: the formula channels
+    /// The record's definition list (the calculation manager's) in its own order: the formula channels
     /// and the rows kill-active kept without a channel, ordered by [`Doc::def_order`] (what it does not know follows
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
@@ -1328,7 +1390,7 @@ impl Doc {
         v
     }
 
-    /// The list as (name, formula) pairs, in order: what the `.set` saves as `CalculatedChannels` (`0x4153a0`).
+    /// The list as (name, formula) pairs, in order: what the `.set` saves as `CalculatedChannels`.
     pub fn definition_pairs(&self) -> Vec<(String, String)> {
         self.definition_list()
             .into_iter()
@@ -1339,11 +1401,11 @@ impl Doc {
             .collect()
     }
 
-    /// `0x415780` over the definition list in the list's order: each formula channel is recomputed in place; with
-    /// `create_loose` the rows without a channel become channels (at the block's end, as a new formula is). A
-    /// definition's name guard (`0x419074`) covers the names after it in the list, then `new_names`. A failure ends
-    /// the walk (the ones before keep their new values; the channels it created go again with `rollback`, the quick
-    /// analysis's `0x416f1b`, else they stay).
+    /// The formula batch over the definition list in the list's order: each formula channel is recomputed in place;
+    /// with `create_loose` the rows without a channel become channels (at the block's end, as a new formula is). A
+    /// definition's name guard covers the names after it in the list, then `new_names`. A failure ends
+    /// the walk (the ones before keep their new values; the channels it created go again with `rollback`, as the
+    /// quick analysis asks, else they stay).
     fn evaluate_formula_list_before(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
         let is_def = |c: &Computed| crate::setfile::is_formula(c);
         let seq = self.definition_list();
@@ -1406,7 +1468,7 @@ impl Doc {
                 self.loose_defs = loose0;
                 self.channels_changed();
             } else if !created.is_empty() {
-                // No roll-back: the channels made stay, registered as the adders `0x42e940` / `0x42e810` do
+                // No roll-back: the channels made stay, registered as a new channel is
                 // (frequency candidates, colours); their rows are no longer definitions without a channel.
                 self.loose_defs.retain(|(n, _)| !created.contains(n));
                 self.channels_changed();
@@ -1421,9 +1483,8 @@ impl Doc {
         Ok(())
     }
 
-    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name
-    /// (the original's batch inserts a channel of that name each time, so they resolve; ours updates the channel in
-    /// place, IMPROVEMENTS "A batch after a formula channel's alias").
+    /// A formula channel showing an AliasName is also there to the later definitions under its definition's name, so
+    /// they still resolve while the batch updates the channel in place (no second channel of that name is made).
     fn push_key_alias(&self, done: &mut Vec<fvb_core::quick::ComputedChannel>, j: usize) {
         if let Some(k) = self.computed[j].key.clone() {
             let mut c = self.computed[j].as_core();
@@ -1432,15 +1493,16 @@ impl Doc {
         }
     }
 
-    /// The formula batch `0x415780` over the record's channels as the accessor `0x426020` returns them
+    /// The formula batch over the record's channels as the sample accessor returns them
     /// ([`Doc::shown_samples`]: x·k − dc·k, not `(x − dc)·k`, #105).
     pub fn eval_formulas(&self, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
         self.eval_formulas_before(existing, batch, &[], show_primary)
     }
 
     /// [`Doc::eval_formulas`] when the definitions `tail` follow the batch in the definition list: a formula
-    /// naming its own definition, a later one of the batch or one of `tail` fails with 0x1d4 (`0x419074`), and
-    /// a channel reference after an analysis function reads its value through `0x426120` (#30).
+    /// naming its own definition, a later one of the batch or one of `tail` fails with `ExprError::NotDefined`, and
+    /// a channel reference after an analysis function reads its value through the late accessor
+    /// ([`fvb_core::channels::late_series`], #30).
     pub fn eval_formulas_before(&self, existing: &[fvb_core::quick::ComputedChannel], batch: &[(String, String)], tail: &[String], show_primary: bool) -> Result<Vec<fvb_core::quick::ComputedChannel>, fvb_core::expr::FormulaError> {
         let shown: Vec<&[f64]> = (0..self.flagged.analog.len()).map(|i| self.shown_samples(i)).collect();
         let late: Vec<Option<Vec<f64>>> = (0..self.osc.analog.len())
@@ -1453,10 +1515,10 @@ impl Doc {
         fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&shown), late, fvb_core::freqcorr::of(&self.osc), existing, batch, tail, show_primary)
     }
 
-    /// Computed channel `j`'s flags over its evaluation (`0x428490` for a
-    /// bit-13 channel): the DC is the mean of the whole periods from the
+    /// Computed channel `j`'s flags over its evaluation (a bit-13
+    /// channel): the DC is the mean of the whole periods from the
     /// start, the phasor negated by invert only; then the display cache
-    /// per mode — RMS `0x4272a0`, first harmonic `0x426240` (× the
+    /// per mode — RMS, first harmonic (× the
     /// record's gain when uncorrected), over the flagged values.
     pub fn reflag_computed(&mut self, j: usize) {
         let n = self.osc.samples_per_cycle().max(2);
@@ -1466,7 +1528,7 @@ impl Doc {
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
             // A pasted channel (bit 14) over its own samples: N from its own
-            // rate ÷ 50 (`0x427315`), its own rate for the correction.
+            // rate ÷ 50, its own rate for the correction.
             let Some(p) = self.pending.iter().find(|p| p.lane == c.seq) else { return };
             match &p.pasted.channel {
                 Ok(a) => {
@@ -1475,7 +1537,7 @@ impl Doc {
                     // Read ×k in the copied channel's display mode.
                     let k = p.display_k();
                     let x: Vec<f64> = if c.adc_counts {
-                        // The code is not scaled by k (`0x426020`).
+                        // The code is not scaled by k.
                         a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { a.adc_code(*v) }).collect()
                     } else {
                         a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { *v * k }).collect()
@@ -1514,15 +1576,15 @@ impl Doc {
         self.flagged.analog[i].samples.get(k).copied().unwrap_or(0.0)
     }
 
-    /// The factor `ch+0xf0` every value the diagrams read carries: the
-    /// sample accessor `0x426020` and the phasor cache `0x428490` apply it
+    /// The shown factor every value the diagrams read carries: the
+    /// sample accessor and the phasor cache apply it
     /// before any painter runs (an ADC code is taken as is).
     pub fn shown_k(&self, i: usize) -> f64 {
         shown_factor(&self.osc.analog[i], &self.chans[i])
     }
 
-    /// Channel `i`'s values as the accessor `0x426020` returns them: the flagged samples times
-    /// [`Doc::shown_k`], each one on its own. (The accessor `0x426020` returns 0 for a NaN sample; this
+    /// Channel `i`'s values as the sample accessor returns them: the flagged samples times
+    /// [`Doc::shown_k`], each one on its own. (The accessor returns 0 for a NaN sample; this
     /// series keeps the NaN. No loader produces NaN today.)
     pub fn shown_samples(&self, i: usize) -> &[f64] {
         self.shown.get(i).and_then(Option::as_deref).unwrap_or(&self.flagged.analog[i].samples)
@@ -1532,9 +1594,9 @@ impl Doc {
         self.rms[i].get(k).copied().unwrap_or(0.0)
     }
 
-    /// The statistics panel's СКЗ and A1 (without the record gain) at `k`,
-    /// computed when painted with the current correction (`0x4272a0`,
-    /// `0x426240` read `rec+0x874` live) — unlike the cached series, which
+    /// The statistics panel's RMS and A1 (without the record gain) at `k`,
+    /// computed when painted with the current correction (read live) —
+    /// unlike the cached series, which
     /// keep the correction they were built with until a full recompute.
     pub fn stat_rms(&self, i: usize, k: usize) -> f64 {
         if i >= self.flagged.analog.len() {
@@ -1560,12 +1622,12 @@ impl Doc {
     }
 
     /// Reset the time view to the full record.
-    /// CMDUI 155..157: comments can be placed only on records opened from a
+    /// The comment tools' enable rule: comments can be placed only on records opened from a
     /// `.cfg` file (our bundled demo record, with no file, too).
-    /// Pairs naming a channel the record no longer has go (`0x4554e0` R/X,
-    /// `0x455210` differential — the circle / differential painters and
-    /// 33027 call them): the analog and computed channels' names, compared
-    /// case-sensitively (Compare, mfc #2948).
+    /// Pairs naming a channel the record no longer has go (R/X and
+    /// differential pairs alike; the circle / differential painters and
+    /// the pair dialog call this): the analog and computed channels' names, compared
+    /// case-sensitively.
     pub fn purge_pairs(&mut self) {
         let names = self.pair_names();
         let keep = |p: &crate::diagram::ChanPair| names.contains(p.a.as_str()) && names.contains(p.b.as_str());
@@ -1625,13 +1687,13 @@ impl Doc {
         record.or_else(|| (0..self.computed.len()).find(|&j| self.computed[j].visible && self.pending_of(j).is_none()).map(ChanKey::Computed))
     }
 
-    /// 32813 / 32814 / 139 (`0x45c120`): a never-placed vertical визир is
+    /// В1 / В2 / В3: a never-placed vertical visor is
     /// placed at ¼ / ½ / ¾ of the plot width and shown, else its visibility
     /// flips. `width` is the view's client width, which excludes the vertical
-    /// scroll bar (the original's `GetClientRect`); the quarter is a truncated
-    /// integer division of `width − left`, as in the original (#47).
+    /// scroll bar (`GetClientRect`); the quarter is a truncated integer
+    /// division of `width − left` (#47).
     ///
-    /// 32815 / 32816: a never-placed horizontal визир goes on the first
+    /// ГВ1 / ГВ2: a never-placed horizontal visor goes on the first
     /// analog lane (10 / 20 px from its top, resolved at the next layout),
     /// else it flips.
     pub fn toggle_vizir(&mut self, k: usize, width: f32, left: f32) {
@@ -1662,7 +1724,7 @@ impl Doc {
         }
     }
 
-    /// 32802 / 32803's state (`0x45c8c0`): `f` below 1.0 / above the fit
+    /// The horizontal zoom-in / zoom-out state: `f` below 1.0 / above the fit
     /// scale.
     pub fn zoom_x_enabled(&self, width: f32) -> [bool; 2] {
         let fit = crate::oscgeom::fit_scale(width, self.osc.sample_count());
@@ -1670,9 +1732,9 @@ impl Doc {
         [f < 1.0, f > fit]
     }
 
-    /// 32802 / 32803 (`0x45c4f0`): `f` ×2 (below 1.0) / ÷2 (not below the
+    /// Horizontal zoom in / out: `f` ×2 (below 1.0) / ÷2 (not below the
     /// fit scale), anchored on В1 if shown, else В2, else В3. A zoom-out clamps `first` to `n − T − 1` (`T` the columns
-    /// of the new scale); both ends in the bar update (`0x45d4a0`), which lowers it to `n − visible` (a zoom-in has no
+    /// of the new scale); both ends in the bar update, which lowers it to `n − visible` (a zoom-in has no
     /// clamp of its own: #291) and keeps it at 0 or more.
     pub fn zoom_x(&mut self, zoom_in: bool, width: f32, left: f32) {
         use crate::oscgeom as g;
@@ -1686,12 +1748,12 @@ impl Doc {
         let (nf, first) = if zoom_in { g::zoom_in(f, self.first, anchor) } else { g::zoom_out(f, fit, self.first, anchor) };
         let vis = g::visible_count(width, left, nf);
         self.xscale = Some(nf);
-        // A refused zoom-out skips its clamp (`0x45c725`); the bar update still runs.
+        // A refused zoom-out skips its clamp; the bar update still runs.
         let first = if zoom_in || nf == f { first } else { first.min(g::zoom_out_max_first(n, vis)) };
         self.first = first.min(g::max_first(n, vis));
     }
 
-    /// 32817..32819's state (`0x42fc60`): every analog channel counts —
+    /// The stats-row toggles' state: every analog channel counts —
     /// computed and pasted ones too; disabled with none, checked when all
     /// of them have the row.
     pub fn stats_row_state(&self, k: usize) -> crate::chansel::ItemState {
@@ -1701,7 +1763,7 @@ impl Doc {
         crate::chansel::ItemState { enabled: any, checked: any && all }
     }
 
-    /// 57634 / menu 561's copy (`0x45bf60`): a selected channel that is not
+    /// Copy for merging: a selected channel that is not
     /// computed (digital and pasted ones count).
     pub fn can_copy(&self) -> bool {
         self.selection.iter().any(|k| match k {
@@ -1711,7 +1773,7 @@ impl Doc {
         })
     }
 
-    /// 32817..32819 (`FUN_0042f4b0`): when not every analog channel has the
+    /// A stats-row toggle: when not every analog channel has the
     /// row it is set on all of them, otherwise cleared on all.
     pub fn toggle_stats_row(&mut self, k: usize) {
         let get = |s: &StatRows| [s.minmax, s.rms, s.a1][k.min(2)];
@@ -1727,15 +1789,15 @@ impl Doc {
 
 }
 
-/// Default channel colour: the original cycles yellow/green/red/blue/… and tints
-/// by quantity. Colours match the context-menu palette (33000–33004).
+/// Default channel colour: yellow / green / red / blue by phase, else a table
+/// colour by place ([`channel_color`]). Colours match the context-menu palette.
 pub fn default_channel_color(ch: &fvb_core::comtrade::AnalogChannel, i: usize) -> egui::Color32 {
     channel_color(&ch.id, &ch.phase, i)
 }
 
-/// A channel's colour without a custom one (`0x42b520`): the phase class
-/// (`0x42b0c0`) — 1 (192,192,0), 2 (0,114,41), 3 (255,0,0), 4 (0,0,255) —,
-/// else the 10-entry table `0x4c2fe0` by the channel's place in the record's
+/// A channel's colour without a custom one: the phase class
+///  — 1 (192,192,0), 2 (0,114,41), 3 (255,0,0), 4 (0,0,255) —,
+/// else the 10-entry table [`table_color`] by the channel's place in the record's
 /// channel vector (analog, computed, digital) mod 10.
 pub fn channel_color(name: &str, phase: &str, index: usize) -> egui::Color32 {
     match phase_class(name, phase) {
@@ -1747,7 +1809,7 @@ pub fn channel_color(name: &str, phase: &str, index: usize) -> egui::Color32 {
     }
 }
 
-/// The table `0x4c2fe0` (the first of each pair) by vector place mod 10 —
+/// The 10-entry colour table by vector place mod 10 —
 /// a digital channel's colour (never classed).
 pub fn table_color(index: usize) -> egui::Color32 {
     const TABLE: [(u8, u8, u8); 10] = [
@@ -1766,7 +1828,7 @@ pub fn table_color(index: usize) -> egui::Color32 {
     egui::Color32::from_rgb(r, g, b)
 }
 
-/// `0x42b0c0`: the phase field (lowered, exact: a / а → 1, b / б → 2,
+/// The phase field (lowered, exact: a / а → 1, b / б → 2,
 /// c / с → 3, ab / аб → 5, bc / бс → 6, ca / са → 7), else the first of these
 /// in the lowered name: uab → 5, ubc → 6, uca → 7, ua / ia → 1, ub / ib → 2,
 /// uc / ic → 3, uo / un / u0 / io / in / i0 → 4 — the letters after `u` /
@@ -1792,28 +1854,53 @@ pub fn phase_class(name: &str, phase: &str) -> u8 {
     rules.iter().find(|(_, subs)| subs.iter().any(|s| n.contains(s))).map_or(0, |(c, _)| *c)
 }
 
-/// A digital channel's value flags (ch+0x60): invert (0x800) makes the
-/// display cache 1 where the sample is 0 and 0 elsewhere (`0x428490`'s
-/// digital branch, `0x426020`), so the lane and the merge see it; remove-DC
+/// A digital channel's value flags: invert (0x800) makes the
+/// display cache 1 where the sample is 0 and 0 elsewhere (the cache's
+/// digital branch), so the lane and the merge see it; remove-DC
 /// (0x400) and the display mode (0x80 / 0x100 / 0x200, 0x80 by default)
-/// change nothing but the menus' checks (L9.134).
+/// change nothing but the menus' checks.
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub struct DigFlags {
     pub invert: bool,
     pub remove_dc: bool,
     pub mode: ValueMode,
-    /// A colour set by 33030 (`ch+0x140` / `ch+0x144`), else the table's by
+    /// A colour set by the colour dialog, else the table's by
     /// place.
     pub color: Option<egui::Color32>,
     /// The colour of the channel's name (`None`: [`NAME_COLOR`]); its bar has [`DigFlags::color`].
     pub name_color: Option<egui::Color32>,
+    /// The format of the channel's name (default plain).
+    pub name_style: NameStyle,
 }
 
-/// An undo/redo entry: the record's data model (`doc+0x180 … 0x27f`,
-/// assignment `0x4546d0`) — the channels with their samples, flags,
+/// One entry of a document's undo / redo history.
+#[derive(Clone)]
+pub enum UndoStep {
+    /// A change of the record ([`DocSnapshot`]).
+    Record(Box<DocSnapshot>),
+    /// A change of the lanes' heights or places, of the document's lane height or of the panel's width (#394).
+    View(crate::lanesize::ViewStep),
+    /// A load of the settings from a file (#478): the document's settings on the other side of it.
+    Settings(Box<crate::setfile::SettingsSnapshot>),
+}
+
+impl UndoStep {
+    /// The record step's snapshot.
+    #[cfg(test)]
+    pub fn record(&self) -> Option<&DocSnapshot> {
+        match self {
+            UndoStep::Record(s) => Some(s),
+            UndoStep::View(_) | UndoStep::Settings(_) => None,
+        }
+    }
+}
+
+/// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. Визиры, comments, the merge offset and the
-/// modified flag live outside it and are never restored.
+/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
+/// ([`UndoStep::Settings`]); visors, comments, the merge
+/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
+/// restore of another step dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
@@ -1823,12 +1910,15 @@ pub struct DocSnapshot {
     pub selection: BTreeSet<ChanKey>,
     pub digital_visible: Vec<bool>,
     pub dig_flags: Vec<DigFlags>,
-    /// The names' bytes go with the channels (the original's snapshot is
-    /// its channel list, the raw names in it); the code page stays.
+    /// The names' bytes go with the channels (the snapshot holds the channel
+    /// list with its raw names); the code page stays.
     pub name_raw: Vec<RawName>,
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
+    /// The level / area comments dropped when the record left this state (their channels went), put back when it
+    /// returns to it.
+    pub dropped: Vec<crate::setfile::DroppedComment>,
 }
 
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
@@ -1838,9 +1928,9 @@ pub enum Def {
     Loose(usize),
 }
 
-/// A name as read (`+0x64`): its bytes, the text last decoded from them in
+/// A name as read: its bytes, the text last decoded from them in
 /// the record's code page, and whether the channel shows an alias instead
-/// (`+0x6c` non-empty — kept as typed across «Кодировка», `0x425960`).
+/// (an alias is kept as typed across «Кодування»).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct RawName {
     pub bytes: Vec<u8>,
@@ -1848,23 +1938,22 @@ pub struct RawName {
     pub alias: bool,
 }
 
-/// Commands dispatched from the ribbon, keybinds and context menus. The
-/// numeric ids mirror the original's command ids where they are meaningful.
+/// Commands dispatched from the ribbon, keybinds and context menus.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Command {
     /// Ours (#348): write the translator's language template and open its folder.
     LangTemplate,
     Open,          // Ctrl+O
-    Save,          // 57603: onto the document's file, else Save As
-    /// 57604 «Сохранить как...».
-    SaveAs,        // Ctrl+S (57604)
-    /// 32860 «Загрузка настроек...».
+    Save,          // onto the document's file, else Save As
+    /// «Зберегти як…».
+    SaveAs,        // Ctrl+S
+    /// «Налаштування з файлу…».
     LoadSettings,
-    Print,         // 57607 Ctrl+P: the print dialog
-    PrintPreview,  // 57609
-    /// Our extension (#263): the document's pages as a vector PDF file («Сохранить в PDF…»), on every platform.
+    Print,         // Ctrl+P: the print dialog
+    PrintPreview,  // the print preview
+    /// Our extension (#263): the document's pages as a vector PDF file («Зберегти у PDF…»), on every platform.
     SavePdf,
-    PageSetup,     // 57605
+    PageSetup,     // «Параметри сторінки»
     ExportImage,   // our extension: a PNG of the window
     Copy,          // Ctrl+C
     Paste,         // Ctrl+V
@@ -1877,12 +1966,12 @@ pub enum Command {
     Archive,
     ToggleExplorer,
     ChannelMap,
-    About, // «О программе...» (the application menu's «Дополнительно»)
+    About, // «Про програму…» (the application menu's «Додатково»)
     Settings,
-    /// 137 «Быстрый анализ»: the modal sheet (`0x4167f0`), opened on the
+    /// «Швидкий аналіз»: the modal sheet, opened on the
     /// formula editor; enabled iff the record has analog channels.
     QuickAnalysis,
-    /// 32809 / 32808 / 140 / 32811 as the original toggled them: hide every diagram of the type, or show them all.
+    /// The diagram types as toggles: hide every diagram of the type, or show them all.
     /// No longer on the ribbon (#426, [`Command::DiagramButton`]); kept for the tests and the outside windows'
     /// stress diagnostic (`FV_OUTSIDE_STRESS`).
     TogglePane(Pane),
@@ -1901,44 +1990,43 @@ pub enum Command {
     RemoveDiagram(PaneId),
     /// Bring a pane of the tab group to the front.
     ActivatePane(PaneId),
-    /// 32867 / 32868: every file channel to primary / secondary values.
+    /// Every file channel to primary (true) / secondary values.
     SetPrimaryValues(bool),
-    /// 32823 / 32824 / 32852: toggle-all of a flag over the selection.
+    /// Toggle-all of a channel flag (invert, remove DC, ADC counts, a diagram's) over the selection.
     ToggleFlag(crate::chansel::ChanFlag),
-    /// 32862 «Каналы»: DIALOG 463.
+    /// «Канали»: the channel dialog.
     ChannelsDialog,
-    /// 32866 «Коэффициенты»: DIALOG 477.
+    /// «Коефіцієнти трансформації»: the ratios dialog.
     Coefficients,
-    /// 32805 «Комментарии»: the record comment (.hdr) editor.
+    /// «Коментарі»: the record comment (.hdr) editor.
     HdrComment,
     SetValueMode(ValueMode),
-    /// 155..157: toggle a comment placement mode (radio group with toggle-off).
+    /// The comment tools: toggle a comment placement mode (radio group with toggle-off).
     CommentMode(u8),
-    /// 32813 / 32814 / 139 / 32815 / 32816: show or hide В1 / В2 / В3 /
-    /// ГВ1 / ГВ2 (index 0..5).
+    /// Show or hide В1 / В2 / В3 / ГВ1 / ГВ2 (index 0..5).
     ToggleVizir(usize),
-    /// 32817 / 32818 / 32819: the Max/Min, СКЗ or A1 stats rows (0, 1, 2) on
+    /// The Max/Min, RMS or A1 stats rows (0, 1, 2) on
     /// every analog channel, toggle-all.
     StatsRow(usize),
-    /// 138 «Приблизить по вертикали»: arm the rectangle zoom (pressing again
+    /// «Прямокутне збільшення»: arm the rectangle zoom (pressing again
     /// while armed keeps it armed).
     RectZoom,
-    /// 141 «Вернуть к исходному размеру»: drop the selected channels' window
+    /// «Повернути до початкового розміру»: drop the selected channels' window
     /// zoom (with their groups).
     #[cfg_attr(not(test), allow(dead_code))] // the channel menu's own entry clears the zoom; kept as a command for the tests
     ResetZoom,
-    /// 32802 / 32803: horizontal scale ×2 / ÷2 anchored on a визир.
+    /// Horizontal scale ×2 / ÷2 anchored on a visor.
     ZoomX(bool),
-    /// 32800 / 32801 (33 / 36): the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the global one.
+    /// Ribbon items 33 / 36: the selected analog lanes' height ×1.3 / ÷1.3, or with none selected the document's (`YAnalogSize`).
     ZoomY(bool),
     /// Ribbon item 35: the channel-area scale in percent (75 to 200).
     AreaScale(u16),
     /// -A / -D / -C (design §2.1): hide the lanes of the kind, or show what the button hid.
     HideLanes(crate::lanecmd::HideKind),
-    /// The same with a fixed direction (the old «Показать / Скрыть дискретные» buttons).
+    /// The same with a fixed direction (the old show / hide discrete buttons).
     #[cfg_attr(not(test), allow(dead_code))]
     SetHidden(crate::lanecmd::HideKind, bool),
-    /// Open a recent document («Последние документы»).
+    /// Open a recent document («Останні документи»).
     OpenPath(std::path::PathBuf),
     CloseDoc(usize),
     ActivateDoc(usize),
@@ -1966,6 +2054,9 @@ pub struct App {
     pub library_bundled: bool,
     /// A folder a command asked to open (the language template's); opened by the next frame.
     pub open_folder: Option<std::path::PathBuf>,
+    /// The folders of the user's language files (`langs::user_language_dirs`, set by `main`), read again when the
+    /// settings open (#387); `None`: nothing is reloaded (a test's app).
+    pub lang_dirs: Option<Vec<std::path::PathBuf>>,
     /// Each diagram's own state: its view, options, characteristics and a copy's channels (#156).
     pub insts: PaneMap<crate::diaginst::DiagramInst>,
     /// The diagram windows' menus and dialogs.
@@ -1978,12 +2069,12 @@ pub struct App {
     // ribbon / view
     pub view: View,
     pub panes: Panes,
-    /// The diagram panes' docking (L9.92): each pane's unit, a group
+    /// The diagram panes' docking: each pane's unit, a group
     /// being dragged after it detached (with the pointer's grab offset in
     /// its rect), and the slid-out auto-hide areas.
     pub docks: crate::docking::Docks,
     pub dock_drag: Option<(PaneId, egui::Vec2)>,
-    /// MFC's pane menu open on a caption (`0x100ce72c`): the unit, the
+    /// The pane menu open on a caption: the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
     /// The frame client (the edge markers' rect) and each docked group's
@@ -2006,20 +2097,18 @@ pub struct App {
     /// Each slid-out group's divider rect, and whether it is being dragged.
     pub dock_dividers: PaneMap<egui::Rect>,
     pub divider_drag: PaneMap<bool>,
-    pub time_unit: TimeUnit,
-    pub show_grid: bool,
 
     // formula editor
-    /// «Добавить новую формулу» (DIALOG 359) while open.
+    /// «Додати нову формулу» while open.
     pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
 
     // analysis
     pub analysis_tab: AnalysisTab,
-    /// The «Быстрый анализ» sheet is up.
+    /// The «Швидкий аналіз» sheet is up.
     pub quick_open: bool,
     /// Pages created (shown) since the sheet opened ([`crate::quick_ui::PAGE_KEYS`] order).
     pub quick_shown: [bool; 6],
-    /// The sheet's «Редактор формул» page.
+    /// The sheet's formula editor page.
     pub formula_page: crate::formula_page::FormulaPage,
     /// Quick-analysis forms (one per tab).
     pub quick: [crate::quick_ui::QuickForms; 5],
@@ -2031,7 +2120,7 @@ pub struct App {
 
     // dialogs / panels
     pub show_about: bool,
-    /// Ribbon keytips (L9.90) and, per frame, the elements they sit on.
+    /// Ribbon keytips and, per frame, the elements they sit on.
     pub keytips: crate::keytips::Keytips,
     pub kt_rects: Vec<(crate::keytips::Target, egui::Rect, bool)>,
     /// The application menu's bar id and button, to open / close it from
@@ -2047,26 +2136,21 @@ pub struct App {
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
 
-    /// Channels copied for merging oscillograms (Объединение).
+    /// Channels copied for merging oscillograms.
     /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
     // undo / redo of per-document view edits
 
-    /// «Приблизить по вертикали» (138): armed (`view+0xe4` mode 7) or a
-    /// rectangle being dragged on an analog lane (mode 8).
+    /// «Прямокутне збільшення»: armed, or a rectangle being dragged
+    /// on an analog lane.
     pub rect_zoom: RectZoom,
-    /// The comment being created or dragged and its part (`view+0xe4` mode 9).
+    /// The comment being created or dragged and its part.
     pub comment_drag: Option<(usize, crate::comments::Part)>,
-    /// «Изменить уровень» (33042): the level line being edited in place.
+    /// «Змінити рівень»: the level line being edited in place.
     pub level_edit: Option<(usize, String)>,
-    /// The визир being dragged (`view+0xe4` modes 1–5).
+    /// The visor being dragged.
     pub vizir_drag: Option<crate::lanes::VizDrag>,
-    /// Analog lane height `View/YAnalogSize` (global, persisted).
-    pub y_analog: f32,
-    /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth`, per document like the other `View`
-    /// keys); `None`: the content's width.
-    pub panel_w: Option<f32>,
     /// A lane-height drag and a panel-width drag under way (`lanesize`).
     pub lane_resize: Option<crate::lanesize::LaneResize>,
     pub panel_resize: Option<crate::lanesize::PanelResize>,
@@ -2092,14 +2176,15 @@ pub struct App {
     /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
     pub rename_seen: u64,
     pub level_seen: u64,
-    /// A stats-panel drag waiting to start (MFC's OnBeginDrag loop): where
-    /// the pointer was, when, and the channels.
+    /// A stats-panel drag waiting to start (on a move past the slack, or once
+    /// the button is held past the drag delay): where the pointer was, when,
+    /// and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
     /// A channel drag in the view's 11 px scroll inset: its scroll code
     /// (vertical part high, horizontal low) and when the delay last
     /// restarted or it last scrolled.
     pub drag_scroll: Option<(u16, f64)>,
-    /// Width of the oscillogram view at the last layout (for «вся осциллограмма»).
+    /// Width of the oscillogram view at the last layout (for the whole-record fit).
     pub view_width: f32,
     /// Stats-panel width at the last layout (fitted to the text).
     pub view_left: f32,
@@ -2139,9 +2224,9 @@ pub struct App {
     /// for: a change is an MDI activation, which focuses its view.
     pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
-    /// there: a change is the original's WM_MOUSEMOVE.
+    /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
-    /// MFC's process-wide auto-colour state of the tabs.
+    /// The tabs' auto-colour state, one for the whole program.
     pub tab_auto: TabAuto,
     /// The MDI tab groups' widths left to right, the 4 px splitters
     /// between them not counted (`crate::mdi`); fewer than two: one group.
@@ -2169,13 +2254,13 @@ pub struct App {
     pub drag_cursor: Option<egui::CursorIcon>,
     /// The counter behind `Doc::front_stamp`.
     pub front_counter: u64,
-    /// «Окна» (MFC's windows dialog), when open.
+    /// The «Вікна» dialog (the list of open documents), when open.
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
     /// The circle / differential property grids as last drawn, by pane.
     pub pane_grid: Vec<(PaneId, egui::Rect)>,
-    /// Where the keyboard focus is, as far as copy (`0x405160`) cares.
+    /// Where the keyboard focus is, as far as copy cares.
     pub copy_focus: CopyFocus,
     /// Each slid-out group's diagram windows and grids in `pane_canvas` /
     /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
@@ -2186,11 +2271,11 @@ pub struct App {
     pub merge: Option<crate::merge_ui::MergeBar>,
     /// A pending lane being dragged in time: start x and start offset.
     pub merge_drag: Option<(f32, f64)>,
-    /// «Последние документы»: up to 10 files, most recent first.
+    /// «Останні документи»: up to 10 files, most recent first.
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
-    /// «Проводник» (32880), the modal finder.
+    /// «Провідник», the modal finder.
     pub finder: Option<crate::finder::Finder>,
     /// The window title last sent to the viewport.
     pub window_title: String,
@@ -2199,9 +2284,9 @@ pub struct App {
     /// The saved window placement (device pixels) to send again in the
     /// first frame (`device_pixels`).
     pub placement_px: Option<egui::Rect>,
-    /// `-Dst <file>` (app+0x118): the `.dst` description the next `.sto`
-    /// open uses as is (`0x45646b`); emptied by every open that gets past
-    /// the `.sto` step (`0x44f05a`).
+    /// `-Dst <file>`: the `.dst` description the next `.sto`
+    /// open uses as is; emptied by every open that gets past
+    /// the `.sto` step.
     pub dst_file: Option<std::path::PathBuf>,
     /// The open oscillogram context menu, latched at the right-click.
     pub lane_menu: Option<crate::lanes::LaneMenu>,
@@ -2209,15 +2294,15 @@ pub struct App {
     pub lane_menu_serial: u64,
     /// A press that dismissed the menu is swallowed until the button is up.
     pub lane_menu_eat: bool,
-    /// «Цвет канала» (33030) colour dialog, initialised from the first
+    /// The channel colour dialog, initialised from the first
     /// selected channel and applied to every selected channel on OK.
     pub color_dialog: Option<egui::Color32>,
-    /// What the open colour dialog colours: the curve (33030) or the name's text (design §3.1).
+    /// What the open colour dialog colours: the curve or the name's text (design §3.1).
     pub color_target: ColorTarget,
-    /// The screen and the mouse capture behind that dialog's «Выбор...» (a test feeds its own).
+    /// The screen and the mouse capture behind that dialog's «Вибір...» (a test feeds its own).
     pub screen: Box<dyn crate::eyedrop::ScreenSource>,
-    /// A dialog window was up last frame: the original's dialogs are all
-    /// modal, so the main window takes no pointer or key input.
+    /// A dialog window was up last frame: the dialogs are all modal, so the
+    /// main window takes no pointer or key input.
     pub modal_up: bool,
     /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
     /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
@@ -2229,9 +2314,9 @@ pub struct App {
     /// An `Event::Paste` came since Ctrl+V was last let go.
     pub paste_announced: bool,
     /// The window has no system decorations and draws its own caption row
-    /// (the ribbon's, L9.150); off in tests and with `FV_SYSTEM_TITLEBAR`.
+    /// (the ribbon's); off in tests and with `FV_SYSTEM_TITLEBAR`.
     pub own_caption: bool,
-    /// The start-up splash (`0x4478a0`): shown until this time (s).
+    /// The start-up splash: shown until this time (s).
     pub splash_until: Option<f64>,
     /// The status bar's fields as last written: none until a document is
     /// active, then whatever the last one showed.
@@ -2254,7 +2339,7 @@ pub struct App {
     pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
     /// The system dialog in progress (#190): [`crate::sysdlg`].
     pub sysdlg: Option<crate::sysdlg::Pending>,
-    /// Dialogs and bars of `chandlg` / `recdlg` (backlog 16, 18, 28, 29, 34, 39).
+    /// Dialogs and bars of `chandlg` / `recdlg`.
     pub dlg: crate::recdlg::DialogState,
 
     pub status: String,
@@ -2304,14 +2389,14 @@ impl Doc {
         FORMULA_BATCHES.with(|c| c.set(c.get() + 1));
         let show_primary = self.primary_values();
         let d = self;
-        // The new definitions join the list and `0x415780` evaluates the
+        // The new definitions join the list and the formula batch evaluates the
         // whole list: the older formula channels take the current values
-        // and correction too (L9.103); an old one failing aborts the batch
-        // — its box, nothing added (`0x416ed6`–`0x416f69`).
+        // and correction too; an old one failing aborts the batch
+        // — its box, nothing added.
         let new_names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), batch);
         let before = (d.computed.len(), d.loose_defs.clone());
         if let Err(e) = d.try_reevaluate_formulas_before(show_primary, &new_names) {
-            return Err(e.text(&crate::i18n::tr));
+            return Err(e.text(&crate::i18n::tr_with));
         }
         let existing: Vec<_> = d.computed.iter().map(Computed::as_core).collect();
         match d.eval_formulas(&existing, batch, show_primary) {
@@ -2329,13 +2414,13 @@ impl Doc {
                 Ok(names)
             }
             Err(e) => {
-                // The rows made into channels by the walk go again with the batch (`0x416f1b`).
+                // The rows made into channels by the walk go again with the batch.
                 if d.computed.len() > before.0 {
                     d.computed.truncate(before.0);
                     d.loose_defs = before.1;
                     d.channels_changed();
                 }
-                Err(e.text(&crate::i18n::tr))
+                Err(e.text(&crate::i18n::tr_with))
             }
         }
     }
@@ -2343,8 +2428,8 @@ impl Doc {
 
 impl App {
     /// The view window's client width, which leaves out the vertical scroll bar
-    /// (the original's `GetClientRect`): the plot's width. The horizontal zoom's
-    /// fit scale and the визир toggles read it (`0x45c430`, `0x45c4f0`, `0x45c8c0`).
+    /// (`GetClientRect`): the plot's width. The horizontal zoom's
+    /// fit scale and the visor toggles read it.
     pub fn client_width(&self) -> f32 {
         self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
     }
@@ -2413,15 +2498,15 @@ impl App {
             source_name,
             library_bundled,
             open_folder: None,
+            lang_dirs: None,
             insts,
             diag: Default::default(),
             docs: Vec::new(),
             active: None,
             view: View::Oscillogram,
             panes: Panes::default(),
-            // The group on the right edge; Частотная below it in the same
-            // column (the user's screenshot, L9.3 — the original's create
-            // docks it on the frame's bottom edge).
+            // The group on the right edge; the frequency pane below it in the same
+            // column (the layout a user's screenshot showed).
             docks: crate::docking::Docks::default(),
             dock_drag: None,
             pane_menu: None,
@@ -2435,8 +2520,6 @@ impl App {
             strip_inset: [0.0; 4],
             dock_dividers: PaneMap::new(),
             divider_drag: PaneMap::new(),
-            time_unit: TimeUnit::Milli,
-            show_grid: true,
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
@@ -2463,8 +2546,6 @@ impl App {
             comment_drag: None,
             level_edit: None,
             vizir_drag: None,
-            y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
-            panel_w: None,
             lane_resize: None,
             panel_resize: None,
             last_grip: None,
@@ -2589,9 +2670,9 @@ impl App {
     pub fn add_doc(&mut self, mut doc: Doc) {
         doc.serial = self.next_serial;
         self.next_serial += 1;
-        // Into the active tab group (MFC adds a new child to it).
+        // Into the active document's tab group.
         doc.mdi_group = self.active_doc().map_or(0, |d| d.mdi_group);
-        // The original's open says nothing (no status line, no message).
+        // An open says nothing (no status line, no message).
         self.docs.push(doc.into());
         self.active = Some(self.docs.len() - 1);
         self.view = View::Oscillogram;
@@ -2616,7 +2697,7 @@ impl App {
     // ---------- command dispatch ----------
     /// A command chosen in a menu: one that opens a system file dialog
     /// waits for the next pass, so the menu is gone from the window behind
-    /// the dialog (VM: «Загрузка настроек...» from the application menu).
+    /// the dialog («Налаштування з файлу…» from the application menu, say).
     pub fn dispatch_from_menu(&mut self, ctx: &egui::Context, cmd: Command) {
         if matches!(cmd, Command::Open | Command::SaveAs | Command::LoadSettings | Command::ExportCsv | Command::Archive | Command::OpenFvb | Command::ExportImage) {
             self.deferred.push((cmd, ctx.cumulative_pass_nr()));
@@ -2659,8 +2740,8 @@ impl App {
     }
 
     /// The ribbon's check on a pane's button: shown docked or floating — an
-    /// auto-hidden pane's never checks, slid out or not (VM, `0x475040`
-    /// asks the pane's window). Only the look: what a click does reads [`App::type_shown`].
+    /// auto-hidden pane's never checks, slid out or not (the check asks the
+    /// pane's window). Only the look: what a click does reads [`App::type_shown`].
     pub fn pane_checked(&self, kind: Pane) -> bool {
         self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
     }
@@ -2694,11 +2775,11 @@ impl App {
         self.panes.set(p, false);
         if was_front {
             // A pane of a tabbed group (a tab control's window) that hides
-            // keeps the focus window it was (clone: GetFocus still returns
-            // the hidden pane, copy takes its diagram); one with a control
-            // bar of its own hands the focus to the view. A slid-out group
+            // keeps the focus (the hidden pane still holds it, copy takes
+            // its diagram); a pane alone in its own window hands the focus
+            // to the view. A slid-out group
             // whose front pane is closed by its caption «×» (the one path
-            // that closes it, #143, clone) stays out with the next tab in
+            // that closes it, #143) stays out with the next tab in
             // front, and the focus the press gave is on the group's window
             // showing that tab; with no tab left the group hides: the view.
             if matches!(self.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
@@ -2718,7 +2799,7 @@ impl App {
         }
     }
 
-    /// Pane `p` shows. An auto-hidden pane (`0x10089800`, VM: in or out it stays in its strip): its group slides
+    /// Pane `p` shows. An auto-hidden pane (in or out, it stays in its strip): its group slides
     /// out with it in front.
     fn show_pane(&mut self, p: PaneId) {
         let host = self.docks.host(p);
@@ -2730,18 +2811,18 @@ impl App {
     }
 
     pub fn dispatch(&mut self, cmd: Command) {
-        // Nearly every command ends in the views' refresh (`0x45ac60`), which sets the horizontal bar from
+        // Nearly every command ends in the views' refresh, which sets the horizontal bar from
         // the first sample again (`lanes::hscroll_page`).
-        // Copy (`0x45acb0`, case 57634 returns at `0x45befa` before the refresh) and the commands that only
-        // open a dialog or a chooser (Open, Печать, its preview, Save without a file of its own, Save As, «Загрузка настроек...», the exports)
+        // Copy (it returns before the refresh) and the commands that only
+        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Налаштування з файлу…», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
         // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
-        // commands (#258): each drops it where the original's handler reaches UpdateAllViews (`0x4c1890`), which is
-        // in the dialog's continuation or inside the dialog, not at the command — «Параметры страницы» (`0x448a90`),
-        // «Настройки» (`0x448ec0`), «Комментарии» (`0x44c2e0`) and our extras never reach it; «Быстрый анализ»
-        // (`0x4543a0`) reaches it when the sheet is accepted; «Параметры файла» (`0x449f40`) when the rate or the correction
-        // changed; «Коэффициенты» (`0x42fdb0`) whatever the dialog returned; «Каналы» (`0x4498b0`) at each click,
-        // header click and rename inside it (`0x4349c0`, `0x435080`, `0x435c80`).
+        // commands (#258): each drops it where its handler reaches the views' refresh, which is
+        // in the dialog's continuation or inside the dialog, not at the command — «Параметри сторінки»,
+        // «Налаштування», «Коментарі» and our extras never reach it; «Швидкий аналіз»
+        //  reaches it when the sheet is accepted; «Параметри файлу» when the rate or the correction
+        // changed; the ratios dialog whatever it returned; «Канали» at each click,
+        // header click and rename inside it.
         if !matches!(
             cmd,
             Command::Copy
@@ -2772,11 +2853,11 @@ impl App {
             }
         }
         let mark = crate::setfile::marks_modified(&cmd).then_some(self.active).flatten();
-        // The handlers that end in the frame's refresh-all `0x475420` (the
-        // diagrams' refresh, slot 90): paste 57637 and undo / redo
-        // (`0x45acb0`, `0x45bf26`), 32849–32852 (`0x430340`), 32817–32824
-        // (`0x42f4b0`), 32866–32868 (`0x42fdb0`), the визиры (`0x492f20`),
-        // the `.cfg` / `.cff` writers (`0x44d720`, `0x44d0f0`).
+        // The handlers that end in the frame's refresh-all (the diagrams'
+        // refresh): paste and undo / redo,
+        // the diagram / ADC flags, the stats rows, value modes, invert / DC,
+        // the ratios and primary / secondary values, the visors,
+        // the `.cfg` / `.cff` writers.
         let refresh = matches!(
             cmd,
             Command::Paste | Command::Undo | Command::Redo | Command::ToggleFlag(_) | Command::SetValueMode(_) | Command::StatsRow(_) | Command::SetPrimaryValues(_) | Command::ToggleVizir(_) | Command::Save | Command::SaveAs
@@ -2802,7 +2883,10 @@ impl App {
             Command::FileParams => self.show_file_params = true,
             Command::ChannelMap => self.show_channel_map = true,
             Command::About => self.show_about = true,
-            Command::Settings => self.show_settings = true,
+            Command::Settings => {
+                self.reload_user_languages();
+                self.show_settings = true;
+            }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
             Command::ToggleExplorer => self.open_finder(),
@@ -2829,17 +2913,17 @@ impl App {
                     self.analysis_tab = AnalysisTab::Formula;
                     self.quick_open = true;
                     self.quick_shown = [false; 6];
-                    // New pages on every DoModal: defaults, then the `.set`.
+                    // New pages at every opening: defaults, then the `.set`.
                     self.quick = Default::default();
                     self.formula_page_open();
                     self.quick_defaults();
                     self.quick_show_page();
                 }
             }
-            // `ShowPane(!visible, FALSE, FALSE)` (`0x475040`): a re-shown
+            // A pane shown or hidden: a re-shown
             // tab comes to the front only when no other tab of its group
             // shows; hiding the front tab brings the nearest visible one on
-            // its right in the strip, else on its left (`0x10067f1f`).
+            // its right in the strip, else on its left.
             Command::TogglePane(kind) => {
                 // Every diagram of the type at once (kept for the tests and `FV_OUTSIDE_STRESS`; the ribbon's
                 // button is `DiagramButton`, #426): while any shows it hides them all, else it shows them all (the
@@ -2913,8 +2997,9 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                if let Some(d) = self.active_doc_mut() {
-                    d.reset_zoom_selected();
+                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                if let Some(serial) = self.active_doc().map(|d| d.serial) {
+                    self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
             }
             Command::CommentMode(k) => {
@@ -2950,15 +3035,20 @@ impl App {
                 self.persist_view();
             }
             Command::ZoomY(grow) => {
-                // Selected lanes change their own height factor; with none selected `View/YAnalogSize` changes and follows
-                // through `track_settings`.
-                let y = self.y_analog;
-                if self.active_doc().is_some_and(|d| !d.selected_lanes().is_empty()) {
-                    if let Some(d) = self.active_doc_mut() {
-                        d.zoom_selected_lanes(grow, y);
+                // Selected lanes change their own height factor (one undo step for all of them, #394); with none
+                // selected the active document's `View/YAnalogSize` changes, its own undo step.
+                match self.active_doc().map(|d| (d.serial, d.y_analog, d.selected_lanes().is_empty())) {
+                    Some((serial, _, false)) => self.lane_step(serial, |d| {
+                        d.zoom_selected_lanes(grow);
+                    }),
+                    Some((serial, y, true)) => {
+                        let to = crate::oscgeom::lane_zoom(y, grow);
+                        if let Some(d) = self.active_doc_mut() {
+                            d.set_y_analog(to);
+                        }
+                        self.push_view_step(serial, crate::lanesize::ViewStep::height(y, to));
                     }
-                } else {
-                    self.y_analog = crate::oscgeom::lane_zoom(y, grow);
+                    None => {}
                 }
             }
             Command::AreaScale(p) => self.change_area_scale(p),
@@ -2971,12 +3061,12 @@ impl App {
         }
     }
 
-    /// The Ctrl-shortcut → command map — the original's accelerator table 128
-    /// verbatim (see `notes/ui/accelerators.txt`).
+    /// The Ctrl-shortcut → command map: the frame's accelerator table,
+    /// seven Ctrl keys.
     pub fn keymap() -> [(egui::Key, Command); 7] {
         [
             (egui::Key::O, Command::Open),
-            // Ctrl+S is 57604 «Сохранить как» in the original's table.
+            // Ctrl+S is «Зберегти як…».
             (egui::Key::S, Command::SaveAs),
             (egui::Key::P, Command::Print),
             (egui::Key::C, Command::Copy),
@@ -2986,10 +3076,9 @@ impl App {
         ]
     }
 
-    /// Dispatch any Ctrl-shortcut pressed this frame. TranslateAccelerator
-    /// matches Ctrl alone (no Shift / Alt, the entries are VIRTKEY|CONTROL)
-    /// and MFC drops an accelerator whose command is disabled (CN_UPDATE_
-    /// COMMAND_UI first). egui-winit turns Ctrl+C into `Event::Copy` and
+    /// Dispatch any Ctrl-shortcut pressed this frame. A shortcut matches Ctrl
+    /// alone (no Shift / Alt), and one whose command is disabled does nothing
+    /// (`shortcut_enabled` is asked first). egui-winit turns Ctrl+C into `Event::Copy` and
     /// Ctrl+V into `Event::Paste` — the latter only while the OS clipboard
     /// holds text —, with no key event; Ctrl+V's key-up still comes, so a
     /// paste no `Event::Paste` announced fires there.
@@ -3010,18 +3099,18 @@ impl App {
         }
     }
 
-    /// The commands this frame's events fire through table 128 (`handle_keys`'s scan; the print preview, which
+    /// The commands this frame's events fire through the accelerators (`handle_keys`'s scan; the print preview, which
     /// swaps the table, reads the same events through it). `edit` is the (copies, pastes) kept for a text edit, `plain` that the frame's
     /// Shift and Alt are up (`Event::Copy` / `Paste` carry no modifiers).
     pub fn accel_commands(&mut self, events: &[egui::Event], edit: (u8, u8), plain: bool) -> Vec<Command> {
         let mut cmds = Vec::new();
         let (mut edit_copies, mut edit_pastes) = edit;
-        // No MDI keys: TranslateMDISysAccel (Ctrl+F4 / Ctrl+F6 /
-        // Ctrl+Tab, L9.130) acts through a child's system menu, which the
-        // tabbed MDI children have not — on the VM Ctrl+Tab and Ctrl+F4
-        // do nothing with two documents open (L9.294).
+        // No MDI keys: Windows' MDI keys (Ctrl+F4 / Ctrl+F6 / Ctrl+Tab)
+        // act through a child window's system menu, which the tabbed
+        // documents have not — Ctrl+Tab and Ctrl+F4 do
+        // nothing with two documents open.
         // Each key by the modifiers it came with: in a slow frame Ctrl
-        // may be up again by the frame's end (the software runner, VM).
+        // may be up again by the frame's end (the software runner).
         // `Copy` / `Paste` come only from their shortcuts (Ctrl+Shift
         // too: refused while Shift / Alt is held).
         let accel = |m: &egui::Modifiers| (m.command || m.ctrl) && !m.shift && !m.alt;
@@ -3053,7 +3142,7 @@ impl App {
         cmds
     }
 
-    /// The table-128 commands' update rules (`0x45bf60`; Open is the
+    /// The accelerator commands' update rules (Open is the
     /// app's, always enabled; Save As / Print need a document).
     fn shortcut_enabled(&self, c: &Command) -> bool {
         let Some(d) = self.active_doc() else { return matches!(c, Command::Open) };
@@ -3067,7 +3156,7 @@ impl App {
     }
 
     // ---------- circle-diagram state ----------
-    /// Operate colour of characteristic `i` (`0x43a4a0` palette, mod 9).
+    /// Operate colour of characteristic `i` ([`crate::diagram::CHAR_PALETTE`], mod 9).
     pub fn palette(i: usize) -> egui::Color32 {
         let (r, g, b) = crate::diagram::CHAR_PALETTE[i % 9][0];
         egui::Color32::from_rgb(r, g, b)
@@ -3086,14 +3175,14 @@ impl App {
         self.block_alert(r);
     }
 
-    /// The block evaluation's exception is posted and reported in an MB_OK box (`0x409260` → `0x475680`).
+    /// The block evaluation's exception is posted and reported in an MB_OK box.
     fn block_alert(&mut self, r: Result<(), String>) {
         if let Err(e) = r {
             self.dlg.push_alert(e);
         }
     }
 
-    /// The original's settings-tree section for a diagram.
+    /// The settings-tree section of a diagram (the `.set` file's section name).
     pub fn diagram_key(dim: Dimension) -> &'static str {
         match dim {
             Dimension::Ohm => "Circle Chart",
@@ -3101,10 +3190,10 @@ impl App {
         }
     }
 
-    /// The full recompute after a value-changing command (`0x42f4b0` tail):
+    /// The full recompute after a value-changing command:
     /// the active record's derived data.
-    /// What a flag command (32817–32824 `0x42fad3`, 32849–32852 `0x4305e3`) does after toggling: the full
-    /// recompute for invert / DC / ADC, and for all of them the batch `0x415780` over the definition list, which
+    /// What a flag command (invert / DC / ADC, the diagram flags) does after toggling: the full
+    /// recompute for invert / DC / ADC, and for all of them the formula batch over the definition list, which
     /// makes channels of the rows that have none (#31).
     pub fn after_flag_command(&mut self, f: crate::chansel::ChanFlag) {
         use crate::chansel::ChanFlag;
@@ -3117,23 +3206,22 @@ impl App {
         }
     }
 
-    /// The batch `0x415780` over the definition list that 32817–32824 (stats rows, value modes, invert / DC,
-    /// `0x45c980` → `0x42f4b0`, `0x42fad3`), 32849–32852 and 32866 end in: it also makes channels of the rows that
+    /// The formula batch over the definition list that the stats rows, value modes, invert / DC,
+    /// the diagram / ADC flags and the ratios end in: it also makes channels of the rows that
     /// have none (#31).
     pub fn run_definition_batch(&mut self) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let show_primary = self.docs[ai].primary_values();
-        // A failing batch is a box with the exception's text (`0x415780` → `0x475680`; its callers ignore the result, #174).
+        // A failing batch is a box with the error's text (the batch posts it; its callers ignore the result, #174).
         if let Err(e) = self.docs[ai].run_batch(show_primary) {
-            self.push_batch_alert(ai, e.text(&crate::i18n::tr));
+            self.push_batch_alert(ai, e.text(&crate::i18n::tr_with));
         }
     }
 
-    /// Save the view preferences (`View`: XScale, YAnalogSize, RulerState,
-    /// Sells), as the original does after every zoom / ruler / grid change.
-    /// `View/XScale` of the active document (`0x45c4f0` writes it into the
-    /// settings tree); the other `View` keys follow through
-    /// `track_settings`.
+    /// `View/XScale` of the active document after a horizontal zoom (written
+    /// into its settings tree); the other `View` keys are written by the
+    /// document's own setters ([`Doc::set_y_analog`], [`Doc::set_ruler`],
+    /// [`Doc::set_panel_w`]).
     pub fn persist_view(&mut self) {
         if let Some(d) = self.active_doc_mut() {
             if let Some(f) = d.xscale {
@@ -3166,8 +3254,7 @@ impl App {
         self
     }
 
-    /// The workspace on closing the main frame (`OnClosingMainFrame`
-    /// `0x101a9717` → `SaveState`): the panes' places, recent floating
+    /// The workspace on closing the main frame: the panes' places, recent floating
     /// rects and visibility, the group's shown tab and the window's
     /// placement; read back by [`App::restore_workspace`] and `main`.
     pub fn save_workspace(&mut self, placement: Option<(egui::Rect, bool)>) {
@@ -3212,7 +3299,7 @@ impl App {
         v.insert("Workspace/TabOrder".into(), names.join(" "));
     }
 
-    /// `LoadState` (`0x101a8eea`) for the panes.
+    /// The panes' part of the saved workspace, read back.
     pub fn restore_workspace(&mut self) {
         let v = &self.store.view;
         // The new key, else the older one of the command ids.
@@ -3247,8 +3334,8 @@ impl App {
         }
     }
 
-    /// `0x408cf0` (DiagramWnd slot 94, after a visibility click, a
-    /// parameter commit or a block change): diagram `p`'s block into the active
+    /// After a visibility click, a parameter commit or a block change:
+    /// diagram `p`'s block into the active
     /// document's settings tree, the document marked modified; with no
     /// document nothing is kept. Only the record's own diagram, the first of its type, saves: a copy's block is
     /// its own (#156).
@@ -3264,8 +3351,8 @@ impl App {
         d.set.modified = true;
     }
 
-    /// The diagrams' refresh (`0x436b30` / `0x442a10`, slot 90 — on a
-    /// document's activation, 32860, …): each record's diagram (the first circle and differential ones) picks its
+    /// The diagrams' refresh (on a document's activation, `Command::LoadSettings`, …):
+    /// each record's diagram (the first circle and differential ones) picks its
     /// block by the active document's `SelectedBlock` and loads its values ([`crate::diaginst::PlaneChars::refresh`]);
     /// a copy keeps its own. No document: nothing changes.
     pub fn refresh_blocks(&mut self) {
@@ -3285,9 +3372,9 @@ impl App {
         self.block_alert(r);
     }
 
-    /// A library opened or reloaded: every circle / differential diagram takes its plane's part of it on «Нет»;
-    /// the record's diagrams other than `none` then pick the record's block again (as the original's windows
-    /// refresh), `none` — the one the command was given in — stays on «Нет» (the loader ends there).
+    /// A library opened or reloaded: every circle / differential diagram takes its plane's part of it on «Немає»;
+    /// the record's diagrams other than `none` then pick the record's block again (as a refresh does), `none` — the
+    /// one the command was given in — stays on «Немає» (the loader ends there).
     pub fn reset_planes(&mut self, none: PaneId) {
         for p in self.plane_panes() {
             let r = self.insts[p].chars.as_mut().map_or(Ok(()), |c| c.reset(&self.full_library));
@@ -3329,8 +3416,8 @@ impl App {
     }
 
     pub fn open_comtrade(&mut self) {
-        // String 328 (`0x447e30` when opening); patterns in both cases for
-        // the case-sensitive dialogs off Windows.
+        // The record filters (`filter-records-*`); patterns in both cases
+        // for the case-sensitive dialogs off Windows.
         let dlg = crate::dialogs::file_dialog()
             .add_filter(tr("filter-records-all"), &["cfg", "cff", "sto", "CFG", "CFF", "STO"])
             .add_filter(tr("filter-records-cfg"), &["cfg", "CFG"])
@@ -3345,18 +3432,16 @@ impl App {
     }
 
     /// Open a record as a new document. Parsing runs on a worker thread
-    /// (`LoadingDlg`, DIALOG 492); the progress dialog shows only for large
-    /// files and «Отмена» abandons the open.
+    /// (the loading dialog); the progress dialog shows only for large
+    /// files and Cancel abandons the open.
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
-        // MFC opens by AfxFullPath (GetFullPathName): the record's path is
-        // the full one in backslashes (VM: a report's «Осциллограмма:» line
-        // for a record opened as C:/…).
+        // The record's path is made absolute, in backslashes (a report's
+        // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
-        // MFC's OpenDocumentFile (the stock document manager — CDocManagerEx
-        // overrides only the file dialog): a file already open just brings
-        // its document forward (AfxComparePath, case-insensitive), for the
-        // dialog, the MRU, a drop and the hand-over alike.
+        // A file already open just brings its document forward
+        // (`same_file`, case-insensitive on Windows), for the dialog, the
+        // MRU, a drop and the hand-over alike.
         let same = |p: &std::path::Path| same_file(p, path);
         if let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(same)) {
             self.active = Some(i);
@@ -3365,7 +3450,7 @@ impl App {
         if self.loading.iter().any(|l| same(&l.path)) {
             return;
         }
-        // Past the `.sto` step every open empties `-Dst` (`0x44f05a`); a
+        // Past the `.sto` step every open empties `-Dst`; a
         // `.sto` stops before it here (its converter ⛔).
         if !path.to_string_lossy().to_lowercase().ends_with(".sto") {
             self.dst_file = None;
@@ -3379,9 +3464,9 @@ impl App {
         std::thread::spawn(move || {
             let _lang = lang.enter();
             let r = open_file(&p, enc, Some(&prog));
-            // A cancelled open is abandoned silently (`0x44f391`) — but an
+            // A cancelled open is abandoned silently — but an
             // error the reader posted still shows (the `.cfg` loader's
-            // zero-sample check, `0x450bc1`: a `.cff` cancelled during its
+            // zero-sample check: a `.cff` cancelled during its
             // split, which polls nothing).
             if !prog.cancelled() || r.is_err() {
                 let _ = tx.send(r);
@@ -3427,16 +3512,15 @@ impl App {
                 self.setfile.sync = None;
                 self.remember_recent(path);
             }
-            // The reader's exception is posted to the frame (`0x475680`,
-            // message 0x40a) and reported in an MB_OK box (`0x4756e0`): its
-            // text "<message> - <file>" (`0x42dfe0`, the file as detail).
+            // The reader's error is reported in an MB_OK box: its
+            // text "<message> - <file>" (the file as detail).
             Err(fvb_core::comtrade::ComtradeError::Plain(m)) => self.dlg.push_alert(m),
             Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{} - {d}", e.text(&crate::i18n::tr).unwrap_or_default())),
             Err(e) => self.dlg.push_alert(format!("{} - {}", e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string()), path.display())),
         }
     }
 
-    /// Put `path` first in «Последние документы» (10 entries) and save it.
+    /// Put `path` first in «Останні документи» (10 entries) and save it.
     fn remember_recent(&mut self, path: &std::path::Path) {
         self.mru.retain(|p| p != path);
         self.mru.insert(0, path.to_path_buf());
@@ -3552,17 +3636,35 @@ impl App {
             name_raw: d.name_raw.clone(),
             loose_defs: d.loose_defs.clone(),
             def_order: d.def_order.clone(),
+            dropped: Vec::new(),
         }
     }
 
-    /// Assign a snapshot over the live record. The original then only
-    /// repaints (`0x45bf0f`); our derived caches (flagged values, RMS,
-    /// phasors, pending lanes) are rebuilt from the restored record.
-    fn restore(d: &mut Doc, s: DocSnapshot) {
-        // The lanes' heights and places are view state outside the undo history: an undo does not take them back.
+    /// Assign a snapshot over the live record. The derived caches (flagged
+    /// values, RMS, phasors, pending lanes) are rebuilt from the restored
+    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
+    /// ones the snapshot kept come back.
+    fn restore(d: &mut Doc, s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
+        Self::restore_with(d, s, None)
+    }
+
+    /// [`App::restore`]; with `sweep` (the undo or redo of a settings load, #478) the formula channels of the two
+    /// sides are other channels, as the load deletes every formula channel and makes its own: a review element on a
+    /// formula channel being left is dropped (kept in the step, as one the restore drops), and no name of one is taken
+    /// for a rename; `Some(true)` (a redo, which is the load again) drops, as the load does, the elements kept unbound
+    /// too when there was any formula channel.
+    pub(crate) fn restore_with(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+        let formulas: BTreeSet<ChanKey> = match sweep {
+            Some(_) => (0..d.computed.len()).filter(|&j| crate::setfile::is_formula(&d.computed[j])).map(ChanKey::Computed).collect(),
+            None => BTreeSet::new(),
+        };
+        let kept_go = sweep == Some(true) && !formulas.is_empty();
+        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
+        let keys_before = d.comment_keys();
         d.osc = s.osc;
         d.chans = s.chans;
         d.computed = s.computed;
@@ -3574,10 +3676,22 @@ impl App {
         d.loose_defs = s.loose_defs;
         d.def_order = s.def_order;
         d.put_lane_view_state(&view);
-        // The channel lists were swapped: a horizontal visor goes back to its channel by name, or is "never placed";
-        // a level / area comment goes back to its channel(s) by name, or is dropped.
-        d.rebind_hviz(hviz_names, false);
-        d.rebind_comments(comment_names);
+        // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
+        // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
+        // level / area comment the same way, or is dropped.
+        let mut renamed = d.renamed_since(&keys_before);
+        if sweep.is_some() {
+            renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)) || !formulas.contains(k));
+        }
+        d.rebind_hviz(hviz_names, false, &renamed);
+        let gone = |c: &crate::comments::Comment| match &c.kind {
+            crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
+            crate::comments::CommentKind::Area { chan_from, chan_to, .. } => formulas.contains(chan_from) || formulas.contains(chan_to),
+            crate::comments::CommentKind::Kept(_) => kept_go,
+            crate::comments::CommentKind::Moment { .. } => false,
+        };
+        let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
         for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
@@ -3585,12 +3699,32 @@ impl App {
         }
         d.recompute_signals();
         d.refresh_pending();
+        dropped
     }
 
-    /// Push the document's record (`0x454530`), clearing its redo history.
+    /// Push the document's record, clearing its redo history.
     pub fn push_undo(d: &mut Doc, snap: DocSnapshot) {
-        d.undo.push(snap);
+        d.undo.push(UndoStep::Record(Box::new(snap)));
         d.redo.clear();
+    }
+
+    /// Push a finished view change of the document with `serial` (#394), clearing its redo history; `None` (nothing
+    /// changed) pushes nothing.
+    pub fn push_view_step(&mut self, serial: u64, step: Option<crate::lanesize::ViewStep>) {
+        if let (Some(step), Some(d)) = (step, self.docs.iter_mut().find(|d| d.serial == serial)) {
+            d.undo.push(UndoStep::View(step));
+            d.redo.clear();
+        }
+    }
+
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
+    /// place (#394).
+    pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
+        let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
+        let before = d.lane_view_state();
+        change(d);
+        let step = crate::lanesize::ViewStep::lanes(before, d.lane_view_state());
+        self.push_view_step(serial, step);
     }
 
     /// Record the active document's state for undo, clearing its redo stack.
@@ -3601,33 +3735,58 @@ impl App {
         }
     }
 
-    /// 57643 (`0x454640`): the current record goes to redo, the top of undo
+    /// Undo: the current record goes to redo, the top of undo
     /// is restored. No modified mark or recompute of formulas.
+    /// A settings load gives back the settings from before it, everything read from them included, and marks the
+    /// document modified (#478).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
+    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
+    /// step the document its lane height (#394).
     pub fn undo(&mut self) {
-        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
-        let d = &mut self.docs[ai];
-        let Some(snap) = d.undo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.redo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        self.step_history(true);
     }
 
-    /// 57644 (`0x4548d0`), the mirror of [`App::undo`].
+    /// Redo, the mirror of [`App::undo`].
     pub fn redo(&mut self) {
+        self.step_history(false);
+    }
+
+    /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
+    /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
+    /// press to the release, which a step put in between would join.
+    fn step_history(&mut self, back: bool) {
+        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+            return;
+        }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
-        let Some(snap) = d.redo.pop() else { return };
-        let cur = Self::snapshot_of_doc(d);
-        d.undo.push(cur);
-        let before = d.chan_names();
-        Self::restore(d, snap);
-        let after = d.chan_names();
-        self.carry_restored_names(ai, before, after);
+        let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        let other = match step {
+            UndoStep::Record(snap) => {
+                let mut cur = Self::snapshot_of_doc(d);
+                let before = d.chan_names();
+                cur.dropped = Self::restore(d, *snap);
+                let after = d.chan_names();
+                self.carry_restored_names(ai, before, after);
+                UndoStep::Record(Box::new(cur))
+            }
+            UndoStep::View(v) => {
+                match &v {
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
+                    crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
+                }
+                UndoStep::View(v)
+            }
+            UndoStep::Settings(s) => {
+                let mut cur = d.settings_snapshot();
+                cur.record.dropped = self.put_settings(ai, *s, !back);
+                UndoStep::Settings(Box::new(cur))
+            }
+        };
+        let d = &mut self.docs[ai];
+        if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
     /// Append computed channels to the active record, evaluated in order in
@@ -3640,8 +3799,8 @@ impl App {
         };
         match d.append_computed_core(batch) {
             Ok(names) => Some(names),
-            // A computed channel's evaluation failure is a box (`0x415780`
-            // → `0x475680`).
+            // A computed channel's evaluation failure is a box (the batch's
+            // failure box).
             Err(m) => {
                 match self.active {
                     Some(ai) => self.push_batch_alert(ai, m),
@@ -3652,25 +3811,25 @@ impl App {
         }
     }
 
-    /// Apply a quick-analysis tab's output (`CQAnPropSheet` OK): append its
+    /// Apply a quick-analysis tab's output (the sheet's OK): append its
     /// channels, toggle their diagram flags (XOR), set the vector-diagram angle
     /// reference / show-values and the circle readout, and remember the
     /// differential pairs.
     pub fn apply_quick(&mut self, g: &fvb_core::quick::Generated) {
-        // The batch `0x415780` runs over the record's whole definition list, the formula editor's rows that have
+        // The formula batch runs over the record's whole definition list, the formula editor's rows that have
         // no channel yet included (#31): `append_computed` makes them channels in front of the page's own.
         let batch = g.channels.clone();
         let Some(names) = self.append_computed(&batch) else {
-            // The original has added the batch's channels by then and deletes them again when the recompute fails
-            // (`0x416f1b`), each deletion sweeping the review list (`0x42ecf0`, #31).
+            // The batch's channels were added and are deleted again when the recompute fails, and each deletion
+            // sweeps the review list (#31).
             if let Some(d) = self.active_doc_mut().filter(|_| !batch.is_empty()) {
                 d.sweep_review_list();
             }
             return;
         };
         // Map generated names to the names actually given; a name generated
-        // twice is its first line's (the original uniq's the flag and pair
-        // names against the state before the batch, `0x41699d`).
+        // twice is its first line's (the flag and pair names are made unique
+        // against the state before the batch).
         let mut given: HashMap<&str, &str> = HashMap::new();
         for (n, r) in g.channels.iter().map(|(n, _)| n.as_str()).zip(names.iter().map(String::as_str)) {
             given.entry(n).or_insert(r);
@@ -3701,7 +3860,7 @@ impl App {
         if let Some(m) = g.circle_readout {
             self.opts_mut(PaneId::CIRCLE).circle_readout = m;
         }
-        // `0x446280` (from «Рассчитать», `0x417426`): with Iдиф / Iторм
+        // With Iдиф / Iгальм
         // pairs the differential readout goes on — `ViewChannelType` 1, the
         // document modified — unless it already is.
         if !g.dif_pairs.is_empty() && !self.opts(PaneId::DIFFERENTIAL).diff_values {
@@ -3740,13 +3899,22 @@ pub(crate) mod stale_flags {
 mod tests {
     use super::*;
 
-    /// L9.65: a record with a «Гц» channel opens corrected; «Не
-    /// корректировать» recomputes with the fixed window; the next channel
+    /// #465: a record of digital channels only exports its time column (no analog channel to read).
+    #[test]
+    fn a_digital_only_record_exports_its_time_column() {
+        let cfg = "S,D,2013\r\n2,0A,2D\r\n1,D1,,,0\r\n2,D2,,,0\r\n50\r\n1\r\n1000,3\r\n01/02/2024,10:20:30.000000\r\n01/02/2024,10:20:30.001000\r\nASCII\r\n1\r\n0,0\r\n0,0\r\n";
+        let osc = fvb_core::comtrade::parse(cfg, b"1,0,1,0\r\n2,1000,0,1\r\n3,2000,1,1\r\n").unwrap();
+        let d = Doc::new(osc, "rec.cfg".into());
+        assert_eq!(App::csv_string(&d), "t\n0\n0.001\n0.002\n");
+    }
+
+    /// A record with a «Гц» channel opens corrected; «Не
+    /// коригувати» recomputes with the fixed window; the next channel
     /// change turns the correction back on.
     /// A record whose data gives no sample (an empty `.dat`; the same as a
-    /// `.cff` cancelled during its split) fails with string 330 and the
-    /// record's path less its extension (`0x450bc1`, `0x475680`); cancelled,
-    /// the error still shows (L9.268).
+    /// `.cff` cancelled during its split) fails with `error-bad-file-format` and the
+    /// record's path less its extension; cancelled,
+    /// the error still shows.
     #[test]
     fn a_record_without_samples_reports_the_wrong_format() {
         let dir = std::env::temp_dir().join(format!("fv_nosamples_{}", std::process::id()));
@@ -3773,7 +3941,7 @@ mod tests {
     /// secondary / primary: an infinite factor, an infinite value at the cursor, every sample infinite or NaN (a
     /// zero sample is 0 × inf).
     #[test]
-    fn a_zero_primary_ratio_scales_by_infinity_as_the_original_does() {
+    fn a_zero_primary_ratio_scales_by_infinity() {
         let dir = std::env::temp_dir().join(format!("fv_zero_ratio_{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let cfg = "S,D,1999\r\n1,1A,0D\r\n1,X,,,V,0.5,0,0,-9,9,inf,5.5,P\r\n50\r\n1\r\n1250,4\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n";
@@ -3803,16 +3971,15 @@ mod tests {
         // A NaN sample (0 × inf) is placed as an infinite one: the lowest row on a range, the middle on a flat lane.
         assert_eq!(crate::oscgeom::value_y(f64::NAN, 0.0, 93.0, lo, hi), 88.0);
         assert_eq!(crate::oscgeom::value_y(f64::NAN, 0.0, 93.0, 0.0, 0.0), 46.0);
-        // A lane of one infinity alone is flat, as the original's is: its middle.
+        // A lane of one infinity alone is flat: its middle.
         assert_eq!(crate::oscgeom::value_y(f64::INFINITY, 0.0, 93.0, f64::INFINITY, f64::INFINITY), 46.0);
         assert_eq!(fvb_core::views::readout_text(val, "", &crate::i18n::tr), " 1.#INF   ");
     }
 
     /// A formula channel is an analog record like the file's: its frequency
     /// diagram bins go through the record's selected frequency channel
-    /// (`0x426510` → `0x4267e0`; the test there is on the channel being
-    /// measured, not on its kind), not through a vector of their own
-    /// (L9.189's open question, #42).
+    /// (the test is on the channel being measured, not on its kind), not
+    /// through a vector of their own (#42).
     #[test]
     fn a_formula_channels_spectrum_is_corrected_by_the_records_frequency_channel() {
         let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
@@ -3869,8 +4036,8 @@ mod tests {
         let n = d.osc.samples_per_cycle();
         assert_eq!(d.analysis.phasors[3][k], fvb_core::signal::phasor_at(&d.flagged.analog[3].samples, k, n));
         assert_ne!(d.analysis.phasors[3][k], on.0);
-        // The rebuild turns it back on without refreshing the caches
-        // (L9.103): the statistics read it live, the phasors keep theirs.
+        // The rebuild turns it back on without refreshing the caches:
+        // the statistics read it live, the phasors keep theirs.
         let stale = d.analysis.phasors[3][k];
         d.channels_changed();
         assert_eq!(d.osc.freq_sel, 1);
@@ -3880,9 +4047,9 @@ mod tests {
         assert_eq!((d.analysis.phasors[3][k], d.rms_at(3, k)), on);
     }
 
-    /// L9.103: an implicit selection change leaves a formula channel's
-    /// samples as they were; the next «Рассчитать» (`0x415780` over the whole
-    /// list) re-evaluates it with the current correction.
+    /// An implicit selection change leaves a formula channel's
+    /// samples as they were; the next «Розрахувати» (the formula batch over the
+    /// whole list) re-evaluates it with the current correction.
     #[test]
     fn a_stale_formula_channel_is_refreshed_by_the_next_calculation() {
         let cfg = DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
@@ -3902,8 +4069,8 @@ mod tests {
         assert_ne!(app.docs[0].computed[0].samples[k], uncorrected, "re-evaluated with the correction");
     }
 
-    /// A formula channel in Hz is a frequency candidate after the file's
-    /// (`0x42ea36`, `0x42ebd0`): adding one to a record without any turns
+    /// A formula channel in Hz is a frequency candidate after the file's:
+    /// adding one to a record without any turns
     /// the correction on with it.
     #[test]
     fn a_formula_channel_in_hz_is_a_frequency_candidate() {
@@ -3926,12 +4093,12 @@ mod tests {
         assert!(fvb_core::freqcorr::of(&d.osc).is_none());
     }
 
-    /// `0x1006a29c` with both statics at 0: the first tab is the yellow
-    /// (index 1, as the help screenshots), the next ones step on; a tab
+    /// The tab auto colours with both counters at 0: the first tab is the
+    /// yellow (index 1), the next ones step on; a tab
     /// opened after a close takes its position's colour unless the last
     /// one given or its neighbour has it.
     #[test]
-    fn tab_auto_colours_follow_mfc() {
+    fn tab_auto_colours_step_on_and_fill_freed_positions() {
         let mut t = TabAuto::default();
         assert_eq!([t.assign(0, None), t.assign(1, Some(1)), t.assign(2, Some(2))], [1, 2, 3]);
         assert_eq!(TAB_COLORS[1], (255, 220, 120));
@@ -3953,8 +4120,8 @@ mod tests {
     }
 
     #[test]
-    fn keymap_is_the_original_accelerator_table() {
-        // Accelerator table 128 (notes/ui/accelerators.txt): exactly these 7.
+    fn keymap_is_the_frames_accelerator_table() {
+        // The accelerator table: exactly these 7.
         let km = App::keymap();
         assert_eq!(km.len(), 7);
         let has = |k: egui::Key, c: Command| km.iter().any(|(kk, cc)| *kk == k && *cc == c);
@@ -3987,7 +4154,7 @@ mod tests {
         let mut empty = App::new();
         empty.dispatch(Command::QuickAnalysis);
         assert!(!empty.quick_open, "no record, no sheet");
-        // «Рассчитать» on a page generates its channels only; on the formula
+        // «Розрахувати» on a page generates its channels only; on the formula
         // editor nothing.
         app.quick_calc();
         assert!(!app.quick_open);
@@ -4052,7 +4219,7 @@ mod tests {
         assert_eq!(panes_stored_back(&four), want);
     }
 
-    /// #156: an L9.98 workspace (the group as `Group`, Частотная as `Freq`) reads into the four panes and is
+    /// #156: a two-unit workspace (the group as `Group`, the frequency pane as `Freq`) reads into the four panes and is
     /// stored in the four-pane form, the two panes it does not name at their defaults.
     #[test]
     fn a_two_unit_workspace_is_stored_back_as_four() {
@@ -4136,7 +4303,7 @@ mod tests {
         assert!((d.sample(i, k) + base).abs() < 1e-9, "the displayed value is negated");
         assert!((d.analysis.phasors[i][k] + ph).norm() < 1e-9, "so is the phasor the diagrams read");
         assert!((d.computed[0].samples[k] + comp).abs() < 1e-9, "formula channels are re-evaluated");
-        assert_eq!(app.active_doc().unwrap().undo.len(), undo, "invert is not undoable in the original");
+        assert_eq!(app.active_doc().unwrap().undo.len(), undo, "invert is not undoable");
         app.dispatch(Command::ToggleFlag(ChanFlag::Invert));
         app.dispatch(Command::ToggleFlag(ChanFlag::RemoveDc));
         let d = app.active_doc().unwrap();
@@ -4145,7 +4312,7 @@ mod tests {
         assert!((d.sample(i, k) - (base - mean)).abs() < 1e-9, "one DC constant over whole periods");
     }
 
-    /// `0x4554e0` / `0x455210`: a pair naming a channel the record lacks
+    /// A pair naming a channel the record lacks
     /// goes; names compare case-sensitively.
     #[test]
     fn stale_pairs_are_purged() {
@@ -4158,9 +4325,9 @@ mod tests {
         assert!(d.dif_pairs.is_empty(), "«ia» is not «Ia»");
     }
 
-    /// «Быстрый анализ» starts from the defaults on every open (`0x48b690`
-    /// → `0x411f40`, then the `.set`): combos by name (missing → «Канал
-    /// отсутствует»), Uни the first channel, K0 «0.».
+    /// «Швидкий аналіз» starts from the defaults on every open (then the
+    /// `.set`): combos by name (missing → the
+    /// no-channel entry), Uни the first channel, K0 «0.».
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
         use fvb_core::addformula::Sentinel;
@@ -4177,9 +4344,9 @@ mod tests {
         assert_eq!(app.quick[0].ia, "Ia", "not the previous session's value");
     }
 
-    /// A formula may name a digital channel (`0x42edf0` has no kind test):
+    /// A formula may name a digital channel (the name lookup has no kind test):
     /// its value is 1 / 0 through the accessor, inverted with the flag; its
-    /// RMS is 0 (`0x4272ae`).
+    /// RMS is 0.
     #[test]
     fn formulas_read_digital_channels() {
         let mut app = demo_app();
@@ -4196,7 +4363,7 @@ mod tests {
         assert!(d.computed[0].samples.iter().zip(&raw).all(|(v, r)| *v == 2.0 * (1.0 - r)), "inverted");
     }
 
-    /// #105: with «Удалить постоянную» a formula reads a channel as the accessor `0x426020` returns it
+    /// #105: with «Видалити постійну складову» a formula reads a channel as the sample accessor returns it
     /// (x·k − dc·k), not as `(x − dc)·k`, which differs in the last bits.
     #[test]
     fn a_formula_input_follows_the_accessors_remove_dc_order() {
@@ -4220,8 +4387,8 @@ mod tests {
         assert!(differs, "the record must tell the two orders apart");
     }
 
-    /// #105 (clone): a «P» record shown «Вторичные», one channel in ADC codes: a formula naming it reads the code as
-    /// the accessor returns it, not times the display factor (the original: «Ia» lane −1878, formula lane −1878).
+    /// #105: a «P» record shown in secondary values, one channel in ADC codes: a formula naming it reads the code as
+    /// the accessor returns it, not times the display factor («Ia» lane −1878, formula lane −1878).
     #[test]
     fn a_formula_reads_an_adc_channel_as_the_accessor_does() {
         let mut app = demo_app();
@@ -4241,7 +4408,7 @@ mod tests {
     }
 
     /// A computed channel carries invert / DC / the display mode like a file
-    /// channel (`0x428490` with bit 13): its values negated / DC-removed,
+    /// channel (bit 13): its values negated / DC-removed,
     /// its stored phasor negated by invert, a later formula reading it
     /// flagged, the flags kept across re-evaluation; RMS mode draws the
     /// one-period RMS.
@@ -4319,8 +4486,7 @@ mod tests {
     }
 
     /// A channel pasted from a record at twice the rate survives
-    /// «Объединить» (VM: the original keeps it, the record at the higher
-    /// rate).
+    /// «Об’єднати» (it is kept, the record at the higher rate).
     #[test]
     fn a_channel_pasted_at_another_rate_survives_the_merge() {
         let mut app = demo_app();
@@ -4340,17 +4506,17 @@ mod tests {
         app.merge_records();
         let d = &app.docs[base];
         assert_eq!(d.osc.analog.len(), n + 1, "the pasted channel merged: {:?}", d.osc.analog.iter().map(|c| &c.id).collect::<Vec<_>>());
-        // The pasted lane was selected: its merged channel is (VM).
+        // The pasted lane was selected: its merged channel is.
         assert!(picked.iter().any(|k| matches!(k, ChanKey::Computed(_))), "the paste selects its lane");
         let merged = d.osc.analog.iter().position(|c| c.id.contains("(вст.)")).expect("the merged channel");
         assert!(d.selection.contains(&ChanKey::Analog(merged)), "still selected after the merge");
         assert!(!d.selection.iter().any(|k| matches!(k, ChanKey::Computed(_))));
     }
 
-    /// «Объединить» gives every channel present its own rate R (`0x47d990`);
+    /// «Об’єднати» gives every channel present its own rate R;
     /// a later rate change sets only the record's, so the merged channels
-    /// keep their window (#71) and «Совместить каналы» refuses a later
-    /// formula (message 239, #57).
+    /// keep their window (#71) and «Сумістити канали» refuses a later
+    /// formula ([`crate::lanes::MSG_COMBINE_RATES`], #57).
     #[test]
     fn a_merge_gives_the_channels_an_own_rate_the_rate_dialog_leaves_alone() {
         let mut app = demo_app();
@@ -4375,12 +4541,12 @@ mod tests {
         assert!(app.append_computed(&[("X".into(), "Ib".into())]).is_some());
         let d = &app.docs[0];
         assert_eq!(d.computed.last().unwrap().own_rate, 0.0);
-        // 33035 over the merged Ib and the new formula: rates differ.
+        // «Сумістити канали» over the merged Ib and the new formula: rates differ.
         let j = d.computed.len() - 1;
         let d = &mut app.docs[0];
         d.selection = BTreeSet::from([ChanKey::Analog(4), ChanKey::Computed(j)]);
         assert!(d.can_combine(), "the enable check passes");
-        assert!(!d.combine_selected(), "message 239: nothing changed");
+        assert!(!d.combine_selected(), "msg-combine-rates: nothing changed");
         assert!(d.chans[4].group.is_none() && d.computed[j].group.is_none());
         // Two merged channels group normally.
         d.selection = BTreeSet::from([ChanKey::Analog(3), ChanKey::Analog(4)]);
@@ -4388,9 +4554,9 @@ mod tests {
         assert!(d.chans[3].group.is_some() && d.chans[3].group == d.chans[4].group);
     }
 
-    /// «Объединить» takes each channel's own rate, else the record's integer
-    /// rate, for R and the pads (`0x47db30`, `0x47dd2e`, `0x47df76`, #101):
-    /// a record whose rate was changed in «Параметры файла» before the merge
+    /// «Об’єднати» takes each channel's own rate, else the record's integer
+    /// rate, for R and the pads (#101):
+    /// a record whose rate was changed in «Параметри файлу» before the merge
     /// merges at the new one; a second merge after a rate change keeps the
     /// channels' own rate.
     #[test]
@@ -4415,10 +4581,10 @@ mod tests {
         assert!(d.osc.analog.iter().all(|c| c.own_rate == 2450.0));
     }
 
-    /// After «Объединить» a rate change in «Параметры файла» sets only the
+    /// After «Об’єднати» a rate change in «Параметри файлу» sets only the
     /// record's rate; the lane painters scale the visited count by the
-    /// record's rate ÷ the channel's own (`0x4295dc`, `0x429cf1`) and a
-    /// digital lane's base bar by the same (`0x463e2d`) — #100.
+    /// record's rate ÷ the channel's own and a
+    /// digital lane's base bar by the same — #100.
     #[test]
     fn a_merged_lane_is_painted_by_the_records_rate_over_its_own() {
         let mut app = demo_app();
@@ -4437,11 +4603,10 @@ mod tests {
         assert_eq!(crate::oscgeom::drawn_last(480, 10, 1.0, 100.0, d.lane_ratio(ChanKey::Analog(3))), Some(11));
     }
 
-    /// The frequency diagram's period and harmonic caps (`0x46ee20`) follow the
+    /// The frequency diagram's period and harmonic caps follow the
     /// record's integer rate and sample count, not a merged channel's own
-    /// window — read in the binary and seen in a clone (the demo record,
-    /// merged, then set to 2450 Hz: «от 1 до 9» periods, «от 1 до 24»
-    /// harmonics) — #104.
+    /// window (the demo record, merged, then set to 2450 Hz: «від 1 до 9»
+    /// periods, «від 1 до 24» harmonics) — #104.
     #[test]
     fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
         let mut app = demo_app();
@@ -4458,8 +4623,8 @@ mod tests {
         assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
     }
 
-    /// Every reader of a channel's period gives an own rate its window
-    /// (L9.142): the formula functions, the frequency diagram's bins, a
+    /// Every reader of a channel's period gives an own rate its window:
+    /// the formula functions, the frequency diagram's bins, a
     /// formula channel's phasors, statistics and correction (#71).
     #[test]
     fn the_readers_take_a_channels_own_rate() {
@@ -4499,11 +4664,11 @@ mod tests {
         assert_eq!(d.computed_period(1), n_rec);
     }
 
-    /// The original's readings on a synthetic record (VM, 2026-10-31): a
+    /// Reference readings on a synthetic record (measured 2026-10-31): a
     /// merged channel keeps its window (2000 Hz / 50 = 40) after the record's
     /// rate drops to 1250 Hz, a formula added later takes the record's (25); at
     /// one sample the merged ones read 20.209 / 20.209, the formula 20.7659 /
-    /// 17.3493 (СКЗ / A1).
+    /// 17.3493 (RMS / A1).
     #[test]
     fn a_merged_channel_keeps_its_window_after_a_rate_change() {
         let mut app = demo_app();
@@ -4523,11 +4688,10 @@ mod tests {
         assert_eq!((r4(rms), r4(a1)), (20.7659, 17.3493), "the later formula: the record's window");
     }
 
-    /// The frequency diagram after the same steps (VM, 2026-10-31, the
-    /// original at the vizir over sample 236): the merged channel's bars are
+    /// The frequency diagram after the same steps (reference readings of
+    /// 2026-10-31 at the vizir over sample 236): the merged channel's bars are
     /// clean, the later formula's — a window of 25 samples (the record's
-    /// new 1250 Hz / 50) — reads 45.6 / 100 / 31.8 / 20.0 / 14.9 / 12.1 / 10.3 / 9.1 / 8.3 / 7.7 / 7.4 %
-    /// in the original.
+    /// new 1250 Hz / 50) — reads 45.6 / 100 / 31.8 / 20.0 / 14.9 / 12.1 / 10.3 / 9.1 / 8.3 / 7.7 / 7.4 %.
     #[test]
     fn the_frequency_diagram_keeps_a_merged_channels_window() {
         let mut app = demo_app();
@@ -4549,7 +4713,7 @@ mod tests {
     /// (#71): a formula channel present at the merge keeps R after the rate
     /// change and reads at its window (40 at R = 2000 Hz, the record's is 25 at
     /// 1250 Hz); the phasor cache, the DC mean, a formula's RMS display and the
-    /// lane's СКЗ / A1 read it; a refused 33035 dissolves no group (#57).
+    /// lane's RMS / A1 read it; a refused combine dissolves no group (#57).
     #[test]
     fn a_formula_present_at_the_merge_keeps_its_own_window() {
         let mut app = demo_app();
@@ -4577,7 +4741,7 @@ mod tests {
         let x = &d.osc.analog[1].samples;
         assert_eq!(d.dc_mean[1].0, whole_period_mean(x, 40));
         assert_ne!(whole_period_mean(x, 40), whole_period_mean(x, 25), "the record tells the windows apart");
-        // A formula channel's RMS display and its lane's СКЗ / A1.
+        // A formula channel's RMS display and its lane's RMS / A1.
         d.computed[j].mode = ValueMode::Rms;
         d.computed[y].mode = ValueMode::Rms;
         d.reflag_computed(j);
@@ -4590,13 +4754,13 @@ mod tests {
         let (st_j, st_y) = (lane(j), lane(y));
         assert_eq!((st_j.5, st_j.6), (rms(40), fvb_core::signal::harmonic_rms(&d.computed[j].samples, k, 40, 1)));
         assert_eq!((st_y.5, st_y.6), (rms(25), fvb_core::signal::harmonic_rms(&d.computed[y].samples, k, 25, 1)));
-        // A refused 33035 dissolves no group: the group of a selected channel survives.
+        // A refused combine dissolves no group: the group of a selected channel survives.
         d.selection = BTreeSet::from([ChanKey::Analog(1), ChanKey::Analog(2)]);
         assert!(d.combine_selected());
         let g = d.chans[1].group;
         assert!(g.is_some() && g == d.chans[2].group);
         d.selection = BTreeSet::from([ChanKey::Analog(2), ChanKey::Computed(y)]);
-        assert!(!d.combine_selected(), "message 239");
+        assert!(!d.combine_selected(), "msg-combine-rates");
         assert!(d.chans[1].group == g && d.chans[2].group == g, "the old group stays");
     }
 
@@ -4617,23 +4781,32 @@ mod tests {
         assert!(d.chans[4].group.is_some() && d.chans[4].group == d.computed[j].group);
     }
 
-    /// The ribbon's update rules (`0x45c8c0`, `0x42fc60`, `0x475750`,
-    /// `0x45bf60`, `0x42ffb0`).
+    /// The ribbon's update rules: zoom, Save, the shortcuts' commands.
     #[test]
-    fn update_rules_as_read() {
+    fn the_ribbons_update_rules() {
         let empty = App::new();
         assert_eq!(empty.zoom_enabled(), [false; 4], "no document: zoom greyed");
         assert!(!empty.can_save());
         let mut app = demo_app();
         app.view_width = 1000.0;
-        app.y_analog = 500.0;
+        app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
         d.xscale = Some(1.0);
         assert_eq!(app.zoom_enabled(), [false, true, false, true], "at the limits: YAnalogSize 500, f = 1");
-        app.y_analog = 70.0;
+        app.active_doc_mut().unwrap().y_analog = 70.0;
         let fit = crate::oscgeom::fit_scale(1000.0, app.active_doc().unwrap().osc.sample_count());
         app.active_doc_mut().unwrap().xscale = Some(fit);
         assert_eq!(app.zoom_enabled(), [true, false, true, false], "70 px and the fit scale");
+        // #464: the states follow the active document's own height, not another open document's.
+        let mut two = demo_app();
+        two.dispatch(Command::Demo);
+        two.view_width = 1000.0;
+        two.docs[0].y_analog = 500.0;
+        two.docs[1].y_analog = 70.0;
+        for (i, want) in [(0, [false, true]), (1, [true, false])] {
+            two.active = Some(i);
+            assert_eq!(two.zoom_enabled()[..2], want, "document {i} active");
+        }
         let d = app.active_doc_mut().unwrap();
         assert!(!d.mode_state(ValueMode::Instant).enabled, "no selection: modes greyed");
         assert!(d.stats_row_state(0).enabled);
@@ -4650,8 +4823,7 @@ mod tests {
         assert!(app.can_save());
     }
 
-    /// Invert / DC / modes on a digital channel (`0x42f4b0`, `0x42fc60`,
-    /// `0x428490`): enabled by a digital selection alone; invert flips the
+    /// Invert / DC / modes on a digital channel: enabled by a digital selection alone; invert flips the
     /// displayed state; the merge bakes it and keeps the flag.
     #[test]
     fn digital_channels_carry_the_value_flags() {
@@ -4660,7 +4832,7 @@ mod tests {
         let raw: Vec<bool> = d.osc.digital[0].samples.clone();
         d.selection.insert(ChanKey::Digital(0));
         let st = d.flag_state(crate::chansel::ChanFlag::Invert);
-        assert!(st.enabled && !st.checked, "a digital selection enables 32823");
+        assert!(st.enabled && !st.checked, "a digital selection enables invert");
         app.dispatch(Command::ToggleFlag(crate::chansel::ChanFlag::Invert));
         let d = app.active_doc().unwrap();
         assert!(d.dig(0).invert && d.flag_state(crate::chansel::ChanFlag::Invert).checked);
@@ -4669,7 +4841,7 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.dig(0).mode, ValueMode::Rms);
         assert!(d.mode_state(ValueMode::Rms).checked, "the bits are kept for the check");
-        // «Объединить»: the inverted values baked, the flag kept — shown
+        // «Об’єднати»: the inverted values baked, the flag kept — shown
         // as the raw record again.
         app.active_doc_mut().unwrap().selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4691,7 +4863,7 @@ mod tests {
         assert!(d.mode_state(ValueMode::FirstHarmonic).checked);
     }
 
-    /// `0x42b520` / `0x42b0c0`: phase field first, then name substrings in
+    /// Phase field first, then name substrings in
     /// order, then the 10-colour table by vector place.
     #[test]
     fn channel_colours_by_phase_name_and_place() {
@@ -4708,8 +4880,7 @@ mod tests {
         assert_eq!(channel_color("Ia", "", 13), egui::Color32::from_rgb(192, 192, 0));
     }
 
-    /// The block state lives in the document's `.set` tree (`0x408cf0` /
-    /// `0x409030`): saved on an edit, picked and loaded on a refresh.
+    /// The block state lives in the document's `.set` tree: saved on an edit, picked and loaded on a refresh.
     #[test]
     fn block_state_is_the_documents() {
         let mut app = demo_app();
@@ -4729,7 +4900,7 @@ mod tests {
         let sec = d.set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
         assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
-        // A second document with no section: «Нет»; back: the block and its values.
+        // A second document with no section: «Немає»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));
         app.refresh_blocks();
@@ -4742,17 +4913,16 @@ mod tests {
         assert_eq!(st.settings[&p], "1+1");
         assert!(!st.visible);
         assert_eq!(app.plane(PaneId::CIRCLE).block_text, None);
-        // A saved name the library lacks: block 0, the cell shows the name
-        // (`0x407814`, `0x436d3b`).
+        // A saved name the library lacks: block 0, the cell shows the name.
         app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Неизвестный");
         app.refresh_blocks();
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Неизвестный")));
     }
 
-    /// `ch+0xf0` (`0x428490`, L9.57): a «P» record shown «Вторичные» (the
+    /// The shown factor: a «P» record shown in secondary values (the
     /// default) is scaled by secondary / primary, an «S» record shown
-    /// «Первичные» by primary / secondary; ADC + remove-DC subtracts k·mean
-    /// of the codes from the unscaled code (`0x426020`).
+    /// in primary values by primary / secondary; ADC + remove-DC subtracts k·mean
+    /// of the codes from the unscaled code.
     #[test]
     fn display_factor_both_ways_and_adc_dc() {
         let app = demo_app();
@@ -4765,7 +4935,7 @@ mod tests {
         ch.is_primary = false;
         assert_eq!(display_k(&ch, true), 2380.0);
         assert_eq!(display_k(&ch, false), 1.0);
-        // A zero divisor is not guarded (`0x428490` divides straight through): inf, and 0 / 0 is NaN.
+        // A zero divisor is not guarded (the factor divides straight through): inf, and 0 / 0 is NaN.
         (ch.primary, ch.secondary, ch.is_primary) = (0.0, 5.0, true);
         assert_eq!(display_k(&ch, false), f64::INFINITY);
         ch.primary = 0.0;
@@ -4779,9 +4949,9 @@ mod tests {
         assert_eq!(flag_series(&ch, &v, (2.0, 7.0), 4.0), [codes[0] - 28.0, codes[1] - 28.0], "code − k·mean code");
     }
 
-    /// «Редактор формул» (L9.56): deleting a row removes the channel at
-    /// once, a computed channel's own name is refused (473), «Рассчитать»
-    /// updates in place and inserts new names first, «Отмена» undoes nothing.
+    /// The formula editor: deleting a row removes the channel at
+    /// once, a computed channel's own name is refused (`formula-msg-name-taken`), «Розрахувати»
+    /// updates in place and inserts new names first, Cancel undoes nothing.
     #[test]
     fn formula_page_edits_the_record_list() {
         let mut app = demo_app();
@@ -4801,10 +4971,10 @@ mod tests {
         let y_color = app.active_doc().unwrap().computed[0].color;
         app.quick_calc();
         let d = app.active_doc().unwrap();
-        assert_eq!(names(&app), ["Y", "Z"], "the new channel at the analog-kind block's end (`0x42ea36`)");
+        assert_eq!(names(&app), ["Y", "Z"], "the new channel at the analog-kind block's end");
         assert_eq!(d.computed[0].formula, "Ub*3");
         assert_eq!(d.computed[0].color, y_color, "updated in place");
-        // «Отмена» keeps a deletion.
+        // Cancel keeps a deletion.
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.selected = Some(0);
         app.fp_delete();
@@ -4850,10 +5020,10 @@ mod tests {
         }
     }
 
-    /// A `.sto` (`0x4563b0`): never the `.cfg` beside it; string 124 with
+    /// A `.sto`: never the `.cfg` beside it; `error-read-file` with
     /// the name ending in a lowercase ".sto", shown as it is.
     #[test]
-    fn a_sto_record_reports_124_alone() {
+    fn a_sto_record_reports_the_read_error_alone() {
         let mut app = App::new();
         let p = std::path::Path::new("/r/Запись.STO");
         let r = open_file(p, Encoding::Cp1251, None);
@@ -4864,7 +5034,7 @@ mod tests {
     }
 
     /// An `.osc` (OSC2) record is not supported (#59): the open fails with
-    /// string 124 and never takes the `.cfg` beside it; no progress dialog; no
+    /// `error-read-file` and never takes the `.cfg` beside it; no progress dialog; no
     /// comments; no save format.
     #[test]
     fn an_osc_record_is_not_opened() {
@@ -4912,7 +5082,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Phase 2 of the open (`0x428490` under `0x44f5b0`) runs on the
+    /// Phase 2 of the open (the `.set` apply and the recompute) runs on the
     /// loader's thread: the worker hands over a document whose derived
     /// arrays are built.
     #[test]
@@ -4931,7 +5101,7 @@ mod tests {
         assert!(doc.rms[0][39] > 60.0, "{}", doc.rms[0][39]);
     }
 
-    /// `0x416ed6`: quick analysis evaluates the whole list; an old formula
+    /// Quick analysis evaluates the whole list; an old formula
     /// that fails aborts it with its box and nothing is added.
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
@@ -4940,7 +5110,7 @@ mod tests {
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
-        assert_eq!(app.dlg.alert(), Some("Ім'я каналу задано неправильно."), "its box (0x162, no formula: VM)");
+        assert_eq!(app.dlg.alert(), Some("Ім'я каналу задано неправильно."), "its box (the bad-channel-name message, no formula)");
         assert!(app.active_doc().unwrap().computed.iter().all(|c| c.name != "Y"), "nothing added");
     }
 
@@ -4955,7 +5125,7 @@ mod tests {
         let name = app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].characteristics[0].parameters[0].name.clone();
         app.plane_mut(PaneId::CIRCLE).chars.get_mut(&key).unwrap().settings.insert(name, "1+".into());
         app.recompute_block(PaneId::CIRCLE);
-        assert_eq!(app.dlg.alert(), Some(format!("1+: {}", crate::i18n::tr("formula-error-syntax")).as_str()), "an MB_OK box (`0x409260` posts it)");
+        assert_eq!(app.dlg.alert(), Some("1+: Синтаксична помилка у формулі"), "an MB_OK box");
         assert_eq!(app.plane(PaneId::CIRCLE).chars[&key].figs, before);
     }
 
@@ -4972,7 +5142,7 @@ mod tests {
         raw
     }
 
-    /// #23 / L9.208: the quick analysis (137, `0x4543a0`) ends in the diagrams' refresh-all, which clears a circle /
+    /// #23: the quick analysis (`Command::QuickAnalysis`) ends in the diagrams' refresh-all, which clears a circle /
     /// vector flag the unit no longer allows.
     #[test]
     fn quick_analysis_ends_in_the_refresh_all() {
@@ -4984,7 +5154,7 @@ mod tests {
         assert!(crate::app::stale_flags::swept(&app));
     }
 
-    /// 33030 «Цвет канала» (`0x465879`): the accepted dialog ends in the refresh-all.
+    /// The channel colour dialog: the accepted dialog ends in the refresh-all.
     #[test]
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
         let mut app = demo_app();
@@ -4997,7 +5167,7 @@ mod tests {
         assert!(crate::app::stale_flags::swept(&app));
     }
 
-    /// The file-info dialog's «Закрыть» (`0x449f40`, `0x44a294`, `0x44a2ed`) ends in the refresh-all.
+    /// The file-info dialog's «Закрити» ends in the refresh-all.
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
         let mut app = demo_app();
@@ -5010,8 +5180,8 @@ mod tests {
         assert!(crate::app::stale_flags::swept(&app));
     }
 
-    /// #233 / L9.65: «Закрыть» of the file-info dialog stores a changed «Частота для коррекции расчётных значений»
-    /// (`0x44a2c9`), marks the document modified and recomputes every channel, a formula one too; an unchanged choice
+    /// #233: «Закрити» of the file-info dialog stores a changed «Частота для корекції розрахункових значень»,
+    /// marks the document modified and recomputes every channel, a formula one too; an unchanged choice
     /// does none of it.
     #[test]
     fn the_file_info_correction_choice_is_stored_and_recomputes() {
@@ -5023,7 +5193,7 @@ mod tests {
         app.docs[0].osc.freq_sel = 0;
         app.docs[0].recompute_signals();
         app.append_computed(&[("X".into(), "rms:(Ua)".into())]).unwrap();
-        // Adding a channel turned the correction on; «Не корректировать» again, everything recomputed.
+        // Adding a channel turned the correction on; «Не коригувати» again, everything recomputed.
         app.docs[0].osc.freq_sel = 0;
         assert!(app.docs[0].recompute_with_batch().is_none());
         app.docs[0].set.modified = false;
@@ -5037,7 +5207,7 @@ mod tests {
         assert!(!app.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
-        // The Hz channel picked (item 1 after «Не корректировать»).
+        // The Hz channel picked (item 1 after «Не коригувати»).
         app.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
@@ -5048,10 +5218,10 @@ mod tests {
         assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
     }
 
-    /// #31 / L9.56: leaving the formula editor (kill-active `0x486d20`) writes the page's list into the record's
+    /// #31: leaving the formula editor (its page's kill-active) writes the page's list into the record's
     /// definitions without computing it: a channel keeps its values under the new formula text, a row without a
     /// channel is kept as a definition (the page, the pages' combos), and the next calculation of any page
-    /// evaluates it (L9.151).
+    /// evaluates it.
     #[test]
     fn leaving_the_formula_editor_writes_the_definitions() {
         let mut app = demo_app();
@@ -5071,11 +5241,11 @@ mod tests {
         assert_eq!(d.loose_defs, [("Z1".to_string(), "X+1".to_string())]);
         assert!(d.quick_names().contains(&"Z1".to_string()), "the pages' combos list the row");
         assert!(!d.computed.iter().any(|c| c.name == "Z1"));
-        // «Отмена», then a new sheet: the page shows the definitions.
+        // Cancel, then a new sheet: the page shows the definitions.
         app.quick_open = false;
         app.dispatch(Command::QuickAnalysis);
         assert_eq!(app.formula_page.rows, [("X".to_string(), "Ub*3".to_string()), ("Z1".to_string(), "X+1".to_string())]);
-        // Another page's calculation evaluates the whole list (`0x415780`): the row becomes a channel.
+        // Another page's calculation evaluates the whole list: the row becomes a channel.
         let g = fvb_core::quick::Generated { channels: vec![("Z2".into(), "Z1*2".into())], ..Default::default() };
         app.apply_quick(&g);
         let d = app.active_doc().unwrap();
@@ -5084,8 +5254,8 @@ mod tests {
         assert!(d.loose_defs.is_empty());
     }
 
-    /// #31 / L9.201: a quick analysis whose recompute fails deletes the channels it added through `0x42ecf0`, which
-    /// sweeps the review list: an element naming a missing channel goes, the hot element is reset.
+    /// #31: a quick analysis whose recompute fails deletes the channels it added, and each deletion sweeps the
+    /// review list: an element naming a missing channel goes, the hot element is reset.
     #[test]
     fn a_failed_quick_analysis_sweeps_the_review_list() {
         let mut app = demo_app();
@@ -5115,7 +5285,7 @@ mod tests {
         assert_eq!(app.active_doc().unwrap().comment_hot, Some(0));
     }
 
-    /// #30: a channel reference after an analysis function (`coeffpriv:` …) reads its value through `0x426120`:
+    /// #30: a channel reference after an analysis function (`coeffpriv:` …) reads its value through the late accessor:
     /// for a primary-stored channel the stored value times secondary / primary only when primary values are shown,
     /// then the DC and the inversion as the accessor applies them.
     #[test]
@@ -5152,8 +5322,8 @@ mod tests {
         }
     }
 
-    /// #30: the name guard (error 0x1d4) in the formula editor: a row naming its own definition or a later row
-    /// fails with "<row>: '<name>' -  не определен", whether or not a channel of that name exists.
+    /// #30: the name guard (`ExprError::NotDefined`) in the formula editor: a row naming its own definition or a
+    /// later row fails with "<row>: '<name>' -  не визначено", whether or not a channel of that name exists.
     #[test]
     fn the_formula_page_refuses_a_row_naming_itself_or_a_later_one() {
         let mut app = demo_app();
@@ -5162,13 +5332,13 @@ mod tests {
         app.formula_page.rows[0].1 = "y + 1".into();
         app.formula_page.dirty = true;
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "a later row, though a channel Y exists");
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"), "a later row, though a channel Y exists");
         assert_eq!(app.active_doc().unwrap().computed[0].formula, "Ua*2");
         app.dlg.alerts.clear();
         app.formula_page.rows[0].1 = "Ua*3".into();
         app.formula_page.rows[1].1 = "x + y".into();
         app.fp_apply();
-        assert_eq!(app.dlg.alert(), Some(format!("Y: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()), "its own name");
+        assert_eq!(app.dlg.alert(), Some("Y: 'y' -  не визначено"), "its own name");
         app.dlg.alerts.clear();
         app.formula_page.rows[1].1 = "x + 1".into();
         app.fp_apply();
@@ -5245,7 +5415,7 @@ mod tests {
         app.fp_kill_active();
         app.quick_open = false;
         app.apply_quick(&g);
-        assert_eq!(app.dlg.alert(), Some(format!("X: 'y' -  {}", crate::i18n::tr("formula-error-not-defined")).as_str()));
+        assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
         let mut app = demo_app();
@@ -5286,7 +5456,7 @@ mod tests {
         assert!(s0.formula.to_lowercase().contains("3i0_2"), "{}", s0.formula);
     }
 
-    /// 33030 refreshes whatever the colour dialog returned (`0x465850`): also on Esc.
+    /// The channel colour command refreshes whatever the colour dialog returned: also on Esc.
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
         let mut app = demo_app();
@@ -5321,21 +5491,20 @@ mod tests {
         app.active_doc().unwrap().computed.iter().map(|c| c.name.clone()).collect()
     }
 
-    /// #174: the batch `0x415780` catches its own exception and posts it to the frame (`0x475680`, message 0x40a):
-    /// a box with the failure's text, whichever command ran the batch; the callers (`0x42fad3`, `0x4305e3`,
-    /// `0x42ff54`) ignore its result. The channels made before the failing row stay (only the quick analysis
-    /// deletes what it added, `0x416f1b`).
+    /// #174: the formula batch catches its own error and posts it: a box with the failure's text, whichever
+    /// command ran the batch; the commands that run it ignore its result. The channels made before the failing
+    /// row stay (only the quick analysis deletes what it added).
     #[test]
     fn a_failing_definition_batch_shows_its_box() {
         let bad = |app: &mut App| app.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "NoSuchChannel+1".into()));
-        // The commands that run the batch without a recompute (stats rows, value modes, 32849-32852).
+        // The commands that run the batch without a recompute (stats rows, value modes, the diagram / ADC flags).
         let mut app = kept_row_app();
         bad(&mut app);
         app.run_definition_batch();
         assert_eq!(app.dlg.alerts.len(), 1, "one box");
         assert!(computed_names(&app).contains(&"L1".to_string()), "the rows before the failure became channels: {:?}", computed_names(&app));
         assert!(!computed_names(&app).contains(&"Q1".to_string()));
-        // Invert / DC / ADC and «Коэффициенты» recompute first and end in the same batch.
+        // Invert / DC / ADC and the ratios dialog recompute first and end in the same batch.
         let mut app = kept_row_app();
         bad(&mut app);
         app.after_flag_command(crate::chansel::ChanFlag::Invert);
@@ -5344,16 +5513,16 @@ mod tests {
         let mut app = kept_row_app();
         bad(&mut app);
         app.set_primary_values(true);
-        assert_eq!(app.dlg.alerts.len(), 1, "32867");
+        assert_eq!(app.dlg.alerts.len(), 1, "primary values");
         // A batch that succeeds shows nothing.
         let mut app = kept_row_app();
         app.run_definition_batch();
         assert!(app.dlg.alerts.is_empty());
     }
 
-    /// #193: with two stored reduction methods the formulas outnumber the names list (one «прив.» set per arm); the
-    /// original pairs by index with no bounds check (`0x4167f0`, `0x416c61`: a read past the vector). «Рассчитать»
-    /// in ours gives every channel a defined, distinct name, the extra lines `_2`.
+    /// #193: with two stored reduction methods the formulas outnumber the names list (one «прив.» set per arm), so a
+    /// pairing by index would read past the list. «Розрахувати» gives every channel a defined, distinct name, the
+    /// extra lines `_2`.
     #[test]
     fn two_stored_methods_name_every_added_channel() {
         let mut app = demo_app();
@@ -5377,8 +5546,8 @@ mod tests {
         assert!(names.iter().any(|n| n.ends_with("_2")), "{names:?}");
     }
 
-    /// A partial batch (#174): the channels made before the failing row stay and are registered as the adders do
-    /// (`0x42e940`, `0x42e810`: the frequency candidates), and their rows are no longer loose definitions.
+    /// A partial batch (#174): the channels made before the failing row stay and are registered as a new channel
+    /// is (the frequency candidates), and their rows are no longer loose definitions.
     #[test]
     fn a_partial_batch_registers_the_channels_it_made() {
         let mut app = kept_row_app();
@@ -5403,7 +5572,7 @@ mod tests {
         assert!(app.docs[ai].batch_error.is_none());
     }
 
-    /// «Параметры файла» (`0x44a25d` → `0x42e540` → `0x415780`) and «Объединить» (`0x47e8c0`) run the batch too: a
+    /// «Параметри файлу» and «Об’єднати» run the batch too: a
     /// failing definition is a box, and the rows kept without a channel become channels.
     #[test]
     fn file_parameters_and_merge_run_the_batch() {
@@ -5431,10 +5600,10 @@ mod tests {
         assert!(app.dlg.alerts.is_empty());
     }
 
-    /// «Коэффициенты» OK with nothing edited: the dialog's OK (`0x47b610`) ends
-    /// as OnCancel when its dirty flag is clear, so `0x42fdb0` sees no IDOK and
-    /// sets no modified mark (`0x42fea7`); its common tail still recomputes and
-    /// runs the batch (`0x42ff54`).
+    /// The ratios dialog's OK with nothing edited: the OK closes the dialog
+    /// as a Cancel when its dirty flag is clear, so the command sees no OK and
+    /// sets no modified mark; its common tail still recomputes and
+    /// runs the batch.
     #[test]
     fn coefficients_ok_with_nothing_edited_is_a_cancel() {
         let mut app = kept_row_app();
@@ -5450,7 +5619,7 @@ mod tests {
         assert!(app.dlg.coef.is_none(), "Enter closed the dialog");
         assert!(!app.docs[ai].set.modified, "a clean OK is a Cancel: no modified mark");
         assert_eq!(computed_names(&app), ["X", "L1"], "the batch still runs");
-        // Edited (dirty), OK is IDOK: modified, changed values or not.
+        // Edited (dirty), OK: modified, changed values or not.
         let mut app = kept_row_app();
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);
@@ -5465,10 +5634,9 @@ mod tests {
         assert_eq!(computed_names(&app), ["X", "L1"]);
     }
 
-    /// «Коэффициенты» closed by its caption's close box: the dialog has no
-    /// close handler of its own (its message map holds only WM_DRAWITEM), so
-    /// the box is IDCANCEL and `0x42fdb0` recomputes and runs the batch
-    /// (`0x42ff54`), as on «Отмена» / Esc.
+    /// The ratios dialog closed by its caption's close box: the dialog has no
+    /// close handler of its own, so the box is a Cancel and the command
+    /// recomputes and runs the batch, as on Cancel / Esc.
     #[test]
     fn coefficients_close_box_is_a_cancel() {
         let mut app = kept_row_app();
@@ -5497,8 +5665,8 @@ mod tests {
         assert_eq!(computed_names(&app), ["X", "L1"], "the batch runs on the close box too");
     }
 
-    /// #31: the flag and value-mode commands run the batch over the definition list (`0x42fad3`, `0x42ff54`,
-    /// `0x4305e3`): a kept row becomes a channel and a channel naming it computes.
+    /// #31: the flag and value-mode commands run the batch over the definition list: a kept row becomes a channel
+    /// and a channel naming it computes.
     #[test]
     fn flag_and_mode_commands_make_channels_of_kept_rows() {
         let setup = kept_row_app;
@@ -5521,7 +5689,7 @@ mod tests {
             let (l1, x) = (&d.computed[1].samples, &d.computed[0].samples);
             assert!(x.iter().zip(l1).all(|(x, l)| (x - (l + 1.0)).abs() < 1e-9), "{what}");
         }
-        // «Коэффициенты» recomputes and runs the batch whatever the dialog returns: Cancel too.
+        // The ratios dialog recomputes and runs the batch whatever the dialog returns: Cancel too.
         let mut app = setup();
         app.dispatch(Command::Coefficients);
         assert!(app.dlg.coef.is_some());

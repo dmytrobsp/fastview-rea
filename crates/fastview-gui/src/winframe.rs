@@ -1,5 +1,5 @@
 //! The undecorated window's frame as Windows sees it (#34). The window has no system caption
-//! (the ribbon draws the caption row, L9.150), so Windows only knew a client area: no snap-layout
+//! (the ribbon draws the caption row), so Windows only knew a client area: no snap-layout
 //! flyout on the maximise button and no shadow. Here the program tells the frame where its
 //! maximise button is, and on Windows the window answers `WM_NCHITTEST` there with `HTMAXBUTTON`
 //! (the flyout of Windows 11 shows over such a button), handles that button's non-client mouse
@@ -17,7 +17,7 @@ thread_local! {
     static MAX_BUTTON: Cell<Option<[i32; 4]>> = const { Cell::new(None) };
     /// The pointer is over that button as non-client input (the client gets no pointer there).
     static MAX_HOT: Cell<bool> = const { Cell::new(false) };
-    /// A modal dialog is up: the frame's buttons are disabled (the original's frame is).
+    /// A modal dialog is up: the frame's buttons are disabled.
     static MODAL: Cell<bool> = const { Cell::new(false) };
 }
 
@@ -60,7 +60,7 @@ pub fn max_hot() -> bool {
 /// How many device pixels of the window's outermost ring Windows 11's DWM paints its border over, when the window's
 /// frame is extended into the client area (`win::extend`) and the window is neither maximised nor full screen: the
 /// ring is the DWM border's, not ours. It is one logical pixel at the window's scale, rounded as Windows rounds a
-/// metric (1 / 1 / 2 / 2 / 2 px at 100 / 125 / 150 / 175 / 200 %: clone-measured, #241). Windows before 11 were not seen
+/// metric (1 / 1 / 2 / 2 / 2 px at 100 / 125 / 150 / 175 / 200 %: measured, #241). Windows before 11 were not seen
 /// to draw one over the client (not measurable here): no inset there.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn border_ring_px(native: f32, windows_11: bool, maximised: bool, fullscreen: bool) -> f32 {
@@ -95,10 +95,10 @@ pub fn set_undecorated(undecorated: bool) {
 }
 
 /// The input's screen with the DWM border's ring left out at the left, right and bottom (#241): the layout of an
-/// undecorated normal window of ours is the visible client the original's frame also gives its views (its sizing
-/// border lies outside the client there), not the window's whole rectangle with its outer pixels hidden under the
-/// border. The top keeps its row: the original's client begins at the window's top edge too (its caption row is the
-/// ribbon's), and the border covers the first row there as it does here. The window's pixels per point come with
+/// undecorated normal window of ours is the visible client a framed window gives its views (its sizing border lies
+/// outside the client there), not the window's whole rectangle with its outer pixels hidden under the border. The top
+/// keeps its row: the client begins at the window's top edge (the caption row is the ribbon's), and the border covers
+/// the first row there. The window's pixels per point come with
 /// the viewport info, `zoom` is the context's zoom factor.
 #[cfg_attr(not(any(windows, test)), allow(dead_code))]
 pub fn inset_screen(raw: &mut egui::RawInput, zoom: f32) {
@@ -207,7 +207,7 @@ mod win {
     /// DWM's frame extended into the client by a pixel on three sides and `top` pixels at the top:
     /// that brings the shadow (and Windows 11's rounded corners and border) back to a window
     /// whose client fills the frame, and makes the caption row's strip part of the frame, where
-    /// Windows raises the snap-layout flyout for a button answered `HTMAXBUTTON` (VM: with a
+    /// Windows raises the snap-layout flyout for a button answered `HTMAXBUTTON` (with a
     /// one-pixel top margin the flyout never came). Our picture covers it all, opaque.
     fn extend(top: i32) {
         let hwnd = HWND_OURS.load(Ordering::Relaxed) as HWND;
@@ -305,9 +305,9 @@ mod tests {
         assert!(!max_hot(), "unpublished: no hover");
     }
 
-    /// #241 (clone): Windows 11 paints its border over 1 / 1 / 2 / 2 / 2 device px of a normal undecorated window's
+    /// #241: Windows 11 paints its border over 1 / 1 / 2 / 2 / 2 device px of a normal undecorated window's
     /// outer ring at 100 / 125 / 150 / 175 / 200 %, so the layout's screen is the window less that ring at the left,
-    /// right and bottom (the top row is covered in the original too); a maximised or full-screen window has none,
+    /// right and bottom (the top row is covered and kept); a maximised or full-screen window has none,
     /// nor has an older Windows.
     #[test]
     fn the_layout_screen_leaves_out_the_dwm_border_ring() {

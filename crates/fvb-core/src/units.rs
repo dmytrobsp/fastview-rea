@@ -1,24 +1,24 @@
-//! Channel unit normalisation (`0x422b10`, ledger L9.34): the COMTRADE unit
-//! as written in the file (`ch+0x78`) becomes a canonical Latin base unit
-//! (`ch+0x7c`) and a multiplier (`ch+0x98`) folded into the sample values,
+//! Channel unit normalisation: the COMTRADE unit
+//! as written in the file becomes a canonical Latin base unit
+//! and a multiplier folded into the sample values,
 //! so «кА» is "A" ×1000. Every eligibility test (vector / circle diagrams,
-//! the «Каналы» dialog) and the SI-prefixed readouts work on the canonical
+//! the channel dialog) and the SI-prefixed readouts work on the canonical
 //! unit.
 //!
-//! The original compares CP1251 literals case-sensitively against the unit
+//! CP1251 literals are compared case-sensitively against the unit
 //! and an upper-cased copy (`MakeUpper`, which folds Cyrillic too under the
-//! ru-RU locale — seen on the VM, L9.210); nothing is trimmed.
+//! ru-RU locale); nothing is trimmed.
 
 /// A normalised unit.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Unit {
-    /// The canonical unit (`ch+0x7c`), or the raw unit when unrecognised.
+    /// The canonical unit, or the raw unit when unrecognised.
     pub unit: String,
     /// The SI-prefix multiplier applied to the sample values.
     pub mult: f64,
-    /// A trailing «/с» or "/s" was removed (`ch+0x154`).
+    /// A trailing «/с» or "/s" was removed.
     pub per_second: bool,
-    /// No mapping matched (`ch+0x155`).
+    /// No mapping matched.
     pub unknown: bool,
 }
 
@@ -30,7 +30,7 @@ fn is_nom(s: &str) -> bool {
     matches!(s, "ном" | "Ном" | "НОМ") || s.eq_ignore_ascii_case("NOM") // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
 }
 
-/// The SI prefix of `raw` (in the original's test order): its length in
+/// The SI prefix of `raw` (tried in the order of the checks below): its length in
 /// characters and its multiplier.
 fn prefix(raw: &str) -> Option<(usize, f64)> {
     let chars: Vec<char> = raw.chars().collect();
@@ -65,7 +65,7 @@ fn prefix(raw: &str) -> Option<(usize, f64)> {
     None
 }
 
-/// Normalise a COMTRADE unit as the channel constructor does (`0x422b10`).
+/// Normalise a COMTRADE unit as the channel constructor does.
 pub fn normalize(raw: &str) -> Unit {
     let plain = |unit: &str, unknown: bool| Unit { unit: unit.to_string(), mult: 1.0, per_second: false, unknown };
     if raw.is_empty() || raw.eq_ignore_ascii_case("NONE") {
@@ -83,7 +83,7 @@ pub fn normalize(raw: &str) -> Unit {
             break;
         }
     }
-    // MakeUpper folds Cyrillic too (a VM run, L9.210: «МВт» is W ×1e6).
+    // MakeUpper folds Cyrillic too («МВт» is W ×1e6).
     let u = s.to_uppercase();
     let canon = |c: &str| Unit { unit: c.to_string(), mult, per_second, unknown: false };
     match () {
@@ -95,8 +95,8 @@ pub fn normalize(raw: &str) -> Unit {
         _ if s == "Ом" || s == "Ω" || u == "OHM" => canon("Ohm"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(u.as_str(), "Ф" | "F") => canon("F"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(u.as_str(), "ГН" | "H") => canon("H"), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
-        // Degrees, nominal and per-unit drop the prefix again; string 3105
-        // «°» is the fifth degree spelling (`0x42314c`).
+        // Degrees, nominal and per-unit drop the prefix again;
+        // «°» is the fifth degree spelling.
         _ if matches!(s.as_str(), "гр" | "ГР" | "Гр" | "гР" | "°") || u == "DEG" => plain("DEG", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(s.as_str(), "н" | "Н" | "ном" | "Ном" | "НОМ") || u == "NOM" => plain("nom", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
         _ if matches!(u.as_str(), "О. Е." | "О.Е." | "ОЕ" | "О Е" | "P. U." | "P.U." | "PU" | "P U") => plain("p. u.", false), // not translated: the unit parser's spellings (Cyrillic and Latin), compared with the unit a record carries
@@ -108,10 +108,9 @@ pub fn normalize(raw: &str) -> Unit {
     }
 }
 
-/// The unit as the interface shows it (`0x42b740`; the original's language global `0x4ed17c` is never written, so it
-/// is always Russian; ours follows the interface language): "DEG" → «°» (string 3105), then each Latin spelling
-/// replaced in this order wherever it occurs (`CString::Replace`), then "Ohm" → «Ω» (string 3546, a no-op by then).
-/// Applied to recognised units only (`0x42bc50` skips `ch+0x155`). `tr` makes the texts (keys `unit-*`, `prefix-*`);
+/// The unit as the interface shows it (the texts follow the interface language): "DEG" → «°», then each Latin spelling
+/// replaced in this order wherever it occurs, then "Ohm" → «Ω» (a no-op by then).
+/// Applied to recognised units only (an unrecognised unit is left as it is). `tr` makes the texts (keys `unit-*`, `prefix-*`);
 /// the canonical unit itself stays Latin.
 pub fn localise(unit: &str, tr: crate::Tr) -> String {
     const PAIRS: [(&str, &str); 23] = [
@@ -164,34 +163,32 @@ pub fn localise(unit: &str, tr: crate::Tr) -> String {
     out
 }
 
-/// Is `unit` one of the normaliser's canonical outputs (a recognised unit,
-/// `ch+0x155` clear)?
+/// Is `unit` one of the normaliser's canonical outputs (a recognised unit)?
 pub fn is_canonical(unit: &str) -> bool {
     matches!(unit, "A" | "V" | "VA" | "W" | "var" | "Ohm" | "F" | "H" | "DEG" | "nom" | "p. u." | "Hz" | "m" | "s" | "S")
 }
 
-/// A channel's unit as the readouts show it (`0x42bc50`): the canonical unit (`0x414c30`), which picks the SI prefix
-/// (`0x43d960`), and what is needed to print the text after the prefix in the interface language ([`Shown::text`]).
+/// A channel's unit as the readouts show it: the canonical unit, which picks the SI prefix,
+/// and what is needed to print the text after the prefix in the interface language ([`Shown::text`]).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Shown {
     /// The canonical unit (Latin), or the raw unit when unrecognised.
     pub canon: String,
-    /// A «/с» (`ch+0x154`) follows the unit.
+    /// A «/с» follows the unit.
     per_second: bool,
-    /// The unit is shown as the record has it (unrecognised, `ch+0x155`).
+    /// The unit is shown as the record has it (unrecognised).
     as_recorded: bool,
 }
 
 impl Shown {
-    /// A file channel's: an unrecognised unit (`ch+0x155`) as is, else the unit with «/с» (string `0x4c5eac`) when
-    /// per-second (`ch+0x154`), through [`localise`].
+    /// A file channel's: an unrecognised unit as is, else the unit with «/с» when
+    /// per-second, through [`localise`].
     pub fn file(unit: &str, per_second: bool) -> Shown {
         let as_recorded = !(is_canonical(unit) || unit.is_empty());
         Shown { canon: unit.to_string(), per_second: per_second && !as_recorded, as_recorded }
     }
 
-    /// A computed channel's: its unit is stored as the formula gave it with both flags clear (`0x424504`,
-    /// `0x425db0`), so any text is translated (`[kV]` → «кВ»).
+    /// A computed channel's: its unit is stored as the formula gave it with both flags clear, so any text is translated (`[kV]` → «кВ»).
     pub fn computed(unit: &str) -> Shown {
         Shown { canon: unit.to_string(), per_second: false, as_recorded: false }
     }
@@ -289,7 +286,7 @@ mod tests {
         assert_eq!(ru("W"), "Вт");
         assert_eq!(ru("nom"), "ном");
         assert_eq!(ru("DEG"), "°");
-        assert_eq!(normalize("°").unit, "DEG", "string 3105");
+        assert_eq!(normalize("°").unit, "DEG", "the degree sign normalises to DEG");
         assert_eq!(ru("S"), "См");
         assert_eq!(ru("p. u."), "в.о.");
     }
@@ -347,8 +344,8 @@ mod tests {
         assert_eq!(n("мА"), ("A".into(), 1e-3));
         assert_eq!(n("мкА"), ("A".into(), 1e-6));
         assert_eq!(n("МВТ"), ("W".into(), 1e6));
-        // MakeUpper folds Cyrillic (the original on the VM shows «МВт» at
-        // 0.0005 as «500 Вт», L9.210).
+        // MakeUpper folds Cyrillic («МВт» at
+        // 0.0005 shows as «500 Вт»).
         assert_eq!(n("МВт"), ("W".into(), 1e6));
         assert_eq!(n("вт"), ("W".into(), 1.0));
         assert_eq!(n("Ом"), ("Ohm".into(), 1.0));

@@ -18,9 +18,7 @@
 # untitled children — appended to shots/), "CLIP name.txt" (the clipboard's
 # formats now, by number or registered name — appended to shots/), "TREE
 # name.txt" (the front window's descendants, indented: class, title, visible,
-# enabled, rectangle — into shots/), "FLOATAT x,y" (the first visible
-# floating pane's mini-frame moved so that its top-left corner is at x,y,
-# its size kept), "CLIPEMF name.emf" (the clipboard's enhanced metafile
+# enabled, rectangle — into shots/), "CLIPEMF name.emf" (the clipboard's enhanced metafile
 # saved into shots/), "WINSX name.txt" (the program's top-level windows with owner, styles, taskbar flags and
 # rectangle, appended to shots/), "WIN d" (Win+<letter>, e.g. Win+D; "WIN left|right|up|down": Win+an arrow), "TASKBAR name.txt" (the taskbar's buttons
 # through UI Automation, appended to shots/), "TBCLICK text" (a click on the first taskbar button whose name has
@@ -33,7 +31,7 @@
 # the bar is read from the 7 columns about x (V) or 7 rows about y (H), limited to the gray lines (R = G = B, 96
 # to 242) around the held point, as the longest run of at least 10 dark (160 or less) lines, logged whenever it
 # changes as "t_ms first last" (pixels along the bar, in screen coordinates), sampled every ~5 ms; the first line
-# says "pixels", then "before ..." and "after ...". With a window bar of another range (the original) it reports
+# says "pixels", then "before ..." and "after ...". With a window bar of another range it reports
 # "no bar with range N" and holds nothing. The button is always released.
 # Logs next to itself.
 param([Parameter(Mandatory)][string]$Exe, [string]$Open = '', [string]$ArgLine = '', [string]$Keys = '', [int]$WaitSec = 6, [string]$Shot = '', [switch]$Leave, [switch]$Soft, [string]$SoftLog = '')
@@ -98,23 +96,6 @@ public static class In {
     var t = new System.Text.StringBuilder(256); GetWindowText(h, t, 256);
     return string.Format("{0:X} class={1} title={2} vis={3} en={4}", (long)h, c, t, IsWindowVisible(h), IsWindowEnabled(h));
   }
-  [DllImport("user32.dll")] public static extern bool SetWindowPos(IntPtr h, IntPtr after, int x, int y, int w, int ht, uint flags);
-  public static string FloatAt(uint pid, int x, int y) {
-    string res = "no mini-frame";
-    EnumWindows((h, l) => {
-      uint p; GetWindowThreadProcessId(h, out p);
-      var c = new System.Text.StringBuilder(256); GetClassName(h, c, 256);
-      if (p == pid && c.ToString().StartsWith("Afx:MiniFrame") && IsWindowVisible(h)) {
-        RECT r; GetWindowRect(h, out r);
-        SetWindowPos(h, IntPtr.Zero, x, y, 0, 0, 0x0001 | 0x0004 | 0x0010);
-        GetWindowRect(h, out r);
-        res = string.Format("mini-frame now at {0},{1},{2},{3}", r.l, r.t, r.r, r.b);
-        return false;
-      }
-      return true;
-    }, IntPtr.Zero);
-    return res;
-  }
   public static string Focus() {
     var o = new System.Text.StringBuilder();
     IntPtr fg = GetForegroundWindow();
@@ -156,7 +137,7 @@ public static class In {
     for (IntPtr c = GetWindow(h, 5); c != IntPtr.Zero; c = GetWindow(c, 2)) { IntPtr r = BarWindow(c, bar, max); if (r != IntPtr.Zero) return r; }
     return IntPtr.Zero;
   }
-  // Whether h or a window under it has a scroll bar of that kind (range > 0): the original's views do, ours draws its own.
+  // Whether h or a window under it has a scroll bar of that kind (range > 0): a native window's does, ours draws its own.
   public static bool HasBar(IntPtr h, int bar) {
     var si = new SCROLLINFO(); si.cbSize = (uint)Marshal.SizeOf(typeof(SCROLLINFO)); si.fMask = 0x1F;
     if (GetScrollInfo(h, bar, ref si) && si.nMax > si.nMin) return true;
@@ -426,9 +407,6 @@ foreach ($k in ($Keys -split ';')) {
             $dc = $g.GetHdc(); [In]::DrawIconEx($dc, 0, 0, [IntPtr][Convert]::ToInt64($Matches[1], 16), 32, 32, 0, [IntPtr]::Zero, 3) | Out-Null; $g.ReleaseHdc($dc)
             $g.Dispose(); $bmp.Save((Join-Path (Join-Path $here 'shots') ("cursor_" + $Matches[1] + ".png"))); $bmp.Dispose()
         }
-    } elseif ($k -match '^FLOATAT (\d+),(\d+)$') {
-        $r = [In]::FloatAt([uint32]$p.Id, [int]$Matches[1], [int]$Matches[2])
-        "$k -> $r" | Out-File $log -Append -Encoding utf8
     } elseif ($k -match '^FOCUS (.+)$') {
         "--- after step $($k)`n" + [In]::Focus() | Out-File (Join-Path (Join-Path $here 'shots') $Matches[1]) -Append -Encoding utf8
     } elseif ($k -match '^CLIPEMF (.+)$') {

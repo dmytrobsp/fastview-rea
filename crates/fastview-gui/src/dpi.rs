@@ -1,9 +1,9 @@
-//! The system DPI the MFC-side chrome is laid out for (#12).
+//! The system DPI the window chrome is laid out for (#12).
 //!
-//! The original is system-DPI aware (its manifest's `dpiAware`): what it
-//! paints itself — the lanes, their label column and 15 / 13 px fonts
-//! (`0x404df9`–`0x404f38`), waveforms, rulers, diagrams — stays in device
-//! pixels at every scale, while MFC's own parts grow with the system DPI:
+//! The layout follows a system-DPI-aware Windows program: what it
+//! paints itself — the lanes, their label column and 15 / 13 px fonts,
+//! waveforms, rulers, diagrams — stays in device
+//! pixels at every scale, while the chrome (ribbon, panes, menus, dialogs) grows with the system DPI:
 //! the fonts it takes from the system (the 9 pt menu font, the dialogs'
 //! 8 pt one), the images it stretches by `dpi / 96` (the ribbon's,
 //! toolbars', menus'), and the heights it derives from them (the ribbon's
@@ -12,9 +12,8 @@
 //! #6) and scales those parts by this module; at 96 dpi every function
 //! here returns its argument unchanged, so 100 % stays pixel for pixel.
 //!
-//! The scale is the process's, fixed at start-up as the original's system
-//! DPI is (a per-thread value: the UI runs on one thread, each test on its
-//! own).
+//! The scale is the process's, fixed at start-up as a system DPI is (a
+//! per-thread value: the UI runs on one thread, each test on its own).
 
 use std::cell::Cell;
 
@@ -22,6 +21,9 @@ thread_local! {
     static DPI: Cell<u32> = const { Cell::new(96) };
     /// The channel area's own scale (ribbon item 35), a factor on top of the display scale: 1.0 = 100 %.
     static ZOOM: Cell<f32> = const { Cell::new(1.0) };
+    /// Device pixels per point of the screen painted on: egui's own scale off Windows (1.25, 1.5 at a fractional
+    /// display scale, a Retina screen's 2); 1.0 on Windows, where a point is a device pixel, and on a printed page.
+    static DEVICE: Cell<f32> = const { Cell::new(1.0) };
 }
 
 /// Lay the chrome out for `dpi` (96 = 100 %).
@@ -51,11 +53,72 @@ pub fn with_dpi_zoom<R>(dpi: u32, area_zoom: f32, f: impl FnOnce() -> R) -> R {
             set_zoom(self.0);
         }
     }
+    struct RestoreDevice(f32);
+    impl Drop for RestoreDevice {
+        fn drop(&mut self) {
+            set_device(self.0);
+        }
+    }
     let _restore = Restore(self::dpi());
     let _restore_zoom = RestoreZoom(zoom());
+    let _restore_device = RestoreDevice(device());
     set(dpi);
     set_zoom(area_zoom);
+    // A page is laid out in its own points, whatever screen the program runs on.
+    set_device(1.0);
     f()
+}
+
+/// Device pixels per point of the screen painted on ([`set_device`]): 1.0 on Windows and on paper.
+pub fn device() -> f32 {
+    DEVICE.with(|d| d.get())
+}
+
+/// Mirror the screen's device pixels per point into this thread, each frame (off Windows egui's `pixels_per_point`; on
+/// Windows 1.0). Line widths round to whole device pixels by it ([`zline`], [`line`]; #383).
+pub fn set_device(ppp: f32) {
+    DEVICE.with(|d| d.set(if ppp.is_finite() && ppp > 0.0 { ppp } else { 1.0 }));
+}
+
+/// Run `f` with `ppp` device pixels per point on this thread, then restore the previous value (tests).
+#[cfg(test)]
+pub fn with_device<R>(ppp: f32, f: impl FnOnce() -> R) -> R {
+    struct Restore(f32);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            set_device(self.0);
+        }
+    }
+    let _restore = Restore(device());
+    set_device(ppp);
+    f()
+}
+
+/// `v` points to whole device pixels ([`device`]), at least one: a line width that covers whole pixels.
+fn whole_device_px(v: f32, f: f32) -> f32 {
+    let d = device();
+    (v * f * d).round().max(1.0) / d
+}
+
+/// A line width of the channel area given at 100 %: [`zs`] where a point is a device pixel; elsewhere (egui's
+/// fractional scale off Windows) the width at the work-area scale rounded to whole device pixels, in points, so a
+/// one-pixel pen is one device pixel at 125 % and two at 150 % as on Windows (#383).
+pub fn zline(v: f32) -> f32 {
+    if device() == 1.0 {
+        zs(v)
+    } else {
+        whole_device_px(v, kz())
+    }
+}
+
+/// A line width given at 100 % at the display scale (the diagrams'): [`s`] where a point is a device pixel, else whole
+/// device pixels as [`zline`].
+pub fn line(v: f32) -> f32 {
+    if device() == 1.0 {
+        s(v)
+    } else {
+        whole_device_px(v, k())
+    }
 }
 
 /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %.
@@ -154,14 +217,13 @@ pub fn half(v: f32) -> f32 {
     }
 }
 
-/// An MFC image side at the system DPI: the ribbon's, toolbars' and
-/// menus' images are stretched by `dpi / 96` (CMFCToolBarImages with
-/// `GetRibbonImageScale`, the 16 / 32 px images 20 / 40 at 125 %, 24 / 48
-/// at 150 % on the VM), to the nearest pixel (MFC rounds the scaled side;
-/// it only shows at scales between, 154 dpi: 16 px is 26).
+/// A chrome image side at the system DPI: the ribbon's, toolbars' and
+/// menus' images are stretched by `dpi / 96` (the 16 / 32 px images
+/// 20 / 40 at 125 %, 24 / 48 at 150 %), to the nearest pixel (the scaled
+/// side is rounded; it only shows at scales between, 154 dpi: 16 px is 26).
 pub fn img(v: f32) -> f32 {
-    // MFC sets the ribbon image scale to dpi / 96 and back to 1.0 when it
-    // is above 1 and below 1.1 (`0x100a6ee6`–`0x100a6f14`): 97–105 dpi
+    // The image scale is dpi / 96, but a scale above 1 and below 1.1
+    // counts as 1.0: 97–105 dpi
     // keep the images at 100 %.
     if unscaled() || (k() > 1.0 && k() < 1.1) {
         v
@@ -172,7 +234,7 @@ pub fn img(v: f32) -> f32 {
 
 /// A chrome font size given at 100 % (ours stand in for the 9 pt UI font
 /// and its bold / small kin), at the system DPI: the system's menu font
-/// (Segoe UI 9 pt, MFC's `fontRegular`) is `MulDiv(9, dpi, 72)` px high —
+/// (Segoe UI 9 pt, the regular UI font) is `MulDiv(9, dpi, 72)` px high —
 /// 12, 15, 18; other sizes on whole pixels too (a font's cell height is).
 pub fn font(px: f32) -> f32 {
     if unscaled() {
@@ -210,7 +272,7 @@ fn face_units() -> (f32, f32) {
 }
 
 /// Inter's line height in ems (ascender − descender, 1.21): the em that makes a line of Inter as high as a given
-/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the original's page font).
+/// cell height, `cell / inter_line_em()` (print sizes its text by the cell height of the page font).
 pub fn inter_line_em() -> f32 {
     face_units().1
 }
@@ -284,7 +346,7 @@ pub fn dy(px: f32) -> f32 {
     }
 }
 
-/// A length measured on the VM at 100 %, 125 % and 150 % (`a`, `b`, `c`):
+/// A length measured at 100 %, 125 % and 150 % (`a`, `b`, `c`):
 /// exact there, in between and beyond along the nearest two, whole pixels.
 pub fn measured(a: f32, b: f32, c: f32) -> f32 {
     let k = k();
@@ -379,7 +441,7 @@ mod tests {
     }
 
     /// #78: the 8 pt fonts are whole pixels at every scale (13 / 16), and
-    /// MFC rounds an image side where it scales it (a custom 154 dpi).
+    /// an image side is rounded where it is scaled (a custom 154 dpi).
     #[test]
     fn fonts_are_whole_pixels_and_images_round() {
         for (d, f8, f9) in [(120, 13.0, 15.0), (144, 16.0, 18.0), (154, 17.0, 19.0)] {
@@ -393,13 +455,34 @@ mod tests {
         assert_eq!(dlg_font(13.0), 15.0);
         set(154);
         assert_eq!((img(16.0), img(32.0)), (26.0, 51.0));
-        // 104 dpi (108 %): MFC keeps its images unscaled, fonts and
+        // 104 dpi (108 %): the images stay unscaled, fonts and
         // dialog units follow.
         set(104);
         assert_eq!((img(16.0), img(32.0)), (16.0, 32.0));
         assert_eq!(dlg_font(11.0), mul_div(8, 104, 72) as f32);
         set(106);
         assert_eq!(img(16.0), 18.0);
+        set(96);
+    }
+
+    /// #383: line widths are whole device pixels where egui's points are not (off Windows at 125 / 150 %, a Retina 2×):
+    /// one pixel at 125 %, two at 150 % and 200 %, as on Windows; the channel area's with its own scale on top. On
+    /// Windows (one pixel a point) they are `zs` / `s` themselves, and a printed page (`with_dpi_zoom`) is in its own
+    /// points whatever the screen.
+    #[test]
+    fn line_widths_are_whole_device_pixels_at_a_fractional_scale() {
+        set(96);
+        for (ppp, one) in [(1.0f32, 1.0f32), (1.25, 1.0), (1.5, 2.0), (1.75, 2.0), (2.0, 2.0), (2.5, 3.0)] {
+            with_device(ppp, || {
+                assert_eq!((zline(1.0) * ppp, line(1.0) * ppp), (one, one), "ppp {ppp}");
+                assert_eq!(zline(3.0) * ppp, (3.0 * ppp).round(), "ppp {ppp}");
+                with_zoom(1.5, || assert_eq!(zline(1.0) * ppp, (1.5 * ppp).round(), "ppp {ppp}, zoom 1.5"));
+                with_dpi_zoom(96, 1.0, || assert_eq!((device(), zline(1.0), line(1.0)), (1.0, 1.0, 1.0), "a page at ppp {ppp}"));
+                assert_eq!(device(), ppp, "restored after the page");
+            });
+        }
+        set(144);
+        assert_eq!((zline(1.0), line(1.0)), (zs(1.0), s(1.0)), "one pixel a point: the display scale's widths");
         set(96);
     }
 }

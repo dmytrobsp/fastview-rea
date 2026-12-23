@@ -5,8 +5,8 @@ Status: **approved by the maintainer on 2026-12-10** («Затверджую, п
 ## Intent (the maintainer's words, translated)
 
 - 2026-11-01 (#155): "With display scaling above 100 % the graph is not scaled according to the OS settings, while the
-  ribbon and the rest of the UI are." Decided then: scale the graph with the OS on purpose, a deliberate improvement
-  over the original (which does not).
+  ribbon and the rest of the UI are." Decided then: scale the graph with the OS on purpose (until then it was drawn
+  in device pixels at any scaling).
 - 2026-12-09: "I run Windows at 165 %; I don't want the text in the channel area to be very small." (The layout's
   unit h already moved the channel header, rows, markers, ruler labels and ticks to the chrome's scaling.)
 - 2026-12-10: line widths of the curves and the grid scale with the display; the ribbon's item 35, the channel-area
@@ -151,12 +151,12 @@ or "raw → converted" or "kept (why)", and lists them in its report.
 
 A1, B, C in parallel; A2 after A1's dpi.rs commit (or against a stubbed setter); D after A1.
 
-## 8. IMPROVEMENTS.md entry (draft)
+## 8. The behaviour change, for the pull request (draft)
 
-"The graph and the diagrams follow the display scaling (the original draws them in device pixels at any scaling), and
-the channel area has its own scale (ribbon item 35). Lanes are therefore taller at scales above 100 %; a lane height
-raised earlier to compensate can be lowered again. Reason: at 150–200 % the original's channel text and lines are too
-small to read (the maintainer, #155, #354)."
+"The graph and the diagrams follow the display scaling (they were drawn in device pixels at any scaling), and the
+channel area has its own scale (ribbon item 35). Lanes are therefore taller at scales above 100 %; a lane height
+raised earlier to compensate can be lowered again. Reason: at 150–200 % channel text and lines in device pixels are
+too small to read (the maintainer, #155, #354)."
 
 ## 9. Decided / guessed / open
 
@@ -204,3 +204,14 @@ The revised design was approved («Затверджую, починай»).
   settings): when on, the page is printed as before this decision (item 35 = 100 %, the automatic panel width, the
   lanes' heights without their per-lane factors — the view's vertical and time scales stay — and 25 px per sample). The diagram pages are not affected (item 35 does not
   scale them).
+- 2026-12-21, milestone 0.10.0 (#370), **replacing the non-goal about diagram printing**: the diagram pages do not depend
+  on the display scale either. Their scale is ⌊printer dpi / 96⌋ and they are painted at display scale 100 % (the
+  plane's cell is 96 · s / 5 printer pixels at every display scale); at scale 1 the circle and differential pages'
+  splitter strip is as wide as the live pane at 100 %. A page printed at 100 % is unchanged.
+- 2026-12-21, milestone 0.10.0 (#383), **closing the unit-D deviation above**: where egui's points are not device pixels
+  (off Windows at 125 % / 150 %, a Retina 2×) the line widths of the channel area and of the diagrams are rounded to whole
+  device pixels by egui's `pixels_per_point` (`dpi::zline` / `dpi::line`: one device pixel at 125 %, two at 150 %, as on
+  Windows), and the curves' aliased runs, the sample marks, the plane's characteristic fills and frames and the
+  vector diagram's dotted lines and circles are worked in device pixels and the discrete bars snapped to them, so every
+  edge lies on a device pixel's edge. On
+  Windows (one pixel a point) and on paper nothing changes.

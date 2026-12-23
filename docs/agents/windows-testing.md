@@ -1,22 +1,19 @@
-# Running the original and ours on Windows
+# Running CASTOR on Windows
 
-Side-by-side runs are how a behaviour of the original is settled when reading the binary leaves doubt, and how a fix
-is checked against it. They run in **throwaway Windows clones**, never on the shared Windows VM (it is the maintainer's
+Runs of ours on a real Windows desktop — to reproduce a report, check a fix where it shows, look at a window, run the
+Windows test executable — go to **throwaway Windows clones**, never the shared Windows VM (it is the maintainer's
 and other projects' machine). The scripts are in `tools/vm/` ([tools/vm/README.md](../../tools/vm/README.md) lists
 them and the harness keys).
 
 ## A clone
 
 `tools/vm/clone.sh` starts a fresh Windows 11 clone through the claim tool named in `CLAUDE.local.md` and prepares it
-in about two minutes: the original from your own copy (`extracted/stage1/` of the main checkout; the English resource
-DLL moved aside so its UI is Russian), its VC++ 2013 runtime, ru-RU as system locale and Format (the original narrows
-names through the thread code page) with one restart, the sample records, the harness and ours
+in about two minutes: ru-RU as system locale and Format with one restart, the sample records, the harness and ours
 (`target/x86_64-pc-windows-gnu/release/castor.exe`).
 
 ```sh
 FV_CLONE=$HOME/.cache/fastview-rea/clone-<unit> FV_PURPOSE="fastview-rea #<N>: <what>" tools/vm/clone.sh new
-FV_CLONE=… FV_PURPOSE=… FV_SHOTS=<scratch>/ tools/vm/clone.sh run o "CLICK 40,12;SHOT a.png" WIN_1999.cfg  # the original
-FV_CLONE=… FV_PURPOSE=… tools/vm/clone.sh run u "SHOT b.png" WIN_1999.cfg                                 # ours
+FV_CLONE=… FV_PURPOSE=… FV_SHOTS=<scratch>/ tools/vm/clone.sh run u "CLICK 40,12;SHOT a.png" WIN_1999.cfg  # ours
 FV_CLONE=… FV_PURPOSE=… tools/vm/clone.sh ours        # push a rebuilt ours
 FV_CLONE=… FV_PURPOSE=… tools/vm/clone.sh rm          # always, when done — also after a failure
 ```
@@ -47,20 +44,21 @@ Where there is no claim tool (a Windows PC), `tools/vm/hyperv.ps1` does what `cl
 Hyper-V: a clone is a Gen 2 VM on a differencing disk of a read-only base, ready in about a minute. It needs Windows
 Pro / Enterprise with the Hyper-V feature, and your user in the **Hyper-V Administrators** group (no elevation).
 
-**Setup, once** (about 25 minutes, mostly Windows Setup): build the base from a Windows 11 Enterprise Evaluation ISO
-and your own copy of the original. The ISO, the original and the records are parameters and never enter the repository.
+**Setup, once** (about 25 minutes, mostly Windows Setup): build the base from a Windows 11 Enterprise Evaluation ISO.
+The ISO and the records are parameters and never enter the repository.
 
 ```powershell
 powershell -NoProfile -ExecutionPolicy Bypass -File tools\vm\hyperv-base.ps1 -Iso <Windows ISO> `
-    -Orig <main checkout>\extracted\stage1 [-Records <folder with WIN_1999.cfg / .dat ...>] [-Ours <castor.exe>]
+    [-Records <folder with WIN_1999.cfg / .dat ...>] [-Ours <castor.exe>]
 ```
 
 It installs unattended (`autounattend.template.xml`: 1280 x 800, no network adapter, en-US display language, ru-RU
 system locale and Format, user `tbuser` signed in automatically, a random password), activates the evaluation through
 a temporary adapter on the `Default Switch` (a few seconds of network, then removed; needs the host's internet),
-provisions the guest as `clone.sh` does (original with `eng\` moved aside, VC++ 2013 x86, records, harness, ours) and
-makes the disk read-only. Files in `$env:USERPROFILE\fastview-vm` (`FV_VMROOT`): `fv-base.vhdx` and
-`fv-base.cred.xml` (the guest credential, encrypted with your Windows user's DPAPI key: only you on this PC read it).
+provisions the guest as `clone.sh` does (records, harness, ours) and makes the disk read-only. Files in
+`$env:USERPROFILE\fastview-vm` (`FV_VMROOT`): `fv-base.vhdx` and `fv-base.cred.xml` (the guest credential, encrypted
+with your Windows user's DPAPI key: only you on this PC read it).
+Switches of `hyperv-base.ps1`: `-Iso` (required), `-Records` (default `FV_RECORDS`, else `Downloads` in your profile; `hyperv.ps1 new` does not read it: the records are in the base, and a clone inherits them), `-Ours`, `-Root` (default `FV_VMROOT`), `-Name` (default `fv-base`), `-Harness`, `-ActivationSwitch` (default `Default Switch`), `-NoActivate` (skip the activation; the evaluation then expires sooner), `-KeepOnFail` (leave a failed build for a look; it prints the commands that remove it), `-Cpus`, `-Memory`, `-DiskSize`, `-InstallTimeoutMin`.
 Never start or change the base after that. To test the script itself, build under another `-Name` and `-Root`.
 
 **The commands** are `clone.sh`'s, with the same environment (`FV_CLONE` = a state file naming the clone, one per
@@ -69,8 +67,8 @@ clone, so several run at once; `FV_PURPOSE`, `FV_SHOTS`, `FV_FRESH`, `FV_NOMAX`,
 ```powershell
 $h = 'tools\vm\hyperv.ps1'; $env:FV_CLONE = "$env:LOCALAPPDATA\fastview-rea\clone-<unit>"
 powershell -NoProfile -ExecutionPolicy Bypass -File $h new
-powershell -NoProfile -ExecutionPolicy Bypass -File $h run o "SHOT a.png" WIN_1999.cfg    # the original, maximised
-powershell -NoProfile -ExecutionPolicy Bypass -File $h run u "SHOT b.png" none           # ours; record `none` (a lone `-` is eaten by powershell.exe)
+powershell -NoProfile -ExecutionPolicy Bypass -File $h run u "SHOT a.png" WIN_1999.cfg    # ours, maximised
+powershell -NoProfile -ExecutionPolicy Bypass -File $h run u "SHOT b.png" none           # no record: `none` (a lone `-` is eaten by powershell.exe)
 powershell -NoProfile -ExecutionPolicy Bypass -File $h push SRC DST   # also pull, exec, desk, shot OUT.png, ours
 powershell -NoProfile -ExecutionPolicy Bypass -File $h rm             # always, when done
 ```
@@ -130,7 +128,7 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $h rm             # always, 
   FV_CLONE=C:/tmp/c1.state $H exec tasklist /fi "imagename eq explorer.exe" /nh         # MSYS rewrites /fi: fails
   ```
 - From **PowerShell**, `powershell.exe -File` strips embedded double quotes (`exec 'tasklist /fi "imagename eq x"'`
-  arrives as three arguments, and `run o 'TYPE "a b";SHOT x.png'` takes `b;SHOT x.png` for the record). Call the script
+  arrives as three arguments, and `run u 'TYPE "a b";SHOT x.png'` takes `b;SHOT x.png` for the record). Call the script
   in-process instead, which passes every argument unchanged:
   ```powershell
   Set-ExecutionPolicy -Scope Process Bypass -Force; $env:FV_CLONE = "$env:LOCALAPPDATA\fastview-rea\clone-<unit>"
@@ -164,8 +162,8 @@ of `run` have `WINSX` / `WIN` / `TASKBAR` / `TBCLICK` / `SLEEP` for these checks
 
 ## What a clone is
 
-Windows 11 Enterprise evaluation, 1280 × 800 on the Basic Display Adapter (no other mode), en-US display language
-(the original's MFC strings appear in English there — expected), a fresh registry each time, user `tbuser`.
+Windows 11 Enterprise evaluation, 1280 × 800 on the Basic Display Adapter (no other mode), en-US display language,
+ru-RU system locale, a fresh registry each time, user `tbuser`.
 
 - **No OpenGL 2 / Direct3D 12**: ours runs through its software runner (`softrun`, our rasteriser into a GDI
   window); the eframe GPU path can't be exercised in a clone (except `FV_GPU=1` on a Hyper-V host, above).
@@ -183,5 +181,5 @@ clone with stdin closed. CI builds Windows but doesn't run its tests, so the mil
 
 - Never the shared Windows VM; never shut down, restart or revert a shared box. A clone is yours to change (a
   restart, the registry) and is removed afterwards.
-- Captures of the original stay in local scratch; they are never committed or attached to issues.
-- Records users send (`extracted/samples/`) may be pushed into a clone for a run, never anywhere public.
+- Records users send may be pushed into a clone for a run, never anywhere public; a capture that shows one stays in
+  local scratch, never committed or attached to an issue.

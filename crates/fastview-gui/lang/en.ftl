@@ -7,9 +7,6 @@ ribbon-group-view = Oscillogram view
 ribbon-group-editing = Editing
 ribbon-group-analysis = Protection
 
-# The tooltip of the Protection analysis button (the button label above is short to fit).
-tooltip-group-analysis = Relay-protection analysis
-
 tooltip-coming-later = Coming in a later version
 
 channels-selected =
@@ -652,6 +649,30 @@ chan-title = Channel display
 # Header of the first column of the channel display window.
 chan-col-channels = Channels
 
+# Headers of the channel display window's name-format columns: one letter each, drawn bold / italic / underlined
+# (the tooltip is the toggle's full name, cmenu-name-bold / -italic / -underline).
+chan-col-bold = B
+
+chan-col-italic = I
+
+chan-col-underline = U
+
+# Header of the channel display window's name-colour column: one letter over a colour bar.
+chan-col-name-color = A
+
+# Tooltip of that header.
+chan-col-name-color-tip = Name colour
+
+# Tooltip of the header of the channel display window's curve-colour column (a curve over a colour bar).
+chan-col-curve-color-tip = Plot colour
+
+# The toggle above the channel display window's column headers (an "Aa" icon before it): shows or hides the
+# formatting columns.
+chan-formatting = Formatting
+
+# Tooltip of that toggle.
+chan-formatting-tip = Show or hide the formatting columns: B I U, plot colour, name colour
+
 ratios-title = Transformation ratios
 
 ratios-col-channel = Channel
@@ -827,6 +848,15 @@ cmenu-paste-merge = Paste channels to merge records
 cmenu-combine = Combine channels
 
 cmenu-split = Separate channels
+
+# The channel menu's submenu: the format of the selected channels' names (three toggles).
+cmenu-name = Name
+
+cmenu-name-bold = Bold
+
+cmenu-name-italic = Italic
+
+cmenu-name-underline = Underline
 
 cmenu-name-color = Name colour…
 
@@ -1528,14 +1558,15 @@ sync-cursor-outside = The visor is outside the record
 sync-no-transition = Place the visor on the section where the normal state turns into the fault
 sync-unstable = A non-stationary section. Place the red visor on a section of the normal state
 
-# Formula errors (the message box of a formula that cannot be evaluated).
-formula-error-syntax = Syntax error in the formula
-formula-error-variable = Variable not found
-formula-error-arg-count = Wrong number of variables
-formula-error-needs-channel = The function argument must be a channel
-formula-error-bad-channel-name = The channel name is not valid.
-formula-error-not-defined = is not defined
-formula-error-invalid-result = The result is not valid
+# Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
+# "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.
+formula-message-syntax = { $formula }: Syntax error in the formula
+formula-message-variable = { $formula }: Variable not found
+formula-message-arg-count = Wrong number of variables: '{ $formula }'
+formula-message-needs-channel = The function argument must be a channel: '{ $formula }'
+formula-message-bad-channel-name = The channel name is not valid.
+formula-message-not-defined = { $owner }: '{ $ident }' -  is not defined
+formula-message-invalid-result = { $formula }: The result is not valid
 
 # The record's time stamp in the parameters bar: the mark after a local time (UTC times say "(UTC)").
 record-local-time = Local time
@@ -1544,18 +1575,19 @@ error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
+# Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.
 merge-header-title = CASTOR, Merged record
-merge-header-sources = Source records
-merge-header-record = Record
-merge-header-name = Record name
-merge-header-station = Station
-merge-header-block = Recorder number
-merge-header-start = Start of the record
-merge-header-comment = Comment
+merge-header-sources-line = Source records:
+merge-header-record-line = { $n }) Record { $n }
+merge-header-name-line = Record name: { $value }
+merge-header-station-line = Station:{ $value }
+merge-header-block-line = Recorder number: { $value }
+merge-header-start-line = Start of the record: { $value }
+merge-header-comment-line = Comment:
 
-# The words of the channel names the program generates for the differential current (written into the record).
-quick-name-arm = arm
-quick-name-reduced = scaled
-quick-name-turned = rotated
-quick-name-diff = diff.
-quick-name-restraint = rest.
+# The channel names the program generates for the differential current (written into the record): { $phase } is the
+# phase letter (a, b, c), { $arm } the arm's number (1, 2, …).
+quick-channel-reduced = I{ $phase } arm { $arm } scaled
+quick-channel-turned = I{ $phase } arm { $arm } scaled rotated
+quick-channel-diff = I{ $phase } diff.
+quick-channel-restraint = I{ $phase } rest.

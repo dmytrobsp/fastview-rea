@@ -1,29 +1,28 @@
-//! Merging oscillograms («Объединение», ledger L9.15,
-//! `docs/original/specs/ui-behaviour.md` §7.8): synchronising a pasted record against
-//! the document (`0x47bb90`: by start time `0x47ce10`, by the fault component
-//! `0x47bc00`, by the pre-fault mode `0x47c440`) and resampling both onto one
-//! grid («Объединить», `0x47d990`).
+//! Merging oscillograms: synchronising a pasted record against
+//! the document (by start time, by the fault component,
+//! by the pre-fault mode) and resampling both onto one
+//! grid («Об’єднати»).
 
 use crate::comtrade::{AnalogChannel, DigitalChannel, Oscillogram};
 use crate::signal::{fault_at, phasor_at};
 
-/// The outcome of a synchronisation, shown in the merge bar (219 is an
-/// error box in the original).
+/// The outcome of a synchronisation, shown in the merge bar (`NoOverlap` is an
+/// error box).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SyncMsg {
-    /// 3456
+    /// Synchronised.
     Done,
-    /// 219
+    /// The records do not overlap in time.
     NoOverlap,
-    /// 3260
+    /// The red visor within 3 periods of the record's start.
     CursorBefore3Periods,
-    /// 3259
+    /// The red visor within 1.5 periods of the record's start.
     CursorBefore15Periods,
-    /// 3162
+    /// The visor outside the record.
     CursorOutside,
-    /// 3507
+    /// No normal-to-fault transition at the visor.
     NoTransition,
-    /// 3305
+    /// A non-stationary section.
     Unstable,
 }
 
@@ -43,20 +42,19 @@ impl SyncMsg {
 }
 
 /// One channel taking part in a synchronisation: its sample times (seconds
-/// from its own record start), its values (flagged, `0x426020`) and its
+/// from its own record start), its values (flagged) and its
 /// samples per period.
 #[derive(Debug, Clone, Copy)]
 pub struct SyncChan<'a> {
     pub times: &'a [f64],
     pub x: &'a [f64],
     pub n: usize,
-    /// The frequency correction when its gate is on (`0x427670`, the
-    /// cache `0x428490`): the base record's — for a pasted channel with its
+    /// The frequency correction when its gate is on: the base record's — for a pasted channel with its
     /// own rate and the base frequency read at its own index.
     pub corr: Option<crate::freqcorr::FreqCorr<'a>>,
 }
 
-/// Method 0 (`0x47ce10`): the offset of the pasted record is the difference
+/// Method 0: the offset of the pasted record is the difference
 /// of the two start times; the records must overlap.
 pub fn sync_by_start(base_start: f64, base_len: f64, pasted_start: f64, pasted_len: f64) -> Result<f64, SyncMsg> {
     let offset = pasted_start - base_start;
@@ -67,7 +65,7 @@ pub fn sync_by_start(base_start: f64, base_len: f64, pasted_start: f64, pasted_l
     }
 }
 
-/// The normalised second difference of `0x47bc00`:
+/// The normalised second difference used to align the transitions:
 /// `|x[k] − 2x[k−N] + x[k−2N]| / A(k−1)`, `A` the fault component.
 fn jump(c: &SyncChan, k: usize) -> f64 {
     // A: the `fault:` dispatcher — corrected (signed) under the gate.
@@ -99,7 +97,7 @@ fn peak(c: &SyncChan, cur: usize) -> (usize, bool) {
     (at, 4.0 * mean <= best)
 }
 
-/// Method 1 (`0x47bc00`): align the transitions into the fault. `cur1` /
+/// Method 1: align the transitions into the fault. `cur1` /
 /// `cur2` are the cursor's sample in each channel; the offset is set to
 /// `t1(peak1) − t2(peak2)` even when the peaks do not stand out.
 pub fn sync_by_fault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: usize) -> Result<(f64, SyncMsg), SyncMsg> {
@@ -114,7 +112,7 @@ pub fn sync_by_fault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: usize) -> 
     Ok((c1.times[p1] - c2.times[p2], msg))
 }
 
-/// A synchronised channel's samples per period (`0x47bd43`, `0x47c573`):
+/// A synchronised channel's samples per period:
 /// its own rate ÷ 50 (a fixed 50, rounded) when it has one — a pasted
 /// channel —, else the record's integer rate divided as an integer by the
 /// truncated network frequency.
@@ -126,7 +124,7 @@ pub fn period_samples(own_rate: f64, record_rate: f64, f_net: f64) -> usize {
     }
 }
 
-/// The cursor's sample in the pasted channel (`0x47bd24`, `0x47c555`):
+/// The cursor's sample in the pasted channel:
 /// `round(r₂·(c/R − offset))`, `c` the cursor's record sample, `R` the
 /// record rate, `r₂` the channel's own rate, the offset in seconds.
 pub fn cursor_in(c: usize, record_rate: f64, own_rate: f64, offset: f64) -> i64 {
@@ -135,13 +133,13 @@ pub fn cursor_in(c: usize, record_rate: f64, own_rate: f64, offset: f64) -> i64 
     (v + 0.5).floor() as i64
 }
 
-/// The population standard deviation (`0x4776f0`).
+/// The population standard deviation.
 fn std_dev(v: &[f64]) -> f64 {
     let m = v.iter().sum::<f64>() / v.len().max(1) as f64;
     (v.iter().map(|x| (x - m).powi(2)).sum::<f64>() / v.len().max(1) as f64).sqrt()
 }
 
-/// The median (`0x477810`): sorted, the mean of the middle one or two.
+/// The median: sorted, the mean of the middle one or two.
 fn median(v: &[f64]) -> f64 {
     let mut s = v.to_vec();
     s.sort_by(f64::total_cmp);
@@ -150,12 +148,12 @@ fn median(v: &[f64]) -> f64 {
     s[lo..=hi].iter().sum::<f64>() / (hi - lo + 1) as f64
 }
 
-/// Method 2 «По доаварийному режиму» (`0x47c440`): align the
+/// Method 2 «За доаварійним режимом»: align the
 /// fundamental's phase in the pre-fault state around the cursor. Coarse
 /// Δ = t₁(c) − t₂(c₂); in [c − N₁, c + N₁) (to the last sample near the
 /// end) the one-period window whose amplitude product |P₁|·|P₂| (P₂ at the
-/// first sample with t₂ + Δ ≥ t₁) has the least non-zero spread
-/// (`0x4789a0`); over it the phase differences to P₂ interpolated at
+/// first sample with t₂ + Δ ≥ t₁) has the least non-zero spread;
+/// over it the phase differences to P₂ interpolated at
 /// t₁ − Δ, wrapped once into ±180°; the offset is Δ − median°/(f·360), the
 /// population spread above 1° reported as unstable (the offset set either
 /// way).
@@ -225,7 +223,7 @@ pub fn sync_by_prefault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: i64, f_
     Ok((delta - median(&diffs) / (f_net * 360.0), msg))
 }
 
-/// «Объединить»: the common rate, the highest one rounded to a multiple of
+/// «Об’єднати»: the common rate, the highest one rounded to a multiple of
 /// the network frequency.
 pub fn merged_rate(rates: &[f64], f_net: f64) -> f64 {
     let r = rates.iter().cloned().fold(0.0, f64::max);
@@ -236,7 +234,7 @@ pub fn merged_rate(rates: &[f64], f_net: f64) -> f64 {
     }
 }
 
-/// A channel prepared for the resampling (`0x47dd20`–`0x47e0d8`): its
+/// A channel prepared for the resampling: its
 /// sample times relative to its first (padded) sample, its own step, and
 /// its sub-sample shift (padded at the front only).
 struct Lane {
@@ -255,7 +253,7 @@ impl Lane {
     }
 
     /// The first sample from index 1 whose time plus the shift reaches `t`
-    /// (`0x47e61e`; no cap — past the end the samples read 0).
+    /// (no cap — past the end the samples read 0).
     fn after(&self, t: f64) -> usize {
         let n = self.t.len();
         if n < 2 {
@@ -265,16 +263,15 @@ impl Lane {
     }
 }
 
-/// Times in whole µs, as `0x428c20` stores the padding's: rounded as every loader does (`0x411bf0`), an exact tie up
+/// Times in whole µs, as the padding stores them: rounded as every loader does, an exact tie up
 /// (toward +∞), so −2.5 µs is −2 µs (#212).
 fn us(t: f64) -> f64 {
     crate::comtrade::round_fv(t * 1e6) / 1e6
 }
 
-/// The padder `0x428c20` shifts and pads a channel's own frequency vector
-/// (`ch+0x50`) with its samples when it has one: n copies of the base
-/// record's nominal frequency (`rec+0x220`) in front or behind
-/// (`0x428ea7` / `0x429094`, `0x42912b` / `0x429243`).
+/// The padder shifts and pads a channel's own frequency vector
+/// with its samples when it has one: n copies of the base
+/// record's nominal frequency in front or behind.
 fn pad_own(mut own: Vec<f64>, n: usize, front: bool, f_nom: f64) -> Vec<f64> {
     if !own.is_empty() && n > 0 {
         if front {
@@ -286,7 +283,7 @@ fn pad_own(mut own: Vec<f64>, n: usize, front: bool, f_nom: f64) -> Vec<f64> {
     own
 }
 
-/// `0x428c20`: `n` zero samples before (`front`) or after the channel at
+/// `n` zero samples before (`front`) or after the channel at
 /// its own step; the times relative to the new first sample.
 fn pad<T: Copy>(t: &mut Vec<f64>, x: &mut Vec<T>, zero: T, n: usize, step: f64, front: bool) {
     if n == 0 {
@@ -308,7 +305,7 @@ fn pad<T: Copy>(t: &mut Vec<f64>, x: &mut Vec<T>, zero: T, n: usize, step: f64, 
     }
 }
 
-/// The analog value at grid time `t` (`0x47e3fb`): the quadratic through
+/// The analog value at grid time `t`: the quadratic through
 /// samples j − 1, j, j + 1 — j the first from index 1 at or after `t` with
 /// the shift — over the times without the shift, evaluated at t − shift; a
 /// sample past the end reads 0 at an extrapolated time.
@@ -328,7 +325,7 @@ fn fit_at(l: &Lane, x: &[f64], t: f64) -> f64 {
     }
 }
 
-/// The discrete value at grid time `t` (`0x47e5b8`–`0x47e6a9`): j as for
+/// The discrete value at grid time `t`: j as for
 /// the fit, capped at the grid count; it is taken when its time without
 /// the shift is less than half a grid step past `t`, else the next one;
 /// past the end false.
@@ -350,13 +347,13 @@ pub struct Pasted {
     pub pad: f64,
 }
 
-/// «Объединить» (`0x47d990`): every channel on one uniform grid at the
+/// «Об’єднати»: every channel on one uniform grid at the
 /// merged rate R. With the pasted record `offset` seconds after the
 /// document, the later side is padded at its front with ceil(r·|offset|)
 /// zero samples at its own rate r and shifted by −(1/R − |fmod(offset,
 /// 1/R)|) — the base channels when the offset is negative, the pasted
 /// ones when positive (exact only when r = R and the offset is not a
-/// multiple of 1/R, as in the original); every channel shorter than the
+/// multiple of 1/R); every channel shorter than the
 /// longest padded span is padded at its back; the grid has
 /// round(R·span) − 4 samples, its times stored in whole µs. `base_pads`
 /// are the base analog channels' padding as read through the accessor
@@ -367,15 +364,15 @@ pub fn merge(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads: &[f6
 }
 
 /// [`merge`] with the rates of the formula channels present (`formula_rates`,
-/// each its own rate, else 0): the original's loop over the document's
-/// channels (`0x47db30`) counts them in R like any other channel.
+/// each its own rate, else 0): the loop over the document's
+/// channels counts them in R like any other channel.
 ///
 /// Every channel — analog, digital, formula, pasted — has a rate of its own
 /// here: its own rate when it has one, else the record's integer rate
-/// (`rec+0x228`, `0x47db30`, `0x47dd2e`, `0x47df76`, `0x428c20`). R is the
+/// R is the
 /// highest of them, the front pad is ceil(rate·|offset|) and the back pad
 /// counted in the channel's own periods; so a record whose rate was changed
-/// in «Параметры файла» after a merge merges again at its channels' rates,
+/// in «Параметри файлу» after a merge merges again at its channels' rates,
 /// not at the record's new one.
 pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads: &[f64], dig_pads: &[bool], formula_rates: &[f64]) -> Oscillogram {
     let t0 = base.time.first().copied().unwrap_or(0.0);
@@ -398,7 +395,7 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
         A(Vec<f64>),
         D(Vec<bool>),
     }
-    // Each lane with its source's own frequency vector (ch+0x50).
+    // Each lane with its source's own frequency vector.
     let mut lanes: Vec<(Lane, Vals, Vec<f64>)> = Vec::new();
     // Each lane's padding value, for the trailing pads too.
     let mut pads: Vec<f64> = Vec::new();
@@ -457,15 +454,16 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
     let mut out = base.clone();
     out.time = grid.iter().map(|&t| us(t)).collect();
     out.sample_rate = r;
-    // The base's segments stay; R as an integer (`0x47e7d0`–`0x47e83f`),
-    // then the track over the grid (`0x47e84b`).
+    // One section, the merged grid's own (rate r, `count` samples): a save
+    // writes it and a reader times the record by it (#465); R as an integer,
+    // then the track over the grid.
+    out.rate_segs = vec![(r, count)];
     out.rate_r = f64::from(crate::comtrade::round_fv(r) as i32);
     out.rebuild_freq_track();
     let (na, nd) = (base.analog.len(), base.digital.len());
     let mut it = lanes.into_iter();
     // An analog channel's values and its own frequency at the fit's source
-    // sample j: its own vector, else the record's track, else 0
-    // (`0x47e4b5`–`0x47e4f2`).
+    // sample j: its own vector, else the record's track, else 0.
     let analog = |(l, v, own): (Lane, Vals, Vec<f64>)| -> (Vec<f64>, Vec<f64>) {
         match v {
             Vals::A(x) => (
@@ -508,6 +506,12 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
             }
         }
     }
+    // Every channel is resampled onto the merged grid: a sample read as
+    // missing has no place there any more (its held value stays, as an
+    // ordinary sample).
+    for a in out.analog.iter_mut() {
+        a.missing.clear();
+    }
     out
 }
 
@@ -524,7 +528,7 @@ mod tests {
             .collect()
     }
 
-    /// #212: the padding's µs rounding takes a tie up like the loaders' (`0x411bf0`), a negative one too.
+    /// #212: the padding's µs rounding takes a tie up like the loaders', a negative one too.
     #[test]
     fn padding_times_round_a_us_tie_up() {
         assert_eq!(us(-2.5e-6), -2e-6, "a negative tie goes toward +infinity, not away from zero");
@@ -579,7 +583,7 @@ mod tests {
         assert!((off + 0.001).abs() < 1e-6, "{off}");
     }
 
-    /// Under the frequency correction (L9.126) the phasors are the
+    /// Under the frequency correction the phasors are the
     /// corrected ones; at the nominal frequency they agree with the DFT.
     #[test]
     fn prefault_sync_under_the_correction() {
@@ -595,7 +599,7 @@ mod tests {
         assert!((off + 0.001).abs() < 1e-5, "{off}");
     }
 
-    /// `0x47bd43` / `0x47c573`, `0x47c555`.
+    /// A channel's samples per period and the pasted channel's cursor sample.
     #[test]
     fn period_samples_and_the_pasted_cursor() {
         assert_eq!(period_samples(0.0, 1000.0, 50.0), 20, "the record's: R div trunc(f)");
@@ -623,12 +627,12 @@ mod tests {
         assert!(!pick_at(&l, &d, 1.9, 0.5, 10), "sample 2 is 0.1 away");
         assert!(pick_at(&l, &d, 1.6, 0.5, 10), "sample 2 is 0.4 away: sample 3");
         assert!(!pick_at(&l, &d, 0.0, 0.5, 10), "from index 1: sample 1 is 1.0 away, so sample 2");
-        // The shift moves the search, not the measure (`0x47e696`).
+        // The shift moves the search, not the measure.
         let sh = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
         assert!(pick_at(&sh, &d, 1.0, 0.5, 10), "j = 2 (1.5 ≥ 1.0) is 1.0 away: sample 3");
     }
 
-    /// `0x47dd20`–`0x47e0d8`: the later record padded at its front at its
+    /// The later record padded at its front at its
     /// own rate and shifted by −(1/R − |fmod(offset, 1/R)|); the span the
     /// longest padded one; the count round(R·span) − 4; µs times.
     #[test]
@@ -647,17 +651,16 @@ mod tests {
         assert!((m.analog[0].samples[10] - 10.0).abs() < 1e-9, "the base on the grid");
         let b = &m.analog[1].samples;
         assert_eq!(b[0], 0.0, "the padding");
-        assert!(b[1] < 0.0, "the fit runs across the zeros into the values (as the original)");
+        assert!(b[1] < 0.0, "the fit runs across the zeros into the values");
         assert!((b[4] - 5.0).abs() < 1e-9, "the pasted values from 3.5 ms");
-        // The base's segment stays; the nominal track over a longer grid
-        // reaches its `end` and stops: 0 after it (`0x47e84b`, `0x454960`).
+        // The merged record has one section, its grid's (#465): the nominal
+        // track covers the whole grid (it used to stop at the base's `end`).
         let m = merge(&base, &pasted, 0.05, &[0.0], &[]);
-        assert_eq!(m.rate_segs, base.rate_segs);
+        assert_eq!(m.rate_segs, [(1000.0, m.time.len())]);
         assert!(m.time.len() > 101);
-        assert_eq!((m.freq_track[100], m.freq_track[101], m.freq_track.len()), (50.0, 0.0, m.time.len()));
+        assert_eq!((m.freq_track[100], m.freq_track[101], m.freq_track.len()), (50.0, 50.0, m.time.len()));
         // Every merged analog channel gets its own frequency at the fit's
-        // source sample: its own vector, else the base record's track
-        // (`0x47e4b5`).
+        // source sample: its own vector, else the base record's track.
         let mut own = pasted[0].clone();
         if let Ok(a) = &mut own.channel {
             a.own_freq = vec![50.5; 100];
@@ -665,7 +668,7 @@ mod tests {
         let m = merge(&base, &[own], 0.0025, &[0.0], &[]);
         assert_eq!(m.analog[0].own_freq[50], 50.0, "the base channel: the record's track");
         assert_eq!(m.analog[1].own_freq[50], 50.5, "the pasted one: its own");
-        // Front-padded with the base's nominal frequency (`0x428c20`).
+        // Front-padded with the base's nominal frequency.
         assert_eq!(m.analog[1].own_freq[0], base.line_freq, "the padding reads f_nom");
         // An inverted digital channel's padding reads 1 through the accessor.
         let dig = Pasted {
@@ -679,7 +682,7 @@ mod tests {
         assert!(d[0] && !d[10], "the front padding on, the samples off");
     }
 
-    /// #101 (`0x47db30`, `0x47dd2e`, `0x47df76`, `0x428c20`): R, the front
+    /// #101: R, the front
     /// pad and the step of the pads take each channel's own rate, else the
     /// record's integer rate — not the first rate line.
     #[test]
@@ -693,7 +696,7 @@ mod tests {
         ch.samples = vec![5.0; 100];
         let times: Vec<f64> = (0..100).map(|k| k as f64 * 0.0008).collect();
         let pasted = |rate: f64| [Pasted { channel: Ok(ch.clone()), times: times.clone(), rate, pad: 0.0 }];
-        // The record's rate changed in «Параметры файла» (rec+0x228 only):
+        // The record's rate changed in «Параметри файлу» (the integer rate only):
         // the channels without an own rate follow it.
         assert_eq!(base.sample_rate, 1250.0);
         base.set_rate_r(1450.0);
