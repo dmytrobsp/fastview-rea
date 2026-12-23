@@ -128,13 +128,10 @@ jobs:
 
   build:
     name: Build ${{ matrix.name }}
-    needs: [guard, changes, check]
-    # A check leg that GitHub never gave a runner ends "cancelled" (in practice
-    # the macOS one, #444). It does not stop the builds; a failed leg does.
-    if: >-
-      !cancelled() && github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
-      && needs.guard.result == 'success'
-      && (needs.check.result == 'success' || needs.check.result == 'cancelled')
+    # The builds run beside the checks; the release waits for both and for
+    # `legs`, which decides whether every leg passed (#444).
+    needs: [guard, changes]
+    if: github.event_name != 'pull_request' && needs.changes.outputs.code == 'true'
     runs-on: ${{ matrix.os }}
     strategy:
       fail-fast: false
@@ -208,15 +205,46 @@ jobs:
           path: stage/
           if-no-files-found: error
 
+  # GitHub often gives no macOS runner: that leg is cancelled with no step run,
+  # and a matrix with such a leg counts as not successful. The rule of #444:
+  # such a leg is skipped; any other leg that did not succeed stops the release.
+  legs:
+    name: Check and build legs
+    needs: [check, build]
+    if: ${{ !cancelled() && startsWith(github.ref, 'refs/tags/v') }}
+    runs-on: ubuntu-latest
+    permissions:
+      actions: read
+    steps:
+      - name: Every leg passed, or is a macOS leg that got no runner
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          gh api "repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/attempts/$GITHUB_RUN_ATTEMPT/jobs" --paginate \
+            --jq '.jobs[] | select((.name | startswith("Check (")) or (.name | startswith("Build "))) | [.name, (.conclusion // "none"), (.steps | length), (.runner_name // "")] | @tsv' > legs.tsv
+          cat legs.tsv
+          bad=0
+          while IFS=$'\t' read -r name conclusion steps runner; do
+            if [ "$conclusion" = success ]; then continue; fi
+            case "$name" in
+              *macos*)
+                if [ "$conclusion" = cancelled ] && [ "$steps" = 0 ] && [ -z "$runner" ]; then
+                  echo "::warning::$name got no runner: skipped (#444)"; continue
+                fi ;;
+            esac
+            echo "::error::$name: $conclusion"; bad=1
+          done < legs.tsv
+          grep -q $'^Build linux-x86_64\tsuccess' legs.tsv || { echo "::error::no Linux build"; bad=1; }
+          grep -q $'^Build windows-x86_64\tsuccess' legs.tsv || { echo "::error::no Windows build"; bad=1; }
+          exit $bad
+
   release:
     name: Release
-    needs: build
-    # The release goes out with the archives that were built. A build leg
-    # without a runner (macOS, #444) only leaves its archive out; Linux and
-    # Windows must be there.
-    if: >-
-      !cancelled() && startsWith(github.ref, 'refs/tags/v')
-      && (needs.build.result == 'success' || needs.build.result == 'cancelled')
+    needs: legs
+    # The release goes out with the archives that were built: Linux and
+    # Windows always, macOS when it got a runner.
+    if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     permissions:
       contents: write
