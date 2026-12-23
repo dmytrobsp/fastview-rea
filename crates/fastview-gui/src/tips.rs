@@ -104,6 +104,16 @@ struct PlainLayout {
     frame: Vec2,
 }
 
+/// A character that attaches to the one before it (the combining marks, Unicode categories Mn and Me for the common
+/// blocks, the joiner and the variation selectors): the middle cut keeps it with its base.
+fn is_combining(c: char) -> bool {
+    matches!(c as u32,
+        0x0300..=0x036F | 0x0483..=0x0489 | 0x0591..=0x05BD | 0x05BF | 0x05C1..=0x05C2 | 0x05C4..=0x05C5 | 0x05C7
+        | 0x0610..=0x061A | 0x064B..=0x065F | 0x0670 | 0x06D6..=0x06DC | 0x06DF..=0x06E4 | 0x06E7..=0x06E8 | 0x06EA..=0x06ED
+        | 0x0900..=0x0902 | 0x093A | 0x093C | 0x0941..=0x0948 | 0x094D | 0x0E31 | 0x0E34..=0x0E3A | 0x0E47..=0x0E4E
+        | 0x1AB0..=0x1AFF | 0x1DC0..=0x1DFF | 0x200D | 0x20D0..=0x20FF | 0xFE00..=0xFE0F | 0xFE20..=0xFE2F)
+}
+
 fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f32, screen_w: f32, inset: f32) -> PlainLayout {
     use crate::dpi::s;
     let width = |t: &str| ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::BLACK).size().x);
@@ -111,13 +121,21 @@ fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f3
     let max_w = (screen_w - inset - text_x - s(10.0) - 1.0).max(0.0);
     let mut text = desc.to_owned();
     if width(&text) > max_w {
-        let chars: Vec<char> = desc.chars().collect();
+        // Clusters: a base character with the combining marks that follow it.
+        let mut clusters: Vec<String> = Vec::new();
+        for c in desc.chars() {
+            match clusters.last_mut() {
+                Some(last) if is_combining(c) => last.push(c),
+                _ => clusters.push(c.to_string()),
+            }
+        }
+        let chars = clusters;
         let cut = |keep: usize| -> String {
             let head = keep - keep / 2;
             let tail = keep / 2;
-            let mut t: String = chars[..head].iter().collect();
+            let mut t: String = chars[..head].concat();
             t.push('\u{2026}');
-            t.extend(chars[chars.len() - tail..].iter());
+            t.push_str(&chars[chars.len() - tail..].concat());
             t
         };
         // The most characters kept that still fit.
@@ -144,8 +162,9 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold_font = crate::ribbon::bold_id(ctx, size);
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x);
-    let lines = wrap(ctx, desc, &font, wrap_width());
     let plain = matches!(img, TipImage::None) && title.is_empty();
+    // A plain tip is one line, sized by `plain_layout`: no wrapping for it.
+    let lines = if plain { Vec::new() } else { wrap(ctx, desc, &font, wrap_width()) };
     let text_x = match img {
         TipImage::Tool(_) => s(29.0),
         TipImage::None => s(10.0),
@@ -153,7 +172,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let title_font = if bold_title { &bold_font } else { &font };
     let screen = ctx.screen_rect();
     let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
-    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(if plain { 0.0 } else { width(title, title_font) })).fold(0.0, f32::max);
+    let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(width(title, title_font))).fold(0.0, f32::max);
     let size = match &plain_tip {
         Some(l) => l.frame,
         None => Vec2::new((text_x + text_w + s(12.0)).round(), s(14.0) + s(18.0) + pitch * lines.len() as f32),
@@ -287,6 +306,58 @@ mod tests {
                 assert_text_inside_frame(&ctx, &l, &font, text_x);
                 // Not cut to nothing: most of the room is used.
                 assert!(l.frame.x > screen_w * 0.8, "{}: frame {}", l.text, l.frame.x);
+            });
+        }
+    }
+
+    /// #473: the middle cut never separates a combining mark from its base.
+    #[test]
+    fn plain_tip_cut_keeps_combining_marks_with_their_base() {
+        let ctx = ctx_with_fonts();
+        let font = egui::FontId::proportional(12.0);
+        // "e" + U+0301 repeated: every other char is a combining accent.
+        let path: String = std::iter::repeat("e\u{301}x\u{323}\u{301} ").take(40).collect();
+        for screen_w in [60.0f32, 90.0, 133.0, 200.0, 301.0] {
+            let l = plain_layout(&ctx, &path, &font, 10.0, screen_w, 2.0);
+            let (head, tail) = l.text.split_once('\u{2026}').expect("cut");
+            assert!(!head.chars().next().is_some_and(is_combining), "{screen_w}");
+            assert!(!tail.chars().next().is_some_and(is_combining), "{screen_w}: {tail:?} starts with a mark");
+            assert!(!head.is_empty() || !tail.is_empty() || screen_w < 70.0);
+        }
+    }
+
+    /// #473: `paint` itself draws a plain tip's frame around the whole one-line text, also when the text with
+    /// spaces is wider than the description wrap width.
+    #[test]
+    fn paint_frames_the_whole_plain_text() {
+        use eframe::egui::epaint::Shape;
+        fn collect<'a>(s: &'a Shape, rects: &mut Vec<Rect>, texts: &mut Vec<Rect>) {
+            match s {
+                Shape::Vec(v) => v.iter().for_each(|x| collect(x, rects, texts)),
+                Shape::Rect(r) => rects.push(r.rect),
+                Shape::Text(t) => texts.push(t.galley.rect.translate(t.pos.to_vec2())),
+                _ => {}
+            }
+        }
+        let ctx = ctx_with_fonts();
+        let desc = "station one feeder twelve record name with many spaces in it and then some more words after";
+        for dpi in [96, 158] {
+            crate::dpi::with_dpi(dpi, || {
+                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
+                // (an area shows from its second pass)
+                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                for _ in 0..2 {
+                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                }
+                let (mut rects, mut texts) = (Vec::new(), Vec::new());
+                for cs in &out.shapes {
+                    collect(&cs.shape, &mut rects, &mut texts);
+                }
+                let frame = rects.iter().copied().max_by(|a, b| a.width().total_cmp(&b.width())).expect("a frame");
+                let text = texts.iter().copied().max_by(|a, b| a.width().total_cmp(&b.width())).expect("the text");
+                assert!(text.width() > wrap_width(), "{dpi}: the text must be wider than the wrap width");
+                assert!(frame.contains_rect(text), "{dpi}: frame {frame:?} does not enclose the text {text:?}");
+                assert!(frame.right() - text.right() >= crate::dpi::s(10.0) - 1.0, "{dpi}: no right padding");
             });
         }
     }
