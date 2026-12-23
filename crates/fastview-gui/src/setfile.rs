@@ -3296,7 +3296,8 @@ mod tests {
     }
 
     /// #478: the document zoomed from 93 to 121, a `.set` with the height 200 loaded: Ctrl+Z gives back the state right
-    /// before the load (121 and every other value), Ctrl+Y the loaded one (200); the load is one step and clears redo.
+    /// before the load (121 and every other value), Ctrl+Y the loaded one (200), and one more Ctrl+Z after the first
+    /// the zoom's 93; the load is one step and clears redo.
     #[test]
     fn a_settings_load_is_one_undo_step() {
         let dir = temp_dir("loadundo");
@@ -3337,6 +3338,9 @@ mod tests {
         app.dispatch(Command::Undo);
         assert_eq!(seen(&app, di), pre);
         assert!(app.docs[di].set.modified, "the undo marks the document modified");
+        app.dispatch(Command::Undo);
+        assert_eq!(app.docs[di].y_analog, 93.0, "one more Ctrl+Z: the zoom before the load");
+        assert_eq!(history(&app, di), (undo - 1, 2));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -182,12 +182,12 @@ pub struct LaneViewState {
 /// together), a lane move, a vertical zoom step on the selected lanes; a vertical zoom step with no lane selected; a
 /// panel-width drag or reset. It holds only what the change touched, as it was before and after, so undoing it leaves
 /// alone every other lane and every change made outside the history.
-#[derive(Debug, Clone, PartialEq)]
 ///
 /// A load of the settings from a file is no change outside the history: it is a step of its own
-/// ([`crate::app::UndoStep::Settings`], #478) whose undo gives back the lanes, the panel width and every other view
-/// value from before the load. A view step from before a load is thus undone over the values it left, never over the
-/// loaded ones.
+/// ([`crate::app::UndoStep::Settings`], #478) whose undo gives back the lanes, the panel width, the height and every
+/// other value from before the load. A view step from before a load is thus undone over the values it left, never
+/// over the loaded ones.
+#[derive(Debug, Clone, PartialEq)]
 pub enum ViewStep {
     Lanes { before: LaneViewState, after: LaneViewState },
     /// The channel panel's width (`Doc::panel_w`).
