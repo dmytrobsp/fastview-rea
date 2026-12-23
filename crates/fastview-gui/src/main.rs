@@ -10064,7 +10064,7 @@ mod window_tests {
     /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
     /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held), `drop` (a
     /// channel dragged near the border between two lanes: the insertion line) or `formats` (names in a mix of formats,
-    /// a lane whose zero line lies next to its border).
+    /// a lane whose zero line lies next to its border) or `noband` (the difference band hidden).
     #[test]
     fn lanes_dump() {
         let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
@@ -10077,6 +10077,10 @@ mod window_tests {
         }
         let size = std::env::var("FV_WINDOW_SIZE").ok().and_then(|s| s.split_once(',').map(|(x, y)| Vec2::new(x.trim().parse().unwrap_or(1280.0), y.trim().parse().unwrap_or(720.0)))).unwrap_or(Vec2::new(1280.0, 720.0));
         let state = std::env::var("FV_LANES_STATE").unwrap_or_default();
+        // `noband`: the difference band hidden (only the ruler under the last lane).
+        if state == "noband" {
+            app.active_doc_mut().unwrap().diff_band = false;
+        }
         // `formats`: the names in a mix of formats and a lane whose zero line lies next to its border (#453, #454).
         if state == "formats" {
             mixed_name_formats(&mut app);
