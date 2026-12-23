@@ -4,6 +4,7 @@ The dropped names are not spelled here either: each test word is written with ev
 (`up`), and `down` turns it back at run time.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -524,6 +525,182 @@ class Commits(unittest.TestCase):
                             self.assertGreaterEqual(len(old), 9)
             finally:
                 os.chdir(cwd)
+
+
+class Plumbing(unittest.TestCase):
+    """check_commits on repositories built with git's plumbing (odd paths, symlinks, gitlinks, octopus merges, text
+    that looks like the guard's own framing). The old commit-by-commit reading is the reference: the one-pass reading
+    must give the same findings, and only where the old one skipped or failed it may give more."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.name", "test")
+        git(self.repo, "config", "user.email", "noreply@anthropic.com")
+        git(self.repo, "config", "commit.gpgsign", "false")
+        git(self.repo, "config", "core.hooksPath", os.devnull)
+        self._cwd = os.getcwd()
+        os.chdir(self.repo)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def run_git(self, *args, data=b"", env=None):
+        r = subprocess.run(["git", "-C", str(self.repo), *args], input=data, capture_output=True, check=True,
+                           env=dict(os.environ, **(env or {})))
+        return r.stdout.decode("utf-8", "surrogateescape").strip()
+
+    def blob(self, data):
+        return self.run_git("hash-object", "-w", "--stdin", data=data)
+
+    def tree(self, entries):
+        """The tree of ENTRIES, {path (bytes, `/` between folders): (mode, id)}."""
+        here, sub = [], {}
+        for path, (mode, oid) in entries.items():
+            head, sep, tail = path.partition(b"/")
+            if sep:
+                sub.setdefault(head, {})[tail] = (mode, oid)
+            else:
+                here.append(f"{mode} {'tree' if mode == '040000' else 'commit' if mode == '160000' else 'blob'} "
+                            f"{oid}\t".encode() + path + b"\0")
+        for head, inner in sub.items():
+            here.append(f"040000 tree {self.tree(inner)}\t".encode() + head + b"\0")
+        return self.run_git("mktree", "-z", "--missing", data=b"".join(here))
+
+    def commit(self, files, parents=(), msg="c"):
+        """A commit with exactly FILES: {bytes path: bytes content, or (mode, id)}."""
+        entries = {p: v if isinstance(v, tuple) else ("100644", self.blob(v)) for p, v in files.items()}
+        args = ["commit-tree", self.tree(entries), "-m", msg]
+        for parent in parents:
+            args += ["-p", parent]
+        return self.run_git(*args)
+
+    def both(self, revs, **env):
+        old, new = [], []
+        with mock.patch.dict(os.environ, env):
+            check_commits_one_by_one(revs, old)
+            pg.check_commits(revs, new)
+        return old, new
+
+    def base(self):
+        return {b"a.txt": b"clean\n"}
+
+    def test_odd_paths_a_symlink_and_a_big_binary(self):
+        files = dict(self.base())
+        files.update({
+            b"nl\nname.exe": b"x", b"tab\tname.txt": b"x", b'q"uote.txt': b"x", b"\x01lead.exe": b"x",
+            b"bad\xff.exe": b"x", b"sub/ok.txt": b"x", b"sp ace.txt": b"x", b"big.bin": b"\0" * (pg.MAX_BYTES + 1),
+            b"link": ("120000", self.blob(b"target")),
+        })
+        c = self.commit(files)
+        old, new = self.both([c])
+        self.assertEqual(new, old)
+        self.assertEqual(len(old), 4, old)  # three `.exe` paths and the big file
+
+    def test_text_that_looks_like_a_header_does_not_hide_lines(self):
+        framing = b"a\r\x01" + b"0" * 40 + b"\n+" + b"undefined" + b"4 local_8;\nundefined" + b"4 local_9;\n"
+        c = self.commit({**self.base(), b"inj.c": framing, b"inj2.c": b"x\n\x01" + b"0" * 40 + b"\nin_" + b"ECX = 1;\n"})
+        old, new = self.both([c])
+        self.assertEqual(new, old)
+        self.assertGreaterEqual(len(new), 3, new)
+
+    def test_a_path_that_starts_with_a_colon_is_found(self):
+        c = self.commit({**self.base(), b":colon.exe": b"x"})
+        old, new = self.both([c])
+        self.assertTrue(set(old) <= set(new))
+        self.assertTrue(any("forbidden path :colon.exe" in p for p in new), new)
+
+    def test_a_gitlink_is_checked_by_path(self):
+        c = self.commit({**self.base(), b"extracted/sub": ("160000", "1" * 40)})  # a submodule's commit: not here
+        with self.assertRaises(subprocess.CalledProcessError):  # the old reading could not size a gitlink
+            check_commits_one_by_one([c], [])
+        new = []
+        pg.check_commits([c], new)
+        self.assertEqual(len(new), 1, new)
+        self.assertIn("forbidden path extracted/sub", new[0])
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.ignoreSubmodules",
+                                          "GIT_CONFIG_VALUE_0": "all"}):
+            again = []
+            pg.check_commits([c], again)
+        self.assertEqual(again, new)
+
+    def test_an_octopus_merge(self):
+        root = self.commit(self.base())
+        sides = [self.commit({**self.base(), f"s{i}.txt".encode(): b"x\n"}, [root]) for i in range(3)]
+        merged = {**self.base(), **{f"s{i}.txt".encode(): b"x\n" for i in range(3)}}
+        quiet = self.commit(merged, sides)
+        old, new = self.both([quiet])
+        self.assertEqual((old, new), ([], []))
+        # a merge's own files are checked: one that is in none of its parents
+        evil = self.commit({**merged, b"evil.exe": b"x", b"big.bin": b"\0" * (pg.MAX_BYTES + 1)}, sides)
+        old, new = self.both([evil])
+        self.assertEqual(old, [])
+        self.assertEqual(len(new), 2, new)
+        self.assertTrue(any("evil.exe" in p for p in new) and any("big.bin" in p for p in new), new)
+
+    def test_user_settings_do_not_change_what_is_read(self):
+        c1 = self.commit({**self.base(), b"p.c": b"in_" + b"ECX = 1;\n"})
+        c2 = self.commit({**self.base(), b"p.c": b"in_" + b"ECX = 1;\n", b"tool.exe": b"x"}, [c1])
+        git(self.repo, "update-ref", "refs/heads/main", c2)
+        old, new = self.both([c2])
+        self.assertEqual(len(old), 2, old)
+        for key, value in (("log.showSignature", "true"), ("diff.relative", "true"), ("diff.ignoreSubmodules", "all"),
+                           ("diff.renames", "copies"), ("log.showRoot", "false")):
+            with self.subTest(setting=key):
+                env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": value}
+                self.assertEqual(self.both([c2], **env)[1], new)
+
+    def test_diff_relative_from_a_subdirectory(self):
+        git(self.repo, "checkout", "-q", "--orphan", "w")
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / "x.txt").write_text("x\n")
+        (self.repo / "tool.exe").write_bytes(b"x")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "c")
+        os.chdir(self.repo / "sub")
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.relative", "GIT_CONFIG_VALUE_0": "true"}
+        old, new = self.both(["HEAD"])
+        self.assertEqual(len(old), 1, old)
+        self.assertEqual(self.both(["HEAD"], **env)[1], new)
+
+    def test_a_signed_commit_with_log_show_signature(self):
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen")
+        key = self.repo.parent / (self.repo.name + "-key")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
+        signers = self.repo.parent / (self.repo.name + "-signers")
+        signers.write_text("noreply@anthropic.com " + Path(str(key) + ".pub").read_text())
+        for k, v in (("gpg.format", "ssh"), ("user.signingkey", str(key)), ("gpg.ssh.allowedSignersFile", str(signers))):
+            git(self.repo, "config", k, v)
+        (self.repo / "p.c").write_text("in_" + "ECX = 1;\n")
+        git(self.repo, "add", "-A")
+        try:
+            git(self.repo, "commit", "-q", "-S", "-m", "signed")
+        except subprocess.CalledProcessError:
+            self.skipTest("cannot sign here")
+        (self.repo / "q.exe").write_bytes(b"x")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "unsigned")
+        old, new = self.both(["HEAD"])
+        self.assertEqual(len(old), 2, old)
+        shown = git(self.repo, "-c", "log.showSignature=true", "log", "-1", "HEAD~1")
+        self.assertIn("signature", shown.lower())  # the setting does print a signature check here
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"}
+        self.assertEqual(self.both(["HEAD"], **env)[1], new)  # (the old reading, shifted by the signature text, is not the reference here)
+
+    def test_a_failing_git_names_its_command(self):
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            pg.check_commits(["no-such-revision"], [])
+        self.assertEqual(caught.exception.cmd[0], "git")
+        self.assertIn("log", caught.exception.cmd)
+
+    def test_added_lines_between_carriage_returns_are_checked(self):
+        diff = "diff --git a/x.c b/x.c\n--- a/x.c\n+++ b/x.c\n@@ -0,0 +1,3 @@\n+head\rundefined" + "4 v;\r  401000:\t55 48 89\n"
+        problems = []
+        pg.check_added_lines(diff, "t", problems)
+        self.assertEqual(len(problems), 2, problems)
 
 
 if __name__ == "__main__":

@@ -40,7 +40,6 @@ within a pushed range, are not its business.
 import functools
 import hashlib
 import io
-import itertools
 import re
 import subprocess
 import sys
@@ -160,9 +159,10 @@ def text_has_name(text):
 
 def git(*args):
     # Paths as they are (not octal-quoted), so a path with letters beyond ASCII is checked like any other. Bytes
-    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading.
-    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True,
-                          encoding="utf-8", errors="surrogateescape").stdout
+    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading. Line ends are not translated: a
+    # CR stays in the line it is in (diff_items checks each piece of an added line between CRs).
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True,
+                          capture_output=True).stdout.decode("utf-8", "surrogateescape")
 
 
 def git_ok(*args):
@@ -229,7 +229,8 @@ def diff_items(diff):
             m = re.match(r"@@ -\S+ \+(\d+)", line)
             n = int(m.group(1)) if m else 0
         elif not header and line.startswith("+"):
-            yield "line", path, n, line[1:]
+            for piece in line[1:].split("\r"):  # an old Mac file has CR alone between its lines
+                yield "line", path, n, piece
             n += 1
 
 
@@ -355,47 +356,82 @@ def check_staged(problems):
                 paths=git("diff", "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
 
 
-def git_stream(*args):
-    """git's output as lines, read as it is written (the history's patches are too big to hold at once), decoded like
-    git(): universal newlines, bytes that are not UTF-8 kept as surrogates. Raises when git fails."""
-    p = subprocess.Popen(["git", "-c", "core.quotePath=false", *args], stdout=subprocess.PIPE)
-    out = io.TextIOWrapper(p.stdout, encoding="utf-8", errors="surrogateescape")
+# What `git log` is told, so that no user setting (log.showSignature, diff.relative, diff.ignoreSubmodules) changes
+# what the guard reads: the streams below are framed by their own markers, and a signature check or a path cut to a
+# subdirectory would shift them.
+LOG_ISOLATION = ("--no-show-signature", "--no-relative", "--ignore-submodules=none")
+COMMIT_HEADER = re.compile(r"\x01([0-9a-f]{40}|[0-9a-f]{64})")
+GITLINK = "160000"
+
+
+def toplevel():
+    return git("rev-parse", "--show-toplevel").rstrip("\r\n")
+
+
+def git_log(*rev_args_and_options):
+    """The argument list of one `git log` run for the guard: from the top level of the work tree, isolated from the
+    user's settings, ended with `--` (a revision is never taken for a path)."""
+    return ["git", "-C", toplevel(), "-c", "core.quotePath=false", "log", *LOG_ISOLATION, *rev_args_and_options, "--"]
+
+
+def run_log(cmd):
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode:
+        raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, r.stderr)
+    return r.stdout.decode("utf-8", "surrogateescape")
+
+
+def git_stream(cmd):
+    """The output of CMD as lines, read as it is written (the history's patches are too big to hold at once), cut at
+    LF only, bytes that are not UTF-8 kept as surrogates. Raises when git fails."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    out = io.TextIOWrapper(p.stdout, encoding="utf-8", errors="surrogateescape", newline="\n")
     for line in out:
-        yield line.rstrip("\n")
+        yield line[:-1] if line.endswith("\n") else line
     out.close()
     if p.wait():
-        raise subprocess.CalledProcessError(p.returncode, args)
+        raise subprocess.CalledProcessError(p.returncode, cmd)
 
 
 def blob_sizes(blobs):
-    """{blob id: size in bytes} read with one `git cat-file --batch-check`; an id that is no blob (a gitlink's commit)
-    is left out."""
+    """{blob id: size in bytes} read with one `git cat-file --batch-check`. An id git does not have raises."""
     ids = sorted(set(blobs))
     if not ids:
         return {}
-    r = subprocess.run(["git", "cat-file", "--batch-check"], input="".join(i + "\n" for i in ids), check=True,
-                       capture_output=True, encoding="utf-8")
+    r = subprocess.run(["git", "-C", toplevel(), "cat-file", "--batch-check"], input="".join(i + "\n" for i in ids),
+                       check=True, capture_output=True, encoding="utf-8")
     sizes = {}
     for line in r.stdout.splitlines():
         parts = line.split(" ")
-        if len(parts) == 3 and parts[1] == "blob":
-            sizes[parts[0]] = int(parts[2])
+        if len(parts) != 3 or parts[1] == "missing" or not parts[2].isdigit():
+            raise RuntimeError(f"git cat-file --batch-check could not size a blob: {line!r}")
+        sizes[parts[0]] = int(parts[2])
     return sizes
 
 
 def commit_changes(rev_args):
-    """{commit: [(blob id, path)]} for the files each commit adds, modifies or renames, in one `git log --raw -z`."""
-    changes, cur, tokens = {}, None, git("log", *rev_args, "--raw", "-z", "--no-abbrev", "--no-renames", "--root",
-                                         "--diff-filter=AMR", "--format=%x01%H", "--").split("\0")
+    """{commit: [(blob id or None, path)]} for the files each commit adds, modifies or renames, in one
+    `git log --raw -z`. A merge lists the files it changes against all its parents (`--cc`: a file brought in by
+    the merge itself). None for a gitlink (no content here to size) and for an all-zero id."""
+    changes, cur = {}, None
+    tokens = run_log(git_log(*rev_args, "--cc", "--raw", "-z", "--no-abbrev", "--no-renames", "--root",
+                             "--diff-filter=AMR", "--format=%x01%H")).split("\0")
     i = 0
     while i < len(tokens):
         t = tokens[i].lstrip("\n")
         if t.startswith("\x01"):
+            if not COMMIT_HEADER.fullmatch(t):
+                raise RuntimeError(f"unexpected commit header in git log --raw: {t!r}")
             cur = changes.setdefault(t[1:], [])
             i += 1
-        elif t.startswith(":") and i + 1 < len(tokens):
-            cur.append((t.split(" ")[3], tokens[i + 1]))
+        elif t.startswith(":") and cur is not None and i + 1 < len(tokens):
+            fields = t.lstrip(":").split(" ")  # `:` (one parent) or `::` (a merge's `--cc`): modes, ids, status
+            parents = (len(fields) - 3) // 2
+            mode, blob = fields[parents], fields[-2]
+            cur.append((None if mode == GITLINK or set(blob) == {"0"} else blob, tokens[i + 1]))
             i += 2
+        elif t:
+            raise RuntimeError(f"unexpected output of git log --raw: {t[:80]!r}")
         else:
             i += 1
     return changes
@@ -403,21 +439,31 @@ def commit_changes(rev_args):
 
 def check_commits(rev_args, problems):
     """Every commit of REV_ARGS: its author, committer and message, the paths and sizes of its files, and its added
-    lines. Four git processes in all (messages, file lists, patches, sizes), not a few per commit."""
-    meta = git("log", *rev_args, "-z", "--format=%H%x00%ae%x00%ce%x00%B", "--").split("\0")
+    lines. Four git processes in all (messages, file lists, patches, sizes), not a few per commit.
+
+    The reading finds at least what reading each commit with `git show` and `git diff-tree` found, and in three
+    cases more: a path that starts with a colon, a gitlink's path (both were skipped or failed before), and the files
+    a merge itself brings in."""
+    meta = run_log(git_log(*rev_args, "-z", "--format=%H%x00%ae%x00%ce%x00%B")).split("\0")
     commits = [(meta[i], meta[i + 1], meta[i + 2], meta[i + 3]) for i in range(0, len(meta) - 3, 4)]
     changes = commit_changes(rev_args)
-    sizes = blob_sizes(blob for files in changes.values() for blob, _ in files if set(blob) != {"0"})
+    sizes = blob_sizes(blob for files in changes.values() for blob, _ in files if blob)
     found = {c: [] for c, *_ in commits}
-    patch_args = ("log", *rev_args, "--cc", "-p", *PATCH, "-U0", "--root", "--format=%x01%H", "--")
     cur, lines = None, []
-    for line in itertools.chain(git_stream(*patch_args), ["\x01"]):
-        if line.startswith("\x01"):
-            if cur in found:
+    for line in git_stream(git_log(*rev_args, "--cc", "-p", *PATCH, "-U0", "--root", "--format=%x01%H")):
+        if COMMIT_HEADER.fullmatch(line):
+            if cur is not None:
                 check_added_lines("\n".join(lines), cur[:9], found[cur])
             cur, lines = line[1:], []
+            if cur not in found:
+                raise RuntimeError(f"git log -p named a commit that git log did not list: {cur}")
+        elif cur is None:
+            if line:
+                raise RuntimeError(f"unexpected output of git log -p before a commit header: {line[:80]!r}")
         else:
             lines.append(line)
+    if cur is not None:
+        check_added_lines("\n".join(lines), cur[:9], found[cur])
     for c, a, cm, body in commits:
         short, mine = c[:9], []
         for who, e in (("author", a), ("committer", cm)):
@@ -427,7 +473,7 @@ def check_commits(rev_args, problems):
             if not email_ok(m.group(0)):
                 mine.append(f"{short}: commit message contains a non-approved email")
         for blob, path in changes.get(c, []):
-            check_path(path, sizes.get(blob), short, mine)
+            check_path(path, sizes.get(blob) if blob else None, short, mine)
         problems.extend(mine + found[c])
 
 
