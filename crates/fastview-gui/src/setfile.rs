@@ -1219,20 +1219,30 @@ impl App {
 
     /// The load of document `di`'s settings from `path` («Налаштування з файлу…») is one step of its undo history
     /// (#478): an undo gives back the settings tree and everything read from it as they were before the load
-    /// ([`SettingsSnapshot`]), a redo the loaded ones; the redo history goes. A file that cannot be read changes no
-    /// setting and no history (the kept bar position goes, as after any confirmed dialog).
+    /// ([`SettingsSnapshot`]), a redo the loaded ones; the redo history goes. What names a file channel on the
+    /// diagrams follows the name the load gives it, as with the undo and redo ([`App::put_settings`]).
+    /// A file that cannot be read, or that holds no settings (empty, an empty root, not a settings file), is a failed
+    /// load: the read-error box as for a failed open, and no setting, history or modified mark changes (the kept bar
+    /// position goes, as after any confirmed dialog).
     pub fn load_settings_from(&mut self, di: usize, path: &std::path::Path) {
         let Some(d) = self.docs.get_mut(di) else { return };
         // The dialog was confirmed (#232), whatever the file holds.
         d.drop_bar_position();
         let mut tree = d.set.tree.clone();
         if !tree.load_path(path) {
+            self.dlg.push_alert(crate::i18n::tr_args("error-read-file", &[("path", path.display().to_string().into())]));
             return;
         }
         let mut before = d.settings_snapshot();
+        let names = d.chan_names().0;
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
+        // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
+        let d = &self.docs[di];
+        let (after, pairs) = (d.chan_names().0, (d.dif_pairs.clone(), d.rx_pairs.clone()));
+        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
+        (d.dif_pairs, d.rx_pairs) = pairs;
         d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
         d.redo.clear();
         d.set.modified = true;
@@ -1625,7 +1635,9 @@ impl App {
 /// The document's settings as one side of a settings load (#478, [`crate::app::UndoStep::Settings`]): the settings
 /// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the review
 /// elements the load dropped with its formula channels), the lanes' heights and places, the panel width, the view's
-/// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it.
+/// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
+/// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
+/// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.
 #[derive(Clone)]
 pub struct SettingsSnapshot {
     pub(crate) record: crate::app::DocSnapshot,
@@ -3259,6 +3271,8 @@ mod tests {
         formulas: Vec<String>,
         comments: Vec<Comment>,
         pairs: (Vec<crate::diagram::ChanPair>, Vec<crate::diagram::ChanPair>),
+        codepage: (Encoding, Option<i32>),
+        xscale: Option<f64>,
         tree: SetTree,
     }
 
@@ -3276,15 +3290,18 @@ mod tests {
             formulas: d.computed.iter().map(|c| c.name.clone()).collect(),
             comments: d.comments.clone(),
             pairs: (d.dif_pairs.clone(), d.rx_pairs.clone()),
+            codepage: (d.codepage, d.cp_raw),
+            xscale: d.xscale,
             tree: d.set.tree.clone(),
         }
     }
 
     /// A synthetic `.set` (#478): the document's height 200, the panel 250 wide, channel Ua renamed, coloured, bold
-    /// and italic and twice as high, one formula channel.
+    /// and italic and twice as high, one formula channel, the code page 65001 (ANSI, the value kept), the time scale 0.25.
     fn write_loaded_set(dir: &Path) -> PathBuf {
         let p = dir.join("loaded.set");
-        let xml = "<settings><category name=\"View\" YAnalogSize=\"200\" PanelWidth=\"250\"/>\
+        let xml = "<settings><category name=\"Oscillogram\" Codepage=\"65001\"/>\
+            <category name=\"View\" YAnalogSize=\"200\" PanelWidth=\"250\" XScale=\"0.250000\"/>\
             <category name=\"Ua\" AliasName=\"Phase A\" CustomColorSet=\"1\" colorCustom=\"255\" NameFormat=\"3\" LaneHeight=\"2\"/>\
             <category name=\"CalculatedChannels\" Channel0=\"I0,Ia+Ib+Ic\"/></settings>";
         std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
@@ -3309,8 +3326,9 @@ mod tests {
         assert_eq!(app.docs[di].y_analog, 93.0);
         app.dispatch(Command::ZoomY(true));
         assert_eq!(app.docs[di].y_analog, 121.0);
-        // Outside the history: the time axis's unit and the grid.
+        // Outside the history: the time axis's unit and the grid, the code page.
         app.docs[di].set_ruler(TimeUnit::Samples, false);
+        app.apply_codepage(di, Encoding::Cp866);
         // A redo entry the load clears: a lane step made and undone.
         let serial = app.docs[di].serial;
         app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 150.0));
@@ -3322,6 +3340,8 @@ mod tests {
         app.load_settings_from(di, &set);
         let loaded = seen(&app, di);
         assert_eq!((loaded.y, loaded.panel, loaded.ruler), (200.0, Some(250.0), (TimeUnit::Milli, true)));
+        assert_eq!((loaded.codepage, loaded.xscale), ((Encoding::Cp1251, Some(65001)), Some(0.25)), "65001: ANSI, the value kept");
+        assert!(pre.codepage != loaded.codepage && pre.xscale != loaded.xscale);
         assert_eq!((loaded.names[0].as_str(), loaded.heights[0], loaded.formulas.clone()), ("Phase A", Some(2.0), vec!["I0".to_string()]));
         assert_ne!(loaded.colours, pre.colours);
         assert_ne!(loaded.styles, pre.styles);
@@ -3460,8 +3480,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir_b);
     }
 
-    /// #478: a load whose file cannot be read (missing; a folder) changes nothing: no step, the redo history kept, the
-    /// settings and the modified mark as they were.
+    /// #478: a load whose file cannot be read (missing; a folder) or holds no settings (empty, an empty root, a record's
+    /// `.cfg`) changes nothing: no step, the redo history kept, the settings and the modified mark as they were; the
+    /// read-error box says so, as for a failed open.
     #[test]
     fn a_failed_settings_load_changes_no_history() {
         let dir = temp_dir("loadundofail");
@@ -3476,12 +3497,40 @@ mod tests {
         let pre = seen(&app, di);
         let folder = dir.join("folder.set");
         std::fs::create_dir_all(&folder).unwrap();
-        for path in [dir.join("missing.set"), folder] {
+        let (empty, no_root) = (dir.join("empty.set"), dir.join("noroot.set"));
+        std::fs::write(&empty, b"").unwrap();
+        std::fs::write(&no_root, fvb_core::settree::utf16le_crlf("<settings/>")).unwrap();
+        app.dlg.alerts.clear();
+        for path in [dir.join("missing.set"), folder, empty, no_root, dir.join("rec.cfg")] {
             app.load_settings_from(di, &path);
             assert_eq!(history(&app, di), (1, 1), "{}", path.display());
-            assert_eq!(seen(&app, di), pre);
-            assert!(!app.docs[di].set.modified);
+            assert_eq!(seen(&app, di), pre, "{}", path.display());
+            assert!(!app.docs[di].set.modified, "{}", path.display());
+            let box_text = crate::i18n::tr_args("error-read-file", &[("path", path.display().to_string().into())]);
+            assert_eq!(app.dlg.alert(), Some(box_text.as_str()));
+            app.dlg.alerts.clear();
         }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #478: what names a file channel on the diagrams follows the name the load gives it, and the undo and redo agree
+    /// with the load: a vector angle reference on Ua is «Phase A» after the load, Ua after its undo, «Phase A» again
+    /// after the redo.
+    #[test]
+    fn a_settings_load_carries_its_renames_onto_the_diagrams() {
+        let dir = temp_dir("loadundocarry");
+        let mut app = App::new();
+        app.persist = false;
+        let di = open(&mut app, &write_record(&dir));
+        let set = write_loaded_set(&dir);
+        let reference = |app: &App| app.opts(PaneId::VECTOR).vec_angle_ref.clone();
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Ua".into());
+        app.load_settings_from(di, &set);
+        assert_eq!(reference(&app).as_deref(), Some("Phase A"), "the load");
+        app.dispatch(Command::Undo);
+        assert_eq!(reference(&app).as_deref(), Some("Ua"), "its undo");
+        app.dispatch(Command::Redo);
+        assert_eq!(reference(&app).as_deref(), Some("Phase A"), "its redo");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3520,7 +3569,8 @@ mod tests {
     }
 
     /// #478: the diagram pairs come back as they were before a load that swapped two channels' names (each now has
-    /// the other's), not renamed along with the names the undo takes back; the redo gives the loaded pairs again.
+    /// the other's), not renamed along with the names the undo takes back; the redo gives the loaded pairs again. The
+    /// loaded pairs are the file's own (written with its names), not renamed along with the names the load gives.
     #[test]
     fn an_undone_settings_load_gives_back_the_diagram_pairs() {
         let dir = temp_dir("loadundopairs");
@@ -3531,12 +3581,12 @@ mod tests {
         app.docs[di].rx_pairs = vec![pair("Ua", "Ub")];
         let set = dir.join("swap.set");
         let xml = "<settings><category name=\"Ua\" AliasName=\"Ub\"/><category name=\"Ub\" AliasName=\"Ua\"/>\
-            <category name=\"Circle Chart\"><category name=\"Channels\"><category name=\"0\" ActiveResist=\"Ia\" ReactiveResist=\"Ib\"/></category></category></settings>";
+            <category name=\"Circle Chart\"><category name=\"Channels\"><category name=\"0\" ActiveResist=\"Ub\" ReactiveResist=\"Ua\"/></category></category></settings>";
         std::fs::write(&set, fvb_core::settree::utf16le_crlf(xml)).unwrap();
         let pre = seen(&app, di);
         app.load_settings_from(di, &set);
         let loaded = seen(&app, di);
-        assert_eq!((&loaded.names[..2], &loaded.pairs.1), (&["Ub".to_string(), "Ua".to_string()][..], &vec![pair("Ia", "Ib")]));
+        assert_eq!((&loaded.names[..2], &loaded.pairs.1), (&["Ub".to_string(), "Ua".to_string()][..], &vec![pair("Ub", "Ua")]));
         app.dispatch(Command::Undo);
         assert_eq!(seen(&app, di), pre);
         app.dispatch(Command::Redo);
