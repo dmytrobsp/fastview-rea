@@ -2,3 +2,4 @@
 //! `i18n`, `oscgeom` and the like), never up to `app`, `lanes` or `views` (`layering` tests it).
 
 pub(crate) mod input;
+pub(crate) mod text;
