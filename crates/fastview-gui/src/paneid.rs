@@ -5,7 +5,19 @@
 //! own `DiagramInst::uid`. Where the code means a type (the ribbon's button, the type's options, the `.set` sections) it keeps the
 //! [`Pane`] kind.
 
-use crate::app::Pane;
+/// A diagram type: its panes are docking panes beside the
+/// oscillogram, not views replacing it; one pane is a [`PaneId`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
+pub enum Pane {
+    /// The vector diagram.
+    Vector,
+    /// The circle diagram — tabbed with the vector pane.
+    Circle,
+    /// The differential diagram.
+    Differential,
+    /// The frequency diagram — docked below the tab group.
+    Frequency,
+}
 
 /// One diagram pane: `kind` its type, `n` its number among that type's diagrams — 0 for №1 (the one a record's
 /// settings and the workspace belong to), then 1, 2, … for №2, №3, …. The numbers of a type are always 0…N−1: a

@@ -10,7 +10,8 @@ use fvb_core::model::Dimension;
 use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
-pub use crate::paneid::{PaneId, PaneMap};
+pub use crate::paneid::{Pane, PaneId, PaneMap};
+pub(crate) use crate::oscgeom::TimeUnit;
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -109,20 +110,6 @@ pub fn demo_doc(lang: &str) -> Result<Doc, fvb_core::comtrade::ComtradeError> {
 pub enum View {
     /// The oscillogram — the stacked per-channel lanes (the main document view).
     Oscillogram,
-}
-
-/// A diagram type: its panes are docking panes beside the
-/// oscillogram, not views replacing it; one pane is a [`PaneId`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Pane {
-    /// The vector diagram.
-    Vector,
-    /// The circle diagram — tabbed with the vector pane.
-    Circle,
-    /// The differential diagram.
-    Differential,
-    /// The frequency diagram — docked below the tab group.
-    Frequency,
 }
 
 /// The application title: the caption of the main window and of every message box.
@@ -305,17 +292,6 @@ pub enum ValueMode {
     Rms,
     /// First harmonic — fundamental DFT magnitude at the cursor.
     FirstHarmonic,
-}
-
-/// Time-axis unit (the time ruler's context menu).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimeUnit {
-    Micro,
-    Milli,
-    Sec,
-    /// Time of day from the record's start stamp.
-    Absolute,
-    Samples,
 }
 
 /// Per-channel display state for a document.
