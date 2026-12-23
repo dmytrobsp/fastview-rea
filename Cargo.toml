@@ -18,6 +18,12 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# Test builds only (`cargo test`; `cargo build` / `cargo run` are not affected): our own test targets at opt-level 1.
+# The printing / raster tests were minutes long unoptimised. Not 2: it changes the last bit of a sine in
+# fvb-core's trig test. Measured in docs/agents/workflow.md.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "thin"
