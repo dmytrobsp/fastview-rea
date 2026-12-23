@@ -3,26 +3,37 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; milestone 0.10.0 open).
+Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; the next milestone «Порядок у коді» agreed).
 
 ## Latest release
 
-- **v0.9.0**, 2026-12-18: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.9.0). Linux
-  x86-64 and Windows x86-64 archives (no macOS: no runner, #444).
-  - **Several diagrams per type** (#156, #426, #434):
-    - the buttons add clean diagrams;
-    - diagrams are numbered 1…N and are all equal;
-    - the record's channel choice belongs to diagram 1;
-    - with several diagrams of a type, the channel menu gets a per-diagram submenu.
-  - **Diagram windows outside the program on Windows** (#156, #423): full windows with their own taskbar button. You
-    drag them out and back, the visor keys work in them, and the title bar is white.
-  - **Circle and differential diagrams** (#424): the plot is clipped to the grid, a right-drag zooms exactly to the
-    rectangle, a middle-drag pans, and the labels never overlap.
-  - **Visor keys** (#425) scroll the view.
-  - **The maintainer's fixes for 0.8.0** (#405–#409, #418).
-  - 15 issues in all.
+- **v0.10.0**, 2026-12-23: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.0). Linux
+  x86-64 and Windows x86-64 archives; macOS runs in CI when GitHub assigns a runner (#444).
+  - **CASTOR stands alone** (#446): the documents, the code, the tests and the tools describe CASTOR only. Old
+    releases carry neutral notes and `castor-*` archives.
+  - **Channel names** (#453, #469): bold, italic and underline, with a name colour. The format is plain by default,
+    saved in `.set` and printed. «Канали» has name-colour and curve-colour columns and a «Форматування» toggle that
+    remembers its state.
+  - **Lane lines** (#454): the lane borders, the panel divider and the other full-width horizontal separators are
+    black; the grid stays grey and the zero lines are unchanged.
+  - **Each tab group keeps its own** lane height, ruler unit and grid (#464); a panel-width drag in the other group
+    no longer changes the active document (#456).
+  - **Undo** for lane heights, lane order, the panel width and the document-wide vertical zoom (#394), for a comment
+    dropped with its channel (#414), and for «Налаштування з файлу…» as one step; a file with no settings changes
+    nothing (#478).
+  - **COMTRADE 1999 / 2013** (#465): FLOAT32 and every data-file type in any case, the standard's time axis, missing
+    samples held at the previous value, a day-first 1999 date, `.cff` fixes, digital-only records. The rules are in
+    [comtrade.md](comtrade.md).
+  - **Diagrams**: values tables fit a narrow window (#445); a power-only circle plane zooms (#431); the printout does
+    not depend on the display scale (#370); whole-pixel lines off Windows (#383).
+  - **Outside diagram windows**: no snap preview at a screen edge (#432); a click on a disabled window brings the
+    dialog forward (#433); menus keep to their monitor (#436).
+  - **Dialogs** fit a 768-px screen and Tab scrolls to the focused control (#460); language files may reorder the
+    parts of a message and reload without a restart (#375, #387).
+  - **Tooltips** fit their frame (#473). Small fixes: #386, #396, #401, #420, #438.
+  - **Safety**: no test can open a folder, a URL or a process, or write the user's settings folder.
+- v0.9.0, 2026-12-18: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.9.0).
 - v0.8.0, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0).
-- v0.7.3, 2026-12-03: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.7.3).
 
 ## Where the program stands
 
@@ -31,29 +42,35 @@ Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; milestone 0.10.0 open).
 - What CASTOR does not do, or does only in part, is in [KNOWN-LIMITS.md](KNOWN-LIMITS.md).
 - Windows runs of ours: the testbox clones (`tools/vm/clone.sh`) on a Linux host, and local Hyper-V clones
   (`tools/vm/hyperv.ps1`, with a GPU-P option) on a Windows host ([agents/windows-testing.md](agents/windows-testing.md)).
+- Tests never reach the real settings folder or start a process: all such calls go through one choke point
+  (`shell.rs`), and `clippy.toml` bans the direct calls.
 
 ## In flight
 
-- **Milestone 0.10.0** (2026-12-18): the project describes CASTOR alone, as an independent program (#446) — the
-  documents, the code's comments and tests, the tools; and diagram values tables that fit a narrow window (#445).
-- **Also next: faster gates without losing quality.**
-  - Measure each step of `tools/gates.sh`.
-  - While a unit is being built, run only its module's tests.
-  - Share a compile cache between worktrees, and try cargo-nextest.
-  - The full suite stays at each merge and in CI.
+- No milestone is open. **Next, agreed with the maintainer on 2026-12-23: «Порядок у коді»**, a refactoring milestone
+  with no behaviour change, from the architecture review at the end of 0.10.0. Its first units make the gates faster:
+  the publish guard in one pass, an optimised test build profile, nextest and a shared compile cache. Then a layer of
+  shared widgets, and splits of `App`, `lanes_ui`, `plane_ui` and the long dialogs. Every unit is proven by the
+  existing tests and goldens unchanged. The issues are filed when the milestone opens.
 - The repository rename to `castor` is the owner's action. The old-name links that remain after it are #388.
 
 ## Next topics
 
-- **Follow-ups from 0.9.0:**
-  - a power-only circle plane does not zoom (#431);
-  - the snap preview shows with an edge marker (#432);
-  - a click on a disabled outside window (#433);
-  - menus in an outside window use the main window's work area (#436);
-  - a shared temp folder in one test (#437);
-  - the scale drop-down on a fast double press (#438);
-  - what #156 left: other panes outside, Linux / macOS, menus past the window (#439).
-- **Layout follow-ups (filed during 0.8.0):**
+In the maintainer's order: bugs, then improvements of existing functions, then new features.
+
+- **Bugs:**
+  - the finder's and add-formula's tree keeps its own focus, so Tab does not scroll it (#472);
+  - a vector diagram's legend is cut off in a narrow pane (#482; the maintainer redesigns the diagram layouts);
+  - the deferred minor review findings of 0.10.0 (#481).
+- **Improvements of existing functions:**
+  - apply the analog channels' skew (#467);
+  - show the 2013 time quality and the leap-second indicator (#468);
+  - soft 1-point chrome lines off Windows at a fractional scale (#474);
+  - undo keeps a full copy of the record's samples for every step (#480, needs a design and the maintainer);
+  - the rectangle zoom, the reset size and the level line (#358, needs the maintainer);
+  - Ctrl+A, Delete and copy / paste in the transformation-ratio cells (#286);
+  - anti-aliased waveforms that keep every sample exact (#89).
+- **New features:**
   - the functions behind the disabled ribbon buttons:
     - the DFT window (#349);
     - the visible range (#350);
@@ -64,20 +81,12 @@ Last rewritten: 2026-12-18 (CASTOR 0.9.0 released; milestone 0.10.0 open).
     - the relay-protection analysis window (#356);
   - the extra time axis (#357);
   - the File menu (#359);
-  - the rectangle zoom, the reset size and the level line (#358);
-  - ribbon keytips (#360).
-- **Small follow-ups:**
-  - composed messages in language files (#375);
-  - the stat labels' fit (#371);
-  - printing diagram pages independently of the display scale (#370);
-  - whole-pixel lines off Windows (#383);
-  - undo for lane heights, order and the panel width (#394);
-  - a drag waiting after a right-click tab switch (#396);
-  - the scroll bar's menu (#401);
-  - undo of comments (#414);
-  - #420.
-- **Then:** anti-aliased waveforms that keep every sample exact (#89).
-- **Also in `later`:** #286 and #39.
+  - ribbon keytips (#360);
+  - the finder's shell namespace and icons on Windows (#39);
+  - **an own characteristic library system with an editor** (#447);
+  - **what #156 left: other panes outside, Linux / macOS, menus past the window** (#439).
+- Open questions for the maintainer: delete the branch `m/0.9.0/spike`; the repository description (an admin action);
+  the repository rename (#388).
 - The Hyper-V base's evaluation expires about 2027-02-24. Rebuild it with `tools/vm/hyperv-base.ps1` before then.
 
 ## Where things live
