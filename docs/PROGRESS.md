@@ -8,7 +8,8 @@ Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; the next milestone «Пор�
 ## Latest release
 
 - **v0.10.0**, 2026-12-23: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.0). Linux
-  x86-64 and Windows x86-64 archives; macOS runs in CI when GitHub assigns a runner (#444).
+  x86-64, Windows x86-64 and macOS universal archives. CI skips a macOS leg that GitHub gives no runner, and releases
+  without it (#444).
   - **CASTOR stands alone** (#446): the documents, the code, the tests and the tools describe CASTOR only. Old
     releases carry neutral notes and `castor-*` archives.
   - **Channel names** (#453, #469): bold, italic and underline, with a name colour. The format is plain by default,
