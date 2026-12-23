@@ -179,10 +179,11 @@ impl SetTree {
     /// error is swallowed and loads nothing. A non-empty root replaces the
     /// whole tree; an empty one falls back to the INI reading
     /// (`[section]` lines and `key=value` lines), which merges into the
-    /// tree as it is.
+    /// tree as it is. Returns whether anything was read: a non-empty root, or a
+    /// `[section]` line (a key is read only within a section).
     // `chunks_exact(2)` is portable; the suggested `as_chunks` would raise the MSRV.
     #[allow(clippy::chunks_exact_to_as_chunks)]
-    pub fn load_bytes(&mut self, bytes: &[u8]) {
+    pub fn load_bytes(&mut self, bytes: &[u8]) -> bool {
         let wide = bytes.get(2..).unwrap_or_default();
         let units: Vec<u16> = wide.chunks_exact(2).map(|c| u16::from_le_bytes([c[0], c[1]])).collect();
         let text = String::from_utf16_lossy(&units);
@@ -192,17 +193,18 @@ impl SetTree {
                 for c in &root.children {
                     self.sections.entry(c.get("name", "")).or_default().merge_xml(c);
                 }
-                return;
+                return true;
             }
         }
-        self.load_ini(&crate::comtrade::decode_bytes(bytes, crate::comtrade::Encoding::Cp1251));
+        self.load_ini(&crate::comtrade::decode_bytes(bytes, crate::comtrade::Encoding::Cp1251))
     }
 
     /// The INI fallback (`fgetws` lines; `"[%[^]]"` selects or
     /// creates a section, `"%[^=\n\r]=%[^\n\r"` with a non-empty key sets a
-    /// value; lines before any section are dropped).
-    fn load_ini(&mut self, text: &str) {
+    /// value; lines before any section are dropped). Returns whether a section line was read.
+    fn load_ini(&mut self, text: &str) -> bool {
         let mut cur: Option<String> = None;
+        let mut read = false;
         for line in text.split('\n') {
             let line = line.trim_end_matches('\r');
             if let Some(rest) = line.strip_prefix('[') {
@@ -210,6 +212,7 @@ impl SetTree {
                 if !name.is_empty() {
                     self.section_mut(&name);
                     cur = Some(name);
+                    read = true;
                 }
                 continue;
             }
@@ -221,24 +224,27 @@ impl SetTree {
                 self.section_mut(s).set_str(k, v);
             }
         }
+        read
     }
 
     /// Read a file as the record loader does: `path` when it exists, else
     /// the path minus its last three characters + `ini`. A
-    /// missing file loads nothing (the parser swallows the open error).
-    pub fn load_path(&mut self, path: &std::path::Path) {
+    /// missing file loads nothing (the parser swallows the open error). Returns whether settings were read: false for
+    /// a file that cannot be read and for one that holds none ([`SetTree::load_bytes`]).
+    pub fn load_path(&mut self, path: &std::path::Path) -> bool {
         let p = if path.exists() {
             path.to_path_buf()
         } else {
             let s = path.to_string_lossy();
             let n = s.chars().count();
             if n <= 3 {
-                return;
+                return false;
             }
             std::path::PathBuf::from(format!("{}ini", s.chars().take(n - 3).collect::<String>()))
         };
-        if let Ok(b) = std::fs::read(p) {
-            self.load_bytes(&b);
+        match std::fs::read(p) {
+            Ok(b) => self.load_bytes(&b),
+            Err(_) => false,
         }
     }
 }
@@ -859,15 +865,21 @@ mod tests {
         let mut t = SetTree::default();
         t.section_mut("Keep").set_int("a", 1);
         // A syntax error is swallowed: nothing loaded, the tree as it was.
-        t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"X\" a=1/></settings>"));
+        assert!(!t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"X\" a=1/></settings>")));
         assert!(t.section("Keep").is_some() && t.section("X").is_none());
         // A legacy ini (single-byte) fails the XML reading and is merged.
-        t.load_bytes(b"[Oscillogram]\r\nDiscretisationFrequensy=1000\r\nnokey\r\n=v\r\n");
+        assert!(t.load_bytes(b"[Oscillogram]\r\nDiscretisationFrequensy=1000\r\nnokey\r\n=v\r\n"));
         assert_eq!(t.section("Oscillogram").unwrap().get_int("DiscretisationFrequensy", 0), 1000);
         assert!(t.section("Keep").is_some());
         // A non-empty XML root replaces the whole tree.
-        t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Y\"/></settings>"));
+        assert!(t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Y\"/></settings>")));
         assert!(t.section("Keep").is_none() && t.section("Y").is_some());
+        // Nothing read: no bytes, an empty root, text with no section line (a record's `.cfg`).
+        let before = t.clone();
+        for b in [Vec::new(), settree::utf16le_crlf("<settings/>"), b"Station,Dev,1999\r\n3,2A,1D\r\nkey=value\r\n".to_vec()] {
+            assert!(!t.load_bytes(&b));
+            assert_eq!(t, before);
+        }
     }
 
     #[test]

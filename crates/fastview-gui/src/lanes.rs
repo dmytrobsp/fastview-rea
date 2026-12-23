@@ -9282,7 +9282,7 @@ ASCII
     }
 
     /// #394: an undo of a lane step gives back only the lanes that step changed: a height set outside the history
-    /// since (here directly, as a `.set` load does) stays, and an undo of a record step leaves the lanes alone.
+    /// since (here directly) stays, and an undo of a record step leaves the lanes alone.
     #[test]
     fn a_lane_steps_undo_touches_only_its_own_lanes() {
         crate::dpi::set(96);
