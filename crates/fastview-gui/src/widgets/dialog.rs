@@ -63,9 +63,13 @@ pub fn frame_outline(p: &egui::Painter, r: Rect) {
     outline(p, r, 0.0, BORDER);
 }
 
+/// The flash of [`Forward::Flash`] and of our dialog's [`Forward::Attention`]: how many times the title bar
+/// flashes, and how fast (ms per flash).
+pub const FLASH: (u32, u32) = (4, 70);
+
 /// A dialog of ours calling for attention (#433: a press on a disabled outside diagram window while it is up and
 /// CASTOR is in front): its caption alternates between inactive (grey) and active, as Windows flashes a system
-/// dialog's title bar — [`crate::views::outside::FLASH`]: 4 times 70 ms grey, each followed by 70 ms active.
+/// dialog's title bar — [`FLASH`]: 4 times 70 ms grey, each followed by 70 ms active.
 pub fn attention_key() -> egui::Id {
     egui::Id::new("fv_dlg_attention")
 }
@@ -80,7 +84,7 @@ pub fn call_attention(ctx: &egui::Context) {
 /// `elapsed` seconds into the attention: the caption grey (`Some(true)`), active (`Some(false)`), or the attention
 /// over (`None`).
 pub fn attention_dim(elapsed: f64) -> Option<bool> {
-    let (n, ms) = crate::views::outside::FLASH;
+    let (n, ms) = FLASH;
     let step = f64::from(ms) / 1000.0;
     if !(0.0..f64::from(2 * n) * step).contains(&elapsed) {
         return None;
@@ -93,7 +97,7 @@ fn attention_now(ctx: &egui::Context) -> bool {
     let Some(since) = ctx.data(|d| d.get_temp::<f64>(attention_key())) else { return false };
     let elapsed = ctx.input(|i| i.time) - since;
     let Some(dim) = attention_dim(elapsed) else { return false };
-    let step = f64::from(crate::views::outside::FLASH.1) / 1000.0;
+    let step = f64::from(FLASH.1) / 1000.0;
     ctx.request_repaint_after(std::time::Duration::from_secs_f64((step - elapsed % step).max(0.005)));
     dim
 }
