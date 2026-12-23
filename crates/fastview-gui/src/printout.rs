@@ -15,6 +15,9 @@ use crate::i18n::{tr, tr_args};
 use crate::lanes::{self, OscView, Row};
 use crate::oscgeom as g;
 use crate::raster::{self, Canvas, RasterParts};
+pub(crate) use crate::raster::Device;
+#[cfg(test)]
+use crate::raster::{slice_band_rows, SLICE_BAND_PX};
 use crate::scene::{self, Layer, Scene, Target};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
@@ -94,37 +97,12 @@ impl PageSetup {
     }
 }
 
-/// A print target: the printable area in device pixels, its resolution and
-/// where it sits on the sheet (PDF placement).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Device {
-    pub w: usize,
-    pub h: usize,
-    pub dpi: f32,
-    pub sheet_mm: (f32, f32),
-    pub offset: (usize, usize),
-}
-
+/// The print target's methods that take a page setup (the target itself, [`Device`], is the rasteriser's).
 impl Device {
     /// The whole sheet as the printable area (PDF, the CUPS spooler and the
     /// preview).
     pub fn sheet(setup: &PageSetup, dpi: f32) -> Device {
         Device::paper(setup.sheet_mm(), dpi)
-    }
-
-    /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
-    pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
-        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }
-    }
-
-    /// A sheet of `sheet` mm (oriented) whose printable area is inside the
-    /// hardware margins `m` (l, t, r, b mm, oriented): the page is laid out
-    /// on that area (the printer DC's origin, GDI's HORZRES / VERTRES).
-    pub fn printable(sheet: (f32, f32), m: [f32; 4], dpi: f32) -> Device {
-        let px = |mm: f32| (mm / 25.4 * dpi).round() as usize;
-        let (l, t) = (px(m[0]), px(m[1]));
-        let (w, h) = (px(sheet.0).saturating_sub(l + px(m[2])).max(1), px(sheet.1).saturating_sub(t + px(m[3])).max(1));
-        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
     }
 
     /// The margin rectangle R in device pixels (margins in
@@ -133,19 +111,6 @@ impl Device {
         let px = |hmm: i32| hmm as f32 / 100.0 / 25.4 * self.dpi;
         let [l, t, r, b] = s.margins.map(px);
         Rect::from_min_max(Pos2::new(l.round(), t.round()), Pos2::new((self.w as f32 - r).round(), (self.h as f32 - b).round()))
-    }
-
-    /// Printer pixels per layout pixel: a page is laid out at 100 % (96 dpi), whatever the screen's display scale,
-    /// so the same page prints the same at 100 % and 165 %.
-    pub fn k(&self) -> f32 {
-        self.dpi / 96.0
-    }
-
-    /// The same printable area on the same sheet at another resolution.
-    pub fn at_dpi(&self, dpi: f32) -> Device {
-        let k = dpi / self.dpi;
-        let px = |v: usize| (v as f32 * k).round() as usize;
-        Device { w: px(self.w).max(1), h: px(self.h).max(1), dpi, sheet_mm: self.sheet_mm, offset: (px(self.offset.0), px(self.offset.1)) }
     }
 }
 
@@ -288,11 +253,6 @@ pub(crate) fn report_line() -> String {
     tr("print-footer")
 }
 
-/// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
-/// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
-/// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
-pub(crate) const SLICE_BAND_PX: f32 = 16_000_000.0;
-
 /// The most pixels the supersampled raster of a whole slice more than four times taller than wide may have, over all
 /// its bands (time, not memory: about eight bands). A margin rectangle a few pixels wide plans a slice thousands of
 /// times taller than the page; past this the supersampling gives way below a pixel a point.
@@ -310,12 +270,6 @@ fn slice_oversample(size: Vec2, k: f32) -> f32 {
     }
     let area = (size.x * size.y * k * k).max(1.0);
     ss.min((SLICE_RASTER_MAX_PX / area).sqrt().floor().max(1.0))
-}
-
-/// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
-/// `band_px` (one row at least).
-pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
-    ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
 
 /// The resolution of the previews (ours, the print window's and the page setup's sample): a page is laid out on its

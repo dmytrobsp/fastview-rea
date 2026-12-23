@@ -78,7 +78,7 @@ impl Canvas {
     }
 
     /// The page placed on the device's whole sheet at its printable area.
-    pub fn on_sheet(self, dev: &crate::printout::Device) -> Canvas {
+    pub fn on_sheet(self, dev: &Device) -> Canvas {
         let (sw, sh) = ((dev.sheet_mm.0 / 25.4 * dev.dpi).round() as usize, (dev.sheet_mm.1 / 25.4 * dev.dpi).round() as usize);
         if dev.offset == (0, 0) && (sw, sh) == (self.w, self.h) {
             return self;
@@ -403,9 +403,9 @@ fn draw_poly(acc: &mut [[f32; 3]], w: usize, h: usize, poly: &Poly, clip: Rect, 
         .iter()
         .map(|r| r.iter().map(|q| [q.x * ppp + shift.x, q.y * ppp + shift.y]).collect())
         .collect();
-    let spans = crate::diagram::scanline_spans(&rings, cy0 as i32, cy1 as i32);
+    let spans = scanline_spans(&rings, cy0 as i32, cy1 as i32);
     let c = poly.fill.to_array().map(|v| f32::from(v) / 255.0);
-    for (y, a, b) in crate::diagram::region_runs(&spans) {
+    for (y, a, b) in region_runs(&spans) {
         for x in i64::from(a).max(cx0)..i64::from(b).min(cx1) {
             let dst = &mut acc[y as usize * w + x as usize];
             for i in 0..3 {
@@ -502,7 +502,7 @@ impl Layer {
         let mut img = Canvas::white(w, h);
         if ss > 1.0 {
             let w_ras = px_round(self.size.x * k * ss);
-            let rows = crate::printout::slice_band_rows(w_ras, ss, band_px);
+            let rows = slice_band_rows(w_ras, ss, band_px);
             for a in (0..h).step_by(rows) {
                 let b = (a + rows).min(h);
                 let bh = px_round((b - a) as f32 / k * ppp);
@@ -604,7 +604,7 @@ impl Scene {
                     }
                     continue;
                 }
-                l.smoothed(ss as f32).rasterise_onto(&mut big, crate::printout::SLICE_BAND_PX);
+                l.smoothed(ss as f32).rasterise_onto(&mut big, SLICE_BAND_PX);
             }
             if ss == 1 {
                 big
@@ -617,7 +617,7 @@ impl Scene {
     /// The page's picture: the layers drawn bottom first onto a white canvas of the page's size.
     #[cfg(test)]
     pub fn rasterise(&self) -> Canvas {
-        self.rasterise_banded(crate::printout::SLICE_BAND_PX)
+        self.rasterise_banded(SLICE_BAND_PX)
     }
 
     /// [`Scene::rasterise`] with the bound of one band of an oversampled layer's raster given (tests draw a layer in
@@ -711,6 +711,100 @@ fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: R
                 }
             }
         }
+    }
+}
+
+/// Horizontal spans `(y, x0, x1)` covering the even-odd interior of `rings`
+/// (screen coordinates) on the pixel rows `y0..y1`, sampled at row centres —
+/// the fill of a GDI region clipped to itself.
+pub fn scanline_spans(rings: &[Vec<[f32; 2]>], y0: i32, y1: i32) -> Vec<(i32, f32, f32)> {
+    let mut out = Vec::new();
+    let mut xs: Vec<f32> = Vec::new();
+    for y in y0..y1 {
+        let yc = y as f32 + 0.5;
+        xs.clear();
+        for ring in rings {
+            let n = ring.len();
+            if n < 3 {
+                continue;
+            }
+            for k in 0..n {
+                let [ax, ay] = ring[k];
+                let [bx, by] = ring[(k + 1) % n];
+                if (ay <= yc) != (by <= yc) {
+                    xs.push(ax + (yc - ay) / (by - ay) * (bx - ax));
+                }
+            }
+        }
+        xs.sort_by(|a, b| a.total_cmp(b));
+        for p in xs.as_chunks::<2>().0 {
+            if p[1] > p[0] {
+                out.push((y, p[0], p[1]));
+            }
+        }
+    }
+    out
+}
+
+/// The pixels of a region from `spans` (scanline_spans' rows) as (row,
+/// first, end) runs: a pixel in when its centre is.
+pub fn region_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
+    spans
+        .iter()
+        .filter_map(|&(y, x0, x1)| {
+            let (a, b) = ((x0 - 0.5).ceil() as i32, (x1 - 0.5).ceil() as i32);
+            (b > a).then_some((y, a, b))
+        })
+        .collect()
+}
+
+/// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
+/// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
+/// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
+pub(crate) const SLICE_BAND_PX: f32 = 16_000_000.0;
+/// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
+/// `band_px` (one row at least).
+pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
+    ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
+}
+/// A print target: the printable area in device pixels, its resolution and
+/// where it sits on the sheet (PDF placement).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Device {
+    pub w: usize,
+    pub h: usize,
+    pub dpi: f32,
+    pub sheet_mm: (f32, f32),
+    pub offset: (usize, usize),
+}
+
+impl Device {
+    /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
+    pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
+        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }
+    }
+
+    /// A sheet of `sheet` mm (oriented) whose printable area is inside the
+    /// hardware margins `m` (l, t, r, b mm, oriented): the page is laid out
+    /// on that area (the printer DC's origin, GDI's HORZRES / VERTRES).
+    pub fn printable(sheet: (f32, f32), m: [f32; 4], dpi: f32) -> Device {
+        let px = |mm: f32| (mm / 25.4 * dpi).round() as usize;
+        let (l, t) = (px(m[0]), px(m[1]));
+        let (w, h) = (px(sheet.0).saturating_sub(l + px(m[2])).max(1), px(sheet.1).saturating_sub(t + px(m[3])).max(1));
+        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
+    }
+
+    /// Printer pixels per layout pixel: a page is laid out at 100 % (96 dpi), whatever the screen's display scale,
+    /// so the same page prints the same at 100 % and 165 %.
+    pub fn k(&self) -> f32 {
+        self.dpi / 96.0
+    }
+
+    /// The same printable area on the same sheet at another resolution.
+    pub fn at_dpi(&self, dpi: f32) -> Device {
+        let k = dpi / self.dpi;
+        let px = |v: usize| (v as f32 * k).round() as usize;
+        Device { w: px(self.w).max(1), h: px(self.h).max(1), dpi, sheet_mm: self.sheet_mm, offset: (px(self.offset.0), px(self.offset.1)) }
     }
 }
 
