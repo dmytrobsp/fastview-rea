@@ -441,5 +441,90 @@ class History(unittest.TestCase):
             self.assertEqual(pg.main(), 0)
 
 
+def check_commits_one_by_one(rev_args, problems):
+    """The guard's first way of reading history, kept as the reference: a few git processes for each commit."""
+    for c in pg.git("rev-list", *rev_args).split():
+        meta = pg.git("show", "-s", "--format=%ae%n%ce%n%B", c)
+        a, cm, body = meta.split("\n", 2)
+        short = c[:9]
+        for who, e in (("author", a), ("committer", cm)):
+            if not pg.email_ok(e):
+                problems.append(f"{short}: {who} email is not approved")
+        for m in pg.EMAIL.finditer(body):
+            if not pg.email_ok(m.group(0)):
+                problems.append(f"{short}: commit message contains a non-approved email")
+        for row in pg.git("diff-tree", "-r", "--root", "--no-commit-id", "--diff-filter=AMR", "-z", c).split("\0:"):
+            parts = row.lstrip(":").split("\0")
+            if len(parts) >= 2 and parts[0]:
+                blob, path = parts[0].split()[3], parts[1]
+                size = int(pg.git("cat-file", "-s", blob).strip()) if set(blob) != {"0"} else None
+                pg.check_path(path, size, short, problems)
+        pg.check_added_lines(pg.git("show", *pg.PATCH, "--format=", "-U0", c), short, problems)
+
+
+class Commits(unittest.TestCase):
+    """check_commits (one pass over the history) finds what the commit-by-commit reading finds, on a repository with
+    one commit for each kind of violation."""
+
+    def test_one_pass_equals_commit_by_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.name", "test")
+            git(repo, "config", "user.email", "noreply@anthropic.com")
+            git(repo, "config", "commit.gpgsign", "false")
+            git(repo, "config", "core.hooksPath", os.devnull)
+
+            def commit(msg, files=None, *extra, **env):
+                for name, data in (files or {}).items():
+                    path = repo / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+                git(repo, "add", "-A")
+                subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", *extra, "-m", msg],
+                               check=True, capture_output=True, env=dict(os.environ, **env))
+
+            commit("clean root", {"a.txt": "clean\n"})
+            commit("a forbidden path", {"dumps/x.txt": "x\n", "bin/tool.exe": "MZ"})
+            commit("an oversized blob", {"big.bin": b"\0" * (pg.MAX_BYTES + 1)})
+            commit("a pseudocode line", {"p.c": "int x;\nundefined4 local_8;\n"})
+            commit("an objdump line", {"o.txt": "  401000:\t55 48 89 e5\n"})
+            commit("a wrong author", {"e.txt": "e\n"}, "--author=Somebody <somebody@example.org>")
+            commit("a wrong committer", {"f.txt": "f\n"}, GIT_COMMITTER_EMAIL="somebody@example.org")
+            commit("a wrong email, mail me at somebody@example.org", {"g.txt": "g\n"})
+            commit(f"a dropped name: {PROGRAM_CASED}", {f"{PROGRAM}.md": f"{PROGRAM_CASED}\n"})
+            git(repo, "mv", "p.c", "q.c")
+            commit("a rename keeps its lines")
+            git(repo, "rm", "-q", "a.txt")
+            commit("a deletion")
+            commit("an empty commit")
+            git(repo, "branch", "side", "HEAD~3")
+            git(repo, "switch", "-q", "side")
+            commit("on the side", {"side.c": "in_" + "ECX = 1;\n"})
+            git(repo, "switch", "-q", "main")
+            commit("main moves", {"m.txt": "m\n"})
+            git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+            git(repo, "switch", "-q", "-c", "other", "HEAD~1")
+            commit("other", {"m.txt": "other\n", "t.txt": "t\n"})
+            git(repo, "switch", "-q", "main")
+            commit("main edits the same file", {"m.txt": "main\n"})
+            subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-ff", "other"], capture_output=True)
+            commit("conflict resolved", {"m.txt": "Ordinal" + "_3(x)\n"})
+
+            cwd = os.getcwd()
+            os.chdir(repo)
+            try:
+                for revs in (["--all"], ["main~4..main"], ["side"]):
+                    with self.subTest(revs=revs):
+                        old, new = [], []
+                        check_commits_one_by_one(revs, old)
+                        pg.check_commits(revs, new)
+                        self.assertEqual(new, old)
+                        if revs == ["--all"]:
+                            self.assertGreaterEqual(len(old), 9)
+            finally:
+                os.chdir(cwd)
+
+
 if __name__ == "__main__":
     unittest.main()

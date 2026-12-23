@@ -39,6 +39,8 @@ within a pushed range, are not its business.
 """
 import functools
 import hashlib
+import io
+import itertools
 import re
 import subprocess
 import sys
@@ -353,25 +355,80 @@ def check_staged(problems):
                 paths=git("diff", "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
 
 
+def git_stream(*args):
+    """git's output as lines, read as it is written (the history's patches are too big to hold at once), decoded like
+    git(): universal newlines, bytes that are not UTF-8 kept as surrogates. Raises when git fails."""
+    p = subprocess.Popen(["git", "-c", "core.quotePath=false", *args], stdout=subprocess.PIPE)
+    out = io.TextIOWrapper(p.stdout, encoding="utf-8", errors="surrogateescape")
+    for line in out:
+        yield line.rstrip("\n")
+    out.close()
+    if p.wait():
+        raise subprocess.CalledProcessError(p.returncode, args)
+
+
+def blob_sizes(blobs):
+    """{blob id: size in bytes} read with one `git cat-file --batch-check`; an id that is no blob (a gitlink's commit)
+    is left out."""
+    ids = sorted(set(blobs))
+    if not ids:
+        return {}
+    r = subprocess.run(["git", "cat-file", "--batch-check"], input="".join(i + "\n" for i in ids), check=True,
+                       capture_output=True, encoding="utf-8")
+    sizes = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(" ")
+        if len(parts) == 3 and parts[1] == "blob":
+            sizes[parts[0]] = int(parts[2])
+    return sizes
+
+
+def commit_changes(rev_args):
+    """{commit: [(blob id, path)]} for the files each commit adds, modifies or renames, in one `git log --raw -z`."""
+    changes, cur, tokens = {}, None, git("log", *rev_args, "--raw", "-z", "--no-abbrev", "--no-renames", "--root",
+                                         "--diff-filter=AMR", "--format=%x01%H", "--").split("\0")
+    i = 0
+    while i < len(tokens):
+        t = tokens[i].lstrip("\n")
+        if t.startswith("\x01"):
+            cur = changes.setdefault(t[1:], [])
+            i += 1
+        elif t.startswith(":") and i + 1 < len(tokens):
+            cur.append((t.split(" ")[3], tokens[i + 1]))
+            i += 2
+        else:
+            i += 1
+    return changes
+
+
 def check_commits(rev_args, problems):
-    for c in git("rev-list", *rev_args).split():
-        meta = git("show", "-s", "--format=%ae%n%ce%n%B", c)
-        a, cm, body = meta.split("\n", 2)
-        short = c[:9]
+    """Every commit of REV_ARGS: its author, committer and message, the paths and sizes of its files, and its added
+    lines. Four git processes in all (messages, file lists, patches, sizes), not a few per commit."""
+    meta = git("log", *rev_args, "-z", "--format=%H%x00%ae%x00%ce%x00%B", "--").split("\0")
+    commits = [(meta[i], meta[i + 1], meta[i + 2], meta[i + 3]) for i in range(0, len(meta) - 3, 4)]
+    changes = commit_changes(rev_args)
+    sizes = blob_sizes(blob for files in changes.values() for blob, _ in files if set(blob) != {"0"})
+    found = {c: [] for c, *_ in commits}
+    patch_args = ("log", *rev_args, "--cc", "-p", *PATCH, "-U0", "--root", "--format=%x01%H", "--")
+    cur, lines = None, []
+    for line in itertools.chain(git_stream(*patch_args), ["\x01"]):
+        if line.startswith("\x01"):
+            if cur in found:
+                check_added_lines("\n".join(lines), cur[:9], found[cur])
+            cur, lines = line[1:], []
+        else:
+            lines.append(line)
+    for c, a, cm, body in commits:
+        short, mine = c[:9], []
         for who, e in (("author", a), ("committer", cm)):
             if not email_ok(e):
-                problems.append(f"{short}: {who} email is not approved")
+                mine.append(f"{short}: {who} email is not approved")
         for m in EMAIL.finditer(body):
             if not email_ok(m.group(0)):
-                problems.append(f"{short}: commit message contains a non-approved email")
-        for row in git("diff-tree", "-r", "--root", "--no-commit-id", "--diff-filter=AMR", "-z", c).split("\0:"):
-            parts = row.lstrip(":").split("\0")
-            if len(parts) >= 2 and parts[0]:
-                fields = parts[0].split()
-                blob, path = fields[3], parts[1]
-                size = int(git("cat-file", "-s", blob).strip()) if set(blob) != {"0"} else None
-                check_path(path, size, short, problems)
-        check_added_lines(git("show", *PATCH, "--format=", "-U0", c), short, problems)
+                mine.append(f"{short}: commit message contains a non-approved email")
+        for blob, path in changes.get(c, []):
+            check_path(path, sizes.get(blob), short, mine)
+        problems.extend(mine + found[c])
 
 
 def main():
