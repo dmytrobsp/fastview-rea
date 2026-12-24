@@ -16,7 +16,7 @@ use eframe::egui::{self, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 /// room the bar has beyond its painted end, under the frame: the oscillogram's
 /// vertical bar, 16 px wide, shows 5 rows below its arrow where it has 6 at the
 /// top (#280; a 17 px bar was the first guess of that).
-pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
+fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, enabled: bool, hidden_end: f32) {
     let glyph = if enabled { crate::theme::SCROLL_THUMB } else { crate::theme::SCROLL_OFF };
     let k = crate::dpi::dpi() as f32 / 96.0;
     let thick = if horizontal { rect.height() } else { rect.width() };
@@ -43,6 +43,57 @@ pub(crate) fn paint_hot_arrows(p: &egui::Painter, rect: Rect, horizontal: bool, 
             })
             .collect();
         p.add(Shape::convex_polygon(pts, glyph, Stroke::NONE));
+    }
+}
+
+/// What a scroll bar's painter ([`paint_scroll_bar`]) draws besides the track: worked out by the bar's own code, since
+/// the window bars and the planes' bars place their thumbs each in their own way.
+pub(crate) struct BarPaint {
+    pub horizontal: bool,
+    /// The pointer is over the bar: its arrows show and the thumb is the 6 px rounded one.
+    pub hot: bool,
+    /// There is something to scroll: the arrows' gray.
+    pub enabled: bool,
+    /// The room beyond the bar's painted end ([`paint_hot_arrows`]).
+    pub hidden_end: f32,
+    /// The thumb as painted, [`thumb_thickness`] thick across the bar; `None` on a bar that shows none.
+    pub thumb: Option<Rect>,
+    /// The idle thumb's body is drawn over its whole length, under its two paler end rows (the window bars), or only
+    /// between them (the planes' bars).
+    pub body_under_ends: bool,
+}
+
+/// How thick a thumb is painted, across the bar.
+pub(crate) fn thumb_thickness(hot: bool) -> f32 {
+    if hot {
+        6.0
+    } else {
+        2.0
+    }
+}
+
+/// Paints a scroll bar in the Windows 11 look, the window bars ([`scrollbar`]) and the planes' (`diagram_ui`) alike:
+/// a (240) track; idle, the arrows hidden (their room kept) and the thumb a 2 px (133, 133, 133) line, its first and
+/// last rows paler (147; #312); under the pointer, the arrows (no box) and a 6 px rounded thumb.
+pub(crate) fn paint_scroll_bar(p: &egui::Painter, track: Rect, bar: &BarPaint) {
+    p.rect_filled(track, 0.0, crate::theme::SCROLL_TRACK);
+    if bar.hot {
+        paint_hot_arrows(p, track, bar.horizontal, bar.enabled, bar.hidden_end);
+    }
+    let Some(thumb) = bar.thumb else { return };
+    if bar.hot {
+        p.rect_filled(thumb, 3.0, crate::theme::SCROLL_THUMB);
+        return;
+    }
+    let w = thumb_thickness(false);
+    let (end, last, along) = if bar.horizontal {
+        (Vec2::new(1.0, w), Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, 0.0))
+    } else {
+        (Vec2::new(w, 1.0), Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(0.0, 1.0))
+    };
+    p.rect_filled(if bar.body_under_ends { thumb } else { thumb.shrink2(along) }, 0.0, crate::theme::SCROLL_THUMB);
+    for at in [thumb.min, last] {
+        p.rect_filled(Rect::from_min_size(at, end), 0.0, crate::theme::SCROLL_THUMB_END);
     }
 }
 
@@ -151,16 +202,13 @@ pub(crate) fn repeats_due(now: f64, next: f64) -> (u32, f64) {
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: f32, max: f32, page: f32, line: f32, jump: f32, hidden_end: f32) -> Option<f32> {
     let p = ui.painter_at(rect);
-    // Windows 11's bar: a BTNFACE track; idle, the arrows hidden (their
-    // room kept) and the thumb a 2 px (133, 133, 133) line along the
-    // middle, 1 px in from its ends; under the pointer, the arrows (no box)
-    // and a 6 px rounded thumb along the middle (rows 1148–1153 of a
-    // 1143–1158 bar, the pointer on its thumb, track or arrow).
-    p.rect_filled(rect, 0.0, crate::theme::SCROLL_TRACK);
     let hot = ui.rect_contains_pointer(rect);
+    // The bar's painter ([`paint_scroll_bar`]), with the thumb or without one.
+    let paint = |hot: bool, enabled: bool, thumb: Option<Rect>| paint_scroll_bar(&p, rect, &BarPaint { horizontal, hot, enabled, hidden_end, thumb, body_under_ends: true });
     let len = if horizontal { rect.width() } else { rect.height() };
     let thick = if horizontal { rect.height() } else { rect.width() };
     if len <= 0.0 || thick <= 0.0 {
+        paint(false, false, None);
         return None;
     }
     let enabled = max > 0.0;
@@ -174,10 +222,8 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
         }
     };
     let (dec, inc) = (along(0.0, arrow), along(len - arrow, len));
-    if hot {
-        paint_hot_arrows(&p, rect, horizontal, enabled, hidden_end);
-    }
     if !enabled {
+        paint(hot, false, None);
         return None;
     }
     let track = len - 2.0 * arrow;
@@ -185,35 +231,18 @@ pub(crate) fn scrollbar(ui: &mut egui::Ui, rect: Rect, horizontal: bool, value: 
     let travel = track - thumb_len;
     let at = arrow + own_floor(travel * (value / max).clamp(0.0, 1.0));
     let thumb = along(at, at + thumb_len).shrink2(if horizontal { Vec2::new(0.0, 2.0) } else { Vec2::new(2.0, 0.0) });
-    if thumb_len > 0.0 {
-        if hot {
-            let c = thumb.center();
-            let fat = if horizontal {
-                Rect::from_min_max(Pos2::new(thumb.left() + 1.0, (c.y - 3.0).round()), Pos2::new(thumb.right() - 1.0, (c.y - 3.0).round() + 6.0))
-            } else {
-                Rect::from_min_max(Pos2::new((c.x - 3.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 3.0).round() + 6.0, thumb.bottom() - 1.0))
-            };
-            p.rect_filled(fat, 3.0, crate::theme::SCROLL_THUMB);
-        } else {
-            let c = thumb.center();
-            let line = if horizontal {
-                Rect::from_min_max(Pos2::new(thumb.left() + 1.0, (c.y - 1.0).round()), Pos2::new(thumb.right() - 1.0, (c.y - 1.0).round() + 2.0))
-            } else {
-                Rect::from_min_max(Pos2::new((c.x - 1.0).round(), thumb.top() + 1.0), Pos2::new((c.x - 1.0).round() + 2.0, thumb.bottom() - 1.0))
-            };
-            // The idle thumb's two end rows are paler (147; #312: the oscillogram's thumb's first and last
-            // rows read 147 where the body is 133).
-            let (end_a, end_b) = if horizontal {
-                (Rect::from_min_size(line.min, Vec2::new(1.0, line.height())), Rect::from_min_size(Pos2::new(line.right() - 1.0, line.top()), Vec2::new(1.0, line.height())))
-            } else {
-                (Rect::from_min_size(line.min, Vec2::new(line.width(), 1.0)), Rect::from_min_size(Pos2::new(line.left(), line.bottom() - 1.0), Vec2::new(line.width(), 1.0)))
-            };
-            p.rect_filled(line, 0.0, crate::theme::SCROLL_THUMB);
-            for end in [end_a, end_b] {
-                p.rect_filled(end, 0.0, crate::theme::SCROLL_THUMB_END);
-            }
-        }
-    }
+    // Painted along the middle, 1 px in from its ends (rows 1148–1153 of a 1143–1158 bar, the pointer on its thumb,
+    // track or arrow).
+    let c = thumb.center();
+    let w = thumb_thickness(hot);
+    let shown = if horizontal {
+        let y = (c.y - w / 2.0).round();
+        Rect::from_min_max(Pos2::new(thumb.left() + 1.0, y), Pos2::new(thumb.right() - 1.0, y + w))
+    } else {
+        let x = (c.x - w / 2.0).round();
+        Rect::from_min_max(Pos2::new(x, thumb.top() + 1.0), Pos2::new(x + w, thumb.bottom() - 1.0))
+    };
+    paint(hot, true, (thumb_len > 0.0).then_some(shown));
     let id = ui.id().with(("fv_scroll", horizontal));
     let r = ui.interact(rect, id, Sense::click_and_drag());
     let along_of = |p: Pos2| if horizontal { p.x - rect.left() } else { p.y - rect.top() };

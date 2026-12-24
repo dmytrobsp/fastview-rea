@@ -15,7 +15,7 @@ use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 pub(crate) use crate::widgets::input::{press_pos, wheel_deltas};
 pub(crate) use crate::widgets::text::{bold_font, bold_text, gradient};
-pub(crate) use crate::widgets::scrollbar::{paint_hot_arrows, repeats_due, scroll_menu, scroll_menu_names, scrollbar, SCROLL_REPEAT_FIRST};
+pub(crate) use crate::widgets::scrollbar::{repeats_due, scroll_menu, scroll_menu_names, scrollbar, SCROLL_REPEAT_FIRST};
 #[cfg(test)]
 use crate::widgets::scrollbar::{SCROLL_REPEAT_EVERY, SCROLL_REPEAT_MAX};
 
@@ -413,7 +413,8 @@ impl<'a> LaneView<'a> {
 }
 
 /// The paint phases of one frame of the view, in the order `lanes_ui` calls them: what is painted later lies over what
-/// came before.
+/// came before. One phase is not here: the comments, between the visors and the insertion line, are painted by
+/// [`App::paint_comments`], which reads the app's drags and its level edit.
 struct LanePaint<'a> {
     lv: &'a LaneView<'a>,
     ov: OscView<'a>,
@@ -551,6 +552,7 @@ impl<'a> LanePaint<'a> {
             }
         }
         let hrows = [0, 1].map(|j| fr.hviz_row(j));
+        // On the screen the horizontal visors end at `plot_bottom` (the difference band's top), in print at `v_bottom` (#509).
         paint_hvizirs(painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j])));
         hrows
     }
@@ -598,8 +600,8 @@ struct LaneInput<'a> {
 }
 
 impl<'a> LaneInput<'a> {
-    fn new(app: &App, ui: &egui::Ui, lp: &LanePaint<'a>, resp: &'a egui::Response, hot: Option<usize>, hrows: [Option<f32>; 2]) -> LaneInput<'a> {
-        let (lv, menu_busy) = (lp.lv, lp.menu_busy);
+    fn new(app: &App, ui: &egui::Ui, paint: &LanePaint<'a>, resp: &'a egui::Response, hot: Option<usize>, hrows: [Option<f32>; 2]) -> LaneInput<'a> {
+        let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let doc = lv.fr.doc;
         let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
@@ -607,8 +609,8 @@ impl<'a> LaneInput<'a> {
         let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
         let grips = !menu_busy && !shift && app.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.vizir_drag.is_none() && app.comment_drag.is_none() && app.merge_drag.is_none() && !app.modal_up;
         let own = app.drag_doc.is_none_or(|s| s == doc.serial);
-        let viz = lp.ov.viz().map(|(k, shown, ..)| (k, shown));
-        LaneInput { lv, resp, hover: lp.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
+        let viz = paint.ov.viz().map(|(k, shown, ..)| (k, shown));
+        LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
     }
 
     /// Hit test (on integer pixels): a visor at
@@ -1604,7 +1606,6 @@ pub struct RowGeo<'a> {
     pub rows: &'a [Row],
 }
 
-/// The analog lane under `y` and the value there on its scale.
 /// A level line's place: the lane of channel `k` and the lane's
 /// current range — a digital channel its raw 0 / 1 window, drawn snapped. A
 /// group lane's members are all drawn on the lane's one scale (the union of
@@ -1653,6 +1654,7 @@ fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -
     ok.then(|| (r.key, g::y_value(y, geo.tops[li], r.h, lo, hi)))
 }
 
+/// The analog lane under `y` and the value there on its scale.
 fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)> {
     let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
     let r = &geo.rows[li];
@@ -1914,26 +1916,26 @@ impl App {
 
         // ---- paint (the order is the picture's) ----
         let hover = resp.hover_pos();
-        let lp = LanePaint::new(ui, &lv, hover, menu_busy);
-        lp.paint_ground();
-        let (name_rects, cut_hover) = lp.paint_lanes();
-        lp.paint_ruler_band();
-        let hrows = lp.paint_visors(&mut actions);
+        let paint = LanePaint::new(ui, &lv, hover, menu_busy);
+        paint.paint_ground();
+        let (name_rects, cut_hover) = paint.paint_lanes();
+        paint.paint_ruler_band();
+        let hrows = paint.paint_visors(&mut actions);
         // A pointer move over the client right of the stats panel with no
         // drag under way re-picks the element under it; it is
         // kept while the pointer is elsewhere (no mouse-leave handler).
         let pointer_now = hover.filter(|p| client.contains(*p));
         // An inline edit belongs to the view of the document that opened it (other tab groups draw the same frame).
         let level_own = self.level_edit.is_some() && self.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
-        let (hot, level_rect) = self.paint_comments(ui, &lp, pointer_now, level_own, &mut actions);
-        lp.paint_insertion(ui);
+        let (hot, level_rect) = self.paint_comments(ui, &paint, pointer_now, level_own, &mut actions);
+        paint.paint_insertion(ui);
         lv.scroll_bars(ui, &mut actions);
 
         // ---- input (the order decides which gesture takes a press, and in which order the acts are applied) ----
-        let inp = LaneInput::new(self, ui, &lp, &resp, hot, hrows);
+        let inp = LaneInput::new(self, ui, &paint, &resp, hot, hrows);
         let grip_pressed = self.grip_input(ui, &inp, &mut actions);
         self.press_input(&inp, grip_pressed, &mut actions);
-        self.drag_input(ui, &lp.painter, &inp, &mut actions);
+        self.drag_input(ui, &paint.painter, &inp, &mut actions);
         self.click_input(&inp, &name_rects, &mut actions);
         let (mut arm, mut drag_doc) = (self.stats_drag_arm.take(), self.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
@@ -2736,8 +2738,8 @@ impl App {
 
     /// The comments, the one under the pointer selected. Returns the selected one and the place of the level edit when
     /// this view runs it (`level_own`).
-    fn paint_comments(&self, ui: &egui::Ui, lp: &LanePaint, pointer_now: Option<Pos2>, level_own: bool, actions: &mut Vec<Act>) -> (Option<usize>, Option<Rect>) {
-        let (lv, menu_busy) = (lp.lv, lp.menu_busy);
+    fn paint_comments(&self, ui: &egui::Ui, paint: &LanePaint, pointer_now: Option<Pos2>, level_own: bool, actions: &mut Vec<Act>) -> (Option<usize>, Option<Rect>) {
+        let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let LaneView { ref fr, vscroll, .. } = *lv;
         let LaneFrame { doc, left, .. } = *fr;
         let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
@@ -2755,7 +2757,7 @@ impl App {
             None => doc.comment_hot,
         };
         let hovered = self.comment_drag.map(|(i, _)| i).or(hot);
-        lv.with_comment_geo(|cgeo| crate::comments::paint(&lp.pp, &doc.comments, hovered, cgeo));
+        lv.with_comment_geo(|cgeo| crate::comments::paint(&paint.pp, &doc.comments, hovered, cgeo));
         let mut level_rect: Option<Rect> = None;
         if let Some((i, _)) = self.level_edit.as_ref().filter(|_| level_own) {
             if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
