@@ -3,7 +3,7 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; milestone 0.10.1 open).
+Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
 
 ## Latest release
 
@@ -49,8 +49,9 @@ Last rewritten: 2026-12-23 (CASTOR 0.10.0 released; milestone 0.10.1 open).
 ## In flight
 
 - **Milestone 0.10.1 is open** ([ledger](milestones/0.10.1.md), issues #485–#496): code order, which means
-  refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. First
-  the publish guard in one pass (#485), a faster test profile (#486) and a layer of shared widgets (#488).
+  refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. In by
+  2026-12-24: the faster publish guard and test profile, the layer of shared widgets, and the splits of the lane
+  view, the diagrams, the property grid and the merge. Left: #487, #489, #490, #491, #496 and the band's arrow (#510).
 
 ## Next topics
 
