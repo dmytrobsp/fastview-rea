@@ -1,6 +1,7 @@
 //! The layering rule (#488): the widget toolkit and the leaf modules point down only. Their production code (comments,
-//! strings and `#[cfg(test)]` items left out) never names `crate::app`, `crate::lanes` or `crate::views`, so they can
-//! be read, tested and later split off without the application.
+//! strings and `#[cfg(test)]` items left out) never names one of the [`UPPER`] modules. Only what a leaf names itself
+//! is checked, not what it reaches through another module. One such upward edge is known (#501): the scroll bar's menu
+//! is `popmenu`, which names `lanes` and `views`.
 
 use std::path::{Path, PathBuf};
 
