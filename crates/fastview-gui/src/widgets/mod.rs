@@ -7,6 +7,7 @@ pub(crate) mod dialog;
 #[cfg(test)]
 mod dialog_tests;
 pub(crate) mod input;
+pub(crate) mod property_grid;
 pub(crate) mod scrollbar;
 pub(crate) mod text;
 pub(crate) mod tree;
