@@ -1875,55 +1875,99 @@ impl UndoStep {
     }
 }
 
-/// The fields of a record that the undo keeps, listed once: the list makes the snapshot's struct, the copy of a
-/// document's fields ([`DocSnapshot::of`]) and the assignment to them ([`DocSnapshot::put`]), so that a field added to
-/// it is copied and restored.
-macro_rules! record_fields {
-    ($(#[$about:meta])* pub struct $name:ident { $($(#[$doc:meta])* pub $field:ident: $ty:ty,)* }) => {
-        $(#[$about])*
-        pub struct $name {
-            $($(#[$doc])* pub $field: $ty,)*
-            /// The level / area comments dropped when the record left this state (their channels went), put back when it
-            /// returns to it. No field of the document: empty in a new snapshot.
-            pub dropped: Vec<crate::setfile::DroppedComment>,
-        }
-
-        impl $name {
-            /// A copy of the document's fields.
-            fn of(d: &Doc) -> Self {
-                $name { $($field: d.$field.clone(),)* dropped: Vec::new() }
-            }
-
-            /// Puts the fields into the document, and nothing else: what depends on them is [`App::restore_with`]'s.
-            fn put(self, d: &mut Doc) {
-                $(d.$field = self.$field;)*
-            }
-        }
-    };
+/// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
+/// selection and pending state, the computed channels, times, rate and
+/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
+/// ([`UndoStep::Settings`]); visors, comments, the merge
+/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
+/// restore of another step dropped with its channel comes back with this one (#414).
+#[derive(Clone)]
+pub struct DocSnapshot {
+    pub osc: Oscillogram,
+    pub chans: Vec<ChanView>,
+    pub computed: Vec<Computed>,
+    pub pending: Vec<crate::merge_ui::ClipChan>,
+    pub selection: BTreeSet<ChanKey>,
+    pub digital_visible: Vec<bool>,
+    pub dig_flags: Vec<DigFlags>,
+    /// The names' bytes go with the channels (the snapshot holds the channel
+    /// list with its raw names); the code page stays.
+    pub name_raw: Vec<RawName>,
+    /// The formula editor's definitions without a channel and the list's row order (#31).
+    pub loose_defs: Vec<(String, String)>,
+    pub def_order: Vec<String>,
+    /// The level / area comments dropped when the record left this state (their channels went), put back when it
+    /// returns to it.
+    pub dropped: Vec<crate::setfile::DroppedComment>,
 }
 
-record_fields! {
-    /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
-    /// selection and pending state, the computed channels, times, rate and
-    /// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
-    /// ([`UndoStep::Settings`]); visors, comments, the merge
-    /// offset and the modified flag live outside it and are never restored, but a level / area comment that the
-    /// restore of another step dropped with its channel comes back with this one (#414).
-    #[derive(Clone)]
-    pub struct DocSnapshot {
-        pub osc: Oscillogram,
-        pub chans: Vec<ChanView>,
-        pub computed: Vec<Computed>,
-        pub pending: Vec<crate::merge_ui::ClipChan>,
-        pub selection: BTreeSet<ChanKey>,
-        pub digital_visible: Vec<bool>,
-        pub dig_flags: Vec<DigFlags>,
-        /// The names' bytes go with the channels (the snapshot holds the channel
-        /// list with its raw names); the code page stays.
-        pub name_raw: Vec<RawName>,
-        /// The formula editor's definitions without a channel and the list's row order (#31).
-        pub loose_defs: Vec<(String, String)>,
-        pub def_order: Vec<String>,
+impl DocSnapshot {
+    /// A copy of the record's fields of `d`. Every field of [`Doc`] is named here, without `..`: a new one is either
+    /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
+    fn of(d: &Doc) -> DocSnapshot {
+        let Doc {
+            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
+            // load's (`UndoStep::Settings`: these two too, of `set` its tree).
+            panel_w: _, y_analog: _,
+            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _, set: _,
+            // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
+            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
+            hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
+            // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
+            analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
+            // A known gap: the channels' group numbers come back with them, their members' names here do not (#517).
+            group_names: _,
+            // Only counts up, so that no number is given twice.
+            next_group: _,
+            // What a paste writes beside the channels, and its undo leaves as written: the record comment, the pasted
+            // lanes' offset in time.
+            hdr: _, hdr_cp: _, hdr_pasted: _, merge_offset: _,
+            // The document's identity: its file as opened or saved, its tab.
+            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            serial: _, mdi_group: _, front_stamp: _, tab_color: _,
+            // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
+            // what the hide buttons hid, the print ticks.
+            v_shown: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
+            hide_memo: _, print_ticks: _,
+            // Flags and messages of a recompute or an open under way, and a box that shows once per record.
+            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            // The history itself.
+            undo: _, redo: _,
+            #[cfg(test)]
+            open_recomputes: _,
+            #[cfg(test)]
+            bar_trace: _,
+        } = d;
+        DocSnapshot {
+            osc: osc.clone(),
+            chans: chans.clone(),
+            computed: computed.clone(),
+            pending: pending.clone(),
+            selection: selection.clone(),
+            digital_visible: digital_visible.clone(),
+            dig_flags: dig_flags.clone(),
+            name_raw: name_raw.clone(),
+            loose_defs: loose_defs.clone(),
+            def_order: def_order.clone(),
+            dropped: Vec::new(),
+        }
+    }
+
+    /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
+    /// taken `dropped` out before.
+    fn put(self, d: &mut Doc) {
+        let DocSnapshot { osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order, dropped: _ } = self;
+        d.osc = osc;
+        d.chans = chans;
+        d.computed = computed;
+        d.pending = pending;
+        d.selection = selection;
+        d.digital_visible = digital_visible;
+        d.dig_flags = dig_flags;
+        d.name_raw = name_raw;
+        d.loose_defs = loose_defs;
+        d.def_order = def_order;
     }
 }
 
