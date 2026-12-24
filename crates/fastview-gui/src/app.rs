@@ -1877,10 +1877,10 @@ impl UndoStep {
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
-/// ([`UndoStep::Settings`]); visors, comments, the merge
-/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
-/// restore of another step dropped with its channel comes back with this one (#414).
+/// header, and the channels' groups. The lanes' heights and places are the lane
+/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
+/// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
+/// dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
@@ -1893,6 +1893,11 @@ pub struct DocSnapshot {
     /// The names' bytes go with the channels (the snapshot holds the channel
     /// list with its raw names); the code page stays.
     pub name_raw: Vec<RawName>,
+    /// The file channels' names in the file (`DocSet::keys`), in step with the channels: the groups' members and the
+    /// settings' sections are found by them.
+    pub keys: Vec<String>,
+    /// The members' names of the groups the channels are in (#517).
+    pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
@@ -1907,17 +1912,18 @@ impl DocSnapshot {
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            group_names,
+            // Of it the file names' keys; the rest of the tree is a settings load's.
+            set,
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
-            // load's (`UndoStep::Settings`: these two too, of `set` its tree).
+            // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
             panel_w: _, y_analog: _,
-            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _, set: _,
+            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
-            // A known gap: the channels' group numbers come back with them, their members' names here do not (#517).
-            group_names: _,
             // Only counts up, so that no number is given twice.
             next_group: _,
             // What a paste writes beside the channels: the record comment, which its undo leaves as written (a known gap,
@@ -1948,6 +1954,8 @@ impl DocSnapshot {
             digital_visible: digital_visible.clone(),
             dig_flags: dig_flags.clone(),
             name_raw: name_raw.clone(),
+            keys: set.keys.clone(),
+            group_names: group_names.clone(),
             loose_defs: loose_defs.clone(),
             def_order: def_order.clone(),
             dropped: Vec::new(),
@@ -1957,7 +1965,10 @@ impl DocSnapshot {
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
-        let DocSnapshot { osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order, dropped: _ } = self;
+        let DocSnapshot {
+            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            keys, group_names, dropped: _,
+        } = self;
         d.osc = osc;
         d.chans = chans;
         d.computed = computed;
@@ -1968,6 +1979,8 @@ impl DocSnapshot {
         d.name_raw = name_raw;
         d.loose_defs = loose_defs;
         d.def_order = def_order;
+        d.set.keys = keys;
+        d.group_names = group_names;
     }
 }
 
@@ -5459,5 +5472,252 @@ mod tests {
         let ai = app.active.unwrap();
         app.docs[ai].recompute(false);
         assert_eq!(names(&app), ["X"]);
+    }
+}
+
+/// What the undo of a record step has to give back beside the channels: their groups' member names (#517).
+#[cfg(test)]
+mod undo_gap_tests {
+    use super::*;
+    use std::path::{Path, PathBuf};
+
+    /// An empty folder of the test's own.
+    fn temp_dir(tag: &str) -> PathBuf {
+        let d = std::env::temp_dir().join(format!("fv_undogaps_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// The demo record opened from a file in `dir`, with the record comment `hdr` beside it (its bytes).
+    fn opened(dir: &Path, hdr: Option<&[u8]>) -> App {
+        let cfg = dir.join("rec.cfg");
+        std::fs::write(&cfg, DEMO_CFG).unwrap();
+        std::fs::write(dir.join("rec.dat"), DEMO_DAT).unwrap();
+        if let Some(b) = hdr {
+            std::fs::write(dir.join("rec.hdr"), b).unwrap();
+        }
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &cfg);
+        app
+    }
+
+    fn open(app: &mut App, path: &Path) {
+        app.load_comtrade_path(path);
+        for _ in 0..1000 {
+            app.poll_loading();
+            if app.loading.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(app.active.is_some(), "opened");
+        app.track_settings();
+    }
+
+    fn doc(app: &App) -> &Doc {
+        app.active_doc().unwrap()
+    }
+
+    /// Combines the channels `keys` («Сумістити канали») into one group.
+    fn combine(app: &mut App, keys: &[ChanKey]) {
+        let d = app.active_doc_mut().unwrap();
+        d.selection = keys.iter().copied().collect();
+        assert!(d.can_combine() && d.combine_selected());
+    }
+
+    /// A change that is one undo step: the name of channel `k` bold, or not.
+    fn bold(app: &mut App, k: ChanKey) {
+        let steps = doc(app).undo.len();
+        let ai = app.active.unwrap();
+        app.docs[ai].selection = [k].into();
+        app.toggle_name_part(ai, NamePart::Bold);
+        assert_eq!(doc(app).undo.len(), steps + 1);
+    }
+
+    /// The formula channel X in the first channel's unit.
+    fn with_formula(app: &mut App) -> ChanKey {
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        d.computed[0].unit = d.osc.analog[0].unit.clone();
+        ChanKey::Computed(0)
+    }
+
+    /// X deleted on the formula page, and the definitions evaluated.
+    fn delete_formula(app: &mut App) {
+        app.dispatch(Command::QuickAnalysis);
+        app.formula_page.selected = Some(0);
+        app.fp_delete();
+        app.fp_apply();
+        app.quick_open = false;
+        assert!(doc(app).computed.is_empty());
+    }
+
+    /// Whether «Роз’єднати канали» is enabled for channel `k`.
+    fn can_split(app: &mut App, k: ChanKey) -> bool {
+        let d = app.active_doc_mut().unwrap();
+        d.selection = [k].into();
+        d.can_split()
+    }
+
+    const A0: ChanKey = ChanKey::Analog(0);
+    const A1: ChanKey = ChanKey::Analog(1);
+    const A2: ChanKey = ChanKey::Analog(2);
+
+    /// #517: a split undone brings the group back with its members' names: the group goes once a member is deleted.
+    #[test]
+    fn a_split_undone_leaves_a_group_a_deletion_dissolves() {
+        let dir = temp_dir("split");
+        let mut app = opened(&dir, None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let names = doc(&app).group_names.clone();
+        bold(&mut app, A0);
+        assert!(can_split(&mut app, A0));
+        app.active_doc_mut().unwrap().split_selected();
+        app.undo();
+        assert!(doc(&app).group_of(A0).is_some() && doc(&app).group_of(A0) == doc(&app).group_of(x));
+        assert_eq!(doc(&app).group_names, names);
+        app.redo();
+        assert_eq!((doc(&app).group_of(A0), doc(&app).group_names.len()), (None, 0), "the redo has it split");
+        app.undo();
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0), "alone in no group");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #517: a group combined again with one more channel, undone: the group of two with its two names, and the new
+    /// group's names gone.
+    #[test]
+    fn a_larger_combine_undone_leaves_the_smaller_group_whole() {
+        let dir = temp_dir("larger");
+        let mut app = opened(&dir, None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let (g, names) = (doc(&app).group_of(A0), doc(&app).group_names.clone());
+        bold(&mut app, A0);
+        combine(&mut app, &[A0, x, A1]);
+        let larger = doc(&app).group_names.clone();
+        assert_eq!((larger.len(), larger.values().next().unwrap().len()), (1, 3));
+        app.undo();
+        let d = doc(&app);
+        assert_eq!((d.group_of(A0), d.group_of(x), d.group_of(A1)), (g, g, None));
+        assert_eq!(d.group_names, names);
+        app.redo();
+        assert_eq!(doc(&app).group_names, larger);
+        assert!(doc(&app).group_of(A1).is_some());
+        app.undo();
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #517: a member deleted (its group goes with it) and the deletion's step undone: the group is whole again.
+    #[test]
+    fn a_member_deleted_and_brought_back_is_in_its_group() {
+        let dir = temp_dir("deleted");
+        let mut app = opened(&dir, None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        bold(&mut app, A0);
+        delete_formula(&mut app);
+        assert!(doc(&app).group_of(A0).is_none() && doc(&app).group_names.is_empty());
+        app.undo();
+        let d = doc(&app);
+        assert!(d.group_of(A0).is_some() && d.group_of(A0) == d.group_of(x));
+        assert_eq!(d.group_names.len(), 1);
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #517: the names are the file's, which a rename leaves: a renamed member and the undo across the rename keep the
+    /// group through the next evaluation.
+    #[test]
+    fn a_renamed_member_stays_in_its_group_across_the_undo() {
+        let dir = temp_dir("renamed");
+        let mut app = opened(&dir, None);
+        combine(&mut app, &[A0, A1]);
+        let names = doc(&app).group_names.clone();
+        bold(&mut app, A0);
+        let d = app.active_doc_mut().unwrap();
+        crate::chandlg::rename(d, A0, "Phase A").unwrap();
+        d.prune_groups();
+        assert!(d.group_of(A0).is_some(), "a rename leaves the file's name");
+        d.selection = [A0].into();
+        d.split_selected();
+        app.undo();
+        assert_ne!(doc(&app).osc.analog[0].id, "Phase A", "the undo takes the rename back");
+        assert_eq!(doc(&app).group_names, names);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, A0) && can_split(&mut app, A1), "still combined");
+        app.redo();
+        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).group_of(A0)), ("Phase A", None));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #517: a settings load deletes the formula channels, and with one the group; its undo brings both back, whole.
+    #[test]
+    fn a_settings_load_undone_brings_the_group_back_whole() {
+        let dir = temp_dir("load");
+        let mut app = opened(&dir, None);
+        let ai = app.active.unwrap();
+        let set = dir.join("other.set");
+        let mut t = doc(&app).set.tree.clone();
+        doc(&app).store_settings(&mut t, false);
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let names = doc(&app).group_names.clone();
+        app.load_settings_from(ai, &set);
+        assert!(app.dlg.alert().is_none() && doc(&app).computed.is_empty());
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(doc(&app).group_of(A0).is_none());
+        app.undo();
+        assert!(doc(&app).group_of(A0).is_some() && doc(&app).group_of(A0) == doc(&app).group_of(x));
+        assert_eq!(doc(&app).group_names, names);
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Copies channel `from` and pastes it in front of `at`.
+    fn paste(app: &mut App, from: ChanKey, at: ChanKey) {
+        app.active_doc_mut().unwrap().selection = [from].into();
+        app.copy_channels_for_merge();
+        app.active_doc_mut().unwrap().selection = [at].into();
+        app.paste_channels_for_merge();
+        assert!(!doc(app).pending.is_empty());
+    }
+
+    /// #517: a paste merged into the record in front of a group's member and undone: the file names the groups (and the
+    /// settings' sections) go by are back in step with the channels, so the group stays and every channel, the digital
+    /// ones too, is saved under its own name; the redo has the merged record's.
+    #[test]
+    fn a_merge_undone_keeps_the_groups_and_the_file_names() {
+        let dir = temp_dir("merge");
+        let mut app = opened(&dir, None);
+        combine(&mut app, &[A0, A2]);
+        let keys = doc(&app).set.keys.clone();
+        let names = doc(&app).group_names.clone();
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        let merged = doc(&app).set.keys.clone();
+        assert_eq!(merged.len(), keys.len() + 1);
+        assert_eq!(doc(&app).group_of(ChanKey::Analog(3)), doc(&app).group_of(A0), "the member moved by one");
+        app.undo();
+        assert_eq!(doc(&app).set.keys, merged, "the merge's own undo point keeps the merged channels");
+        app.undo();
+        assert_eq!(doc(&app).set.keys, keys);
+        assert_eq!(doc(&app).group_names, names);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, A0) && can_split(&mut app, A2), "still combined");
+        app.redo();
+        app.redo();
+        assert_eq!(doc(&app).set.keys, merged);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, ChanKey::Analog(3)));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
