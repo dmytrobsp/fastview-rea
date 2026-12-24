@@ -277,6 +277,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::{Command, Doc};
+    use crate::testkit::demo_app;
 
     fn poll_until(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) -> bool) {
         for _ in 0..400 {
@@ -338,9 +339,7 @@ mod tests {
     fn a_cancelled_file_dialog_does_nothing() {
         let (_guard, answer) = testing::gate();
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let n = app.docs.len();
         app.dispatch(Command::ExportCsv);
         assert!(app.sysdlg_busy());
@@ -358,9 +357,7 @@ mod tests {
     fn closing_after_a_save_as_waits_for_the_dialog() {
         let ctx = egui::Context::default();
         let dir = temp_dir("close");
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "synthetic".into()));
         let i = app.docs.len() - 1;
@@ -389,9 +386,7 @@ mod tests {
     fn closing_windows_waits_for_a_save_as_and_closes_the_right_ones() {
         let ctx = egui::Context::default();
         let dir = temp_dir("windows");
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         for n in ["a", "b", "c"] {
             app.add_doc(Doc::new(osc.clone(), n.into()));

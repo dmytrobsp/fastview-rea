@@ -1718,6 +1718,7 @@ pub struct DroppedComment {
 mod tests {
     use super::*;
     use crate::app::{DEMO_CFG, DEMO_DAT};
+    use crate::testkit::{demo_app, key_input};
     use std::path::{Path, PathBuf};
 
     /// The settings carry the lane heights in 100 % units: with the display scale and the channel-area scale at
@@ -1728,8 +1729,7 @@ mod tests {
         let state = |dpi: u32, zoom: f32| {
             crate::dpi::set(dpi);
             crate::dpi::set_zoom(zoom);
-            let mut app = App::new();
-            app.dispatch(crate::app::Command::Demo);
+            let mut app = demo_app();
             app.docs[0].set_y_analog(150.0);
             let lanes: Vec<f32> = (0..3).map(|i| app.docs[0].lane_base_h(ChanKey::Analog(i))).collect();
             let out = (format!("{:?} {:?}", app.view_snap(), app.docs[0].set.tree.section("View")), lanes);
@@ -1959,8 +1959,7 @@ mod tests {
     #[test]
     fn removing_a_channel_sweeps_the_review_list() {
         use crate::app::Computed;
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let d = &mut app.docs[0];
         let n = d.osc.sample_count();
         for name in ["X", "Y"] {
@@ -2725,8 +2724,7 @@ mod tests {
         for (k, col) in [(ChanKey::Analog(1), red), (ChanKey::Digital(0), blue)] {
             app.slots.color_target = crate::app::ColorTarget::CurveOf(k);
             app.slots.color_dialog = Some(col);
-            let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
-            let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
+            let _ = egui::Context::default().run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         }
         assert!(!app.docs[di].chans[0].custom_color, "the selected channel keeps its automatic colour");
         app.track_settings();

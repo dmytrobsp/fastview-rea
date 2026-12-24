@@ -193,6 +193,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::PaneId;
+    use crate::testkit::demo_app;
 
     fn s(v: &[&str]) -> Vec<String> {
         v.iter().map(|x| (*x).to_owned()).collect()
@@ -400,9 +401,7 @@ mod tests {
     #[test]
     fn the_demo_command_opens_the_version_of_the_ui_language() {
         let _g = i18n::isolate();
-        let mut app = crate::app::App::new();
-        app.persist = false;
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         assert!(app.set_interface_language("en"));
         app.dispatch(crate::app::Command::Demo);
         assert!(app.set_interface_language("uk"));
