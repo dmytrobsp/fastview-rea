@@ -1652,6 +1652,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::demo_app;
 
     fn demo_doc() -> Doc {
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
@@ -1851,8 +1852,7 @@ mod tests {
     /// the dialog's client fitted its room (no generic scroll of the whole client, `dialogs::client_room`).
     fn channels_dialog_on(dpi: u32, screen: Vec2, formatting: bool) -> (Rect, f32, bool) {
         crate::dpi::set(dpi);
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.store.view.insert(FORMATTING_KEY.into(), u8::from(formatting).to_string());
         app.open_channels_dialog();
         assert_eq!(app.dlg.channels.as_ref().map(|s| s.formatting), Some(formatting));

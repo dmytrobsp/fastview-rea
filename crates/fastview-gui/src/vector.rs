@@ -16,6 +16,7 @@ mod tests {
     use super::*;
     use crate::raster::{self, Canvas};
     use crate::scene::Layer;
+    use crate::testkit::demo_app;
     use eframe::egui::{self, epaint::ClippedShape, Align2, FontDefinitions, FontId};
     use std::sync::Arc;
 
@@ -316,12 +317,11 @@ mod tests {
     /// Roboto Mono by default, Bold Italic when set — and an underlined name has its line in the name's colour.
     #[test]
     fn formatted_channel_names_reach_the_page_in_their_faces() {
-        use crate::app::{App, ChanKey, NameStyle};
+        use crate::app::{ChanKey, NameStyle};
         use crate::printout::{Device, PageSetup};
         use crate::scene::Target;
         let fonts = crate::app_fonts();
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let col = egui::Color32::from_rgb(9, 8, 7);
         let d = &mut app.docs[0];
         d.chans[0].name_style = NameStyle { bold: true, italic: true, underline: true };
@@ -344,12 +344,10 @@ mod tests {
     /// the same page within a pixel (the page at 300 dpi, the header's 10.5 pt at about 4.2 px a point).
     #[test]
     fn the_headers_glyph_runs_match_the_raster_page() {
-        use crate::app::App;
         use crate::printout::{Device, PageSetup};
         use crate::scene::Target;
         let fonts = crate::app_fonts();
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 300.0), setup);
@@ -552,12 +550,11 @@ mod tests {
     /// characteristic palette at `FILL_ALPHA`), with every ring and no mesh of scanline runs.
     #[test]
     fn a_vector_pages_characteristic_zones_are_polygon_fills() {
-        use crate::app::{App, PaneId};
+        use crate::app::PaneId;
         use crate::printout::{Device, PageKind, PageSetup};
         use crate::scene::Target;
         let fonts = crate::app_fonts();
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         // The first block of the library with characteristics, all shown.
         app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| !b.characteristics.is_empty()).expect("a block with characteristics");
         app.ensure_block_state(PaneId::CIRCLE);

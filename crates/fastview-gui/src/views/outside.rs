@@ -2986,8 +2986,7 @@ mod tests {
         let mut v = std::collections::HashMap::new();
         stored.store_all(&mut v);
         for forced in [true, false] {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dock.docks = Docks::one_group();
             app.dock.docks.restore_all(&v);
             assert_eq!(app.dock.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");

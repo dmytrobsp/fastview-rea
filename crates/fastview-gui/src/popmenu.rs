@@ -957,6 +957,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::event;
 
     /// No separator first, after another one,
     /// or last.
@@ -998,7 +999,7 @@ mod tests {
         let ctx = egui::Context::default();
         let mut m = PopMenu::new(1, Pos2::new(10.0, 10.0));
         let frame = |m: &mut PopMenu, keys: &[egui::Key]| {
-            let events = keys.iter().map(|&key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }).collect();
+            let events = keys.iter().map(|&key| event::key(key)).collect();
             let mut out = None;
             let _ = ctx.run(egui::RawInput { events, ..Default::default() }, |ctx| out = Some(show(ctx, "t", m, &e)));
             out.unwrap()
@@ -1230,7 +1231,7 @@ mod tests {
         }
         let over = Pos2::new(450.0, 120.0);
         frame(&mut m, vec![egui::Event::PointerMoved(over)]);
-        let wheel = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, d), modifiers: Default::default() };
+        let wheel = |d: f32| event::wheel(d, egui::Modifiers::NONE);
         frame(&mut m, vec![wheel(-1.0)]);
         assert!((m.scroll - row_pitch()).abs() < 1.0, "one row down: {}", m.scroll);
         frame(&mut m, vec![wheel(-1.0)]);
@@ -1248,7 +1249,7 @@ mod tests {
         let mut t = 0.0;
         let mut frame = |m: &mut PopMenu, key: Option<egui::Key>| {
             t += 0.05;
-            let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }).into_iter().collect();
+            let events = key.map(event::key).into_iter().collect();
             let _ = ctx.run(egui::RawInput { screen_rect: Some(screen), time: Some(t), events, ..Default::default() }, |ctx| {
                 show(ctx, "t", m, &entries);
             });

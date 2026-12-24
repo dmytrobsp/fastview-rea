@@ -381,8 +381,7 @@ fn idle_delays(app: &mut App, ctx: &egui::Context, size: Vec2, n: usize) -> Vec<
 #[test]
 fn an_idle_window_asks_for_no_repaint() {
     let size = Vec2::new(1320.0, 860.0);
-    let mut app = App::new();
-    app.dispatch(app::Command::Demo);
+    let mut app = demo_app();
     app.chrome.splash_until = Some(2.0);
     let ctx = egui::Context::default();
     let d = idle_delays(&mut app, &ctx, size, 8);

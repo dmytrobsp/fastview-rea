@@ -230,6 +230,7 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::demo_app;
 
     fn frame(app: &mut App, ctx: &egui::Context) {
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.windows_dialog(ctx));
@@ -241,8 +242,7 @@ mod tests {
     #[test]
     fn close_windows_one_by_one() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         app.add_doc(crate::app::Doc::new(osc.clone(), "Б".into()));
         app.add_doc(crate::app::Doc::new(osc, "А".into()));

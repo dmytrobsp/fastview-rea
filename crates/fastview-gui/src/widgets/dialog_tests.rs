@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 #[cfg(test)]
 mod combo_tests {
     use super::*;
+    use crate::testkit::event;
 
     /// #433: a dialog calling for attention draws its caption grey and active by turns, 70 ms each, four times
     /// grey, then stays active; nothing changes without the call.
@@ -84,7 +85,7 @@ mod combo_tests {
         let rect = || ctx.memory(|m| m.area_rect(egui::Id::new("Тест"))).unwrap();
         let r0 = rect();
         let drag = |from: Pos2, by: Vec2| {
-            let b = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let b = |pos, pressed| event::primary(pos, pressed);
             vec![vec![egui::Event::PointerMoved(from)], vec![b(from, true)], vec![egui::Event::PointerMoved(from + by * 0.5)], vec![egui::Event::PointerMoved(from + by)], vec![b(from + by, false)], vec![]]
         };
         for evs in drag(r0.center() + Vec2::new(0.0, 20.0), Vec2::new(40.0, 30.0)) {
@@ -118,7 +119,7 @@ mod combo_tests {
             });
         };
         let click = |pos: Pos2| {
-            let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(pos, pressed);
             vec![vec![egui::Event::PointerMoved(pos)], vec![ev(true)], vec![ev(false)]]
         };
         frame(vec![], &mut picked);
@@ -139,6 +140,7 @@ mod combo_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::event;
 
     /// The dialog manager's keys: Tab follows the controls in their order
     /// (one outside the tab stops skipped), Shift+Tab back, and Enter on a
@@ -173,7 +175,7 @@ mod tests {
             });
             enter
         };
-        let key = |key, shift| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+        let key = |key, shift| vec![event::key_mod(key, if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE })];
         for _ in 0..3 {
             pass(vec![]);
         }
@@ -357,7 +359,7 @@ mod tests {
             }
             got
         };
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| vec![event::key(key)];
         assert_eq!(run(vec![vec![egui::Event::Text("н".into())]]), Some(1), "«&Ні»");
         assert_eq!(run(vec![key(egui::Key::ArrowLeft), vec![], key(egui::Key::Enter)]), Some(2), "round to «Cancel»");
         assert_eq!(run(vec![key(egui::Key::ArrowRight), vec![], key(egui::Key::Enter)]), Some(1));
@@ -392,7 +394,7 @@ mod tests {
                 }
             });
         };
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| vec![event::key(key)];
         for _ in 0..3 {
             pass(vec![]);
         }
@@ -459,7 +461,7 @@ mod tests {
                 });
             });
         };
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| vec![event::key(key)];
         for _ in 0..3 {
             pass(vec![]);
         }
@@ -526,11 +528,11 @@ mod tests {
             pass(vec![]);
         }
         let a = at.borrow()[0].center();
-        let button = |pressed| egui::Event::PointerButton { pos: a, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let button = |pressed| event::primary(a, pressed);
         pass(vec![egui::Event::PointerMoved(a), button(true)]);
         pass(vec![button(false)]);
         pass(vec![]);
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| vec![event::key(key)];
         pass(key(egui::Key::ArrowDown));
         pass(vec![]);
         assert_eq!(checked.get(), [1, 0], "the frame's second, the other frame untouched");
@@ -572,14 +574,14 @@ mod tests {
             pass(vec![]);
         }
         let first = seen.borrow().0[0].1.center();
-        let button = |pressed| egui::Event::PointerButton { pos: first, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let button = |pressed| event::primary(first, pressed);
         pass(vec![egui::Event::PointerMoved(first), button(true)]);
         pass(vec![button(false), egui::Event::PointerGone]);
         pass(vec![]);
         let (radios, view) = seen.borrow().clone();
         assert_eq!(ctx.memory(|m| m.focused()), Some(radios[0].0), "the press focused the first radio");
         assert!(radios.iter().any(|r| !view.contains_rect(r.1)), "the frame reaches past the view: {view:?}");
-        let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }];
+        let key = |key| vec![event::key(key)];
         let steps: Vec<(egui::Key, usize)> = (1..10).map(|k| (egui::Key::ArrowDown, k)).chain((0..9).rev().map(|k| (egui::Key::ArrowUp, k))).collect();
         for (arrow, k) in steps {
             pass(key(arrow));
@@ -630,7 +632,7 @@ mod tests {
         let edit = ctx.memory(|m| m.focused());
         assert!(edit.is_some(), "the edit starts focused");
         let b = at.borrow()[1].center();
-        let button = |pressed| egui::Event::PointerButton { pos: b, button: egui::PointerButton::Primary, pressed, modifiers: egui::Modifiers::NONE };
+        let button = |pressed| event::primary(b, pressed);
         pass(vec![egui::Event::PointerMoved(b), button(true)]);
         pass(vec![]);
         let held = ctx.memory(|m| m.focused());

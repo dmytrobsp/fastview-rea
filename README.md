@@ -117,6 +117,7 @@ crates/
   fastview-gui/  egui/eframe app (the executable `castor`)
     app.rs         documents, commands, state     main.rs   frame, bars
     window_tests/  tests of the whole window, by area
+    testkit.rs     what the tests share: the demo application, input events, the frame driver
     app/groups.rs  the state's groups: last frame, drags, docking, tabs, window chrome, open dialogs
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages

@@ -22,7 +22,7 @@ mod tab_groups;
 
 use super::*;
 use crate::app::PaneId;
-use crate::testkit::{self, event, next_input, Harness};
+use crate::testkit::{self, demo_app, event, next_input, Harness};
 use eframe::egui::{Pos2, Rect, Vec2};
 
 /// Runs whole-window frames at `size`, one per event batch.
