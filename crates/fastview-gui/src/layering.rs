@@ -8,16 +8,29 @@ use std::path::{Path, PathBuf};
 /// and the diagrams; and `App`, which the root imports, so it can be named as `crate::App`.
 const UPPER: [&str; 10] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "App"];
 
-/// The leaf modules besides `widgets/` (every file of that folder is one).
+/// The leaf modules besides `widgets/` (every file of that folder and of its subfolders is one).
 const LEAVES: [&str; 8] = ["raster.rs", "scene.rs", "vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
 
-/// The leaf files: `widgets/*.rs` and [`LEAVES`].
+/// The leaf files: every `.rs` under `widgets/`, and [`LEAVES`].
 fn leaf_files() -> Vec<PathBuf> {
     let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("src");
-    let mut files: Vec<PathBuf> = std::fs::read_dir(src.join("widgets")).expect("src/widgets").map(|e| e.expect("an entry").path()).filter(|p| p.extension().is_some_and(|x| x == "rs")).collect();
+    let mut files = Vec::new();
+    rs_files(&src.join("widgets"), &mut files);
     files.sort();
     files.extend(LEAVES.iter().map(|f| src.join(f)));
     files
+}
+
+/// Adds the `.rs` files of `dir` and of its subfolders to `out`.
+fn rs_files(dir: &Path, out: &mut Vec<PathBuf>) {
+    for e in std::fs::read_dir(dir).unwrap_or_else(|e| panic!("{}: {e}", dir.display())) {
+        let p = e.expect("an entry").path();
+        if p.is_dir() {
+            rs_files(&p, out);
+        } else if p.extension().is_some_and(|x| x == "rs") {
+            out.push(p);
+        }
+    }
 }
 
 /// How many modules below the crate root a source file is: `a.rs` and `a/mod.rs` one, `a/b.rs` two.
