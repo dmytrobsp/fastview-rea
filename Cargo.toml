@@ -19,8 +19,10 @@ opt-level = 2
 debug = false
 
 # Test builds only (`cargo test`; `cargo build` / `cargo run` are not affected): our own test targets at opt-level 1.
-# The printing / raster tests were minutes long unoptimised. Not 2: it changes the last bit of a sine in
-# fvb-core's trig test. Measured in docs/agents/workflow.md.
+# The printing / raster tests were minutes long unoptimised. Measured with the Windows GNU toolchain (probes over the
+# maths the engine uses): levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square in 2000
+# (`x.powi(2)` called the library). Level 2 is not used because one test compares with a sine folded at compile time
+# (issue #500), not because the engine's results change. Measured in docs/agents/workflow.md.
 [profile.test]
 opt-level = 1
 
