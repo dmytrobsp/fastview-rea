@@ -525,12 +525,6 @@ fn font() -> FontId {
     FontId::proportional(if print_s().is_some() { 11.0 * 0.8 } else { crate::dpi::font(11.0) })
 }
 
-/// `%g` with an SI prefix: (text, prefix).
-fn g_si(v: f64) -> (String, &'static str) {
-    let (s, p) = fvb_core::views::si(v);
-    (fvb_core::views::fmt_g(s), p)
-}
-
 /// A number of a plane a zoom rectangle left (#424), whose scale `step` (units per cell) need not be round: to three
 /// significant digits of the step (1.37 for 1.3715…; the edges to the same decimals, 12.33), trailing zeros dropped,
 /// never in exponent form, no «-0».
@@ -929,6 +923,152 @@ fn edge_fit(taken: &[Rect], across: (f32, f32), full: Rect, short: Rect, gap: f3
     } else {
         EdgeFit::Hidden
     }
+}
+
+/// One of a plane's texts where it is painted.
+#[derive(Debug, Clone, PartialEq)]
+struct PlacedText {
+    text: String,
+    at: Pos2,
+    align: egui::Align2,
+}
+
+/// A plane's texts beside its grid ([`plane_edge_labels`]).
+#[derive(Debug, Clone, PartialEq)]
+struct PlaneLabels {
+    /// The coordinate at each frame edge, in the order they are painted: right, left, top, bottom; the hidden ones left
+    /// out.
+    edges: Vec<PlacedText>,
+    /// The scale box, one cell of the grid, and the value of a cell beside it (none when it does not fit).
+    cell_box: Rect,
+    scale: Option<PlacedText>,
+}
+
+impl PlaneFrame {
+    /// A number of the plane at a scale of `step` units a cell: a view a zoom rectangle left has a scale that need not
+    /// be round, and its numbers are written to the scale's own precision ([`fit_num`]), the round views' as `%g` (#424).
+    fn number(&self, v: f64, step: f64) -> String {
+        if self.fitted { fit_num(v, step) } else { fvb_core::views::fmt_g(v) }
+    }
+
+    /// A circle plane's edge label in full and short, `"%s: %g %s%s, %g %s%s"` of `a` on the Ω scale and `b` on the
+    /// power one: the Ω value goes out with the unit «Ω», which is never prefixed; the power one with `unit`; the
+    /// unit texts are "Ohm" / "W" / "var" as shown.
+    fn power_label(&self, axis: &str, a: f64, b: f64, unit: &str) -> (String, String) {
+        // C's `%g` keeps a zero's sign: with no loci (scale 0) the left
+        // edge, −(n·u) − ox·u, is −0 («R: -0 Ом, -0 Вт» on the left,
+        // «0» on the other three edges).
+        let signed = |v: f64, step: f64| if !self.fitted && v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { self.number(v, step) };
+        let upc = self.sc.upc;
+        let (sb, pb) = fvb_core::views::si(b);
+        let step = if b != 0.0 { upc[1] * sb / b } else { upc[1] };
+        let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+        let full = format!(" {axis}: {} {}, {} {pb}{}", signed(a, upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), signed(sb, step), fvb_core::units::localise(unit, &crate::i18n::tr));
+        // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
+        (full, format!(" {}, {} {pb}{}", signed(a, upc[0]), signed(sb, step), fvb_core::units::localise(unit, &crate::i18n::tr)))
+    }
+
+    /// A differential plane's edge label in full and short: `diag-axis-value` with `axis`, the unit «ном», never
+    /// prefixed.
+    fn nominal_label(&self, axis: &str, v: f64) -> (String, String) {
+        let value = self.number(v, self.sc.upc[0]);
+        let full = tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.clone().into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
+        (full, format!(" {value}"))
+    }
+
+    /// The four edge labels (the coordinate at each frame edge, pan included) in full and short: right, left, top,
+    /// bottom.
+    fn edge_texts(&self, diff: bool) -> [(String, String); 4] {
+        let (oc, upc) = (self.oc, self.sc.upc);
+        let (nx, ny) = (f64::from(self.sc.half_cells.0), f64::from(self.sc.half_cells.1));
+        if diff {
+            // `diag-axis-restraint` (left / right) and `diag-axis-diff` (top / bottom).
+            let x = |sign: f64| self.nominal_label("diag-axis-restraint", (sign * nx - oc[0]) * upc[0]);
+            let y = |sign: f64| self.nominal_label("diag-axis-diff", (oc[1] + sign * ny) * upc[0]);
+            [x(1.0), x(-1.0), y(1.0), y(-1.0)]
+        } else {
+            // In this order of operations:
+            // ±(n·u) − ox·u across, oy·u ± n·u up and down.
+            let edge = |s: usize, sign: f64| sign * (nx * upc[s]) - oc[0] * upc[s];
+            let edge_y = |s: usize, sign: f64| oc[1] * upc[s] + sign * (ny * upc[s]);
+            let x = |sign: f64| self.power_label("R", edge(0, sign), edge(1, sign), "W");
+            let y = |sign: f64| self.power_label("X", edge_y(0, sign), edge_y(1, sign), "var");
+            [x(1.0), x(-1.0), y(1.0), y(-1.0)]
+        }
+    }
+
+    /// The value of a cell, `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane's
+    /// `" %g %S%s"` with «ном».
+    fn cell_text(&self, diff: bool) -> String {
+        let upc = self.sc.upc;
+        let ohm = self.number(upc[0], upc[0]);
+        if diff {
+            return tr_args("diag-axis-value-bare", &[("value", ohm.into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
+        }
+        let (v, pb) = fvb_core::views::si(upc[1]);
+        let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
+        format!(" {ohm} {}, {} {pb}{}", fvb_core::units::localise("Ohm", &crate::i18n::tr), self.number(v, v), fvb_core::units::localise("W", &crate::i18n::tr))
+    }
+}
+
+/// Where the texts beside the grid of the plane `f` go, `size_of` measuring a text; nothing is painted here.
+///
+/// The plane's texts never overlap and stay inside the grid across (diff-pan): in turn the scale's value, the
+/// left, the top, the right and the bottom label is written in full, as its value alone (an edge label without
+/// its axis name and unit; the scale's value has no short form), or not at all, whichever first stays within
+/// the grid's width and keeps clear of the texts placed before it ([`edge_fit`]).
+/// The top and bottom labels start right of the centre line; one too long for the room there moves left so
+/// that it ends inside the frame (a narrow plot cut it at the scroll bar), but no further than the frame's left.
+fn plane_edge_labels(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str) -> Vec2) -> PlaneLabels {
+    use egui::Align2;
+    let (frame, c, cell, gap) = (f.frame, f.c, f.sc.cell_pt, ds(3.0));
+    let texts = f.edge_texts(diff);
+    let anchors = [
+        (Pos2::new(frame.right() - gap, c.y - gap), Align2::RIGHT_BOTTOM),
+        (Pos2::new(frame.left() + gap, c.y - gap), Align2::LEFT_BOTTOM),
+        (Pos2::new(c.x + gap, frame.top() + gap), Align2::LEFT_TOP),
+        (Pos2::new(c.x + gap, frame.bottom() - gap), Align2::LEFT_BOTTOM),
+    ];
+    let place = |k: usize, text: &str| {
+        let ((at, align), size) = (anchors[k], size_of(text));
+        let at = if k < 2 { at } else { Pos2::new(at.x.min(frame.right() - gap - size.x).max(frame.left() + gap), at.y) };
+        (PlacedText { text: text.to_string(), at, align }, align.anchor_size(at, size))
+    };
+    let across = (frame.left(), frame.right());
+    let cell_box = Rect::from_min_size(Pos2::new(frame.left() + cell, frame.bottom() - 2.0 * cell), Vec2::splat(cell));
+    let scale = PlacedText { text: f.cell_text(diff), at: Pos2::new(cell_box.right() + gap, cell_box.center().y), align: Align2::LEFT_CENTER };
+    let scale_box = scale.align.anchor_size(scale.at, size_of(&scale.text));
+    let scale = (edge_fit(&[], across, scale_box, scale_box, gap) == EdgeFit::Full).then_some(scale);
+    let mut taken: Vec<Rect> = scale.iter().map(|_| scale_box).collect();
+    let mut edges = [None, None, None, None];
+    for k in [1, 2, 0, 3] {
+        let (full, short) = (place(k, &texts[k].0), place(k, &texts[k].1));
+        let fitting = match edge_fit(&taken, across, full.1, short.1, gap) {
+            EdgeFit::Full => full,
+            EdgeFit::Short => short,
+            EdgeFit::Hidden => continue,
+        };
+        taken.push(fitting.1);
+        edges[k] = Some(fitting.0);
+    }
+    PlaneLabels { edges: edges.into_iter().flatten().collect(), cell_box, scale }
+}
+
+/// Paints a plane's texts beside its grid: the right, left, top and bottom edge label, then the scale box and its value.
+fn paint_plane_labels(p: &egui::Painter, f: &PlaneFrame, diff: bool) {
+    let labels = plane_edge_labels(f, diff, |t| p.layout_no_wrap(t.to_string(), font(), TEXT).size());
+    // The DC keeps its default OPAQUE mode here: each text cell is
+    // painted white first, hiding the grid under it.
+    let opaque = |t: &PlacedText| {
+        let gal = p.layout_no_wrap(t.text.clone(), font(), TEXT);
+        let r = t.align.anchor_size(t.at, gal.size());
+        p.rect_filled(r, 0.0, Color32::WHITE);
+        p.galley(r.min, gal, TEXT);
+    };
+    labels.edges.iter().for_each(opaque);
+    // One cell filled (240,240,240), outlined with the axes pen — black ⌊2s/3⌋ on paper.
+    p.rect(labels.cell_box, 0.0, Color32::from_gray(240), f.axes_pen);
+    labels.scale.iter().for_each(opaque);
 }
 
 /// The area the plot's shapes may cover: the pixels inside the frame's four lines as they are really drawn. The pen
@@ -1710,7 +1850,7 @@ impl App {
         let max = self.plane_extents(pane, between, &loci, char_ext);
         let layout = PlaneLayout::new(readout, loci.len());
         let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
-        let PlaneFrame { rect, pan, table, char_max: char_ext, ps, fitted, sc, c, oc, origin, frame, plot, lim, .. } = f;
+        let PlaneFrame { rect, pan, table, char_max: char_ext, ps, fitted, sc, c, origin, frame, plot, lim, .. } = f;
         let (gs, fs, axs) = (f.grid_pen, f.frame_pen, f.axes_pen);
         let cell = sc.cell_pt;
         let (nx, ny) = sc.half_cells;
@@ -1741,124 +1881,7 @@ impl App {
         if (rect.top()..=rect.bottom()).contains(&origin.y) {
             painter.px_segment([Pos2::new(frame.left(), origin.y), Pos2::new(frame.right(), origin.y)], axs);
         }
-        // Edge labels: the coordinate at each frame edge (pan included).
-        let edge = |n: i32, o: f64, s: usize, sign: f64| (sign * f64::from(n) - o) * sc.upc[s];
-        let edge_y = |n: i32, s: usize, sign: f64| (oc[1] + sign * f64::from(n)) * sc.upc[s];
-        // A view a zoom rectangle left has a scale that need not be round: its numbers are written to the scale's own
-        // precision (`fit_num`), the round views' as `%g` (#424).
-        // `" R: %g %s%s, %g %s%s"`: the Ω value goes out with the
-        // unit «Ω», which is never prefixed; the power one with "W"; the
-        // unit texts are "Ohm" / "W" / "var" as shown.
-        // C's `%g` keeps a zero's sign: with no loci (scale 0) the left
-        // edge, −(n·u) − ox·u, is −0 («R: -0 Ом, -0 Вт» on the left,
-        // «0» on the other three edges).
-        let g_signed = |v: f64, step: f64| {
-            if fitted {
-                fit_num(v, step)
-            } else if v == 0.0 && v.is_sign_negative() {
-                "-0".to_string()
-            } else {
-                fvb_core::views::fmt_g(v)
-            }
-        };
-        let fmt2 = |axis: &str, a: f64, b: f64, ub: &str| {
-            let (sb, pb) = fvb_core::views::si(b);
-            let step = if b != 0.0 { sc.upc[1] * sb / b } else { sc.upc[1] };
-            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            let full = format!(" {axis}: {} {}, {} {pb}{}", g_signed(a, sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr));
-            // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
-            (full, format!(" {}, {} {pb}{}", g_signed(a, sc.upc[0]), g_signed(sb, step), fvb_core::units::localise(ub, &crate::i18n::tr)))
-        };
-        // The circle plane's edges, in this order of operations:
-        // ±(n·u) − ox·u across, oy·u ± n·u up and down.
-        let cedge = |s: usize, sign: f64| sign * (f64::from(nx) * sc.upc[s]) - oc[0] * sc.upc[s];
-        let cedge_y = |s: usize, sign: f64| oc[1] * sc.upc[s] + sign * (f64::from(ny) * sc.upc[s]);
-        // The differential plane: `diag-axis-value` with `diag-axis-restraint` (left /
-        // right) and `diag-axis-diff` (top / bottom), the unit
-        // «ном», never prefixed.
-        let fmt1 = |axis: &str, a: f64| {
-            let value = if fitted { fit_num(a, sc.upc[0]) } else { fvb_core::views::fmt_g(a) };
-            let full = tr_args("diag-axis-value", &[("axis", tr(axis).into()), ("value", value.clone().into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
-            (full, format!(" {value}"))
-        };
-        // Each label in full and short (its value alone), where it is anchored and how; the right one, then the left,
-        // the top, the bottom.
-        let labels: [((String, String), Pos2, egui::Align2); 4] = if diff {
-            [
-                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, 1.0)), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
-                (fmt1("diag-axis-restraint", edge(nx, oc[0], 0, -1.0)), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
-                (fmt1("diag-axis-diff", edge_y(ny, 0, 1.0)), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
-                (fmt1("diag-axis-diff", edge_y(ny, 0, -1.0)), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
-            ]
-        } else {
-            [
-                (fmt2("R", cedge(0, 1.0), cedge(1, 1.0), "W"), Pos2::new(frame.right() - ds(3.0), c.y - ds(3.0)), egui::Align2::RIGHT_BOTTOM),
-                (fmt2("R", cedge(0, -1.0), cedge(1, -1.0), "W"), Pos2::new(frame.left() + ds(3.0), c.y - ds(3.0)), egui::Align2::LEFT_BOTTOM),
-                (fmt2("X", cedge_y(0, 1.0), cedge_y(1, 1.0), "var"), Pos2::new(c.x + ds(3.0), frame.top() + ds(3.0)), egui::Align2::LEFT_TOP),
-                (fmt2("X", cedge_y(0, -1.0), cedge_y(1, -1.0), "var"), Pos2::new(c.x + ds(3.0), frame.bottom() - ds(3.0)), egui::Align2::LEFT_BOTTOM),
-            ]
-        };
-        // The DC keeps its default OPAQUE mode here: each text cell is
-        // painted white first, hiding the grid under it.
-        let opaque = |at: Pos2, align: egui::Align2, t: &str| {
-            let gal = painter.layout_no_wrap(t.to_string(), font(), TEXT);
-            let r = align.anchor_size(at, gal.size());
-            painter.rect_filled(r, 0.0, Color32::WHITE);
-            painter.galley(r.min, gal, TEXT);
-        };
-        // Scale box: one cell filled (240,240,240) and the value of a cell.
-        let bx = Rect::from_min_size(Pos2::new(frame.left() + cell, frame.bottom() - 2.0 * cell), Vec2::splat(cell));
-        // `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane
-        // `" %g %S%s"` with «ном».
-        let per_cell = |v: f64| if fitted { fit_num(v, v) } else { fvb_core::views::fmt_g(v) };
-        let scale_text = if diff {
-            tr_args("diag-axis-value-bare", &[("value", per_cell(sc.upc[0]).into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())])
-        } else {
-            let (tb, pb) = if fitted { let (v, p) = fvb_core::views::si(sc.upc[1]); (fit_num(v, v), p) } else { g_si(sc.upc[1]) };
-            let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
-            format!(" {} {}, {tb} {pb}{}", per_cell(sc.upc[0]), fvb_core::units::localise("Ohm", &crate::i18n::tr), fvb_core::units::localise("W", &crate::i18n::tr))
-        };
-        let scale_at = Pos2::new(bx.right() + ds(3.0), bx.center().y);
-        // The plane's texts never overlap and stay inside the grid across (diff-pan): in turn the scale's value, the
-        // left, the top, the right and the bottom label is written in full, as its value alone (an edge label without
-        // its axis name and unit; the scale's value has no short form), or not at all, whichever first stays within
-        // the grid's width and keeps clear of the texts placed before it ([`edge_fit`]).
-        // The top and bottom labels start right of the centre line; one too long for the room there moves left so
-        // that it ends inside the frame (a narrow plot cut it at the scroll bar), but no further than the frame's left.
-        let width = |t: &str| painter.layout_no_wrap(t.to_string(), font(), TEXT).size().x;
-        let place = |k: usize, t: &str| {
-            let at = labels[k].1;
-            if k < 2 { at } else { Pos2::new(at.x.min(frame.right() - ds(3.0) - width(t)).max(frame.left() + ds(3.0)), at.y) }
-        };
-        let label_box = |k: usize, t: &str| labels[k].2.anchor_size(place(k, t), painter.layout_no_wrap(t.to_string(), font(), TEXT).size());
-        let across = (frame.left(), frame.right());
-        let scale_box = egui::Align2::LEFT_CENTER.anchor_size(scale_at, painter.layout_no_wrap(scale_text.clone(), font(), TEXT).size());
-        let scale_fit = edge_fit(&[], across, scale_box, scale_box, ds(3.0));
-        let mut taken = if scale_fit == EdgeFit::Full { vec![scale_box] } else { vec![] };
-        let mut fits = [EdgeFit::Full; 4];
-        for k in [1, 2, 0, 3] {
-            let (full, short) = &labels[k].0;
-            let (fb, sb) = (label_box(k, full), label_box(k, short));
-            fits[k] = edge_fit(&taken, across, fb, sb, ds(3.0));
-            match fits[k] {
-                EdgeFit::Full => taken.push(fb),
-                EdgeFit::Short => taken.push(sb),
-                EdgeFit::Hidden => {}
-            }
-        }
-        // Painted in this order: right, left, top, bottom, then the scale box and its value.
-        for (k, (((full, short), _, align), fit)) in labels.iter().zip(fits).enumerate() {
-            match fit {
-                EdgeFit::Full => opaque(place(k, full), *align, full),
-                EdgeFit::Short => opaque(place(k, short), *align, short),
-                EdgeFit::Hidden => {}
-            }
-        }
-        // Outlined with the axes pen — black ⌊2s/3⌋ on paper.
-        painter.rect(bx, 0.0, Color32::from_gray(240), axs);
-        if scale_fit == EdgeFit::Full {
-            opaque(scale_at, egui::Align2::LEFT_CENTER, &scale_text);
-        }
+        paint_plane_labels(&painter, &f, diff);
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
         // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
@@ -4052,6 +4075,102 @@ mod tests {
         assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 60.0), 3.0), EdgeFit::Short);
         assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 150.0), at(10.0, 130.0), 3.0), EdgeFit::Hidden);
         assert_eq!(edge_fit(&[], (0.0, 120.0), at(10.0, 110.0), at(10.0, 60.0), 3.0), EdgeFit::Full, "half a point of slack");
+    }
+
+    /// A plane laid out in a window `size`, at 100 % on screen, for the extents `max`.
+    fn plane_frame(size: Vec2, mut view: PlaneView, max: [f64; 2]) -> PlaneFrame {
+        let bars = dg::scroll_range(view.z);
+        PlaneFrame::new(Rect::from_min_size(Pos2::ZERO, size), bars, PlaneLayout::new(0, 0), &mut view, max, 0.0, 1.0)
+    }
+
+    /// A text measured as if every character were 6 × 13.
+    fn six_by_13(t: &str) -> Vec2 {
+        Vec2::new(6.0 * t.chars().count() as f32, 13.0)
+    }
+
+    /// The box a placed text covers.
+    fn label_box(t: &PlacedText) -> Rect {
+        t.align.anchor_size(t.at, six_by_13(&t.text))
+    }
+
+    /// In a wide window the four edge labels are written in full, in the order right, left, top, bottom, each at its
+    /// edge of the grid; the scale box is one cell, a cell in and two up, and its value stands beside it.
+    #[test]
+    fn the_edge_labels_stand_at_the_edges_of_a_wide_plane() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let f = plane_frame(Vec2::new(900.0, 700.0), PlaneView { ox: 2, oy: -1, ..PlaneView::default() }, [10.0, 0.0]);
+        let l = plane_edge_labels(&f, true, six_by_13);
+        let (upc, (nx, ny)) = (f.sc.upc[0], f.sc.half_cells);
+        let values = [(f64::from(nx) - 2.0) * upc, (f64::from(-nx) - 2.0) * upc, (f64::from(ny) - 1.0) * upc, (f64::from(-ny) - 1.0) * upc];
+        assert_eq!(l.edges.len(), 4);
+        for (k, (t, v)) in l.edges.iter().zip(values).enumerate() {
+            let axis = tr(if k < 2 { "diag-axis-restraint" } else { "diag-axis-diff" });
+            assert!(t.text.contains(&axis) && t.text.contains(&fvb_core::views::fmt_g(v)), "{k}: {t:?}, {v}");
+        }
+        let boxes: Vec<Rect> = l.edges.iter().map(label_box).collect();
+        assert_eq!((boxes[0].right(), boxes[0].bottom()), (f.frame.right() - 3.0, f.c.y - 3.0));
+        assert_eq!((boxes[1].left(), boxes[1].bottom()), (f.frame.left() + 3.0, f.c.y - 3.0));
+        assert_eq!((boxes[2].left(), boxes[2].top()), (f.c.x + 3.0, f.frame.top() + 3.0));
+        assert_eq!((boxes[3].left(), boxes[3].bottom()), (f.c.x + 3.0, f.frame.bottom() - 3.0));
+        let cell = f.sc.cell_pt;
+        assert_eq!(l.cell_box, Rect::from_min_size(Pos2::new(f.frame.left() + cell, f.frame.bottom() - 2.0 * cell), Vec2::splat(cell)));
+        let scale = l.scale.expect("the value of a cell");
+        assert!(scale.text.contains(&fvb_core::views::fmt_g(upc)), "{scale:?}");
+        assert_eq!(scale.at, Pos2::new(l.cell_box.right() + 3.0, l.cell_box.center().y));
+    }
+
+    /// Whatever the window's width, the placed texts keep the gap between them and stay inside the grid, and narrowing
+    /// it goes from full labels over short ones to hidden ones.
+    #[test]
+    fn the_edge_labels_give_way_as_the_plane_narrows() {
+        let _g = crate::i18n::isolate();
+        let fitted = PlaneView { z: 1.6, ox: -3, oy: 2, fit: Some(dg::Fit { upc: [0.312_345_7, 1234.5], mag: 1.6, sub: [0.371, -0.213] }), ..PlaneView::default() };
+        for diff in [true, false] {
+            let (mut full, mut short, mut hidden) = (0, 0, 0);
+            for w in (130..900).step_by(7) {
+                let f = plane_frame(Vec2::new(w as f32, 420.0), fitted, [10.0, 40_000.0]);
+                let l = plane_edge_labels(&f, diff, six_by_13);
+                let texts = f.edge_texts(diff);
+                let boxes: Vec<Rect> = l.edges.iter().chain(&l.scale).map(label_box).collect();
+                for (i, a) in boxes.iter().enumerate() {
+                    assert!(a.left() >= f.frame.left() - 0.5 && a.right() <= f.frame.right() + 0.5, "{w}: {a:?} leaves {:?}", f.frame);
+                    assert!(boxes[i + 1..].iter().all(|b| !a.expand(3.0).intersects(*b)), "{w}: {a:?} in {boxes:?}");
+                }
+                full += l.edges.iter().filter(|t| texts.iter().any(|x| x.0 == t.text)).count();
+                short += l.edges.iter().filter(|t| texts.iter().any(|x| x.1 == t.text)).count();
+                hidden += 4 - l.edges.len();
+            }
+            assert!(full > 0 && short > 0 && hidden > 0, "diff {diff}: {full} full, {short} short, {hidden} hidden");
+        }
+    }
+
+    /// A top or bottom label too long for the room right of the centre line moves left to end inside the frame, but no
+    /// further than the frame's left.
+    #[test]
+    fn a_long_top_label_moves_left_into_the_frame() {
+        let _g = crate::i18n::isolate();
+        let f = plane_frame(Vec2::new(500.0, 420.0), PlaneView::default(), [10.0, 0.0]);
+        let room = f.frame.right() - f.c.x;
+        // As wide as the room and a half: the label ends 3 px inside the frame's right.
+        let l = plane_edge_labels(&f, true, |_| Vec2::new(1.5 * room, 13.0));
+        let top = l.edges.iter().find(|t| t.align == egui::Align2::LEFT_TOP).expect("the top label");
+        assert_eq!(top.at.x, f.frame.right() - 3.0 - 1.5 * room);
+        // Wider than the frame: it would start at the frame's left, so nothing fits.
+        let l = plane_edge_labels(&f, true, |_| Vec2::new(2.5 * room, 13.0));
+        assert_eq!((l.edges, l.scale), (vec![], None));
+    }
+
+    /// A plane with no scale (nothing shown): the circle's left edge reads «-0» on both scales, the other three
+    /// «0»; the differential plane has no signed zero.
+    #[test]
+    fn a_plane_without_a_scale_keeps_the_sign_of_its_left_zero() {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("en"));
+        let f = plane_frame(Vec2::new(900.0, 700.0), PlaneView::default(), [0.0; 2]);
+        let shorts = f.edge_texts(false).map(|t| t.1);
+        assert_eq!(shorts, [" 0, 0 W", " -0, -0 W", " 0, 0 var", " 0, 0 var"]);
+        assert_eq!(f.edge_texts(true).map(|t| t.1), [" 0", " 0", " 0", " 0"]);
     }
 
     #[test]
