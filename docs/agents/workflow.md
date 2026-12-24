@@ -234,17 +234,20 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 
 ## The gates and their speed
 
-`tools/gates.sh` runs clippy, the whole test suite, the publish guard and the conflict-marker check. Since 0.10.1 the
+`tools/gates.sh` runs clippy, the whole test suite, the engine's tests again with `--release` (about a minute cold, a
+few seconds warm; CI does the same on every platform), the publish guard and the conflict-marker check. Since 0.10.1 the
 root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
 only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
 keep level 0 for our own crates). For variables in a debugger: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. CI's cache of
-the check job does not see the profiles: after changing one, change its `prefix-key` in `ci.yml`. The Windows-target
+the check job does not see the profiles: after changing one, change its `prefix-key` in `ci.yml` (the build job's cache
+does not see `[profile.release]` either: give it a `prefix-key` when that changes). The Windows-target
 clippy pass is skipped on a host whose triple is that target (it checked everything a second time); on Linux it stays
 the cross-check.
 
 Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square
-in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. A test of `fvb-core` compares with a
-sine folded at compile time (#500, fixed by #504); level 2 can be measured again after that.
+in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a
+test of `fvb-core` that compared with a sine folded at compile time; that test is fixed (#500), so level 2 can be
+measured again. In such a test, pass literals through `std::hint::black_box`.
 
 Measured 2026-12-24 on the Windows PC (20 cores, 28 threads), before (0.10.0) / after; cold = an empty target folder,
 warm = nothing changed:

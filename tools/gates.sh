@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
-# gates.sh: clippy (the host, and the Windows gnu target when the host is
-# another one; no warnings), the whole test suite, the publish guard over the
-# history. Prints GATES-OK only when everything passed; logs in target/gates/. Run it as its own command,
-# never chained with a commit.
+# gates.sh: clippy (the host, and the Windows gnu target when the host is another one; no warnings), the whole test
+# suite, the engine's tests again at the release's optimisation level, the publish guard over the history. Prints
+# GATES-OK only when everything passed; logs in target/gates/. Run it as its own command, never chained with a commit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # The toolchain is pinned in rust-toolchain.toml; a different rustc (RUSTUP_TOOLCHAIN set, say) is only warned about.
@@ -25,6 +24,8 @@ fi
 cargo test --workspace >"$L/test.log" 2>&1 || { grep -E '^error|FAILED|panicked' "$L/test.log" | head -40; echo GATES-FAIL tests; exit 1; }
 if grep -qE '^error|FAILED' "$L/test.log"; then grep -E '^error|FAILED' "$L/test.log" | head; echo GATES-FAIL tests; exit 1; fi
 passed=$(grep -o '[0-9]* passed' "$L/test.log" | awk '{s+=$1} END {print s}')
+# The engine once more as the release builds it (opt-level 3): a result that depends on the optimisation shows here (#500).
+cargo test -p fvb-core --release >"$L/test-release.log" 2>&1 || { grep -E '^error|FAILED|panicked' "$L/test-release.log" | head -40; echo GATES-FAIL engine tests --release; exit 1; }
 python3 -I tools/publish_guard.py --all >/dev/null || { echo GATES-FAIL guard; exit 1; }
 # A conflict marker left by a merge passes every other check (it did once, in a Markdown file).
 if git grep -nE '^(<<<<<<<|\|\|\|\|\|\|\||>>>>>>>)( |$)|^=======$' -- . >"$L/markers.log"; then head "$L/markers.log"; echo GATES-FAIL conflict-markers; exit 1; fi
