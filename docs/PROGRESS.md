@@ -52,8 +52,8 @@ Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
   refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. In by
   2026-12-24: the faster publish guard and test profile, the layer of shared widgets, and the splits of the lane
   view, the diagrams, the property grid and the merge. The rasteriser is its own
-  crate. Left: #491, #496, and two bugs of
-  the undo (#517, #519).
+  crate. The window tests
+  are split by area and two bugs of the undo are fixed (#517, #519). Left: #496, then the whole-milestone review.
 
 ## Next topics
 
