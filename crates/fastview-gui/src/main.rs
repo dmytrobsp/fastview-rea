@@ -797,7 +797,7 @@ impl App {
             for (k, &i) in members.iter().enumerate() {
                 if self.docs[i].tab_color.is_none() {
                     let prev = k.checked_sub(1).and_then(|j| self.docs[members[j]].tab_color);
-                    self.docs[i].tab_color = Some(self.tab_auto.assign(k, prev));
+                    self.docs[i].tab_color = Some(self.mdi.tab_auto.assign(k, prev));
                 }
                 if k < first_shown || k >= first_shown + shown {
                     // Not in the row: no tab to hit (it stays reachable through the ▾ list).
@@ -949,7 +949,7 @@ impl App {
                     open = None;
                 }
             }
-            self.doc_list_open |= open.is_some();
+            self.mdi.doc_list_open |= open.is_some();
             ui.data_mut(|d| match hot.filter(|_| open.is_some()) {
                 Some(h) => d.insert_temp(hot_id, h),
                 None => d.remove::<usize>(hot_id),
@@ -986,7 +986,7 @@ impl App {
         // Let go off the strip: taken up before the next frame's layout.
         if let (Some(i), Some(at)) = (released, at) {
             if !strip.contains(at) {
-                self.mdi_drop = Some((self.docs[i].serial, at));
+                self.mdi.drop = Some((self.docs[i].serial, at));
             }
         }
         if let Some(i) = close {
@@ -5781,7 +5781,7 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Demo);
             w.app.dispatch(app::Command::Demo);
-            w.app.mdi_vertical = true;
+            w.app.mdi.vertical = true;
             w.idle(2);
             let last = w.app.docs.len() - 1;
             w.app.drop_doc_tab(last, Pos2::new(w.app.geo.mdi_wins[0].right() - 100.0, w.app.geo.mdi_wins[0].center().y));
@@ -7439,7 +7439,7 @@ mod window_tests {
             w.press(Primary, list, list);
             w.key(egui::Key::Escape);
             w.idle(2);
-            let open = |w: &Win| w.app.doc_list_open;
+            let open = |w: &Win| w.app.mdi.doc_list_open;
             assert!(!open(&w), "closed");
             w.key(key);
             w.idle(2);
@@ -7501,7 +7501,7 @@ mod window_tests {
         w.idle(3);
         assert_eq!(w.app.active, active, "the press activates nothing");
         assert_eq!(w.app.copy_focus, CopyFocus::Other, "the button holds the focus");
-        assert!(w.app.doc_list_open, "its list is open");
+        assert!(w.app.mdi.doc_list_open, "its list is open");
     }
 
     /// Two tab groups side by side, the demo record in each: every group's view is drawn each frame, so a lane-grip
@@ -8642,11 +8642,11 @@ mod window_tests {
         w.press(Primary, list, list);
         w.key(egui::Key::Escape);
         w.key(egui::Key::Space);
-        assert!(w.app.doc_list_open);
+        assert!(w.app.mdi.doc_list_open);
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.doc_list_open, "Enter picked and closed it");
+        assert!(!w.app.mdi.doc_list_open, "Enter picked and closed it");
         assert_eq!(w.app.active, Some(0), "the first row (by title) is forward");
     }
 
@@ -8949,7 +8949,7 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::Demo);
         w.idle(3);
-        w.app.mdi_vertical = true;
+        w.app.mdi.vertical = true;
         let at = w.app.geo.mdi_area.center();
         w.app.drop_doc_tab(1, at);
         w.idle(3);

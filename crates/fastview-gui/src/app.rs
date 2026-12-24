@@ -14,7 +14,7 @@ pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
 mod groups;
-use groups::{DockUi, FrameGeo, ViewDrags};
+use groups::{DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -2057,6 +2057,8 @@ pub struct App {
     pub drags: ViewDrags,
     /// The docking of the diagrams' panes.
     pub dock: DockUi,
+    /// The document tabs and their groups.
+    pub mdi: MdiUi,
 
     // formula editor
     /// «Додати нову формулу» while open.
@@ -2109,32 +2111,16 @@ pub struct App {
     pub key_owner: Option<egui::Id>,
     /// The foreground layers of the last frame (`keep_key_focus`).
     pub fg_prev: Vec<egui::LayerId>,
-    /// A document group's ▾ list was open at the last frame.
-    pub doc_list_open: bool,
     /// The active document (its serial) the copy focus was last settled
     /// for: a change is an MDI activation, which focuses its view.
     pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
     /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
-    /// The tabs' auto-colour state, one for the whole program.
-    pub tab_auto: TabAuto,
-    /// The MDI tab groups' widths left to right, the 4 px splitters
-    /// between them not counted (`crate::mdi`); fewer than two: one group.
-    pub mdi_widths: Vec<f32>,
-    /// The length along the groups' axis `mdi_widths` were fitted to.
-    pub mdi_len: f32,
-    /// The groups side by side (else stacked); with one group the next
-    /// split may go either way.
-    pub mdi_vertical: bool,
-    /// A document tab let go off its strip (its document's serial, where).
-    pub mdi_drop: Option<(u64, egui::Pos2)>,
     /// The cursor a channel drag shows over a drop target this frame (the
     /// view, the frequency / vector / circle diagram); [`App::finish_drag_cursor`]
     /// applies it, "no-drop" where nothing set it (#73).
     pub drag_cursor: Option<egui::CursorIcon>,
-    /// The counter behind `Doc::front_stamp`.
-    pub front_counter: u64,
     /// The «Вікна» dialog (the list of open documents), when open.
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
@@ -2176,9 +2162,6 @@ pub struct App {
     /// A dialog window was up last frame: the dialogs are all modal, so the
     /// main window takes no pointer or key input.
     pub modal_up: bool,
-    /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
-    /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
-    pub view_in_front: bool,
     /// The frame's last restored (not maximised) rect this session, saved
     /// as the normal placement when the frame closes maximised (GDI's
     /// `rcNormalPosition`).
@@ -2378,6 +2361,7 @@ impl App {
             geo: Default::default(),
             drags: Default::default(),
             dock: Default::default(),
+            mdi: Default::default(),
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
@@ -2403,16 +2387,9 @@ impl App {
             xscale_pref: None,
             key_owner: None,
             fg_prev: Vec::new(),
-            doc_list_open: false,
             focus_doc: None,
             view_pointer: None,
-            tab_auto: TabAuto::default(),
-            mdi_widths: Vec::new(),
-            mdi_len: 0.0,
-            mdi_vertical: true,
-            mdi_drop: None,
             drag_cursor: None,
-            front_counter: 0,
             windows_dlg: None,
             next_serial: 1,
             copy_focus: CopyFocus::View,
@@ -2431,7 +2408,6 @@ impl App {
             color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
-            view_in_front: true,
             frame_normal: None,
             paste_announced: false,
             own_caption: false,

@@ -25,7 +25,7 @@ impl App {
             egui::CentralPanel::default().frame(egui::Frame::none().fill(pal.sunken)).show(ctx, |ui| self.lanes_ui(ui));
             return;
         }
-        if let Some((serial, at)) = self.mdi_drop.take() {
+        if let Some((serial, at)) = self.mdi.drop.take() {
             if let Some(i) = self.docs.iter().position(|d| d.serial == serial) {
                 self.drop_doc_tab(i, at);
             }
@@ -55,7 +55,7 @@ impl App {
             let n = self.group_count();
             self.geo.mdi_strips = vec![egui::Rect::NOTHING; n];
             self.geo.list_buttons = vec![egui::Rect::NOTHING; n];
-            self.doc_list_open = false;
+            self.mdi.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
             let active_g = self.active_doc().map_or(0, |d| d.mdi_group);
@@ -114,9 +114,9 @@ impl App {
                     if self.print.preview.is_some() && front_is_active {
                         self.preview_ui(ui);
                     } else {
-                        self.view_in_front = front_is_active;
+                        self.mdi.view_in_front = front_is_active;
                         self.lanes_ui(ui);
-                        self.view_in_front = true;
+                        self.mdi.view_in_front = true;
                     }
                 });
                 let p = ui.painter();
@@ -133,7 +133,7 @@ impl App {
     /// and the two neighbours take the new split when it is let go.
     fn group_edge(&mut self, ui: &mut egui::Ui, g: usize) {
         let win = self.geo.mdi_wins[g];
-        let v = self.mdi_vertical;
+        let v = self.mdi.vertical;
         let w = crate::mdi::edge_w();
         let strip = if v { egui::Rect::from_min_max(egui::pos2(win.right() - w, win.top()), win.max) } else { egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - w), win.max) };
         let pal = crate::theme::palette();

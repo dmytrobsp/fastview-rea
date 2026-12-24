@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, PaneId, PaneMap, RectZoom};
+use super::{ChanKey, PaneId, PaneMap, RectZoom, TabAuto};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -225,6 +225,44 @@ impl Default for DockUi {
             drag_hold: false,
             divider_drag: PaneMap::new(),
             pane_menu: None,
+        }
+    }
+}
+
+/// The document tabs and their groups (`crate::mdi`).
+pub struct MdiUi {
+    /// The MDI tab groups' widths left to right, the 4 px splitters
+    /// between them not counted (`crate::mdi`); fewer than two: one group.
+    pub widths: Vec<f32>,
+    /// The length along the groups' axis `widths` were fitted to.
+    pub len: f32,
+    /// The groups side by side (else stacked); with one group the next
+    /// split may go either way.
+    pub vertical: bool,
+    /// A document tab let go off its strip (its document's serial, where).
+    pub drop: Option<(u64, egui::Pos2)>,
+    /// The counter behind `Doc::front_stamp`.
+    pub front_counter: u64,
+    /// The tabs' auto-colour state, one for the whole program.
+    pub tab_auto: TabAuto,
+    /// A document group's ▾ list was open at the last frame.
+    pub doc_list_open: bool,
+    /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
+    /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
+    pub view_in_front: bool,
+}
+
+impl Default for MdiUi {
+    fn default() -> Self {
+        MdiUi {
+            widths: Vec::new(),
+            len: 0.0,
+            vertical: true,
+            drop: None,
+            front_counter: 0,
+            tab_auto: TabAuto::default(),
+            doc_list_open: false,
+            view_in_front: true,
         }
     }
 }

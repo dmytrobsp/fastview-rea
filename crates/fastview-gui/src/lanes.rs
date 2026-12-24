@@ -1937,7 +1937,7 @@ impl App {
         // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
         // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
         // none.
-        let outside_keys = if self.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
+        let outside_keys = if self.mdi.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
         self.key_input(ui, &inp, outside_keys, &mut actions);
         self.view_cursor(ui, &inp);
 
@@ -2634,7 +2634,7 @@ impl App {
         let geo = fr.geo();
         let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.dock.pane_menu.is_some() || self.diag.menu.is_some();
-        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.modal_up {
+        if (view_keys || !outside_keys.is_empty()) && self.mdi.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.modal_up {
             use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
             let mut keys = outside_keys;
             if view_keys {
@@ -7168,11 +7168,11 @@ ASCII
         let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let mut h = Harness::new();
         let before = (h.doc().main_cursor, h.doc().first);
-        h.app.view_in_front = false;
+        h.app.mdi.view_in_front = false;
         h.frame(vec![key(egui::Key::ArrowRight)]);
         h.frame(vec![]);
         assert_eq!((h.doc().main_cursor, h.doc().first), before, "a view that is not in front takes no key");
-        h.app.view_in_front = true;
+        h.app.mdi.view_in_front = true;
         h.frame(vec![key(egui::Key::ArrowRight)]);
         assert_eq!(h.doc().main_cursor, before.0 + 1);
     }

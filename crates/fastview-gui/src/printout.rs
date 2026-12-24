@@ -789,7 +789,7 @@ impl App {
         // view gets it back on close): the frame control behind it lets go of it, whatever opened the
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
-        let own_list = self.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
+        let own_list = self.mdi.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
         if self.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
             ctx.memory_mut(|m| m.surrender_focus(owner));
             return;
