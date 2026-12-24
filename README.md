@@ -115,8 +115,11 @@ crates/
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
-    views.rs diagram.rs diagram_ui.rs popmenu.rs  diagram panes
+    diagram.rs diagram_ui.rs popmenu.rs   diagrams, menus
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
+    views/doc_area.rs       document tab groups
+    views/dock_ui.rs        docking of the diagram panes
+    views/char_pane.rs      circle / differential pane, property grid
     views/outside.rs        diagram windows outside the main window
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)

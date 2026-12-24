@@ -558,7 +558,7 @@ pub fn viewport_id(token: u64) -> egui::ViewportId {
 
 /// The title of an outside window showing `front`: the diagram's name ([`super::pane_name`], a copy's with its
 /// number, decision 14). The system's title bar cuts a long one itself; a title fitted by us would keep the copy's
-/// number ([`super::fit_pane_name`]).
+/// number ([`super::dock_ui::fit_pane_name`]).
 pub fn window_title(front: PaneId) -> String {
     super::pane_name(front)
 }
