@@ -121,6 +121,141 @@ impl PlaneGeom {
     }
 }
 
+/// How a plane divides a client between its plot and what lies below it: the legend, or the readout table when there
+/// is room for it.
+#[derive(Debug, Clone, Copy)]
+struct PlaneLayout {
+    /// The readout asked for (0 none).
+    readout: u8,
+    /// The "Ay" extent in the pane font: a 13 px cell on screen, ⌊52s/5⌋ device px in print.
+    text_h: f32,
+    table_h: f32,
+}
+
+impl PlaneLayout {
+    fn new(readout: u8, rows: usize) -> PlaneLayout {
+        let text_h = match print_s() {
+            Some(s) => (52.0 * s / 5.0).floor() / s,
+            None => ds(13.0),
+        };
+        PlaneLayout { readout, text_h, table_h: (text_h + ds(6.0)) * rows as f32 + ds(12.0) }
+    }
+
+    /// The plot's rectangle, the pan spans and whether the readout table shows, in a client: client − 6 px, top + 5
+    /// (splitter), bottom − legend (20) or − the readout table when there is room for a 120 px plot (the 5 and the 120
+    /// in device pixels on paper too).
+    fn place(&self, client: Rect) -> (Rect, (i32, i32), bool) {
+        let mut rect = client.shrink(ds(6.0));
+        rect.min.y += splitter_rows();
+        let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
+        let table = self.readout != 0 && rect.height() - self.table_h >= dpx(120.0);
+        rect.max.y -= if table { self.table_h } else { ds(20.0) };
+        (rect, pan, table)
+    }
+}
+
+/// What the scroll bars (`bars`) leave of a plane's window: they take client area while zoomed.
+fn plane_client(full: Rect, bars: bool) -> Rect {
+    if bars { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full }
+}
+
+/// One paint of a plane laid out: where the plot, its grid and its origin are, its scale, and what the zooms and pans
+/// are checked against. Everything the paint and the input after it read; neither changes it.
+struct PlaneFrame {
+    /// The plane's window, and what the scroll bars leave of it.
+    full: Rect,
+    client: Rect,
+    /// The scroll bars' page and range ([`dg::scroll_range`]), `None` when they do not show.
+    bars: Option<(i32, i32)>,
+    layout: PlaneLayout,
+    /// The plot's rectangle (the grid's frame is centred in it), its whole size, the pan spans, and whether the readout
+    /// table is below it (else the legend).
+    rect: Rect,
+    w: i32,
+    h: i32,
+    pan: (i32, i32),
+    table: bool,
+    /// The zoom gate's rectangle ([`PlaneGeom::gate`]).
+    gate: (i32, i32),
+    /// The extents of the Ω and the power scale, and the larger of the characteristics' two.
+    max: [f64; 2],
+    char_max: f64,
+    /// The print scale (1 on screen).
+    ps: f32,
+    /// The view is one a zoom rectangle left (#424): its scale need not be round.
+    fitted: bool,
+    sc: dg::PlaneScale,
+    /// The plot's centre, the origin's offset from it in cells, and the origin.
+    c: Pos2,
+    oc: [f64; 2],
+    origin: Pos2,
+    /// The grid's frame, a whole number of cells.
+    frame: Rect,
+    /// The pens of the grid, the frame and the axes.
+    grid_pen: Stroke,
+    frame_pen: Stroke,
+    axes_pen: Stroke,
+    /// The area the plot's shapes may cover ([`plot_clip`]).
+    plot: Rect,
+    /// What the unzoomed view could show, and the pan limits: the plain ones, and past z = 1 as far as the unzoomed view
+    /// (no bars, z = 1) could show.
+    unzoomed: dg::Unzoomed,
+    lim: (i32, i32),
+}
+
+impl PlaneFrame {
+    /// Lays out `view` in the window `full` for the extents `max` (Ω, power) and `char_max`, at `ppp` device pixels a
+    /// point. A round view zoomed past the characteristics' limit goes back to z = 1 (`bars` are still the ones it had).
+    fn new(full: Rect, bars: Option<(i32, i32)>, layout: PlaneLayout, view: &mut PlaneView, max: [f64; 2], char_max: f64, ppp: f32) -> PlaneFrame {
+        let client = plane_client(full, bars.is_some());
+        let (rect, pan, table) = layout.place(client);
+        let (w, h) = (rect.width() as i32, rect.height() as i32);
+        let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
+        let ps = print_s().unwrap_or(1.0);
+        let mut sc = view.scale(w, h, max, ps);
+        // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
+        // past it on purpose (#424; the plot is clipped to the grid).
+        if view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
+            view.z = 1.0;
+            view.thumb = [None; 2];
+            sc = dg::plane_scale_s(w, h, 1.0, max, ps);
+        }
+        let cell = sc.cell_pt;
+        let c = Pos2::new(rect.left() + (w / 2) as f32, rect.top() + (h / 2) as f32);
+        let oc = view.origin_cells();
+        let origin = c + Vec2::new(oc[0] as f32 * cell, oc[1] as f32 * cell);
+        let (nx, ny) = sc.half_cells;
+        let (fx, fy) = (nx as f32 * cell, ny as f32 * cell);
+        let frame = Rect::from_min_max(c - Vec2::new(fx, fy), c + Vec2::new(fx, fy));
+        // Printed pens: grid (150,150,150) ⌊s/2⌋, frame
+        // (50,50,50) and axes black ⌊2s/3⌋.
+        let (grid_pen, frame_pen, axes_pen) = match print_look() {
+            Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
+            None => (stroke(dline(1.0), GRID), stroke(dline(1.0), FRAME), stroke(dline(1.0), AXES)),
+        };
+        let plot = plot_clip(frame, client, frame_pen.width, ppp, dpx(1.0));
+        let unzoomed = {
+            let (r1, p1, _) = layout.place(full);
+            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
+        };
+        let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
+        PlaneFrame { full, client, bars, layout, rect, w, h, pan, table, gate, max, char_max, ps, fitted: view.fit.is_some(), sc, c, oc, origin, frame, grid_pen, frame_pen, axes_pen, plot, unzoomed, lim }
+    }
+
+    /// The world box the plot shows at `ppu` pixels a unit: left, bottom, right, top.
+    fn world_box(&self, ppu: f64) -> (f64, f64, f64, f64) {
+        let x = |x: f32| f64::from(x - self.origin.x) / ppu;
+        let y = |y: f32| f64::from(self.origin.y - y) / ppu;
+        (x(self.rect.left()), y(self.rect.bottom()), x(self.rect.right()), y(self.rect.top()))
+    }
+
+    /// What this paint measured, for the zoom and pan commands.
+    fn geom(&self) -> PlaneGeom {
+        let map = PlaneMap { frame: self.frame, origin: self.origin, upc: self.sc.upc, ppu: self.sc.ppu };
+        PlaneGeom { w: self.w, h: self.h, pan: self.pan, max: self.max, char_max: self.char_max, gate: self.gate, map: Some(map), unzoomed: Some(self.unzoomed) }
+    }
+}
+
 /// The pair dialog: the pair list being edited.
 #[derive(Debug, Clone, PartialEq)]
 pub struct PairDialog {
@@ -1480,40 +1615,8 @@ impl App {
 
     // ---- circle / differential plane ----
 
-    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
-    pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        if self.active_doc().is_some_and(Doc::has_stale_pairs) {
-            if let Some(d) = self.active_doc_mut() {
-                d.purge_pairs();
-            }
-        }
-        let diff = pane.kind == Pane::Differential;
-        let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, egui::Sense::click());
-        let (between, show_reset, readout) = self.plane_opts(pane);
-        let view = *self.plane_view(pane);
-        // Scroll bars take client area while zoomed.
-        let sb = dg::scroll_range(view.z);
-        let client = if sb.is_some() { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
-        let painter = ui.painter_at(full);
-        // White below the splitter's 5 rows, which the window keeps.
-        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, pane);
-        if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
-            // Too small to paint, the painter still runs its tail:
-            // the differential window's initial
-            // push happens on its first paint however small, with this
-            // client's limits (a first run at the default frame
-            // pushes x only).
-            if diff && view.initial_pending && print_s().is_none() {
-                let mut rect = client.shrink(ds(6.0));
-                rect.min.y += splitter_rows();
-                let mut v = view;
-                v.push_lower_left(dg::max_pan(rect.width() as i32, v.z), dg::max_pan((rect.height() - ds(20.0)) as i32, v.z));
-                *self.plane_view(pane) = v;
-            }
-            return;
-        }
+    /// The visible characteristics of plane `pane` as painted, and their extents on the Ω and the power scale.
+    fn plane_chars(&self, pane: PaneId) -> (Vec<CharDraw>, [f64; 2]) {
         // Characteristics: extent of every visible one (operate and reset).
         let cs = self.plane(pane);
         let b = cs.block_idx;
@@ -1531,7 +1634,7 @@ impl App {
                 }
                 let Some(geo) = &st.geo else { continue };
                 if geo.bounds.is_some() {
-                    let s = usize::from(!diff && ch.dimension_text != "OHM");
+                    let s = usize::from(pane.kind != Pane::Differential && ch.dimension_text != "OHM");
                     char_ext[s] = char_ext[s].max(st.extent);
                 }
                 // Open polypoints are closed against the visible area.
@@ -1543,17 +1646,19 @@ impl App {
                 draws.push(CharDraw { pal: ci % 9, op: geo.operate.shapes.clone(), rs: geo.reset.shapes.clone(), ci, curves: fvb_core::geom::has_curves(ch) });
             }
         }
-        let _ = self.choice_mut(pane);
-        let loci = self.shown(pane).map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
+        (draws, char_ext)
+    }
+
+    /// The extents plane `pane` is scaled to (Ω, power): its characteristics' `char_ext` and what its loci reach.
+    fn plane_extents(&self, pane: PaneId, between: bool, loci: &[Locus], char_ext: [f64; 2]) -> [f64; 2] {
         let mut max = char_ext;
-        let char_ext = char_ext[0].max(char_ext[1]);
-        if diff {
+        if pane.kind == Pane::Differential {
             // The differential's scale over its own range.
             if let Some(sh) = self.shown(pane) {
                 max[0] = max[0].max(diff_scale_max(sh, diff_scale_range(sh.d, between, sh.k)));
             }
         } else {
-            for l in &loci {
+            for l in loci {
                 let s = usize::from(l.power);
                 for p in &l.pts {
                     for v in p {
@@ -1564,54 +1669,53 @@ impl App {
                 }
             }
         }
-        // Layout: client − 6 px, top + 5 (splitter), bottom − legend (20)
-        // or − the readout table when there is room for a 120 px plot (the
-        // 5 and the 120 in device pixels on paper too).
-        // cy: the "Ay" extent in the pane font —
-        // a 13 px cell on screen, ⌊52s/5⌋ device px in print.
-        let text_h = match print_s() {
-            Some(s) => (52.0 * s / 5.0).floor() / s,
-            None => ds(13.0),
-        };
-        let rows = loci.len() as f32;
-        let table_h = (text_h + ds(6.0)) * rows + ds(12.0);
-        // The plot's rectangle, the pan spans and whether the readout table shows, in a client.
-        let layout = |client: Rect| {
-            let mut rect = client.shrink(ds(6.0));
-            rect.min.y += splitter_rows();
-            let pan = (rect.width() as i32, (rect.height() - ds(20.0)) as i32);
-            let table = readout != 0 && rect.height() - table_h >= dpx(120.0);
-            rect.max.y -= if table { table_h } else { ds(20.0) };
-            (rect, pan, table)
-        };
-        let (rect, pan, table) = layout(client);
-        let (w, h) = (rect.width() as i32, rect.height() as i32);
-        let gate = (client.width() as i32 - ds(16.0) as i32, client.height() as i32 - ds(32.0) as i32);
-        let mut view = view;
-        let ps = print_s().unwrap_or(1.0);
-        let mut sc = view.scale(w, h, max, ps);
-        // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
-        // past it on purpose (#424; the plot is clipped to the grid).
-        if view.fit.is_none() && dg::zoom_resets(char_ext, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
-            view.z = 1.0;
-            view.thumb = [None; 2];
-            sc = dg::plane_scale_s(w, h, 1.0, max, ps);
+        max
+    }
+
+    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
+    pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        if self.active_doc().is_some_and(Doc::has_stale_pairs) {
+            if let Some(d) = self.active_doc_mut() {
+                d.purge_pairs();
+            }
         }
+        let diff = pane.kind == Pane::Differential;
+        let full = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(full, egui::Sense::click());
+        let (between, show_reset, readout) = self.plane_opts(pane);
+        let mut view = *self.plane_view(pane);
+        let bars = dg::scroll_range(view.z);
+        let client = plane_client(full, bars.is_some());
+        let painter = ui.painter_at(full);
+        // White below the splitter's 5 rows, which the window keeps.
+        painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
+        self.window_menu_click(&resp, pane);
+        if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
+            // Too small to paint, the painter still runs its tail:
+            // the differential window's initial
+            // push happens on its first paint however small, with this
+            // client's limits (a first run at the default frame
+            // pushes x only).
+            if diff && view.initial_pending && print_s().is_none() {
+                let mut rect = client.shrink(ds(6.0));
+                rect.min.y += splitter_rows();
+                view.push_lower_left(dg::max_pan(rect.width() as i32, view.z), dg::max_pan((rect.height() - ds(20.0)) as i32, view.z));
+                *self.plane_view(pane) = view;
+            }
+            return;
+        }
+        let (draws, char_ext) = self.plane_chars(pane);
+        let _ = self.choice_mut(pane);
+        let loci = self.shown(pane).map(|sh| plane_loci(sh, diff, between)).unwrap_or_default();
+        let max = self.plane_extents(pane, between, &loci, char_ext);
+        let layout = PlaneLayout::new(readout, loci.len());
+        let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
+        let PlaneFrame { rect, pan, table, char_max: char_ext, ps, fitted, sc, c, oc, origin, frame, plot, lim, .. } = f;
+        let (gs, fs, axs) = (f.grid_pen, f.frame_pen, f.axes_pen);
         let cell = sc.cell_pt;
-        let c = Pos2::new(rect.left() + (w / 2) as f32, rect.top() + (h / 2) as f32);
-        let oc = view.origin_cells();
-        let origin = c + Vec2::new(oc[0] as f32 * cell, oc[1] as f32 * cell);
         let (nx, ny) = sc.half_cells;
         // Grid: lines every cell outward from the centre, the
         // frame at a whole number of cells, axes through the origin.
-        let (fx, fy) = (nx as f32 * cell, ny as f32 * cell);
-        let frame = Rect::from_min_max(c - Vec2::new(fx, fy), c + Vec2::new(fx, fy));
-        // Printed pens: grid (150,150,150) ⌊s/2⌋, frame
-        // (50,50,50) and axes black ⌊2s/3⌋.
-        let (gs, fs, axs) = match print_look() {
-            Some(s) => (dev_pen(s / 2.0, AXES), dev_pen(2.0 * s / 3.0, Color32::from_rgb(50, 50, 50)), dev_pen(2.0 * s / 3.0, Color32::BLACK)),
-            None => (stroke(dline(1.0), GRID), stroke(dline(1.0), FRAME), stroke(dline(1.0), AXES)),
-        };
         for k in 0..ny {
             for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
                 painter.px_segment([Pos2::new(frame.left(), y), Pos2::new(frame.right(), y)], gs);
@@ -1642,7 +1746,6 @@ impl App {
         let edge_y = |n: i32, s: usize, sign: f64| (oc[1] + sign * f64::from(n)) * sc.upc[s];
         // A view a zoom rectangle left has a scale that need not be round: its numbers are written to the scale's own
         // precision (`fit_num`), the round views' as `%g` (#424).
-        let fitted = view.fit.is_some();
         // `" R: %g %s%s, %g %s%s"`: the Ω value goes out with the
         // unit «Ω», which is never prefixed; the power one with "W"; the
         // unit texts are "Ohm" / "W" / "var" as shown.
@@ -1759,13 +1862,12 @@ impl App {
         let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
         // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
         // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
-        let plot = plot_clip(frame, client, fs.width, ui.ctx().pixels_per_point(), dpx(1.0));
         let clip = painter.with_clip_rect(plot);
         // Characteristics, last first so the first ends on top,
         // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
         if let Some(ppu) = sc.ppu[0].filter(|ppu| fitted || char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
             // The world box the plot shows, as `char_view` measures it.
-            let wbox = (f64::from(rect.left() - origin.x) / ppu, f64::from(origin.y - rect.bottom()) / ppu, f64::from(rect.right() - origin.x) / ppu, f64::from(origin.y - rect.top()) / ppu);
+            let wbox = f.world_box(ppu);
             for d in draws.iter().rev() {
                 let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
                 // A fitted view can be deep: its circles and ellipses are flattened for this view and scale, within a
@@ -1774,6 +1876,7 @@ impl App {
                 let fine = (fitted && d.curves)
                     .then(|| {
                         let cs = self.plane(pane);
+                        let b = cs.block_idx;
                         let ch = cs.library.blocks.get(b)?.characteristics.get(d.ci)?;
                         let st = cs.chars.get(&(b, d.ci))?;
                         Some(fvb_core::geom::build_geometry_fine(ch, &st.figs, Some(wbox), Some(0.25 / ppu)))
@@ -1852,28 +1955,20 @@ impl App {
             }
         }
         if table {
-            readout_table(&painter, ui, rect, text_h, &loci, readout, diff);
+            readout_table(&painter, ui, rect, layout.text_h, &loci, readout, diff);
         } else {
             legend(&painter, ui, rect, &loci);
         }
         // World view of the plot for open polypoints.
         if let Some(ppu) = sc.ppu[0] {
-            let wx = |x: f32| f64::from(x - origin.x) / ppu;
-            let wy = |y: f32| f64::from(origin.y - y) / ppu;
-            let next = Some((wx(rect.left()), wy(rect.bottom()), wx(rect.right()), wy(rect.top())));
+            let next = Some(f.world_box(ppu));
             if next != self.insts[pane].char_view {
                 self.insts[pane].char_view = next;
                 ui.ctx().request_repaint();
             }
         }
         // Scroll bars.
-        // The pan limits: the plain ones, and past z = 1 as far as the unzoomed view (no bars, z = 1) could show.
-        let unzoomed = {
-            let (r1, p1, _) = layout(full);
-            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
-        };
-        let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
-        if let Some((page, m)) = sb {
+        if let Some((page, m)) = bars {
             // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (#280).
             painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
             // ... and the last pixel of the view's white corner, up and left of it, is the same gray (#312; unmeasured at other scales).
@@ -1895,7 +1990,7 @@ impl App {
         if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
             let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
             for delta in wheels {
-                let g = PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: None, unzoomed: Some(unzoomed) };
+                let g = f.geom();
                 match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
                     WheelAct::Zoom(zin) => {
                         view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()), pan);
@@ -1953,8 +2048,7 @@ impl App {
                     let pc = zr.center() - c;
                     // The grid the zoomed view will have: with the scroll bars a zoomed view shows, or without.
                     let after = |bars: bool| {
-                        let cl = if bars { Rect::from_min_max(full.min, full.max - Vec2::splat(scroll_w())) } else { full };
-                        let (r, p, _) = layout(cl);
+                        let (r, p, _) = layout.place(plane_client(full, bars));
                         let (nx, ny) = dg::plane_scale_s(r.width() as i32, r.height() as i32, 1.0, [0.0; 2], ps).half_cells;
                         ([2.0 * nx as f32 * cell, 2.0 * ny as f32 * cell], p)
                     };
@@ -1995,7 +2089,7 @@ impl App {
         *self.plane_view(pane) = view;
         // The page's geometry is not the live window's.
         if !printing {
-            self.insts[pane].geom = Some(PlaneGeom { w, h, pan, max, char_max: char_ext, gate, map: Some(PlaneMap { frame, origin, upc: sc.upc, ppu: sc.ppu }), unzoomed: Some(unzoomed) });
+            self.insts[pane].geom = Some(f.geom());
         }
     }
 
