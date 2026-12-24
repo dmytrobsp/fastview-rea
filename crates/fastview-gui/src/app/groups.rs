@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{PaneId, PaneMap};
+use super::{ChanKey, PaneId, PaneMap, RectZoom};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -115,5 +115,83 @@ impl Default for FrameGeo {
             keep_focus_rects: Vec::new(),
             status_grip: None,
         }
+    }
+}
+
+/// The pointer drags under way in a record's view and its in-place edits.
+#[derive(Default)]
+pub struct ViewDrags {
+    /// «Прямокутне збільшення»: armed, or a rectangle being dragged
+    /// on an analog lane.
+    pub rect_zoom: RectZoom,
+    /// The comment being created or dragged and its part.
+    pub comment_drag: Option<(usize, crate::comments::Part)>,
+    /// The visor being dragged.
+    pub vizir_drag: Option<crate::lanes::VizDrag>,
+    /// A lane-height drag under way (`lanesize`).
+    pub lane_resize: Option<crate::lanesize::LaneResize>,
+    /// A panel-width drag under way (`lanesize`).
+    pub panel_resize: Option<crate::lanesize::PanelResize>,
+    /// A pending lane being dragged in time: start x and start offset.
+    pub merge_drag: Option<(f32, f64)>,
+    /// A stats-panel drag waiting to start (on a move past the slack, or once
+    /// the button is held past the drag delay): where the pointer was, when,
+    /// and the channels.
+    pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
+    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
+    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
+    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
+    pub drag_doc: Option<u64>,
+    /// A channel drag in the view's 11 px scroll inset: its scroll code
+    /// (vertical part high, horizontal low) and when the delay last
+    /// restarted or it last scrolled.
+    pub drag_scroll: Option<(u16, f64)>,
+    /// The last grip click, for the double click after it.
+    pub last_grip: Option<crate::lanesize::LastGrip>,
+    /// Inline rename of an analog channel (double-click on its name badge).
+    pub rename_edit: Option<(usize, String)>,
+    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
+    /// edit not opened by a view, which belongs to the active document's.
+    pub rename_doc: Option<u64>,
+    /// The egui frame in which the owner's view last ran the rename (see `settle_orphan_edits`).
+    pub rename_seen: u64,
+    /// «Змінити рівень»: the level line being edited in place.
+    pub level_edit: Option<(usize, String)>,
+    /// `rename_doc` of `level_edit`.
+    pub level_doc: Option<u64>,
+    /// `rename_seen` of `level_edit`.
+    pub level_seen: u64,
+}
+
+impl ViewDrags {
+    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
+    /// pasted lane in time, the channel drag's arming)? Every field is named, so that a new one is decided on here.
+    pub fn under_way(&self) -> bool {
+        let ViewDrags {
+            rect_zoom,
+            comment_drag,
+            vizir_drag,
+            lane_resize,
+            panel_resize,
+            merge_drag,
+            stats_drag_arm,
+            // What goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            drag_doc: _,
+            drag_scroll: _,
+            last_grip: _,
+            rename_edit: _,
+            rename_doc: _,
+            rename_seen: _,
+            level_edit: _,
+            level_doc: _,
+            level_seen: _,
+        } = self;
+        lane_resize.is_some()
+            || panel_resize.is_some()
+            || vizir_drag.is_some()
+            || comment_drag.is_some()
+            || merge_drag.is_some()
+            || stats_drag_arm.is_some()
+            || matches!(rect_zoom, RectZoom::Dragging { .. })
     }
 }

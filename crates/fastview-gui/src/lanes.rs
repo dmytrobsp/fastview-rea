@@ -607,8 +607,8 @@ impl<'a> LaneInput<'a> {
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
         let (primary_down, released, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos()));
         let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
-        let grips = !menu_busy && !shift && app.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.vizir_drag.is_none() && app.comment_drag.is_none() && app.merge_drag.is_none() && !app.modal_up;
-        let own = app.drag_doc.is_none_or(|s| s == doc.serial);
+        let grips = !menu_busy && !shift && app.drags.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.modal_up;
+        let own = app.drags.drag_doc.is_none_or(|s| s == doc.serial);
         let viz = paint.ov.viz().map(|(k, shown, ..)| (k, shown));
         LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
     }
@@ -1866,18 +1866,6 @@ fn on_name_row(name_rect: Rect, p: Pos2, x0: f32, x1: f32) -> bool {
 }
 
 impl App {
-    /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
-    /// pasted lane in time, the channel drag's arming)?
-    pub fn view_drag_under_way(&self) -> bool {
-        self.lane_resize.is_some()
-            || self.panel_resize.is_some()
-            || self.vizir_drag.is_some()
-            || self.comment_drag.is_some()
-            || self.merge_drag.is_some()
-            || self.stats_drag_arm.is_some()
-            || matches!(self.rect_zoom, RectZoom::Dragging { .. })
-    }
-
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
@@ -1927,7 +1915,7 @@ impl App {
         // kept while the pointer is elsewhere (no mouse-leave handler).
         let pointer_now = hover.filter(|p| client.contains(*p));
         // An inline edit belongs to the view of the document that opened it (other tab groups draw the same frame).
-        let level_own = self.level_edit.is_some() && self.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
+        let level_own = self.drags.level_edit.is_some() && self.drags.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
         let (hot, level_rect) = self.paint_comments(ui, &paint, pointer_now, level_own, &mut actions);
         paint.paint_insertion(ui);
         lv.scroll_bars(ui, &mut actions);
@@ -1938,10 +1926,10 @@ impl App {
         self.press_input(&inp, grip_pressed, &mut actions);
         self.drag_input(ui, &paint.painter, &inp, &mut actions);
         self.click_input(&inp, &name_rects, &mut actions);
-        let (mut arm, mut drag_doc) = (self.stats_drag_arm.take(), self.drag_doc);
+        let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
-        (self.stats_drag_arm, self.drag_doc) = (arm, drag_doc);
-        let code = inp.drag_scroll_input(ui.ctx(), &mut self.drag_scroll, &mut actions);
+        (self.drags.stats_drag_arm, self.drags.drag_doc) = (arm, drag_doc);
+        let code = inp.drag_scroll_input(ui.ctx(), &mut self.drags.drag_scroll, &mut actions);
         if let Some(icon) = self.drop_input(ui.ctx(), &inp, code, &mut actions) {
             self.drag_cursor = Some(icon);
         }
@@ -1974,9 +1962,9 @@ impl App {
             egui::show_tooltip_at_pointer(ui.ctx(), ui.layer_id(), egui::Id::new("fv_cut_name"), |ui| ui.label(full));
         }
         // (Worked out again: an edit opened by this frame's input runs from this frame on.)
-        let rename_own = self.rename_edit.is_some() && self.rename_doc.map_or(self.active == Some(ai), |s| s == self.docs[ai].serial);
+        let rename_own = self.drags.rename_edit.is_some() && self.drags.rename_doc.map_or(self.active == Some(ai), |s| s == self.docs[ai].serial);
         if rename_own {
-            let rename_rect = self.rename_edit.as_ref().and_then(|(ri, _)| name_rects.iter().find(|(i, _)| i == ri).map(|(_, r)| *r));
+            let rename_rect = self.drags.rename_edit.as_ref().and_then(|(ri, _)| name_rects.iter().find(|(i, _)| i == ri).map(|(_, r)| *r));
             self.rename_ui(ui, ai, rename_rect);
         }
         if level_own {
@@ -2040,16 +2028,16 @@ impl App {
                 d.hviz[j] = crate::app::HVizir { shown: true, chan: Some(ch), value: v };
             }
             Act::Drag(k) => {
-                self.vizir_drag = Some(k);
-                self.drag_doc = Some(d.serial);
+                self.drags.vizir_drag = Some(k);
+                self.drags.drag_doc = Some(d.serial);
             }
-            Act::EndDrag => self.vizir_drag = None,
+            Act::EndDrag => self.drags.vizir_drag = None,
             Act::DropGoneDrag => {
-                self.vizir_drag = None;
-                self.comment_drag = None;
-                self.merge_drag = None;
-                self.rect_zoom = RectZoom::Off;
-                self.drag_doc = None;
+                self.drags.vizir_drag = None;
+                self.drags.comment_drag = None;
+                self.drags.merge_drag = None;
+                self.drags.rect_zoom = RectZoom::Off;
+                self.drags.drag_doc = None;
             }
             Act::SetFirst(v) => d.first = v.min(hmax_c),
             Act::SetHPos(k) => d.hscroll_pos = k,
@@ -2071,34 +2059,34 @@ impl App {
                 // an area when the button is released.
                 d.comments.push(c);
                 if drag {
-                    self.comment_drag = Some((d.comments.len() - 1, 1));
-                    self.drag_doc = Some(d.serial);
+                    self.drags.comment_drag = Some((d.comments.len() - 1, 1));
+                    self.drags.drag_doc = Some(d.serial);
                 } else {
                     d.comment_mode = 0;
                 }
             }
             Act::CommentDrag(i, part) => {
-                self.comment_drag = Some((i, part));
-                self.drag_doc = Some(d.serial);
+                self.drags.comment_drag = Some((i, part));
+                self.drags.drag_doc = Some(d.serial);
             }
             Act::RectZoom(z) => {
                 if matches!(z, RectZoom::Dragging { .. }) {
-                    self.drag_doc = Some(d.serial);
+                    self.drags.drag_doc = Some(d.serial);
                 }
-                self.rect_zoom = z;
+                self.drags.rect_zoom = z;
             }
             Act::MergeDrag(s) => {
                 if s.is_some() {
-                    self.drag_doc = Some(d.serial);
+                    self.drags.drag_doc = Some(d.serial);
                 }
-                self.merge_drag = s;
+                self.drags.merge_drag = s;
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
             Act::WindowZoom(chan, a, b) => {
                 let dd: &crate::app::Doc = d;
                 let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
                 d.apply_window_zoom(chan, a, b, &|i| cur[i]);
-                self.rect_zoom = RectZoom::Off;
+                self.drags.rect_zoom = RectZoom::Off;
             }
             Act::MoveComment(i, part, k, under) => {
                 if let Some(c) = d.comments.get_mut(i) {
@@ -2106,7 +2094,7 @@ impl App {
                 }
             }
             Act::EndCommentDrag => {
-                if let Some((i, part)) = self.comment_drag.take() {
+                if let Some((i, part)) = self.drags.comment_drag.take() {
                     if let Some(c) = d.comments.get_mut(i) {
                         c.normalise();
                     }
@@ -2125,9 +2113,9 @@ impl App {
                 let opened = egui::Id::new(("fv_rename_opened", i));
                 ui.data_mut(|dd| dd.remove::<bool>(opened));
                 edit_keys_disarm(ui, opened);
-                self.rename_doc = Some(d.serial);
-                self.rename_seen = ui.ctx().cumulative_pass_nr();
-                self.rename_edit = Some((i, d.osc.analog[i].id.clone()));
+                self.drags.rename_doc = Some(d.serial);
+                self.drags.rename_seen = ui.ctx().cumulative_pass_nr();
+                self.drags.rename_edit = Some((i, d.osc.analog[i].id.clone()));
             }
             Act::Select(k, how) => {
                 let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
@@ -2142,38 +2130,38 @@ impl App {
                     d.move_lanes(&keys, slot);
                 });
             }
-            Act::LaneResizeStart(r) => self.lane_resize = Some(r),
+            Act::LaneResizeStart(r) => self.drags.lane_resize = Some(r),
             Act::LaneHeight(lanes, h) => {
                 d.set_lane_heights(&lanes, h);
-                self.last_grip = None;
-                if let Some(r) = &mut self.lane_resize {
+                self.drags.last_grip = None;
+                if let Some(r) = &mut self.drags.lane_resize {
                     r.engaged = true;
                 }
             }
             Act::GripClick(p, shift, ctrl, lanes) => self.apply_grip_click(ai, (p, shift, ctrl), lanes, at),
             // A drag (not a still click) is one undo step, every lane it resized together (#394).
             Act::LaneResizeEnd => {
-                if let Some(r) = self.lane_resize.take().filter(|r| r.engaged) {
+                if let Some(r) = self.drags.lane_resize.take().filter(|r| r.engaged) {
                     let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
                     self.push_view_step(r.doc, step);
                 }
             }
-            Act::ForgetGrip => self.last_grip = None,
+            Act::ForgetGrip => self.drags.last_grip = None,
             Act::LaneReset(lanes) => {
                 let serial = d.serial;
                 self.lane_step(serial, |d| d.reset_lane_heights(&lanes));
             }
-            Act::PanelStart(p) => self.panel_resize = Some(p),
+            Act::PanelStart(p) => self.drags.panel_resize = Some(p),
             Act::PanelWidth(w) => {
                 // The drag acts only in its own document's view: this document.
                 d.set_panel_w(Some(w));
-                self.last_grip = None;
-                if let Some(r) = &mut self.panel_resize {
+                self.drags.last_grip = None;
+                if let Some(r) = &mut self.drags.panel_resize {
                     r.engaged = true;
                 }
             }
             Act::PanelEnd => {
-                if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
+                if let Some(r) = self.drags.panel_resize.take().filter(|r| r.engaged) {
                     let after = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| d.panel_w);
                     self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, after));
                 }
@@ -2201,7 +2189,7 @@ impl App {
     fn apply_grip_click(&mut self, ai: usize, (p, shift, ctrl): (Pos2, bool, bool), lanes: Option<Vec<Vec<ChanKey>>>, at: &ActFrame) {
         let ActFrame { ref rows, ref tops, ref row_keys, left, now_t, .. } = *at;
         let d = &mut self.docs[ai];
-        self.last_grip = Some(crate::lanesize::LastGrip { pos: p, lanes, time: now_t, doc: d.serial });
+        self.drags.last_grip = Some(crate::lanesize::LastGrip { pos: p, lanes, time: now_t, doc: d.serial });
         if p.x < left {
             match rows.iter().zip(tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key) {
                 Some(k) => {
@@ -2264,24 +2252,24 @@ impl App {
         // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
         // presses: the other tab groups' views are drawn in the same frame and must not forget it for this one.
         let view_press = (pressed_l || pressed_r) && press_pos.is_some_and(|p| inp.in_view(p) && resp.hovered());
-        if view_press && self.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
+        if view_press && self.drags.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
             actions.push(Act::ForgetGrip);
         }
         let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
         // A grip drag is followed only by its own document's view (other tab groups are drawn in the same frame); one
         // whose document has been closed ends at the release.
-        if self.lane_resize.as_ref().is_some_and(|lr| lr.doc != doc.serial && self.doc_gone(lr.doc) && !primary_down) {
+        if self.drags.lane_resize.as_ref().is_some_and(|lr| lr.doc != doc.serial && self.doc_gone(lr.doc) && !primary_down) {
             actions.push(Act::LaneResizeEnd);
         }
-        if self.panel_resize.as_ref().is_some_and(|pr| pr.doc != doc.serial && self.doc_gone(pr.doc) && !primary_down) {
+        if self.drags.panel_resize.as_ref().is_some_and(|pr| pr.doc != doc.serial && self.doc_gone(pr.doc) && !primary_down) {
             actions.push(Act::PanelEnd);
         }
         // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
         // release.
-        if self.drag_doc.is_some_and(|s| self.doc_gone(s)) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
+        if self.drags.drag_doc.is_some_and(|s| self.doc_gone(s)) && !primary_down && (self.drags.vizir_drag.is_some() || self.drags.comment_drag.is_some() || self.drags.merge_drag.is_some() || matches!(self.drags.rect_zoom, RectZoom::Dragging { .. })) {
             actions.push(Act::DropGoneDrag);
         }
-        if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
+        if let Some(lr) = self.drags.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 // Nothing changes until the pointer has moved past the slack (a click is no drag).
                 Some(pos) if lr.engaged || (pos.y - lr.start_y).abs() >= slack => actions.push(Act::LaneHeight(lr.lanes.clone(), ((lr.start_h + pos.y - lr.start_y) / crate::dpi::kz()).max(lr.min_h))),
@@ -2294,7 +2282,7 @@ impl App {
                 }
             }
         }
-        if let Some(pr) = self.panel_resize.as_ref().filter(|pr| pr.doc == doc.serial) {
+        if let Some(pr) = self.drags.panel_resize.as_ref().filter(|pr| pr.doc == doc.serial) {
             match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
                 Some(pos) if pr.engaged || (pos.x - pr.start_x).abs() >= slack => actions.push(Act::PanelWidth(crate::lanesize::dragged_panel_width(pr.start_w, pos.x - pr.start_x, full.width()))),
                 Some(_) => {}
@@ -2320,7 +2308,7 @@ impl App {
                 match hit_test(pos, &geo) {
                     Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
                     Hit::Stats(row) => {
-                        if self.rect_zoom != RectZoom::Off {
+                        if self.drags.rect_zoom != RectZoom::Off {
                             actions.push(Act::RectZoom(RectZoom::Off));
                         }
                         let how = if pressed_r {
@@ -2384,7 +2372,7 @@ impl App {
                             if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, vranges) {
                                 actions.push(Act::SetH(usize::from(pressed_r), ch, v));
                             }
-                        } else if pressed_l && self.rect_zoom == RectZoom::Armed {
+                        } else if pressed_l && self.drags.rect_zoom == RectZoom::Armed {
                             // The rectangle zoom armed: the press on an analog lane starts the
                             // rectangle (mode 8).
                             if let Some((chan, _)) = analog_at(pos.y, &geo, ranges) {
@@ -2407,7 +2395,7 @@ impl App {
         let client = lv.client;
         let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, ref vranges, .. } = lv.fr;
         let (geo, lw) = (lv.fr.geo(), g::line_w());
-        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
+        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.drags.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
             if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
                 let (top, h) = (tops[li], rows[li].h);
                 // The end stays on the lane (top..top + h − 1).
@@ -2426,7 +2414,7 @@ impl App {
                 }
             }
         }
-        if let (Some((x0, off0)), Some(pos), true) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+        if let (Some((x0, off0)), Some(pos), true) = (self.drags.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
                 actions.push(Act::MergeOffset(off0 + f64::from(pos.x - x0) / px_per_s));
@@ -2434,7 +2422,7 @@ impl App {
                 actions.push(Act::MergeDrag(None));
             }
         }
-        if let (Some((ci, part)), Some(pos), true) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+        if let (Some((ci, part)), Some(pos), true) = (self.drags.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
                 let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
@@ -2446,7 +2434,7 @@ impl App {
                 actions.push(Act::EndCommentDrag);
             }
         }
-        if let (Some(drag), Some(pos), true) = (self.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+        if let (Some(drag), Some(pos), true) = (self.drags.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 match drag {
                     VizDrag::V(k) => actions.push(Act::MoveV(k, lv.sample_at(pos.x.clamp(left, plot_right.max(left))))),
@@ -2471,7 +2459,7 @@ impl App {
             if let Some(pos) = resp.interact_pointer_pos() {
                 // A double click on a lane's border / the panel's edge gives the default height / width back.
                 // The first click of the pair has already changed the selection: the grip click kept what it resizes.
-                let kept = self.last_grip.as_ref().filter(|g| g.pairs(pos, now_t, doc.serial, dbl_delay));
+                let kept = self.drags.last_grip.as_ref().filter(|g| g.pairs(pos, now_t, doc.serial, dbl_delay));
                 let on_grip = if let Some(g) = kept {
                     actions.push(match &g.lanes {
                         Some(lanes) => Act::LaneReset(lanes.clone()),
@@ -2520,8 +2508,8 @@ impl App {
     /// the button held; a release, another press or Esc cancels it (a
     /// later move arms it again). The payload is taken at the move.
     ///
-    /// `arm` and `drag_doc` are the app's `stats_drag_arm` and `drag_doc`, handed in apart because `inp` keeps the
-    /// documents borrowed; the field `stats_drag_arm` is empty during the call.
+    /// `arm` and `drag_doc` are the app's `drags.stats_drag_arm` and `drags.drag_doc`, handed in apart because `inp`
+    /// keeps the documents borrowed; the field `stats_drag_arm` is empty during the call.
     fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, Vec<ChanKey>)>, drag_doc: &mut Option<u64>) {
         let LaneInput { lv, resp, menu_busy, ctrl, primary_down: l_down, latest: now, released, now_t: t, own, .. } = *inp;
         let LaneFrame { doc, left, .. } = lv.fr;
@@ -2530,7 +2518,7 @@ impl App {
             let p = &i.pointer;
             (p.secondary_down(), p.press_origin(), p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
         });
-        if arm.is_some() && !(own || self.drag_doc.is_some_and(|s| self.doc_gone(s))) {
+        if arm.is_some() && !(own || self.drags.drag_doc.is_some_and(|s| self.doc_gone(s))) {
             // Armed in another tab group's view: that view's.
         } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(ctx) {
             // A release that comes after the 200 ms with the button held
@@ -2552,8 +2540,8 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
                 *arm = Some((a, t0, chans));
             }
-        } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.lane_resize.is_none() && self.panel_resize.is_none() && !grip_pressed {
-            let mode0 = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
+        } else if moved && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
+            let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
                 // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
                 let sel: Vec<ChanKey> = doc
@@ -2646,7 +2634,7 @@ impl App {
         let geo = fr.geo();
         let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
-        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.rename_edit.is_none() && !self.modal_up {
+        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.modal_up {
             use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
             let mut keys = outside_keys;
             if view_keys {
@@ -2715,18 +2703,18 @@ impl App {
     fn view_cursor(&self, ui: &egui::Ui, inp: &LaneInput) {
         let LaneInput { lv, hover, .. } = *inp;
         let client = lv.client;
-        if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.border_of(p).is_some()) {
+        if self.drags.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.border_of(p).is_some()) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-        } else if self.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.edge_of(p)) {
+        } else if self.drags.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.edge_of(p)) {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         } else if let Some(pos) = hover.filter(|p| client.contains(*p)) {
-            let icon = if self.merge_drag.is_some() || inp.pending_at(pos.y) {
+            let icon = if self.drags.merge_drag.is_some() || inp.pending_at(pos.y) {
                 Some(egui::CursorIcon::Grab)
-            } else if matches!(self.vizir_drag, Some(VizDrag::V(_))) || inp.v_hit(pos.x).is_some() || lv.part_at(pos).is_some_and(|p| p != 4) {
+            } else if matches!(self.drags.vizir_drag, Some(VizDrag::V(_))) || inp.v_hit(pos.x).is_some() || lv.part_at(pos).is_some_and(|p| p != 4) {
                 Some(egui::CursorIcon::ResizeHorizontal)
-            } else if matches!(self.vizir_drag, Some(VizDrag::H(_))) || inp.h_hit(pos.y).is_some() || lv.part_at(pos) == Some(4) {
+            } else if matches!(self.drags.vizir_drag, Some(VizDrag::H(_))) || inp.h_hit(pos.y).is_some() || lv.part_at(pos) == Some(4) {
                 Some(egui::CursorIcon::ResizeVertical)
-            } else if self.rect_zoom != RectZoom::Off {
+            } else if self.drags.rect_zoom != RectZoom::Off {
                 Some(egui::CursorIcon::ResizeNorth)
             } else {
                 None
@@ -2743,7 +2731,7 @@ impl App {
         let (lv, menu_busy) = (paint.lv, paint.menu_busy);
         let LaneView { ref fr, vscroll, .. } = *lv;
         let LaneFrame { doc, left, .. } = *fr;
-        let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
+        let idle = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
         // A popup menu is modal: the view gets no mouse moves under it, so
         // the element stays picked through the menu and after it (the
         // level stays selected for «Змінити рівень»).
@@ -2757,10 +2745,10 @@ impl App {
             }
             None => doc.comment_hot,
         };
-        let hovered = self.comment_drag.map(|(i, _)| i).or(hot);
+        let hovered = self.drags.comment_drag.map(|(i, _)| i).or(hot);
         lv.with_comment_geo(|cgeo| crate::comments::paint(&paint.pp, &doc.comments, hovered, cgeo));
         let mut level_rect: Option<Rect> = None;
-        if let Some((i, _)) = self.level_edit.as_ref().filter(|_| level_own) {
+        if let Some((i, _)) = self.drags.level_edit.as_ref().filter(|_| level_own) {
             if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
                 if let Some(y) = fr.level_y(*chan, *value).map(|l| l.draw) {
                     // The level edit's box: left max(x(from), leftW),
@@ -2785,14 +2773,14 @@ impl App {
     /// ribbon, another window) leaves it open; a
     /// name in use is refused with [`crate::chandlg::MSG_NAME_TAKEN`].
     fn rename_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
-        let Some((i, mut text)) = self.rename_edit.take() else { return };
-        self.rename_seen = ui.ctx().cumulative_pass_nr();
+        let Some((i, mut text)) = self.drags.rename_edit.take() else { return };
+        self.drags.rename_seen = ui.ctx().cumulative_pass_nr();
         let mut done: Option<bool> = None;
         let view = ui.max_rect();
         let opened = egui::Id::new(("fv_rename_opened", i));
         // The name has left the view (scrolled out, or the lane gone): the edit is committed, as by a press elsewhere.
         let Some(at) = at else {
-            self.rename_doc = None;
+            self.drags.rename_doc = None;
             ui.data_mut(|d| d.remove::<bool>(opened));
             edit_keys_disarm(ui, opened);
             self.finish_rename(ai, i, &text, true);
@@ -2829,9 +2817,9 @@ impl App {
             edit_keys_disarm(ui, opened);
         }
         match done {
-            None => self.rename_edit = Some((i, text)),
+            None => self.drags.rename_edit = Some((i, text)),
             Some(commit) => {
-                self.rename_doc = None;
+                self.drags.rename_doc = None;
                 self.finish_rename(ai, i, &text, commit);
             }
         }
@@ -2843,24 +2831,24 @@ impl App {
     /// frame, so an edit not run for a whole frame has lost its view.
     fn settle_orphan_edits(&mut self, ctx: &egui::Context, serial: u64) {
         let now = ctx.cumulative_pass_nr();
-        if self.level_seen == u64::MAX {
+        if self.drags.level_seen == u64::MAX {
             // Just opened from a menu: the first frame counts as seen.
-            self.level_seen = now;
+            self.drags.level_seen = now;
         }
-        if let (Some(owner), true) = (self.rename_doc, self.rename_edit.is_some()) {
-            if owner != serial && now > self.rename_seen + 1 {
-                let (i, text) = self.rename_edit.take().unwrap_or_default();
-                self.rename_doc = None;
+        if let (Some(owner), true) = (self.drags.rename_doc, self.drags.rename_edit.is_some()) {
+            if owner != serial && now > self.drags.rename_seen + 1 {
+                let (i, text) = self.drags.rename_edit.take().unwrap_or_default();
+                self.drags.rename_doc = None;
                 ctx.data_mut(|d| d.remove::<bool>(egui::Id::new(("fv_rename_opened", i))));
                 if let Some(ai) = self.docs.iter().position(|d| d.serial == owner) {
                     self.finish_rename(ai, i, &text, true);
                 }
             }
         }
-        if let (Some(owner), true) = (self.level_doc, self.level_edit.is_some()) {
-            if owner != serial && now > self.level_seen + 1 {
-                let (_, text) = self.level_edit.take().unwrap_or_default();
-                self.level_doc = None;
+        if let (Some(owner), true) = (self.drags.level_doc, self.drags.level_edit.is_some()) {
+            if owner != serial && now > self.drags.level_seen + 1 {
+                let (_, text) = self.drags.level_edit.take().unwrap_or_default();
+                self.drags.level_doc = None;
                 if let Some(ai) = self.docs.iter().position(|d| d.serial == owner) {
                     self.finish_level(ai, &text);
                 }
@@ -2916,12 +2904,12 @@ impl App {
     /// lies within the channel's whole-record [min, max] — else dropped —;
     /// the document is marked modified either way. Esc just closes.
     fn level_edit_ui(&mut self, ui: &mut egui::Ui, ai: usize, at: Option<Rect>) {
-        let Some((i, mut text)) = self.level_edit.take() else { return };
-        self.level_seen = ui.ctx().cumulative_pass_nr();
+        let Some((i, mut text)) = self.drags.level_edit.take() else { return };
+        self.drags.level_seen = ui.ctx().cumulative_pass_nr();
         // The level line has no place in the view (scrolled or zoomed out of it): committed, never dropped silently.
         let Some(at) = at else {
             edit_keys_disarm(ui, egui::Id::new(("fv_level_edit_keys", i)));
-            self.level_doc = None;
+            self.drags.level_doc = None;
             self.finish_level(ai, &text);
             return;
         };
@@ -2957,10 +2945,10 @@ impl App {
             edit_keys_disarm(ui, egui::Id::new(("fv_level_edit_keys", i)));
         }
         match done {
-            None => self.level_edit = Some((i, text)),
+            None => self.drags.level_edit = Some((i, text)),
             Some(false) => {}
             Some(true) => {
-                self.level_doc = None;
+                self.drags.level_doc = None;
                 self.finish_level(ai, &text);
             }
         }
@@ -3185,10 +3173,10 @@ impl App {
             MenuCmd::EditLevel(i) => {
                 if let Some(crate::comments::CommentKind::Level { value, .. }) = self.docs.get(ai).and_then(|d| d.comments.get(i)).map(|c| &c.kind) {
                     // An open edit is destroyed without its commit.
-                    self.rename_edit = None;
-                    self.level_doc = self.docs.get(ai).map(|d| d.serial);
-                    self.level_seen = u64::MAX;
-                    self.level_edit = Some((i, format!("{value:.2}")));
+                    self.drags.rename_edit = None;
+                    self.drags.level_doc = self.docs.get(ai).map(|d| d.serial);
+                    self.drags.level_seen = u64::MAX;
+                    self.drags.level_edit = Some((i, format!("{value:.2}")));
                 }
             }
             cmd => {
@@ -3950,7 +3938,7 @@ mod menu_tests {
         h.frame(vec![]);
         assert!(h.doc().main_cursor > v1, "В1 followed the drag");
         assert_eq!(h.doc().first, first, "the plot never pans on drag");
-        assert!(h.app.vizir_drag.is_none());
+        assert!(h.app.drags.vizir_drag.is_none());
     }
 
     /// Press on stats row `from`, move in 5 px steps to row `to`, release.
@@ -6017,15 +6005,15 @@ mod menu_tests {
         };
         for (text, k, want, modified) in [("1,5", egui::Key::Enter, 1.0, true), ("1e9", egui::Key::Enter, 1.0, true), ("2", egui::Key::Escape, 1.0, false)] {
             h.app.active_doc_mut().unwrap().set.modified = false;
-            h.app.level_edit = Some((0, text.into()));
+            h.app.drags.level_edit = Some((0, text.into()));
             h.frame(vec![]);
             h.frame(vec![key(k)]);
             // At the key-up, as the rename edit: open while it is down.
             h.frame(vec![]);
-            assert!(h.app.level_edit.is_some(), "{text}: open while the key is down");
+            assert!(h.app.drags.level_edit.is_some(), "{text}: open while the key is down");
             h.frame(vec![egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
             h.frame(vec![]);
-            assert!(h.app.level_edit.is_none(), "{text}: closed");
+            assert!(h.app.drags.level_edit.is_none(), "{text}: closed");
             assert_eq!(value(&h), want, "{text}");
             assert_eq!(h.doc().set.modified, modified, "{text}: modified");
         }
@@ -6129,12 +6117,12 @@ mod menu_tests {
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().init_set_keys();
         let commit = |h: &mut Harness, text: &str| {
-            h.app.rename_edit = Some((0, text.to_string()));
+            h.app.drags.rename_edit = Some((0, text.to_string()));
             h.frame(vec![]);
             h.frame(vec![enter()]);
             // Enter commits when it is let go, not while it is down.
             h.frame(vec![]);
-            assert!(h.app.rename_edit.is_some(), "still open while the key is down");
+            assert!(h.app.drags.rename_edit.is_some(), "still open while the key is down");
             h.frame(vec![enter_up()]);
             h.frame(vec![]);
         };
@@ -6152,11 +6140,11 @@ mod menu_tests {
         assert_eq!(h.doc().osc.analog[0].id, " Ia 2 ", "no trim");
         // A press elsewhere in the view commits too; idle
         // frames (the focus anywhere) leave the edit open.
-        h.app.rename_edit = Some((0, "Ia 3".to_string()));
+        h.app.drags.rename_edit = Some((0, "Ia 3".to_string()));
         for _ in 0..3 {
             h.frame(vec![]);
         }
-        assert!(h.app.rename_edit.is_some(), "still open");
+        assert!(h.app.drags.rename_edit.is_some(), "still open");
         let at = Pos2::new(600.0, h.row(1).y);
         h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() }]);
         h.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
@@ -6167,7 +6155,7 @@ mod menu_tests {
         // another name now.
         h.app.dlg.alerts.clear();
         commit(&mut h, "Ia 4");
-        h.app.rename_edit = Some((1, own.clone()));
+        h.app.drags.rename_edit = Some((1, own.clone()));
         h.frame(vec![]);
         h.frame(vec![enter()]);
         h.frame(vec![enter_up()]);
@@ -6196,28 +6184,28 @@ mod menu_tests {
         let mut h = Harness::new();
         let own = h.doc().osc.analog[1].id.clone();
         open(&mut h, 1);
-        assert_eq!(h.app.rename_edit.as_ref().map(|e| e.0), Some(1), "the field is open after the double click");
+        assert_eq!(h.app.drags.rename_edit.as_ref().map(|e| e.0), Some(1), "the field is open after the double click");
         for _ in 0..3 {
             h.frame(vec![]);
         }
-        assert!(h.app.rename_edit.is_some(), "and still open on the next frames");
+        assert!(h.app.drags.rename_edit.is_some(), "and still open on the next frames");
         h.frame(vec![egui::Event::Text("Qz7".into())]);
         h.frame(vec![key(egui::Key::Enter, true)]);
         h.frame(vec![key(egui::Key::Enter, false)]);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_none());
+        assert!(h.app.drags.rename_edit.is_none());
         assert_eq!(h.doc().osc.analog[1].id, "Qz7", "the name was selected on opening, so the typed text replaced it (was {own})");
         // Escape cancels.
         let mut h = Harness::new();
         let own = h.doc().osc.analog[0].id.clone();
         open(&mut h, 0);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_some());
+        assert!(h.app.drags.rename_edit.is_some());
         h.frame(vec![egui::Event::Text("Zz".into())]);
         h.frame(vec![key(egui::Key::Escape, true)]);
         h.frame(vec![key(egui::Key::Escape, false)]);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_none());
+        assert!(h.app.drags.rename_edit.is_none());
         assert_eq!(h.doc().osc.analog[0].id, own, "cancelled");
         // A double click on a border resets the height and opens no rename.
         let mut h = Harness::new();
@@ -6226,7 +6214,7 @@ mod menu_tests {
         let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert!(h.app.rename_edit.is_none(), "a border is not a name");
+        assert!(h.app.drags.rename_edit.is_none(), "a border is not a name");
         assert!(h.doc().height_factor(Lane::Analog(0)).is_none());
     }
 
@@ -6409,7 +6397,7 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
         h.frame(vec![]);
         h.frame(vec![]);
-        h.app.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
+        h.app.drags.rename_edit = Some((0, h.doc().osc.analog[0].id.clone()));
         h.frame(vec![]);
         h.frame(vec![]);
         let field = h.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rename").with(0usize))).expect("the field");
@@ -6417,8 +6405,8 @@ mod menu_tests {
         assert!(field.contains(edge), "the field covers the edge: {field:?} {edge:?}");
         h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
         h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(-15.0, 0.0))]);
-        assert!(h.app.panel_resize.is_none(), "no panel drag under the caret");
-        assert!(h.app.rename_edit.is_some(), "the rename stays open");
+        assert!(h.app.drags.panel_resize.is_none(), "no panel drag under the caret");
+        assert!(h.app.drags.rename_edit.is_some(), "the rename stays open");
     }
 
     /// A level edit whose line has no place in the view (its value is off the lane's scale) is committed (the record
@@ -6439,10 +6427,10 @@ mod menu_tests {
             d.set.modified = false;
         }
         h.frame(vec![]);
-        h.app.level_edit = Some((0, "0.00".into()));
+        h.app.drags.level_edit = Some((0, "0.00".into()));
         h.frame(vec![]);
         h.frame(vec![]);
-        assert!(h.app.level_edit.is_some(), "open while its line is in view");
+        assert!(h.app.drags.level_edit.is_some(), "open while its line is in view");
         // The same edit on a line that has no place now (the value moved off the scale).
         if let CommentKind::Level { value, .. } = &mut h.app.active_doc_mut().unwrap().comments[0].kind {
             *value = 1.0e12;
@@ -6450,7 +6438,7 @@ mod menu_tests {
         h.frame(vec![]);
         h.frame(vec![]);
         let _ = value(&h);
-        assert!(h.app.level_edit.is_none(), "closed");
+        assert!(h.app.drags.level_edit.is_none(), "closed");
         assert!(h.doc().set.modified, "by a commit: the record is marked modified");
     }
 
@@ -6463,14 +6451,14 @@ mod menu_tests {
         let own = h.doc().osc.analog[0].id.clone();
         open_rename(&mut h, 0);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_some());
-        h.app.rename_edit = None;
+        assert!(h.app.drags.rename_edit.is_some());
+        h.app.drags.rename_edit = None;
         idle(&mut h, 0.6);
         open_rename(&mut h, 0);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_some(), "open again");
+        assert!(h.app.drags.rename_edit.is_some(), "open again");
         type_and_enter(&mut h, "Qz7");
-        assert!(h.app.rename_edit.is_none());
+        assert!(h.app.drags.rename_edit.is_none());
         let now = h.doc().osc.analog[0].id.clone();
         assert!(now != own && now.contains("Qz7"), "the second rename took the text: {now}");
     }
@@ -6490,14 +6478,14 @@ mod menu_tests {
         h.frame(vec![]);
         h.frame(vec![egui::Event::Text("Qz7".into())]);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_some());
+        assert!(h.app.drags.rename_edit.is_some());
         // Scrolled so that the lane's name row is half above the view.
         let h0 = lane_layout(h.doc())[0].h;
         h.app.active_doc_mut().unwrap().vscroll = -(h0 - 5.0);
         h.frame(vec![]);
         h.frame(vec![]);
         assert!(h.doc().vscroll < 0.0, "the view scrolled");
-        assert!(h.app.rename_edit.is_none(), "committed once the name left the view");
+        assert!(h.app.drags.rename_edit.is_none(), "committed once the name left the view");
         assert_eq!(h.doc().osc.analog[0].id, "Qz7", "with the typed text (was {own})");
     }
 
@@ -6509,12 +6497,12 @@ mod menu_tests {
         let at = Pos2::new(8.0 + h.app.geo.view_left - 8.0, name_pos(&h, 0).y);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
-        assert!(h.app.rename_edit.is_none());
+        assert!(h.app.drags.rename_edit.is_none());
         idle(&mut h, 0.6);
         let on_name = name_pos(&h, 0);
         h.button(on_name, egui::PointerButton::Primary);
         h.button(on_name, egui::PointerButton::Primary);
-        assert!(h.app.rename_edit.is_some(), "the name itself does");
+        assert!(h.app.drags.rename_edit.is_some(), "the name itself does");
     }
 
     /// A press on a lane's border while a rename is open commits the rename and starts the grip.
@@ -6530,10 +6518,10 @@ mod menu_tests {
         h.frame(vec![]);
         let from = Pos2::new(60.0, border_y(&h, 1) - 1.0);
         hold(&mut h, from, from + Vec2::new(0.0, 40.0));
-        assert!(h.app.lane_resize.is_some(), "the press started the grip");
+        assert!(h.app.drags.lane_resize.is_some(), "the press started the grip");
         assert_ne!(heights(&h)[1], before[1], "and the lane follows the pointer");
         release(&mut h, from + Vec2::new(0.0, 40.0));
-        assert!(h.app.rename_edit.is_none(), "the press committed the rename");
+        assert!(h.app.drags.rename_edit.is_none(), "the press committed the rename");
         let now = h.doc().osc.analog[0].id.clone();
         assert!(now != own && now.contains("Qz7"), "{now}");
         assert_ne!(heights(&h)[1], before[1], "and the border drag took effect");
@@ -6548,7 +6536,7 @@ mod menu_tests {
         let mut h = Harness::new();
         let old = h.doc().osc.analog[0].id.clone();
         h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
-        h.app.rename_edit = Some((0, "Новое".to_string()));
+        h.app.drags.rename_edit = Some((0, "Новое".to_string()));
         h.frame(vec![]);
         h.frame(vec![enter()]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -6707,7 +6695,7 @@ mod menu_tests {
         drag(&mut h, from, to);
         let hv = h.doc().hviz[0];
         assert_eq!(hv.chan, Some(ChanKey::Computed(0)), "dragged onto the computed lane: {hv:?}");
-        assert!(h.app.vizir_drag.is_none(), "the drag ended");
+        assert!(h.app.drags.vizir_drag.is_none(), "the drag ended");
         let back = Pos2::new(x, hviz_row(&h, 1, hv.value));
         let up = Pos2::new(x, h.row(0).y);
         drag(&mut h, back, up);
@@ -6741,12 +6729,12 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 1.0 };
         let grab = |h: &mut Harness, li: usize| {
             let y = hviz_row(h, li, h.doc().hviz[0].value);
-            h.app.vizir_drag = None;
+            h.app.drags.vizir_drag = None;
             let pos = Pos2::new(h.app.geo.view_left + 500.0, y);
             h.frame(vec![egui::Event::PointerMoved(pos)]);
             let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             h.frame(vec![ev(true)]);
-            let grabbed = h.app.vizir_drag.is_some();
+            let grabbed = h.app.drags.vizir_drag.is_some();
             h.frame(vec![ev(false)]);
             h.frame(vec![]);
             grabbed
@@ -6965,8 +6953,8 @@ mod menu_tests {
         h.app.dispatch(Command::Demo);
         h.frame(vec![]);
         assert_ne!(h.app.active, Some(first), "a second document is active");
-        h.app.vizir_drag = Some(VizDrag::H(0));
-        h.app.drag_doc = Some(serial);
+        h.app.drags.vizir_drag = Some(VizDrag::H(0));
+        h.app.drags.drag_doc = Some(serial);
         let at = Pos2::new(h.app.geo.view_left + 500.0, h.row(0).y);
         h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
@@ -7022,11 +7010,11 @@ mod menu_tests {
         let r0 = lane_layout(h.doc())[0].clone();
         let top = 8.0;
         h.app.dispatch(Command::RectZoom);
-        assert_eq!(h.app.rect_zoom, RectZoom::Armed);
+        assert_eq!(h.app.drags.rect_zoom, RectZoom::Armed);
         let full = chan_range(h.doc(), 0);
         // From a quarter of the lane down to its middle.
         drag(&mut h, Pos2::new(600.0, top + r0.h * 0.25), Pos2::new(600.0, top + r0.h * 0.5));
-        assert_eq!(h.app.rect_zoom, RectZoom::Off, "one-shot");
+        assert_eq!(h.app.drags.rect_zoom, RectZoom::Off, "one-shot");
         let w = h.doc().chans[0].window.expect("window zoom applied");
         let span = full.1 - full.0;
         assert!((w.hi - (full.1 - 0.25 * span)).abs() < 1e-6 * span.abs().max(1.0));
@@ -7252,9 +7240,9 @@ ASCII
         assert_eq!(h.app.color_target, crate::app::ColorTarget::Curve);
         assert!(h.app.color_dialog.is_some());
         h.app.color_dialog = None;
-        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Off);
+        assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Off);
         pick(&mut h, "Прямокутне збільшення");
-        assert_eq!(h.app.rect_zoom, crate::app::RectZoom::Armed);
+        assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Armed);
         assert_eq!(h.doc().comment_mode, 0);
         pick(&mut h, "Лінія рівня");
         assert_eq!(h.doc().comment_mode, 2);
@@ -7713,7 +7701,7 @@ ASCII
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().init_set_keys();
         crate::app::stale_flags::make(&mut h.app);
-        h.app.rename_edit = Some((1, "Zz9".to_string()));
+        h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
         h.frame(vec![]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
@@ -7728,12 +7716,12 @@ ASCII
     fn rename_escape_and_a_selecting_click_refresh() {
         let mut h = Harness::new();
         crate::app::stale_flags::make(&mut h.app);
-        h.app.rename_edit = Some((1, "Zz9".to_string()));
+        h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
         h.frame(vec![]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
         h.frame(vec![]);
-        assert!(h.app.rename_edit.is_none());
+        assert!(h.app.drags.rename_edit.is_none());
         assert!(crate::app::stale_flags::swept(&h.app), "Esc");
         let mut h = Harness::new();
         h.frame(vec![]);
@@ -7859,31 +7847,31 @@ ASCII
             format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
         };
         let drag_state = |h: &mut Harness| {
-            h.app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
-            h.app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
-            h.app.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
-            h.app.vizir_drag = Some(VizDrag::V(0));
-            h.app.comment_drag = Some((0, 0));
-            h.app.merge_drag = Some((at.x, 0.0));
-            h.app.drag_doc = Some(gone);
+            h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
+            h.app.drags.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
+            h.app.drags.vizir_drag = Some(VizDrag::V(0));
+            h.app.drags.comment_drag = Some((0, 0));
+            h.app.drags.merge_drag = Some((at.x, 0.0));
+            h.app.drags.drag_doc = Some(gone);
         };
         // Held: the drag waits (no other view ends it while the button is down).
         h.frame(vec![egui::Event::PointerMoved(at), press]);
         let before = state(&h);
         drag_state(&mut h);
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 4.0))]);
-        assert!(h.app.lane_resize.is_some() && h.app.panel_resize.is_some(), "held: still under way");
+        assert!(h.app.drags.lane_resize.is_some() && h.app.drags.panel_resize.is_some(), "held: still under way");
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(60.0, 4.0))]);
         assert_eq!(state(&h), before, "held: nothing applied to the open record");
         h.frame(vec![release]);
         h.frame(vec![]);
         assert_eq!(state(&h), before, "released: the closed record's drags are not applied to the open one");
-        assert!(h.app.vizir_drag.is_none() && h.app.comment_drag.is_none() && h.app.merge_drag.is_none(), "every drag ended");
-        assert!(h.app.lane_resize.is_none(), "the lane grip ended at the release");
-        assert!(h.app.panel_resize.is_none(), "the panel grip ended at the release");
+        assert!(h.app.drags.vizir_drag.is_none() && h.app.drags.comment_drag.is_none() && h.app.drags.merge_drag.is_none(), "every drag ended");
+        assert!(h.app.drags.lane_resize.is_none(), "the lane grip ended at the release");
+        assert!(h.app.drags.panel_resize.is_none(), "the panel grip ended at the release");
         assert!(h.doc().undo.is_empty(), "the closed record's grip drags left no undo step in the open one");
-        assert_eq!(h.app.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
-        assert!(!h.app.view_drag_under_way());
+        assert_eq!(h.app.drags.rect_zoom, RectZoom::Off, "the zoom rectangle ended at the release");
+        assert!(!h.app.drags.under_way());
     }
 
     /// #386: a view so narrow that the name is cut to nothing still gives the full name as a tooltip over the name
@@ -8827,7 +8815,7 @@ ASCII
         assert_eq!(&live[1..], &before[1..], "the other lanes keep theirs");
         release(&mut h, from + Vec2::new(0.0, 30.0));
         assert_eq!(heights(&h)[0], before[0] + 30.0, "and stays");
-        assert!(h.doc().height_factor(Lane::Analog(0)).is_some() && h.app.lane_resize.is_none());
+        assert!(h.doc().height_factor(Lane::Analog(0)).is_some() && h.app.drags.lane_resize.is_none());
         assert!(h.doc().selection.is_empty(), "a grip press selects nothing");
     }
 
@@ -8980,7 +8968,7 @@ ASCII
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0))]);
         assert_ne!(h.cursor, egui::CursorIcon::ResizeVertical, "just below it, inside the pasted lane: not the grip");
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0)), ev_button(Pos2::new(x, b + 1.0), true)]);
-        assert!(h.app.lane_resize.is_none(), "the press is the pasted lane's");
+        assert!(h.app.drags.lane_resize.is_none(), "the press is the pasted lane's");
     }
 
     /// The edge yields as the border does: to a visor and to Shift.
@@ -8992,7 +8980,7 @@ ASCII
         let shift = egui::Modifiers { shift: true, ..Default::default() };
         h.frame_mod(vec![egui::Event::PointerMoved(edge), egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
         h.frame_mod(vec![], shift);
-        assert!(h.app.panel_resize.is_none(), "Shift+press is not an edge grip");
+        assert!(h.app.drags.panel_resize.is_none(), "Shift+press is not an edge grip");
         release(&mut h, edge);
         // A visor on the first sample sits on the edge and keeps it.
         {
@@ -9002,13 +8990,13 @@ ASCII
         }
         h.frame(vec![]);
         h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
-        assert!(h.app.panel_resize.is_none(), "a visor on the edge is not an edge grip");
+        assert!(h.app.drags.panel_resize.is_none(), "a visor on the edge is not an edge grip");
         release(&mut h, edge);
         // Without Shift or a visor the same press is the grip.
         h.app.active_doc_mut().unwrap().v_shown[0] = false;
         idle(&mut h, 0.5);
         h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
-        assert!(h.app.panel_resize.is_some());
+        assert!(h.app.drags.panel_resize.is_some());
     }
 
     /// A still click in the header just below the last lane (inside the last border's band) clears the selection, as
@@ -9027,7 +9015,7 @@ ASCII
         let at = Pos2::new(60.0, border_y(&h, li) + 1.0);
         h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
         h.frame(vec![]);
-        assert!(h.app.lane_resize.is_some(), "the press is on the last lane's border band");
+        assert!(h.app.drags.lane_resize.is_some(), "the press is on the last lane's border band");
         release(&mut h, at);
         assert!(h.doc().selection.is_empty(), "cleared, as the press below the lanes did");
     }
@@ -9449,7 +9437,7 @@ ASCII
         // A still click on the border in the plot does nothing: the resize cursor was showing, so no visor is placed.
         let at = Pos2::new(h.app.geo.view_left + 300.0, border_y(&h, 0) - 1.0);
         click(&mut h, at);
-        assert!(!h.doc().v_shown[0] && h.app.lane_resize.is_none());
+        assert!(!h.doc().v_shown[0] && h.app.drags.lane_resize.is_none());
         assert_eq!(heights(&h), before);
     }
 
@@ -9479,7 +9467,7 @@ ASCII
         let shift = egui::Modifiers { shift: true, ..Default::default() };
         h.frame_mod(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
         h.frame_mod(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: shift }], shift);
-        assert!(h.doc().hviz[0].shown && h.app.lane_resize.is_none(), "Shift+press placed a horizontal visor");
+        assert!(h.doc().hviz[0].shown && h.app.drags.lane_resize.is_none(), "Shift+press placed a horizontal visor");
         assert_eq!(heights(&h), before);
     }
 
@@ -9636,14 +9624,14 @@ ASCII
             let grip = Pos2::new(x, b + 1.0);
             h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
             h.frame(vec![]);
-            assert!(h.app.lane_resize.is_some(), "{case}: the press is a grip press");
+            assert!(h.app.drags.lane_resize.is_some(), "{case}: the press is a grip press");
             release(&mut h, grip);
-            assert!(h.app.last_grip.is_some(), "{case}: the still click is kept for a double click");
+            assert!(h.app.drags.last_grip.is_some(), "{case}: the still click is kept for a double click");
             idle(&mut h, pause);
             if click_elsewhere {
                 let other = h.row(2);
                 h.button(other, egui::PointerButton::Primary);
-                assert!(h.app.last_grip.is_none(), "{case}: a press after the delay forgets the grip click");
+                assert!(h.app.drags.last_grip.is_none(), "{case}: a press after the delay forgets the grip click");
                 // Past the triple-click window too, so the next pair is a double click of its own.
                 idle(&mut h, pause);
             }
@@ -9678,7 +9666,7 @@ ASCII
         let b = border_y(&h, 0);
         let grip = Pos2::new(x, b + 1.0);
         h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
-        assert!(h.app.lane_resize.is_some());
+        assert!(h.app.drags.lane_resize.is_some());
         release(&mut h, grip);
         idle(&mut h, 0.5);
         let at = Pos2::new(x, b + 3.0);
@@ -9710,9 +9698,9 @@ ASCII
         let b = border_y(&h, 0);
         let grip = Pos2::new(60.0, b + 1.0);
         h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
-        assert!(h.app.lane_resize.is_some());
+        assert!(h.app.drags.lane_resize.is_some());
         h.frame(vec![ev_button(grip, false)]);
-        assert!(h.app.last_grip.is_some());
+        assert!(h.app.drags.last_grip.is_some());
         // Straight to the other record, and a click there 2 px from the grip click's spot, off the band, its press and
         // release in one frame (so the press's forgetting comes after the double click is looked at).
         h.app.active = Some(b_doc);
@@ -9737,7 +9725,7 @@ ASCII
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.geo.view_left + dx, 120.0);
             h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
-            assert!(h.app.panel_resize.is_some(), "dx {dx}: the first press is the edge grip");
+            assert!(h.app.drags.panel_resize.is_some(), "dx {dx}: the first press is the edge grip");
             h.frame(vec![ev_button(at, false)]);
             {
                 let d = h.app.active_doc_mut().unwrap();
@@ -9773,7 +9761,7 @@ ASCII
         assert!(vx > 30.0 && vx < left - 20.0, "the scrolled-off visor maps into the header: {vx}");
         let b = border_y(&h, 0) - 1.0;
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(vx, b)), ev_button(Pos2::new(vx, b), true)]);
-        assert!(h.app.lane_resize.is_some(), "the header border at the visor's mapped column is a grip");
+        assert!(h.app.drags.lane_resize.is_some(), "the header border at the visor's mapped column is a grip");
         release(&mut h, Pos2::new(vx, b));
     }
 
@@ -9793,11 +9781,11 @@ ASCII
         let y = 8.0 + rows[..p].iter().map(|r| r.h).sum::<f32>() + rows[p].h / 2.0;
         let header = Pos2::new(8.0 + h.app.geo.view_left - 2.0, y);
         h.frame(vec![egui::Event::PointerMoved(header), ev_button(header, true)]);
-        assert!(h.app.panel_resize.is_some(), "the edge's header column over the pasted lane is the edge grip");
+        assert!(h.app.drags.panel_resize.is_some(), "the edge's header column over the pasted lane is the edge grip");
         release(&mut h, header);
         let plot = Pos2::new(8.0 + h.app.geo.view_left, y);
         h.frame(vec![egui::Event::PointerMoved(plot), ev_button(plot, true)]);
-        assert!(h.app.panel_resize.is_none(), "its plot column is the pasted lane's");
+        assert!(h.app.drags.panel_resize.is_none(), "its plot column is the pasted lane's");
         release(&mut h, plot);
     }
 
@@ -9827,7 +9815,7 @@ ASCII
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: ctrl };
         h.frame_mod(vec![egui::Event::PointerMoved(at), ev(true)], ctrl);
-        assert!(h.app.lane_resize.is_some(), "the press is on the last lane's border band");
+        assert!(h.app.drags.lane_resize.is_some(), "the press is on the last lane's border band");
         h.frame_mod(vec![ev(false)], ctrl);
         h.frame_mod(vec![], ctrl);
         assert!(h.doc().selection.is_empty(), "cleared, as the axis press did with Ctrl too");

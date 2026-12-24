@@ -864,7 +864,7 @@ impl App {
                 // right-click.
                 // Not mid-drag: a drag in the view, the left button still held, stays with its view (as a mouse
                 // capture would hold it); a tab switched now would leave the drag waiting in a hidden record (#396).
-                let view_drag = self.view_drag_under_way() && ui.input(|i| i.pointer.primary_down());
+                let view_drag = self.drags.under_way() && ui.input(|i| i.pointer.primary_down());
                 if (resp.clicked() || resp.drag_started() || (resp.secondary_clicked() && !view_drag)) && close.is_none() {
                     activate = Some(i);
                 }
@@ -6594,12 +6594,12 @@ mod window_tests {
         let rows = lanes::lane_layout(d);
         let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
         let plot = Pos2::new(client.left() + w.app.geo.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
-        w.app.rect_zoom = app::RectZoom::Armed;
+        w.app.drags.rect_zoom = app::RectZoom::Armed;
         let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(plot)]);
         w.run(vec![ev(Primary, plot, true)]);
         w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
-        assert!(matches!(w.app.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+        assert!(matches!(w.app.drags.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
         w.run(vec![egui::Event::PointerMoved(tab)]);
         w.run(vec![ev(Secondary, tab, true)]);
         w.run(vec![ev(Secondary, tab, false)]);
@@ -6607,7 +6607,7 @@ mod window_tests {
         assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
         w.run(vec![ev(Primary, tab, false)]);
         w.idle(2);
-        assert_eq!(w.app.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+        assert_eq!(w.app.drags.rect_zoom, app::RectZoom::Off, "the release ended the drag");
         w.press(Secondary, tab, tab);
         assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
     }
@@ -7556,7 +7556,7 @@ mod window_tests {
                 } else if mode == "still" {
                     assert_eq!((da.chans[0].height, da.chans[1].height), (Some(1.3), Some(0.9)), "{case}: a click changes no height");
                     assert_eq!(da.selection, [ChanKey::Analog(0)].into_iter().collect(), "{case}: the click selected the lane under it");
-                    assert_eq!(w.app.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
+                    assert_eq!(w.app.drags.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
                 } else {
                     assert!(da.chans[0].height.is_some_and(|f| f > 1.3) && da.chans[1].height == da.chans[0].height, "{case}: the active document's selected lanes took the dragged height");
                 }
@@ -7978,7 +7978,7 @@ mod window_tests {
                 w.run(vec![ev(false)]);
             }
             w.idle(2);
-            assert!(w.app.rename_edit.is_some(), "{case}: the rename is open");
+            assert!(w.app.drags.rename_edit.is_some(), "{case}: the rename is open");
             w.run(vec![egui::Event::Text("Qz".into())]);
             w.idle(1);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
@@ -8011,11 +8011,11 @@ mod window_tests {
                 if level {
                     w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
                     w.app.docs[a].comment_hot = Some(0);
-                    w.app.level_doc = Some(w.app.docs[a].serial);
-                    w.app.level_seen = u64::MAX;
-                    w.app.level_edit = Some((0, "0.00".into()));
+                    w.app.drags.level_doc = Some(w.app.docs[a].serial);
+                    w.app.drags.level_seen = u64::MAX;
+                    w.app.drags.level_edit = Some((0, "0.00".into()));
                     w.idle(3);
-                    assert!(w.app.level_edit.is_some(), "{case}: open");
+                    assert!(w.app.drags.level_edit.is_some(), "{case}: open");
                 } else {
                     let (_, client) = w.app.geo.view_rects.expect("the view");
                     let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
@@ -8028,7 +8028,7 @@ mod window_tests {
                     w.idle(2);
                     w.run(vec![egui::Event::Text("Qz".into())]);
                     w.idle(2);
-                    assert!(w.app.rename_edit.is_some(), "{case}: open");
+                    assert!(w.app.drags.rename_edit.is_some(), "{case}: open");
                 }
                 if close {
                     w.app.close_doc_now(a);
@@ -8038,7 +8038,7 @@ mod window_tests {
                     w.app.touch_front();
                     w.idle(4);
                 }
-                assert!(w.app.rename_edit.is_none() && w.app.level_edit.is_none(), "{case}: settled");
+                assert!(w.app.drags.rename_edit.is_none() && w.app.drags.level_edit.is_none(), "{case}: settled");
                 let cur = w.app.active.unwrap();
                 if !close {
                     if level {
@@ -8075,13 +8075,13 @@ mod window_tests {
                 d.set.modified = false;
             }
             w.idle(2);
-            w.app.level_doc = Some(w.app.docs[a].serial);
-            w.app.level_edit = Some((0, "0.00".into()));
+            w.app.drags.level_doc = Some(w.app.docs[a].serial);
+            w.app.drags.level_edit = Some((0, "0.00".into()));
             w.idle(3);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
             w.idle(2);
-            assert!(w.app.level_edit.is_none(), "{case}: committed");
+            assert!(w.app.drags.level_edit.is_none(), "{case}: committed");
             assert!(w.app.docs[a].set.modified, "{case}: the owner's record took the commit");
             assert!(!w.app.docs[o].set.modified, "{case}: the other record did not");
         }
@@ -8176,7 +8176,7 @@ mod window_tests {
                     "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
                     "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
                     "rect" => {
-                        w.app.rect_zoom = app::RectZoom::Armed;
+                        w.app.drags.rect_zoom = app::RectZoom::Armed;
                         let x = xk(first + 60) + 3.0;
                         w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
                     }
@@ -9022,18 +9022,18 @@ mod window_tests {
             w.press(Primary, canvas.center(), canvas.center());
             assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
             if edit == "fv_rename" {
-                w.app.rename_edit = Some((0, "Ia".into()));
+                w.app.drags.rename_edit = Some((0, "Ia".into()));
             } else {
-                w.app.rename_edit = None;
-                w.app.level_edit = Some((0, "1.00".into()));
+                w.app.drags.rename_edit = None;
+                w.app.drags.level_edit = Some((0, "1.00".into()));
             }
             w.idle(3);
             let Some(r) = w.ctx.memory(|m| m.area_rect(egui::Id::new(edit).with(0usize))) else { continue };
             seen += 1;
             w.press(Primary, r.center(), r.center());
             assert_eq!(w.app.copy_focus, CopyFocus::View, "{edit}: the press in the editor");
-            w.app.rename_edit = None;
-            w.app.level_edit = None;
+            w.app.drags.rename_edit = None;
+            w.app.drags.level_edit = None;
         }
         assert!(seen > 0, "an editor was up");
         // A menu or a combo box's list over the view takes no focus: the

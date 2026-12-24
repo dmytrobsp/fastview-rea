@@ -686,12 +686,12 @@ impl App {
     pub fn view_picture(&mut self) -> Option<Canvas> {
         let (full, client) = self.geo.view_rects?;
         let fonts = self.print.fonts.clone();
-        let saved = (self.lane_menu.take(), self.rename_edit.take(), self.level_edit.take());
+        let saved = (self.lane_menu.take(), self.drags.rename_edit.take(), self.drags.level_edit.take());
         let ppp = self.geo.ppp;
         let img = raster::render(full.size(), ppp, Some(&fonts), |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.lanes_ui(ui));
         });
-        (self.lane_menu, self.rename_edit, self.level_edit) = saved;
+        (self.lane_menu, self.drags.rename_edit, self.drags.level_edit) = saved;
         self.geo.view_rects = Some((full, client));
         Some(crop(&img, (client.width() * ppp).round() as usize, (client.height() * ppp).round() as usize))
     }
@@ -724,7 +724,7 @@ impl App {
         let popup = slid.is_none() && top.is_some_and(|l| l.order >= egui::Order::Foreground);
         let editor = top.is_some_and(|l| {
             let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
-            self.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
+            self.drags.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.drags.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
         });
         let [c0, c1, g0, g1] = match slid {
             Some(u) => self.geo.slid_ranges.at(u).unwrap_or([0; 4]),
@@ -2022,8 +2022,8 @@ mod dump {
             app.dispatch(Command::Demo);
             if drag {
                 app.docs[0].panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
-                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
-                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: app.docs[0].lane_view_state() });
+                app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
+                app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: app.docs[0].lane_view_state() });
             }
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);

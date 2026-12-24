@@ -484,7 +484,7 @@ impl App {
             Command::ToggleFlag(f) => ItemState { enabled: analog_sel, checked: d.flag_state(*f).checked },
             Command::StatsRow(k) => d.stats_row_state(*k),
             Command::ToggleVizir(k) => ItemState { enabled: true, checked: if *k < 3 { d.v_shown[*k] } else { d.hviz[*k - 3].shown } },
-            Command::RectZoom => ItemState { enabled: true, checked: self.rect_zoom != crate::app::RectZoom::Off },
+            Command::RectZoom => ItemState { enabled: true, checked: self.drags.rect_zoom != crate::app::RectZoom::Off },
             Command::CommentMode(m) => ItemState { enabled: d.comments_allowed(), checked: d.comment_mode == *m },
             Command::ZoomX(grow) => {
                 let [g, s] = d.zoom_x_enabled(self.client_width());
@@ -1069,12 +1069,12 @@ mod tests {
     #[test]
     fn the_menu_entries_run_their_commands() {
         let mut app = demo();
-        assert_eq!(app.rect_zoom, crate::app::RectZoom::Off);
+        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Off);
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::RectZoom));
-        assert_eq!(app.rect_zoom, crate::app::RectZoom::Armed, "«Прямокутне збільшення»");
+        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "«Прямокутне збільшення»");
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::CommentMode(2)));
         assert_eq!(doc(&app).comment_mode, 2, "«Лінія рівня»");
-        assert_eq!(app.rect_zoom, crate::app::RectZoom::Off);
+        assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Off);
     }
 
     #[test]

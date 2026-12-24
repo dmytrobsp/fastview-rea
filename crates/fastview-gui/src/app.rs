@@ -14,7 +14,7 @@ pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
 mod groups;
-use groups::FrameGeo;
+use groups::{FrameGeo, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -640,8 +640,9 @@ pub use crate::comments::{Comment, CommentEdit};
 pub use crate::merge_ui::ClipChan;
 
 /// State of the rectangle vertical zoom.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum RectZoom {
+    #[default]
     Off,
     /// Armed: the next press on an analog lane starts the rectangle.
     Armed,
@@ -2052,6 +2053,8 @@ pub struct App {
     // the groups (`app/groups.rs`)
     /// What the last frame drew and where.
     pub geo: FrameGeo,
+    /// The drags and in-place edits under way in a record's view.
+    pub drags: ViewDrags,
 
     /// The diagram panes' docking: each pane's unit, a group
     /// being dragged after it detached (with the pointer's grab offset in
@@ -2109,50 +2112,12 @@ pub struct App {
     /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
-    // undo / redo of per-document view edits
-
-    /// «Прямокутне збільшення»: armed, or a rectangle being dragged
-    /// on an analog lane.
-    pub rect_zoom: RectZoom,
-    /// The comment being created or dragged and its part.
-    pub comment_drag: Option<(usize, crate::comments::Part)>,
-    /// «Змінити рівень»: the level line being edited in place.
-    pub level_edit: Option<(usize, String)>,
-    /// The visor being dragged.
-    pub vizir_drag: Option<crate::lanes::VizDrag>,
-    /// A lane-height drag and a panel-width drag under way (`lanesize`).
-    pub lane_resize: Option<crate::lanesize::LaneResize>,
-    pub panel_resize: Option<crate::lanesize::PanelResize>,
-    /// The last grip click, for the double click after it.
-    pub last_grip: Option<crate::lanesize::LastGrip>,
-    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
-    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
-    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
-    pub drag_doc: Option<u64>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
     pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
-    /// Inline rename of an analog channel (double-click on its name badge).
-    pub rename_edit: Option<(usize, String)>,
-    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
-    /// edit not opened by a view, which belongs to the active document's.
-    pub rename_doc: Option<u64>,
-    /// The same for `level_edit`.
-    pub level_doc: Option<u64>,
-    /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
-    pub rename_seen: u64,
-    pub level_seen: u64,
-    /// A stats-panel drag waiting to start (on a move past the slack, or once
-    /// the button is held past the drag delay): where the pointer was, when,
-    /// and the channels.
-    pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
-    /// A channel drag in the view's 11 px scroll inset: its scroll code
-    /// (vertical part high, horizontal low) and when the delay last
-    /// restarted or it last scrolled.
-    pub drag_scroll: Option<(u16, f64)>,
     /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
     pub key_owner: Option<egui::Id>,
     /// The foreground layers of the last frame (`keep_key_focus`).
@@ -2191,8 +2156,6 @@ pub struct App {
     pub copy_focus: CopyFocus,
     /// The merge bar (shown after a paste).
     pub merge: Option<crate::merge_ui::MergeBar>,
-    /// A pending lane being dragged in time: start x and start offset.
-    pub merge_drag: Option<(f32, f64)>,
     /// «Останні документи»: up to 10 files, most recent first.
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
@@ -2388,15 +2351,15 @@ impl App {
             d.vscroll = (d.vscroll * ratio).round().min(0.0);
             d.vbar_pos = None;
         }
-        self.rename_edit = None;
-        self.level_edit = None;
-        self.comment_drag = None;
-        self.vizir_drag = None;
-        self.stats_drag_arm = None;
-        self.drag_scroll = None;
-        self.merge_drag = None;
-        if matches!(self.rect_zoom, RectZoom::Dragging { .. }) {
-            self.rect_zoom = RectZoom::Armed;
+        self.drags.rename_edit = None;
+        self.drags.level_edit = None;
+        self.drags.comment_drag = None;
+        self.drags.vizir_drag = None;
+        self.drags.stats_drag_arm = None;
+        self.drags.drag_scroll = None;
+        self.drags.merge_drag = None;
+        if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
+            self.drags.rect_zoom = RectZoom::Armed;
         }
         self.store.view.insert("View/AreaScale".into(), percent.to_string());
         if self.persist {
@@ -2426,6 +2389,7 @@ impl App {
             view: View::Oscillogram,
             panes: Panes::default(),
             geo: Default::default(),
+            drags: Default::default(),
             // The group on the right edge; the frequency pane below it in the same
             // column (the layout a user's screenshot showed).
             docks: crate::docking::Docks::default(),
@@ -2455,23 +2419,8 @@ impl App {
             comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
-            rect_zoom: RectZoom::Off,
-            comment_drag: None,
-            level_edit: None,
-            vizir_drag: None,
-            lane_resize: None,
-            panel_resize: None,
-            last_grip: None,
-            drag_doc: None,
             area_zoom: 1.0,
             xscale_pref: None,
-            rename_edit: None,
-            rename_doc: None,
-            level_doc: None,
-            rename_seen: 0,
-            level_seen: 0,
-            stats_drag_arm: None,
-            drag_scroll: None,
             key_owner: None,
             fg_prev: Vec::new(),
             doc_list_open: false,
@@ -2494,7 +2443,6 @@ impl App {
             loading: Vec::new(),
             mru: Vec::new(),
             merge: None,
-            merge_drag: None,
             dst_file: None,
             lane_menu: None,
             lane_menu_serial: 0,
@@ -2886,8 +2834,8 @@ impl App {
                 if let Some(d) = self.active_doc_mut() {
                     d.comment_mode = 0;
                 }
-                if self.rect_zoom == RectZoom::Off && self.active.is_some() {
-                    self.rect_zoom = RectZoom::Armed;
+                if self.drags.rect_zoom == RectZoom::Off && self.active.is_some() {
+                    self.drags.rect_zoom = RectZoom::Armed;
                 }
             }
             Command::ResetZoom => {
@@ -2897,7 +2845,7 @@ impl App {
                 }
             }
             Command::CommentMode(k) => {
-                self.rect_zoom = RectZoom::Off;
+                self.drags.rect_zoom = RectZoom::Off;
                 if let Some(d) = self.active_doc_mut() {
                     if d.comments_allowed() {
                         d.comment_mode = if d.comment_mode == k { 0 } else { k };
@@ -3650,7 +3598,7 @@ impl App {
     /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
     /// press to the release, which a step put in between would join.
     fn step_history(&mut self, back: bool) {
-        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+        if self.drags.lane_resize.is_some() || self.drags.panel_resize.is_some() {
             return;
         }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
