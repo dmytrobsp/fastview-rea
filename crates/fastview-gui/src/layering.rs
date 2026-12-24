@@ -159,7 +159,8 @@ fn without_tests(code: &str) -> String {
     out
 }
 
-/// The tokens that matter for a path: identifiers (`r#name` as `name`) and `::`, `{`, `}`, `,`, `;`, `*`.
+/// The tokens of `code`: identifiers (`r#name` as `name`), `::`, and every other character but whitespace, each on its
+/// own; so a `::` is before a name only when it is in the code (`x::<crate::…>` has a `<` between).
 fn tokens(code: &str) -> Vec<String> {
     let c: Vec<char> = code.chars().collect();
     let (mut out, mut i) = (Vec::new(), 0);
@@ -176,7 +177,7 @@ fn tokens(code: &str) -> Vec<String> {
             out.push("::".into());
             i += 2;
         } else {
-            if matches!(c[i], '{' | '}' | ',' | ';' | '*') {
+            if !c[i].is_whitespace() {
                 out.push(c[i].to_string());
             }
             i += 1;
@@ -268,6 +269,10 @@ fn the_check_finds_an_upper_module_named_in_code_only() {
         (2, "use super::super::{self as c};", vec!["super::{self as}"]),
         (1, "let x = crate::r#app::APP_TITLE;", vec!["crate::app"]),
         (1, "fn f() -> f32 { crate::printout::PREVIEW_DPI }", vec!["crate::printout"]),
+        (2, "fn f() { d.get_temp::<crate::app::Pane>(id); }", vec!["crate::app"]),
+        (2, "fn f() { d.get_temp::<(crate::app::T, f32)>(id); }", vec!["crate::app"]),
+        (1, "fn f() { x::<&crate::App>(); }", vec!["crate::App"]),
+        (1, "fn f() { size_of::<super::lanes::Row>(); }", vec!["super::lanes"]),
         (1, "use crate::{dialogs, ribbon, print_ui};", vec!["crate::{dialogs}", "crate::{ribbon}", "crate::{print_ui}"]),
         (2, "use crate::diagram::Plot; use crate::diagram_ui::Tool;", vec!["crate::diagram", "crate::diagram_ui"]),
     ] {
@@ -282,6 +287,7 @@ fn the_check_finds_an_upper_module_named_in_code_only() {
         (1, "#[cfg(test)]\nuse crate::lanes::Row;"),
         (1, "fn f() {\n    #[cfg(test)]\n    let _ = crate::views::outside::viewport_id(7);\n}"),
         (1, "use crate::{dpi, theme::{app, ACCENT}};"),
+        (2, "fn f() { d.get_temp::<(crate::popmenu::PopMenu, f32)>(id); }"),
         (1, "let a = br\"crate::app\"; let b = br#\"\" crate::lanes\"#; let c = ('\\'', '\\\\', '\\u{41}', \"crate::views\");"),
         (1, "use crate::app_fonts; use crate::lanesize;"),
         (1, "use crate::widgets::views;"),
