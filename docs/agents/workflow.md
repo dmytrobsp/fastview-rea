@@ -242,8 +242,8 @@ only (backtraces keep file and line); test builds compile our own crates at `opt
 keep level 0 for our own crates). For variables in a debugger: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. CI's cache of
 the check job does not see the profiles: after changing one, change its `prefix-key` in `ci.yml` (the build job's cache
 does not see `[profile.release]` either: give it a `prefix-key` when that changes). The Windows-target
-clippy pass is skipped on a host whose triple is that target (it checked everything a second time); on Linux it stays
-the cross-check.
+clippy pass and check are skipped on a host whose triple is that target (they would do everything a second time); on
+Linux they stay the cross-check.
 
 Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square
 in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a
@@ -268,8 +268,27 @@ warm = nothing changed:
 | clippy + test build + test run | 833 s | 309 s | not measured | about 60 s |
 
 The `castor` test executable went from 480 MB to 120 MB. The test list (1730 entries) and the results (1728 passed,
-2 ignored) are the same, the golden page hashes included. The publish guard, not changed by this, took 530 s once
-(other Python jobs were running): it is now the longest step here.
+2 ignored) are the same, the golden page hashes included. The publish guard over the whole history takes about
+6 s (#485; 384 s before).
+
+Tried and left out (#487, 2026-12-24, the same PC with no other build running; every run passed all its tests):
+
+| What | Today | With it |
+|---|---|---|
+| cargo-nextest 0.9.154: the test run on a warm tree, median of 3 | 48 s | 45 s |
+| sccache 0.23.0: two new worktrees at once, until both gates end | 496 s (one run) | 396 and 401 s |
+| sccache: the same two after an edit of the engine | 187 s (one run) | 187 and 189 s |
+
+(Both worktrees ran the gates as they were before #489: no `cargo check` step, and here without the publish guard.
+sccache's cache had been filled by an earlier build of the same commit; an empty cache was not timed. The run with
+separate targets came first. This table and the one above are from different sittings: compare within a row only.)
+
+- **cargo-nextest**: one test (`the_printed_diagram_pages_with_content_are_unchanged`) takes 41 s of the 45 s run, with
+  the others beside it, so another runner cannot shorten the run much. Not worth a second way to run the tests.
+- **sccache** saves about 100 s when two new worktrees build for the first time, and nothing after that. Not worth a
+  compiler wrapper on every machine.
+- **One `CARGO_TARGET_DIR` for several worktrees can give wrong results: never set it.** Two checkouts write artifacts
+  of the same names, and cargo goes by their times: a build in one worktree silently ran the other's code.
 
 ## Verification and honesty
 
