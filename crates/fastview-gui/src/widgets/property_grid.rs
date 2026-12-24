@@ -61,7 +61,7 @@ pub(crate) fn grid_window(ui: &mut egui::Ui, key: u64, rows: impl FnOnce(&mut eg
     // scrolls by whole 17 px rows with the window scroll bar
     // (Windows 11's, as the tree's) taking 17 px of its width
     // whenever the rows overflow (the value column — and
-    // «Тип блоку»'s ▾ — narrower by it), the wheel three rows a
+    // the choice row's ▾ — narrower by it), the wheel three rows a
     // notch. The rows' height is last frame's.
     let inner = ui.max_rect();
     ui.allocate_rect(inner, egui::Sense::hover());
@@ -446,8 +446,8 @@ impl PropertyGrid {
         let page_rows = ui.data(|d| d.get_temp::<i32>(grid_rows_id(self.key))).unwrap_or(2).saturating_sub(1).max(1) as usize;
         // The choice row alone (no groups): ↓ / ↑ step its value in
         // an in-place edit and Enter keeps the text — the choice is not
-        // made («Немає» → «Захист ліній» → «… генераторів»,
-        // after Enter no rows and no characteristics); Esc restores it.
+        // made (the next item's text, after Enter still no groups);
+        // Esc restores it.
         // With rows below, the keys move the selection.
         let sole_type = self.order.len() == 1 && matches!(self.order.get(at), Some((_, GridRow::Choice)));
         let esc = ui.input(|i| i.key_pressed(egui::Key::Escape));

@@ -119,8 +119,9 @@ crates/
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
     views/doc_area.rs       document tab groups
     views/dock_ui.rs        docking of the diagram panes
-    views/char_pane.rs      circle / differential pane, property grid
+    views/char_pane.rs      circle / differential pane
     views/outside.rs        diagram windows outside the main window
+    widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
 tools/           synthetic records, publish guard, Windows clone harness, milestone helper, gates
