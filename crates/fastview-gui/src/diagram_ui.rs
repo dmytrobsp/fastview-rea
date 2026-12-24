@@ -1976,6 +1976,113 @@ impl App {
         }
     }
 
+    /// The input of the painted plane `f`, in this order: its scroll bars (painted here too), the wheel, and on screen
+    /// the mouse drags, the zoom rectangle painted over the plane. Moves and zooms `view`, for the next paint.
+    fn plane_input(&self, ui: &mut egui::Ui, p: &egui::Painter, resp: &egui::Response, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
+        plane_scroll_bars(ui, p, pane, f, view);
+        self.plane_wheel(ui, resp, pane, f, view);
+        if print_s().is_none() {
+            self.plane_drags(ui, p, resp, pane, f, view);
+        }
+    }
+
+    /// The wheel over a plane or its toolbar: one step per wheel notch; Ctrl / Shift count
+    /// only with no mouse button held.
+    fn plane_wheel(&self, ui: &egui::Ui, resp: &egui::Response, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
+        let over_bar = ui.ctx().pointer_hover_pos().is_some_and(|p| {
+            self.insts[pane].toolbar.is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
+        });
+        if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
+            let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
+            for delta in wheels {
+                let g = f.geom();
+                match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
+                    WheelAct::Zoom(zin) => {
+                        view.zoom(zin, f.char_max, |z| g.ppu_at(z), f64::from(dk()), f.pan);
+                    }
+                    WheelAct::PanX(d) => {
+                        view.pan(true, d, f.lim.0);
+                    }
+                    WheelAct::PanY(d) => {
+                        view.pan(false, d, f.lim.1);
+                    }
+                }
+            }
+        }
+    }
+
+    /// The right button's drag draws a zoom rectangle and zooms to it on release (Esc cancels), the middle
+    /// button's drag pans (#424). Followed from the raw pointer, not as a widget drag: the grid's splitter
+    /// below the plane is a primary-button drag of its own. A right press that stays within egui's click
+    /// distance is a click and the menu's (`window_menu_click`).
+    fn plane_drags(&self, ui: &egui::Ui, p: &egui::Painter, resp: &egui::Response, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
+        let cell = f.sc.cell_pt;
+        let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
+        let drag_id = egui::Id::new(("plane-drag", self.insts[pane].uid));
+        let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
+        let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
+        let (pressed, down, released, at, esc) = ui.input(|i| {
+            // Where each button went down in this pass: its own event's position, not the pointer's last one
+            // (a press and the moves after it, or its release, often share a pass).
+            let press_at = |b| i.events.iter().find_map(|e| match e {
+                egui::Event::PointerButton { pos, button, pressed: true, .. } if *button == b => Some(*pos),
+                _ => None,
+            });
+            (
+                (press_at(sec), press_at(mid)),
+                (i.pointer.button_down(sec), i.pointer.button_down(mid)),
+                i.pointer.button_released(sec),
+                i.pointer.latest_pos(),
+                i.key_pressed(egui::Key::Escape),
+            )
+        });
+        // Taken by the plane when the press is on it and nothing lies over it there (the toolbar, a menu).
+        let mine = |p: Pos2| resp.rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id());
+        if let Some(p) = pressed.0.filter(|p| mine(*p)) {
+            st = PlaneDrag { start: Some(p), ..PlaneDrag::default() };
+        }
+        if let Some(p) = pressed.1.filter(|p| mine(*p)) {
+            st.mid = Some(p);
+            st.pan = Vec2::ZERO;
+        }
+        if let (Some(start), Some(now)) = (st.start, at) {
+            st.cancelled |= esc;
+            st.active |= start.distance(now) > click_dist;
+            let zr = Rect::from_two_pos(f.plot.clamp(start), f.plot.clamp(now));
+            if st.active && !st.cancelled && down.0 {
+                p.with_clip_rect(f.plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(dline(1.0), crate::theme::ACCENT));
+            }
+            if released && st.active && !st.cancelled {
+                let pc = zr.center() - f.c;
+                // The grid the zoomed view will have: with the scroll bars a zoomed view shows, or without.
+                let after = |bars: bool| {
+                    let (r, pan, _) = f.layout.place(plane_client(f.full, bars));
+                    let (nx, ny) = dg::plane_scale_s(r.width() as i32, r.height() as i32, 1.0, [0.0; 2], f.ps).half_cells;
+                    ([2.0 * nx as f32 * cell, 2.0 * ny as f32 * cell], pan)
+                };
+                view.zoom_to_rect([pc.x, pc.y], [zr.width(), zr.height()], cell, f.sc.upc, after);
+            }
+        }
+        if !down.0 {
+            st.start = None;
+            st.active = false;
+            st.cancelled = false;
+        }
+        if let (Some(last), Some(now), true) = (st.mid, at, down.1) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
+            st.pan += now - last;
+            st.mid = Some(now);
+            let (cx, cy) = ((st.pan.x / cell).trunc(), (st.pan.y / cell).trunc());
+            st.pan -= Vec2::new(cx * cell, cy * cell);
+            view.pan_clamped(true, cx as i32, f.lim.0);
+            view.pan_clamped(false, cy as i32, f.lim.1);
+        } else if !down.1 {
+            st.mid = None;
+            st.pan = Vec2::ZERO;
+        }
+        ui.data_mut(|d| d.insert_temp(drag_id, st));
+    }
+
     /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
     pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
@@ -2015,130 +2122,22 @@ impl App {
         let layout = PlaneLayout::new(readout, loci.len());
         let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
         self.paint_plane_content(ui, &painter, pane, &f, &PlaneContent { draws, loci, show_reset });
-        let PlaneFrame { pan, char_max: char_ext, ps, sc, c, plot, lim, .. } = f;
-        let cell = sc.cell_pt;
         // World view of the plot for open polypoints.
-        if let Some(ppu) = sc.ppu[0] {
+        if let Some(ppu) = f.sc.ppu[0] {
             let next = Some(f.world_box(ppu));
             if next != self.insts[pane].char_view {
                 self.insts[pane].char_view = next;
                 ui.ctx().request_repaint();
             }
         }
-        // Scroll bars.
-        if let Some((page, m)) = bars {
-            // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (#280).
-            painter.rect_filled(Rect::from_min_max(client.max, full.max), 0.0, crate::theme::SCROLL_TRACK);
-            // ... and the last pixel of the view's white corner, up and left of it, is the same gray (#312; unmeasured at other scales).
-            painter.rect_filled(Rect::from_min_size(client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
-            let hb = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(client.right(), full.bottom()));
-            let vb = Rect::from_min_max(Pos2::new(client.right(), full.top()), Pos2::new(full.right(), client.bottom()));
-            if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, lim.0, m), page, m, (MENU_ID, "h", pane)) {
-                view.scroll_to(true, pos, lim.0, m);
-            }
-            if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, lim.1, m), page, m, (MENU_ID, "v", pane)) {
-                view.scroll_to(false, pos, lim.1, m);
-            }
-        }
-        // Wheel: one step per wheel notch; Ctrl / Shift count
-        // only with no mouse button held.
-        let over_bar = ui.ctx().pointer_hover_pos().is_some_and(|p| {
-            self.insts[pane].toolbar.is_some_and(|r| r.contains(p)) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())
-        });
-        if (resp.hovered() || over_bar) && self.diag.menu.is_none() {
-            let (wheels, mods, buttons) = ui.input(|i| (crate::lanes::wheel_deltas(&i.events), i.modifiers, i.pointer.any_down()));
-            for delta in wheels {
-                let g = f.geom();
-                match dg::wheel_action(delta > 0.0, (mods.ctrl || mods.command) && !buttons, mods.shift && !buttons) {
-                    WheelAct::Zoom(zin) => {
-                        view.zoom(zin, char_ext, |z| g.ppu_at(z), f64::from(dk()), pan);
-                    }
-                    WheelAct::PanX(d) => {
-                        view.pan(true, d, lim.0);
-                    }
-                    WheelAct::PanY(d) => {
-                        view.pan(false, d, lim.1);
-                    }
-                }
-            }
-        }
-        // The right button's drag draws a zoom rectangle and zooms to it on release (Esc cancels), the middle
-        // button's drag pans (#424). Followed from the raw pointer, not as a widget drag: the grid's splitter
-        // below the plane is a primary-button drag of its own. A right press that stays within egui's click
-        // distance is a click and the menu's (`window_menu_click`).
-        if print_s().is_none() {
-            let click_dist = ui.ctx().options(|o| o.input_options.max_click_dist);
-            let drag_id = egui::Id::new(("plane-drag", self.insts[pane].uid));
-            let mut st: PlaneDrag = ui.data(|d| d.get_temp(drag_id)).unwrap_or_default();
-            let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
-            let (pressed, down, released, at, esc) = ui.input(|i| {
-                // Where each button went down in this pass: its own event's position, not the pointer's last one
-                // (a press and the moves after it, or its release, often share a pass).
-                let press_at = |b| i.events.iter().find_map(|e| match e {
-                    egui::Event::PointerButton { pos, button, pressed: true, .. } if *button == b => Some(*pos),
-                    _ => None,
-                });
-                (
-                    (press_at(sec), press_at(mid)),
-                    (i.pointer.button_down(sec), i.pointer.button_down(mid)),
-                    i.pointer.button_released(sec),
-                    i.pointer.latest_pos(),
-                    i.key_pressed(egui::Key::Escape),
-                )
-            });
-            // Taken by the plane when the press is on it and nothing lies over it there (the toolbar, a menu).
-            let mine = |p: Pos2| resp.rect.contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id());
-            if let Some(p) = pressed.0.filter(|p| mine(*p)) {
-                st = PlaneDrag { start: Some(p), ..PlaneDrag::default() };
-            }
-            if let Some(p) = pressed.1.filter(|p| mine(*p)) {
-                st.mid = Some(p);
-                st.pan = Vec2::ZERO;
-            }
-            if let (Some(start), Some(now)) = (st.start, at) {
-                st.cancelled |= esc;
-                st.active |= start.distance(now) > click_dist;
-                let zr = Rect::from_two_pos(plot.clamp(start), plot.clamp(now));
-                if st.active && !st.cancelled && down.0 {
-                    painter.with_clip_rect(plot).rect(zr, 0.0, crate::theme::alpha(crate::theme::ACCENT.r(), crate::theme::ACCENT.g(), crate::theme::ACCENT.b(), 40), stroke(dline(1.0), crate::theme::ACCENT));
-                }
-                if released && st.active && !st.cancelled {
-                    let pc = zr.center() - c;
-                    // The grid the zoomed view will have: with the scroll bars a zoomed view shows, or without.
-                    let after = |bars: bool| {
-                        let (r, p, _) = layout.place(plane_client(full, bars));
-                        let (nx, ny) = dg::plane_scale_s(r.width() as i32, r.height() as i32, 1.0, [0.0; 2], ps).half_cells;
-                        ([2.0 * nx as f32 * cell, 2.0 * ny as f32 * cell], p)
-                    };
-                    view.zoom_to_rect([pc.x, pc.y], [zr.width(), zr.height()], cell, sc.upc, after);
-                }
-            }
-            if !down.0 {
-                st.start = None;
-                st.active = false;
-                st.cancelled = false;
-            }
-            if let (Some(last), Some(now), true) = (st.mid, at, down.1) {
-                ui.ctx().set_cursor_icon(egui::CursorIcon::Grabbing);
-                st.pan += now - last;
-                st.mid = Some(now);
-                let (cx, cy) = ((st.pan.x / cell).trunc(), (st.pan.y / cell).trunc());
-                st.pan -= Vec2::new(cx * cell, cy * cell);
-                view.pan_clamped(true, cx as i32, lim.0);
-                view.pan_clamped(false, cy as i32, lim.1);
-            } else if !down.1 {
-                st.mid = None;
-                st.pan = Vec2::ZERO;
-            }
-            ui.data_mut(|d| d.insert_temp(drag_id, st));
-        }
+        self.plane_input(ui, &painter, &resp, pane, &f, &mut view);
         // The differential window's initial view, once after its first paint.
         // The initial push has no
         // print test: a print consumes it too, after its page is drawn, with
         // the limits from the live window's client.
         let printing = print_s().is_some();
         if diff && view.initial_pending {
-            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(lim) };
+            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
             if let Some(l) = live {
                 view.push_lower_left(l.0, l.1);
                 ui.ctx().request_repaint();
@@ -2907,6 +2906,23 @@ fn circle_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, cy: f32, loci: &[L
 fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci: &[Locus], mode: u8, diff: bool) {
     // The differential one is on / off with both value columns ruled.
     circle_table(p, ui, rect, text_h, loci, if diff { 2 } else { mode });
+}
+
+/// The scroll bars of a zoomed plane, painted and followed.
+fn plane_scroll_bars(ui: &mut egui::Ui, p: &egui::Painter, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
+    let Some((page, m)) = f.bars else { return };
+    // Where the bars meet the window paints its (240) gray square, 16 × 16 at 100 % (#280).
+    p.rect_filled(Rect::from_min_max(f.client.max, f.full.max), 0.0, crate::theme::SCROLL_TRACK);
+    // ... and the last pixel of the view's white corner, up and left of it, is the same gray (#312; unmeasured at other scales).
+    p.rect_filled(Rect::from_min_size(f.client.max - Vec2::splat(1.0), Vec2::splat(1.0)), 0.0, crate::theme::SCROLL_TRACK);
+    let hb = Rect::from_min_max(Pos2::new(f.full.left(), f.client.bottom()), Pos2::new(f.client.right(), f.full.bottom()));
+    let vb = Rect::from_min_max(Pos2::new(f.client.right(), f.full.top()), Pos2::new(f.full.right(), f.client.bottom()));
+    if let Some(pos) = scrollbar(ui, hb, true, view.thumb_pos(true, f.lim.0, m), page, m, (MENU_ID, "h", pane)) {
+        view.scroll_to(true, pos, f.lim.0, m);
+    }
+    if let Some(pos) = scrollbar(ui, vb, false, view.thumb_pos(false, f.lim.1, m), page, m, (MENU_ID, "v", pane)) {
+        view.scroll_to(false, pos, f.lim.1, m);
+    }
 }
 
 /// A plane scroll bar (range 0..10000, page `round(10000/z)`): a click on
