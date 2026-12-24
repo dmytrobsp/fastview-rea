@@ -762,11 +762,13 @@ pub fn region_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
 /// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
 pub(crate) const SLICE_BAND_PX: f32 = 16_000_000.0;
+
 /// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
 /// `band_px` (one row at least).
 pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
     ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
 }
+
 /// A print target: the printable area in device pixels, its resolution and
 /// where it sits on the sheet (PDF placement).
 #[derive(Debug, Clone, Copy, PartialEq)]
