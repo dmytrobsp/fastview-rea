@@ -589,8 +589,8 @@ mod tests {
         // Keys built at run time: the finder's month and weekday names; the ribbon's tips (`tip-<id>-title|desc`) and
         // their previews (`tip-preview-<id>-title|desc`), which must name an id the code spells as a literal.
         const BUILT: [&str; 2] = ["finder-month-", "finder-weekday-"];
-        /// The source without its test code: a file of tests is left out; a top-level `#[cfg(test)]` item
-        /// (a module, a `mod x;`) is cut from its attribute to its closing `}` in the first column.
+        /// The source without its test code: a file or a folder of tests (`…tests`) is left out; a top-level
+        /// `#[cfg(test)]` item (a module, a `mod x;`) is cut from its attribute to its closing `}` in the first column.
         fn strip_tests(text: &str) -> String {
             let mut out = String::new();
             let mut lines = text.lines();
@@ -617,7 +617,7 @@ mod tests {
             for e in std::fs::read_dir(dir).unwrap() {
                 let p = e.unwrap().path();
                 if p.is_dir() {
-                    if p.file_name().is_some_and(|n| n != "tests") {
+                    if !p.file_name().unwrap().to_string_lossy().ends_with("tests") {
                         sources(&p, out);
                     }
                 } else if p.extension().is_some_and(|x| x == "rs") && !p.file_stem().unwrap().to_string_lossy().ends_with("tests") {
