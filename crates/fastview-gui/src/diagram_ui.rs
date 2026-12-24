@@ -5306,7 +5306,7 @@ mod tests {
 
     /// Every diagram page as printed (the integer print scale `s`): its pixels' hash per (system dpi, sheet dpi,
     /// preview, page). Made on the milestone tip before the display scaling (#155): the screen arm's `ds` never reaches
-    /// a page (golden table below; `FV_GOLDEN=1` prints it). The panes are as wide as the system dpi makes them on
+    /// a page (golden tables below; `FV_GOLDEN=1` prints them, see [`the_golden_page_parts_cover_every_row_once`]). The panes are as wide as the system dpi makes them on
     /// screen. Since #370 a page does not depend on the system dpi: every page at 120 / 158 / 192 dpi is its 96 dpi
     /// twin ([`assert_twins`]).
     ///
@@ -5426,7 +5426,9 @@ mod tests {
         golden_table(rich).iter().copied().filter(|r| part_of(rich, r.0, r.1, r.3) == part).collect()
     }
 
-    /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
+    /// A part's pages are its rows of the table.
+    ///
+    /// The history of `GOLDEN_PAGES`. (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
     /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
     /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
     /// unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were re-made: each is now its 96 dpi twin.)
