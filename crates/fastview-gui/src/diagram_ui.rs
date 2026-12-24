@@ -5313,7 +5313,9 @@ mod tests {
     /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
     /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
     /// scale s = 1, 2, 3, 4, 6 (96 / 192 / 300 / 400 / 600 dpi) and, at a 158 dpi system, s = 3 and 4 (300, 400).
-    fn page_hashes(rich: bool) -> Vec<(u32, u32, bool, usize, u64)> {
+    ///
+    /// `part`: only the pages [`part_of`] gives that part (their rows in the table's order); `None`: every page.
+    fn page_hashes(rich: bool, part: Option<Part>) -> Vec<Row> {
         use crate::printout::{Device, PageKind, PageSetup};
         let fonts = crate::app_fonts();
         let mut out = Vec::new();
@@ -5347,7 +5349,7 @@ mod tests {
             for &(sheet, preview) in sheets {
                 let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
                 for i in 0..job.pages.len() {
-                    if !matches!(job.pages[i], PageKind::Diagram(_)) {
+                    if !matches!(job.pages[i], PageKind::Diagram(_)) || part.is_some_and(|p| part_of(rich, dpi, sheet, i) != p) {
                         continue;
                     }
                     let c = app.render_page(&fonts, &job, i, preview);
@@ -5365,24 +5367,107 @@ mod tests {
         out
     }
 
+    /// A golden row: (system dpi, sheet dpi, preview, page, hash).
+    type Row = (u32, u32, bool, usize, u64);
+
+    /// The golden pages are printed in parts that run side by side (#514): one test a part, comparing the part's pages
+    /// with the rows of `GOLDEN_PAGES` (`rich` false) or `GOLDEN_RICH` (true) that [`part_of`] gives the same part.
+    /// Each line makes the part and its test, so no part is without one.
+    macro_rules! golden_parts {
+        ($($part:ident($rich:literal) => $test:ident,)*) => {
+            #[derive(Clone, Copy, PartialEq, Debug)]
+            enum Part {
+                $($part,)*
+            }
+
+            const PARTS: &[(Part, bool)] = &[$((Part::$part, $rich),)*];
+
+            $(
+                #[test]
+                fn $test() {
+                    check_part($rich, Part::$part);
+                }
+            )*
+        };
+    }
+
+    golden_parts! {
+        Plain96And158(false) => the_printed_diagram_pages_are_unchanged_at_96_and_158_dpi,
+        Plain120And192(false) => the_printed_diagram_pages_are_unchanged_at_120_and_192_dpi,
+        RichTo300(true) => the_printed_diagram_pages_with_content_are_unchanged_on_sheets_to_300_dpi,
+        Rich300At158(true) => the_printed_diagram_pages_with_content_are_unchanged_at_158_dpi_on_300_dpi,
+        Rich400(true) => the_printed_diagram_pages_with_content_are_unchanged_on_400_dpi,
+        Rich400At158(true) => the_printed_diagram_pages_with_content_are_unchanged_at_158_dpi_on_400_dpi,
+        Rich600First(true) => the_printed_diagram_pages_with_content_are_unchanged_on_600_dpi_pages_1_and_2,
+        Rich600Rest(true) => the_printed_diagram_pages_with_content_are_unchanged_on_600_dpi_other_pages,
+    }
+
+    /// The part that prints a page and holds its row. Every page and every row has one, a sheet or a page the tables
+    /// do not know too, so none is passed over. Split by what a page costs, which goes with its sheet's pixels.
+    fn part_of(rich: bool, dpi: u32, sheet: u32, page: usize) -> Part {
+        match (rich, dpi, sheet) {
+            (false, 96 | 158, _) => Part::Plain96And158,
+            (false, ..) => Part::Plain120And192,
+            (true, _, 600) if page <= 2 => Part::Rich600First,
+            (true, _, 600) => Part::Rich600Rest,
+            (true, 96, 400) => Part::Rich400,
+            (true, _, 400) => Part::Rich400At158,
+            (true, 96, _) => Part::RichTo300,
+            (true, ..) => Part::Rich300At158,
+        }
+    }
+
+    fn golden_table(rich: bool) -> &'static [Row] {
+        if rich { GOLDEN_RICH } else { GOLDEN_PAGES }
+    }
+
+    /// The rows of a table that are `part`'s, in the table's order.
+    fn part_rows(rich: bool, part: Part) -> Vec<Row> {
+        golden_table(rich).iter().copied().filter(|r| part_of(rich, r.0, r.1, r.3) == part).collect()
+    }
+
     /// (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
     /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
     /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
     /// unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were re-made: each is now its 96 dpi twin.)
+    ///
+    /// The pages with every diagram filled (`GOLDEN_RICH`, see `page_hashes`) were made on the milestone tip d1703e4
+    /// (the circle and differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text
+    /// pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins).
+    fn check_part(rich: bool, part: Part) {
+        assert_eq!(page_hashes(rich, Some(part)), part_rows(rich, part));
+    }
+
+    /// Every row of both tables is in exactly one part ([`part_of`] gives one; here: a part of the same table), and no
+    /// part is empty. The system dpi twins (#370) are checked on the tables: the parts hold every printed page to its
+    /// row, so equal rows are equal pages.
+    ///
+    /// `FV_GOLDEN=1 cargo test -p fastview-gui the_golden_page_parts -- --nocapture` prints every page's row, table by
+    /// table in the tables' order, to paste into them.
     #[test]
-    fn the_printed_diagram_pages_are_unchanged() {
-        let got = page_hashes(false);
+    fn the_golden_page_parts_cover_every_row_once() {
         if std::env::var_os("FV_GOLDEN").is_some() {
-            for g in &got {
-                eprintln!("    {g:?},");
+            for (name, rich) in [("GOLDEN_RICH", true), ("GOLDEN_PAGES", false)] {
+                eprintln!("{name}:");
+                for g in page_hashes(rich, None) {
+                    eprintln!("    {g:?},");
+                }
             }
         }
-        assert_eq!(got, GOLDEN_PAGES);
-        assert_twins(&got);
+        for rich in [false, true] {
+            let mut held = 0;
+            for &(part, _) in PARTS.iter().filter(|p| p.1 == rich) {
+                let rows = part_rows(rich, part).len();
+                assert!(rows > 0, "{part:?} holds no row");
+                held += rows;
+            }
+            assert_eq!(held, golden_table(rich).len(), "a row (rich {rich}) is in no part of its table");
+            assert_twins(golden_table(rich));
+        }
     }
 
     /// #370: every page printed at another system dpi is the same as at 96 dpi (same sheet, preview and page).
-    fn assert_twins(got: &[(u32, u32, bool, usize, u64)]) {
+    fn assert_twins(got: &[Row]) {
         let mut twins = 0;
         for &(dpi, sheet, preview, i, h) in got.iter().filter(|g| g.0 != 96) {
             let base = got.iter().find(|g| (g.0, g.1, g.2, g.3) == (96, sheet, preview, i)).expect("a 96 dpi twin");
@@ -5390,20 +5475,6 @@ mod tests {
             twins += 1;
         }
         assert!(twins > 0);
-    }
-
-    /// The pages with every diagram filled (see `page_hashes`), made on the milestone tip d1703e4 (the circle and
-    /// differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins).
-    #[test]
-    fn the_printed_diagram_pages_with_content_are_unchanged() {
-        let got = page_hashes(true);
-        if std::env::var_os("FV_GOLDEN").is_some() {
-            for g in &got {
-                eprintln!("    {g:?},");
-            }
-        }
-        assert_eq!(got, GOLDEN_RICH);
-        assert_twins(&got);
     }
 
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
