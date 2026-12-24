@@ -1570,10 +1570,19 @@ fn draw_series(
         return;
     }
     let vm = g::ValueMargins::now();
-    let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y_m(value(k), top, h, lo, hi, vm)), value(k).is_finite())).collect();
-    let pts: Vec<Pos2> = samples.iter().map(|s| s.0).collect();
+    let point = |k: usize| {
+        let v = value(k);
+        (Pos2::new(x_of(k as f64), g::value_y_m(v, top, h, lo, hi, vm)), v.is_finite())
+    };
+    // The marks' places, kept only when they show: few samples are in view then.
+    let marks = sample_marks_shown(f);
+    let mut pts: Vec<Pos2> = Vec::new();
     // Aliased, as GDI's Polyline; the marks come after the line.
     if crate::scene::vector() {
+        let samples: Vec<(Pos2, bool)> = (first..=last).map(point).collect();
+        if marks {
+            pts = samples.iter().map(|s| s.0).collect();
+        }
         // A vector page (#263): one path per run, thinned to what a device column can show.
         let column = 1.0 / p.ctx().pixels_per_point();
         for line in polyline_runs(&samples, through_nonfinite) {
@@ -1583,19 +1592,26 @@ fn draw_series(
             }
         }
     } else {
+        // Sample by sample from the values to the mesh: a long record fills no list on the way (#496). The lines are
+        // those of `polyline_runs`.
         let mut mesh = egui::Mesh::default();
-        let pen = g::line_w();
-        for line in polyline_runs(&samples, through_nonfinite) {
-            for r in g::aliased_runs_at(&line, pen, crate::dpi::device()) {
-                mesh.add_colored_rect(r, color);
+        let mut pen = g::RunPen::new(g::line_w(), crate::dpi::device());
+        let mut run = |r: Rect| mesh.add_colored_rect(r, color);
+        for (q, finite) in (first..=last).map(point) {
+            if finite || through_nonfinite {
+                pen.line_to(q, &mut run);
+            } else {
+                pen.lift(&mut run);
+            }
+            if marks {
+                pts.push(q);
             }
         }
+        pen.lift(&mut run);
         p.add(Shape::mesh(mesh));
     }
-    if sample_marks_shown(f) {
-        for q in &pts {
-            sample_mark(p, *q, color);
-        }
+    for q in &pts {
+        sample_mark(p, *q, color);
     }
 }
 

@@ -1,5 +1,6 @@
-//! The kept ranges of the computed channels (#496): the same ranges as a scan every frame gave, whatever changes a
-//! series. And what a frame of the lane view costs on a large record: a timing run, ignored in the suite.
+//! The kept ranges of the computed channels and the curves drawn sample by sample (#496): the same ranges and the same
+//! shapes as a scan and a list of points every frame gave, whatever changes a series. And what a frame of the lane view
+//! costs on a large record: a timing run, ignored in the suite.
 
 use super::*;
 use crate::app::{Computed, Doc};
@@ -577,7 +578,86 @@ fn odd_series_have_the_ranges_a_scan_gives() {
     }
 }
 
-/// The scans as they were before the ranges were kept (#496), every frame's own. The tests compare with them, exactly.
+/// #496: the curve drawn sample by sample is, shape for shape and vertex for vertex, the one drawn from the lists of
+/// points: random series (gaps, steps, spikes, flat, nothing finite), ranges, spans, steps between samples from a
+/// thousandth of a point to twenty, display scales, pens and device pixels a point, with and without the marks, on the
+/// screen and on a vector page.
+#[test]
+fn a_curve_drawn_sample_by_sample_is_the_one_drawn_from_lists() {
+    let mut r = Rng(0x2545_F491_4F6C_DD1D);
+    let (mut rects, mut marked, mut dense) = (0, 0, 0);
+    let ctx = egui::Context::default();
+    for case in 0..1500 {
+        let n = 1 + r.below(if case % 10 == 0 { 6000 } else { 700 });
+        let v = random_series(&mut r, n);
+        let finite: Vec<f64> = v.iter().copied().filter(|v| v.is_finite()).collect();
+        let whole = finite.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(a, b), &x| (a.min(x), b.max(x)));
+        let range = match r.below(8) {
+            // A window zoom's: values lie outside it.
+            0 => (whole.0 * 0.3, whole.1 * 0.3),
+            1 => (0.0, 0.0),
+            2 => (f64::NEG_INFINITY, f64::INFINITY),
+            _ if finite.is_empty() => (0.0, 0.0),
+            _ => whole,
+        };
+        let first = r.below(n);
+        let span = (first, first + r.below(n - first));
+        // The marks show when zoomed in: few samples then.
+        let marks = r.below(4) == 0;
+        let span = if marks { (first, span.1.min(first + 60)) } else { span };
+        // Also the span without a sample.
+        let span = if case % 97 == 5 { (1, 0) } else { span };
+        let step = r.pick(&[0.001, 0.004, 0.02, 0.1, 0.37, 1.0, 1.7, 6.25, 20.0]) * (0.8 + 0.4 * r.unit());
+        let (left, rounded, through, vector) = (r.pick(&[0.0, 271.0, 12.4]), r.below(3) > 0, r.below(2) == 0, r.below(5) == 0);
+        let (dpi, zoom, ppp) = (r.pick(&[96, 96, 120, 144, 192]), r.pick(&[1.0, 1.0, 0.75, 1.5, 3.0]), r.pick(&[1.0, 1.0, 1.25, 1.5, 2.0]));
+        let (top, h) = (r.below(300) as f32 + r.pick(&[0.0, 0.0, 0.5]), 20.0 + r.below(150) as f32);
+        let x_of = |k: f64| {
+            let x = (k - first as f64) * step;
+            left + if rounded { x.round() } else { x } as f32
+        };
+        let f = if marks { 1.0 } else { 0.01 };
+        let value = |k: usize| v.get(k).copied().unwrap_or(0.0);
+        type Draw<'a> = &'a dyn Fn(&egui::Painter);
+        let shapes = |draw: Draw| {
+            ctx.set_pixels_per_point(ppp);
+            let area = Rect::from_min_size(Pos2::ZERO, SCREEN);
+            let raw = egui::RawInput { screen_rect: Some(area), ..Default::default() };
+            let out = ctx.run(raw, |ctx| {
+                let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), area);
+                crate::dpi::with_dpi_zoom(dpi, zoom, || crate::dpi::with_device(ppp, || if vector { crate::scene::with_vector(|| draw(&p)) } else { draw(&p) }));
+            });
+            out.shapes
+        };
+        let color = Color32::from_rgb(200, 30, 60);
+        let now = shapes(&|p| draw_series(p, span, &value, &x_of, top, h, range, color, f, through));
+        let was = shapes(&|p| before::draw_series(p, span, &value, &x_of, top, h, range, color, f, through));
+        assert!(now == was, "case {case}: {n} samples, {span:?}, {step} a sample, range {range:?}, through {through}, vector {vector}, marks {marks}, {dpi} dpi, {zoom}, {ppp}");
+        rects += now.iter().map(|c| if let Shape::Mesh(m) = &c.shape { m.vertices.len() / 4 } else { 0 }).sum::<usize>();
+        marked += usize::from(marks && now.len() > 1);
+        dense += usize::from(!vector && step < 0.1 && span.1 > span.0 + 100);
+    }
+    assert!(rects > 100_000 && marked > 100 && dense > 100, "the cases draw: {rects} rectangles, {marked} with marks, {dense} dense");
+}
+
+/// #496: the value of a sample is asked for once, with marks and without.
+#[test]
+fn a_curve_reads_each_sample_once() {
+    let ctx = egui::Context::default();
+    let p = egui::Painter::new(ctx, egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, SCREEN));
+    for f in [0.01, 1.0] {
+        let reads = std::cell::RefCell::new(Vec::new());
+        let value = |k: usize| {
+            reads.borrow_mut().push(k);
+            k as f64
+        };
+        draw_series(&p, (3, 40), &value, &|k| k as f32, 0.0, 90.0, (0.0, 40.0), Color32::RED, f, true);
+        assert_eq!(*reads.borrow(), (3..=40).collect::<Vec<_>>(), "f {f}");
+    }
+}
+
+/// The scans and the painter as they were before the ranges were kept and the curve was drawn sample by sample (#496):
+/// every frame's own scan of the series, and lists of points between the values and the mesh. The tests compare with
+/// them, exactly.
 mod before {
     use super::*;
 
@@ -648,6 +728,130 @@ mod before {
         } else {
             (f64::MAX, -f64::MAX)
         }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn draw_series(
+        p: &egui::Painter,
+        (first, last): (usize, usize),
+        value: &dyn Fn(usize) -> f64,
+        x_of: &dyn Fn(f64) -> f32,
+        top: f32,
+        h: f32,
+        (lo, hi): (f64, f64),
+        color: Color32,
+        f: f64,
+        through_nonfinite: bool,
+    ) {
+        if last < first {
+            return;
+        }
+        let vm = g::ValueMargins::now();
+        let samples: Vec<(Pos2, bool)> = (first..=last).map(|k| (Pos2::new(x_of(k as f64), g::value_y_m(value(k), top, h, lo, hi, vm)), value(k).is_finite())).collect();
+        let pts: Vec<Pos2> = samples.iter().map(|s| s.0).collect();
+        // Aliased, as GDI's Polyline; the marks come after the line.
+        if crate::scene::vector() {
+            // A vector page (#263): one path per run, thinned to what a device column can show.
+            let column = 1.0 / p.ctx().pixels_per_point();
+            for line in polyline_runs(&samples, through_nonfinite) {
+                let line = thin_run(&line, column);
+                if line.len() >= 2 {
+                    p.add(Shape::line(line, Stroke::new(g::line_w(), color)));
+                }
+            }
+        } else {
+            let mut mesh = egui::Mesh::default();
+            let pen = g::line_w();
+            for line in polyline_runs(&samples, through_nonfinite) {
+                for r in aliased_runs_at(&line, pen, crate::dpi::device()) {
+                    mesh.add_colored_rect(r, color);
+                }
+            }
+            p.add(Shape::mesh(mesh));
+        }
+        if sample_marks_shown(f) {
+            for q in &pts {
+                sample_mark(p, *q, color);
+            }
+        }
+    }
+
+    fn aliased_runs_at(pts: &[Pos2], w: f32, ppp: f32) -> Vec<Rect> {
+        if ppp == 1.0 {
+            return device_runs(pts, w);
+        }
+        let dev: Vec<Pos2> = pts.iter().map(|p| Pos2::new(p.x * ppp, p.y * ppp)).collect();
+        let mut runs = device_runs(&dev, (w * ppp).round().max(1.0));
+        for r in &mut runs {
+            *r = Rect::from_min_max(r.min / ppp, r.max / ppp);
+        }
+        runs
+    }
+
+    fn device_runs(pts: &[Pos2], w: f32) -> Vec<Rect> {
+        use egui::pos2;
+        let mut runs = unit_runs(pts);
+        let w = w.max(1.0).round();
+        if w != 1.0 {
+            // The pen: each run grown to `w` x `w` and moved to centre it (one pass over the runs, not the segments: the
+            // per-segment loop is the hot path and stays as it was).
+            let off = ((w - 1.0) / 2.0).floor();
+            for r in &mut runs {
+                *r = Rect::from_min_max(pos2(r.min.x - off, r.min.y - off), pos2(r.max.x - off + (w - 1.0), r.max.y - off + (w - 1.0)));
+            }
+        }
+        runs
+    }
+
+    /// The runs of the 1 px line: `[x, x + 1) × [y0, y1 + 1)`.
+    fn unit_runs(pts: &[Pos2]) -> Vec<Rect> {
+        use egui::pos2;
+        // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
+        let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
+        let mut runs = Vec::new();
+        let mut cur: Option<(i64, i64, i64)> = None;
+        let mut span = |x: i64, a: i64, b: i64, runs: &mut Vec<Rect>| {
+            let (a, b) = (a.min(b), a.max(b));
+            match &mut cur {
+                Some((cx, lo, hi)) if *cx == x && a <= *hi + 1 && b >= *lo - 1 => {
+                    *lo = (*lo).min(a);
+                    *hi = (*hi).max(b);
+                }
+                c => {
+                    if let Some((cx, lo, hi)) = c.take() {
+                        runs.push(Rect::from_min_max(pos2(cx as f32, lo as f32), pos2(cx as f32 + 1.0, hi as f32 + 1.0)));
+                    }
+                    *c = Some((x, a, b));
+                }
+            }
+        };
+        for w in pts.windows(2) {
+            let (x0, y0) = (w[0].x.round() as i64, w[0].y.round() as i64);
+            let (x1, y1) = (w[1].x.round() as i64, w[1].y.round() as i64);
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let n = dx.abs().max(dy.abs());
+            if n == 0 {
+                continue;
+            }
+            let y_at = |s: i64| y0 + dy.signum() * rhu(dy.abs() * s, n);
+            if dy.abs() > dx.abs() {
+                // Y-major: in each column a contiguous range of steps.
+                let adx = dx.abs();
+                for k in 0..=adx {
+                    let lo = if k == 0 { 0 } else { ((2 * k - 1) * n).div_euclid(2 * adx) + i64::from(((2 * k - 1) * n).rem_euclid(2 * adx) != 0) };
+                    let hi = if adx == 0 { n - 1 } else { (((2 * k + 1) * n).div_euclid(2 * adx) + i64::from(((2 * k + 1) * n).rem_euclid(2 * adx) != 0) - 1).min(n - 1) };
+                    if lo <= hi {
+                        span(x0 + dx.signum() * k, y_at(lo), y_at(hi), &mut runs);
+                    }
+                }
+            } else {
+                for s in 0..n {
+                    span(x0 + dx.signum() * s, y_at(s), y_at(s), &mut runs);
+                }
+            }
+        }
+        span(i64::MIN, 0, 0, &mut runs);
+        runs
     }
 
     /// The least and the greatest value of the header's Min / Max rows.
