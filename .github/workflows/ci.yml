@@ -125,6 +125,8 @@ jobs:
       - run: cargo build --workspace --all-targets
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace --no-fail-fast
+      # The engine again at the release's optimisation level, with this platform's own toolchain and maths library (#500).
+      - run: cargo test -p fvb-core --release --no-fail-fast
 
   build:
     name: Build ${{ matrix.name }}

@@ -70,8 +70,10 @@ fn quarter_periods_and_specials() {
     for x in [f64::INFINITY, f64::NEG_INFINITY, f64::NAN] {
         assert!(sin(x).is_nan() && cos(x).is_nan(), "{x}");
     }
-    // From 90 112 on, std's.
+    // From 90 112 on, std's. `black_box`: with a literal the optimiser would work out `x.sin()` itself, with its own
+    // sine, and the test would not compare two run-time values (#500).
     for x in [90_112.0, -90_112.5, 1e6, -1e9, 1e300] {
+        let x = std::hint::black_box(x);
         assert_eq!(sin(x).to_bits(), x.sin().to_bits());
         assert_eq!(cos(x).to_bits(), x.cos().to_bits());
     }
