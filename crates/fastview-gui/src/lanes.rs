@@ -344,6 +344,222 @@ impl<'a> LaneView<'a> {
         let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
         LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax }
     }
+
+    /// The x of sample `k` (rounded) and the sample under `x`, within the record.
+    fn x_of(&self, k: f64) -> f32 {
+        let LaneFrame { f, first, left, .. } = self.fr;
+        g::x_at(k, first, g::px_per_sample() * f, left)
+    }
+
+    fn sample_at(&self, x: f32) -> usize {
+        let LaneFrame { f, first, n, left, .. } = self.fr;
+        g::sample_at(x, first, f, left).clamp(0, n.max(1) as i64 - 1) as usize
+    }
+
+    fn with_comment_geo<R>(&self, f: impl FnOnce(&crate::comments::Geo) -> R) -> R {
+        self.fr.with_comment_geo(&|k| self.x_of(k), f)
+    }
+
+    /// The first comment at `pos` and its part there.
+    fn comment_at(&self, pos: Pos2) -> Option<(usize, crate::comments::Part)> {
+        self.with_comment_geo(|cgeo| self.fr.doc.comments.iter().enumerate().find_map(|(i, c)| crate::comments::hit(c, pos, cgeo).map(|part| (i, part))))
+    }
+
+    /// The drag / cursor test: the first unlocked element
+    /// with a grabbable part (an area's top and bottom border have none).
+    fn part_at(&self, pos: Pos2) -> Option<crate::comments::Part> {
+        self.with_comment_geo(|cgeo| self.fr.doc.comments.iter().filter(|c| !c.locked).find_map(|c| crate::comments::hit(c, pos, cgeo).filter(|&part| part != 0)))
+    }
+
+    /// The window scroll bars (line and page step: one screen / 100 px).
+    fn scroll_bars(&self, ui: &mut egui::Ui, actions: &mut Vec<Act>) {
+        let LaneView { ref fr, full, client, hbar_on, vbar, band, content_h, vscroll, visible, hmax, .. } = *self;
+        let LaneFrame { doc, first, right: plot_right, .. } = *fr;
+        // Window scroll bars: H along the whole bottom, V down the whole
+        // right side, the corner between them blank — each only while there
+        // is something to scroll.
+        if hbar_on {
+            let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
+            // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0)).inner {
+                actions.push(Act::SetFirst(v.round().max(0.0) as usize));
+            }
+        }
+        if vbar {
+            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
+            // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
+            // less, starting a column right of the plot: the first column stays the view's white (#280).
+            let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
+            // The bar's scroll info: the range is the content (Σ lanes) and the page the client less the band
+            // plus 2 (SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
+            // less a system bar's width). The thumb's position is the offset itself (it reaches range - page + 1,
+            // past the offset's own limit `vmin`), its length track * page / (range + 1).
+            let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
+            let range = (content_h - page + 1.0).max(0.0);
+            // A page (a click on the bar's track) is a line, 100 px.
+            let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
+            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0)).inner {
+                actions.push(Act::SetVBar(v));
+            }
+        }
+    }
+}
+
+/// The paint phases of one frame of the view, in the order `lanes_ui` calls them: what is painted later lies over what
+/// came before.
+struct LanePaint<'a> {
+    lv: &'a LaneView<'a>,
+    ov: OscView<'a>,
+    /// The painters: the view without its horizontal bar, its lanes, and the lanes' plots.
+    painter: egui::Painter,
+    lp: egui::Painter,
+    pp: egui::Painter,
+    /// The pointer over the view; a menu is open (nothing is hovered under it).
+    hover: Option<Pos2>,
+    menu_busy: bool,
+}
+
+impl<'a> LanePaint<'a> {
+    fn new(ui: &egui::Ui, lv: &'a LaneView<'a>, hover: Option<Pos2>, menu_busy: bool) -> LanePaint<'a> {
+        let client = lv.client;
+        let LaneFrame { left, right: plot_right, plot_bottom, .. } = lv.fr;
+        let lanes_clip = Rect::from_min_max(client.min, Pos2::new(plot_right, plot_bottom));
+        let painter = ui.painter_at(client);
+        let lp = painter.with_clip_rect(lanes_clip);
+        let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, client.top()), Pos2::new(plot_right, plot_bottom)));
+        LanePaint { lv, ov: lv.fr.osc_view(false, hover.filter(|_| !menu_busy)), painter, lp, pp, hover, menu_busy }
+    }
+
+    /// Backgrounds, separators, grid, divider.
+    fn paint_ground(&self) {
+        let LaneView { ref fr, client, left_w, .. } = *self.lv;
+        let LaneFrame { doc, left, right: plot_right, plot_bottom, ruler_top, ref rows, ref tops, .. } = *fr;
+        let (painter, lp) = (&self.painter, &self.lp);
+        painter.rect_filled(client, 0.0, crate::theme::WINDOW);
+        let lw = g::line_w();
+        for (li, r) in rows.iter().enumerate() {
+            // A selected lane's header takes the `checked` fill; the plot has no alternating background.
+            if r.selected(doc) {
+                lp.rect_filled(Rect::from_min_size(Pos2::new(client.left(), tops[li]), Vec2::new(left_w, r.h)), 0.0, crate::theme::CHECKED);
+            }
+        }
+        // This group's document's own grid (and time unit, `osc_view`), #464.
+        if doc.show_grid {
+            for x in g::grid_xs(left, plot_right) {
+                painter.px_vline(g::px_at(x, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::GRID));
+            }
+        }
+        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
+        // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
+        // the divider is the borders' colour, so their crossings need no order. The zero lines, curves, headers and
+        // visors come later, over the border, as before.
+        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
+        // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
+        // border is left out, so the rule is `lw` thick, not twice that.
+        let rule_y = g::px_at(plot_bottom, lw);
+        let ppp = painter.ctx().pixels_per_point();
+        for (li, r) in rows.iter().enumerate() {
+            let y = border_y(li, r);
+            if !OscView::border_merges(y, lw, rule_y, lw, ppp) {
+                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, crate::theme::LANE_BORDER));
+            }
+        }
+    }
+
+    /// The stats panel and the waveforms. Returns the analog lanes' name rectangles and the full text of the cut one
+    /// under the pointer.
+    fn paint_lanes(&self) -> (Vec<(usize, Rect)>, Option<String>) {
+        let LaneView { ref fr, client, left_w, .. } = *self.lv;
+        let LaneFrame { doc, left, plot_bottom, ref rows, ref tops, ref ranges, .. } = *fr;
+        let (hover, menu_busy, ctx) = (self.hover, self.menu_busy, self.painter.ctx());
+        // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
+        let mut name_rects: Vec<(usize, Rect)> = Vec::new();
+        let mut cut_hover: Option<String> = None;
+        for (li, r) in rows.iter().enumerate() {
+            let (top, h) = (tops[li], r.h);
+            if top > plot_bottom || top + h < client.top() {
+                continue;
+            }
+            let name_rect = self.ov.row(&self.lp, &self.pp, r, top, ranges[li]);
+            let lane = &r.key;
+            // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
+            let unit_w = std::cell::OnceCell::new();
+            let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
+            // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
+            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
+            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
+                // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
+                let name = lane_stats(doc, lane, doc.main_cursor).0;
+                if crate::laneheader::shown_name(ctx, doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
+                    cut_hover = Some(name);
+                }
+            }
+            if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
+                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ctx, p.y - top, left_w, unit_w()) {
+                    cut_hover = Some(full);
+                }
+                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
+                    cut_hover = Some(full);
+                }
+            }
+            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
+                cut_hover = Some(t.tip());
+            }
+            // Only a name wholly in the view takes a rename (a double click, or the field that follows its lane).
+            if let (Lane::Analog(i), true) = (lane, name_rect.top() >= client.top() && name_rect.bottom() <= plot_bottom) {
+                name_rects.push((*i, name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0)))));
+            }
+        }
+        (name_rects, cut_hover)
+    }
+
+    /// The time ruler and the difference band.
+    fn paint_ruler_band(&self) {
+        let LaneView { ref fr, client, band, .. } = *self.lv;
+        let LaneFrame { doc, left, right: plot_right, ruler_top, ruler_bottom, .. } = *fr;
+        let (painter, lw) = (&self.painter, g::line_w());
+        self.ov.ruler(painter, ruler_bottom, plot_right, band);
+        if doc.diff_band {
+            self.ov.band(painter, ruler_top, plot_right, doc.show_grid);
+        }
+        // The ruler's last step: the stats / plot separator
+        // again, down through the band to the ruler.
+        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
+    }
+
+    /// The visors: no shading between В1 and В2. Returns the horizontal ones' rows.
+    fn paint_visors(&self, actions: &mut Vec<Act>) -> [Option<f32>; 2] {
+        let LaneView { ref fr, client, .. } = *self.lv;
+        let LaneFrame { doc, left, right: plot_right, plot_bottom, v_bottom, ref rows, ref tops, ref vranges, .. } = *fr;
+        let painter = &self.painter;
+        self.ov.vizirs(painter, client.top(), v_bottom, true);
+        for (j, h) in doc.hviz.iter().enumerate() {
+            let Some(ch) = h.chan else { continue };
+            let Some(li) = rows.iter().position(|r| r.has(ch)) else { continue };
+            let (lo, hi) = vranges[li];
+            if h.value.is_nan() {
+                // First show: 10 / 20 px from the top of its lane.
+                let v = g::y_value(tops[li] + crate::dpi::zs(10.0) * (j as f32 + 1.0), tops[li], rows[li].h, lo, hi);
+                actions.push(Act::SetH(j, ch, v));
+            }
+        }
+        let hrows = [0, 1].map(|j| fr.hviz_row(j));
+        paint_hvizirs(painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j])));
+        hrows
+    }
+
+    /// The insertion line of a channel drag over the border between lanes (`lanesize::drop_zone`).
+    fn paint_insertion(&self, ui: &egui::Ui) {
+        let LaneView { ref fr, client, .. } = *self.lv;
+        let LaneFrame { doc, right: plot_right, ref rows, ref tops, .. } = *fr;
+        let lw = g::line_w();
+        if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, rows, tops, p.y)) {
+                let y = crate::lanesize::insertion_y(rows, tops, slot);
+                self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
+            }
+        }
+    }
 }
 
 /// The geometry and settings one paint of the oscillogram view needs; the
@@ -1447,8 +1663,6 @@ impl App {
     pub fn lanes_ui(&mut self, ui: &mut egui::Ui) {
         // No document: the MDI client's bare ground (`view_oscillogram`).
         let Some(ai) = self.active else { return };
-        // This group's document's own time unit and grid (#464); its lane height is read by `lane_layout`.
-        let (time_unit, show_grid) = (self.docs[ai].time_unit, self.docs[ai].show_grid);
         let full = ui.available_rect_before_wrap();
         // The view's id is its document's, not the next automatic one: the groups are drawn with the active one last, so
         // an automatic id changes when a press in another group activates it, and that press would find the view
@@ -1477,222 +1691,34 @@ impl App {
         let doc = &self.docs[ai];
 
         // ---- layout ----
-        let LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax } = LaneView::new(doc, full);
-        let LaneFrame { doc, f, first, n, left, right: plot_right, plot_bottom, v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges, .. } = fr;
+        let lv = LaneView::new(doc, full);
+        let LaneView { ref fr, client, left_w, vscroll, vmin, visible, hmax, .. } = lv;
+        let LaneFrame { f, first, n, left, right: plot_right, plot_bottom, ruler_bottom, ref rows, ref tops, ref ranges, ref vranges, .. } = *fr;
         self.view_left = left_w;
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
-        let ppf = g::px_per_sample() * f;
-        let x_of = |k: f64| g::x_at(k, first, ppf, left);
-        let sample_at = |x: f32| g::sample_at(x, first, f, left).clamp(0, n.max(1) as i64 - 1) as usize;
-        let grid_bottom = ruler_top;
-        let lanes_clip = Rect::from_min_max(client.min, Pos2::new(plot_right, plot_bottom));
-        let painter = ui.painter_at(client);
-        let lp = painter.with_clip_rect(lanes_clip);
-        let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, client.top()), Pos2::new(plot_right, plot_bottom)));
 
-        // ---- backgrounds, separators, grid, divider ----
-        painter.rect_filled(client, 0.0, crate::theme::WINDOW);
-        let lw = g::line_w();
-        for (li, r) in rows.iter().enumerate() {
-            // A selected lane's header takes the `checked` fill; the plot has no alternating background.
-            if r.selected(doc) {
-                lp.rect_filled(Rect::from_min_size(Pos2::new(client.left(), tops[li]), Vec2::new(left_w, r.h)), 0.0, crate::theme::CHECKED);
-            }
-        }
-        if show_grid {
-            for x in g::grid_xs(left, plot_right) {
-                painter.px_vline(g::px_at(x, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::GRID));
-            }
-        }
-        painter.px_vline(g::px_at(left, lw), client.top()..=grid_bottom, Stroke::new(lw, crate::theme::LANE_BORDER));
-        // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
-        // the divider is the borders' colour, so their crossings need no order. The zero lines, curves, headers and
-        // visors come later, over the border, as before.
-        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
-        // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
-        // border is left out, so the rule is `lw` thick, not twice that.
-        let rule_y = g::px_at(plot_bottom, lw);
-        let ppp = painter.ctx().pixels_per_point();
-        for (li, r) in rows.iter().enumerate() {
-            let y = border_y(li, r);
-            if !OscView::border_merges(y, lw, rule_y, lw, ppp) {
-                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, crate::theme::LANE_BORDER));
-            }
-        }
-
-        // ---- stats panel and waveforms ----
-        // Every analog lane's name rectangle: a rename opened by this frame's input (a double click) needs its lane's.
-        let mut name_rects: Vec<(usize, Rect)> = Vec::new();
-        // An inline edit belongs to the view of the document that opened it (other tab groups draw the same frame).
-        let level_own = self.level_edit.is_some() && self.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
-        let mut cut_hover: Option<String> = None;
+        // ---- paint (the order is the picture's) ----
         let hover = resp.hover_pos();
-        let ov = OscView { doc, unit: time_unit, f, first, n, left, right: plot_right, x0: client.left(), print: false, hover: hover.filter(|_| !menu_busy) };
-        for (li, r) in rows.iter().enumerate() {
-            let (top, h) = (tops[li], r.h);
-            if top > plot_bottom || top + h < client.top() {
-                continue;
-            }
-            let name_rect = ov.row(&lp, &pp, r, top, ranges[li]);
-            let lane = &r.key;
-            // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
-            let unit_w = std::cell::OnceCell::new();
-            let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
-            // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
-            let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
-            if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
-                // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
-                let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ui.ctx(), doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
-                    cut_hover = Some(name);
-                }
-            }
-            if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
-                if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ui.ctx(), p.y - top, left_w, unit_w()) {
-                    cut_hover = Some(full);
-                }
-                if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ui.ctx(), (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
-                    cut_hover = Some(full);
-                }
-            }
-            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
-                cut_hover = Some(t.tip());
-            }
-            // Only a name wholly in the view takes a rename (a double click, or the field that follows its lane).
-            if let (Lane::Analog(i), true) = (lane, name_rect.top() >= client.top() && name_rect.bottom() <= plot_bottom) {
-                name_rects.push((*i, name_rect.expand2(Vec2::new(crate::dpi::zs(2.0), crate::dpi::zs(1.0)))));
-            }
-        }
-
-        // ---- time ruler and difference band ----
-        ov.ruler(&painter, ruler_bottom, plot_right, band);
-        let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
-        let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
-        let viz = [
-            (doc.main_cursor, doc.v_shown[0], crate::theme::VISOR[0], "visor-v1"),
-            (doc.aux_cursor, doc.v_shown[1], crate::theme::VISOR[1], "visor-v2"),
-            (doc.v3_cursor, doc.v_shown[2], crate::theme::VISOR[2], "visor-v3"),
-        ];
-        if doc.diff_band {
-            ov.band(&painter, ruler_top, plot_right, show_grid);
-        }
-        // The ruler's last step: the stats / plot separator
-        // again, down through the band to the ruler.
-        painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
-
-        // ---- visors: no shading between В1 and В2 ----
-        let mut level_rect: Option<Rect> = None;
-        ov.vizirs(&painter, client.top(), v_bottom, true);
-        let mut hrows: [Option<(f32, usize)>; 2] = [None, None];
-        for (j, h) in doc.hviz.iter().enumerate() {
-            let Some(ch) = h.chan else { continue };
-            let Some(li) = rows.iter().position(|r| r.has(ch)) else { continue };
-            let (lo, hi) = vranges[li];
-            if h.value.is_nan() {
-                // First show: 10 / 20 px from the top of its lane.
-                let v = g::y_value(tops[li] + crate::dpi::zs(10.0) * (j as f32 + 1.0), tops[li], rows[li].h, lo, hi);
-                actions.push(Act::SetH(j, ch, v));
-                continue;
-            }
-            let yy = hviz_y(h.value, tops[li], rows[li].h, lo, hi);
-            hrows[j] = Some((yy, li));
-        }
-        paint_hvizirs(&painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j].map(|r| r.0))));
-
-        // ---- comments, the one under the pointer selected ----
-        let lane_of = |k: ChanKey| {
-            rows.iter().position(|r| r.has(k)).map(|li| (tops[li], rows[li].h))
-        };
-        // A level line uses its channel's current
-        // range — a digital channel its raw 0 / 1 window, the line snapped —
-        // outside it the line is neither drawn nor hit.
-        let level_y = |k: ChanKey, v: f64| level_place(doc, (&rows, &tops, &ranges), k, v);
-        let us_at = |k: usize| g::micros(time_at(k));
-        let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
-        let cgeo = crate::comments::Geo { x_of: &x_of, lane: &lane_of, value_y: &level_y, top: client.top(), v_bottom, us: &us_at, abs: &abs_at };
-        let comment_at = |pos: Pos2| {
-            doc.comments.iter().enumerate().find_map(|(i, c)| crate::comments::hit(c, pos, &cgeo).map(|part| (i, part)))
-        };
-        // The drag / cursor test: the first unlocked element
-        // with a grabbable part (an area's top and bottom border have none).
-        let part_at = |pos: Pos2| {
-            doc.comments.iter().filter(|c| !c.locked).find_map(|c| crate::comments::hit(c, pos, &cgeo).filter(|&part| part != 0))
-        };
+        let lp = LanePaint::new(ui, &lv, hover, menu_busy);
+        lp.paint_ground();
+        let (name_rects, cut_hover) = lp.paint_lanes();
+        lp.paint_ruler_band();
+        let hrows = lp.paint_visors(&mut actions);
         // A pointer move over the client right of the stats panel with no
         // drag under way re-picks the element under it; it is
         // kept while the pointer is elsewhere (no mouse-leave handler).
         let pointer_now = hover.filter(|p| client.contains(*p));
-        let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
-        // A popup menu is modal: the view gets no mouse moves under it, so
-        // the element stays picked through the menu and after it (the
-        // level stays selected for «Змінити рівень»).
-        let hot = match pointer_now.filter(|p| idle && !menu_busy && p.x >= left && self.view_pointer != Some(*p)) {
-            Some(p) => {
-                let h = comment_at(p).map(|h| h.0);
-                if h != doc.comment_hot {
-                    actions.push(Act::Hot(h));
-                }
-                h
-            }
-            None => doc.comment_hot,
-        };
-        let hovered = self.comment_drag.map(|(i, _)| i).or(hot);
-        crate::comments::paint(&pp, &doc.comments, hovered, &cgeo);
-        if let Some((i, _)) = self.level_edit.as_ref().filter(|_| level_own) {
-            if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
-                if let Some(y) = level_y(*chan, *value).map(|l| l.draw) {
-                    // The level edit's box: left max(x(from), leftW),
-                    // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
-                    let (aw, th) = ui.fonts(|fo| {
-                        let g = fo.layout_no_wrap("A".into(), comment_font(), Color32::BLACK);
-                        (g.size().x, g.size().y)
-                    });
-                    // The view's scroll is not added (in a scrolled view
-                    // the edit sits that far below the line).
-                    level_rect = Some(Rect::from_min_size(Pos2::new(x_of(*from as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
-                }
-            }
-        }
-
-        // The insertion line of a channel drag over the border between lanes (`lanesize::drop_zone`).
-        if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
-            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, &rows, &tops, p.y)) {
-                let y = crate::lanesize::insertion_y(&rows, &tops, slot);
-                painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
-            }
-        }
-
-        // ---- scrollbars (line and page step: one screen / 100 px) ----
-        // Window scroll bars: H along the whole bottom, V down the whole
-        // right side, the corner between them blank — each only while there
-        // is something to scroll.
-        if hbar_on {
-            let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
-            // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
-            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, hbar, true, first as f32, hmax as f32, visible as f32, visible as f32, visible as f32, 0.0)).inner {
-                actions.push(Act::SetFirst(v.round().max(0.0) as usize));
-            }
-        }
-        if vbar {
-            ui.painter().rect_filled(Rect::from_min_max(Pos2::new(plot_right, client.bottom()), full.max), 0.0, Color32::from_gray(236));
-            // The bar's room is the system metric wide, 17 px at 100 %, but the bar the view paints in it is one
-            // less, starting a column right of the plot: the first column stays the view's white (#280).
-            let vrect = Rect::from_min_max(Pos2::new(plot_right + 1.0, client.top()), Pos2::new(client.right(), client.bottom()));
-            // The bar's scroll info: the range is the content (Σ lanes) and the page the client less the band
-            // plus 2 (SYN_A, bar 330 rows, range 558, page 240; at 268 rows page 178: the client is the bar
-            // less a system bar's width). The thumb's position is the offset itself (it reaches range - page + 1,
-            // past the offset's own limit `vmin`), its length track * page / (range + 1).
-            let page = (client.height() - scroll_w() + 2.0 - band).max(0.0);
-            let range = (content_h - page + 1.0).max(0.0);
-            // A page (a click on the bar's track) is a line, 100 px.
-            let bar_value = doc.vbar_pos.filter(|(_, at)| *at == vscroll).map_or(-vscroll, |(p, _)| p);
-            if let Some(v) = ui.push_id(doc.serial, |ui| scrollbar(ui, vrect, false, bar_value, range, page, vscroll_line(), vscroll_line(), 1.0)).inner {
-                actions.push(Act::SetVBar(v));
-            }
-        }
+        // An inline edit belongs to the view of the document that opened it (other tab groups draw the same frame).
+        let level_own = self.level_edit.is_some() && self.level_doc.map_or(self.active == Some(ai), |s| s == doc.serial);
+        let (hot, level_rect) = self.paint_comments(ui, &lp, pointer_now, level_own, &mut actions);
+        lp.paint_insertion(ui);
+        lv.scroll_bars(ui, &mut actions);
 
         // ---- input ----
-        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
+        let (viz, painter, lw) = (lp.ov.viz(), &lp.painter, g::line_w());
+        let sample_at = |x: f32| lv.sample_at(x);
+        let part_at = |p: Pos2| lv.part_at(p);
+        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops, rows };
         let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
         // Hit tests (on integer pixels): a visor at
         // trunc(leftW + (s − first)·25·f) — not the painter's column search —
@@ -1704,16 +1730,16 @@ impl App {
             let px = (x - client.left()).floor();
             (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::px_per_sample() * f).trunc() as f32).abs() < reach)
         };
-        let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|(hy, _)| (hy.floor() - y.floor()).abs() < reach));
+        let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|hy| (hy.floor() - y.floor()).abs() < reach));
         // Whether `y` is over a pending (pasted, not yet merged) lane.
         let pending_at = |y: f32| {
-            rows.iter().zip(&tops).any(|(r, &t)| {
+            rows.iter().zip(tops).any(|(r, &t)| {
                 y >= t && y < t + r.h && matches!(r.key, Lane::Computed(i) if doc.computed[i].formula == crate::merge_ui::PENDING)
             })
         };
         // A press on one of an analog lane's toggles: the lane's channels and the toggle.
         let marker_hit = |pos: Pos2| {
-            rows.iter().zip(&tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
+            rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
                 crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
             })
         };
@@ -1730,7 +1756,7 @@ impl App {
             let on_edge = crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && v_hit(p.x).is_some();
             plot_side || on_edge || (p.x < left && marker_hit(p).is_some())
         };
-        let border_of = |p: Pos2| if grips && !yields(p) { crate::lanesize::border_at(doc, &rows, &tops, p, client.left(), plot_right) } else { None };
+        let border_of = |p: Pos2| if grips && !yields(p) { crate::lanesize::border_at(doc, rows, tops, p, client.left(), plot_right) } else { None };
         let edge_of = |p: Pos2| grips && !yields(p) && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && border_of(p).is_none();
         // A press on a grip while a rename is open commits the rename (below, as every press outside the field) and starts
         // the grip; a press in the field itself is the field's (the view is not hovered under the field's area).
@@ -1845,11 +1871,11 @@ impl App {
                             // lane and an area on any lane are dragged out from
                             // the press.
                             use crate::comments::{Comment, CommentKind};
-                            let lane = rows.iter().zip(&tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h);
+                            let lane = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h);
                             match doc.comment_mode {
                                 1 => actions.push(Act::PlaceComment(Comment::new(CommentKind::Moment { pos: k }), false)),
                                 2 => {
-                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, &ranges) {
+                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, ranges) {
                                         actions.push(Act::PlaceComment(Comment::new(CommentKind::Level { chan, value, from: k, to: k }), true));
                                     }
                                 }
@@ -1861,13 +1887,13 @@ impl App {
                                 }
                             }
                         } else if shift {
-                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, &vranges) {
+                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, vranges) {
                                 actions.push(Act::SetH(usize::from(pressed_r), ch, v));
                             }
                         } else if pressed_l && self.rect_zoom == RectZoom::Armed {
                             // The rectangle zoom armed: the press on an analog lane starts the
                             // rectangle (mode 8).
-                            if let Some((chan, _)) = analog_at(pos.y, &geo, &ranges) {
+                            if let Some((chan, _)) = analog_at(pos.y, &geo, ranges) {
                                 actions.push(Act::RectZoom(RectZoom::Dragging { chan, x: pos.x, y0: pos.y, y1: pos.y }));
                             }
                         } else if hot.is_none() {
@@ -1908,7 +1934,7 @@ impl App {
         if let (Some((ci, part)), Some(pos), true) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = sample_at(pos.x.clamp(left, plot_right.max(left)));
-                let under = rows.iter().zip(&tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
+                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
                     let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
                     (rows[li].key, v)
                 });
@@ -1922,7 +1948,7 @@ impl App {
                 match drag {
                     VizDrag::V(k) => actions.push(Act::MoveV(k, sample_at(pos.x.clamp(left, plot_right.max(left))))),
                     VizDrag::H(j) => {
-                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, &vranges) {
+                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, vranges) {
                             actions.push(Act::SetH(j, ch, v));
                         }
                     }
@@ -2071,7 +2097,7 @@ impl App {
         if released && !self.modal_up {
             if let Some(p) = now.filter(|p| in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
                 // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
-                let zone = crate::lanesize::drop_zone(doc, &rows, &tops, p.y);
+                let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
                 let lane = match zone {
                     Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
                     _ => None,
@@ -2164,7 +2190,7 @@ impl App {
             // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
             // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
             let mut first_k = first;
-            let mut y = [hrows[0].map(|(hy, _)| hy), hrows[1].map(|(hy, _)| hy)];
+            let mut y = hrows;
             let mut moved_h = [false; 2];
             for (k, km) in keys {
                 let vk = usize::from(km.ctrl);
@@ -2209,7 +2235,7 @@ impl App {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
                 if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = hviz_at(doc, y, &geo, &vranges) {
+                    if let Some((ch, v)) = hviz_at(doc, y, &geo, vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -2250,6 +2276,9 @@ impl App {
                 self.view_pointer = Some(p);
             }
         }
+        // The document's borrow ends: the acts below change it.
+        let LaneView { fr: LaneFrame { rows, tops, .. }, .. } = lv;
+        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
         let v_before = self.docs.get(ai).map(|d| d.vscroll);
         let sel_before = self.docs.get(ai).map(|d| d.selection.clone());
         let paste_dragged = actions.iter().any(|a| matches!(a, Act::MergeOffset(_)));
@@ -2499,6 +2528,47 @@ impl App {
         if self.lane_menu_eat && !ui.input(|i| i.pointer.any_down()) {
             self.lane_menu_eat = false;
         }
+    }
+
+    /// The comments, the one under the pointer selected. Returns the selected one and the place of the level edit when
+    /// this view runs it (`level_own`).
+    fn paint_comments(&self, ui: &egui::Ui, lp: &LanePaint, pointer_now: Option<Pos2>, level_own: bool, actions: &mut Vec<Act>) -> (Option<usize>, Option<Rect>) {
+        let (lv, menu_busy) = (lp.lv, lp.menu_busy);
+        let LaneView { ref fr, vscroll, .. } = *lv;
+        let LaneFrame { doc, left, .. } = *fr;
+        let idle = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
+        // A popup menu is modal: the view gets no mouse moves under it, so
+        // the element stays picked through the menu and after it (the
+        // level stays selected for «Змінити рівень»).
+        let hot = match pointer_now.filter(|p| idle && !menu_busy && p.x >= left && self.view_pointer != Some(*p)) {
+            Some(p) => {
+                let h = lv.comment_at(p).map(|h| h.0);
+                if h != doc.comment_hot {
+                    actions.push(Act::Hot(h));
+                }
+                h
+            }
+            None => doc.comment_hot,
+        };
+        let hovered = self.comment_drag.map(|(i, _)| i).or(hot);
+        lv.with_comment_geo(|cgeo| crate::comments::paint(&lp.pp, &doc.comments, hovered, cgeo));
+        let mut level_rect: Option<Rect> = None;
+        if let Some((i, _)) = self.level_edit.as_ref().filter(|_| level_own) {
+            if let Some(crate::comments::CommentKind::Level { chan, value, from, .. }) = doc.comments.get(*i).map(|c| &c.kind) {
+                if let Some(y) = fr.level_y(*chan, *value).map(|l| l.draw) {
+                    // The level edit's box: left max(x(from), leftW),
+                    // top y + 3 (scaled), 25 × the width of "A", 1.2 × the text height.
+                    let (aw, th) = ui.fonts(|fo| {
+                        let g = fo.layout_no_wrap("A".into(), comment_font(), Color32::BLACK);
+                        (g.size().x, g.size().y)
+                    });
+                    // The view's scroll is not added (in a scrolled view
+                    // the edit sits that far below the line).
+                    level_rect = Some(Rect::from_min_size(Pos2::new(lv.x_of(*from as f64).max(left), y - vscroll + crate::dpi::zs(3.0)), Vec2::new(25.0 * aw, (1.2 * th).trunc())));
+                }
+            }
+        }
+        (hot, level_rect)
     }
 
     /// The inline channel-rename edit over the name badge:
