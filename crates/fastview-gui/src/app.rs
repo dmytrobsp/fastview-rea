@@ -1920,8 +1920,8 @@ impl DocSnapshot {
             group_names: _,
             // Only counts up, so that no number is given twice.
             next_group: _,
-            // What a paste writes beside the channels, and its undo leaves as written: the record comment, the pasted
-            // lanes' offset in time.
+            // What a paste writes beside the channels: the record comment, which its undo leaves as written (a known gap,
+            // #519), and the pasted lanes' offset in time (the merge bar zeroes it once no lane is pending).
             hdr: _, hdr_cp: _, hdr_pasted: _, merge_offset: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
