@@ -1068,8 +1068,8 @@ impl OscView<'_> {
         let num_h = painter.layout_no_wrap("0".into(), font.clone(), text_col).size().y;
         let dim_down = (lw + (label_mid - band_top) + num_h / 2.0 + gap - end) / 2.0;
         let dim_y = band_top + (dim_down / px).round() * px;
-        // An end tick stays under the visor (or a moment's line) painted over it: it ends a device pixel higher, as the
-        // last row of a line can be half transparent.
+        // An end tick stays under the visor painted over it: it ends a device pixel higher, as the last row of a line can
+        // be half transparent. (A comment moment's line covers its tick on paper only; on screen it stops over the band.)
         let ticks = dim_y - end..=(dim_y + end).min(g::band_visor_end(ruler_top) - px);
         for w in marks.windows(2) {
             let (xa, xb) = (w[0].0, w[1].0);

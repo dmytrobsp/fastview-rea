@@ -32,8 +32,8 @@ pub fn ruler_h() -> f32 {
 pub fn diff_band_h() -> f32 {
     crate::dpi::zs(45.0)
 }
-/// Where the vertical visors and the comment moments' lines end in the difference band over a ruler whose top is
-/// `ruler_top`: above the marks' labels.
+/// Where the vertical visors (and, on paper, the comment moments' lines) end in the difference band over a ruler whose
+/// top is `ruler_top`: above the marks' labels.
 pub fn band_visor_end(ruler_top: f32) -> f32 {
     ruler_top - crate::dpi::zs(25.0)
 }
