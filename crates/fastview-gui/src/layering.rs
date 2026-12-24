@@ -4,9 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// The modules above the leaves: the application, the oscillogram view and the views; and `App`, which the root
-/// imports, so it can be named as `crate::App`.
-const UPPER: [&str; 4] = ["app", "lanes", "views", "App"];
+/// The modules above the leaves: the application, the oscillogram view, the views, the ribbon, the dialogs, printing
+/// and the diagrams; and `App`, which the root imports, so it can be named as `crate::App`.
+const UPPER: [&str; 10] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "App"];
 
 /// The leaf modules besides `widgets/` (every file of that folder is one).
 const LEAVES: [&str; 8] = ["raster.rs", "scene.rs", "vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
@@ -248,6 +248,9 @@ fn the_check_finds_an_upper_module_named_in_code_only() {
         (1, "use super as c;", vec!["super as"]),
         (2, "use super::super::{self as c};", vec!["super::{self as}"]),
         (1, "let x = crate::r#app::APP_TITLE;", vec!["crate::app"]),
+        (1, "fn f() -> f32 { crate::printout::PREVIEW_DPI }", vec!["crate::printout"]),
+        (1, "use crate::{dialogs, ribbon, print_ui};", vec!["crate::{dialogs}", "crate::{ribbon}", "crate::{print_ui}"]),
+        (2, "use crate::diagram::Plot; use crate::diagram_ui::Tool;", vec!["crate::diagram", "crate::diagram_ui"]),
     ] {
         assert_eq!(upper_names(src, depth), want, "{src}");
     }
@@ -273,12 +276,13 @@ fn the_check_finds_an_upper_module_named_in_code_only() {
         (1, "use crate::theme as app; use crate::{dpi as views};"),
         (1, "pub(crate) fn f(a: u32, b: u32) -> u32 { a * b }"),
         (1, "struct AppState; use crate::apple::App_;"),
+        (1, "use crate::{diaginst, printq, printstatus}; use crate::widgets::dialog;"),
     ] {
         assert_eq!(upper_names(src, depth), Vec::<String>::new(), "{src}");
     }
 }
 
-/// The rule: no leaf file names the application, the lanes or the views.
+/// The rule: no leaf file names a module of [`UPPER`].
 #[test]
 fn the_widgets_and_the_leaf_modules_never_name_the_upper_modules() {
     let files = leaf_files();
