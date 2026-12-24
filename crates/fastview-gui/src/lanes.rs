@@ -255,6 +255,11 @@ impl<'a> LaneFrame<'a> {
         LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
     }
 
+    /// The frame for [`hit_test`] and the lanes under a point.
+    fn geo(&self) -> RowGeo<'_> {
+        RowGeo { left: self.left, axis_top: self.plot_bottom, axis_bottom: self.ruler_bottom, tops: &self.tops, rows: &self.rows }
+    }
+
     /// The painter of the lanes, the ruler, the band and the vertical visors on this frame.
     pub fn osc_view(&self, print: bool, hover: Option<Pos2>) -> OscView<'a> {
         OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover }
@@ -557,6 +562,187 @@ impl<'a> LanePaint<'a> {
             if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, rows, tops, p.y)) {
                 let y = crate::lanesize::insertion_y(rows, tops, slot);
                 self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
+            }
+        }
+    }
+}
+
+/// What the input phases read of one frame: its layout, what the paint phases found, and the pointer and the keys. The
+/// phases run in the order `lanes_ui` calls them, and each adds its acts to the one list: they are applied in that order.
+struct LaneInput<'a> {
+    lv: &'a LaneView<'a>,
+    resp: &'a egui::Response,
+    hover: Option<Pos2>,
+    menu_busy: bool,
+    /// The selected comment, the horizontal visors' rows and the vertical ones (sample, shown).
+    hot: Option<usize>,
+    hrows: [Option<f32>; 2],
+    viz: [(usize, bool); 3],
+    shift: bool,
+    ctrl: bool,
+    alt: bool,
+    pressed_l: bool,
+    pressed_r: bool,
+    press_pos: Option<Pos2>,
+    primary_down: bool,
+    released: bool,
+    latest: Option<Pos2>,
+    now_t: f64,
+    dbl_delay: f64,
+    /// The grips (`lanesize`): a lane's bottom border and the panel's right edge, while no tool or drag is under way.
+    grips: bool,
+    /// The pointer drag under way, if any, is this view's: only the view of the document that started one follows it.
+    own: bool,
+}
+
+impl<'a> LaneInput<'a> {
+    fn new(app: &App, ui: &egui::Ui, lp: &LanePaint<'a>, resp: &'a egui::Response, hot: Option<usize>, hrows: [Option<f32>; 2]) -> LaneInput<'a> {
+        let (lv, menu_busy) = (lp.lv, lp.menu_busy);
+        let doc = lv.fr.doc;
+        let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
+        let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
+        let (primary_down, released, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos()));
+        let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
+        let grips = !menu_busy && !shift && app.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.vizir_drag.is_none() && app.comment_drag.is_none() && app.merge_drag.is_none() && !app.modal_up;
+        let own = app.drag_doc.is_none_or(|s| s == doc.serial);
+        let viz = lp.ov.viz().map(|(k, shown, ..)| (k, shown));
+        LaneInput { lv, resp, hover: lp.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
+    }
+
+    /// Hit test (on integer pixels): a visor at
+    /// trunc(leftW + (s − first)·25·f) — not the painter's column search —
+    /// within |Δ| < 3.
+    fn v_hit(&self, x: f32) -> Option<usize> {
+        let (client, viz) = (self.lv.client, &self.viz);
+        let LaneFrame { f, first, left, .. } = self.lv.fr;
+        let x_rel_left = left - client.left();
+        // The grab reach of a visor: 3 px at 100 %, in the channel area's scale.
+        let reach = crate::dpi::zs(3.0);
+        let px = (x - client.left()).floor();
+        (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::px_per_sample() * f).trunc() as f32).abs() < reach)
+    }
+
+    /// A ГВ at its drawn y, likewise.
+    fn h_hit(&self, y: f32) -> Option<usize> {
+        let (doc, hrows, reach) = (self.lv.fr.doc, &self.hrows, crate::dpi::zs(3.0));
+        (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|hy| (hy.floor() - y.floor()).abs() < reach))
+    }
+
+    /// Whether `y` is over a pending (pasted, not yet merged) lane.
+    fn pending_at(&self, y: f32) -> bool {
+        let LaneFrame { doc, ref rows, ref tops, .. } = self.lv.fr;
+        rows.iter().zip(tops).any(|(r, &t)| {
+            y >= t && y < t + r.h && matches!(r.key, Lane::Computed(i) if doc.computed[i].formula == crate::merge_ui::PENDING)
+        })
+    }
+
+    /// A press on one of an analog lane's toggles: the lane's channels and the toggle.
+    fn marker_hit(&self, pos: Pos2) -> Option<(Vec<ChanKey>, crate::laneheader::Marker)> {
+        let LaneView { ref fr, client, left_w, .. } = *self.lv;
+        let LaneFrame { doc, ref rows, ref tops, .. } = *fr;
+        rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
+            crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
+        })
+    }
+
+    fn in_view(&self, p: Pos2) -> bool {
+        self.lv.client.contains(p) && p.x < self.lv.fr.right
+    }
+
+    /// Both grips yield to what a press would otherwise take there: in the plot a visor, a comment's part, a pasted
+    /// lane (its time drag); in the edge's own columns a visor on the first sample (drawn on the edge); in the header a
+    /// toggle; and Shift+press anywhere (a horizontal visor / a range selection). A visor scrolled off to the left
+    /// maps into the header, where it is not drawn: the header's border grip does not yield to it.
+    fn yields(&self, p: Pos2) -> bool {
+        let client = self.lv.client;
+        let LaneFrame { left, plot_bottom, .. } = self.lv.fr;
+        let plot_side = p.x >= left && (self.v_hit(p.x).is_some() || self.h_hit(p.y).is_some() || self.lv.part_at(p).is_some() || self.pending_at(p.y));
+        let on_edge = crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && self.v_hit(p.x).is_some();
+        plot_side || on_edge || (p.x < left && self.marker_hit(p).is_some())
+    }
+
+    fn border_of(&self, p: Pos2) -> Option<usize> {
+        let (client, fr) = (self.lv.client, &self.lv.fr);
+        if self.grips && !self.yields(p) { crate::lanesize::border_at(fr.doc, &fr.rows, &fr.tops, p, client.left(), fr.right) } else { None }
+    }
+
+    fn edge_of(&self, p: Pos2) -> bool {
+        let (client, fr) = (self.lv.client, &self.lv.fr);
+        self.grips && !self.yields(p) && crate::lanesize::edge_at(p, fr.left, client.top(), fr.plot_bottom) && self.border_of(p).is_none()
+    }
+
+    /// Drag auto-scroll during the channel drag only (the view has no
+    /// timer of its own): inside the client but within 11 px of an edge, a code of a
+    /// horizontal (left / right) and a vertical (top / bottom) line
+    /// part; a new code restarts the 50 ms delay, a step comes once
+    /// strictly more than it has passed, then every 50 ms. The view's
+    /// scroll drops the horizontal part and scrolls up only
+    /// for a vertical line-up — everything else down (a line, 100 px):
+    /// the side bands scroll down.
+    ///
+    /// Returns the band's code while the pointer is in it.
+    fn drag_scroll_input(&self, ctx: &egui::Context, scroll: &mut Option<(u16, f64)>, actions: &mut Vec<Act>) -> Option<u16> {
+        let (client, vscroll) = (self.lv.client, self.lv.vscroll);
+        let (now, t) = (self.latest, self.now_t);
+        let code = now.filter(|p| client.contains(*p) && egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx)).and_then(|p| {
+            let inset = drag_inset();
+            let h = if p.x < client.left() + inset { 0u8 } else if p.x >= client.right() - inset { 1 } else { 0xff };
+            let v = if p.y < client.top() + inset { 0u8 } else if p.y >= client.bottom() - inset { 1 } else { 0xff };
+            (h != 0xff || v != 0xff).then_some(u16::from(v) << 8 | u16::from(h))
+        });
+        match code {
+            Some(code) => {
+                if scroll.is_none_or(|d| d.0 != code) {
+                    *scroll = Some((code, t));
+                }
+                if let Some((_, last)) = scroll.as_mut() {
+                    if t - *last > DRAG_SCROLL_S + 1e-9 {
+                        *last = t;
+                        let up = code >> 8 == 0;
+                        actions.push(Act::SetVScroll(vscroll + if up { vscroll_line() } else { -vscroll_line() }));
+                    }
+                }
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_SCROLL_S));
+            }
+            None => *scroll = None,
+        }
+        code
+    }
+
+    /// Wheel, per step ([`wheel_deltas`]: one a notch): Alt
+    /// = lane height, exactly Ctrl (no button held) = time zoom, exactly
+    /// Shift = a page of the horizontal scroll bar sideways — one step
+    /// each, whatever the delta —, else the lanes scroll by the raw delta
+    /// in pixels (120 a notch); see [`hscroll_page`].
+    fn wheel_input(&self, ui: &egui::Ui, actions: &mut Vec<Act>) {
+        let LaneInput { lv, resp, menu_busy, shift, ctrl, alt, .. } = *self;
+        let LaneView { ref fr, full, vscroll, visible, hmax, .. } = *lv;
+        let LaneFrame { doc, first, n, .. } = *fr;
+        if resp.hovered() && !menu_busy {
+            let (wheels, buttons) = ui.input(|i| (wheel_deltas(&i.events), i.pointer.any_down()));
+            let (mut first_w, mut vscroll_w) = (first as i64, vscroll);
+            // The bar's position as the last Shift+wheel left it, while the view is as it left it.
+            let vh = full.height().round() as i64;
+            let mut hpos_w = doc.hscroll_pos.filter(|&(f, v, nn, _, h)| f == first && v == visible && nn == n && h == vh).map(|k| k.3);
+            for delta in wheels {
+                let up = delta > 0.0;
+                if alt {
+                    actions.push(Act::Cmd(Command::ZoomY(up)));
+                } else if ctrl && !shift && !buttons {
+                    actions.push(Act::Cmd(Command::ZoomX(up)));
+                } else if shift && !ctrl && !buttons {
+                    let (f, pos) = hscroll_page(first_w.max(0) as usize, n, visible, up, hpos_w);
+                    first_w = (f as i64).clamp(0, hmax as i64);
+                    hpos_w = Some(pos);
+                    // A test run on Windows reads the bar's position from this trace (FV_SOFTLOG).
+                    #[cfg(windows)]
+                    crate::softrun::trace(&format!("hscroll up={up} first={first_w} pos={pos} visible={visible} n={n}"));
+                    actions.push(Act::SetFirst(first_w as usize));
+                    actions.push(Act::SetHPos(Some((first_w as usize, visible, n, pos, vh))));
+                } else {
+                    vscroll_w += g::wheel_px(delta);
+                    actions.push(Act::SetVScroll(vscroll_w));
+                }
             }
         }
     }
@@ -1692,8 +1878,8 @@ impl App {
 
         // ---- layout ----
         let lv = LaneView::new(doc, full);
-        let LaneView { ref fr, client, left_w, vscroll, vmin, visible, hmax, .. } = lv;
-        let LaneFrame { f, first, n, left, right: plot_right, plot_bottom, ruler_bottom, ref rows, ref tops, ref ranges, ref vranges, .. } = *fr;
+        let LaneView { ref fr, client, left_w, vmin, hmax, .. } = lv;
+        let LaneFrame { left, right: plot_right, plot_bottom, ruler_bottom, ref rows, .. } = *fr;
         self.view_left = left_w;
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
 
@@ -1714,556 +1900,28 @@ impl App {
         lp.paint_insertion(ui);
         lv.scroll_bars(ui, &mut actions);
 
-        // ---- input ----
-        let (viz, painter, lw) = (lp.ov.viz(), &lp.painter, g::line_w());
-        let sample_at = |x: f32| lv.sample_at(x);
-        let part_at = |p: Pos2| lv.part_at(p);
-        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops, rows };
-        let (shift, ctrl, alt) = ui.input(|i| (i.modifiers.shift, i.modifiers.command || i.modifiers.ctrl, i.modifiers.alt));
-        // Hit tests (on integer pixels): a visor at
-        // trunc(leftW + (s − first)·25·f) — not the painter's column search —
-        // within |Δ| < 3; a ГВ at its drawn y, likewise.
-        let x_rel_left = left - client.left();
-        // The grab reach of a visor: 3 px at 100 %, in the channel area's scale.
-        let reach = crate::dpi::zs(3.0);
-        let v_hit = |x: f32| {
-            let px = (x - client.left()).floor();
-            (0..3).find(|&k| viz[k].1 && (px - (x_rel_left as f64 + (viz[k].0 as f64 - first as f64) * g::px_per_sample() * f).trunc() as f32).abs() < reach)
-        };
-        let h_hit = |y: f32| (0..2).find(|&j| doc.hviz[j].shown && hrows[j].is_some_and(|hy| (hy.floor() - y.floor()).abs() < reach));
-        // Whether `y` is over a pending (pasted, not yet merged) lane.
-        let pending_at = |y: f32| {
-            rows.iter().zip(tops).any(|(r, &t)| {
-                y >= t && y < t + r.h && matches!(r.key, Lane::Computed(i) if doc.computed[i].formula == crate::merge_ui::PENDING)
-            })
-        };
-        // A press on one of an analog lane's toggles: the lane's channels and the toggle.
-        let marker_hit = |pos: Pos2| {
-            rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
-                crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
-            })
-        };
-        let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
-        let in_view = |p: Pos2| client.contains(p) && p.x < plot_right;
-        // The grips (`lanesize`): a lane's bottom border and the panel's right edge, while no tool or drag is under way.
-        let grips = !menu_busy && !shift && self.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !self.modal_up;
-        // Both grips yield to what a press would otherwise take there: in the plot a visor, a comment's part, a pasted
-        // lane (its time drag); in the edge's own columns a visor on the first sample (drawn on the edge); in the header a
-        // toggle; and Shift+press anywhere (a horizontal visor / a range selection). A visor scrolled off to the left
-        // maps into the header, where it is not drawn: the header's border grip does not yield to it.
-        let yields = |p: Pos2| {
-            let plot_side = p.x >= left && (v_hit(p.x).is_some() || h_hit(p.y).is_some() || part_at(p).is_some() || pending_at(p.y));
-            let on_edge = crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && v_hit(p.x).is_some();
-            plot_side || on_edge || (p.x < left && marker_hit(p).is_some())
-        };
-        let border_of = |p: Pos2| if grips && !yields(p) { crate::lanesize::border_at(doc, rows, tops, p, client.left(), plot_right) } else { None };
-        let edge_of = |p: Pos2| grips && !yields(p) && crate::lanesize::edge_at(p, left, client.top(), plot_bottom) && border_of(p).is_none();
-        // A press on a grip while a rename is open commits the rename (below, as every press outside the field) and starts
-        // the grip; a press in the field itself is the field's (the view is not hovered under the field's area).
-        let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| in_view(*p) && resp.hovered()) } else { None };
-        let border_press = grip_press.and_then(|p| border_of(p).map(|li| (p, li)));
-        let edge_press = grip_press.filter(|p| border_press.is_none() && edge_of(*p));
-        if let Some((p, li)) = border_press {
-            let r = &rows[li];
-            let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
-        } else if let Some(p) = edge_press {
-            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
+        // ---- input (the order decides which gesture takes a press, and in which order the acts are applied) ----
+        let inp = LaneInput::new(self, ui, &lp, &resp, hot, hrows);
+        let grip_pressed = self.grip_input(ui, &inp, &mut actions);
+        self.press_input(&inp, grip_pressed, &mut actions);
+        self.drag_input(ui, &lp.painter, &inp, &mut actions);
+        self.click_input(&inp, &name_rects, &mut actions);
+        let (mut arm, mut drag_doc) = (self.stats_drag_arm.take(), self.drag_doc);
+        self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
+        (self.stats_drag_arm, self.drag_doc) = (arm, drag_doc);
+        let code = inp.drag_scroll_input(ui.ctx(), &mut self.drag_scroll, &mut actions);
+        if let Some(icon) = self.drop_input(ui.ctx(), &inp, code, &mut actions) {
+            self.drag_cursor = Some(icon);
         }
-        // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
-        // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
-        // presses: the other tab groups' views are drawn in the same frame and must not forget it for this one.
-        let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
-        let view_press = (pressed_l || pressed_r) && press_pos.is_some_and(|p| in_view(p) && resp.hovered());
-        if view_press && self.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
-            actions.push(Act::ForgetGrip);
-        }
-        let primary_down = ui.input(|i| i.pointer.primary_down());
-        let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
-        // A grip drag is followed only by its own document's view (other tab groups are drawn in the same frame); one
-        // whose document has been closed ends at the release.
-        let gone = |serial: u64| !self.docs.iter().any(|d| d.serial == serial);
-        if self.lane_resize.as_ref().is_some_and(|lr| lr.doc != doc.serial && gone(lr.doc) && !primary_down) {
-            actions.push(Act::LaneResizeEnd);
-        }
-        if self.panel_resize.as_ref().is_some_and(|pr| pr.doc != doc.serial && gone(pr.doc) && !primary_down) {
-            actions.push(Act::PanelEnd);
-        }
-        // The same for the other pointer drags: only the view of the document that started one follows it.
-        let own = self.drag_doc.is_none_or(|s| s == doc.serial);
-        // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
-        // release.
-        if self.drag_doc.is_some_and(gone) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
-            actions.push(Act::DropGoneDrag);
-        }
-        if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
-            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
-                // Nothing changes until the pointer has moved past the slack (a click is no drag).
-                Some(pos) if lr.engaged || (pos.y - lr.start_y).abs() >= slack => actions.push(Act::LaneHeight(lr.lanes.clone(), ((lr.start_h + pos.y - lr.start_y) / crate::dpi::kz()).max(lr.min_h))),
-                Some(_) => {}
-                None => {
-                    if !lr.engaged {
-                        actions.push(Act::GripClick(lr.press, lr.shift, lr.ctrl, Some(lr.lanes.clone())));
-                    }
-                    actions.push(Act::LaneResizeEnd);
-                }
-            }
-        }
-        if let Some(pr) = self.panel_resize.as_ref().filter(|pr| pr.doc == doc.serial) {
-            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
-                Some(pos) if pr.engaged || (pos.x - pr.start_x).abs() >= slack => actions.push(Act::PanelWidth(crate::lanesize::dragged_panel_width(pr.start_w, pos.x - pr.start_x, full.width()))),
-                Some(_) => {}
-                None => {
-                    if !pr.engaged {
-                        actions.push(Act::GripClick(pr.press, pr.shift, pr.ctrl, None));
-                    }
-                    actions.push(Act::PanelEnd);
-                }
-            }
-        }
-        if !menu_busy && (pressed_l || pressed_r) && border_press.is_none() && edge_press.is_none() {
-            if let Some(pos) = press_pos.filter(|p| in_view(*p) && resp.hovered()) {
-                match hit_test(pos, &geo) {
-                    Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
-                    Hit::Stats(row) => {
-                        if self.rect_zoom != RectZoom::Off {
-                            actions.push(Act::RectZoom(RectZoom::Off));
-                        }
-                        let how = if pressed_r {
-                            SelClick::Right
-                        } else if shift && ctrl {
-                            SelClick::CtrlShift
-                        } else if shift {
-                            SelClick::Shift
-                        } else if ctrl {
-                            SelClick::Ctrl
-                        } else {
-                            SelClick::Plain
-                        };
-                        let toggle = (pressed_l && !pressed_r).then(|| marker_hit(pos)).flatten();
-                        match (row, toggle) {
-                            (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
-                            (Some(k), None) => actions.push(Act::Select(k, how)),
-                            (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
-                            (None, _) => {}
-                        }
-                    }
-                    Hit::Plot => {
-                        let k = sample_at(pos.x);
-                        if pressed_l && v_hit(pos.x).is_some() {
-                            actions.push(Act::Drag(VizDrag::V(v_hit(pos.x).unwrap())));
-                        } else if pressed_l && h_hit(pos.y).is_some() {
-                            actions.push(Act::Drag(VizDrag::H(h_hit(pos.y).unwrap())));
-                        } else if let Some(part) = part_at(pos).filter(|_| pressed_l) {
-                            // An unlocked element's part under the pointer: drag
-                            // the selected element (whatever the text flag); before a pending lane.
-                            if let Some(ci) = hot {
-                                actions.push(Act::CommentDrag(ci, part));
-                            }
-                        } else if pressed_l && pending_at(pos.y) {
-                            // A pending pasted lane: drag it in time (mode 6).
-                            actions.push(Act::MergeDrag(Some((pos.x, doc.merge_offset))));
-                        } else if doc.comment_mode != 0 && (!pressed_l || hot.is_some()) {
-                            // A tool is armed: any other press does nothing.
-                        } else if doc.comment_mode != 0 {
-                            // Placement tools (LMB, nothing selected):
-                            // a moment in one click; a level line on an analog
-                            // lane and an area on any lane are dragged out from
-                            // the press.
-                            use crate::comments::{Comment, CommentKind};
-                            let lane = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h);
-                            match doc.comment_mode {
-                                1 => actions.push(Act::PlaceComment(Comment::new(CommentKind::Moment { pos: k }), false)),
-                                2 => {
-                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, ranges) {
-                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Level { chan, value, from: k, to: k }), true));
-                                    }
-                                }
-                                _ => {
-                                    if let Some(li) = lane {
-                                        let key = rows[li].key;
-                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Area { chan_from: key, chan_to: key, from: k, to: k }), true));
-                                    }
-                                }
-                            }
-                        } else if shift {
-                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, vranges) {
-                                actions.push(Act::SetH(usize::from(pressed_r), ch, v));
-                            }
-                        } else if pressed_l && self.rect_zoom == RectZoom::Armed {
-                            // The rectangle zoom armed: the press on an analog lane starts the
-                            // rectangle (mode 8).
-                            if let Some((chan, _)) = analog_at(pos.y, &geo, ranges) {
-                                actions.push(Act::RectZoom(RectZoom::Dragging { chan, x: pos.x, y0: pos.y, y1: pos.y }));
-                            }
-                        } else if hot.is_none() {
-                            // No visor under a selected element.
-                            actions.push(Act::PlaceV(usize::from(pressed_r), k));
-                        }
-                    }
-                }
-            }
-        }
-        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
-            if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
-                let (top, h) = (tops[li], rows[li].h);
-                // The end stays on the lane (top..top + h − 1).
-                let y1 = pos.y.clamp(top, top + h - 1.0);
-                if ui.input(|i| i.pointer.primary_down()) {
-                    actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
-                    // The rubber line with ±5 px end ticks.
-                    let st = Stroke::new(lw, Color32::BLACK);
-                    let tick = crate::dpi::zs(5.0);
-                    painter.px_vline(g::px_at(x, lw), y0.min(y1)..=y0.max(y1), st);
-                    painter.px_hline(x - tick..=x + tick, g::px_at(y0, lw), st);
-                    painter.px_hline(x - tick..=x + tick, g::px_at(y1, lw), st);
-                } else {
-                    let (a, b) = (((y0.min(y1) - top) / h) as f64, ((y0.max(y1) - top) / h) as f64);
-                    actions.push(Act::WindowZoom(chan, a, b));
-                }
-            }
-        }
-        if let (Some((x0, off0)), Some(pos), true) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
-            if ui.input(|i| i.pointer.primary_down()) {
-                let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
-                actions.push(Act::MergeOffset(off0 + f64::from(pos.x - x0) / px_per_s));
-            } else {
-                actions.push(Act::MergeDrag(None));
-            }
-        }
-        if let (Some((ci, part)), Some(pos), true) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
-            if ui.input(|i| i.pointer.primary_down()) {
-                let k = sample_at(pos.x.clamp(left, plot_right.max(left)));
-                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
-                    let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
-                    (rows[li].key, v)
-                });
-                actions.push(Act::MoveComment(ci, part, k, under));
-            } else {
-                actions.push(Act::EndCommentDrag);
-            }
-        }
-        if let (Some(drag), Some(pos), true) = (self.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
-            if ui.input(|i| i.pointer.primary_down()) {
-                match drag {
-                    VizDrag::V(k) => actions.push(Act::MoveV(k, sample_at(pos.x.clamp(left, plot_right.max(left))))),
-                    VizDrag::H(j) => {
-                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, vranges) {
-                            actions.push(Act::SetH(j, ch, v));
-                        }
-                    }
-                }
-            } else {
-                actions.push(Act::EndDrag);
-            }
-        }
-        if !menu_busy && resp.double_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                // A double click on a lane's border / the panel's edge gives the default height / width back.
-                // The first click of the pair has already changed the selection: the grip click kept what it resizes.
-                let kept = self.last_grip.as_ref().filter(|g| g.pairs(pos, now_t, doc.serial, dbl_delay));
-                let on_grip = if let Some(g) = kept {
-                    actions.push(match &g.lanes {
-                        Some(lanes) => Act::LaneReset(lanes.clone()),
-                        None => Act::PanelReset,
-                    });
-                    true
-                } else if let Some(li) = border_of(pos) {
-                    actions.push(Act::LaneReset(doc.resize_targets(&rows[li].members)));
-                    true
-                } else if edge_of(pos) {
-                    actions.push(Act::PanelReset);
-                    true
-                } else {
-                    false
-                };
-                match hit_test(pos, &geo) {
-                    // The selected element, right of the stats.
-                    Hit::Plot | Hit::Axis if pos.x >= left && hot.is_some() && !on_grip => actions.push(Act::EditComment(hot.unwrap_or_default())),
-                    // Double-click on an analog name badge: inline rename.
-                    // Only on the painted name (not on the value or the panel's edge in the same row).
-                    Hit::Stats(Some(Lane::Analog(i))) if !on_grip && name_rects.iter().any(|(k, r)| *k == i && r.contains(pos)) => actions.push(Act::Rename(i)),
-                    _ => {}
-                }
-            }
-        }
-        if !menu_busy && resp.secondary_clicked() {
-            if let Some(pos) = resp.interact_pointer_pos() {
-                match hit_test(pos, &geo) {
-                    Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
-                    Hit::Below => {}
-                    Hit::Stats(_) => actions.push(Act::OpenMenu(pos, LaneMenuKind::Channels)),
-                    Hit::Plot => {
-                        if let Some(idx) = hot {
-                            actions.push(Act::OpenMenu(pos, LaneMenuKind::Comment(idx)));
-                        }
-                    }
-                }
-            }
-        }
-        // Stats-panel drag: a pointer move over the panel with
-        // LMB held, no Ctrl / RMB, no drag mode and selected file analog
-        // channels arms a drag, which starts once the pointer
-        // leaves the 2 px rectangle around where it was, or after 200 ms with
-        // the button held; a release, another press or Esc cancels it (a
-        // later move arms it again). The payload is taken at the move.
-        let ctx = ui.ctx().clone();
-        let serial = doc.serial;
-        let (l_down, r_down, origin, now, released, t, moved, esc) = ui.input(|i| {
-            let p = &i.pointer;
-            (p.primary_down(), p.secondary_down(), p.press_origin(), p.latest_pos(), p.primary_released(), i.time, p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
-        });
-        if self.stats_drag_arm.is_some() && !(own || self.drag_doc.is_some_and(gone)) {
-            // Armed in another tab group's view: that view's.
-        } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(&ctx) {
-            // A release that comes after the 200 ms with the button held
-            // (a slow frame: the move that armed and the release in
-            // consecutive frames) finds the loop's drag already started:
-            // it drops.
-            if let Some((_, t0, chans)) = self.stats_drag_arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(&ctx)) {
-                if t - t0 > DRAG_DELAY {
-                    egui::DragAndDrop::set_payload(&ctx, ChanDrag::of(chans, serial));
-                }
-            }
-        } else if let Some((a, t0, chans)) = self.stats_drag_arm.take() {
-            let p = now.unwrap_or(a);
-            let (dx, dy) = ((p.x - a.x).floor(), (p.y - a.y).floor());
-            let slack = crate::dpi::zs(2.0);
-            if !(-slack..slack).contains(&dx) || !(-slack..slack).contains(&dy) || t - t0 > DRAG_DELAY {
-                egui::DragAndDrop::set_payload(&ctx, ChanDrag::of(chans, serial));
-            } else {
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
-                self.stats_drag_arm = Some((a, t0, chans));
-            }
-        } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.lane_resize.is_none() && self.panel_resize.is_none() && border_press.is_none() && edge_press.is_none() {
-            let mode0 = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
-            if let (Some(o), Some(p)) = (origin, now) {
-                // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
-                let sel: Vec<ChanKey> = doc
-                    .selected_analog()
-                    .into_iter()
-                    .map(ChanKey::Analog)
-                    .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
-                    .collect();
-                if mode0 && in_view(o) && p.x < left && !sel.is_empty() && marker_hit(o).is_none() {
-                    self.stats_drag_arm = Some((p, t, sel));
-                    self.drag_doc = Some(serial);
-                }
-            }
-        }
-        // Drag auto-scroll during the channel drag only (the view has no
-        // timer of its own): inside the client but within 11 px of an edge, a code of a
-        // horizontal (left / right) and a vertical (top / bottom) line
-        // part; a new code restarts the 50 ms delay, a step comes once
-        // strictly more than it has passed, then every 50 ms. The view's
-        // scroll drops the horizontal part and scrolls up only
-        // for a vertical line-up — everything else down (a line, 100 px):
-        // the side bands scroll down.
-        let code = now.filter(|p| client.contains(*p) && egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx)).and_then(|p| {
-            let inset = drag_inset();
-            let h = if p.x < client.left() + inset { 0u8 } else if p.x >= client.right() - inset { 1 } else { 0xff };
-            let v = if p.y < client.top() + inset { 0u8 } else if p.y >= client.bottom() - inset { 1 } else { 0xff };
-            (h != 0xff || v != 0xff).then_some(u16::from(v) << 8 | u16::from(h))
-        });
-        match code {
-            Some(code) => {
-                if self.drag_scroll.is_none_or(|d| d.0 != code) {
-                    self.drag_scroll = Some((code, t));
-                }
-                if let Some((_, last)) = self.drag_scroll.as_mut() {
-                    if t - *last > DRAG_SCROLL_S + 1e-9 {
-                        *last = t;
-                        let up = code >> 8 == 0;
-                        actions.push(Act::SetVScroll(vscroll + if up { vscroll_line() } else { -vscroll_line() }));
-                    }
-                }
-                ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_SCROLL_S));
-            }
-            None => self.drag_scroll = None,
-        }
-        // Drop on a lane (kind 1): x is ignored; the analog-kind
-        // lane under y (a digital lane is
-        // no target and nothing happens), unless it is one of the dragged
-        // channels, joins them; a pasted one is refused by the combine's enable
-        // check: `msg-combine-units`.
-        // The window under the pointer takes the drop, not the lane under
-        // it: a floating or slid-out pane's window over the view (its
-        // caption, tab strip, toolbar; a diagram of it takes the drop as a
-        // pane's) leaves the lane out.
-        let panes = self.pane_keys();
-        // An outside diagram window over the view is one too (#156).
-        let cover = self.outside_cover(&ctx);
-        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
-        if released && !self.modal_up {
-            if let Some(p) = now.filter(|p| in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
-                // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
-                let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
-                let lane = match zone {
-                    Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
-                    _ => None,
-                };
-                if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&ctx) {
-                    if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(&ctx) {
-                        if let (Some(crate::lanesize::DropZone::Between(slot)), true) = (zone, drag.doc == serial) {
-                            actions.push(Act::MoveLanes(drag.keys(), slot));
-                        }
-                        // Another record's view: nothing (#74); the payload
-                        // holds channel numbers of the record it began in.
-                        let target = lane.filter(|_| drag.doc == serial).filter(|k| match k {
-                            Lane::Digital(_) => false,
-                            Lane::Computed(j) if doc.pending_digital(*j) => false,
-                            _ => !drag.keys().contains(k),
-                        });
-                        if let Some(target) = target {
-                            actions.push(Act::DropCombine(drag.keys(), target));
-                        }
-                    }
-                }
-            }
-        }
-        // The cursor over the view (#73): the move-drop one over the view
-        // window of the record the drag began in, "copy" with Ctrl inside
-        // the auto-scroll band, "no-drop" over another
-        // record's view and under a window lying over it.
-        if let (Some(_), Some(drag)) = (now.filter(|p| resp.rect.contains(*p) && !over_float(*p)), egui::DragAndDrop::payload::<ChanDrag>(&ctx)) {
-            self.drag_cursor = Some(if drag.doc != serial {
-                egui::CursorIcon::NoDrop
-            } else if ctrl && code.is_some() {
-                // Ctrl+Shift in the band would ask for a link, which
-                // the drag does not allow: no-drop.
-                if shift { egui::CursorIcon::NoDrop } else { egui::CursorIcon::Copy }
-            } else {
-                MOVE_DROP_CURSOR
-            });
-        }
-        // Wheel, per step ([`wheel_deltas`]: one a notch): Alt
-        // = lane height, exactly Ctrl (no button held) = time zoom, exactly
-        // Shift = a page of the horizontal scroll bar sideways — one step
-        // each, whatever the delta —, else the lanes scroll by the raw delta
-        // in pixels (120 a notch); see [`hscroll_page`].
-
-        if resp.hovered() && !menu_busy {
-            let (wheels, buttons) = ui.input(|i| (wheel_deltas(&i.events), i.pointer.any_down()));
-            let (mut first_w, mut vscroll_w) = (first as i64, vscroll);
-            // The bar's position as the last Shift+wheel left it, while the view is as it left it.
-            let vh = full.height().round() as i64;
-            let mut hpos_w = doc.hscroll_pos.filter(|&(f, v, nn, _, h)| f == first && v == visible && nn == n && h == vh).map(|k| k.3);
-            for delta in wheels {
-                let up = delta > 0.0;
-                if alt {
-                    actions.push(Act::Cmd(Command::ZoomY(up)));
-                } else if ctrl && !shift && !buttons {
-                    actions.push(Act::Cmd(Command::ZoomX(up)));
-                } else if shift && !ctrl && !buttons {
-                    let (f, pos) = hscroll_page(first_w.max(0) as usize, n, visible, up, hpos_w);
-                    first_w = (f as i64).clamp(0, hmax as i64);
-                    hpos_w = Some(pos);
-                    // A test run on Windows reads the bar's position from this trace (FV_SOFTLOG).
-                    #[cfg(windows)]
-                    crate::softrun::trace(&format!("hscroll up={up} first={first_w} pos={pos} visible={visible} n={n}"));
-                    actions.push(Act::SetFirst(first_w as usize));
-                    actions.push(Act::SetHPos(Some((first_w as usize, visible, n, pos, vh))));
-                } else {
-                    vscroll_w += g::wheel_px(delta);
-                    actions.push(Act::SetVScroll(vscroll_w));
-                }
-            }
-        }
-        // Keys (the view's WM_KEYDOWN — so in the main window only
-        // while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
-        // ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
-        // the setter shows the visor. → stops at N − 1, the last sample
-        // (not N, a sample past the data).
+        inp.wheel_input(ui, &mut actions);
         // An outside diagram window with the focus hands its presses here, taken in its pass earlier in this frame
         // (#156, decision 8): the active record's view takes them as its own. A docked diagram with the focus takes
         // none.
         let outside_keys = if self.view_in_front { std::mem::take(&mut self.outside.visor_keys) } else { Vec::new() };
-        let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
-        let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
-        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.rename_edit.is_none() && !self.modal_up {
-            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
-            let mut keys = outside_keys;
-            if view_keys {
-                keys.extend(visor_key_presses(ui.ctx()));
-            }
-            let mut cur = [None::<i64>; 2];
-            // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
-            // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
-            let mut first_k = first;
-            let mut y = hrows;
-            let mut moved_h = [false; 2];
-            for (k, km) in keys {
-                let vk = usize::from(km.ctrl);
-                match k {
-                    ArrowLeft | ArrowRight => {
-                        let c = cur[vk].unwrap_or(viz[vk].0 as i64) + if k == ArrowRight { 1 } else { -1 };
-                        let c = c.clamp(0, n.max(1) as i64 - 1);
-                        cur[vk] = Some(c);
-                        let vis = visible.max(1);
-                        // Drawn where `vizir_x` puts a column right of the panel's edge (at 1 sample a pixel or more
-                        // that is the sample after `first`; with more samples to a pixel, a few after it).
-                        let (lw, ww) = (left - client.left(), plot_right - client.left());
-                        let drawn = |fst: i64, s: i64| g::vizir_x(s.max(0) as usize, fst.max(0) as usize, n, f, lw, ww) > lw;
-                        if c > first_k as i64 + vis as i64 {
-                            first_k = (c - vis as i64).clamp(0, hmax as i64) as usize;
-                        } else if c <= first_k as i64 || !drawn(first_k as i64, c) {
-                            // Left of the view (or under the panel): the visor on the first column that is drawn;
-                            // at the record's start there is none, the visor sits on the first column.
-                            let d = (1..=vis as i64).take_while(|&d| c - d >= 0).find(|&d| drawn(c - d, c));
-                            // Never to the right of where it was (a visor near the record's start stays in view).
-                            first_k = d.map_or(0, |d| (c - d).clamp(0, hmax as i64) as usize).min(first_k);
-                        }
-                    }
-                    _ => {
-                        // y ∓ 1, ↑ clamped at the view's top; a ГВ never
-                        // placed has y = −1, so either key puts
-                        // it at the top.
-                        y[vk] = Some(match y[vk] {
-                            Some(hy) if k == ArrowDown => hy + 1.0,
-                            Some(hy) => (hy - 1.0).max(client.top()),
-                            None => client.top(),
-                        });
-                        moved_h[vk] = true;
-                    }
-                }
-            }
-            if first_k != first {
-                actions.push(Act::SetFirst(first_k));
-            }
-            for vk in 0..2 {
-                if let Some(c) = cur[vk] {
-                    actions.push(Act::MoveV(vk, c as usize));
-                }
-                if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = hviz_at(doc, y, &geo, vranges) {
-                        actions.push(Act::SetH(vk, ch, v));
-                    }
-                }
-            }
-        }
-        // Cursor shapes (WM_SETCURSOR, anywhere on the view): the
-        // hand for a merge drag or a pending lane wins; then the visor /
-        // comment resize cursors; then the rectangle-zoom arrow.
-        if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && border_of(p).is_some()) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
-        } else if self.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && edge_of(p)) {
-            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
-        } else if let Some(pos) = hover.filter(|p| client.contains(*p)) {
-            let icon = if self.merge_drag.is_some() || pending_at(pos.y) {
-                Some(egui::CursorIcon::Grab)
-            } else if matches!(self.vizir_drag, Some(VizDrag::V(_))) || v_hit(pos.x).is_some() || part_at(pos).is_some_and(|p| p != 4) {
-                Some(egui::CursorIcon::ResizeHorizontal)
-            } else if matches!(self.vizir_drag, Some(VizDrag::H(_))) || h_hit(pos.y).is_some() || part_at(pos) == Some(4) {
-                Some(egui::CursorIcon::ResizeVertical)
-            } else if self.rect_zoom != RectZoom::Off {
-                Some(egui::CursorIcon::ResizeNorth)
-            } else {
-                None
-            };
-            if let Some(i) = icon {
-                ui.ctx().set_cursor_icon(i);
-            }
-        }
+        self.key_input(ui, &inp, outside_keys, &mut actions);
+        self.view_cursor(ui, &inp);
+
+        let now_t = inp.now_t;
         let row_keys: Vec<ChanKey> = rows.iter().map(|r| r.key).collect();
         let (vmin_c, hmax_c) = (vmin, hmax);
 
@@ -2527,6 +2185,506 @@ impl App {
         self.lane_menu_ui(ui.ctx(), ai);
         if self.lane_menu_eat && !ui.input(|i| i.pointer.any_down()) {
             self.lane_menu_eat = false;
+        }
+    }
+
+    /// Is no document of this serial open any more?
+    fn doc_gone(&self, serial: u64) -> bool {
+        !self.docs.iter().any(|d| d.serial == serial)
+    }
+
+    /// The grips of the lanes' heights and the panel's width: their press, the kept click of a double one and the drag
+    /// under way; and the end of a drag whose document was closed. Returns whether this frame's press took a grip.
+    fn grip_input(&self, ui: &egui::Ui, inp: &LaneInput, actions: &mut Vec<Act>) -> bool {
+        let LaneInput { lv, resp, shift, ctrl, pressed_l, pressed_r, press_pos, primary_down, now_t, dbl_delay, .. } = *inp;
+        let LaneView { ref fr, full, left_w, .. } = *lv;
+        let LaneFrame { doc, ref rows, .. } = *fr;
+        // A press on a grip while a rename is open commits the rename (`rename_ui`, as every press outside the field) and starts
+        // the grip; a press in the field itself is the field's (the view is not hovered under the field's area).
+        let grip_press = if pressed_l && !pressed_r { press_pos.filter(|p| inp.in_view(*p) && resp.hovered()) } else { None };
+        let border_press = grip_press.and_then(|p| inp.border_of(p).map(|li| (p, li)));
+        let edge_press = grip_press.filter(|p| border_press.is_none() && inp.edge_of(*p));
+        if let Some((p, li)) = border_press {
+            let r = &rows[li];
+            let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
+        } else if let Some(p) = edge_press {
+            actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
+        }
+        // The kept grip click pairs only with a double click within egui's double-click delay of its release, in this
+        // document; a press in this view after that (or in another document's view) forgets it. Only this view's own
+        // presses: the other tab groups' views are drawn in the same frame and must not forget it for this one.
+        let view_press = (pressed_l || pressed_r) && press_pos.is_some_and(|p| inp.in_view(p) && resp.hovered());
+        if view_press && self.last_grip.as_ref().is_some_and(|g| g.doc != doc.serial || now_t - g.time > dbl_delay) {
+            actions.push(Act::ForgetGrip);
+        }
+        let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
+        // A grip drag is followed only by its own document's view (other tab groups are drawn in the same frame); one
+        // whose document has been closed ends at the release.
+        if self.lane_resize.as_ref().is_some_and(|lr| lr.doc != doc.serial && self.doc_gone(lr.doc) && !primary_down) {
+            actions.push(Act::LaneResizeEnd);
+        }
+        if self.panel_resize.as_ref().is_some_and(|pr| pr.doc != doc.serial && self.doc_gone(pr.doc) && !primary_down) {
+            actions.push(Act::PanelEnd);
+        }
+        // A drag whose record was closed is never applied (not to the record this view shows either): it ends at the
+        // release.
+        if self.drag_doc.is_some_and(|s| self.doc_gone(s)) && !primary_down && (self.vizir_drag.is_some() || self.comment_drag.is_some() || self.merge_drag.is_some() || matches!(self.rect_zoom, RectZoom::Dragging { .. })) {
+            actions.push(Act::DropGoneDrag);
+        }
+        if let Some(lr) = self.lane_resize.as_ref().filter(|lr| lr.doc == doc.serial) {
+            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
+                // Nothing changes until the pointer has moved past the slack (a click is no drag).
+                Some(pos) if lr.engaged || (pos.y - lr.start_y).abs() >= slack => actions.push(Act::LaneHeight(lr.lanes.clone(), ((lr.start_h + pos.y - lr.start_y) / crate::dpi::kz()).max(lr.min_h))),
+                Some(_) => {}
+                None => {
+                    if !lr.engaged {
+                        actions.push(Act::GripClick(lr.press, lr.shift, lr.ctrl, Some(lr.lanes.clone())));
+                    }
+                    actions.push(Act::LaneResizeEnd);
+                }
+            }
+        }
+        if let Some(pr) = self.panel_resize.as_ref().filter(|pr| pr.doc == doc.serial) {
+            match ui.input(|i| i.pointer.interact_pos()).filter(|_| primary_down) {
+                Some(pos) if pr.engaged || (pos.x - pr.start_x).abs() >= slack => actions.push(Act::PanelWidth(crate::lanesize::dragged_panel_width(pr.start_w, pos.x - pr.start_x, full.width()))),
+                Some(_) => {}
+                None => {
+                    if !pr.engaged {
+                        actions.push(Act::GripClick(pr.press, pr.shift, pr.ctrl, None));
+                    }
+                    actions.push(Act::PanelEnd);
+                }
+            }
+        }
+        border_press.is_some() || edge_press.is_some()
+    }
+
+    /// A press in the view, on no grip: the selection and the toggles in the stats panel; in the plot a visor, a comment,
+    /// a pasted lane, a placement tool, the rectangle zoom, a visor's new place.
+    fn press_input(&self, inp: &LaneInput, grip_pressed: bool, actions: &mut Vec<Act>) {
+        let LaneInput { lv, resp, menu_busy, hot, shift, ctrl, pressed_l, pressed_r, press_pos, .. } = *inp;
+        let LaneFrame { doc, ref rows, ref tops, ref ranges, ref vranges, .. } = lv.fr;
+        let geo = lv.fr.geo();
+        if !menu_busy && (pressed_l || pressed_r) && !grip_pressed {
+            if let Some(pos) = press_pos.filter(|p| inp.in_view(*p) && resp.hovered()) {
+                match hit_test(pos, &geo) {
+                    Hit::Axis | Hit::Below => actions.push(Act::ClearSelection),
+                    Hit::Stats(row) => {
+                        if self.rect_zoom != RectZoom::Off {
+                            actions.push(Act::RectZoom(RectZoom::Off));
+                        }
+                        let how = if pressed_r {
+                            SelClick::Right
+                        } else if shift && ctrl {
+                            SelClick::CtrlShift
+                        } else if shift {
+                            SelClick::Shift
+                        } else if ctrl {
+                            SelClick::Ctrl
+                        } else {
+                            SelClick::Plain
+                        };
+                        let toggle = (pressed_l && !pressed_r).then(|| inp.marker_hit(pos)).flatten();
+                        match (row, toggle) {
+                            (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
+                            (Some(k), None) => actions.push(Act::Select(k, how)),
+                            (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
+                            (None, _) => {}
+                        }
+                    }
+                    Hit::Plot => {
+                        let k = lv.sample_at(pos.x);
+                        if pressed_l && inp.v_hit(pos.x).is_some() {
+                            actions.push(Act::Drag(VizDrag::V(inp.v_hit(pos.x).unwrap())));
+                        } else if pressed_l && inp.h_hit(pos.y).is_some() {
+                            actions.push(Act::Drag(VizDrag::H(inp.h_hit(pos.y).unwrap())));
+                        } else if let Some(part) = lv.part_at(pos).filter(|_| pressed_l) {
+                            // An unlocked element's part under the pointer: drag
+                            // the selected element (whatever the text flag); before a pending lane.
+                            if let Some(ci) = hot {
+                                actions.push(Act::CommentDrag(ci, part));
+                            }
+                        } else if pressed_l && inp.pending_at(pos.y) {
+                            // A pending pasted lane: drag it in time (mode 6).
+                            actions.push(Act::MergeDrag(Some((pos.x, doc.merge_offset))));
+                        } else if doc.comment_mode != 0 && (!pressed_l || hot.is_some()) {
+                            // A tool is armed: any other press does nothing.
+                        } else if doc.comment_mode != 0 {
+                            // Placement tools (LMB, nothing selected):
+                            // a moment in one click; a level line on an analog
+                            // lane and an area on any lane are dragged out from
+                            // the press.
+                            use crate::comments::{Comment, CommentKind};
+                            let lane = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h);
+                            match doc.comment_mode {
+                                1 => actions.push(Act::PlaceComment(Comment::new(CommentKind::Moment { pos: k }), false)),
+                                2 => {
+                                    if let Some((chan, value)) = level_lane_at(doc, pos.y, &geo, ranges) {
+                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Level { chan, value, from: k, to: k }), true));
+                                    }
+                                }
+                                _ => {
+                                    if let Some(li) = lane {
+                                        let key = rows[li].key;
+                                        actions.push(Act::PlaceComment(Comment::new(CommentKind::Area { chan_from: key, chan_to: key, from: k, to: k }), true));
+                                    }
+                                }
+                            }
+                        } else if shift {
+                            if let Some((ch, v)) = hviz_at(doc, pos.y, &geo, vranges) {
+                                actions.push(Act::SetH(usize::from(pressed_r), ch, v));
+                            }
+                        } else if pressed_l && self.rect_zoom == RectZoom::Armed {
+                            // The rectangle zoom armed: the press on an analog lane starts the
+                            // rectangle (mode 8).
+                            if let Some((chan, _)) = analog_at(pos.y, &geo, ranges) {
+                                actions.push(Act::RectZoom(RectZoom::Dragging { chan, x: pos.x, y0: pos.y, y1: pos.y }));
+                            }
+                        } else if hot.is_none() {
+                            // No visor under a selected element.
+                            actions.push(Act::PlaceV(usize::from(pressed_r), k));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// The pointer drags of the plot: the rectangle zoom (its rubber line is painted here, over everything), a pasted
+    /// lane in time, a comment, a visor.
+    fn drag_input(&self, ui: &egui::Ui, painter: &egui::Painter, inp: &LaneInput, actions: &mut Vec<Act>) {
+        let LaneInput { lv, own, .. } = *inp;
+        let client = lv.client;
+        let LaneFrame { doc, f, left, right: plot_right, plot_bottom, ref rows, ref tops, ref ranges, ref vranges, .. } = lv.fr;
+        let (geo, lw) = (lv.fr.geo(), g::line_w());
+        if let (RectZoom::Dragging { chan, x, y0, .. }, Some(pos), true) = (self.rect_zoom, ui.input(|i| i.pointer.interact_pos()), own) {
+            if let Some(li) = rows.iter().position(|r| r.has(Lane::Analog(chan))) {
+                let (top, h) = (tops[li], rows[li].h);
+                // The end stays on the lane (top..top + h − 1).
+                let y1 = pos.y.clamp(top, top + h - 1.0);
+                if ui.input(|i| i.pointer.primary_down()) {
+                    actions.push(Act::RectZoom(RectZoom::Dragging { chan, x, y0, y1 }));
+                    // The rubber line with ±5 px end ticks.
+                    let st = Stroke::new(lw, Color32::BLACK);
+                    let tick = crate::dpi::zs(5.0);
+                    painter.px_vline(g::px_at(x, lw), y0.min(y1)..=y0.max(y1), st);
+                    painter.px_hline(x - tick..=x + tick, g::px_at(y0, lw), st);
+                    painter.px_hline(x - tick..=x + tick, g::px_at(y1, lw), st);
+                } else {
+                    let (a, b) = (((y0.min(y1) - top) / h) as f64, ((y0.max(y1) - top) / h) as f64);
+                    actions.push(Act::WindowZoom(chan, a, b));
+                }
+            }
+        }
+        if let (Some((x0, off0)), Some(pos), true) = (self.merge_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+            if ui.input(|i| i.pointer.primary_down()) {
+                let px_per_s = g::px_per_sample() * f * doc.osc.sample_rate.max(1.0);
+                actions.push(Act::MergeOffset(off0 + f64::from(pos.x - x0) / px_per_s));
+            } else {
+                actions.push(Act::MergeDrag(None));
+            }
+        }
+        if let (Some((ci, part)), Some(pos), true) = (self.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+            if ui.input(|i| i.pointer.primary_down()) {
+                let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
+                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
+                    let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
+                    (rows[li].key, v)
+                });
+                actions.push(Act::MoveComment(ci, part, k, under));
+            } else {
+                actions.push(Act::EndCommentDrag);
+            }
+        }
+        if let (Some(drag), Some(pos), true) = (self.vizir_drag, ui.input(|i| i.pointer.interact_pos()), own) {
+            if ui.input(|i| i.pointer.primary_down()) {
+                match drag {
+                    VizDrag::V(k) => actions.push(Act::MoveV(k, lv.sample_at(pos.x.clamp(left, plot_right.max(left))))),
+                    VizDrag::H(j) => {
+                        if let Some((ch, v)) = hviz_at(doc, pos.y.clamp(client.top(), (plot_bottom - 1.0).max(client.top())), &geo, vranges) {
+                            actions.push(Act::SetH(j, ch, v));
+                        }
+                    }
+                }
+            } else {
+                actions.push(Act::EndDrag);
+            }
+        }
+    }
+
+    /// The double click (a grip's reset, a comment's editor, a name's rename) and the right click (the menus).
+    fn click_input(&self, inp: &LaneInput, name_rects: &[(usize, Rect)], actions: &mut Vec<Act>) {
+        let LaneInput { lv, resp, menu_busy, hot, now_t, dbl_delay, .. } = *inp;
+        let LaneFrame { doc, left, ref rows, .. } = lv.fr;
+        let geo = lv.fr.geo();
+        if !menu_busy && resp.double_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                // A double click on a lane's border / the panel's edge gives the default height / width back.
+                // The first click of the pair has already changed the selection: the grip click kept what it resizes.
+                let kept = self.last_grip.as_ref().filter(|g| g.pairs(pos, now_t, doc.serial, dbl_delay));
+                let on_grip = if let Some(g) = kept {
+                    actions.push(match &g.lanes {
+                        Some(lanes) => Act::LaneReset(lanes.clone()),
+                        None => Act::PanelReset,
+                    });
+                    true
+                } else if let Some(li) = inp.border_of(pos) {
+                    actions.push(Act::LaneReset(doc.resize_targets(&rows[li].members)));
+                    true
+                } else if inp.edge_of(pos) {
+                    actions.push(Act::PanelReset);
+                    true
+                } else {
+                    false
+                };
+                match hit_test(pos, &geo) {
+                    // The selected element, right of the stats.
+                    Hit::Plot | Hit::Axis if pos.x >= left && hot.is_some() && !on_grip => actions.push(Act::EditComment(hot.unwrap_or_default())),
+                    // Double-click on an analog name badge: inline rename.
+                    // Only on the painted name (not on the value or the panel's edge in the same row).
+                    Hit::Stats(Some(Lane::Analog(i))) if !on_grip && name_rects.iter().any(|(k, r)| *k == i && r.contains(pos)) => actions.push(Act::Rename(i)),
+                    _ => {}
+                }
+            }
+        }
+        if !menu_busy && resp.secondary_clicked() {
+            if let Some(pos) = resp.interact_pointer_pos() {
+                match hit_test(pos, &geo) {
+                    Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
+                    Hit::Below => {}
+                    Hit::Stats(_) => actions.push(Act::OpenMenu(pos, LaneMenuKind::Channels)),
+                    Hit::Plot => {
+                        if let Some(idx) = hot {
+                            actions.push(Act::OpenMenu(pos, LaneMenuKind::Comment(idx)));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// Stats-panel drag: a pointer move over the panel with
+    /// LMB held, no Ctrl / RMB, no drag mode and selected file analog
+    /// channels arms a drag, which starts once the pointer
+    /// leaves the 2 px rectangle around where it was, or after 200 ms with
+    /// the button held; a release, another press or Esc cancels it (a
+    /// later move arms it again). The payload is taken at the move.
+    ///
+    /// `arm` and `drag_doc` are the app's `stats_drag_arm` and `drag_doc`, handed in apart because `inp` keeps the
+    /// documents borrowed; the field `stats_drag_arm` is empty during the call.
+    fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, Vec<ChanKey>)>, drag_doc: &mut Option<u64>) {
+        let LaneInput { lv, resp, menu_busy, ctrl, primary_down: l_down, latest: now, released, now_t: t, own, .. } = *inp;
+        let LaneFrame { doc, left, .. } = lv.fr;
+        let (ctx, serial) = (ui.ctx(), doc.serial);
+        let (r_down, origin, moved, esc) = ui.input(|i| {
+            let p = &i.pointer;
+            (p.secondary_down(), p.press_origin(), p.delta() != Vec2::ZERO, i.key_pressed(egui::Key::Escape))
+        });
+        if arm.is_some() && !(own || self.drag_doc.is_some_and(|s| self.doc_gone(s))) {
+            // Armed in another tab group's view: that view's.
+        } else if !l_down || r_down || esc || egui::DragAndDrop::has_any_payload(ctx) {
+            // A release that comes after the 200 ms with the button held
+            // (a slow frame: the move that armed and the release in
+            // consecutive frames) finds the loop's drag already started:
+            // it drops.
+            if let Some((_, t0, chans)) = arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(ctx)) {
+                if t - t0 > DRAG_DELAY {
+                    egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+                }
+            }
+        } else if let Some((a, t0, chans)) = arm.take() {
+            let p = now.unwrap_or(a);
+            let (dx, dy) = ((p.x - a.x).floor(), (p.y - a.y).floor());
+            let slack = crate::dpi::zs(2.0);
+            if !(-slack..slack).contains(&dx) || !(-slack..slack).contains(&dy) || t - t0 > DRAG_DELAY {
+                egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
+                *arm = Some((a, t0, chans));
+            }
+        } else if moved && !ctrl && !menu_busy && self.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.lane_resize.is_none() && self.panel_resize.is_none() && !grip_pressed {
+            let mode0 = self.vizir_drag.is_none() && self.comment_drag.is_none() && self.merge_drag.is_none() && !matches!(self.rect_zoom, RectZoom::Dragging { .. });
+            if let (Some(o), Some(p)) = (origin, now) {
+                // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
+                let sel: Vec<ChanKey> = doc
+                    .selected_analog()
+                    .into_iter()
+                    .map(ChanKey::Analog)
+                    .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
+                    .collect();
+                if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
+                    *arm = Some((p, t, sel));
+                    *drag_doc = Some(serial);
+                }
+            }
+        }
+    }
+
+    /// Drop on a lane (kind 1): x is ignored; the analog-kind
+    /// lane under y (a digital lane is
+    /// no target and nothing happens), unless it is one of the dragged
+    /// channels, joins them; a pasted one is refused by the combine's enable
+    /// check: `msg-combine-units`.
+    /// The window under the pointer takes the drop, not the lane under
+    /// it: a floating or slid-out pane's window over the view (its
+    /// caption, tab strip, toolbar; a diagram of it takes the drop as a
+    /// pane's) leaves the lane out.
+    ///
+    /// Returns the drag's cursor when the pointer is over this view.
+    fn drop_input(&self, ctx: &egui::Context, inp: &LaneInput, code: Option<u16>, actions: &mut Vec<Act>) -> Option<egui::CursorIcon> {
+        let LaneInput { lv, resp, shift, ctrl, latest: now, released, .. } = *inp;
+        let LaneFrame { doc, plot_bottom, ruler_bottom, ref rows, ref tops, .. } = lv.fr;
+        let serial = doc.serial;
+        let panes = self.pane_keys();
+        // An outside diagram window over the view is one too (#156).
+        let cover = self.outside_cover(ctx);
+        let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
+        if released && !self.modal_up {
+            if let Some(p) = now.filter(|p| inp.in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
+                // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
+                let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
+                let lane = match zone {
+                    Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
+                    _ => None,
+                };
+                if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
+                    if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
+                        if let (Some(crate::lanesize::DropZone::Between(slot)), true) = (zone, drag.doc == serial) {
+                            actions.push(Act::MoveLanes(drag.keys(), slot));
+                        }
+                        // Another record's view: nothing (#74); the payload
+                        // holds channel numbers of the record it began in.
+                        let target = lane.filter(|_| drag.doc == serial).filter(|k| match k {
+                            Lane::Digital(_) => false,
+                            Lane::Computed(j) if doc.pending_digital(*j) => false,
+                            _ => !drag.keys().contains(k),
+                        });
+                        if let Some(target) = target {
+                            actions.push(Act::DropCombine(drag.keys(), target));
+                        }
+                    }
+                }
+            }
+        }
+        // The cursor over the view (#73): the move-drop one over the view
+        // window of the record the drag began in, "copy" with Ctrl inside
+        // the auto-scroll band, "no-drop" over another
+        // record's view and under a window lying over it.
+        if let (Some(_), Some(drag)) = (now.filter(|p| resp.rect.contains(*p) && !over_float(*p)), egui::DragAndDrop::payload::<ChanDrag>(ctx)) {
+            return Some(if drag.doc != serial {
+                egui::CursorIcon::NoDrop
+            } else if ctrl && code.is_some() {
+                // Ctrl+Shift in the band would ask for a link, which
+                // the drag does not allow: no-drop.
+                if shift { egui::CursorIcon::NoDrop } else { egui::CursorIcon::Copy }
+            } else {
+                MOVE_DROP_CURSOR
+            });
+        }
+        None
+    }
+
+    /// Keys (the view's WM_KEYDOWN — so in the main window only
+    /// while the view has the focus, and never with Alt, a WM_SYSKEYDOWN):
+    /// ←/→ move В1 (Ctrl: В2) a sample, ↑/↓ move ГВ1 (Ctrl: ГВ2) a pixel;
+    /// the setter shows the visor. → stops at N − 1, the last sample
+    /// (not N, a sample past the data).
+    fn key_input(&self, ui: &egui::Ui, inp: &LaneInput, outside_keys: Vec<(egui::Key, egui::Modifiers)>, actions: &mut Vec<Act>) {
+        let LaneInput { lv, menu_busy, hrows, viz, .. } = *inp;
+        let LaneView { ref fr, client, visible, hmax, .. } = *lv;
+        let LaneFrame { doc, f, first, n, left, right: plot_right, ref vranges, .. } = *fr;
+        let geo = fr.geo();
+        let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
+        let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
+        if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.rename_edit.is_none() && !self.modal_up {
+            use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
+            let mut keys = outside_keys;
+            if view_keys {
+                keys.extend(visor_key_presses(ui.ctx()));
+            }
+            let mut cur = [None::<i64>; 2];
+            // The view follows the visor like a text caret (#425): one step past the edge it left, the visor on the
+            // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
+            let mut first_k = first;
+            let mut y = hrows;
+            let mut moved_h = [false; 2];
+            for (k, km) in keys {
+                let vk = usize::from(km.ctrl);
+                match k {
+                    ArrowLeft | ArrowRight => {
+                        let c = cur[vk].unwrap_or(viz[vk].0 as i64) + if k == ArrowRight { 1 } else { -1 };
+                        let c = c.clamp(0, n.max(1) as i64 - 1);
+                        cur[vk] = Some(c);
+                        let vis = visible.max(1);
+                        // Drawn where `vizir_x` puts a column right of the panel's edge (at 1 sample a pixel or more
+                        // that is the sample after `first`; with more samples to a pixel, a few after it).
+                        let (lw, ww) = (left - client.left(), plot_right - client.left());
+                        let drawn = |fst: i64, s: i64| g::vizir_x(s.max(0) as usize, fst.max(0) as usize, n, f, lw, ww) > lw;
+                        if c > first_k as i64 + vis as i64 {
+                            first_k = (c - vis as i64).clamp(0, hmax as i64) as usize;
+                        } else if c <= first_k as i64 || !drawn(first_k as i64, c) {
+                            // Left of the view (or under the panel): the visor on the first column that is drawn;
+                            // at the record's start there is none, the visor sits on the first column.
+                            let d = (1..=vis as i64).take_while(|&d| c - d >= 0).find(|&d| drawn(c - d, c));
+                            // Never to the right of where it was (a visor near the record's start stays in view).
+                            first_k = d.map_or(0, |d| (c - d).clamp(0, hmax as i64) as usize).min(first_k);
+                        }
+                    }
+                    _ => {
+                        // y ∓ 1, ↑ clamped at the view's top; a ГВ never
+                        // placed has y = −1, so either key puts
+                        // it at the top.
+                        y[vk] = Some(match y[vk] {
+                            Some(hy) if k == ArrowDown => hy + 1.0,
+                            Some(hy) => (hy - 1.0).max(client.top()),
+                            None => client.top(),
+                        });
+                        moved_h[vk] = true;
+                    }
+                }
+            }
+            if first_k != first {
+                actions.push(Act::SetFirst(first_k));
+            }
+            for vk in 0..2 {
+                if let Some(c) = cur[vk] {
+                    actions.push(Act::MoveV(vk, c as usize));
+                }
+                if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
+                    if let Some((ch, v)) = hviz_at(doc, y, &geo, vranges) {
+                        actions.push(Act::SetH(vk, ch, v));
+                    }
+                }
+            }
+        }
+    }
+
+    /// Cursor shapes (WM_SETCURSOR, anywhere on the view): the
+    /// hand for a merge drag or a pending lane wins; then the visor /
+    /// comment resize cursors; then the rectangle-zoom arrow.
+    fn view_cursor(&self, ui: &egui::Ui, inp: &LaneInput) {
+        let LaneInput { lv, hover, .. } = *inp;
+        let client = lv.client;
+        if self.lane_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.border_of(p).is_some()) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeVertical);
+        } else if self.panel_resize.is_some() || hover.is_some_and(|p| client.contains(p) && inp.edge_of(p)) {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        } else if let Some(pos) = hover.filter(|p| client.contains(*p)) {
+            let icon = if self.merge_drag.is_some() || inp.pending_at(pos.y) {
+                Some(egui::CursorIcon::Grab)
+            } else if matches!(self.vizir_drag, Some(VizDrag::V(_))) || inp.v_hit(pos.x).is_some() || lv.part_at(pos).is_some_and(|p| p != 4) {
+                Some(egui::CursorIcon::ResizeHorizontal)
+            } else if matches!(self.vizir_drag, Some(VizDrag::H(_))) || inp.h_hit(pos.y).is_some() || lv.part_at(pos) == Some(4) {
+                Some(egui::CursorIcon::ResizeVertical)
+            } else if self.rect_zoom != RectZoom::Off {
+                Some(egui::CursorIcon::ResizeNorth)
+            } else {
+                None
+            };
+            if let Some(i) = icon {
+                ui.ctx().set_cursor_icon(i);
+            }
         }
     }
 
