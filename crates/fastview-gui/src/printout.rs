@@ -491,7 +491,8 @@ impl App {
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         ov.vizirs(&painter, dy, v_bottom, true);
         // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels).
+        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
+        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
         let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
         // Comments over the whole image's plot area.
