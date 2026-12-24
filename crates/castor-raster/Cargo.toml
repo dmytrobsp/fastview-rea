@@ -1,0 +1,19 @@
+[package]
+name = "castor-raster"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+description = "CASTOR's page description (scene), its CPU rasteriser and its vector walker, over egui alone"
+
+[features]
+# The tests' handles (`Canvas::get`, `Scene::rasterise`, the `Recorder` sink, the counters), for the tests of the crates
+# that use this one: ask for it in their `[dev-dependencies]` only.
+test-support = []
+
+[dependencies]
+# The version `eframe` brings, with egui's default fonts.
+egui = { version = "0.29", default-features = false, features = ["default_fonts"] }
+# The vector walker (`vector`): glyph ids and face metrics from the same bytes egui got (the version ab_glyph already
+# uses, MIT / Apache-2.0).
+ttf-parser = { version = "0.25", default-features = false, features = ["std"] }

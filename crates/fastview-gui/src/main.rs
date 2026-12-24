@@ -59,8 +59,6 @@ mod printq;
 #[cfg(windows)]
 mod printstatus;
 mod quick_ui;
-mod raster;
-mod scene;
 mod recdlg;
 mod langs;
 mod ribbon;
@@ -83,6 +81,8 @@ mod windows_dlg;
 mod winkeys;
 
 use app::App;
+// The page description and its rasteriser (#489), under the names the program knows them by; `vector` is a module here.
+use castor_raster::{raster, scene};
 use eframe::egui;
 
 /// The frame's minimum tracking size (866 × 500 at every scale) is the window

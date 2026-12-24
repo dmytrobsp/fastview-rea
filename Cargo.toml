@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/fvb-core", "crates/fastview-gui"]
+members = ["crates/fvb-core", "crates/castor-raster", "crates/fastview-gui"]
 
 [workspace.package]
 version = "0.10.0"

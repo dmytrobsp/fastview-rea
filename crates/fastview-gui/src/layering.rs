@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 const UPPER: [&str; 10] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "App"];
 
 /// The leaf modules besides `widgets/` (every file of that folder and of its subfolders is one).
-const LEAVES: [&str; 8] = ["raster.rs", "scene.rs", "vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
+const LEAVES: [&str; 5] = ["oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
 
 /// The leaf files: every `.rs` under `widgets/`, and [`LEAVES`].
 fn leaf_files() -> Vec<PathBuf> {
