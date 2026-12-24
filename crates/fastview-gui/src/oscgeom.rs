@@ -1051,87 +1051,107 @@ pub fn aliased_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rec
     aliased_runs_at(pts, w, 1.0)
 }
 
-/// [`aliased_runs`] on a screen of `ppp` device pixels a point (egui's fractional scale off Windows, #383): the vertices
-/// on whole device pixels, the runs one device pixel wide and the pen `w` points rounded to whole device pixels, all
-/// given back in points — every edge on a device pixel's edge, as crisp as at one pixel a point. `ppp == 1` is
+/// The runs a [`RunPen`] of `w` points draws through `pts` on a screen of `ppp` device pixels a point; `ppp == 1` is
 /// [`aliased_runs`] itself.
+#[cfg(test)]
 pub fn aliased_runs_at(pts: &[eframe::egui::Pos2], w: f32, ppp: f32) -> Vec<eframe::egui::Rect> {
-    if ppp == 1.0 {
-        return device_runs(pts, w);
-    }
-    let dev: Vec<eframe::egui::Pos2> = pts.iter().map(|p| eframe::egui::pos2(p.x * ppp, p.y * ppp)).collect();
-    let mut runs = device_runs(&dev, (w * ppp).round().max(1.0));
-    for r in &mut runs {
-        *r = eframe::egui::Rect::from_min_max(r.min / ppp, r.max / ppp);
-    }
-    runs
-}
-
-/// [`aliased_runs`] in pixels: the vertices, the runs and the pen `w` all in the same whole pixels.
-fn device_runs(pts: &[eframe::egui::Pos2], w: f32) -> Vec<eframe::egui::Rect> {
-    use eframe::egui::{pos2, Rect};
-    let mut runs = unit_runs(pts);
-    let w = w.max(1.0).round();
-    if w != 1.0 {
-        // The pen: each run grown to `w` x `w` and moved to centre it (one pass over the runs, not the segments: the
-        // per-segment loop is the hot path and stays as it was).
-        let off = ((w - 1.0) / 2.0).floor();
-        for r in &mut runs {
-            *r = Rect::from_min_max(pos2(r.min.x - off, r.min.y - off), pos2(r.max.x - off + (w - 1.0), r.max.y - off + (w - 1.0)));
-        }
-    }
-    runs
-}
-
-/// The runs of the 1 px line: `[x, x + 1) × [y0, y1 + 1)`.
-fn unit_runs(pts: &[eframe::egui::Pos2]) -> Vec<eframe::egui::Rect> {
-    use eframe::egui::{pos2, Rect};
-    // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
-    let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
     let mut runs = Vec::new();
-    let mut cur: Option<(i64, i64, i64)> = None;
-    let mut span = |x: i64, a: i64, b: i64, runs: &mut Vec<Rect>| {
-        let (a, b) = (a.min(b), a.max(b));
-        match &mut cur {
-            Some((cx, lo, hi)) if *cx == x && a <= *hi + 1 && b >= *lo - 1 => {
-                *lo = (*lo).min(a);
-                *hi = (*hi).max(b);
-            }
-            c => {
-                if let Some((cx, lo, hi)) = c.take() {
-                    runs.push(Rect::from_min_max(pos2(cx as f32, lo as f32), pos2(cx as f32 + 1.0, hi as f32 + 1.0)));
-                }
-                *c = Some((x, a, b));
-            }
+    let mut pen = RunPen::new(w, ppp);
+    let mut out = |r| runs.push(r);
+    pts.iter().for_each(|&p| pen.line_to(p, &mut out));
+    pen.lift(&mut out);
+    runs
+}
+
+/// The pen of the aliased polyline (`aliased_runs` has its rules), moved from vertex to vertex: each run goes out as
+/// soon as it is whole, so a curve of any length needs no list of its points. On a screen of `ppp` device pixels a point
+/// (egui's fractional scale off Windows, #383) the vertices are on whole device pixels, the runs one device pixel wide
+/// and the pen `w` points rounded to whole device pixels, all given back in points: every edge on a device pixel's edge,
+/// as crisp as at one pixel a point.
+pub struct RunPen {
+    ppp: f32,
+    /// The pen in device pixels, and how far it starts before the 1 px line's pixel.
+    w: f32,
+    off: f32,
+    /// The last vertex and the open run (its column, its first and last row), in device pixels.
+    last: Option<(i64, i64)>,
+    run: Option<(i64, i64, i64)>,
+}
+
+impl RunPen {
+    pub fn new(w: f32, ppp: f32) -> RunPen {
+        let w = (w * ppp).round().max(1.0);
+        RunPen { ppp, w, off: ((w - 1.0) / 2.0).floor(), last: None, run: None }
+    }
+
+    /// Draws the segment from the last vertex to `p`, its end pixel left out; after [`RunPen::lift`] (or at first) only
+    /// goes to `p`.
+    #[inline]
+    pub fn line_to(&mut self, p: eframe::egui::Pos2, out: &mut impl FnMut(eframe::egui::Rect)) {
+        let to = ((p.x * self.ppp).round() as i64, (p.y * self.ppp).round() as i64);
+        let Some(from) = self.last.replace(to) else { return };
+        if from.0 != to.0 {
+            self.segment(from, to, out);
+        } else if from.1 != to.1 {
+            // Within one column (most segments of a long record): what `segment` comes to there, without its divisions.
+            self.span(from.0, from.1, to.1 - (to.1 - from.1).signum(), out);
         }
-    };
-    for w in pts.windows(2) {
-        let (x0, y0) = (w[0].x.round() as i64, w[0].y.round() as i64);
-        let (x1, y1) = (w[1].x.round() as i64, w[1].y.round() as i64);
+    }
+
+    /// Ends the line: the next vertex begins another.
+    pub fn lift(&mut self, out: &mut impl FnMut(eframe::egui::Rect)) {
+        self.last = None;
+        self.end_run(out);
+    }
+
+    /// The pixels of one segment between columns: rounded along its major axis.
+    fn segment(&mut self, (x0, y0): (i64, i64), (x1, y1): (i64, i64), out: &mut impl FnMut(eframe::egui::Rect)) {
+        // Round half up: ⌊(2a + b) / 2b⌋, b > 0.
+        let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
         let (dx, dy) = (x1 - x0, y1 - y0);
-        let n = dx.abs().max(dy.abs());
-        if n == 0 {
-            continue;
-        }
+        let (adx, n) = (dx.abs(), dx.abs().max(dy.abs()));
         let y_at = |s: i64| y0 + dy.signum() * rhu(dy.abs() * s, n);
-        if dy.abs() > dx.abs() {
+        if dy.abs() > adx {
             // Y-major: in each column a contiguous range of steps.
-            let adx = dx.abs();
             for k in 0..=adx {
                 let lo = if k == 0 { 0 } else { ((2 * k - 1) * n).div_euclid(2 * adx) + i64::from(((2 * k - 1) * n).rem_euclid(2 * adx) != 0) };
-                let hi = if adx == 0 { n - 1 } else { (((2 * k + 1) * n).div_euclid(2 * adx) + i64::from(((2 * k + 1) * n).rem_euclid(2 * adx) != 0) - 1).min(n - 1) };
+                let hi = (((2 * k + 1) * n).div_euclid(2 * adx) + i64::from(((2 * k + 1) * n).rem_euclid(2 * adx) != 0) - 1).min(n - 1);
                 if lo <= hi {
-                    span(x0 + dx.signum() * k, y_at(lo), y_at(hi), &mut runs);
+                    self.span(x0 + dx.signum() * k, y_at(lo), y_at(hi), out);
                 }
             }
         } else {
             for s in 0..n {
-                span(x0 + dx.signum() * s, y_at(s), y_at(s), &mut runs);
+                self.span(x0 + dx.signum() * s, y_at(s), y_at(s), out);
             }
         }
     }
-    span(i64::MIN, 0, 0, &mut runs);
-    runs
+
+    /// The rows from `a` to `b` of column `x`: they join the open run when they touch it.
+    #[inline]
+    fn span(&mut self, x: i64, a: i64, b: i64, out: &mut impl FnMut(eframe::egui::Rect)) {
+        let (a, b) = (a.min(b), a.max(b));
+        match &mut self.run {
+            Some((cx, lo, hi)) if *cx == x && a <= *hi + 1 && b >= *lo - 1 => {
+                *lo = (*lo).min(a);
+                *hi = (*hi).max(b);
+            }
+            _ => {
+                self.end_run(out);
+                self.run = Some((x, a, b));
+            }
+        }
+    }
+
+    /// The open run as the pen draws it: `[x, x + 1) × [lo, hi + 1)` grown to the pen's square and moved to centre it.
+    fn end_run(&mut self, out: &mut impl FnMut(eframe::egui::Rect)) {
+        use eframe::egui::{pos2, Rect};
+        if let Some((x, lo, hi)) = self.run.take() {
+            let (off, grow) = (self.off, self.w - 1.0);
+            let r = Rect::from_min_max(pos2(x as f32 - off, lo as f32 - off), pos2(x as f32 + 1.0 - off + grow, hi as f32 + 1.0 - off + grow));
+            out(Rect::from_min_max(r.min / self.ppp, r.max / self.ppp));
+        }
+    }
 }
 
 /// What the digital painter draws, x relative to leftW: the
