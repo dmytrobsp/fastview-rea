@@ -13,7 +13,11 @@ use std::collections::{BTreeSet, HashMap};
 pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
+mod computed;
 mod groups;
+pub use computed::ComputedChans;
+#[cfg(test)]
+pub use computed::SeriesRange;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
@@ -941,7 +945,7 @@ pub struct Doc {
     /// Horizontal visors ГВ1 / ГВ2, each on one analog channel's scale.
     pub hviz: [HVizir; 2],
     pub chans: Vec<ChanView>,
-    pub computed: Vec<Computed>,
+    pub computed: ComputedChans,
     /// Text sections (HDR/INF/SET) of a record opened from a `.cff`, written
     /// back when it is saved as `.cff`.
     pub cff: fvb_core::comtrade::CffSections,
@@ -1149,7 +1153,7 @@ impl Doc {
             v1_placed: false,
             hviz: [HVizir::default(); 2],
             chans,
-            computed: Vec::new(),
+            computed: Default::default(),
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
@@ -1885,7 +1889,7 @@ impl UndoStep {
 pub struct DocSnapshot {
     pub osc: Oscillogram,
     pub chans: Vec<ChanView>,
-    pub computed: Vec<Computed>,
+    pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
     pub selection: BTreeSet<ChanKey>,
     pub digital_visible: Vec<bool>,

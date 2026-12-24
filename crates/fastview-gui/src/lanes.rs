@@ -1216,7 +1216,10 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
 fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
     let finite = |k: &ChanKey| match k {
         Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
-        Lane::Computed(j) if doc.pending_of(*j).is_none() => doc.computed[*j].shown_series().iter().any(|v| v.is_finite()),
+        Lane::Computed(j) if doc.pending_of(*j).is_none() => {
+            let (lo, hi) = doc.computed.shown_range(*j).finite;
+            lo <= hi
+        }
         _ => true,
     };
     if r.members.iter().any(finite) {
@@ -1411,12 +1414,12 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
         }
         // A pasted channel's own samples.
         Lane::Computed(i) => match doc.pending_of(i).map(|p| &p.pasted.channel) {
-            Some(Ok(_)) => doc.computed[i].own_series().iter().for_each(|&v| take(v)),
+            Some(Ok(_)) => (lo, hi) = doc.computed.own_range(i).all,
             Some(Err(_)) => return (0.0, 1.0),
             // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
             // out of it and a lane of none has the flat range (#243).
-            None => doc.computed[i].shown_series().iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
+            None => (lo, hi) = doc.computed.shown_range(i).finite,
         },
         Lane::Digital(_) => return (0.0, 1.0),
     }
@@ -1446,8 +1449,7 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
         Lane::Analog(i) => chan_range(doc, i),
         Lane::Computed(j) => {
-            let v = doc.computed[j].shown_series().iter().copied().filter(|v| v.is_finite());
-            let (lo, hi) = v.fold((f64::INFINITY, f64::NEG_INFINITY), |(l, h), x| (l.min(x), h.max(x)));
+            let (lo, hi) = doc.computed.shown_range(j).finite;
             if lo > hi {
                 (0.0, 0.0)
             } else {
@@ -3627,11 +3629,8 @@ pub(crate) fn lane_stats(
             let n_own = doc.computed_period(*i);
             // Value and Max / Min from the display cache (mode, invert, DC).
             let series = |k: usize| c.shown(k);
-            let (mut mx, mut mn) = (f64::MIN, f64::MAX);
-            for &v in c.shown_series() {
-                mx = mx.max(v);
-                mn = mn.min(v);
-            }
+            let (lo, hi) = doc.computed.shown_range(*i).all;
+            let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
             let corr = doc.computed_corr(*i);
             // The uncorrected A1 carries the record's harmonic-1 gain.
             let gain = if corr.is_some() { 1.0 } else { doc.osc.harmonic1_gain };
@@ -3651,8 +3650,8 @@ pub(crate) fn lane_stats(
                 let rms = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p, 1));
                 let a1 = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::fundamental_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p) * gain);
                 let val = t.value_at(k_main, len, &|m| c.own_shown(m));
-                let finite = c.own_series().iter().copied().filter(|v| v.is_finite());
-                let (mx, mn) = finite.fold((f64::MIN, f64::MAX), |(hi, lo), v| (hi.max(v), lo.min(v)));
+                let (lo, hi) = doc.computed.own_range(*i).finite;
+                let (mx, mn) = (hi.max(f64::MIN), lo.min(f64::MAX));
                 let unit = if c.adc_counts { fvb_core::units::Shown::default() } else { fvb_core::units::Shown::computed(&c.unit) };
                 return (c.name.clone(), unit, c.color, mx, mn, rms, a1, val);
             }
