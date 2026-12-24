@@ -466,8 +466,8 @@ fn a_formula_lanes_range_follows_the_settings_file() {
 }
 
 /// #496: the rule under all of the above: whatever reaches the list or a channel mutably forgets the ranges, so a way to
-/// change a series that is written tomorrow is safe too. (No way around the borrow: a channel has nothing that changes
-/// through a shared reference, or it would not be `Sync`.)
+/// change a series that is written tomorrow is safe too. (Nothing in a channel changes through a shared reference. The
+/// `Sync` below fails for a `Cell` or a `RefCell` put into one; a lock or an atomic it would not notice.)
 #[test]
 fn any_mutable_access_forgets_the_kept_ranges() {
     fn sync<T: Sync>() {}
