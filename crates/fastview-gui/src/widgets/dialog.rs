@@ -215,92 +215,169 @@ impl<'o> Dlg<'o> {
     }
 
     pub fn show<R>(self, ctx: &egui::Context, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> Option<egui::InnerResponse<Option<R>>> {
-        let Dlg { mut win, id, title, nudge, mut owner, sysmenu, open, tool, margin } = self;
+        let Dlg { win, id, title, nudge, owner, sysmenu, open, tool, margin } = self;
         if open.as_deref() == Some(&false) {
             return None;
         }
-        // The dialogs shown, in drawing order, this pass and the last. A
-        // message box with no owner given is centred on the dialog shown
-        // last before it (Windows centres a MessageBox on its owner, the
-        // active window — e.g. «Неправильне ім'я каналу.» over «Додати
-        // нову формулу», off the screen's centre).
-        let seen_id = egui::Id::new("fv_dlg_seen");
-        let pass = ctx.cumulative_pass_nr();
-        let prev_shown: Vec<egui::Id> = ctx.data_mut(|d| {
-            let v: &mut (u64, Vec<egui::Id>, Vec<egui::Id>) = d.get_temp_mut_or_default(seen_id);
-            if v.0 != pass {
-                v.2 = std::mem::take(&mut v.1);
-                v.0 = pass;
-            }
-            v.1.push(id);
-            v.2.clone()
+        let owner = register_shown(ctx, id, owner);
+        let (win, fresh) = place(ctx, win, id, owner, nudge);
+        let owns_shown = owns_another(ctx, id, owner);
+        DialogKeys::take(ctx, id, fresh, owns_shown).handle(ctx);
+        // The DWM shadow, its look approximated.
+        let shadow = egui::epaint::Shadow { offset: Vec2::new(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(60) };
+        // The border blends over what lies behind the window: the fill is
+        // painted inside it.
+        let frame = egui::Frame::none().inner_margin(1.0).shadow(shadow);
+        let mut close = false;
+        let r = win.title_bar(false).collapsible(false).frame(frame).show(ctx, |ui| {
+            // The client's fill, under the content (set once its size is known).
+            let face = ui.painter().add(egui::Shape::Noop);
+            let font = ui.fonts(|f| super::text::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
+            let tw = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), Color32::BLACK).size().x);
+            let spacing = ui.spacing().item_spacing;
+            ui.spacing_mut().item_spacing = Vec2::ZERO;
+            let (cap, _) = ui.allocate_exact_size(Vec2::new(crate::dpi::s(8.0) + tw + crate::dpi::s(if tool { 36.0 } else { 56.0 }), caption_h()), egui::Sense::hover());
+            ui.spacing_mut().item_spacing = spacing;
+            let msg_before = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass")));
+            let outer_dlg = ui.ctx().data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_cur_dlg"))).flatten();
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), Some(id)));
+            let inner = client(ui, id, margin, add_contents);
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), outer_dlg));
+            // Inactive under a message box (not the box's own window) or a
+            // dialog it owns: the caption's text and ✕ grey.
+            let holds_msg = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))) != msg_before;
+            ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_is_msg"), holds_msg));
+            let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg) || attention_now(ui.ctx());
+            let full = ui.min_rect();
+            let cap = Rect::from_min_max(Pos2::new(full.left(), cap.top()), Pos2::new(full.right(), cap.bottom()));
+            paint_frame(ui.painter(), face, full, cap, &title, font, inactive);
+            close = caption_input(ui, id, full, cap, sysmenu, inactive);
+            inner
         });
-        let is_msg = |ctx: &egui::Context, d: egui::Id| ctx.data(|m| m.get_temp::<bool>(d.with("fv_is_msg"))).unwrap_or(false);
-        if owner.is_none() && is_msg(ctx, id) {
-            owner = prev_shown.iter().rev().find(|&&d| d != id && !is_msg(ctx, d)).copied();
-        }
-        // Centred at every opening (a dialog opened again is placed
-        // anew), from the window's measured size — for its first frames
-        // after it appears (egui's own pivot placement rounds half-way
-        // positions by the size it had a frame before); movable after.
-        let key = id.with("fv_dlg_placed");
-        let frame = ctx.cumulative_pass_nr();
-        let size = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
-        // (the last frame shown, its size, whether the size has settled)
-        let prev: Option<(u64, Option<Vec2>, bool)> = ctx.data(|d| d.get_temp(key));
-        let settled = match prev {
-            Some((last, prev_size, settled)) if last + 1 == frame => settled || (size.is_some() && size == prev_size),
-            _ => false,
-        };
-        if let Some(size) = size {
-            // egui keeps the pivot's position: once placed, the left-top.
-            win = win.pivot(egui::Align2::LEFT_TOP);
-            if !settled {
-                // The window rect is centred on its owner's, both
-                // holding Windows 11's invisible 2 px frame left, right and
-                // below the visible one: the owner's centre is
-                // (⌊(l + r)/2⌋, ⌊(t + b + 2)/2⌋) of its visible rect (r, b
-                // exclusive), the maximised main window's the screen's
-                // centre; the visible left-top (cx − ⌊(w + 4)/2⌋ + 2,
-                // cy − ⌊(h + 2)/2⌋). Measured: the channel, ratio and record-parameter
-                // dialogs at (1101, 306), (1023, 475), (1019, 457) about (1280, 696); the
-                // add-formula dialog on «Швидкий аналіз» (1016–1688 × 317–1036) at (1038, 411).
-                let o = owner.and_then(|o| ctx.memory(|m| m.area_rect(o)));
-                let (cx, cy) = match o {
-                    Some(o) => (((o.left() + o.right()) / 2.0).floor(), ((o.top() + o.bottom() + 2.0) / 2.0).floor()),
-                    None => {
-                        let s = ctx.screen_rect();
-                        (((s.left() + s.right()) / 2.0).floor(), ((s.top() + s.bottom()) / 2.0).floor())
-                    }
-                };
-                let at = Pos2::new(cx - ((size.x + 4.0) / 2.0).floor() + 2.0, cy - ((size.y + 2.0) / 2.0).floor());
-                win = win.current_pos(work_area_fit(at + nudge, size, ctx.screen_rect()));
+        if close {
+            if let Some(o) = open {
+                *o = false;
             }
         }
-        ctx.data_mut(|d| d.insert_temp(key, (frame, size, settled)));
-        // A dialog moves by its caption only (Windows): egui's own dragging
-        // of a window by its background is off; a caption drag keeps the
-        // place it reached until the dialog is opened anew.
-        let moved_key = id.with("fv_dlg_moved");
-        if prev.is_none_or(|(last, _, _)| last + 1 != frame) {
-            ctx.data_mut(|d| d.remove::<Pos2>(moved_key));
+        r
+    }
+}
+
+/// `id` joins the dialogs shown in this pass; its owner: the one it was given, else, for a message box, the dialog
+/// shown last before it.
+fn register_shown(ctx: &egui::Context, id: egui::Id, mut owner: Option<egui::Id>) -> Option<egui::Id> {
+    // The dialogs shown, in drawing order, this pass and the last. A
+    // message box with no owner given is centred on the dialog shown
+    // last before it (Windows centres a MessageBox on its owner, the
+    // active window — e.g. «Неправильне ім'я каналу.» over «Додати
+    // нову формулу», off the screen's centre).
+    let seen_id = egui::Id::new("fv_dlg_seen");
+    let pass = ctx.cumulative_pass_nr();
+    let prev_shown: Vec<egui::Id> = ctx.data_mut(|d| {
+        let v: &mut (u64, Vec<egui::Id>, Vec<egui::Id>) = d.get_temp_mut_or_default(seen_id);
+        if v.0 != pass {
+            v.2 = std::mem::take(&mut v.1);
+            v.0 = pass;
         }
-        if let Some(at) = ctx.data(|d| d.get_temp::<Pos2>(moved_key)) {
-            win = win.current_pos(at);
+        v.1.push(id);
+        v.2.clone()
+    });
+    let is_msg = |ctx: &egui::Context, d: egui::Id| ctx.data(|m| m.get_temp::<bool>(d.with("fv_is_msg"))).unwrap_or(false);
+    if owner.is_none() && is_msg(ctx, id) {
+        owner = prev_shown.iter().rev().find(|&&d| d != id && !is_msg(ctx, d)).copied();
+    }
+    owner
+}
+
+/// The window at its place: centred on its owner until its size has settled, then where its caption was dragged to.
+/// And whether the dialog was opened anew (it was not shown in the last pass).
+fn place(ctx: &egui::Context, mut win: egui::Window<'static>, id: egui::Id, owner: Option<egui::Id>, nudge: Vec2) -> (egui::Window<'static>, bool) {
+    // Centred at every opening (a dialog opened again is placed
+    // anew), from the window's measured size — for its first frames
+    // after it appears (egui's own pivot placement rounds half-way
+    // positions by the size it had a frame before); movable after.
+    let key = id.with("fv_dlg_placed");
+    let frame = ctx.cumulative_pass_nr();
+    let size = ctx.memory(|m| m.area_rect(id)).map(|r| r.size());
+    // (the last frame shown, its size, whether the size has settled)
+    let prev: Option<(u64, Option<Vec2>, bool)> = ctx.data(|d| d.get_temp(key));
+    let settled = match prev {
+        Some((last, prev_size, settled)) if last + 1 == frame => settled || (size.is_some() && size == prev_size),
+        _ => false,
+    };
+    if let Some(size) = size {
+        // egui keeps the pivot's position: once placed, the left-top.
+        win = win.pivot(egui::Align2::LEFT_TOP);
+        if !settled {
+            // The window rect is centred on its owner's, both
+            // holding Windows 11's invisible 2 px frame left, right and
+            // below the visible one: the owner's centre is
+            // (⌊(l + r)/2⌋, ⌊(t + b + 2)/2⌋) of its visible rect (r, b
+            // exclusive), the maximised main window's the screen's
+            // centre; the visible left-top (cx − ⌊(w + 4)/2⌋ + 2,
+            // cy − ⌊(h + 2)/2⌋). Measured: the channel, ratio and record-parameter
+            // dialogs at (1101, 306), (1023, 475), (1019, 457) about (1280, 696); the
+            // add-formula dialog on «Швидкий аналіз» (1016–1688 × 317–1036) at (1038, 411).
+            let o = owner.and_then(|o| ctx.memory(|m| m.area_rect(o)));
+            let (cx, cy) = match o {
+                Some(o) => (((o.left() + o.right()) / 2.0).floor(), ((o.top() + o.bottom() + 2.0) / 2.0).floor()),
+                None => {
+                    let s = ctx.screen_rect();
+                    (((s.left() + s.right()) / 2.0).floor(), ((s.top() + s.bottom()) / 2.0).floor())
+                }
+            };
+            let at = Pos2::new(cx - ((size.x + 4.0) / 2.0).floor() + 2.0, cy - ((size.y + 2.0) / 2.0).floor());
+            win = win.current_pos(work_area_fit(at + nudge, size, ctx.screen_rect()));
         }
-        let win = win.movable(false);
-        // A dialog owning another shown is inactive (this pass or the last).
-        if let Some(o) = owner {
-            ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_dlg_owner").with(o), frame));
-        }
-        let owns_shown = ctx.data(|d| d.get_temp::<u64>(egui::Id::new("fv_dlg_owner").with(id))).is_some_and(|p| p + 1 >= frame);
-        // The keyboard as Windows' dialog manager handles it. The controls
-        // register their tab stops as they are drawn (`tab_stop`); the
-        // ring of the last pass is the dialog's tab order. With no control
-        // focused the first stop holds the focus (as the dialog's initial
-        // focus). The focus cues start as the last input left them and
-        // show from the first Tab or Alt.
-        let fresh = prev.is_none_or(|(last, _, _)| last + 1 != frame);
+    }
+    ctx.data_mut(|d| d.insert_temp(key, (frame, size, settled)));
+    // A dialog moves by its caption only (Windows): egui's own dragging
+    // of a window by its background is off; a caption drag keeps the
+    // place it reached until the dialog is opened anew.
+    let moved_key = id.with("fv_dlg_moved");
+    let fresh = prev.is_none_or(|(last, _, _)| last + 1 != frame);
+    if fresh {
+        ctx.data_mut(|d| d.remove::<Pos2>(moved_key));
+    }
+    if let Some(at) = ctx.data(|d| d.get_temp::<Pos2>(moved_key)) {
+        win = win.current_pos(at);
+    }
+    (win.movable(false), fresh)
+}
+
+/// A dialog owning another shown is inactive (this pass or the last).
+fn owns_another(ctx: &egui::Context, id: egui::Id, owner: Option<egui::Id>) -> bool {
+    let frame = ctx.cumulative_pass_nr();
+    if let Some(o) = owner {
+        ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_dlg_owner").with(o), frame));
+    }
+    ctx.data(|d| d.get_temp::<u64>(egui::Id::new("fv_dlg_owner").with(id))).is_some_and(|p| p + 1 >= frame)
+}
+
+/// The keyboard as Windows' dialog manager handles it. The controls
+/// register their tab stops as they are drawn (`tab_stop`); the
+/// ring of the last pass is the dialog's tab order. With no control
+/// focused the first stop holds the focus (as the dialog's initial
+/// focus). The focus cues start as the last input left them and
+/// show from the first Tab or Alt.
+struct DialogKeys {
+    id: egui::Id,
+    /// This pass.
+    frame: u64,
+    /// The tab stops of the last pass, in the tab order.
+    ring: Vec<(egui::Id, StopKind)>,
+    /// Its controls as the arrows see them.
+    items: Vec<(egui::Id, GroupKind, bool, bool)>,
+    /// The focus cues show.
+    cues: bool,
+    /// Under no message box and no dialog it owns: the keys are its.
+    active: bool,
+}
+
+impl DialogKeys {
+    /// The dialog's keyboard as this pass begins: the last pass's tab order taken, this pass's begun empty.
+    fn take(ctx: &egui::Context, id: egui::Id, fresh: bool, owns_shown: bool) -> DialogKeys {
+        let frame = ctx.cumulative_pass_nr();
         let ring_key = id.with("fv_tab_ring");
         let ring: Vec<(egui::Id, StopKind)> = ctx.data_mut(|d| {
             let r: &mut Ring = d.get_temp_mut_or_default(ring_key);
@@ -320,23 +397,41 @@ impl<'o> Dlg<'o> {
             r.prev.clone()
         });
         let items = ctx.data(|d| d.get_temp::<Ring>(ring_key)).map(|r| r.prev_items).unwrap_or_default();
-        let cues_key = id.with("fv_cues");
-        let mut cues = if fresh { ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_last_input_key"))).unwrap_or(false) } else { ctx.data(|d| d.get_temp::<bool>(cues_key)).unwrap_or(false) };
+        let cues = if fresh { ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_last_input_key"))).unwrap_or(false) } else { ctx.data(|d| d.get_temp::<bool>(id.with("fv_cues"))).unwrap_or(false) };
         let was_msg = ctx.data(|d| d.get_temp::<bool>(id.with("fv_is_msg"))).unwrap_or(false);
         let active = !owns_shown && (was_msg || !under_message(ctx));
-        // Inactive under a box or a dialog it owns, its focus is the other
-        // window's: kept aside, and given back once active again (Win32
-        // restores the focus it had).
-        let saved_key = id.with("fv_saved_focus");
-        let mine = |f: &egui::Id| ring.iter().any(|s| s.0 == *f);
+        DialogKeys { id, frame, ring, items, cues, active }
+    }
+
+    /// The pass's keys: the focus kept aside or given back, then, while the dialog is active, Tab, the arrows and Enter.
+    fn handle(mut self, ctx: &egui::Context) {
+        self.keep_focus(ctx);
+        if self.active {
+            let (alt, enter) = ctx.input(|i| (i.modifiers.alt, i.key_pressed(egui::Key::Enter) && i.modifiers.is_none()));
+            self.cues |= alt;
+            self.tabs(ctx);
+            self.arrows(ctx);
+            if enter {
+                self.enter_to_button(ctx);
+            }
+        }
+        ctx.data_mut(|d| d.insert_temp(self.id.with("fv_cues"), self.cues));
+    }
+
+    /// Inactive under a box or a dialog it owns, its focus is the other
+    /// window's: kept aside, and given back once active again (Win32
+    /// restores the focus it had).
+    fn keep_focus(&self, ctx: &egui::Context) {
+        let saved_key = self.id.with("fv_saved_focus");
+        let mine = |f: &egui::Id| self.ring.iter().any(|s| s.0 == *f);
         let focus_here = ctx.memory(|m| m.focused()).filter(mine);
         // Or the focus a message box took from it (`message_box`).
         let taken = ctx.data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took"))).flatten().filter(mine);
-        let focus_here = focus_here.or(taken.filter(|_| !active));
-        if taken.is_some() && !active {
+        let focus_here = focus_here.or(taken.filter(|_| !self.active));
+        if taken.is_some() && !self.active {
             ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took")));
         }
-        if !active {
+        if !self.active {
             if let Some(f) = focus_here {
                 ctx.data_mut(|d| d.insert_temp(saved_key, Some(f)));
                 ctx.memory_mut(|m| m.surrender_focus(f));
@@ -346,190 +441,184 @@ impl<'o> Dlg<'o> {
                 ctx.memory_mut(|m| m.request_focus(f));
             }
         }
-        if active {
-            let (alt, enter) = ctx.input(|i| (i.modifiers.alt, i.key_pressed(egui::Key::Enter) && i.modifiers.is_none()));
-            cues |= alt;
-            // The Tab presses kept from egui for this pass (`take_dialog_tabs`).
-            let tabs = ctx.data_mut(|d| d.remove_temp::<(u64, Vec<bool>)>(egui::Id::new("fv_tabs"))).filter(|(p, _)| p + 1 >= frame).map(|t| t.1).unwrap_or_default();
-            for back in tabs {
-                if ring.is_empty() {
-                    break;
-                }
-                let n = ring.len();
-                let cur = focused_stop(ctx, &ring).and_then(|f| ring.iter().position(|s| s.0 == f)).unwrap_or(0);
-                let mut next = ring[if back { (cur + n - 1) % n } else { (cur + 1) % n }].0;
-                // From a control with no tab stop (the page list, a progress bar) the dialog manager
-                // starts at that control: the next / previous stop after it in the template's order.
-                let focus = ctx.memory(|m| m.focused());
-                let at_end = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(id.with("fv_tab_end"))).filter(|(p, _)| p + 2 >= ctx.cumulative_pass_nr()).map(|e| e.1);
-                if focus.is_some() && focus == at_end {
-                    next = ring[if back { n - 1 } else { 0 }].0;
-                } else if let Some(at) = focus.filter(|f| !ring.iter().any(|s| s.0 == *f)).and_then(|f| items.iter().position(|s| s.0 == f)) {
-                    let m = items.len();
-                    if let Some(id) = (1..m).map(|i| items[if back { (at + m - i) % m } else { (at + i) % m }].0).find(|id| ring.iter().any(|s| s.0 == *id)) {
-                        next = id;
-                    }
-                }
-                ctx.memory_mut(|m| m.request_focus(next));
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tabbed_to"), (next, frame)));
-                ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (next, frame)));
-                cues = true;
+    }
+
+    /// The Tab presses kept from egui for this pass (`take_dialog_tabs`).
+    fn tabs(&mut self, ctx: &egui::Context) {
+        let frame = self.frame;
+        let tabs = ctx.data_mut(|d| d.remove_temp::<(u64, Vec<bool>)>(egui::Id::new("fv_tabs"))).filter(|(p, _)| p + 1 >= frame).map(|t| t.1).unwrap_or_default();
+        for back in tabs {
+            if self.ring.is_empty() {
+                break;
             }
-            // The arrows along the focused control's group.
-            let on = ctx.memory(|m| m.focused()).and_then(|f| items.iter().position(|s| s.0 == f && s.1 != GroupKind::Other));
-            if let Some(mut at) = on {
-                for key in take_arrows(ctx) {
-                    at = group_step(&items, at, matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowUp));
-                    let (to, kind, ..) = items[at];
-                    ctx.memory_mut(|m| m.request_focus(to));
-                    ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (to, frame)));
-                    if kind == GroupKind::Radio {
-                        ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_arrow_click"), (to, frame)));
-                    }
-                    cues = true;
-                }
+            let next = self.next_stop(ctx, back);
+            ctx.memory_mut(|m| m.request_focus(next));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tabbed_to"), (next, frame)));
+            ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (next, frame)));
+            self.cues = true;
+        }
+    }
+
+    /// The stop a Tab (`back`: Shift+Tab) goes to; the ring is not empty.
+    fn next_stop(&self, ctx: &egui::Context, back: bool) -> egui::Id {
+        let (ring, items) = (&self.ring, &self.items);
+        let n = ring.len();
+        let cur = focused_stop(ctx, ring).and_then(|f| ring.iter().position(|s| s.0 == f)).unwrap_or(0);
+        let mut next = ring[if back { (cur + n - 1) % n } else { (cur + 1) % n }].0;
+        // From a control with no tab stop (the page list, a progress bar) the dialog manager
+        // starts at that control: the next / previous stop after it in the template's order.
+        let focus = ctx.memory(|m| m.focused());
+        let at_end = ctx.data(|d| d.get_temp::<(u64, egui::Id)>(self.id.with("fv_tab_end"))).filter(|(p, _)| p + 2 >= ctx.cumulative_pass_nr()).map(|e| e.1);
+        if focus.is_some() && focus == at_end {
+            next = ring[if back { n - 1 } else { 0 }].0;
+        } else if let Some(at) = focus.filter(|f| !ring.iter().any(|s| s.0 == *f)).and_then(|f| items.iter().position(|s| s.0 == f)) {
+            let m = items.len();
+            if let Some(id) = (1..m).map(|i| items[if back { (at + m - i) % m } else { (at + i) % m }].0).find(|id| ring.iter().any(|s| s.0 == *id)) {
+                next = id;
             }
-            // Enter on a focused push button presses that button, not the
-            // default one: egui's keyboard click (Space), unseen by the
-            // dialog's own Enter.
-            let on_button = ctx.memory(|m| m.focused()).is_some_and(|f| ring.iter().any(|s| s.0 == f && s.1 == StopKind::Button));
-            if enter && on_button {
-                ctx.input_mut(|i| {
-                    for e in &mut i.events {
-                        if let egui::Event::Key { key, pressed: true, .. } = e {
-                            if *key == egui::Key::Enter {
-                                *key = egui::Key::Space;
-                            }
+        }
+        next
+    }
+
+    /// The arrows along the focused control's group.
+    fn arrows(&mut self, ctx: &egui::Context) {
+        let (items, frame) = (&self.items, self.frame);
+        let on = ctx.memory(|m| m.focused()).and_then(|f| items.iter().position(|s| s.0 == f && s.1 != GroupKind::Other));
+        if let Some(mut at) = on {
+            for key in take_arrows(ctx) {
+                at = group_step(items, at, matches!(key, egui::Key::ArrowLeft | egui::Key::ArrowUp));
+                let (to, kind, ..) = items[at];
+                ctx.memory_mut(|m| m.request_focus(to));
+                ctx.data_mut(|d| d.insert_temp(egui::Id::new(KEY_FOCUS_MOVED), (to, frame)));
+                if kind == GroupKind::Radio {
+                    ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_arrow_click"), (to, frame)));
+                }
+                self.cues = true;
+            }
+        }
+    }
+
+    /// Enter on a focused push button presses that button, not the
+    /// default one: egui's keyboard click (Space), unseen by the
+    /// dialog's own Enter.
+    fn enter_to_button(&self, ctx: &egui::Context) {
+        let on_button = ctx.memory(|m| m.focused()).is_some_and(|f| self.ring.iter().any(|s| s.0 == f && s.1 == StopKind::Button));
+        if on_button {
+            ctx.input_mut(|i| {
+                for e in &mut i.events {
+                    if let egui::Event::Key { key, pressed: true, .. } = e {
+                        if *key == egui::Key::Enter {
+                            *key = egui::Key::Space;
                         }
                     }
-                });
-            }
+                }
+            });
         }
-        ctx.data_mut(|d| d.insert_temp(cues_key, cues));
-        // The DWM shadow, its look approximated.
-        let shadow = egui::epaint::Shadow { offset: Vec2::new(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(60) };
-        // The border blends over what lies behind the window: the fill is
-        // painted inside it.
-        let frame = egui::Frame::none().inner_margin(1.0).shadow(shadow);
-        let mut close = false;
-        let r = win.title_bar(false).collapsible(false).frame(frame).show(ctx, |ui| {
-            // The client's fill, under the content (set once its size is known).
-            let face = ui.painter().add(egui::Shape::Noop);
-            let font = ui.fonts(|f| super::text::bold_font(f, crate::dpi::font(12.0))).unwrap_or_else(|| egui::FontId::proportional(crate::dpi::font(12.0)));
-            let tw = ui.fonts(|f| f.layout_no_wrap(title.clone(), font.clone(), Color32::BLACK).size().x);
-            let spacing = ui.spacing().item_spacing;
-            ui.spacing_mut().item_spacing = Vec2::ZERO;
-            let (cap, _) = ui.allocate_exact_size(Vec2::new(crate::dpi::s(8.0) + tw + crate::dpi::s(if tool { 36.0 } else { 56.0 }), caption_h()), egui::Sense::hover());
-            ui.spacing_mut().item_spacing = spacing;
-            let msg_before = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass")));
-            let outer_dlg = ui.ctx().data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_cur_dlg"))).flatten();
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), Some(id)));
-            let inner = egui::Frame::none()
-                .inner_margin(egui::Margin::symmetric(margin.x, margin.y))
-                .show(ui, |ui| {
-                    ui.visuals_mut().override_text_color = Some(TEXT);
-                    // A client laid out on its template places every control
-                    // itself: no spacing after any of them.
-                    if margin == Vec2::ZERO {
-                        ui.spacing_mut().item_spacing = Vec2::ZERO;
-                    }
-                    // The templates' MS Shell Dlg 8 (the 8 pt font, 11 px, here Inter).
-                    for st in [egui::TextStyle::Body, egui::TextStyle::Button] {
-                        ui.style_mut().text_styles.insert(st, dlg_font());
-                    }
-                    // A client taller or wider than the work area leaves (a large display scale, a 768 px screen)
-                    // scrolls inside the room there is, so the whole dialog — its caption, its ✕ and, by scrolling,
-                    // every control — stays within the work area (#460). Decided by the client's own size at the last
-                    // frame; a client that fits is laid out as it always was.
-                    let room = Vec2::new(client_room_w(ui.ctx(), margin), client_room(ui.ctx(), margin)).floor();
-                    let size_key = id.with("fv_dlg_client_size");
-                    let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
-                    let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
-                    if over[0] || over[1] {
-                        let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
-                            let r = add_contents(ui);
-                            // The control the keyboard focused this pass (Tab, Shift+Tab, an arrow along a group) scrolls
-                            // into view, at once (no animation). Its id does not depend on the scroll ([`place_id`]), so
-                            // it keeps the focus as it moves. The area's clip reaches past its view by the clip margin:
-                            // the target is widened by as much, so the control comes wholly inside the view. A control
-                            // taller than the view (a long multi-line edit) shows from its top.
-                            let moved = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new(KEY_FOCUS_MOVED))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
-                            if let Some(rect) = moved.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect.expand(ui.visuals().clip_rect_margin)) {
-                                let align = (rect.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
-                                ui.scroll_to_rect_animation(rect, align, egui::style::ScrollAnimation::none());
-                            }
-                            r
-                        });
-                        ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
-                        out.inner
-                    } else {
-                        let at = ui.min_rect().min;
-                        let r = add_contents(ui);
-                        let size = ui.min_rect().max - at;
-                        ui.ctx().data_mut(|d| d.insert_temp(size_key, size));
-                        r
-                    }
-                })
-                .inner;
-            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_cur_dlg"), outer_dlg));
-            // Inactive under a message box (not the box's own window) or a
-            // dialog it owns: the caption's text and ✕ grey.
-            let holds_msg = ui.ctx().data(|d| d.get_temp::<u64>(egui::Id::new("fv_msgbox_pass"))) != msg_before;
-            ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_is_msg"), holds_msg));
-            let inactive = owns_shown || (under_message(ui.ctx()) && !holds_msg) || attention_now(ui.ctx());
-            let full = ui.min_rect();
-            let cap = Rect::from_min_max(Pos2::new(full.left(), cap.top()), Pos2::new(full.right(), cap.bottom()));
-            let p = ui.painter();
-            p.set(face, egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(full.left(), cap.bottom()), full.max), 0.0, WINDOW));
-            p.rect_filled(cap, 0.0, WINDOW);
-            p.hline(cap.left()..=cap.right(), cap.bottom() - 0.5, Stroke::new(1.0f32, BORDER));
-            p.text(Pos2::new(cap.left() + crate::dpi::s(8.0), cap.center().y), egui::Align2::LEFT_CENTER, &title, font, if inactive { off_ink() } else { TEXT });
-            // The border: 1 pt `line` around the client and caption, as lines on
-            // the pixel centres (a 1 px filled rect is feathered twice).
-            let o = full.expand(1.0);
-            let b = Stroke::new(1.0f32, LINE);
-            p.hline(o.left()..=o.right(), o.top() + 0.5, b);
-            p.hline(o.left()..=o.right(), o.bottom() - 0.5, b);
-            p.vline(o.left() + 0.5, o.top() + 1.0..=o.bottom() - 1.0, b);
-            p.vline(o.right() - 0.5, o.top() + 1.0..=o.bottom() - 1.0, b);
-            // The close button (the right border is at o.right() − 1).
-            let rb = o.right() - 1.0;
-            use crate::dpi::s;
-            // Flat: a ✕ of 10 pt in a square cell, the same for a tool window.
-            let cell = cap.height().min(s(28.0));
-            let btn = Rect::from_min_size(Pos2::new(rb - cell - s(4.0), cap.center().y - cell / 2.0), Vec2::splat(cell));
-            let glyph = Rect::from_center_size(btn.center(), Vec2::splat(s(10.0)));
-            let drag = ui.interact(Rect::from_min_max(cap.min, Pos2::new(btn.left(), cap.bottom())), ui.id().with("fv_dlg_caption"), egui::Sense::drag());
-            if drag.dragged() {
-                let to = o.min + drag.drag_delta();
-                ui.ctx().data_mut(|d| d.insert_temp(moved_key, to));
-            }
-            if !sysmenu {
-                return inner;
-            }
-            let resp = ui.interact(btn, ui.id().with("fv_dlg_close"), egui::Sense::click());
-            close = resp.clicked();
-            let (bg, ink) = match (resp.is_pointer_button_down_on(), resp.hovered(), inactive) {
-                (_, _, true) => (None, off_ink()),
-                (true, _, _) => (Some(PRESSED), TEXT),
-                (_, true, _) => (Some(SUNKEN), TEXT),
-                _ => (None, MUTED),
-            };
-            if let Some(bg) = bg {
-                p.rect_filled(btn, radius(), bg);
-            }
-            let st = Stroke::new(1.5f32, ink);
-            p.line_segment([glyph.left_top(), glyph.right_bottom()], st);
-            p.line_segment([glyph.right_top(), glyph.left_bottom()], st);
-            inner
-        });
-        if close {
-            if let Some(o) = open {
-                *o = false;
-            }
-        }
-        r
     }
+}
+
+/// The dialog's client: its contents inside the margin, scrolled when they do not fit the work area.
+fn client<R>(ui: &mut egui::Ui, id: egui::Id, margin: Vec2, add_contents: impl FnOnce(&mut egui::Ui) -> R) -> R {
+    egui::Frame::none()
+        .inner_margin(egui::Margin::symmetric(margin.x, margin.y))
+        .show(ui, |ui| {
+            ui.visuals_mut().override_text_color = Some(TEXT);
+            // A client laid out on its template places every control
+            // itself: no spacing after any of them.
+            if margin == Vec2::ZERO {
+                ui.spacing_mut().item_spacing = Vec2::ZERO;
+            }
+            // The templates' MS Shell Dlg 8 (the 8 pt font, 11 px, here Inter).
+            for st in [egui::TextStyle::Body, egui::TextStyle::Button] {
+                ui.style_mut().text_styles.insert(st, dlg_font());
+            }
+            // A client taller or wider than the work area leaves (a large display scale, a 768 px screen)
+            // scrolls inside the room there is, so the whole dialog — its caption, its ✕ and, by scrolling,
+            // every control — stays within the work area (#460). Decided by the client's own size at the last
+            // frame; a client that fits is laid out as it always was.
+            let room = Vec2::new(client_room_w(ui.ctx(), margin), client_room(ui.ctx(), margin)).floor();
+            let size_key = id.with("fv_dlg_client_size");
+            let last: Option<Vec2> = ui.ctx().data(|d| d.get_temp(size_key));
+            let over = last.map_or([false; 2], |l| [l.x > room.x + 0.5, l.y > room.y + 0.5]);
+            if over[0] || over[1] {
+                let out = egui::ScrollArea::new(over).id_salt("fv_dlg_fit").max_width(room.x).max_height(room.y).auto_shrink([true, true]).show(ui, |ui| {
+                    let r = add_contents(ui);
+                    // The control the keyboard focused this pass (Tab, Shift+Tab, an arrow along a group) scrolls
+                    // into view, at once (no animation). Its id does not depend on the scroll ([`place_id`]), so
+                    // it keeps the focus as it moves. The area's clip reaches past its view by the clip margin:
+                    // the target is widened by as much, so the control comes wholly inside the view. A control
+                    // taller than the view (a long multi-line edit) shows from its top.
+                    let moved = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new(KEY_FOCUS_MOVED))).filter(|(_, p)| *p == ui.ctx().cumulative_pass_nr()).map(|t| t.0);
+                    if let Some(rect) = moved.and_then(|t| ui.ctx().read_response(t)).map(|r| r.rect.expand(ui.visuals().clip_rect_margin)) {
+                        let align = (rect.height() > ui.clip_rect().height()).then_some(egui::Align::TOP);
+                        ui.scroll_to_rect_animation(rect, align, egui::style::ScrollAnimation::none());
+                    }
+                    r
+                });
+                ui.ctx().data_mut(|d| d.insert_temp(size_key, out.content_size));
+                out.inner
+            } else {
+                let at = ui.min_rect().min;
+                let r = add_contents(ui);
+                let size = ui.min_rect().max - at;
+                ui.ctx().data_mut(|d| d.insert_temp(size_key, size));
+                r
+            }
+        })
+        .inner
+}
+
+/// The dialog's frame round `full` (its caption and client): the client's fill in the slot `face`, the caption `cap`
+/// with its title and hairline, the border.
+fn paint_frame(p: &egui::Painter, face: egui::layers::ShapeIdx, full: Rect, cap: Rect, title: &str, font: egui::FontId, inactive: bool) {
+    p.set(face, egui::Shape::rect_filled(Rect::from_min_max(Pos2::new(full.left(), cap.bottom()), full.max), 0.0, WINDOW));
+    p.rect_filled(cap, 0.0, WINDOW);
+    p.hline(cap.left()..=cap.right(), cap.bottom() - 0.5, Stroke::new(1.0f32, BORDER));
+    p.text(Pos2::new(cap.left() + crate::dpi::s(8.0), cap.center().y), egui::Align2::LEFT_CENTER, title, font, if inactive { off_ink() } else { TEXT });
+    // The border: 1 pt `line` around the client and caption, as lines on
+    // the pixel centres (a 1 px filled rect is feathered twice).
+    let o = full.expand(1.0);
+    let b = Stroke::new(1.0f32, LINE);
+    p.hline(o.left()..=o.right(), o.top() + 0.5, b);
+    p.hline(o.left()..=o.right(), o.bottom() - 0.5, b);
+    p.vline(o.left() + 0.5, o.top() + 1.0..=o.bottom() - 1.0, b);
+    p.vline(o.right() - 0.5, o.top() + 1.0..=o.bottom() - 1.0, b);
+}
+
+/// The caption's own controls: its drag moves the dialog, and its close button (`sysmenu`), painted here. Returns a
+/// click on the button.
+fn caption_input(ui: &egui::Ui, id: egui::Id, full: Rect, cap: Rect, sysmenu: bool, inactive: bool) -> bool {
+    use crate::dpi::s;
+    let o = full.expand(1.0);
+    // The close button (the right border is at o.right() − 1).
+    let rb = o.right() - 1.0;
+    // Flat: a ✕ of 10 pt in a square cell, the same for a tool window.
+    let cell = cap.height().min(s(28.0));
+    let btn = Rect::from_min_size(Pos2::new(rb - cell - s(4.0), cap.center().y - cell / 2.0), Vec2::splat(cell));
+    let glyph = Rect::from_center_size(btn.center(), Vec2::splat(s(10.0)));
+    let drag = ui.interact(Rect::from_min_max(cap.min, Pos2::new(btn.left(), cap.bottom())), ui.id().with("fv_dlg_caption"), egui::Sense::drag());
+    if drag.dragged() {
+        let to = o.min + drag.drag_delta();
+        ui.ctx().data_mut(|d| d.insert_temp(id.with("fv_dlg_moved"), to));
+    }
+    if !sysmenu {
+        return false;
+    }
+    let resp = ui.interact(btn, ui.id().with("fv_dlg_close"), egui::Sense::click());
+    let (bg, ink) = match (resp.is_pointer_button_down_on(), resp.hovered(), inactive) {
+        (_, _, true) => (None, off_ink()),
+        (true, _, _) => (Some(PRESSED), TEXT),
+        (_, true, _) => (Some(SUNKEN), TEXT),
+        _ => (None, MUTED),
+    };
+    let p = ui.painter();
+    if let Some(bg) = bg {
+        p.rect_filled(btn, radius(), bg);
+    }
+    let st = Stroke::new(1.5f32, ink);
+    p.line_segment([glyph.left_top(), glyph.right_bottom()], st);
+    p.line_segment([glyph.right_top(), glyph.left_bottom()], st);
+    resp.clicked()
 }
 
 /// The control the dialog's keyboard (Tab, Shift+Tab, an arrow along a group) gave the focus, and the pass: a dialog
