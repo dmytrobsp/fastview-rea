@@ -1930,52 +1930,33 @@ mod tests {
 mod ui_tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::{self, demo_app, event};
 
-    struct Harness {
-        ctx: egui::Context,
-        app: App,
-        t: f64,
-        /// The shapes of the last frame.
-        shapes: Vec<egui::epaint::ClippedShape>,
+    /// The two dialogs, their Tab as the application hands it to them.
+    struct Dialogs;
+
+    impl testkit::Frame for Dialogs {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.channels_window(ctx);
+            app.coef_window(ctx);
+        }
+
+        fn input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+            crate::dialogs::take_dialog_tabs(ctx, raw);
+        }
     }
+
+    type Harness = testkit::Harness<Dialogs>;
 
     impl Harness {
         fn new() -> Harness {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            Harness { ctx: egui::Context::default(), app, t: 0.0, shapes: Vec::new() }
+            Harness::of(demo_app(), Vec2::new(1200.0, 800.0), Dialogs)
         }
 
-        fn frame_mod(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
-            self.t += 0.05;
-            let mut raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
-                time: Some(self.t),
-                events,
-                modifiers,
-                ..Default::default()
-            };
-            // The dialogs' Tab, as the application hands it to them.
-            crate::dialogs::take_dialog_tabs(&self.ctx, &mut raw);
-            let app = &mut self.app;
-            let out = self.ctx.run(raw, |ctx| {
-                app.channels_window(ctx);
-                app.coef_window(ctx);
-            });
-            self.shapes = out.shapes;
-        }
-
-        fn frame(&mut self, events: Vec<egui::Event>) {
-            self.frame_mod(events, Default::default());
-        }
-
+        /// The pointer arrives first: a move and a press in one frame
+        /// would be read as a drag (and move the window).
         fn click_mod(&mut self, pos: Pos2, modifiers: egui::Modifiers) {
-            let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers };
-            // The pointer arrives first: a move and a press in one frame
-            // would be read as a drag (and move the window).
-            self.frame_mod(vec![egui::Event::PointerMoved(pos)], modifiers);
-            self.frame_mod(vec![ev(true)], modifiers);
-            self.frame_mod(vec![ev(false)], modifiers);
+            self.arrive_and_click(pos, egui::PointerButton::Primary, modifiers);
         }
 
         /// Where the channel grid is now (the window settles its size over
@@ -1987,24 +1968,20 @@ mod ui_tests {
         /// A click, then idle frames past the double-click delay (0.3 s).
         fn click(&mut self, pos: Pos2) {
             self.click_mod(pos, Default::default());
-            for _ in 0..7 {
-                self.frame(vec![]);
-            }
+            self.idle(7);
         }
 
         fn ptr(&mut self, pos: Pos2, pressed: Option<bool>, m: egui::Modifiers) {
             let mut ev = vec![egui::Event::PointerMoved(pos)];
             if let Some(pressed) = pressed {
-                ev = vec![egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: m }];
+                ev = vec![event::button_mod(pos, egui::PointerButton::Primary, pressed, m)];
             }
             self.frame_mod(ev, m);
         }
 
         /// Press at `from`, move through the middle to `to`, release there.
         fn drag_mod(&mut self, from: Pos2, to: Pos2, m: egui::Modifiers) {
-            for _ in 0..7 {
-                self.frame(vec![]);
-            }
+            self.idle(7);
             self.ptr(from, None, m);
             self.ptr(from, Some(true), m);
             self.ptr(from.lerp(to, 0.5), None, m);
@@ -2014,7 +1991,7 @@ mod ui_tests {
         }
 
         fn key_mod(&mut self, key: egui::Key, m: egui::Modifiers) {
-            self.frame_mod(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: m }], m);
+            self.frame_mod(vec![event::key_mod(key, m)], m);
             self.frame_mod(vec![], m);
         }
 
@@ -2025,9 +2002,7 @@ mod ui_tests {
         fn coef_open() -> Harness {
             let mut h = Harness::new();
             h.app.dispatch(Command::Coefficients);
-            for _ in 0..7 {
-                h.frame(vec![]);
-            }
+            h.idle(7);
             h
         }
 
@@ -2052,9 +2027,7 @@ mod ui_tests {
 
         fn double_click_mod(&mut self, pos: Pos2, m: egui::Modifiers) {
             // Past the last click's double-click window first (0.3 s).
-            for _ in 0..7 {
-                self.frame(vec![]);
-            }
+            self.idle(7);
             self.click_mod(pos, m);
             self.click_mod(pos, m);
             self.frame_mod(vec![], m);
@@ -2136,7 +2109,7 @@ mod ui_tests {
         assert_eq!((h.app.slots.color_dialog, h.app.slots.color_target), (Some(own), crate::app::ColorTarget::NameOf(ChanKey::Analog(1))), "the dialog on Ub's own colour");
         let new = Color32::from_rgb(200, 0, 100);
         h.app.slots.color_dialog = Some(new);
-        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let enter = event::key(egui::Key::Enter);
         let app = &mut h.app;
         let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
         assert!(h.app.slots.color_dialog.is_none(), "accepted");
@@ -2154,7 +2127,7 @@ mod ui_tests {
     /// The colour dialog's OK on `col` (Enter), as the dialog the cell opened shows it.
     fn colour_ok(h: &mut Harness, col: Color32) {
         h.app.slots.color_dialog = Some(col);
-        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let enter = event::key(egui::Key::Enter);
         let app = &mut h.app;
         let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
         assert!(h.app.slots.color_dialog.is_none(), "accepted");
@@ -2253,9 +2226,7 @@ mod ui_tests {
         let mut h = Harness::new();
         assert!(!h.app.store.view.contains_key(FORMATTING_KEY), "no setting yet");
         h.app.dispatch(Command::ChannelsDialog);
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         let st = h.app.dlg.channels.as_ref().unwrap();
         assert!(st.formatting, "shown the first time");
         let rows = dlg_rows(&h.app.docs[0]).len();
@@ -2270,9 +2241,7 @@ mod ui_tests {
         let modified = h.app.docs[0].set.modified;
         // A click hides them: fewer marks, a narrower dialog, the setting kept.
         h.click(toggle.center());
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         let st = h.app.dlg.channels.as_ref().unwrap();
         assert!(!st.formatting);
         assert_eq!(st.marks.len(), rows * (FORMAT_COLS - 1), "the diagram columns only");
@@ -2287,9 +2256,7 @@ mod ui_tests {
         h.app.dlg.channels = None;
         h.frame(vec![]);
         h.app.dispatch(Command::ChannelsDialog);
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         assert!(!h.app.dlg.channels.as_ref().unwrap().formatting, "opens hidden");
         // The keyboard: Tab to the toggle, Space shows them, Enter hides them again.
         h.key(egui::Key::Tab);
@@ -2311,14 +2278,10 @@ mod ui_tests {
         let mut h = Harness::new();
         h.app.persist = true;
         h.app.dispatch(Command::ChannelsDialog);
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         let saves = || crate::persist::SAVES.with(std::cell::Cell::get);
         let before = saves();
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         assert_eq!(saves(), before, "nothing saved without a click");
         let toggle = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap();
         h.click(toggle.center());
@@ -2335,9 +2298,7 @@ mod ui_tests {
             crate::dpi::set(dpi);
             let mut h = Harness::new();
             h.app.dispatch(Command::ChannelsDialog);
-            for _ in 0..3 {
-                h.frame(vec![]);
-            }
+            h.idle(3);
             let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
             let at = h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center();
             let right = win(&h).right();
@@ -2362,18 +2323,14 @@ mod ui_tests {
             let mut h = Harness::new();
             h.app.dispatch(Command::ChannelsDialog);
             h.app.dlg.channels.as_mut().unwrap().formatting = false;
-            for _ in 0..3 {
-                h.frame(vec![]);
-            }
+            h.idle(3);
             let win = |h: &Harness| h.ctx.memory(|m| m.area_rect(egui::Id::new(tr("chan-title")))).expect("the dialog");
             let screen = h.ctx.screen_rect();
             // Against the left edge: the visible window 2 px in (Windows 11's invisible frame), where `work_area_fit`
             // puts a window that reaches the edge.
             let top = win(&h).top();
             crate::dialogs::move_dialog(&h.ctx, &tr("chan-title"), Pos2::new(screen.left() + 2.0, top));
-            for _ in 0..3 {
-                h.frame(vec![]);
-            }
+            h.idle(3);
             let narrow = win(&h);
             assert_eq!(narrow.left(), screen.left() + 2.0, "{dpi} dpi: at the left edge");
             h.click(h.app.dlg.channels.as_ref().unwrap().toggle_rect.unwrap().center());
@@ -2497,7 +2454,7 @@ mod ui_tests {
         h.click(ch_cell(h.ch_origin(), Some(0), 0));
         assert!(h.app.dlg.channels.as_ref().unwrap().rename.is_some());
         h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Ub".into();
-        let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let enter = event::key(egui::Key::Enter);
         h.frame(vec![enter]);
         h.frame(vec![]);
         assert_eq!(h.app.dlg.alert(), Some(tr(MSG_NAME_TAKEN).as_str()));
@@ -2545,7 +2502,7 @@ mod ui_tests {
     /// dialog and drops a running one.
     #[test]
     fn channels_enter_commits_esc_closes() {
-        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |key| event::key(key);
         let mut h = Harness::new();
         h.app.dispatch(Command::ChannelsDialog);
         h.frame(vec![]);
@@ -2570,7 +2527,7 @@ mod ui_tests {
     #[test]
     fn a_rename_in_the_channels_dialog_keeps_the_channel_on_every_copy() {
         use crate::app::Pane;
-        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |key| event::key(key);
         let mut h = Harness::new();
         let (a, b) = (h.app.docs[0].osc.analog[0].id.clone(), h.app.docs[0].osc.analog[1].id.clone());
         let (v, c) = (h.app.add_copy(Pane::Vector), h.app.add_copy(Pane::Circle));
@@ -2603,7 +2560,7 @@ mod ui_tests {
     fn a_rename_in_the_channels_dialog_keeps_no1s_pairs_and_the_angle_references() {
         use crate::app::{Pane, PaneId};
         use crate::diagram::ChanPair;
-        let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |key| event::key(key);
         let mut h = Harness::new();
         let (a, b) = (h.app.docs[0].osc.analog[0].id.clone(), h.app.docs[0].osc.analog[1].id.clone());
         let v = h.app.add_copy(Pane::Vector);
@@ -2732,9 +2689,7 @@ mod ui_tests {
         h.drag_mod(a, b, NONE);
         let at = h.at(1, 0);
         h.click(at);
-        for _ in 0..10 {
-            h.frame(vec![]);
-        }
+        h.idle(10);
         assert_eq!(h.sel(), [(1, 0)]);
     }
 
@@ -2812,9 +2767,7 @@ mod ui_tests {
             st.names.push(format!("Ch{i}"));
             st.cells.push(["1".into(), "1".into()]);
         }
-        for _ in 0..4 {
-            h.frame(vec![]);
-        }
+        h.idle(4);
         h
     }
 
@@ -2844,9 +2797,7 @@ mod ui_tests {
         for _ in 0..28 {
             h.key(egui::Key::ArrowDown);
         }
-        for _ in 0..6 {
-            h.frame(vec![]);
-        }
+        h.idle(6);
         let vis = visible_rows(&h);
         assert!(vis[0] > 3, "the list scrolled: {vis:?}");
         let (r0, r1) = (vis[2], vis[6]);
@@ -2876,9 +2827,7 @@ mod ui_tests {
         let last = *vis.last().unwrap();
         let (a, view) = (h.at(2, 0), h.app.dlg.coef.as_ref().unwrap().list_rect.unwrap());
         let below = Pos2::new(a.x, view.bottom() + 30.0);
-        for _ in 0..7 {
-            h.frame(vec![]);
-        }
+        h.idle(7);
         h.ptr(a, None, NONE);
         h.ptr(a, Some(true), NONE);
         h.ptr(Pos2::new(a.x, view.bottom() - 5.0), None, NONE);
@@ -2905,9 +2854,7 @@ mod ui_tests {
         let (a, b) = (h.at(0, 0), h.at(3, 0));
         h.drag_mod(a, b, NONE);
         let (p, away) = (h.at(1, 0), h.at(1, 1));
-        for _ in 0..7 {
-            h.frame(vec![]);
-        }
+        h.idle(7);
         h.ptr(p, None, NONE);
         h.ptr(p, Some(true), NONE);
         h.ptr(away, None, NONE);
@@ -2924,14 +2871,10 @@ mod ui_tests {
         h.click(at);
         let at = h.at(2, 1);
         h.click_mod(at, CTRL);
-        for _ in 0..7 {
-            h.frame(vec![]);
-        }
+        h.idle(7);
         h.click_mod(at, CTRL);
         assert_eq!(h.sel(), [(0, 0)]);
-        for _ in 0..7 {
-            h.frame(vec![]);
-        }
+        h.idle(7);
         let st = h.app.dlg.coef.as_ref().unwrap();
         assert_eq!(st.anchor, Some((0, 0)));
     }
@@ -2958,9 +2901,7 @@ mod ui_tests {
     fn a_coefficient_edit_types_at_the_start_and_a_press_elsewhere_commits() {
         let mut h = Harness::new();
         h.app.dispatch(Command::Coefficients);
-        for _ in 0..7 {
-            h.frame(vec![]);
-        }
+        h.idle(7);
         let st = h.app.dlg.coef.as_ref().expect("dialog drawn");
         let (at, below) = {
             let r = st.cell_rects.iter().find(|(c, _)| *c == (0, 0)).map(|(_, r)| *r).unwrap();

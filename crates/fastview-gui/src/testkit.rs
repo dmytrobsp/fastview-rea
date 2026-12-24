@@ -1,14 +1,21 @@
-//! The test kit: the events and the frame driver the tests share.
+//! The test kit: the demo application, the events and the frame driver the tests share.
 //!
 //! A test module that drives the program frame by frame names what its frames run with a type of its own that
 //! implements [`Frame`], and adds its own helpers in an `impl Harness<ThatType>`. A test that holds its `App` and its
 //! context apart takes only the input of a frame from here ([`next_input`]).
 
-use crate::app::App;
+use crate::app::{App, Command};
 use eframe::egui::{self, Modifiers, PointerButton, Pos2, Rect, Vec2};
 
 /// The time from one frame to the next, in seconds.
 const STEP: f64 = 0.05;
+
+/// The application with the demo record, opened by its command.
+pub fn demo_app() -> App {
+    let mut app = App::new();
+    app.dispatch(Command::Demo);
+    app
+}
 
 /// The input events, with no modifier key unless one is given.
 pub mod event {
@@ -108,5 +115,12 @@ impl<F: Frame> Harness<F> {
         for _ in 0..n {
             self.frame(vec![]);
         }
+    }
+
+    /// The pointer arrives at `pos`, `button` goes down there, then up: a frame each.
+    pub fn arrive_and_click(&mut self, pos: Pos2, button: PointerButton, modifiers: Modifiers) {
+        self.frame_mod(vec![egui::Event::PointerMoved(pos)], modifiers);
+        self.frame_mod(vec![event::button_mod(pos, button, true, modifiers)], modifiers);
+        self.frame_mod(vec![event::button_mod(pos, button, false, modifiers)], modifiers);
     }
 }
