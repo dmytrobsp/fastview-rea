@@ -44,6 +44,7 @@ fn depth(file: &Path) -> usize {
 fn code_only(src: &str) -> String {
     let c: Vec<char> = src.chars().collect();
     let (mut out, mut i) = (String::new(), 0);
+    let word = |k: usize| c[k].is_alphanumeric() || c[k] == '_';
     while i < c.len() {
         match c[i] {
             '/' if c.get(i + 1) == Some(&'/') => {
@@ -71,8 +72,9 @@ fn code_only(src: &str) -> String {
                     }
                 }
             }
-            'r' if (c.get(i + 1) == Some(&'"') || c.get(i + 1) == Some(&'#')) && (i == 0 || !(c[i - 1].is_alphanumeric() || c[i - 1] == '_')) => {
-                // A raw string: r"…", r#"…"#.
+            // `r` begins a word, or follows the `b` / `c` that does.
+            'r' if (c.get(i + 1) == Some(&'"') || c.get(i + 1) == Some(&'#')) && (i == 0 || !word(i - 1) || (matches!(c[i - 1], 'b' | 'c') && (i == 1 || !word(i - 2)))) => {
+                // A raw string: r"…", r#"…"#, br"…", cr"…".
                 let mut j = i + 1;
                 while c.get(j) == Some(&'#') {
                     j += 1;
@@ -99,7 +101,8 @@ fn code_only(src: &str) -> String {
                 i += 1;
             }
             '\'' if c.get(i + 1) == Some(&'\\') => {
-                i += 2;
+                // Past the quote, the backslash and the escaped character, which may be a quote itself.
+                i += 3;
                 while i < c.len() && c[i] != '\'' {
                     i += 1;
                 }
@@ -241,6 +244,8 @@ fn upper_names(src: &str, depth: usize) -> Vec<String> {
 fn the_check_finds_an_upper_module_named_in_code_only() {
     for (depth, src, want) in [
         (1, "use crate::app::App;", vec!["crate::app"]),
+        (1, "let a = br\"\\\"; use crate::app::A; let b = \"x\";", vec!["crate::app"]),
+        (1, "match c { '\\''|'\"' => {} } use crate::app::A; let s = \"x\";", vec!["crate::app"]),
         (1, "fn f() { crate::lanes::scrollbar(ui); }", vec!["crate::lanes"]),
         (1, "use crate::{dpi, views::outside};", vec!["crate::{views}"]),
         (1, "use crate::{app as a, theme};", vec!["crate::{app}"]),
@@ -276,6 +281,7 @@ fn the_check_finds_an_upper_module_named_in_code_only() {
         (1, "#[cfg(test)]\nuse crate::lanes::Row;"),
         (1, "fn f() {\n    #[cfg(test)]\n    let _ = crate::views::outside::viewport_id(7);\n}"),
         (1, "use crate::{dpi, theme::{app, ACCENT}};"),
+        (1, "let a = br\"crate::app\"; let b = br#\"\" crate::lanes\"#; let c = ('\\'', '\\\\', '\\u{41}', \"crate::views\");"),
         (1, "use crate::app_fonts; use crate::lanesize;"),
         (1, "use crate::widgets::views;"),
         (1, "use super::{dpi, theme::{app, App}};"),
