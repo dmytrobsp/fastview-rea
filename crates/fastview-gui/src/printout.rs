@@ -2969,6 +2969,35 @@ mod dump {
         app.set_area_zoom(1.0);
     }
 
+    /// #510: on a printed page the difference band's arrow and number lie in the band, clear of its top line and of the
+    /// marks' labels, at every channel-area scale and under «Print at 100 %», whatever the screen's display scale.
+    #[test]
+    fn a_printed_band_holds_its_arrow_and_number() {
+        use crate::lanes::band_tests::{app_with_visors, read_band};
+        let mut app = app_with_visors();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        for (dpi, percent, at_100) in App::AREA_SCALES.iter().flat_map(|&p| [(96, p, false), (158, p, false), (158, p, true)]) {
+            crate::dpi::set(dpi);
+            app.set_area_zoom(f32::from(percent) / 100.0);
+            let setup = PageSetup { at_100, ..PageSetup::default() };
+            // A page wide enough for the visors at every scale: only the band's rows are looked at.
+            let plan = OscPlan { client_w: 4000.0, ..app.print_job(0, Device::sheet(&setup, 96.0), setup).plan };
+            let slice = plan.pages - 1;
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+            let band = crate::dpi::with_dpi_zoom(96, plan.zoom, || {
+                let left = crate::laneheader::panel_width_set(&app.docs[0], plan.client_w, plan.panel_w);
+                let ruler_top = plan.page_h - g::ruler_h();
+                Rect::from_min_max(Pos2::new(left, ruler_top - g::diff_band_h()), Pos2::new(plan.client_w, ruler_top))
+            });
+            if let Err(e) = read_band(&out.shapes, 1.0, band).check(&format!("{dpi} dpi, area {percent} %, print at 100 % {at_100}"), 1.0) {
+                panic!("{e}");
+            }
+        }
+        app.set_area_zoom(1.0);
+        crate::dpi::set(96);
+    }
+
     /// The number of pages `setup` prints the channel area on.
     fn app_pages(app: &App, setup: PageSetup) -> usize {
         app.print_job(0, Device::sheet(&setup, 96.0), setup).plan.pages
