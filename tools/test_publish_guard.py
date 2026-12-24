@@ -689,6 +689,10 @@ class Plumbing(unittest.TestCase):
         self.assertIn("signature", shown.lower())  # the setting does print a signature check here
         env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"}
         self.assertEqual(self.both(["HEAD"], **env)[1], new)  # (the old reading, shifted by the signature text, is not the reference here)
+        signed, problems = git(self.repo, "rev-parse", "HEAD~1"), []
+        with mock.patch.dict(os.environ, env), mock.patch.object(pg, "NAMES_SINCE", signed):
+            pg.check_names_since("HEAD", None, "t", problems)
+        self.assertEqual(problems, [])
 
     def test_a_failing_git_names_its_command(self):
         with self.assertRaises(subprocess.CalledProcessError) as caught:
@@ -701,6 +705,53 @@ class Plumbing(unittest.TestCase):
         problems = []
         pg.check_added_lines(diff, "t", problems)
         self.assertEqual(len(problems), 2, problems)
+
+    def test_a_piece_after_a_carriage_return_that_looks_added_is_read_without_its_plus(self):
+        c = self.commit({**self.base(), b"o.txt": b"x\r+  401000:\t55 48 \n"})
+        new = []
+        pg.check_commits([c], new)
+        self.assertEqual(new, [f"{c[:9]}: objdump listing in o.txt: 401000:\t55 48"])
+
+    def test_a_path_that_ends_with_a_carriage_return_is_forbidden_as_without_it(self):
+        git(self.repo, "config", "core.protectNTFS", "false")
+        for name in (b"x.exe\r", b"x.exe\r\n"):
+            with self.subTest(name=name):
+                c = self.commit({**self.base(), name: b"x"})
+                new = []
+                pg.check_commits([c], new)
+                self.assertEqual(new, [f"{c[:9]}: forbidden path x.exe\n"])
+                git(self.repo, "read-tree", c)
+                staged = []
+                pg.check_staged(staged)
+                self.assertTrue(any("x.exe" in p for p in staged), staged)
+
+    def test_a_message_with_carriage_returns_keeps_its_line_numbers(self):
+        root = self.commit(self.base())
+        tip = self.commit(self.base(), [root], msg=f"Subject\r\r{PROGRAM}")
+        new = []
+        with mock.patch.object(pg, "NAMES_SINCE", root):
+            pg.check_names_since(tip, None, "t", new)
+        self.assertEqual(new, [f"{tip[:9]}: a dropped name in the commit message, line 3"])
+
+    def test_a_blob_git_cannot_size_raises(self):
+        with self.assertRaises(RuntimeError):
+            pg.blob_sizes(["1" * 40])
+
+    def test_output_out_of_step_raises(self):
+        c = self.commit(self.base())
+        real = pg.run_log
+
+        def extra_field(cmd):
+            out = real(cmd)
+            return out + "x\0" if "--raw" not in cmd else out
+
+        def unlisted(cmd):
+            out = real(cmd)
+            return out + "\x01" + "2" * 40 + "\0" if "--raw" in cmd else out
+        for fake in (extra_field, unlisted):
+            with self.subTest(fake=fake.__name__), mock.patch.object(pg, "run_log", fake):
+                with self.assertRaises(RuntimeError):
+                    pg.check_commits([c], [])
 
 
 if __name__ == "__main__":
