@@ -19,6 +19,11 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
+# The rasteriser and the vector walker (#489), where the printing and the pictures' tests spend their time: optimised in
+# debug and test builds alike (the key above does not reach our own crates). The release profile is its own.
+[profile.dev.package.castor-raster]
+opt-level = 3
+
 # Test builds only (`cargo test`; `cargo build` / `cargo run` are not affected): our own test targets at opt-level 1.
 # The printing / raster tests were minutes long unoptimised. Measured with the Windows GNU toolchain (probes over the
 # maths the engine uses): levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square in 2000
