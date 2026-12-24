@@ -157,6 +157,7 @@ fn tan_specials_and_range() {
     }
     // From 12 800 on, std's (the reference runtime's own reduction differs from Intel's there).
     for x in [12_800.0, -12_800.5, 1e5, -1e9, 1e300] {
+        let x = std::hint::black_box(x); // two run-time values, as in the sine's loop (#500)
         assert_eq!(tan(x).to_bits(), x.tan().to_bits());
     }
 }
