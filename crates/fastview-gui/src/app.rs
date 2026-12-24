@@ -1875,30 +1875,56 @@ impl UndoStep {
     }
 }
 
-/// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
-/// selection and pending state, the computed channels, times, rate and
-/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
-/// ([`UndoStep::Settings`]); visors, comments, the merge
-/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
-/// restore of another step dropped with its channel comes back with this one (#414).
-#[derive(Clone)]
-pub struct DocSnapshot {
-    pub osc: Oscillogram,
-    pub chans: Vec<ChanView>,
-    pub computed: Vec<Computed>,
-    pub pending: Vec<crate::merge_ui::ClipChan>,
-    pub selection: BTreeSet<ChanKey>,
-    pub digital_visible: Vec<bool>,
-    pub dig_flags: Vec<DigFlags>,
-    /// The names' bytes go with the channels (the snapshot holds the channel
-    /// list with its raw names); the code page stays.
-    pub name_raw: Vec<RawName>,
-    /// The formula editor's definitions without a channel and the list's row order (#31).
-    pub loose_defs: Vec<(String, String)>,
-    pub def_order: Vec<String>,
-    /// The level / area comments dropped when the record left this state (their channels went), put back when it
-    /// returns to it.
-    pub dropped: Vec<crate::setfile::DroppedComment>,
+/// The fields of a record that the undo keeps, listed once: the list makes the snapshot's struct, the copy of a
+/// document's fields ([`DocSnapshot::of`]) and the assignment to them ([`DocSnapshot::put`]), so that a field added to
+/// it is copied and restored.
+macro_rules! record_fields {
+    ($(#[$about:meta])* pub struct $name:ident { $($(#[$doc:meta])* pub $field:ident: $ty:ty,)* }) => {
+        $(#[$about])*
+        pub struct $name {
+            $($(#[$doc])* pub $field: $ty,)*
+            /// The level / area comments dropped when the record left this state (their channels went), put back when it
+            /// returns to it. No field of the document: empty in a new snapshot.
+            pub dropped: Vec<crate::setfile::DroppedComment>,
+        }
+
+        impl $name {
+            /// A copy of the document's fields.
+            fn of(d: &Doc) -> Self {
+                $name { $($field: d.$field.clone(),)* dropped: Vec::new() }
+            }
+
+            /// Puts the fields into the document, and nothing else: what depends on them is [`App::restore_with`]'s.
+            fn put(self, d: &mut Doc) {
+                $(d.$field = self.$field;)*
+            }
+        }
+    };
+}
+
+record_fields! {
+    /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
+    /// selection and pending state, the computed channels, times, rate and
+    /// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
+    /// ([`UndoStep::Settings`]); visors, comments, the merge
+    /// offset and the modified flag live outside it and are never restored, but a level / area comment that the
+    /// restore of another step dropped with its channel comes back with this one (#414).
+    #[derive(Clone)]
+    pub struct DocSnapshot {
+        pub osc: Oscillogram,
+        pub chans: Vec<ChanView>,
+        pub computed: Vec<Computed>,
+        pub pending: Vec<crate::merge_ui::ClipChan>,
+        pub selection: BTreeSet<ChanKey>,
+        pub digital_visible: Vec<bool>,
+        pub dig_flags: Vec<DigFlags>,
+        /// The names' bytes go with the channels (the snapshot holds the channel
+        /// list with its raw names); the code page stays.
+        pub name_raw: Vec<RawName>,
+        /// The formula editor's definitions without a channel and the list's row order (#31).
+        pub loose_defs: Vec<(String, String)>,
+        pub def_order: Vec<String>,
+    }
 }
 
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
@@ -3330,19 +3356,7 @@ impl App {
 
     // ---- undo / redo ----
     pub fn snapshot_of_doc(d: &Doc) -> DocSnapshot {
-        DocSnapshot {
-            osc: d.osc.clone(),
-            chans: d.chans.clone(),
-            computed: d.computed.clone(),
-            pending: d.pending.clone(),
-            selection: d.selection.clone(),
-            digital_visible: d.digital_visible.clone(),
-            dig_flags: d.dig_flags.clone(),
-            name_raw: d.name_raw.clone(),
-            loose_defs: d.loose_defs.clone(),
-            def_order: d.def_order.clone(),
-            dropped: Vec::new(),
-        }
+        DocSnapshot::of(d)
     }
 
     /// Assign a snapshot over the live record. The derived caches (flagged
@@ -3370,16 +3384,7 @@ impl App {
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
-        d.osc = s.osc;
-        d.chans = s.chans;
-        d.computed = s.computed;
-        d.pending = s.pending;
-        d.selection = s.selection;
-        d.digital_visible = s.digital_visible;
-        d.dig_flags = s.dig_flags;
-        d.name_raw = s.name_raw;
-        d.loose_defs = s.loose_defs;
-        d.def_order = s.def_order;
+        s.put(d);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
