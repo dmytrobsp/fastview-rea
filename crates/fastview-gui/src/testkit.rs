@@ -123,4 +123,10 @@ impl<F: Frame> Harness<F> {
         self.frame_mod(vec![event::button_mod(pos, button, true, modifiers)], modifiers);
         self.frame_mod(vec![event::button_mod(pos, button, false, modifiers)], modifiers);
     }
+
+    /// The pointer arrives at `pos` with `button` going down in the same frame; the button goes up in the next.
+    pub fn click_at_once(&mut self, pos: Pos2, button: PointerButton) {
+        self.frame(vec![egui::Event::PointerMoved(pos), event::button(pos, button, true)]);
+        self.frame(vec![event::button(pos, button, false)]);
+    }
 }
