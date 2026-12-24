@@ -1221,6 +1221,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::{Command, DEMO_CFG, DEMO_DAT};
+    use crate::testkit::{demo_record_app, key_input};
 
     /// The text of the code page and correction combos of «Параметри осцилограми» fits in the combo, left of its
     /// drop-down arrow, at 100, 125 and 150 % (in Inter the no-correction entry was cut at the last letter).
@@ -1242,16 +1243,10 @@ mod tests {
         }
         crate::dpi::set(96);
     }
-    fn demo_app() -> App {
-        let mut app = App::new();
-        let osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
-        app.add_doc(Doc::new(osc, "demo".into()));
-        app
-    }
 
     #[test]
     fn a_new_rate_changes_the_windows_not_the_time_axis() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = &app.docs[0];
         let (time, n, r) = (d.osc.time.clone(), d.osc.samples_per_cycle(), d.osc.rate_r);
         let half = (r / 2.0) as i32;
@@ -1270,7 +1265,7 @@ mod tests {
 
     #[test]
     fn a_rate_under_the_line_frequency_is_a_format_error_after_the_store() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert_eq!(app.apply_file_rate(0, "0"), Err(false));
         assert_eq!(app.dlg.alert(), Some(crate::i18n::tr("error-bad-file-format").as_str()));
         let d = &app.docs[0];
@@ -1286,7 +1281,7 @@ mod tests {
 
     #[test]
     fn a_negative_rate_divides_unsigned_and_leaves_no_window() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert_eq!(app.apply_file_rate(0, "-5"), Ok(()));
         let d = &app.docs[0];
         assert_eq!(d.osc.rate_r, -5.0);
@@ -1318,7 +1313,7 @@ mod tests {
 
     #[test]
     fn primary_secondary_is_a_per_channel_radio() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(!app.active_doc().unwrap().primary_values());
         app.dispatch(Command::SetPrimaryValues(true));
         let d = app.active_doc().unwrap();
@@ -1330,7 +1325,7 @@ mod tests {
 
     #[test]
     fn recompute_reevaluates_formula_channels_and_keeps_roles() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.append_computed(&[("X".into(), "Ua*2".into())]);
         let before = app.active_doc().unwrap().computed[0].samples[10];
         let d = app.active_doc_mut().unwrap();
@@ -1345,7 +1340,7 @@ mod tests {
 
     #[test]
     fn codepage_switch_redecodes_names() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         let raw = comtrade::encode_text("Ток", Encoding::Cp866);
@@ -1356,7 +1351,7 @@ mod tests {
 
     #[test]
     fn a_1251_name_read_as_866_takes_the_best_fit_and_comes_back() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[0].id = "IA ДОМНА 6".into();
@@ -1384,7 +1379,7 @@ mod tests {
     /// the names back, and a rename made then is kept.
     #[test]
     fn a_record_read_as_866_at_load_comes_back_in_1251() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[0].id = "IA ДОМНА 6".into();
@@ -1407,7 +1402,7 @@ mod tests {
     #[test]
     fn a_switch_after_a_merge_before_the_channels_gives_their_names_back() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[0].id = "IA ДОМНА 6".into();
@@ -1453,7 +1448,7 @@ mod tests {
     fn a_lane_pasted_into_a_utf8_record_keeps_its_name() {
         use crate::app::ChanKey;
         for read in [Encoding::Utf8, Encoding::Koi8r] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let d = app.active_doc_mut().unwrap();
             d.osc.text_enc = Some(read);
             d.osc.analog[3].id = "Ток фази В".into();
@@ -1485,7 +1480,7 @@ mod tests {
     fn a_pasted_name_the_encoding_cannot_hold_survives_switches() {
         use crate::app::ChanKey;
         for (src, lossy) in [("Струм фази ї", true), ("Струм фази", false)] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let d = app.active_doc_mut().unwrap();
             d.codepage = Encoding::Cp1251;
             d.osc.analog[3].id = src.into();
@@ -1522,7 +1517,7 @@ mod tests {
     #[test]
     fn on_a_1251_record_shown_in_866_only_the_name_866_cannot_hold_is_kept() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "Струм фази і".into();
@@ -1579,7 +1574,7 @@ mod tests {
     /// as typed (#81).
     #[test]
     fn an_out_of_step_name_the_encoding_cannot_hold_survives_switches() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.text_enc = Some(Encoding::Koi8r);
         d.init_record_text(Encoding::Cp1251);
@@ -1597,7 +1592,7 @@ mod tests {
     /// not kept as typed (final review, Minor 3).
     #[test]
     fn an_out_of_step_name_with_a_pseudo_graphic_is_decoded_from_its_866_byte() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.init_record_text(Encoding::Cp1251);
         d.init_set_keys();
@@ -1612,7 +1607,7 @@ mod tests {
     /// whose name KOI8-R cannot hold is an alias (#81).
     #[test]
     fn an_appended_channel_the_encoding_cannot_hold_is_an_alias() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.text_enc = Some(Encoding::Koi8r);
         d.init_record_text(Encoding::Cp1251);
@@ -1634,7 +1629,7 @@ mod tests {
     #[test]
     fn a_pasted_lane_without_kept_bytes_keeps_a_letter_the_encoding_lacks() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.init_set_keys();
@@ -1662,7 +1657,7 @@ mod tests {
     #[test]
     fn a_pasted_lane_is_re_decoded() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "IA ДОМНА 6".into();
@@ -1692,7 +1687,7 @@ mod tests {
     #[test]
     fn a_lane_pasted_while_866_is_shown_reads_its_866_bytes() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "IA ДОМНА 6".into();
@@ -1716,7 +1711,7 @@ mod tests {
     #[test]
     fn a_lane_pasted_while_866_is_shown_into_a_utf8_record_keeps_its_name() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.text_enc = Some(Encoding::Utf8);
         d.osc.analog[3].id = "Ток фази В".into();
@@ -1768,7 +1763,7 @@ mod tests {
     #[test]
     fn a_pasted_lane_renamed_first_keeps_its_name() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "IA ДОМНА 6".into();
@@ -1796,7 +1791,7 @@ mod tests {
     #[test]
     fn a_merged_lane_keeps_its_name_as_read() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "IA ДОМНА 6".into();
@@ -1826,7 +1821,7 @@ mod tests {
     /// ([`comtrade::encode_shown`]), as a pasted lane's name does (#83).
     #[test]
     fn names_taken_from_the_shown_ones_use_the_shown_encoding() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.read_enc = Encoding::Cp1251;
         d.codepage = Encoding::Cp866;
@@ -1850,7 +1845,7 @@ mod tests {
     #[test]
     fn an_empty_rename_brings_the_name_back_without_kept_names() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         let own = d.osc.analog[0].id.clone();
         assert!(d.name_raw.is_empty());
@@ -1864,7 +1859,7 @@ mod tests {
     #[test]
     fn an_alias_equal_to_the_file_name_is_kept() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[0].id = "Ток".into();
@@ -1884,7 +1879,7 @@ mod tests {
     #[test]
     fn pasted_lanes_named_alike_keep_their_own_channels() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "Ток линии В".into();
@@ -1924,7 +1919,7 @@ mod tests {
     #[test]
     fn an_undo_past_a_merge_takes_the_bytes_back() {
         use crate::app::ChanKey;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[0].id = "IA ДОМНА 6".into();
@@ -1954,7 +1949,7 @@ mod tests {
     fn names_that_decode_alike_keep_their_own_bytes() {
         use crate::app::ChanKey;
         for merge in [false, true] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let d = app.active_doc_mut().unwrap();
             d.codepage = Encoding::Cp1251;
             d.osc.analog[0].id = "Ток линии В".into();
@@ -1990,7 +1985,7 @@ mod tests {
     fn references_follow_their_channel_across_a_code_page_switch() {
         use crate::app::{AnalysisTab, ChanKey};
         use crate::comments::{Comment, CommentKind};
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         for (i, n) in [(3, "IA ДОМНА 6"), (4, "IB ДОМНА 6"), (5, "IC ДОМНА 6")] {
@@ -2051,7 +2046,7 @@ mod tests {
     fn names_that_decode_alike_are_not_followed() {
         use crate::app::ChanKey;
         use crate::comments::{Comment, CommentKind};
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.codepage = Encoding::Cp1251;
         d.osc.analog[3].id = "Ток линии В".into();
@@ -2073,7 +2068,7 @@ mod tests {
     /// The formula editor resolves a renamed channel by its new name.
     #[test]
     fn the_formula_editor_takes_a_new_name() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert_eq!(crate::chandlg::rename(app.active_doc_mut().unwrap(), crate::app::ChanKey::Analog(0), "Новое"), Ok(()));
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.rows.push(("X".into(), "Новое*2".into()));
@@ -2092,7 +2087,7 @@ mod tests {
     #[test]
     fn quick_analysis_takes_the_names_of_a_new_code_page() {
         use crate::app::AnalysisTab;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         // A 1251 record whose names were read as 866 (the guess, or the
         // user's pick), and computed on.
@@ -2218,7 +2213,7 @@ mod tests {
     fn a_utf8_record_s_references_follow_the_code_page() {
         use crate::app::ChanKey;
         use crate::comments::{Comment, CommentKind};
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.text_enc = Some(Encoding::Utf8);
         d.osc.analog[0].id = "Uл√3".into();
@@ -2290,7 +2285,7 @@ mod tests {
     /// as read — UTF-8.
     #[test]
     fn a_stored_code_page_applies_to_a_utf8_record() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let ai = app.active.unwrap();
         let d = &mut app.docs[ai];
         d.osc.text_enc = Some(Encoding::Utf8);
@@ -2336,7 +2331,7 @@ mod tests {
             t.section("Oscillogram").unwrap().get_int("Codepage", -1)
         };
         for stored in [65001, 20866, 866, 2] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let ai = app.active.unwrap();
             let d = &mut app.docs[ai];
             d.osc.analog[0].id = "Струм".into();
@@ -2358,7 +2353,7 @@ mod tests {
             assert_eq!(saved(d), 0);
         }
         // 0 and 1 are the combo's own entries.
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let ai = app.active.unwrap();
         app.docs[ai].set.tree.section_mut("Oscillogram").set_int("Codepage", 1);
         app.apply_record_settings(ai, false);
@@ -2367,7 +2362,7 @@ mod tests {
 
     #[test]
     fn hdr_comment_only_for_cfg_and_cff() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(!app.hdr_comment_enabled());
         app.active_doc_mut().unwrap().path = Some("/x/rec.osc".into());
         app.dispatch(Command::HdrComment);
@@ -2461,7 +2456,7 @@ mod tests {
         assert!(row(Encoding::Cp1251).starts_with("IA ДОМНА 6 | IB ДОМНА 6 | IC ДОМНА 6"), "{}", row(Encoding::Cp1251));
         assert_ne!(row(Encoding::Koi8r), row(Encoding::Cp1251));
         // Names of plain ASCII make no offer: the encoding is not the cause.
-        let mut plain = demo_app();
+        let mut plain = demo_record_app();
         plain.active_doc_mut().unwrap().loose_defs.push(("Q1".into(), "Нет*2".into()));
         plain.run_definition_batch();
         assert_eq!(plain.dlg.alert(), Some(msg_bad_channel_name().as_str()));
@@ -2477,8 +2472,7 @@ mod tests {
         let ctx = egui::Context::default();
         // The box first: the offer is not up behind it (Enter closes the box only).
         let enter = |app: &mut App, ctx: &egui::Context| {
-            let mut raw = egui::RawInput::default();
-            raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+            let raw = key_input(egui::Key::Enter);
             let _ = ctx.run(raw, |ctx| app.record_dialogs_ui(ctx));
         };
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));

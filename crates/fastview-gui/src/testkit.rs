@@ -4,16 +4,24 @@
 //! implements [`Frame`], and adds its own helpers in an `impl Harness<ThatType>`. A test that holds its `App` and its
 //! context apart takes only the input of a frame from here ([`next_input`]).
 
-use crate::app::{App, Command};
+use crate::app::{App, Command, Doc, DEMO_CFG, DEMO_DAT};
 use eframe::egui::{self, Modifiers, PointerButton, Pos2, Rect, Vec2};
 
 /// The time from one frame to the next, in seconds.
 const STEP: f64 = 0.05;
 
-/// The application with the demo record, opened by its command.
+/// The application with the demo record, opened by its command. `App::new` leaves `persist` off, so nothing reaches the
+/// user's settings.
 pub fn demo_app() -> App {
     let mut app = App::new();
     app.dispatch(Command::Demo);
+    app
+}
+
+/// The application with the Ukrainian demo record as its only document, `demo`; the command has not run.
+pub fn demo_record_app() -> App {
+    let mut app = App::new();
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap(), "demo".into()));
     app
 }
 
@@ -55,13 +63,18 @@ pub fn next_input(ctx: &egui::Context, size: Vec2, events: Vec<egui::Event>) -> 
     egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + STEP), events, ..Default::default() }
 }
 
+/// A frame's input with `key` going down and nothing else: no window size and no time.
+pub fn key_input(key: egui::Key) -> egui::RawInput {
+    egui::RawInput { events: vec![event::key(key)], ..Default::default() }
+}
+
 /// What the frames of a [`Harness`] run, and what else it keeps for that.
 pub trait Frame {
     /// Draws one frame.
     fn ui(&mut self, app: &mut App, ctx: &egui::Context);
 
     /// Changes a frame's input before egui gets it, as the program's runner does; nothing unless a module says so
-    /// ([`dialog_tabs`] is the usual one).
+    /// ([`crate::dialogs::take_dialog_tabs`] is the usual one).
     fn input(&mut self, _ctx: &egui::Context, _raw: &mut egui::RawInput) {}
 }
 

@@ -3652,6 +3652,7 @@ pub(crate) mod stale_flags {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{demo_record_app, event, key_input};
 
     /// #465: a record of digital channels only exports its time column (no analog channel to read).
     #[test]
@@ -3759,7 +3760,7 @@ mod tests {
     /// sentinels were one number and every such read lost it (#42).
     #[test]
     fn a_formula_frequency_channel_does_not_disable_the_correction_of_others() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua".into()), ("Y".into(), "Ub".into())]).is_some());
         let d = &mut app.docs[0];
         d.computed[0].unit = "Гц".into();
@@ -3866,13 +3867,6 @@ mod tests {
         assert_eq!(t.assign(16, None), 0);
     }
 
-    fn demo_app() -> App {
-        let mut app = App::new();
-        let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
-        app.add_doc(Doc::new(osc, "demo".into()));
-        app
-    }
-
     #[test]
     fn keymap_is_the_frames_accelerator_table() {
         // The accelerator table: exactly these 7.
@@ -3899,7 +3893,7 @@ mod tests {
 
     #[test]
     fn quick_analysis_opens_the_sheet_on_the_formula_editor() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.analysis_tab = AnalysisTab::Zero;
         app.dispatch(Command::QuickAnalysis);
         assert!(app.quick_open);
@@ -4021,7 +4015,7 @@ mod tests {
 
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dock.docks = crate::docking::Docks::one_group();
         assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.visible(PaneId::FREQUENCY));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the vector pane is the active tab");
@@ -4044,7 +4038,7 @@ mod tests {
     #[test]
     fn invert_and_dc_reach_every_consumer_and_are_not_undoable() {
         use crate::chansel::ChanFlag;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let (i, k) = (0usize, 300usize);
         let name = app.active_doc().unwrap().osc.analog[i].id.clone();
         assert!(app.append_computed(&[("x2".into(), format!("2*\"{name}\""))]).is_some());
@@ -4070,7 +4064,7 @@ mod tests {
     /// goes; names compare case-sensitively.
     #[test]
     fn stale_pairs_are_purged() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.rx_pairs = vec![crate::diagram::ChanPair::new("Ua", "Ia"), crate::diagram::ChanPair::new("Ua", "нет")];
         d.dif_pairs = vec![crate::diagram::ChanPair::new("ia", "Ib")];
@@ -4085,7 +4079,7 @@ mod tests {
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
         use fvb_core::addformula::Sentinel;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::QuickAnalysis);
         let f = &app.quick[0];
         assert_eq!((f.ia.as_str(), f.k0.as_str()), ("Ia", "0."));
@@ -4103,7 +4097,7 @@ mod tests {
     /// RMS is 0.
     #[test]
     fn formulas_read_digital_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc().unwrap();
         let name = d.osc.digital[0].id.clone();
         let raw: Vec<f64> = d.osc.digital[0].samples.iter().map(|&b| f64::from(u8::from(b))).collect();
@@ -4121,7 +4115,7 @@ mod tests {
     /// (x·k − dc·k), not as `(x − dc)·k`, which differs in the last bits.
     #[test]
     fn a_formula_input_follows_the_accessors_remove_dc_order() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 7.0, false);
         d.chans[0].primary = true;
@@ -4145,7 +4139,7 @@ mod tests {
     /// the accessor returns it, not times the display factor («Ia» lane −1878, formula lane −1878).
     #[test]
     fn a_formula_reads_an_adc_channel_as_the_accessor_does() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 5.0, true);
         d.chans[0].adc_counts = true;
@@ -4169,7 +4163,7 @@ mod tests {
     #[test]
     fn computed_channels_carry_the_value_flags() {
         use crate::chansel::ChanFlag;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let k = 300usize;
         let name = app.active_doc().unwrap().osc.analog[0].id.clone();
         assert!(app.append_computed(&[("x2".into(), format!("2*\"{name}\""))]).is_some());
@@ -4207,7 +4201,7 @@ mod tests {
 
     #[test]
     fn discrete_show_hide_and_hide_unchanged() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let n = app.active_doc().unwrap().osc.digital.len();
         assert!(n > 0, "the demo record has discrete channels");
         app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
@@ -4224,7 +4218,7 @@ mod tests {
 
     #[test]
     fn copy_paste_merges_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::Copy);
         assert!(!app.clip.available(), "nothing selected, nothing copied");
         app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1)]);
@@ -4243,7 +4237,7 @@ mod tests {
     /// «Об’єднати» (it is kept, the record at the higher rate).
     #[test]
     fn a_channel_pasted_at_another_rate_survives_the_merge() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let mut osc = app.active_doc().unwrap().osc.clone();
         osc.sample_rate *= 2.0;
         osc.time.iter_mut().for_each(|t| *t /= 2.0);
@@ -4273,7 +4267,7 @@ mod tests {
     /// formula ([`crate::lanes::MSG_COMBINE_RATES`], #57).
     #[test]
     fn a_merge_gives_the_channels_an_own_rate_the_rate_dialog_leaves_alone() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let r = app.docs[0].osc.rate_r;
         assert!(app.docs[0].osc.analog.iter().all(|c| c.own_rate == 0.0), "a file's channels have none");
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
@@ -4315,7 +4309,7 @@ mod tests {
     /// channels' own rate.
     #[test]
     fn a_merge_after_a_rate_change_takes_the_records_integer_rate_then_the_own_rates() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
@@ -4341,7 +4335,7 @@ mod tests {
     /// digital lane's base bar by the same — #100.
     #[test]
     fn a_merged_lane_is_painted_by_the_records_rate_over_its_own() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4363,7 +4357,7 @@ mod tests {
     /// periods, «від 1 до 24» harmonics) — #104.
     #[test]
     fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4382,7 +4376,7 @@ mod tests {
     /// formula channel's phasors, statistics and correction (#71).
     #[test]
     fn the_readers_take_a_channels_own_rate() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = &mut app.docs[0];
         // The plain windows (the correction has its own: `FreqCorr::at_rate`).
         d.osc.freq_sel = 0;
@@ -4425,7 +4419,7 @@ mod tests {
     /// 17.3493 (RMS / A1).
     #[test]
     fn a_merged_channel_keeps_its_window_after_a_rate_change() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4448,7 +4442,7 @@ mod tests {
     /// new 1250 Hz / 50) — reads 45.6 / 100 / 31.8 / 20.0 / 14.9 / 12.1 / 10.3 / 9.1 / 8.3 / 7.7 / 7.4 %.
     #[test]
     fn the_frequency_diagram_keeps_a_merged_channels_window() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4470,7 +4464,7 @@ mod tests {
     /// lane's RMS / A1 read it; a refused combine dissolves no group (#57).
     #[test]
     fn a_formula_present_at_the_merge_keeps_its_own_window() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua".into())]).is_some());
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4522,7 +4516,7 @@ mod tests {
     /// merged channels (the record's rate equals R).
     #[test]
     fn a_later_formula_groups_while_the_rates_agree() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4541,7 +4535,7 @@ mod tests {
         let empty = App::new();
         assert_eq!(empty.zoom_enabled(), [false; 4], "no document: zoom greyed");
         assert!(!empty.can_save());
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.geo.view_width = 1000.0;
         app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
@@ -4552,7 +4546,7 @@ mod tests {
         app.active_doc_mut().unwrap().xscale = Some(fit);
         assert_eq!(app.zoom_enabled(), [true, false, true, false], "70 px and the fit scale");
         // #464: the states follow the active document's own height, not another open document's.
-        let mut two = demo_app();
+        let mut two = demo_record_app();
         two.dispatch(Command::Demo);
         two.geo.view_width = 1000.0;
         two.docs[0].y_analog = 500.0;
@@ -4581,7 +4575,7 @@ mod tests {
     /// displayed state; the merge bakes it and keeps the flag.
     #[test]
     fn digital_channels_carry_the_value_flags() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         let raw: Vec<bool> = d.osc.digital[0].samples.clone();
         d.selection.insert(ChanKey::Digital(0));
@@ -4608,7 +4602,7 @@ mod tests {
 
     #[test]
     fn value_mode_command_sets_mode_of_selected_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
         let d = app.active_doc().unwrap();
@@ -4637,7 +4631,7 @@ mod tests {
     /// The block state lives in the document's `.set` tree: saved on an edit, picked and loaded on a refresh.
     #[test]
     fn block_state_is_the_documents() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert_eq!(app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].id, NO_BLOCK, "no section: «Нет»");
         app.plane_mut(PaneId::CIRCLE).block_idx = 1;
         app.ensure_block_state(PaneId::CIRCLE);
@@ -4679,7 +4673,7 @@ mod tests {
     /// of the codes from the unscaled code.
     #[test]
     fn display_factor_both_ways_and_adc_dc() {
-        let app = demo_app();
+        let app = demo_record_app();
         let d = app.active_doc().unwrap();
         let mut ch = d.osc.analog[0].clone();
         let view = d.chans[0].clone();
@@ -4708,7 +4702,7 @@ mod tests {
     /// updates in place and inserts new names first, Cancel undoes nothing.
     #[test]
     fn formula_page_edits_the_record_list() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]);
         let names = |app: &App| app.active_doc().unwrap().computed.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
         app.dispatch(Command::QuickAnalysis);
@@ -4738,7 +4732,7 @@ mod tests {
 
     #[test]
     fn quick_zero_tab_generates_flagged_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.analysis_tab = AnalysisTab::Zero;
         let q = &mut app.quick[crate::quick_ui::page_index(AnalysisTab::Zero).unwrap()];
         q.ia = "Ia".into();
@@ -4764,7 +4758,7 @@ mod tests {
 
     #[test]
     fn each_diagram_shows_only_its_plane() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         for (pane, dim) in [(PaneId::CIRCLE, Dimension::Ohm), (PaneId::DIFFERENTIAL, Dimension::Dif)] {
             app.dispatch(Command::ActivatePane(pane));
             assert_eq!((app.last_plane(), app.plane(pane).dim), (pane, dim));
@@ -4860,7 +4854,7 @@ mod tests {
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
         let _lang = crate::i18n::isolate();
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
@@ -4870,7 +4864,7 @@ mod tests {
 
     #[test]
     fn bad_setting_reports_the_formula_and_keeps_old_geometry() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         app.plane_mut(PaneId::CIRCLE).block_idx = 1;
         app.ensure_block_state(PaneId::CIRCLE);
@@ -4885,22 +4879,16 @@ mod tests {
 
     #[test]
     fn circle_view_selects_an_ohm_block() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         assert_eq!((app.last_plane(), app.plane(PaneId::CIRCLE).dim), (PaneId::CIRCLE, Dimension::Ohm));
-    }
-
-    fn enter_key() -> egui::RawInput {
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
-        raw
     }
 
     /// #23: the quick analysis (`Command::QuickAnalysis`) ends in the diagrams' refresh-all, which clears a circle /
     /// vector flag the unit no longer allows.
     #[test]
     fn quick_analysis_ends_in_the_refresh_all() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::QuickAnalysis);
         crate::app::stale_flags::make(&mut app);
         assert!(crate::app::stale_flags::is_stale(&app));
@@ -4911,12 +4899,12 @@ mod tests {
     /// The channel colour dialog: the accepted dialog ends in the refresh-all.
     #[test]
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0)]);
         app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
@@ -4924,12 +4912,12 @@ mod tests {
     /// The file-info dialog's «Закрити» ends in the refresh-all.
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         crate::app::stale_flags::make(&mut app);
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
         assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
@@ -4957,7 +4945,7 @@ mod tests {
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         // The choice left as it is: nothing stored, nothing recomputed.
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
         assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
@@ -4965,7 +4953,7 @@ mod tests {
         app.slots.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
         assert!(!app.slots.show_file_params);
         assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
         assert!(app.docs[0].set.modified, "the document marked modified");
@@ -4978,7 +4966,7 @@ mod tests {
     /// evaluates it.
     #[test]
     fn leaving_the_formula_editor_writes_the_definitions() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let values = app.active_doc().unwrap().computed[0].samples.clone();
         app.dispatch(Command::QuickAnalysis);
@@ -5012,7 +5000,7 @@ mod tests {
     /// review list: an element naming a missing channel goes, the hot element is reset.
     #[test]
     fn a_failed_quick_analysis_sweeps_the_review_list() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let kept = fvb_core::recset::CommentRec {
@@ -5031,7 +5019,7 @@ mod tests {
         assert!(d.comments.is_empty(), "swept");
         assert_eq!(d.comment_hot, None);
         // Nothing added, nothing deleted: no sweep.
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false }];
         d.comment_hot = Some(0);
@@ -5045,7 +5033,7 @@ mod tests {
     #[test]
     fn a_reference_after_an_analysis_function_reads_the_late_value() {
         for (show_primary, remove_dc, invert) in [(false, false, false), (true, false, false), (false, true, true), (true, true, false)] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let d = app.active_doc_mut().unwrap();
             let (p, s) = (1234.0, 5.5);
             d.osc.analog[0].is_primary = true;
@@ -5080,7 +5068,7 @@ mod tests {
     /// later row fails with "<row>: '<name>' -  не визначено", whether or not a channel of that name exists.
     #[test]
     fn the_formula_page_refuses_a_row_naming_itself_or_a_later_one() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.rows[0].1 = "y + 1".into();
@@ -5104,7 +5092,7 @@ mod tests {
     /// kill-active), not the channels'.
     #[test]
     fn the_definition_order_is_the_pages() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.selected = Some(1);
@@ -5125,7 +5113,7 @@ mod tests {
     /// #31: undo and redo restore the definitions without a channel and the list's order with the channels.
     #[test]
     fn undo_and_redo_carry_the_definitions() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         d.loose_defs = vec![("Z1".into(), "Ub".into())];
@@ -5147,7 +5135,7 @@ mod tests {
     /// in that order: with Y moved above X, X may name y; with X above Y it may not.
     #[test]
     fn definitions_are_evaluated_in_the_lists_order() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.selected = Some(1);
@@ -5172,7 +5160,7 @@ mod tests {
         assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.fp_add_row("L1".into(), "Ub*2".into());
@@ -5192,7 +5180,7 @@ mod tests {
     /// up front, so a formula of the batch that names it names the renamed one, not the row.
     #[test]
     fn generated_names_avoid_the_loose_rows() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().loose_defs = vec![("3I0".into(), "Ia*1".into())];
         app.analysis_tab = AnalysisTab::Zero;
         let q = &mut app.quick[crate::quick_ui::page_index(AnalysisTab::Zero).unwrap()];
@@ -5213,11 +5201,10 @@ mod tests {
     /// The channel colour command refreshes whatever the colour dialog returned: also on Esc.
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Escape);
         let _ = egui::Context::default().run(raw, |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none());
         assert!(crate::app::stale_flags::swept(&app));
@@ -5227,7 +5214,7 @@ mod tests {
     /// kept without a channel (the formula page's kill-active), for the
     /// definition batch's tests (#31).
     fn kept_row_app() -> App {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.fp_add_row("L1".into(), "Ub*2".into());
@@ -5279,7 +5266,7 @@ mod tests {
     /// extra lines `_2`.
     #[test]
     fn two_stored_methods_name_every_added_channel() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let mut sec = fvb_core::recset::SetNode::default();
         let opt = sec.child_mut("legOption");
         opt.set_int("byPowerState", 1);
@@ -5365,8 +5352,7 @@ mod tests {
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);
         assert!(app.dlg.coef.is_some());
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Enter);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
@@ -5378,8 +5364,7 @@ mod tests {
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);
         app.dlg.coef.as_mut().unwrap().dirty = true;
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Enter);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
@@ -5410,7 +5395,7 @@ mod tests {
         let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коефіцієнти трансформації"))).expect("dialog drawn");
         // The close box: the caption's right end.
         let at = egui::pos2(r.right() - 20.0, r.top() + 10.0);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         frame(&mut app, vec![egui::Event::PointerMoved(at)]);
         frame(&mut app, vec![ev(true)]);
         frame(&mut app, vec![ev(false)]);
@@ -5447,8 +5432,7 @@ mod tests {
         let mut app = setup();
         app.dispatch(Command::Coefficients);
         assert!(app.dlg.coef.is_some());
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Escape);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
