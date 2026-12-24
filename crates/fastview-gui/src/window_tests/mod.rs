@@ -22,6 +22,7 @@ mod tab_groups;
 
 use super::*;
 use crate::app::PaneId;
+use crate::testkit::{self, event, next_input, Harness};
 use eframe::egui::{Pos2, Rect, Vec2};
 
 /// Runs whole-window frames at `size`, one per event batch.
@@ -34,8 +35,7 @@ fn frames(app: &mut App, ctx: &egui::Context, size: Vec2, batches: Vec<Vec<egui:
 fn frames_held(app: &mut App, ctx: &egui::Context, size: Vec2, batches: Vec<Vec<egui::Event>>, modifiers: egui::Modifiers) -> egui::CursorIcon {
     let mut cursor = egui::CursorIcon::Default;
     for events in batches {
-        let t = ctx.input(|i| i.time) + 0.05;
-        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(t), events, modifiers, ..Default::default() };
+        let mut raw = egui::RawInput { modifiers, ..next_input(ctx, size, events) };
         dialogs::take_dialog_tabs(ctx, &mut raw);
         cursor = ctx.run(raw, |ctx| app.frame_ui(ctx)).platform_output.cursor_icon;
     }
@@ -53,17 +53,30 @@ fn demo(cmds: &[app::Command]) -> App {
     app
 }
 
-/// A whole window at the default size with the demo document.
-struct Win {
-    ctx: egui::Context,
-    app: App,
-    /// The modifier keys held.
-    held: egui::Modifiers,
+/// The whole window's frame, the dialogs' Tab kept from egui as the runner keeps it.
+struct Window;
+
+impl testkit::Frame for Window {
+    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+        app.frame_ui(ctx);
+    }
+
+    fn input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+        dialogs::take_dialog_tabs(ctx, raw);
+    }
 }
 
+/// A whole window at the default size with the demo document.
+type Win = Harness<Window>;
+
 impl Win {
+    /// The window over `app`, no frame run yet.
+    fn over(app: App) -> Win {
+        Harness::of(app, Vec2::new(1320.0, 860.0), Window)
+    }
+
     fn new() -> Win {
-        let mut w = Win { ctx: egui::Context::default(), app: demo(&[]), held: egui::Modifiers::NONE };
+        let mut w = Win::over(demo(&[]));
         // The docking tests start from one tabbed group (not the
         // start-up layout, which `docking::tests` pins).
         w.app.dock.docks = docking::Docks::one_group();
@@ -71,18 +84,13 @@ impl Win {
         w
     }
 
+    /// [`Harness::frame`], by the name the window tests use.
     fn run(&mut self, events: Vec<egui::Event>) -> egui::CursorIcon {
-        frames_held(&mut self.app, &self.ctx, Vec2::new(1320.0, 860.0), vec![events], self.held)
-    }
-
-    fn idle(&mut self, n: usize) {
-        for _ in 0..n {
-            self.run(vec![]);
-        }
+        self.frame(events)
     }
 
     fn press(&mut self, button: egui::PointerButton, from: Pos2, to: Pos2) {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::button(pos, button, pressed);
         self.run(vec![egui::Event::PointerMoved(from)]);
         self.run(vec![ev(from, true)]);
         self.run(vec![egui::Event::PointerMoved(to)]);
@@ -92,20 +100,18 @@ impl Win {
 
     /// One more frame's painted shapes.
     fn shapes(&mut self) -> Vec<egui::epaint::ClippedShape> {
-        let t = self.ctx.input(|i| i.time) + 0.05;
-        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), modifiers: self.held, ..Default::default() };
-        dialogs::take_dialog_tabs(&self.ctx, &mut raw);
-        let app = &mut self.app;
-        self.ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes
+        self.frame(vec![]);
+        std::mem::take(&mut self.shapes)
     }
 
-    fn wheel(&mut self, at: Pos2) {
-        self.run(vec![egui::Event::PointerMoved(at), egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -1.0), modifiers: Default::default() }]);
+    /// One notch down at `at`; no modifier in the event, whatever is held.
+    fn wheel_down(&mut self, at: Pos2) {
+        self.run(vec![egui::Event::PointerMoved(at), event::wheel(-1.0, egui::Modifiers::NONE)]);
         self.idle(1);
     }
 
     fn key(&mut self, key: egui::Key) {
-        self.run(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: self.held }]);
+        self.run(vec![event::key_mod(key, self.held)]);
         self.idle(1);
     }
 
@@ -121,7 +127,7 @@ impl Win {
         self.press(Primary, at, at);
         self.press(Secondary, at, at);
         self.press(Primary, at, at + Vec2::new(60.0, 30.0));
-        self.wheel(at);
+        self.wheel_down(at);
         self.key(egui::Key::ArrowRight);
     }
 }

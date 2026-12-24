@@ -11,8 +11,7 @@ use super::*;
 #[test]
 fn a_channel_dropped_on_a_floating_window_over_the_view_drops_nowhere() {
     use docking::Place;
-    use egui::PointerButton::Primary;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     // The lane under `to` is the first one after lane 0 of its unit.
     let setup = |floating: bool| {
         let mut w = Win::new();
@@ -171,8 +170,7 @@ fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
 /// otherwise apply to the active record), and the cursor there is "no-drop".
 #[test]
 fn a_channel_dropped_on_another_records_view_does_nothing() {
-    use egui::PointerButton::Primary;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let mut w = Win::new();
     w.app.dispatch(app::Command::Demo);
     w.idle(3);
@@ -243,8 +241,7 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
 fn a_channel_dropped_on_a_floating_window_over_a_docked_diagram_misses_the_docked_one() {
     use app::ChanKey;
     use docking::Place;
-    use egui::PointerButton::Primary;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let run = |onto_diagram: bool| {
         let mut w = Win::new();
         let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
@@ -295,7 +292,7 @@ fn a_channel_dropped_on_a_floating_window_over_a_docked_diagram_misses_the_docke
 fn a_channel_dropped_on_a_slid_out_pane_over_a_docked_diagram_misses_the_docked_one() {
     use docking::{Edge, Spot};
     use egui::PointerButton::Primary;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let mut w = Win::new();
     w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Right, outer: true };
     w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };

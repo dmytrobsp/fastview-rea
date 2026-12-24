@@ -15,8 +15,7 @@ fn the_dialogs_draw_in_the_chosen_language() {
             let mut w = Win::new();
             w.app.dispatch(cmd.clone());
             w.idle(3);
-            let t = w.ctx.input(|i| i.time) + 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+            let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
             let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
             let texts: Vec<String> = out
                 .shapes
@@ -78,7 +77,7 @@ fn the_shown_names_are_castor_alone() {
     let ctx = egui::Context::default();
     let size = Vec2::new(1320.0, 860.0);
     let painted = |app: &mut App| {
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+        let raw = next_input(&ctx, size, vec![]);
         let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
         out.shapes
             .iter()
@@ -127,8 +126,7 @@ fn the_status_labels_follow_the_language_with_no_record() {
 
 /// The texts painted in one more frame of `w`.
 fn painted_texts(w: &mut Win) -> Vec<String> {
-    let t = w.ctx.input(|i| i.time) + 0.05;
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+    let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
     let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
     out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect()
 }
@@ -193,8 +191,7 @@ fn the_archive_folder_link_opens_the_folder() {
     w.app.dispatch(app::Command::Settings);
     w.idle(3);
     shell::clear();
-    let t = w.ctx.input(|i| i.time) + 0.05;
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+    let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
     let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
     let at = out
         .shapes

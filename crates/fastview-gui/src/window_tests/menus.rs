@@ -9,7 +9,7 @@ fn keytips_open_the_application_menu() {
     let mut app = demo(&[]);
     let ctx = egui::Context::default();
     let size = Vec2::new(1320.0, 860.0);
-    let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let key = |key| vec![event::key(key)];
     let menu_open = |app: &App, ctx: &egui::Context| {
         let (bar, ..) = app.chrome.kt_bar.expect("the application button was drawn");
         let state = egui::menu::BarState::load(ctx, bar);
@@ -36,7 +36,7 @@ fn there_is_no_help_button_or_key_tip() {
     let mut app = demo(&[]);
     let ctx = egui::Context::default();
     let size = Vec2::new(1320.0, 860.0);
-    let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let key = |key| vec![event::key(key)];
     assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| k == "A"), "no «A» key tip");
     frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
     frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
@@ -48,7 +48,7 @@ fn there_is_no_help_button_or_key_tip() {
 #[test]
 fn a_file_menu_letter_runs_its_item() {
     let (_gate, _answer) = sysdlg::testing::gate();
-    let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let key = |key| vec![event::key(key)];
     let size = Vec2::new(1320.0, 860.0);
     for (letter, name) in [(egui::Key::O, "Open"), (egui::Key::T, "Settings"), (egui::Key::R, "File parameters"), (egui::Key::Q, "Close")] {
         let mut app = demo(&[]);
@@ -94,7 +94,7 @@ fn about_is_in_the_application_menus_extras_page() {
         })
         .expect("a «Додатково» item");
     // The rows' texts, in the order drawn.
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(w.ctx.input(|i| i.time) + 0.05), ..Default::default() };
+    let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
     let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
     let rows: Vec<(Pos2, String)> = out
         .shapes
@@ -189,7 +189,7 @@ fn shortcuts_as_egui_winit_sends_them() {
     assert_eq!(pending(&w), 0);
     // The press the window procedure noted (`winkeys`) pastes at once, whatever the clipboard
     // holds, and Ctrl released first or not, the key-up is not a second paste (#26).
-    let down = egui::Event::Key { key: egui::Key::V, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::CTRL };
+    let down = event::key_mod(egui::Key::V, egui::Modifiers::CTRL);
     w.run(vec![down]);
     assert_eq!(pending(&w), 1, "Ctrl+V pastes at the key press");
     // (Undone first, so that a second paste would be enabled.)

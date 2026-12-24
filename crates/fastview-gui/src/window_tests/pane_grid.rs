@@ -24,7 +24,7 @@ fn grid_group_click_toggles_once_and_marks_modified() {
     w.press(Primary, at, at);
     assert_eq!(vis(&w), before.map(|v| !v), "one click flips");
     assert!(w.app.active_doc().unwrap().set.modified);
-    let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+    let ev = |pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at), ev(true)]);
     w.run(vec![ev(false)]);
     w.run(vec![ev(true)]);
@@ -81,7 +81,7 @@ fn the_splitter_snaps_into_its_range_at_the_first_move() {
     // saved 450 overflows the limit pane - 150 either way.
     assert!(g.height() > pane_h - 150.0 + 100.0, "the grid sits above the limit: {} in {pane_h}", g.height());
     let from = Pos2::new(g.center().x, g.bottom() + 1.0);
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     w.run(vec![egui::Event::PointerMoved(from)]);
     w.run(vec![ev(from, true)]);
     w.idle(2);
@@ -111,7 +111,7 @@ fn the_grid_splitter_drags() {
     // dragging after one).
     // A quick click: press and release in one (slow) frame.
     let quick = |w: &mut Win, at: Pos2| {
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at), ev(true), ev(false)]);
         w.idle(2);
     };
@@ -293,7 +293,7 @@ fn page_keys_and_the_scroll_range_of_the_grid() {
     assert_eq!(state(&w).0, (max - (rows_in_view - 1.0) * row).max(0.0), "a page up");
     // The wheel reaches the same end.
     for _ in 0..40 {
-        w.wheel(Pos2::new(grid.left() + 60.0, grid.top() + 30.0));
+        w.wheel_down(Pos2::new(grid.left() + 60.0, grid.top() + 30.0));
     }
     w.idle(2);
     assert_eq!(state(&w).0, max, "the wheel's end");

@@ -9,11 +9,11 @@ fn exercise(app: &mut App, ctx: &egui::Context, size: Vec2) {
     let (a, b) = ((size / 3.0).to_pos2(), (size * 2.0 / 3.0).to_pos2());
     let mut batches = vec![vec![egui::Event::PointerMoved((size / 2.0).to_pos2())], vec![]];
     for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::button(pos, button, pressed);
         batches.push(vec![egui::Event::PointerMoved(a), ev(a, true)]);
         batches.push(vec![egui::Event::PointerMoved(b)]);
         batches.push(vec![ev(b, false)]);
-        batches.push(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        batches.push(vec![event::key(egui::Key::Escape)]);
     }
     frames(app, ctx, size, batches);
 }
@@ -266,7 +266,7 @@ fn a_maximised_frames_mdi_area_follows_the_display_at_every_scale() {
         let first = first_run_client(work, dpi);
         frames(&mut app, &ctx, Vec2::new(first[0], first[1]), vec![vec![]; 4]);
         for _ in 0..4 {
-            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(work[0], work[1]))), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+            let mut raw = next_input(&ctx, Vec2::new(work[0], work[1]), vec![]);
             raw.viewports.insert(raw.viewport_id, egui::ViewportInfo { maximized: Some(true), ..Default::default() });
             let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
         }

@@ -22,7 +22,7 @@ fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
         let (full, client) = w.app.geo.view_rects.expect("the group's view");
         w.held = egui::Modifiers::CTRL;
         for _ in 0..3 {
-            w.wheel(client.center());
+            w.wheel_down(client.center());
         }
         w.held = egui::Modifiers::NONE;
         w.idle(2);
@@ -31,14 +31,13 @@ fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
     }
     let names = lanes::scroll_menu_names(true);
     let shown = |w: &mut Win, events: Vec<egui::Event>| -> usize {
-        let t = w.ctx.input(|i| i.time) + 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), events);
         let app = &mut w.app;
         let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
         let text: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         text.iter().filter(|t| **t == names[0]).count()
     };
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Secondary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::button(pos, Secondary, pressed);
     for (first, second) in [(0usize, 1usize), (1, 0)] {
         let (a, b) = (bars[first], bars[second]);
         w.run(vec![egui::Event::PointerMoved(a)]);
@@ -49,7 +48,7 @@ fn two_tab_groups_keep_their_scroll_bar_menus_apart() {
         w.run(vec![ev(b, true)]);
         w.run(vec![ev(b, false)]);
         assert_eq!(shown(&mut w, vec![]), 1, "group {second}: one menu only, after the other group's");
-        w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.run(vec![event::key(egui::Key::Escape)]);
         assert_eq!(shown(&mut w, vec![]), 0, "Escape closes it");
     }
 }
@@ -88,7 +87,7 @@ fn a_lane_grip_acts_only_on_its_own_groups_document() {
             let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
             if mode == "double" {
-                let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+                let ev = |pressed| event::primary(at, pressed);
                 w.run(vec![egui::Event::PointerMoved(at)]);
                 w.run(vec![ev(true)]);
                 w.run(vec![ev(false)]);
@@ -353,7 +352,7 @@ fn a_lane_drag_and_alt_wheel_in_a_group_use_its_own_documents_height() {
         assert!(first.chans.iter().all(|c| c.height.is_none()) && first.undo.is_empty() && first.redo.is_empty(), "{case}: the first document is untouched");
         // Alt+wheel over the first group's view, which is not active now.
         let over = Pos2::new(client[a].right() - 60.0, client[a].top() + 40.0);
-        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+        let wheel = event::wheel(1.0, egui::Modifiers::ALT);
         w.held = egui::Modifiers::ALT;
         w.run(vec![egui::Event::PointerMoved(over), wheel]);
         w.held = egui::Modifiers::NONE;
@@ -387,7 +386,7 @@ fn a_document_zoom_is_an_undo_step_of_its_own_document() {
         let up = crate::oscgeom::lane_zoom(ya, true);
         // Two Alt+wheel notches over the other group's view, which is not active.
         let over = Pos2::new(client[o].right() - 60.0, client[o].top() + 40.0);
-        let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::ALT };
+        let wheel = event::wheel(1.0, egui::Modifiers::ALT);
         w.held = egui::Modifiers::ALT;
         w.run(vec![egui::Event::PointerMoved(over), wheel.clone(), wheel]);
         w.held = egui::Modifiers::NONE;
@@ -463,7 +462,6 @@ fn the_time_axis_menu_ticks_its_own_documents_unit_and_grid() {
 /// is renamed; the other record is untouched and not marked modified.
 #[test]
 fn an_inline_rename_acts_only_in_its_own_groups_document() {
-    use egui::PointerButton::Primary;
     for active_left in [false, true] {
         let case = format!("active left {active_left}");
         let mut w = Win::new();
@@ -483,7 +481,7 @@ fn an_inline_rename_acts_only_in_its_own_groups_document() {
         let other = w.app.docs[o].osc.analog[0].id.clone();
         let (_, client) = w.app.geo.view_rects.expect("the active group's view");
         let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         for _ in 0..2 {
             w.run(vec![ev(true)]);
@@ -493,7 +491,7 @@ fn an_inline_rename_acts_only_in_its_own_groups_document() {
         assert!(w.app.drags.rename_edit.is_some(), "{case}: the rename is open");
         w.run(vec![egui::Event::Text("Qz".into())]);
         w.idle(1);
-        w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.run(vec![event::key(egui::Key::Enter)]);
         w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
         w.idle(2);
         assert_eq!(w.app.docs[a].osc.analog[0].id, "Qz", "{case}: the active record's channel took the text once (was {own})");
@@ -506,7 +504,6 @@ fn an_inline_rename_acts_only_in_its_own_groups_document() {
 /// not stay open invisibly: it is committed (record gone: dropped), and the other record's keys work.
 #[test]
 fn an_inline_edit_is_settled_when_its_record_is_switched_away_or_closed() {
-    use egui::PointerButton::Primary;
     for (what, close) in [("switch", false), ("close", true)] {
         for level in [false, true] {
             let case = format!("{what}, level {level}");
@@ -531,7 +528,7 @@ fn an_inline_edit_is_settled_when_its_record_is_switched_away_or_closed() {
             } else {
                 let (_, client) = w.app.geo.view_rects.expect("the view");
                 let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
-                let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+                let ev = |pressed| event::primary(at, pressed);
                 w.run(vec![egui::Event::PointerMoved(at)]);
                 for _ in 0..2 {
                     w.run(vec![ev(true)]);
@@ -590,7 +587,7 @@ fn a_level_edit_acts_only_in_its_own_groups_document() {
         w.app.drags.level_doc = Some(w.app.docs[a].serial);
         w.app.drags.level_edit = Some((0, "0.00".into()));
         w.idle(3);
-        w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.run(vec![event::key(egui::Key::Enter)]);
         w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
         w.idle(2);
         assert!(w.app.drags.level_edit.is_none(), "{case}: committed");
@@ -703,7 +700,7 @@ fn pointer_drags_act_only_on_their_own_groups_document() {
                     w.idle(2);
                     let from = Pos2::new(client.left() + 50.0, top(2) + rows[2].h / 2.0);
                     let to = Pos2::new(client.left() + 50.0, top(1) + 1.0);
-                    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, pressed, modifiers: Default::default() };
+                    let ev = |pos, pressed| event::primary(pos, pressed);
                     w.run(vec![egui::Event::PointerMoved(from)]);
                     w.run(vec![ev(from, true)]);
                     w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 8.0))]);

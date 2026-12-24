@@ -12,7 +12,7 @@ fn the_ruler_labels_ticks_past_the_record_end() {
     app.active_doc_mut().unwrap().xscale = Some(1.0 / (2.0 * n as f64));
     let ctx = egui::Context::default();
     frames_held(&mut app, &ctx, Vec2::new(1320.0, 860.0), vec![vec![]; 2], egui::Modifiers::NONE);
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+    let raw = next_input(&ctx, Vec2::new(1320.0, 860.0), vec![]);
     let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
     let labels: Vec<String> = out
         .shapes
@@ -52,7 +52,7 @@ fn the_document_list_opens_and_activates() {
 /// line below; a tab per open record.
 #[test]
 fn record_tabs_are_162_by_19_in_a_23_strip() {
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let strip = w.app.geo.mdi_strips[0];
     assert_eq!(strip.height(), 23.0);
@@ -152,15 +152,14 @@ fn a_record_name_fits_its_tab_or_is_cut() {
 #[test]
 fn a_cut_record_name_is_the_tabs_tooltip() {
     let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     w.app.docs[1].path = Some(std::path::PathBuf::from(long));
     w.idle(2);
     let texts = |w: &mut Win, at: Pos2| {
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.idle(14);
-        let t = w.ctx.input(|i| i.time) + 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
         let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
         out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>()
     };
@@ -177,7 +176,7 @@ fn a_cut_record_name_is_the_tabs_tooltip() {
 #[test]
 fn the_close_button_keeps_its_own_tooltip_on_a_cut_tab() {
     let long = "a_very_long_record_name_of_a_substation_fault_2026-12-09.cfg";
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let active = w.app.active.unwrap();
     w.app.docs[active].path = Some(std::path::PathBuf::from(long));
@@ -186,8 +185,7 @@ fn the_close_button_keeps_its_own_tooltip_on_a_cut_tab() {
     let at = Pos2::new(r.right() - 13.0, r.center().y);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.idle(14);
-    let t = w.ctx.input(|i| i.time) + 0.05;
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+    let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
     let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
     let texts: Vec<String> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect();
     assert!(texts.iter().any(|t| *t == i18n::tr("tab-close")), "the close tooltip: {texts:?}");
@@ -198,7 +196,7 @@ fn the_close_button_keeps_its_own_tooltip_on_a_cut_tab() {
 #[test]
 fn the_active_tabs_close_button_closes_it() {
     use egui::PointerButton::Primary;
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let active = w.app.active.unwrap();
     let other = 1 - active;
@@ -227,8 +225,7 @@ fn the_status_bar_draws_the_fields_of_the_shown_visors() {
     d.hviz[0] = app::HVizir { shown: true, chan: Some(app::ChanKey::Analog(0)), value: 5.0 };
     let paint = |w: &mut Win| {
         w.idle(2);
-        let t = w.ctx.input(|i| i.time) + 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
         let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
         let bar = egui::containers::panel::PanelState::load(&w.ctx, egui::Id::new("status")).expect("the status bar").rect;
         let mut v: Vec<(String, Rect)> = out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect())) } else { None }).filter(|(_, r)| bar.contains_rect(*r)).collect();
@@ -297,12 +294,12 @@ fn the_status_menu_follows_the_new_field_set() {
 /// group's strip joins it and the groups are one again.
 #[test]
 fn a_document_tab_dragged_over_another_swaps_with_it() {
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let serials = |w: &Win| w.app.docs.iter().map(|d| d.serial).collect::<Vec<_>>();
     let before = serials(&w);
     assert_eq!(w.app.geo.doc_tab_rects.len(), 2);
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let drag = |w: &mut Win, from: Pos2, to: Pos2| {
         w.run(vec![egui::Event::PointerMoved(from), ev(from, true)]);
         for k in 1..=6 {
@@ -343,7 +340,7 @@ fn a_document_tab_dragged_over_another_swaps_with_it() {
 #[test]
 fn a_right_click_on_a_document_tab_activates_it() {
     use egui::PointerButton::Secondary;
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let other = 1 - w.app.active.unwrap();
     let at = w.app.geo.doc_tab_rects[other].center();
@@ -357,7 +354,7 @@ fn a_right_click_on_a_document_tab_activates_it() {
 #[test]
 fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
     use egui::PointerButton::{Primary, Secondary};
-    let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
+    let mut w = Win::over(demo(&[app::Command::Demo]));
     w.idle(3);
     let first = w.app.active.unwrap();
     let other = 1 - first;
@@ -368,7 +365,7 @@ fn a_right_click_on_a_tab_mid_drag_leaves_the_drag_in_its_view() {
     let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
     let plot = Pos2::new(client.left() + w.app.geo.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
     w.app.drags.rect_zoom = app::RectZoom::Armed;
-    let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+    let ev = |button, pos, pressed| event::button(pos, button, pressed);
     w.run(vec![egui::Event::PointerMoved(plot)]);
     w.run(vec![ev(Primary, plot, true)]);
     w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);

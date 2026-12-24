@@ -14,7 +14,7 @@ fn a_pane_clicked_out_holds_the_focus_until_it_hides() {
     w.idle(2);
     let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
     let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(on), ev(on, true), ev(on, false)]);
     w.idle(2);
     assert!(w.app.dock.docks[PaneId::VECTOR].out, "the click slid it out at once");
@@ -49,7 +49,7 @@ fn a_caption_press_gives_its_pane_the_focus() {
     let away = w.app.geo.view_rects.expect("the view").0.center();
     let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
     let press = |w: &mut Win, at: Pos2, button| {
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::button(at, button, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true)]);
         w.run(vec![ev(false)]);
@@ -61,13 +61,13 @@ fn a_caption_press_gives_its_pane_the_focus() {
         let v = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram");
         assert!(w.app.geo.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and the frequency diagram clear of the pane");
         press(&mut w, Pos2::new(v.left() + 60.0, v.top() - 10.0), button);
-        w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.run(vec![event::key(egui::Key::Escape)]);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(60);
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "{button:?}: its caption pressed, it stays out");
         // The frequency diagram's caption: the focus goes there.
         press(&mut w, Pos2::new(freq.left() + 60.0, freq.top() - 10.0), button);
-        w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.run(vec![event::key(egui::Key::Escape)]);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
         assert!(!w.app.dock.docks[PaneId::VECTOR].out, "{button:?}: another caption pressed, it slid back");
@@ -92,7 +92,7 @@ fn a_pane_focus_takes_the_keys_and_copy_from_the_view() {
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(2);
     let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
-    let ev = |pressed| egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pressed| event::primary(on, pressed);
     w.run(vec![egui::Event::PointerMoved(on), ev(true)]);
     w.idle(1);
     assert!(w.app.dock.docks[PaneId::VECTOR].out, "out on the press");
@@ -318,7 +318,7 @@ fn the_focus_is_the_pressed_windows_group() {
     let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
     let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
     let press = |w: &mut Win, at: Pos2| {
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true)]);
         w.run(vec![ev(false)]);
@@ -578,10 +578,9 @@ fn a_press_in_an_editor_over_the_view_gives_the_view_the_focus() {
         for pressed in [None, Some(true), Some(false), None] {
             let events = match pressed {
                 None => vec![egui::Event::PointerMoved(at)],
-                Some(pressed) => vec![egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() }],
+                Some(pressed) => vec![event::primary(at, pressed)],
             };
-            let t = w.ctx.input(|i| i.time) + 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+            let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), events);
             let app = &mut w.app;
             let _ = w.ctx.run(raw, |ctx| {
                 egui::Area::new(egui::Id::new("test_popup")).order(egui::Order::Foreground).fixed_pos(cover.min).show(ctx, |ui| {

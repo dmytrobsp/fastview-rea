@@ -26,7 +26,7 @@ fn diagram_pane_toolbar_stays_above_the_tab_strip() {
 fn smart_docking_drops_on_the_markers() {
     use docking::{Edge, Place, Spot};
     let mut w = Win::new();
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
     // Press on a caption, pull it out over the lanes (it detaches),
     // then over the marker `target` picks from the layout, release.
@@ -110,7 +110,7 @@ fn a_pane_sharing_its_slot_docks_back_at_its_size() {
         let before = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").width();
         let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
         let at = Pos2::new(w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true), ev(false)]);
         w.idle(3);
@@ -134,7 +134,7 @@ fn a_dragged_block_keeps_its_size_through_a_pin_and_unpin() {
     w.app.dock.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
     w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
     w.idle(4);
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let h0 = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
     let top = w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().top();
     let from = Pos2::new(100.0, top - 2.0);
@@ -242,7 +242,7 @@ fn the_dividers_hit_where_they_are_drawn_at_165_percent() {
 fn group_tabs_dock_as_panes_of_their_own() {
     use docking::{Edge, Place, Spot};
     let mut w = Win::new();
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let drag = |w: &mut Win, from: Pos2, target: &dyn Fn(&App) -> Pos2| {
         let out = Pos2::new(300.0, 450.0);
         w.run(vec![egui::Event::PointerMoved(from)]);
@@ -288,7 +288,7 @@ fn a_tab_dragged_over_another_swaps_with_it() {
     let mut w = Win::new();
     let tab = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
     let (circle, vector) = (tab(&w, app::PaneId::CIRCLE), tab(&w, app::PaneId::VECTOR));
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let (from, to) = (circle.center(), Pos2::new(vector.left() + 6.0, vector.center().y));
     w.run(vec![egui::Event::PointerMoved(from), ev(from, true)]);
     for k in 1..=6 {

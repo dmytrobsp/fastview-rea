@@ -146,7 +146,7 @@ fn a_focused_slid_out_pane_stays_out() {
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out vector diagram");
     let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
     let press = |w: &mut Win, at: Pos2| {
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true)]);
         w.run(vec![ev(false)]);
@@ -291,8 +291,8 @@ fn the_window_buttons_stay_live_beside_a_right_and_a_top_strip() {
             for dx in [2.0, 10.0] {
                 let at = Pos2::new(screen.x - dx, y);
                 let mut closed = false;
-                for events in [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]] {
-                    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+                for events in [vec![egui::Event::PointerMoved(at)], vec![event::primary(at, true)], vec![event::primary(at, false)]] {
+                    let raw = next_input(&w.ctx, screen, events);
                     let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                     closed |= out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)));
                 }
@@ -315,7 +315,7 @@ fn the_caption_row_beside_a_right_strip_has_no_dead_band() {
     w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(3);
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     // The strip is 23 px wide and the three buttons 3 bw together: the free space ends at W - 3 bw (the buttons
     // sit at the window's edge, the strip's width is not reserved twice). Probe points 1-40 px left of that edge
     // drag; the lost inset (`add_space(3 bw)`) would end the free space 23 px earlier, at W - 3 bw - 23.
@@ -325,7 +325,7 @@ fn the_caption_row_beside_a_right_strip_has_no_dead_band() {
         let at = Pos2::new(edge - dx, mid);
         let mut dragged = false;
         for events in [vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![egui::Event::PointerMoved(at + Vec2::new(12.0, 0.0))], vec![egui::Event::PointerMoved(at + Vec2::new(24.0, 0.0))], vec![ev(at + Vec2::new(24.0, 0.0), false)]] {
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+            let raw = next_input(&w.ctx, screen, events);
             let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
             dragged |= out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::StartDrag)));
         }
@@ -350,13 +350,13 @@ fn the_caption_row_drags_resizes_and_maximises_at_its_height() {
         let cmds = |w: &mut Win, frames: Vec<Vec<egui::Event>>| {
             let mut got = Vec::new();
             for events in frames {
-                let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, screen)), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+                let raw = next_input(&w.ctx, screen, events);
                 let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                 got.extend(out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.commands.clone()).unwrap_or_default());
             }
             got
         };
-        let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |at, pressed| event::primary(at, pressed);
         let press_drag = |w: &mut Win, at: Pos2| cmds(w, vec![vec![egui::Event::PointerMoved(at)], vec![ev(at, true)], vec![egui::Event::PointerMoved(at + Vec2::new(12.0, 0.0))], vec![egui::Event::PointerMoved(at + Vec2::new(24.0, 0.0))], vec![ev(at + Vec2::new(24.0, 0.0), false)]]);
         let x = 600.0;
         // The top band resizes (the drag area also reaches it, as before: BeginResize is sent first and wins).
@@ -433,7 +433,7 @@ fn a_slid_out_pane_has_a_divider_that_resizes_it_and_holds_it_out() {
     assert!(w.app.dock.docks[PaneId::VECTOR].out, "the divider counts as inside");
     // Dragged, it resizes the pane; the size stays for the next time.
     let before = pane.width();
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(div.center())]);
     w.run(vec![ev(div.center(), true)]);
     let to = div.center() - Vec2::new(120.0, 0.0);
@@ -546,7 +546,7 @@ fn a_toggled_out_pane_is_taken_back_by_the_timer_alone() {
     run(&mut w, vec![egui::Event::PointerMoved(button)], 1.0);
     assert!(w.app.dock.docks[PaneId::VECTOR].out);
     let at = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row, on no button
-    let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pressed| event::primary(at, pressed);
     let log = run(&mut w, vec![egui::Event::PointerMoved(at), ev(true), ev(false)], 2.0);
     assert!(log[0].1, "still out right after the press (the toggle shows it, never hides it): {log:?}");
     assert!(log.iter().any(|f| !f.1), "taken back within 2 s: {log:?}");
@@ -568,7 +568,7 @@ fn a_press_goes_to_the_slid_out_pane_on_top() {
     // The frequency diagram clicked out (it keeps the focus), then the vector group
     // hovered out over it.
     let f = button(&w, PaneId::FREQUENCY);
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(f), ev(f, true), ev(f, false)]);
     w.idle(14);
     let v = button(&w, PaneId::VECTOR);
@@ -682,7 +682,7 @@ fn the_caption_button_closes_a_slid_out_pane() {
 #[test]
 fn a_divider_resize_is_forgotten_when_the_pane_docks_back() {
     use docking::{Edge, Place, Spot};
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     for edge in [Edge::Bottom, Edge::Right] {
         // pin, slide out (resized by `drag` px or not), unpin, pin again,
         // slide out: the docked size after unpinning and the second slid
@@ -847,9 +847,8 @@ fn a_press_on_a_popup_reaches_no_pane_under_it() {
     let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
     let at = freq.center();
     let cover = Rect::from_center_size(at, Vec2::splat(60.0));
-    for events in [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], vec![]] {
-        let t = w.ctx.input(|i| i.time) + 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, ..Default::default() };
+    for events in [vec![egui::Event::PointerMoved(at)], vec![event::primary(at, true)], vec![event::primary(at, false)], vec![]] {
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), events);
         let app = &mut w.app;
         let _ = w.ctx.run(raw, |ctx| {
             // A popup over the frequency diagram, drawn before the frame's focus
@@ -880,8 +879,7 @@ fn a_window_over_the_strip_button_keeps_the_pane_out() {
     // A window over the button (as a dialog or tooltip would be).
     let cover = Rect::from_center_size(on, Vec2::splat(60.0));
     for k in 0..40 {
-        let t = w.ctx.input(|i| i.time) + 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), ..Default::default() };
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
         let app = &mut w.app;
         let _ = w.ctx.run(raw, |ctx| {
             app.frame_ui(ctx);
@@ -912,8 +910,7 @@ fn slid_out_pane_claims_its_rect_without_an_id_clash() {
             // Out from frame 3 to 29 (no pointer: the check would close it).
             let d = &mut app.dock.docks[PaneId::VECTOR];
             d.out = (3..30).contains(&k);
-            let t = ctx.input(|i| i.time) + 0.05;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1056.0, 688.0))), time: Some(t), ..Default::default() };
+            let raw = next_input(&ctx, Vec2::new(1056.0, 688.0), vec![]);
             let shapes = format!("{:?}", ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes);
             assert!(!shapes.contains("Double use"), "{edge:?}: frame {k}: an id clash");
             // The rect the hide check and the presses use is the one drawn.
@@ -939,7 +936,7 @@ fn ctrl_pin_takes_the_whole_edge() {
     };
     let click = |w: &mut Win, at: Pos2, ctrl: bool| {
         let modifiers = egui::Modifiers { ctrl, command: ctrl, ..Default::default() };
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers };
+        let ev = |pressed| event::button_mod(at, egui::PointerButton::Primary, pressed, modifiers);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.held = modifiers;
         w.run(vec![ev(true), ev(false)]);
@@ -980,7 +977,7 @@ fn a_slid_out_pane_is_as_large_as_it_was_docked() {
         let pane = if u == PaneId::VECTOR { app::PaneId::VECTOR } else { app::PaneId::FREQUENCY };
         let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|(_, r)| *r).expect("the pane");
         let at = Pos2::new(w.app.geo.dock_rects.at(u).expect("docked").right() - 26.0, r.top() - 10.0);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true), ev(false)]);
         w.idle(3);

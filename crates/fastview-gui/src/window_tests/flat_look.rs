@@ -4,8 +4,8 @@ use super::*;
 
 /// The shapes of one frame at 1280 x 720 with the pointer at `at`, with `down` held.
 fn strip_shapes(app: &mut App, ctx: &egui::Context, at: Pos2, down: bool) -> Vec<egui::Shape> {
-    let ev = vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: down, modifiers: Default::default() }];
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 720.0))), time: Some(ctx.input(|i| i.time) + 0.05), events: if down { ev } else { vec![ev[0].clone()] }, ..Default::default() };
+    let ev = vec![egui::Event::PointerMoved(at), event::primary(at, down)];
+    let raw = next_input(ctx, Vec2::new(1280.0, 720.0), if down { ev } else { vec![ev[0].clone()] });
     ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes.into_iter().map(|c| c.shape).collect()
 }
 

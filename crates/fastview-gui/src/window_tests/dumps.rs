@@ -440,9 +440,9 @@ fn window_dump() {
     let size = pos("FV_WINDOW_SIZE").map_or(Vec2::new(1320.0, 860.0), |p| p.to_vec2());
     // `FV_WINDOW_BUTTON=right`: a right click (context menus).
     let button = if std::env::var("FV_WINDOW_BUTTON").is_ok_and(|b| b == "right") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
-    let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
+    let ev = |pressed| event::button(at, button, pressed);
     let mut passes = vec![vec![], vec![], vec![egui::Event::PointerMoved(at), ev(true)], vec![ev(false)], vec![egui::Event::PointerMoved(hover)], vec![], vec![], vec![]];
-    let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let key = |key| vec![event::key(key)];
     if kt_state == "keytips" || kt_state == "keytipsmenu" {
         passes.push(key(egui::Key::F10));
         if kt_state == "keytipsmenu" {
@@ -567,7 +567,7 @@ fn lanes_dump() {
     let left = laneheader::panel_width_in(app.active_doc().unwrap(), size.x);
     let top = |li: usize| rows[..li].iter().map(|r| r.h).sum::<f32>();
     let grip = |li: usize| Pos2::new(left / 2.0, top(li + 1) - dpi::zs(1.0));
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let mut passes: Vec<Vec<egui::Event>> = vec![vec![], vec![]];
     let mut drag = |from: Pos2, to: Pos2| {
         passes.push(vec![egui::Event::PointerMoved(from), ev(from, true)]);
@@ -667,7 +667,7 @@ fn diag_zoom_dumps() {
             let size = Vec2::new(700.0 * native, 500.0 * native);
             let at = Pos2::new(250.0, 200.0);
             let to = Pos2::new(450.0, 330.0);
-            let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            let ev = |pos, pressed| event::button(pos, egui::PointerButton::Secondary, pressed);
             let mut passes: Vec<Vec<egui::Event>> = vec![vec![]; 3];
             if state != "clipped" {
                 passes.push(vec![egui::Event::PointerMoved(at), ev(at, true)]);
@@ -708,7 +708,7 @@ fn diff_pan_dumps() {
             app.ensure_block_state(pane);
             let (w, h) = if state == "short" { (230.0, 200.0) } else { (260.0, 420.0) };
             let size = Vec2::new(w * native, h * native);
-            let ev = |pos, button, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+            let ev = |pos, button, pressed| event::button(pos, button, pressed);
             let (sec, mid) = (egui::PointerButton::Secondary, egui::PointerButton::Middle);
             // A rectangle about 1/1.6 of the plot around its middle.
             let (cx, cy) = (w / 2.0, if state == "short" { 80.0 } else { 160.0 });

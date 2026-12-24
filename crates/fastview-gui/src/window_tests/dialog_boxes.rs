@@ -107,7 +107,7 @@ fn the_every_dialog_finder_scans_a_folder_of_the_tests_own() {
 #[test]
 fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
     dpi::set(158);
-    let tab = |shift: bool| vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE } }];
+    let tab = |shift: bool| vec![event::key_mod(egui::Key::Tab, if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE })];
     let (mut below, mut above) = (0, 0);
     let mut scrolled: Vec<String> = Vec::new();
     let finder = tempfile::tempdir().unwrap();
@@ -144,7 +144,7 @@ fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
                 if !shift {
                     let w = win().unwrap();
                     let at = Pos2::new(w.left() + 6.0, w.center().y);
-                    let wheel = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -10.0), modifiers: egui::Modifiers::NONE };
+                    let wheel = event::wheel(-10.0, egui::Modifiers::NONE);
                     frames(&mut app, &ctx, size, vec![vec![egui::Event::PointerMoved(at), wheel], vec![], vec![], vec![egui::Event::PointerGone], vec![]]);
                 }
                 for step in 0..30 {
@@ -191,7 +191,7 @@ fn the_about_box_opens_from_the_keyboard() {
     let mut app = demo(&[]);
     let ctx = egui::Context::default();
     let size = Vec2::new(1320.0, 860.0);
-    let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+    let key = |key| vec![event::key(key)];
     frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
     frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
     assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
@@ -214,7 +214,7 @@ fn there_is_no_help_ui() {
     let ctx = egui::Context::default();
     let size = Vec2::new(1320.0, 860.0);
     frames(&mut app, &ctx, size, vec![vec![]; 3]);
-    let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), time: Some(ctx.input(|i| i.time) + 0.05), ..Default::default() };
+    let raw = next_input(&ctx, size, vec![]);
     let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
     let texts: Vec<String> = out
         .shapes
@@ -511,7 +511,7 @@ fn a_slid_out_pane_takes_no_input_while_a_dialog_is_up() {
     let strip = w.app.geo.dock_dividers.at(PaneId::VECTOR).expect("its divider");
     let div = [strip.top() + 30.0, strip.bottom() - 30.0].into_iter().map(|y| Pos2::new(strip.center().x, y)).find(|p| !dialog.contains(*p)).expect("a divider point clear of the dialog");
     let extent = w.app.dock.docks[PaneId::VECTOR].slide_extent;
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+    let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(div)]);
     w.run(vec![ev(div, true)]);
     w.run(vec![egui::Event::PointerMoved(div - Vec2::new(60.0, 0.0))]);
@@ -541,7 +541,7 @@ fn a_floating_pane_takes_no_input_while_a_dialog_is_up() {
     let mut w = Win::new();
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
     let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
-    let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, modifiers: Default::default(), pressed };
+    let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(at, true), ev(at, false)]);
     w.run(vec![ev(at, true), ev(at, false)]);

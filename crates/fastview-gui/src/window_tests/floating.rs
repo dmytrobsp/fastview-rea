@@ -12,7 +12,7 @@ fn diagram_panes_float_redock_and_auto_hide() {
     let mut w = Win::new();
     let canvas = |w: &Win| w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
     let double = |w: &mut Win, at: Pos2| {
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true), ev(false)]);
         w.run(vec![ev(true), ev(false)]);
@@ -46,7 +46,7 @@ fn a_floating_pane_is_no_dialog() {
     let canvas = |w: &Win| w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
     let docked = canvas(&w).expect("the vector pane is drawn");
     let at = Pos2::new(docked.left() + 60.0, docked.top() - 10.0);
-    let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, modifiers: Default::default(), pressed };
+    let ev = |pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(true), ev(false)]);
     w.run(vec![ev(true), ev(false)]);
@@ -88,7 +88,7 @@ fn a_floating_pane_is_no_dialog() {
 fn a_short_caption_drag_floats_a_docked_pane_with_the_move_cursor() {
     use docking::Place;
     use egui::CursorIcon::{Default as Arrow, Move};
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     for dpi in [96, 120, 144] {
         dpi::set(dpi);
         let reach = dpi::s(docking::DRAG_PX);
@@ -149,7 +149,7 @@ fn a_short_caption_drag_floats_a_docked_pane_with_the_move_cursor() {
 #[test]
 fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
     use crate::app::PaneId;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     for dpi in [96, 120, 144] {
         dpi::set(dpi);
         let fresh = || {
@@ -261,7 +261,7 @@ fn a_floating_pane_body_drag_does_nothing_and_each_edge_resizes_alone() {
 fn a_right_drag_on_a_caption_does_nothing() {
     use docking::Place;
     use egui::CursorIcon::Move;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::button(pos, egui::PointerButton::Secondary, pressed);
     let mut w = Win::new();
     let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
     let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
@@ -296,7 +296,7 @@ fn a_right_drag_on_a_caption_does_nothing() {
 fn floating_and_slid_out_captions_under_the_short_drag_rule() {
     use docking::Place;
     use egui::CursorIcon::Move;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     // Slid out.
     let mut w = Win::new();
     w.app.dock.docks[PaneId::VECTOR].pin();
@@ -343,7 +343,7 @@ fn a_pane_tab_pulled_out_floats_that_pane_at_the_pointer() {
         dpi::set(dpi_step);
         let mut w = Win::new();
         w.idle(2);
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         let from = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
         let to = Pos2::new(500.0, 400.0);
         w.run(vec![egui::Event::PointerMoved(from)]);
@@ -371,7 +371,7 @@ fn a_pane_tab_pulled_out_floats_that_pane_at_the_pointer() {
 #[test]
 fn a_double_click_on_a_tab_floats_that_pane() {
     use docking::Place;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let tab_of = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
     // A single click only brings the tab to the front.
     let mut w = Win::new();
@@ -410,7 +410,7 @@ fn a_double_click_on_a_tab_floats_that_pane() {
 #[test]
 fn a_pane_floated_for_the_first_time_opens_at_the_frames_corner() {
     use docking::Place;
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let double = |w: &mut Win, at: Pos2| {
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
@@ -455,7 +455,7 @@ fn a_first_float_lands_where_the_default_frame_stood() {
     let mut w = Win::new();
     views::set_float_corner(&w.ctx, c(Some((screen, true))));
     w.idle(3);
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
     let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
     w.run(vec![egui::Event::PointerMoved(at)]);
@@ -474,7 +474,7 @@ fn a_first_float_lands_where_the_default_frame_stood() {
 #[test]
 fn a_double_click_on_a_floating_groups_tab_docks_that_pane_back() {
     use docking::{Edge, Place, Spot};
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let floated = |edge: Edge| {
         let mut w = Win::new();
         // The start-up layout (the group alone on its edge); the shared
@@ -531,7 +531,7 @@ fn a_double_click_on_a_floating_groups_tab_docks_that_pane_back() {
 #[test]
 fn a_pane_docked_back_from_a_floating_group_keeps_the_groups_size_and_order() {
     use docking::{Place, Spot};
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let double = |w: &mut Win, at: Pos2| {
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
@@ -579,7 +579,7 @@ fn a_pane_docked_back_from_a_group_sharing_its_column_takes_the_slot() {
     assert!(matches!(before, Spot::Edge { .. }));
     w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Beside(PaneId::VECTOR, docking::Edge::Top);
     w.idle(3);
-    let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed| event::primary(pos, pressed);
     let double = |w: &mut Win, at: Pos2| {
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
@@ -607,7 +607,7 @@ fn a_pane_docked_back_from_a_group_sharing_its_column_takes_the_slot() {
 fn a_tab_pulled_out_follows_the_drag_distance_and_shows_the_move_cursor() {
     use docking::Place;
     use egui::CursorIcon::{Default as Arrow, Move};
-    let ev = |pos, pressed, button| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
+    let ev = |pos, pressed, button| event::button(pos, button, pressed);
     let primary = egui::PointerButton::Primary;
     for dpi in [96, 120, 144] {
         dpi::set(dpi);

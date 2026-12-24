@@ -99,7 +99,7 @@ fn a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it() {
     let pan_before = (app.insts[PaneId::CIRCLE].view.ox, app.insts[PaneId::CIRCLE].view.oy);
     // A click on the track below the thumb pages forward by 100 of the 5000.
     let at = Pos2::new(size.x - 8.0, before.1 as f32 + 20.0);
-    let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+    let button = |pressed| event::primary(at, pressed);
     let away = egui::Event::PointerMoved(Pos2::new(5.0, 5.0));
     let after = thumb(&shot(&mut app, vec![vec![], vec![egui::Event::PointerMoved(at)], vec![button(true)], vec![button(false)], vec![away.clone()], vec![away.clone()], vec![]]));
     let v = app.insts[PaneId::CIRCLE].view;

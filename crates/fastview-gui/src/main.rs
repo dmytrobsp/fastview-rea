@@ -70,6 +70,8 @@ mod spool;
 mod statusbar;
 mod shell;
 mod sysdlg;
+#[cfg(test)]
+mod testkit;
 mod theme;
 mod tips;
 mod util;

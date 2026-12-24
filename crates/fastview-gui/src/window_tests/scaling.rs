@@ -143,10 +143,10 @@ fn the_size_grip_resizes_only_while_no_dialog_is_up() {
         assert_eq!(w.app.slots.modal_up, dialog);
         let grip = w.app.geo.status_grip.expect("a normal window has the grip");
         let at = grip.center();
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         let mut begun = false;
         for events in [vec![egui::Event::PointerMoved(at)], vec![ev(true)], vec![ev(false)]] {
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(w.ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+            let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), events);
             let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
             begun |= out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast))));
         }
