@@ -129,12 +129,12 @@ impl CffRevisionError {
 /// sections that came with the record, then the data section in the record's
 /// type: `--- file type: DAT ASCII ---` and the rows, or `--- file type: DAT
 /// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in CP1251 (all UTF-8, BOM as read, for a
-/// record read as UTF-8 whose names still are: see [`write`]).
+/// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
 pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Result<Vec<u8>, CffRevisionError> {
     write_cff_numbered(osc, sections, names, &Numbers::default())
 }
 
-/// [`write_cff`] with the digital channels' numbers (see [`write_numbered`]).
+/// [`write_cff`] with the digital channels' numbers (see [`write_numbered`](super::write_numbered)).
 pub fn write_cff_numbered(osc: &Oscillogram, sections: &CffSections, names: Encoding, nums: &Numbers) -> Result<Vec<u8>, CffRevisionError> {
     if osc.rev_year < 2013 {
         return Err(CffRevisionError);

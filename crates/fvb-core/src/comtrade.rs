@@ -209,7 +209,7 @@ pub struct Oscillogram {
     /// BOM, or valid UTF-8 in a revision-2013 file): its names are decoded
     /// in it whatever the program encoding, which `None` leaves in charge.
     /// Such a record is written back all in UTF-8 while its names are
-    /// (see [`write`]).
+    /// (see [`write`](fn@write)).
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
