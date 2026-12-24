@@ -921,6 +921,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::paneid::PaneId;
+    use crate::testkit::{self, demo_app, event, Harness};
 
     /// A button's face in each state (design §4): the pale outline at rest, `sunken` + outline under the pointer,
     /// `pressed` while pressed, `checked` + `accent` when checked; a disabled face (checked too) at 40 %.
@@ -960,44 +961,44 @@ mod tests {
 
     // ---- the wired ribbon (design §2) ----
 
-    /// A window with fonts, driving whole frames of the app headlessly.
-    struct Rig {
-        ctx: egui::Context,
-        app: App,
-        size: egui::Vec2,
-        t: f64,
+    /// Whole frames of the app.
+    struct Window;
+
+    impl testkit::Frame for Window {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.frame_ui(ctx);
+        }
     }
+
+    /// A window with the program's fonts and its own title bar.
+    type Rig = Harness<Window>;
 
     impl Rig {
         fn new(app: App, w: f32) -> Rig {
-            let ctx = egui::Context::default();
-            ctx.set_fonts(crate::app_fonts());
-            let mut r = Rig { ctx, app, size: egui::vec2(w, 700.0), t: 0.0 };
+            let mut r = Harness::of(app, egui::vec2(w, 700.0), Window);
+            r.ctx.set_fonts(crate::app_fonts());
             r.app.chrome.own_caption = true;
-            r.frames(vec![vec![], vec![]]);
+            r.idle(2);
             r
         }
 
         fn frames(&mut self, batches: Vec<Vec<egui::Event>>) {
             for events in batches {
-                self.t += 0.05;
-                let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, self.size)), time: Some(self.t), events, ..Default::default() };
-                let app = &mut self.app;
-                let _ = self.ctx.run(raw, |ctx| app.frame_ui(ctx));
+                self.frame(events);
             }
         }
 
         fn click(&mut self, at: egui::Pos2) -> Vec<Command> {
             FIRED.with(|f| f.borrow_mut().clear());
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            self.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true)], vec![ev(false)], vec![egui::Event::PointerMoved(egui::pos2(-50.0, -50.0))], vec![]]);
+            self.arrive_and_click(at, egui::PointerButton::Primary, Default::default());
+            self.frames(vec![vec![egui::Event::PointerMoved(egui::pos2(-50.0, -50.0))], vec![]]);
             FIRED.with(|f| f.borrow().clone())
         }
 
         /// A touchpad tap: press and release in one frame.
         fn tap(&mut self, at: egui::Pos2) -> Vec<Command> {
             FIRED.with(|f| f.borrow_mut().clear());
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(at, pressed);
             self.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)], vec![egui::Event::PointerMoved(egui::pos2(-50.0, -50.0))], vec![]]);
             FIRED.with(|f| f.borrow().clone())
         }
@@ -1023,7 +1024,7 @@ mod tests {
             let m = rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).unwrap();
             assert_eq!(m.pos, field.left_bottom(), "under the field");
             // Down to the third row (125 %) and Enter.
-            let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            let k = |key| vec![event::key(key)];
             let mut fired = Vec::new();
             for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
                 rig.frames(vec![k(key), vec![]]);
@@ -1046,7 +1047,7 @@ mod tests {
             let key = egui::Id::new(("fv_scale_menu", false));
             let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
             let at = rig.rect(35).center();
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(at, pressed);
             rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false)]]);
             assert!(open(&rig), "the click opens it");
             rig.frames(vec![vec![ev(true)], vec![ev(false)], vec![]]);
@@ -1064,7 +1065,7 @@ mod tests {
             let key = egui::Id::new(("fv_scale_menu", false));
             let open = |rig: &Rig| rig.ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(key)).is_some();
             let at = rig.rect(35).center();
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(at, pressed);
             rig.frames(vec![vec![egui::Event::PointerMoved(at)], vec![ev(true), ev(false), ev(true)], vec![ev(false)], vec![]]);
             assert!(!open(&rig), "press, release, press in one pass opens nothing");
             rig.click(at);
@@ -1211,12 +1212,6 @@ mod tests {
         });
     }
 
-    fn demo_app() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
-        app
-    }
-
     /// Every button runs its command when it can act and does nothing when disabled: all of the wide layout, with an
     /// analog and a discrete lane selected (so every real function can act).
     #[test]
@@ -1257,13 +1252,13 @@ mod tests {
                         assert!(got.is_empty(), "the drop-down only opens its menu: {got:?}");
                         fired_buttons += 1;
                         // Close it (Escape): the next button's press would only close it.
-                        let esc = egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+                        let esc = event::key(egui::Key::Escape);
                         rig.frames(vec![vec![esc], vec![]]);
                     }
                     _ => assert!(got.is_empty(), "button {} ({}) is disabled or the menu: {got:?}", spec.n, spec.tip),
                 }
                 // A dialog a button opened is answered with Esc before the next click.
-                let esc = vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+                let esc = vec![event::key(egui::Key::Escape)];
                 rig.frames(vec![esc, vec![], vec![]]);
             }
         }
