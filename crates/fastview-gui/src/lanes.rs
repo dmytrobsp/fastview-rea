@@ -350,17 +350,19 @@ impl<'a> LaneView<'a> {
         LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax }
     }
 
-    /// The x of sample `k` (rounded) and the sample under `x`, within the record.
+    /// The x of sample `k`, rounded.
     fn x_of(&self, k: f64) -> f32 {
         let LaneFrame { f, first, left, .. } = self.fr;
         g::x_at(k, first, g::px_per_sample() * f, left)
     }
 
+    /// The sample under `x`, within the record.
     fn sample_at(&self, x: f32) -> usize {
         let LaneFrame { f, first, n, left, .. } = self.fr;
         g::sample_at(x, first, f, left).clamp(0, n.max(1) as i64 - 1) as usize
     }
 
+    /// [`LaneFrame::with_comment_geo`] with the screen's x.
     fn with_comment_geo<R>(&self, f: impl FnOnce(&crate::comments::Geo) -> R) -> R {
         self.fr.with_comment_geo(&|k| self.x_of(k), f)
     }
@@ -1702,6 +1704,25 @@ enum Act {
     Cmd(Command),
 }
 
+/// What [`App::apply_acts`] reads of the frame the acts come from (the frame itself borrows the document they change).
+struct ActFrame {
+    rows: Vec<Row>,
+    tops: Vec<f32>,
+    row_keys: Vec<ChanKey>,
+    left: f32,
+    axis_top: f32,
+    axis_bottom: f32,
+    vmin: f32,
+    hmax: usize,
+    now_t: f64,
+}
+
+impl ActFrame {
+    fn geo(&self) -> RowGeo<'_> {
+        RowGeo { left: self.left, axis_top: self.axis_top, axis_bottom: self.axis_bottom, tops: &self.tops, rows: &self.rows }
+    }
+}
+
 /// The drag payload of the stats panel: every selected
 /// analog-kind channel of the active document (the collector walks the
 /// file analog, formula and pasted analog records only) — pasted lanes included, digital ones never
@@ -1879,7 +1900,7 @@ impl App {
         // ---- layout ----
         let lv = LaneView::new(doc, full);
         let LaneView { ref fr, client, left_w, vmin, hmax, .. } = lv;
-        let LaneFrame { left, right: plot_right, plot_bottom, ruler_bottom, ref rows, .. } = *fr;
+        let LaneFrame { left, right: plot_right, plot_bottom, ruler_bottom, .. } = *fr;
         self.view_left = left_w;
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
 
@@ -1921,10 +1942,6 @@ impl App {
         self.key_input(ui, &inp, outside_keys, &mut actions);
         self.view_cursor(ui, &inp);
 
-        let now_t = inp.now_t;
-        let row_keys: Vec<ChanKey> = rows.iter().map(|r| r.key).collect();
-        let (vmin_c, hmax_c) = (vmin, hmax);
-
         if pointer_now.is_some() {
             self.view_pointer = pointer_now;
         } else if menu_busy {
@@ -1934,240 +1951,12 @@ impl App {
                 self.view_pointer = Some(p);
             }
         }
-        // The document's borrow ends: the acts below change it.
+        // The document's borrow ends: the acts change it.
+        let now_t = inp.now_t;
         let LaneView { fr: LaneFrame { rows, tops, .. }, .. } = lv;
-        let geo = RowGeo { left, axis_top: plot_bottom, axis_bottom: ruler_bottom, tops: &tops, rows: &rows };
-        let v_before = self.docs.get(ai).map(|d| d.vscroll);
-        let sel_before = self.docs.get(ai).map(|d| d.selection.clone());
-        let paste_dragged = actions.iter().any(|a| matches!(a, Act::MergeOffset(_)));
-        for a in actions {
-            let d = &mut self.docs[ai];
-            match a {
-                Act::PlaceV(k, s) => {
-                    match k {
-                        0 => d.main_cursor = s,
-                        _ => d.aux_cursor = s,
-                    }
-                    d.v_shown[k] = true;
-                    d.v1_placed |= k == 0;
-                }
-                Act::MoveV(k, s) => {
-                    match k {
-                        0 => d.main_cursor = s,
-                        1 => d.aux_cursor = s,
-                        _ => d.v3_cursor = s,
-                    }
-                    d.v_shown[k] = true;
-                    d.v1_placed |= k == 0;
-                }
-                Act::SetH(j, ch, v) => {
-                    d.hviz[j] = crate::app::HVizir { shown: true, chan: Some(ch), value: v };
-                }
-                Act::Drag(k) => {
-                    self.vizir_drag = Some(k);
-                    self.drag_doc = Some(d.serial);
-                }
-                Act::EndDrag => self.vizir_drag = None,
-                Act::DropGoneDrag => {
-                    self.vizir_drag = None;
-                    self.comment_drag = None;
-                    self.merge_drag = None;
-                    self.rect_zoom = RectZoom::Off;
-                    self.drag_doc = None;
-                }
-                Act::SetFirst(v) => d.first = v.min(hmax_c),
-                Act::SetHPos(k) => d.hscroll_pos = k,
-                Act::SetVScroll(v) => {
-                    let v = v.clamp(vmin_c, 0.0);
-                    // Not the bar's command: the thumb follows the offset again, but only once the offset moves (a
-                    // wheel or drag-scroll at the end of the range moves nothing and keeps the bar where it was).
-                    if v != d.vscroll {
-                        d.vscroll = v;
-                        d.vbar_pos = None;
-                    }
-                }
-                Act::SetVBar(v) => {
-                    d.vscroll = (-v).clamp(vmin_c, 0.0);
-                    d.vbar_pos = Some((v, d.vscroll));
-                }
-                Act::PlaceComment(c, drag) => {
-                    // The tools are one-shot: a moment ends here, a level line or
-                    // an area when the button is released.
-                    d.comments.push(c);
-                    if drag {
-                        self.comment_drag = Some((d.comments.len() - 1, 1));
-                        self.drag_doc = Some(d.serial);
-                    } else {
-                        d.comment_mode = 0;
-                    }
-                }
-                Act::CommentDrag(i, part) => {
-                    self.comment_drag = Some((i, part));
-                    self.drag_doc = Some(d.serial);
-                }
-                Act::RectZoom(z) => {
-                    if matches!(z, RectZoom::Dragging { .. }) {
-                        self.drag_doc = Some(d.serial);
-                    }
-                    self.rect_zoom = z;
-                }
-                Act::MergeDrag(s) => {
-                    if s.is_some() {
-                        self.drag_doc = Some(d.serial);
-                    }
-                    self.merge_drag = s;
-                }
-                Act::MergeOffset(o) => d.set_merge_offset(o),
-                Act::WindowZoom(chan, a, b) => {
-                    let dd: &crate::app::Doc = d;
-                    let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
-                    d.apply_window_zoom(chan, a, b, &|i| cur[i]);
-                    self.rect_zoom = RectZoom::Off;
-                }
-                Act::MoveComment(i, part, k, under) => {
-                    if let Some(c) = d.comments.get_mut(i) {
-                        c.drag(part, k, under);
-                    }
-                }
-                Act::EndCommentDrag => {
-                    if let Some((i, part)) = self.comment_drag.take() {
-                        if let Some(c) = d.comments.get_mut(i) {
-                            c.normalise();
-                        }
-                        // The element stays the selected one (a level
-                        // just drawn keeps its 3 px line and its info box
-                        // with the pointer still).
-                        d.comment_hot = Some(i);
-                        if part == 1 {
-                            d.comment_mode = 0;
-                        }
-                    }
-                }
-                Act::EditComment(idx) => self.open_comment_editor(ai, idx),
-                Act::Rename(i) => {
-                    // A fresh edit: the earlier one's state (an edit closed from outside leaves it) must not stay.
-                    let opened = egui::Id::new(("fv_rename_opened", i));
-                    ui.data_mut(|dd| dd.remove::<bool>(opened));
-                    edit_keys_disarm(ui, opened);
-                    self.rename_doc = Some(d.serial);
-                    self.rename_seen = ui.ctx().cumulative_pass_nr();
-                    self.rename_edit = Some((i, d.osc.analog[i].id.clone()));
-                }
-                Act::Select(k, how) => {
-                    let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
-                    select_click(&mut sel, &mut anchor, &row_keys, k, how);
-                    d.selection = sel;
-                    d.sel_anchor = anchor;
-                }
-                Act::LaneMarker(members, t) => self.lane_marker(&members, t),
-                Act::MoveLanes(keys, slot) => {
-                    let serial = d.serial;
-                    self.lane_step(serial, |d| {
-                        d.move_lanes(&keys, slot);
-                    });
-                }
-                Act::LaneResizeStart(r) => self.lane_resize = Some(r),
-                Act::LaneHeight(lanes, h) => {
-                    d.set_lane_heights(&lanes, h);
-                    self.last_grip = None;
-                    if let Some(r) = &mut self.lane_resize {
-                        r.engaged = true;
-                    }
-                }
-                Act::GripClick(p, shift, ctrl, lanes) => {
-                    // A still click keeps what it would have resized for a double click after it. In the header it
-                    // is the press it replaces: it selects the lane under it (clears the selection below the last
-                    // lane); in the plot the resize cursor was showing, so it does nothing.
-                    self.last_grip = Some(crate::lanesize::LastGrip { pos: p, lanes, time: now_t, doc: d.serial });
-                    if p.x < left {
-                        match rows.iter().zip(&tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key) {
-                            Some(k) => {
-                                let how = if shift && ctrl { SelClick::CtrlShift } else if shift { SelClick::Shift } else if ctrl { SelClick::Ctrl } else { SelClick::Plain };
-                                let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
-                                select_click(&mut sel, &mut anchor, &row_keys, k, how);
-                                d.selection = sel;
-                                d.sel_anchor = anchor;
-                            }
-                            // Below the last lane: the time-axis band's press cleared the selection with Ctrl too, the
-                            // panel's empty rows' press without it only.
-                            None if !ctrl || matches!(hit_test(p, &geo), Hit::Axis | Hit::Below) => d.selection.clear(),
-                            None => {}
-                        }
-                    }
-                }
-                // A drag (not a still click) is one undo step, every lane it resized together (#394).
-                Act::LaneResizeEnd => {
-                    if let Some(r) = self.lane_resize.take().filter(|r| r.engaged) {
-                        let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
-                        self.push_view_step(r.doc, step);
-                    }
-                }
-                Act::ForgetGrip => self.last_grip = None,
-                Act::LaneReset(lanes) => {
-                    let serial = d.serial;
-                    self.lane_step(serial, |d| d.reset_lane_heights(&lanes));
-                }
-                Act::PanelStart(p) => self.panel_resize = Some(p),
-                Act::PanelWidth(w) => {
-                    // The drag acts only in its own document's view: this document.
-                    d.set_panel_w(Some(w));
-                    self.last_grip = None;
-                    if let Some(r) = &mut self.panel_resize {
-                        r.engaged = true;
-                    }
-                }
-                Act::PanelEnd => {
-                    if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
-                        let after = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| d.panel_w);
-                        self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, after));
-                    }
-                }
-                Act::PanelReset => {
-                    let (serial, before) = (d.serial, d.panel_w);
-                    d.set_panel_w(None);
-                    self.push_view_step(serial, crate::lanesize::ViewStep::panel(before, None));
-                }
-                Act::ClearSelection => d.selection.clear(),
-                Act::Hot(h) => d.comment_hot = h,
-                Act::DropCombine(chans, target) => {
-                    // The dragged channels and the target are selected (other
-                    // selections stay), then the combine or `msg-combine-units`.
-                    d.selection.extend(chans.iter().chain([&target]).copied());
-                    if d.can_combine() {
-                        if d.combine_selected() {
-                            // The combine reaches the refresh-all.
-                            self.refresh_blocks();
-                        } else {
-                            // After the box (and a repaint) the target stays selected beside the dragged lane.
-                            self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
-                        }
-                    } else {
-                        self.dlg.push_alert(tr(MSG_COMBINE_UNITS));
-                    }
-                }
-                Act::OpenMenu(pos, kind) => {
-                    self.lane_menu_serial += 1;
-                    let doc = d.serial;
-                    self.lane_menu = Some(LaneMenu { serial: self.lane_menu_serial, doc, pos, kind });
-                }
-                Act::Cmd(c) => self.dispatch(c),
-            }
-        }
-        // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
-        if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
-            let d: &mut Doc = &mut self.docs[ai];
-            d.first = d.first.min(hmax_c);
-            let clamped = d.vscroll.clamp(vmin_c, 0.0);
-            if clamped != d.vscroll {
-                d.vscroll = clamped;
-                d.vbar_pos = None;
-            }
-        }
-        // The view's scroll ends in the refresh-all, as does a click that has selected a channel and
-        // the pasted lanes' drag in time (drag mode 6).
-        if self.docs.get(ai).map(|d| d.vscroll) != v_before || self.docs.get(ai).map(|d| d.selection.clone()) != sel_before || paste_dragged {
-            self.refresh_blocks();
-        }
+        let row_keys: Vec<ChanKey> = rows.iter().map(|r| r.key).collect();
+        let at = ActFrame { rows, tops, row_keys, left, axis_top: plot_bottom, axis_bottom: ruler_bottom, vmin, hmax, now_t };
+        self.apply_acts(ui, ai, actions, &at);
 
         // Hover popup over a cut name: the full text.
         if let Some(full) = cut_hover {
@@ -2185,6 +1974,255 @@ impl App {
         self.lane_menu_ui(ui.ctx(), ai);
         if self.lane_menu_eat && !ui.input(|i| i.pointer.any_down()) {
             self.lane_menu_eat = false;
+        }
+    }
+
+    /// Applies the frame's acts in the order they were pushed, then keeps the offsets in their range and runs the
+    /// refresh a scroll, a new selection or a pasted lane's move ends in.
+    fn apply_acts(&mut self, ui: &egui::Ui, ai: usize, actions: Vec<Act>, at: &ActFrame) {
+        let ActFrame { vmin: vmin_c, hmax: hmax_c, .. } = *at;
+        let v_before = self.docs.get(ai).map(|d| d.vscroll);
+        let sel_before = self.docs.get(ai).map(|d| d.selection.clone());
+        let paste_dragged = actions.iter().any(|a| matches!(a, Act::MergeOffset(_)));
+        for a in actions {
+            self.apply_act(ui, ai, a, at);
+        }
+        // Only a document that needs it is written to (a frame with no change takes no mutable access, #323).
+        if self.docs.get(ai).is_some_and(|d| d.first > hmax_c || d.vscroll.clamp(vmin_c, 0.0) != d.vscroll) {
+            let d: &mut Doc = &mut self.docs[ai];
+            d.first = d.first.min(hmax_c);
+            let clamped = d.vscroll.clamp(vmin_c, 0.0);
+            if clamped != d.vscroll {
+                d.vscroll = clamped;
+                d.vbar_pos = None;
+            }
+        }
+        // The view's scroll ends in the refresh-all, as does a click that has selected a channel and
+        // the pasted lanes' drag in time (drag mode 6).
+        if self.docs.get(ai).map(|d| d.vscroll) != v_before || self.docs.get(ai).map(|d| d.selection.clone()) != sel_before || paste_dragged {
+            self.refresh_blocks();
+        }
+    }
+
+    fn apply_act(&mut self, ui: &egui::Ui, ai: usize, a: Act, at: &ActFrame) {
+        let ActFrame { ref row_keys, vmin: vmin_c, hmax: hmax_c, .. } = *at;
+        let d = &mut self.docs[ai];
+        match a {
+            Act::PlaceV(k, s) => {
+                match k {
+                    0 => d.main_cursor = s,
+                    _ => d.aux_cursor = s,
+                }
+                d.v_shown[k] = true;
+                d.v1_placed |= k == 0;
+            }
+            Act::MoveV(k, s) => {
+                match k {
+                    0 => d.main_cursor = s,
+                    1 => d.aux_cursor = s,
+                    _ => d.v3_cursor = s,
+                }
+                d.v_shown[k] = true;
+                d.v1_placed |= k == 0;
+            }
+            Act::SetH(j, ch, v) => {
+                d.hviz[j] = crate::app::HVizir { shown: true, chan: Some(ch), value: v };
+            }
+            Act::Drag(k) => {
+                self.vizir_drag = Some(k);
+                self.drag_doc = Some(d.serial);
+            }
+            Act::EndDrag => self.vizir_drag = None,
+            Act::DropGoneDrag => {
+                self.vizir_drag = None;
+                self.comment_drag = None;
+                self.merge_drag = None;
+                self.rect_zoom = RectZoom::Off;
+                self.drag_doc = None;
+            }
+            Act::SetFirst(v) => d.first = v.min(hmax_c),
+            Act::SetHPos(k) => d.hscroll_pos = k,
+            Act::SetVScroll(v) => {
+                let v = v.clamp(vmin_c, 0.0);
+                // Not the bar's command: the thumb follows the offset again, but only once the offset moves (a
+                // wheel or drag-scroll at the end of the range moves nothing and keeps the bar where it was).
+                if v != d.vscroll {
+                    d.vscroll = v;
+                    d.vbar_pos = None;
+                }
+            }
+            Act::SetVBar(v) => {
+                d.vscroll = (-v).clamp(vmin_c, 0.0);
+                d.vbar_pos = Some((v, d.vscroll));
+            }
+            Act::PlaceComment(c, drag) => {
+                // The tools are one-shot: a moment ends here, a level line or
+                // an area when the button is released.
+                d.comments.push(c);
+                if drag {
+                    self.comment_drag = Some((d.comments.len() - 1, 1));
+                    self.drag_doc = Some(d.serial);
+                } else {
+                    d.comment_mode = 0;
+                }
+            }
+            Act::CommentDrag(i, part) => {
+                self.comment_drag = Some((i, part));
+                self.drag_doc = Some(d.serial);
+            }
+            Act::RectZoom(z) => {
+                if matches!(z, RectZoom::Dragging { .. }) {
+                    self.drag_doc = Some(d.serial);
+                }
+                self.rect_zoom = z;
+            }
+            Act::MergeDrag(s) => {
+                if s.is_some() {
+                    self.drag_doc = Some(d.serial);
+                }
+                self.merge_drag = s;
+            }
+            Act::MergeOffset(o) => d.set_merge_offset(o),
+            Act::WindowZoom(chan, a, b) => {
+                let dd: &crate::app::Doc = d;
+                let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
+                d.apply_window_zoom(chan, a, b, &|i| cur[i]);
+                self.rect_zoom = RectZoom::Off;
+            }
+            Act::MoveComment(i, part, k, under) => {
+                if let Some(c) = d.comments.get_mut(i) {
+                    c.drag(part, k, under);
+                }
+            }
+            Act::EndCommentDrag => {
+                if let Some((i, part)) = self.comment_drag.take() {
+                    if let Some(c) = d.comments.get_mut(i) {
+                        c.normalise();
+                    }
+                    // The element stays the selected one (a level
+                    // just drawn keeps its 3 px line and its info box
+                    // with the pointer still).
+                    d.comment_hot = Some(i);
+                    if part == 1 {
+                        d.comment_mode = 0;
+                    }
+                }
+            }
+            Act::EditComment(idx) => self.open_comment_editor(ai, idx),
+            Act::Rename(i) => {
+                // A fresh edit: the earlier one's state (an edit closed from outside leaves it) must not stay.
+                let opened = egui::Id::new(("fv_rename_opened", i));
+                ui.data_mut(|dd| dd.remove::<bool>(opened));
+                edit_keys_disarm(ui, opened);
+                self.rename_doc = Some(d.serial);
+                self.rename_seen = ui.ctx().cumulative_pass_nr();
+                self.rename_edit = Some((i, d.osc.analog[i].id.clone()));
+            }
+            Act::Select(k, how) => {
+                let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
+                select_click(&mut sel, &mut anchor, row_keys, k, how);
+                d.selection = sel;
+                d.sel_anchor = anchor;
+            }
+            Act::LaneMarker(members, t) => self.lane_marker(&members, t),
+            Act::MoveLanes(keys, slot) => {
+                let serial = d.serial;
+                self.lane_step(serial, |d| {
+                    d.move_lanes(&keys, slot);
+                });
+            }
+            Act::LaneResizeStart(r) => self.lane_resize = Some(r),
+            Act::LaneHeight(lanes, h) => {
+                d.set_lane_heights(&lanes, h);
+                self.last_grip = None;
+                if let Some(r) = &mut self.lane_resize {
+                    r.engaged = true;
+                }
+            }
+            Act::GripClick(p, shift, ctrl, lanes) => self.apply_grip_click(ai, (p, shift, ctrl), lanes, at),
+            // A drag (not a still click) is one undo step, every lane it resized together (#394).
+            Act::LaneResizeEnd => {
+                if let Some(r) = self.lane_resize.take().filter(|r| r.engaged) {
+                    let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
+                    self.push_view_step(r.doc, step);
+                }
+            }
+            Act::ForgetGrip => self.last_grip = None,
+            Act::LaneReset(lanes) => {
+                let serial = d.serial;
+                self.lane_step(serial, |d| d.reset_lane_heights(&lanes));
+            }
+            Act::PanelStart(p) => self.panel_resize = Some(p),
+            Act::PanelWidth(w) => {
+                // The drag acts only in its own document's view: this document.
+                d.set_panel_w(Some(w));
+                self.last_grip = None;
+                if let Some(r) = &mut self.panel_resize {
+                    r.engaged = true;
+                }
+            }
+            Act::PanelEnd => {
+                if let Some(r) = self.panel_resize.take().filter(|r| r.engaged) {
+                    let after = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| d.panel_w);
+                    self.push_view_step(r.doc, crate::lanesize::ViewStep::panel(r.before, after));
+                }
+            }
+            Act::PanelReset => {
+                let (serial, before) = (d.serial, d.panel_w);
+                d.set_panel_w(None);
+                self.push_view_step(serial, crate::lanesize::ViewStep::panel(before, None));
+            }
+            Act::ClearSelection => d.selection.clear(),
+            Act::Hot(h) => d.comment_hot = h,
+            Act::DropCombine(chans, target) => self.apply_drop_combine(ai, chans, target),
+            Act::OpenMenu(pos, kind) => {
+                self.lane_menu_serial += 1;
+                let doc = d.serial;
+                self.lane_menu = Some(LaneMenu { serial: self.lane_menu_serial, doc, pos, kind });
+            }
+            Act::Cmd(c) => self.dispatch(c),
+        }
+    }
+
+    /// A still click keeps what it would have resized for a double click after it. In the header it
+    /// is the press it replaces: it selects the lane under it (clears the selection below the last
+    /// lane); in the plot the resize cursor was showing, so it does nothing.
+    fn apply_grip_click(&mut self, ai: usize, (p, shift, ctrl): (Pos2, bool, bool), lanes: Option<Vec<Vec<ChanKey>>>, at: &ActFrame) {
+        let ActFrame { ref rows, ref tops, ref row_keys, left, now_t, .. } = *at;
+        let d = &mut self.docs[ai];
+        self.last_grip = Some(crate::lanesize::LastGrip { pos: p, lanes, time: now_t, doc: d.serial });
+        if p.x < left {
+            match rows.iter().zip(tops).find(|(r, &t)| p.y >= t && p.y < t + r.h).map(|(r, _)| r.key) {
+                Some(k) => {
+                    let how = if shift && ctrl { SelClick::CtrlShift } else if shift { SelClick::Shift } else if ctrl { SelClick::Ctrl } else { SelClick::Plain };
+                    let (mut sel, mut anchor) = (std::mem::take(&mut d.selection), d.sel_anchor);
+                    select_click(&mut sel, &mut anchor, row_keys, k, how);
+                    d.selection = sel;
+                    d.sel_anchor = anchor;
+                }
+                // Below the last lane: the time-axis band's press cleared the selection with Ctrl too, the
+                // panel's empty rows' press without it only.
+                None if !ctrl || matches!(hit_test(p, &at.geo()), Hit::Axis | Hit::Below) => d.selection.clear(),
+                None => {}
+            }
+        }
+    }
+
+    /// The dragged channels and the target are selected (other
+    /// selections stay), then the combine or `msg-combine-units`.
+    fn apply_drop_combine(&mut self, ai: usize, chans: Vec<ChanKey>, target: ChanKey) {
+        let d = &mut self.docs[ai];
+        d.selection.extend(chans.iter().chain([&target]).copied());
+        if d.can_combine() {
+            if d.combine_selected() {
+                // The combine reaches the refresh-all.
+                self.refresh_blocks();
+            } else {
+                // After the box (and a repaint) the target stays selected beside the dragged lane.
+                self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
+            }
+        } else {
+            self.dlg.push_alert(tr(MSG_COMBINE_UNITS));
         }
     }
 
