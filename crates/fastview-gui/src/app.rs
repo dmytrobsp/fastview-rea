@@ -1068,9 +1068,10 @@ pub struct Doc {
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
     pub hdr_pasted: bool,
-    /// The `.hdr` file the last save wrote with a paste's summary, and its bytes: a save after the paste was undone
-    /// removes it when the record has no comment of its own (#519).
-    pub hdr_saved: Option<(std::path::PathBuf, Vec<u8>)>,
+    /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
+    /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark, and what the
+    /// save finds a summary left on the disk by (#519).
+    pub hdr_saved: Option<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1939,7 +1940,7 @@ impl DocSnapshot {
             next_group: _,
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
-            // What the last save left on the disk, which an undo does not change.
+            // What the open or the last save left on the disk, which an undo does not change.
             hdr_saved: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
@@ -3534,7 +3535,8 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No modified mark or recompute of formulas.
+    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
+    /// last saved (a paste saved and undone, #519), which the change watch does not see.
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
@@ -3567,6 +3569,8 @@ impl App {
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
+                let d = &mut self.docs[ai];
+                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved;
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(v) => {
@@ -5511,15 +5515,7 @@ mod tests {
 #[cfg(test)]
 mod undo_gap_tests {
     use super::*;
-    use std::path::{Path, PathBuf};
-
-    /// An empty folder of the test's own.
-    fn temp_dir(tag: &str) -> PathBuf {
-        let d = std::env::temp_dir().join(format!("fv_undogaps_{tag}_{}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&d);
-        std::fs::create_dir_all(&d).unwrap();
-        d
-    }
+    use std::path::Path;
 
     /// The demo record opened from a file in `dir`, with the record comment `hdr` beside it (its bytes).
     fn opened(dir: &Path, hdr: Option<&[u8]>) -> App {
@@ -5600,8 +5596,8 @@ mod undo_gap_tests {
     /// #517: a split undone brings the group back with its members' names: the group goes once a member is deleted.
     #[test]
     fn a_split_undone_leaves_a_group_a_deletion_dissolves() {
-        let dir = temp_dir("split");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         let x = with_formula(&mut app);
         combine(&mut app, &[A0, x]);
         let names = doc(&app).group_names.clone();
@@ -5616,15 +5612,14 @@ mod undo_gap_tests {
         app.undo();
         delete_formula(&mut app);
         assert!(!can_split(&mut app, A0), "alone in no group");
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #517: a group combined again with one more channel, undone: the group of two with its two names, and the new
     /// group's names gone.
     #[test]
     fn a_larger_combine_undone_leaves_the_smaller_group_whole() {
-        let dir = temp_dir("larger");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         let x = with_formula(&mut app);
         combine(&mut app, &[A0, x]);
         let (g, names) = (doc(&app).group_of(A0), doc(&app).group_names.clone());
@@ -5642,14 +5637,13 @@ mod undo_gap_tests {
         app.undo();
         delete_formula(&mut app);
         assert!(!can_split(&mut app, A0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #517: a member deleted (its group goes with it) and the deletion's step undone: the group is whole again.
     #[test]
     fn a_member_deleted_and_brought_back_is_in_its_group() {
-        let dir = temp_dir("deleted");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         let x = with_formula(&mut app);
         combine(&mut app, &[A0, x]);
         bold(&mut app, A0);
@@ -5661,15 +5655,14 @@ mod undo_gap_tests {
         assert_eq!(d.group_names.len(), 1);
         delete_formula(&mut app);
         assert!(!can_split(&mut app, A0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #517: the names are the file's, which a rename leaves: a renamed member and the undo across the rename keep the
     /// group through the next evaluation.
     #[test]
     fn a_renamed_member_stays_in_its_group_across_the_undo() {
-        let dir = temp_dir("renamed");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         combine(&mut app, &[A0, A1]);
         let names = doc(&app).group_names.clone();
         bold(&mut app, A0);
@@ -5686,16 +5679,15 @@ mod undo_gap_tests {
         assert!(can_split(&mut app, A0) && can_split(&mut app, A1), "still combined");
         app.redo();
         assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).group_of(A0)), ("Phase A", None));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// #517: a settings load deletes the formula channels, and with one the group; its undo brings both back, whole.
     #[test]
     fn a_settings_load_undone_brings_the_group_back_whole() {
-        let dir = temp_dir("load");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         let ai = app.active.unwrap();
-        let set = dir.join("other.set");
+        let set = dir.path().join("other.set");
         let mut t = doc(&app).set.tree.clone();
         doc(&app).store_settings(&mut t, false);
         std::fs::write(&set, t.to_file_bytes()).unwrap();
@@ -5711,7 +5703,6 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).group_names, names);
         delete_formula(&mut app);
         assert!(!can_split(&mut app, A0));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// Copies channel `from` and pastes it in front of `at`.
@@ -5728,8 +5719,8 @@ mod undo_gap_tests {
     /// ones too, is saved under its own name; the redo has the merged record's.
     #[test]
     fn a_merge_undone_keeps_the_groups_and_the_file_names() {
-        let dir = temp_dir("merge");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         combine(&mut app, &[A0, A2]);
         let keys = doc(&app).set.keys.clone();
         let names = doc(&app).group_names.clone();
@@ -5750,7 +5741,6 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).set.keys, merged);
         app.active_doc_mut().unwrap().prune_groups();
         assert!(can_split(&mut app, ChanKey::Analog(3)));
-        let _ = std::fs::remove_dir_all(&dir);
     }
 
     /// The record comment as the document holds it.
@@ -5772,32 +5762,50 @@ mod undo_gap_tests {
         fvb_core::comtrade::encode_text("Коментар до запису: проба\r\nдругий рядок\r\n", Encoding::Cp866)
     }
 
+    /// A record comment of every kind (synthetic): none, an empty file, plain letters, each code page, UTF-8 with a BOM.
+    fn comments() -> Vec<(&'static str, Option<Vec<u8>>)> {
+        let text = "Коментар до запису: проба\r\n";
+        vec![
+            ("none", None),
+            ("empty", Some(Vec::new())),
+            ("ASCII", Some(b"plain\r\n".to_vec())),
+            ("1251", Some(fvb_core::comtrade::encode_text(text, Encoding::Cp1251))),
+            ("866", Some(oem_comment())),
+            ("UTF-8", Some([b"\xEF\xBB\xBF", text.as_bytes()].concat())),
+        ]
+    }
+
+    /// Whether closing the record would ask to save it, after the change watch of a frame.
+    fn close_asks(app: &mut App) -> bool {
+        app.track_settings();
+        crate::setfile::needs_save_prompt(doc(app))
+    }
+
     /// #519: a paste undone gives the record comment back with its code page and mark, the redo brings the summary; a
     /// save after the undo writes what a save without the paste writes. For a record with a comment and without one.
     #[test]
     fn a_paste_undone_gives_the_record_comment_back() {
         for (tag, own) in [("own", Some(oem_comment())), ("none", None)] {
-            let dir = temp_dir(&format!("hdr_{tag}"));
-            let mut app = opened(&dir, own.as_deref());
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
             let before = comment(&app);
             assert_eq!((before.0.is_some(), before.2), (own.is_some(), false), "{tag}");
             if own.is_some() {
                 assert_eq!(before.1, Encoding::Cp866, "the reader's guess");
             }
-            let unpasted = saved(&mut app, &dir);
+            let unpasted = saved(&mut app, dir.path());
             assert_eq!(unpasted.0, own, "{tag}");
             paste(&mut app, A0, A1);
             let summary = comment(&app);
             assert!(summary.2 && summary.0 != before.0);
             app.undo();
             assert_eq!(comment(&app), before, "{tag}: undone");
-            assert_eq!(saved(&mut app, &dir), unpasted, "{tag}: saved as if not pasted");
+            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
             app.redo();
             assert_eq!(comment(&app), summary, "{tag}: redone");
-            let again = saved(&mut app, &dir);
+            let again = saved(&mut app, dir.path());
             assert_eq!(again.1.as_deref(), Some("1"), "{tag}");
             assert_eq!(again.0, doc(&app).hdr_file_bytes(), "{tag}: the summary's file");
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
@@ -5805,38 +5813,34 @@ mod undo_gap_tests {
     /// writes the record's own again, and a record that had no comment has no `.hdr` left with the summary.
     #[test]
     fn a_paste_saved_and_undone_leaves_no_summary_behind() {
-        for (tag, own) in [("own", Some(oem_comment())), ("empty", Some(Vec::new())), ("none", None)] {
-            let dir = temp_dir(&format!("saved_{tag}"));
-            let mut app = opened(&dir, own.as_deref());
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
             let before = comment(&app);
-            let unpasted = saved(&mut app, &dir);
+            let unpasted = saved(&mut app, dir.path());
             paste(&mut app, A0, A1);
-            let pasted = saved(&mut app, &dir);
+            let pasted = saved(&mut app, dir.path());
             assert!(pasted.0.is_some() && pasted.0 != own && pasted.1.as_deref() == Some("1"), "{tag}");
             let print = doc(&app).settings_print();
             app.undo();
             assert_eq!(comment(&app), before, "{tag}");
-            app.track_settings();
-            assert!(doc(&app).set.modified, "{tag}: the file holds the paste, the record does not");
             app.redo();
             assert_eq!(doc(&app).settings_print(), print, "{tag}: the redo is the saved state");
             app.undo();
-            assert_eq!(saved(&mut app, &dir), unpasted, "{tag}: saved as if not pasted");
-            let _ = std::fs::remove_dir_all(&dir);
+            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
         }
     }
 
     /// #519: the save removes only the summary it wrote itself: a `.hdr` changed since then stays.
     #[test]
     fn a_comment_file_changed_by_another_hand_is_not_removed() {
-        let dir = temp_dir("foreign");
-        let mut app = opened(&dir, None);
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
         paste(&mut app, A0, A1);
-        saved(&mut app, &dir);
-        std::fs::write(dir.join("rec.hdr"), "a note of the user's").unwrap();
+        saved(&mut app, dir.path());
+        std::fs::write(dir.path().join("rec.hdr"), "a note of the user's").unwrap();
         app.undo();
-        assert_eq!(saved(&mut app, &dir).0.as_deref(), Some(b"a note of the user's".as_slice()));
-        let _ = std::fs::remove_dir_all(&dir);
+        assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(b"a note of the user's".as_slice()));
     }
 
     /// #519: two pastes, each merged: the merge's own undo point keeps the comment of its paste, each paste's undo gives
@@ -5844,8 +5848,8 @@ mod undo_gap_tests {
     #[test]
     fn two_pastes_undone_give_back_each_comment() {
         for own in [Some(oem_comment()), None] {
-            let dir = temp_dir(if own.is_some() { "two_own" } else { "two_none" });
-            let mut app = opened(&dir, own.as_deref());
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
             let before = comment(&app);
             paste(&mut app, A0, A1);
             let first = comment(&app);
@@ -5865,7 +5869,6 @@ mod undo_gap_tests {
             app.redo();
             app.redo();
             assert_eq!(comment(&app), second);
-            let _ = std::fs::remove_dir_all(&dir);
         }
     }
 
@@ -5873,8 +5876,8 @@ mod undo_gap_tests {
     /// rewrites: typed after the paste it stays when the paste, or another step, is undone, and is what a save keeps.
     #[test]
     fn a_comment_typed_after_the_paste_survives_its_undo() {
-        let dir = temp_dir("typed");
-        let mut app = opened(&dir, Some(&oem_comment()));
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), Some(&oem_comment()));
         let before = comment(&app);
         paste(&mut app, A0, A1);
         app.open_hdr_comment();
@@ -5887,10 +5890,123 @@ mod undo_gap_tests {
         app.undo();
         let typed = |app: &App| doc(app).set.tree.section("Comments").unwrap().get_str("UserData", "");
         assert_eq!((comment(&app), typed(&app).as_str()), (before, "typed"));
-        saved(&mut app, &dir);
+        saved(&mut app, dir.path());
         app.close_doc_now(0);
-        open(&mut app, &dir.join("rec.cfg"));
+        open(&mut app, &dir.path().join("rec.cfg"));
         assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
-        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #519: a paste saved and undone leaves the summary in the file, so closing asks, whatever the record's own comment
+    /// is; the save clears the mark. A paste undone without a save changed nothing: closing does not ask.
+    #[test]
+    fn closing_asks_after_a_saved_paste_is_undone() {
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            assert!(!close_asks(&mut app), "{tag}: opened");
+            paste(&mut app, A0, A1);
+            assert!(!close_asks(&mut app), "{tag}: a paste not merged");
+            app.undo();
+            assert!(!close_asks(&mut app), "{tag}: undone without a save");
+            paste(&mut app, A0, A1);
+            saved(&mut app, dir.path());
+            assert!(!close_asks(&mut app), "{tag}: saved");
+            app.undo();
+            assert!(close_asks(&mut app), "{tag}: the file holds the summary, the record does not");
+            app.request_close(0);
+            assert!(app.setfile.prompt.is_some() && app.docs.len() == 1, "{tag}: the question");
+            app.setfile.prompt = None;
+            saved(&mut app, dir.path());
+            assert!(!close_asks(&mut app), "{tag}: saved without the paste");
+        }
+    }
+
+    /// #519: the second of two pastes undone after a save: the file holds its summary, the record the first one's.
+    #[test]
+    fn closing_asks_after_the_second_paste_is_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        let first = doc(&app).hdr_file_bytes();
+        paste(&mut app, A2, A1);
+        assert_ne!(saved(&mut app, dir.path()).0, first);
+        assert!(!close_asks(&mut app));
+        app.undo();
+        assert!(close_asks(&mut app));
+        assert_eq!(saved(&mut app, dir.path()).0, first);
+        assert!(!close_asks(&mut app));
+    }
+
+    /// #519: the same for a record saved as `.cff`, whose comment is a section of the file.
+    #[test]
+    fn a_paste_saved_as_cff_and_undone_is_asked_about() {
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            app.active_doc_mut().unwrap().osc.rev_year = 2013;
+            let text = doc(&app).hdr_text();
+            let cff = dir.path().join("rec.cff");
+            paste(&mut app, A0, A1);
+            app.save_doc_to(0, &cff).unwrap();
+            assert!(!close_asks(&mut app), "{tag}: saved");
+            app.undo();
+            assert!(close_asks(&mut app), "{tag}: undone");
+            app.save_doc_to(0, &cff).unwrap();
+            assert!(!close_asks(&mut app), "{tag}: saved again");
+            app.close_doc_now(0);
+            open(&mut app, &cff);
+            assert_eq!(doc(&app).hdr_text(), text, "{tag}: opened again");
+        }
+    }
+
+    /// #519: the summary goes by its bytes, not by how the file was named: saved elsewhere and back, and (where the
+    /// file system ignores case) under another spelling.
+    #[test]
+    fn the_summary_goes_however_the_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, dir.path());
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        app.undo();
+        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
+        assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, dir.path());
+        app.undo();
+        let one_file = dir.path().join("REC.HDR").exists();
+        app.save_doc_to(0, &dir.path().join("REC.cfg")).unwrap();
+        assert_eq!(dir.path().join("rec.hdr").exists(), !one_file, "another spelling of the same file");
+    }
+
+    /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.
+    #[test]
+    fn a_merge_undone_saves_each_channels_settings_under_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let d = app.active_doc_mut().unwrap();
+        for (i, a) in d.osc.analog.iter_mut().enumerate() {
+            a.primary = 100.0 + i as f64;
+        }
+        d.dig_mut(0).invert = true;
+        let keys = d.set.keys.clone();
+        // Each channel's section in the saved `.set`.
+        let sections = |app: &mut App| {
+            saved(app, dir.path());
+            let mut t = fvb_core::recset::SetTree::default();
+            assert!(t.load_path(&dir.path().join("rec.set")));
+            keys.iter().map(|k| t.section(k).cloned().expect("the channel's section")).collect::<Vec<_>>()
+        };
+        let before = sections(&mut app);
+        assert_eq!((before[1].get_dbl("PrimaryMul", 0.0), before[2].get_dbl("PrimaryMul", 0.0)), (101.0, 102.0));
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        app.undo();
+        app.undo();
+        assert_eq!(sections(&mut app), before);
     }
 }
