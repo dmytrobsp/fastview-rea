@@ -1,0 +1,119 @@
+//! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
+//! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
+
+use super::{PaneId, PaneMap};
+use eframe::egui;
+
+/// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
+/// Nothing here is a setting or is saved.
+pub struct FrameGeo {
+    /// Screen pixels per point, for pictures at the screen's resolution.
+    pub ppp: f32,
+
+    // the oscillogram view
+    /// Width of the oscillogram view at the last layout (for the whole-record fit).
+    pub view_width: f32,
+    /// The channel panel's width at the last layout.
+    pub view_left: f32,
+    /// The oscillogram view's rect and its client part (without the scroll
+    /// bars) as last drawn — the size of copy's picture.
+    pub view_rects: Option<(egui::Rect, egui::Rect)>,
+
+    // the diagrams' panes
+    /// The frame client: the edge markers' rect.
+    pub dock_client: egui::Rect,
+    /// Each docked group's pane rect this frame (by the group's own unit).
+    pub dock_rects: PaneMap<egui::Rect>,
+    /// Each slid-out group's pane rect this frame.
+    pub dock_areas: PaneMap<egui::Rect>,
+    /// For each pinned (auto-hidden) group, the rect of the edge strip that holds its buttons.
+    pub dock_strips: PaneMap<egui::Rect>,
+    /// What each pinned group's strip buttons saw this frame.
+    pub strip_hits: PaneMap<crate::views::StripHit>,
+    /// The width / height of the strips on the left, right, top and bottom
+    /// edges this frame (0: none): the ribbon, bars and status row make
+    /// room for them.
+    pub strip_inset: [f32; 4],
+    /// Each slid-out group's divider rect.
+    pub dock_dividers: PaneMap<egui::Rect>,
+    /// The diagram windows (the canvas, without toolbar or property grid)
+    /// as last drawn.
+    pub pane_canvas: Vec<(PaneId, egui::Rect)>,
+    /// The circle / differential property grids as last drawn, by pane.
+    pub pane_grid: Vec<(PaneId, egui::Rect)>,
+    /// Each slid-out group's diagram windows and grids in `pane_canvas` /
+    /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
+    pub slid_ranges: PaneMap<[usize; 4]>,
+    /// The diagram windows that take a channel drop (the circle's: its grid
+    /// and diagram, not its toolbar), as last drawn.
+    pub drop_targets: Vec<(PaneId, egui::Rect)>,
+    /// Each diagram window's rect as it was last drawn, kept while its pane
+    /// is hidden (a hidden window keeps its size; copy of a focused hidden
+    /// diagram takes its picture).
+    pub canvas_memo: Vec<(PaneId, egui::Rect)>,
+    /// The diagram tab strips' tabs this frame.
+    pub pane_tab_rects: Vec<(PaneId, egui::Rect)>,
+
+    // the document area
+    /// The area the groups were last laid out in.
+    pub mdi_area: egui::Rect,
+    /// Each group's window (with its edge) as last laid out.
+    pub mdi_wins: Vec<egui::Rect>,
+    /// What each group's documents get (its window less its edge) as last
+    /// laid out; the press that activates a group is tested against them
+    /// before anything is drawn.
+    pub mdi_rects: Vec<egui::Rect>,
+    /// Each group's tab strip as last drawn.
+    pub mdi_strips: Vec<egui::Rect>,
+    /// The document tabs this frame, in strip order.
+    pub doc_tab_rects: Vec<egui::Rect>,
+    /// Each document group's ▾ button as last drawn.
+    pub list_buttons: Vec<egui::Rect>,
+
+    // the ribbon, the bars
+    /// The elements the ribbon's keytips sit on, as last drawn.
+    pub kt_rects: Vec<(crate::keytips::Target, egui::Rect, bool)>,
+    /// The frame's own windows that take the copy focus when pressed (the
+    /// enabled combo boxes and buttons of the merge bar, the document
+    /// tabs' ▾ button) this frame: `CopyFocus::Other`.
+    pub focus_other: Vec<egui::Rect>,
+    /// The ribbon and the status bar as last drawn (the status bar last): a press on
+    /// them leaves the keyboard focus where it was.
+    pub keep_focus_rects: Vec<egui::Rect>,
+    /// The size grip's box while a normal window draws it (a press there resizes: south-east).
+    pub status_grip: Option<egui::Rect>,
+}
+
+impl Default for FrameGeo {
+    fn default() -> Self {
+        FrameGeo {
+            ppp: 1.0,
+            view_width: 1000.0,
+            view_left: crate::lanes::LEFT_W_DEFAULT,
+            view_rects: None,
+            dock_client: egui::Rect::NOTHING,
+            dock_rects: PaneMap::new(),
+            dock_areas: PaneMap::new(),
+            dock_strips: PaneMap::new(),
+            strip_hits: PaneMap::new(),
+            strip_inset: [0.0; 4],
+            dock_dividers: PaneMap::new(),
+            pane_canvas: Vec::new(),
+            pane_grid: Vec::new(),
+            slid_ranges: PaneMap::new(),
+            drop_targets: Vec::new(),
+            canvas_memo: Vec::new(),
+            pane_tab_rects: Vec::new(),
+            mdi_area: egui::Rect::NOTHING,
+            mdi_wins: Vec::new(),
+            mdi_rects: Vec::new(),
+            mdi_strips: Vec::new(),
+            doc_tab_rects: Vec::new(),
+            list_buttons: Vec::new(),
+            kt_rects: Vec::new(),
+            focus_other: Vec::new(),
+            keep_focus_rects: Vec::new(),
+            status_grip: None,
+        }
+    }
+}

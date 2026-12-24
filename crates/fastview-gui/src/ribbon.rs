@@ -349,7 +349,7 @@ impl App {
                 let (r, look) = if spec.act == Act::File {
                     // The menu's anchor is the button's hit area; its face is ours.
                     let (r, open, rects) = self.app_menu(ui, rect, cmds);
-                    self.kt_rects.extend(rects);
+                    self.geo.kt_rects.extend(rects);
                     let look = paint_state(ui, rect, &r, true, open);
                     (r, look)
                 } else {
@@ -368,7 +368,7 @@ impl App {
             }
         }
         if spec.act == Act::File {
-            self.kt_rects.push((crate::keytips::Target::AppButton, rect, true));
+            self.geo.kt_rects.push((crate::keytips::Target::AppButton, rect, true));
         }
     }
 
@@ -491,7 +491,7 @@ impl App {
     pub fn ribbon_ui(&mut self, ui: &mut egui::Ui) {
         let p = crate::theme::palette();
         let mut cmds: Vec<Command> = Vec::new();
-        self.kt_rects.clear();
+        self.geo.kt_rects.clear();
         let full = ui.max_rect();
         ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), total_h())), 0.0, p.window);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
@@ -527,8 +527,8 @@ impl App {
             ui.set_min_size(egui::vec2(width, h));
             let row = ui.max_rect();
             // Beside a side strip the buttons stay at the window's edge (drawn by the frame, `views/dock_ui.rs`).
-            if self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0 {
-                ui.add_space((3.0 * caption_button_w() - self.strip_inset[1]).max(0.0));
+            if self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0 {
+                ui.add_space((3.0 * caption_button_w() - self.geo.strip_inset[1]).max(0.0));
             } else {
                 caption_buttons(ui);
             }
@@ -701,7 +701,7 @@ impl App {
                 paint_big_label(painter, rect, &lines, &font, look.ink);
             }
             tips::button_tip(ui, &resp, &tr(&format!("tip-preview-{tip}-title")), &tr(&format!("tip-preview-{tip}-desc")));
-            self.kt_rects.push((crate::keytips::Target::Preview(c), rect, enabled));
+            self.geo.kt_rects.push((crate::keytips::Target::Preview(c), rect, enabled));
             if resp.clicked() && enabled {
                 fire = Some(c);
             }
@@ -828,7 +828,7 @@ impl App {
                     }
                     k => match k.name().chars().next().filter(|c| k.name().len() == 1 && c.is_ascii_alphanumeric()) {
                         Some(c) => {
-                            let rects = &self.kt_rects;
+                            let rects = &self.geo.kt_rects;
                             self.keytips.key(c, |t| rects.iter().find(|(x, ..)| *x == t).map(|r| r.2))
                         }
                         None => Outcome::None,
@@ -903,7 +903,7 @@ impl App {
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
         for (keys, target) in crate::keytips::tips(level) {
-            let Some(&(_, r, enabled)) = self.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
+            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
             let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
             let g = painter.layout_no_wrap(crate::keytips::Keytips::label(&keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();

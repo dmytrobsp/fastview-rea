@@ -36,9 +36,9 @@ impl App {
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         // Not on a group's ▾ button: that press activates nothing (the
         // title stays, the button holds the focus).
-        let on_list_button = |p: egui::Pos2| self.list_buttons.iter().any(|r| r.contains(p));
+        let on_list_button = |p: egui::Pos2| self.geo.list_buttons.iter().any(|r| r.contains(p));
         if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_list_button(p)) {
-            if let Some(h) = self.mdi_rects.iter().position(|r| r.contains(p)) {
+            if let Some(h) = self.geo.mdi_rects.iter().position(|r| r.contains(p)) {
                 if self.active_doc().map(|d| d.mdi_group) != Some(h) {
                     if let Some(f) = self.group_front(h) {
                         self.active = Some(f);
@@ -47,20 +47,20 @@ impl App {
                 }
             }
         }
-        self.doc_tab_rects = vec![egui::Rect::NOTHING; self.docs.len()];
+        self.geo.doc_tab_rects = vec![egui::Rect::NOTHING; self.docs.len()];
         // Between the groups each one's resize edge.
         let face = pal.sunken;
         egui::CentralPanel::default().frame(egui::Frame::none().fill(face)).show(ctx, |ui| {
             self.layout_groups(ui.max_rect());
             let n = self.group_count();
-            self.mdi_strips = vec![egui::Rect::NOTHING; n];
-            self.list_buttons = vec![egui::Rect::NOTHING; n];
+            self.geo.mdi_strips = vec![egui::Rect::NOTHING; n];
+            self.geo.list_buttons = vec![egui::Rect::NOTHING; n];
             self.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
             let active_g = self.active_doc().map_or(0, |d| d.mdi_group);
             for g in (0..n).filter(|&g| g != active_g).chain([active_g]) {
-                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
+                let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.geo.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
                 let front = self.group_front(g);
                 let real = std::mem::replace(&mut self.active, front);
                 self.doc_group_ui(&mut child, g, g == active_g);
@@ -132,7 +132,7 @@ impl App {
     /// The resize edge after group `g`: dragged, a bar follows the pointer
     /// and the two neighbours take the new split when it is let go.
     fn group_edge(&mut self, ui: &mut egui::Ui, g: usize) {
-        let win = self.mdi_wins[g];
+        let win = self.geo.mdi_wins[g];
         let v = self.mdi_vertical;
         let w = crate::mdi::edge_w();
         let strip = if v { egui::Rect::from_min_max(egui::pos2(win.right() - w, win.top()), win.max) } else { egui::Rect::from_min_max(egui::pos2(win.left(), win.bottom() - w), win.max) };
@@ -153,7 +153,7 @@ impl App {
             if let Some(d) = moved(&resp) {
                 // The drag bar, kept within 40 px of the
                 // neighbours' far ends.
-                let span = win.union(self.mdi_wins[g + 1]);
+                let span = win.union(self.geo.mdi_wins[g + 1]);
                 let zone = crate::mdi::zone();
                 let bar = if v {
                     let x = (strip.left() + d).clamp(span.left() + zone, span.right() - zone - w);

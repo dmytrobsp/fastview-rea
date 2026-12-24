@@ -311,7 +311,7 @@ impl App {
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
         // here at display scale 100 % (`with_dpi_zoom`) from the view's full rectangle alone, so neither bar the screen shows, at its display
         // and channel-area scale, changes the printed page.
-        let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
+        let from_view = self.geo.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
             let content: f32 = rows.iter().map(|r| r.h).sum();
             let left_w = crate::laneheader::panel_width_set(d, full.width(), scale.panel_w);
             let (_, vbar) = lanes::view_bars(full, content, band, d.osc.sample_count(), left_w, d.xscale.unwrap_or(1.0));
@@ -615,7 +615,7 @@ impl App {
                 // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
                 // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
-                let panes_100: Vec<(PaneId, Rect)> = self.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
+                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
@@ -684,15 +684,15 @@ impl App {
     /// painter over the view's client rect (no scroll bars, no popups) at
     /// the screen's resolution — what Copy blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
-        let (full, client) = self.view_rects?;
+        let (full, client) = self.geo.view_rects?;
         let fonts = self.print.fonts.clone();
         let saved = (self.lane_menu.take(), self.rename_edit.take(), self.level_edit.take());
-        let ppp = self.ppp;
+        let ppp = self.geo.ppp;
         let img = raster::render(full.size(), ppp, Some(&fonts), |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.lanes_ui(ui));
         });
         (self.lane_menu, self.rename_edit, self.level_edit) = saved;
-        self.view_rects = Some((full, client));
+        self.geo.view_rects = Some((full, client));
         Some(crop(&img, (client.width() * ppp).round() as usize, (client.height() * ppp).round() as usize))
     }
 
@@ -700,8 +700,8 @@ impl App {
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
-        let rect = self.pane_canvas.iter().chain(&self.canvas_memo).find(|(p, _)| *p == pane)?.1;
-        let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.ppp);
+        let rect = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.geo.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
     }
 
@@ -727,9 +727,9 @@ impl App {
             self.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
         });
         let [c0, c1, g0, g1] = match slid {
-            Some(u) => self.slid_ranges.at(u).unwrap_or([0; 4]),
+            Some(u) => self.geo.slid_ranges.at(u).unwrap_or([0; 4]),
             None if popup => [0; 4],
-            None => [0, self.pane_canvas.len(), 0, self.pane_grid.len()],
+            None => [0, self.geo.pane_canvas.len(), 0, self.geo.pane_grid.len()],
         };
         // A floating pane's window on top there: its own diagram or grid,
         // else (caption, tab strip, toolbar) the press keeps the focus
@@ -741,30 +741,30 @@ impl App {
         // the view's picture and the document); on a document's tab, the
         // view's.
         if slid.is_none() && !popup && on_float.is_none() {
-            if self.focus_other.iter().any(|r| r.contains(p)) {
+            if self.geo.focus_other.iter().any(|r| r.contains(p)) {
                 self.copy_focus = CopyFocus::Other;
                 return;
             }
-            if self.doc_tab_rects.iter().any(|r| r.contains(p)) {
+            if self.geo.doc_tab_rects.iter().any(|r| r.contains(p)) {
                 self.copy_focus = CopyFocus::View;
                 return;
             }
         }
         let own = |pane: PaneId| on_float.is_none_or(|u| self.docks.members(u).any(|m| m == pane));
-        if let Some(&(pane, _)) = self.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
+        if let Some(&(pane, _)) = self.geo.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
             self.copy_focus = CopyFocus::Diagram(pane);
-        } else if self.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
+        } else if self.geo.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
             let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
                 .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| floating(u).is_some_and(|r| r.contains(p))))
-                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));
+                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.geo.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
             if let Some(pane) = owner.and_then(|u| self.panes.front(self.docks.members(u))) {
                 self.copy_focus = CopyFocus::Grid(pane);
             }
-        } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.view_rects.is_some_and(|(full, _)| full.contains(p)) {
+        } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.geo.view_rects.is_some_and(|(full, _)| full.contains(p)) {
             // A menu or a combo box's list takes no focus (the window that
             // has it keeps it); the lane's rename box and the level editor
             // are windows of the view.
@@ -795,7 +795,7 @@ impl App {
             return;
         }
         let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { crate::lanes::press_pos(i) } else { None }) else { return };
-        if self.keep_focus_rects.iter().any(|r| r.contains(p)) && ctx.memory(|m| m.focused()) != Some(owner) {
+        if self.geo.keep_focus_rects.iter().any(|r| r.contains(p)) && ctx.memory(|m| m.focused()) != Some(owner) {
             ctx.memory_mut(|m| m.request_focus(owner));
         }
     }
@@ -1452,7 +1452,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [false, false, false, true, false];
-        app.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        app.geo.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
         let fonts = egui::FontDefinitions::default();
         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
         for (dpi, strip) in [(150.0, true), (300.0, false)] {
@@ -1475,7 +1475,7 @@ mod tests {
     fn tiny_harmonics_page_in(dpi: f32, pane: Option<(f32, f32)>) -> (Canvas, [u8; 3], usize) {
         let mut app = App::new();
         if let Some((w, h)) = pane {
-            app.pane_canvas.push((crate::app::PaneId::FREQUENCY, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
+            app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
         }
         app.dispatch(Command::Demo);
         {
@@ -1806,7 +1806,7 @@ mod hviz_tests {
         let page = |from_end: usize| {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            app.view_width = 400.0;
+            app.geo.view_width = 400.0;
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 100.0);
             let n = app.docs[0].osc.sample_count();
@@ -1987,9 +1987,9 @@ mod dump {
             app.dispatch(Command::Demo);
             app.active_doc_mut().unwrap().show_grid = true;
             if let Some(w) = width {
-                app.view_width = w;
+                app.geo.view_width = w;
                 // The demo's lanes are taller than the view: the view shows its vertical bar.
-                app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w + 17.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
+                app.geo.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w + 17.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
             }
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -2045,8 +2045,8 @@ mod dump {
         app.dispatch(Command::Demo);
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 110.0);
-        app.view_width = 1234.0;
-        app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
+        app.geo.view_width = 1234.0;
+        app.geo.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
         let plan = app.osc_plan(0, &dev, &setup);
         assert_eq!(plan.client_w, 1217.0, "the plot's width, the bar left out");
         // The page's height in client px follows the same ratio R = printable width / client width.
@@ -2054,7 +2054,7 @@ mod dump {
         let r = (rmar.width() / dev.k()).floor() / 1217.0;
         assert_eq!(plan.page_h, ((rmar.height() / dev.k()).floor() / r).floor());
         // No view drawn yet: the width that was set.
-        app.view_rects = None;
+        app.geo.view_rects = None;
         assert_eq!(app.osc_plan(0, &dev, &setup).client_w, 1234.0);
     }
 
@@ -2143,7 +2143,7 @@ mod dump {
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
-        app.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
@@ -2281,7 +2281,7 @@ mod dump {
                     // PatBlt at the DC's (0, 0), as wide as the live window
                     // (a solid brush: `theme::SPLITTER`).
                     if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                        let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
+                        let live = self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                         let w = ((live / to_printer) as usize).clamp(1, canvas.w.max(1));
                         canvas.blit(&Canvas { w, h: 5, px: vec![[r, g, b]; w * 5] }, 0, 0);
@@ -2297,10 +2297,10 @@ mod dump {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         app.docs[0].print_ticks = [true; 5];
-        app.view_width = client_w;
-        app.view_rects = None;
+        app.geo.view_width = client_w;
+        app.geo.view_rects = None;
         // A live circle window narrower than the sheet's 5 px strip's cap, for the s = 1 splitter strip.
-        app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+        app.geo.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
         app
     }
 
@@ -2729,7 +2729,7 @@ mod dump {
             let app = drawn_at(dpi, zoom, screen, pin);
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let dev = Device::sheet(&setup, 110.0);
-            let bar = app.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
+            let bar = app.geo.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
             let plan = app.osc_plan(0, &dev, &setup);
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
@@ -2814,7 +2814,7 @@ mod dump {
             };
             let plan = |dpi: u32, zoom: f32| {
                 let app = drawn_at(dpi, zoom, screen, Some(1.0));
-                let (full, plot) = app.view_rects.expect("drawn");
+                let (full, plot) = app.geo.view_rects.expect("drawn");
                 let hbar = plot.bottom() < full.bottom();
                 let setup = PageSetup { at_100: true, ..PageSetup::default() };
                 let dev = Device::sheet(&setup, 110.0);
@@ -3231,7 +3231,7 @@ mod dump {
             // The panes as the screen lays them out: 100 % lengths at the display scale.
             let k = dpi as f32 / 96.0;
             for pane in [PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
-                app.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0) * k)));
+                app.geo.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0) * k)));
             }
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, printer), setup);
@@ -3262,7 +3262,7 @@ mod dump {
         };
         let plan = |dpi: u32| {
             let app = drawn_at(dpi, 2.0, screen, Some(1.0));
-            let (full, plot) = app.view_rects.expect("drawn");
+            let (full, plot) = app.geo.view_rects.expect("drawn");
             let hbar = plot.bottom() < full.bottom();
             let setup = PageSetup::default();
             let plan = app.osc_plan(0, &Device::sheet(&setup, 110.0), &setup);

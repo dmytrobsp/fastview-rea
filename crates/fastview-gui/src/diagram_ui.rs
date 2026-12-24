@@ -2223,7 +2223,7 @@ impl App {
         let on_paper = print_s().is_some();
         let Some(g) = (if on_paper { dg::freq_geom(rect, si, chans.len(), k_max, h) } else { dg::freq_geom_screen(rect, chans.len(), k_max, h) }) else { return };
         // In print the panels tile the page by the screen pane's aspect.
-        let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
+        let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
         let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
         let diagram = FreqPaint { p: &painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
@@ -5335,11 +5335,11 @@ mod tests {
                 app.insts[PaneId::CIRCLE].opts.circle_readout = 1;
                 app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
             }
-            app.view_width = 1700.0;
-            app.view_rects = None;
+            app.geo.view_width = 1700.0;
+            app.geo.view_rects = None;
             let k = crate::dpi::k();
-            app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0) * k)));
-            app.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0) * k)));
+            app.geo.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0) * k)));
+            app.geo.pane_canvas.push((PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(640.0, 360.0) * k)));
             let setup = PageSetup::default();
             let sheets: &[(u32, bool)] = if rich {
                 if dpi == 96 { &[(96, false), (192, false), (300, false), (400, false), (600, false)] } else { &[(300, false), (400, false)] }

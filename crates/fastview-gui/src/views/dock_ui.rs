@@ -25,17 +25,17 @@ impl App {
         use crate::docking::Place;
         // A removal outside `run_deferred` (the tests'): its egui state follows here.
         self.renumber_ui(ctx);
-        self.pane_canvas.clear();
-        self.drop_targets.clear();
-        self.pane_tab_rects.clear();
-        self.pane_grid.clear();
-        self.dock_client = ctx.available_rect();
+        self.geo.pane_canvas.clear();
+        self.geo.drop_targets.clear();
+        self.geo.pane_tab_rects.clear();
+        self.geo.pane_grid.clear();
+        self.geo.dock_client = ctx.available_rect();
         self.outside_begin_pass(ctx);
         let views = self.dock_views();
         // The strips sit outermost (shown with the frame's bars), then the
         // containers.
         self.auto_hide_strips(ctx, &views);
-        self.dock_rects.clear();
+        self.geo.dock_rects.clear();
         let shown = self.groups_shown();
         let mut roots: Vec<DockView> = views.iter().filter(|v| self.docks[v.unit].place == Place::Docked && self.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).cloned().collect();
         // In the docked blocks' order: each block spans the space
@@ -65,10 +65,10 @@ impl App {
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
         self.diagram_overlays(ctx);
-        for &(p, r) in &self.pane_canvas {
-            match self.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
+        for &(p, r) in &self.geo.pane_canvas {
+            match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
                 Some(m) => m.1 = r,
-                None => self.canvas_memo.push((p, r)),
+                None => self.geo.canvas_memo.push((p, r)),
             }
         }
     }
@@ -105,7 +105,7 @@ impl App {
     /// The group `unit` leaves its slot: a group beside it takes it.
     pub(super) fn dock_leave(&mut self, unit: PaneId) {
         let shown = self.groups_shown();
-        let own = self.dock_rects.at(unit).map(|r| r.size());
+        let own = self.geo.dock_rects.at(unit).map(|r| r.size());
         self.docks.leave_sized(unit, |u| shown.contains(&u), own);
     }
 
@@ -195,7 +195,7 @@ impl App {
         if self.docks[u].place != crate::docking::Place::Docked {
             return;
         }
-        if let Some(r) = self.dock_rects.at(u) {
+        if let Some(r) = self.geo.dock_rects.at(u) {
             let across = if self.docks.edge(u).vertical() { r.width() } else { r.height() };
             let grouped = self.dock_views().iter().any(|g| g.unit == u && g.strip);
             // On a top / bottom edge the group's tab strip lies across the
@@ -401,7 +401,7 @@ impl App {
                 }
             });
         });
-        self.pane_tab_rects.extend(&tabs);
+        self.geo.pane_tab_rects.extend(&tabs);
         let double = double_on(ui, egui::Id::new(("fv_pane_tab_last", v.unit)), clicked);
         // Inside the strip a dragged tab passing over another swaps with it
         // (tab swapping on, more than one tab).
@@ -526,7 +526,7 @@ impl App {
             Pane::Vector => {
                 self.pane_toolbar(ui, p);
                 egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
-                    self.pane_canvas.push((p, ui.available_rect_before_wrap()));
+                    self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
                     self.vector_ui(ui, p);
                     self.pane_drop(ui, ui.max_rect(), p);
                     // A white column before the toolbar, as the plane's.
@@ -548,7 +548,7 @@ impl App {
                 }
             }
             Pane::Frequency => {
-                self.pane_canvas.push((p, ui.available_rect_before_wrap()));
+                self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
                 self.frequency_ui(ui, p);
                 self.pane_drop(ui, ui.max_rect(), p);
             }
@@ -709,7 +709,7 @@ impl App {
             }
         }
         let rect = ui.available_rect_before_wrap();
-        self.dock_rects.insert(v.unit, rect);
+        self.geo.dock_rects.insert(v.unit, rect);
         self.unit_body(ui, v);
         // The slot keeps its whole rect (a central panel inside claims
         // nothing of its parent, so the side panel would shrink to its
@@ -826,9 +826,9 @@ impl App {
     /// caption's glass (so not seen) with the ribbon pushed down by it.
     pub fn strips_outer(&mut self, ctx: &egui::Context) {
         use crate::docking::Edge;
-        self.dock_strips.clear();
-        self.strip_hits.clear();
-        self.strip_inset = [0.0; 4];
+        self.geo.dock_strips.clear();
+        self.geo.strip_hits.clear();
+        self.geo.strip_inset = [0.0; 4];
         let views = self.dock_views();
         for e in [Edge::Top, Edge::Left, Edge::Right] {
             self.strip_edge(ctx, e, &views);
@@ -1024,10 +1024,10 @@ impl App {
             Edge::Top => egui::TopBottomPanel::top(id).resizable(false).exact_height(across).show_separator_line(false).frame(frame).show(ctx, draw).inner,
             Edge::Bottom => egui::TopBottomPanel::bottom(id).resizable(false).exact_height(across).show_separator_line(false).frame(frame).show(ctx, draw).inner,
         };
-        self.strip_inset[edge_ix(edge)] = across;
+        self.geo.strip_inset[edge_ix(edge)] = across;
         for (u, h) in hits {
-            self.dock_strips.insert(u, rect);
-            self.strip_hits.insert(u, h);
+            self.geo.dock_strips.insert(u, rect);
+            self.geo.strip_hits.insert(u, h);
         }
     }
 
@@ -1068,7 +1068,7 @@ impl App {
             }
         }
         for v in pinned {
-            let hit = self.strip_hits.get(v.unit).cloned().unwrap_or_default();
+            let hit = self.geo.strip_hits.get(v.unit).cloned().unwrap_or_default();
             if let Some(p) = hit.pane.filter(|&p| p != v.front) {
                 self.dispatch(Command::ActivatePane(p));
             }
@@ -1082,7 +1082,7 @@ impl App {
             // joined with its divider's and its button's by position
             // (GetCursorPos, PtInRect), not by which window
             // is on top there.
-            let (pane, divider) = (self.dock_areas.at(v.unit), self.dock_dividers.at(v.unit));
+            let (pane, divider) = (self.geo.dock_areas.at(v.unit), self.geo.dock_dividers.at(v.unit));
             // The check covers the window's top too: a side or top pane's
             // region reaches up there although the pane is drawn from the
             // caption row's bottom. With a top strip beside a side pane the
@@ -1090,7 +1090,7 @@ impl App {
             // (#128: the pointer resting in the caption row above the pane
             // lets it slide in).
             let edge = self.docks.edge(v.unit);
-            let top_strip = self.strip_inset[crate::docking::Edge::Top as usize] > 0.0;
+            let top_strip = self.geo.strip_inset[crate::docking::Edge::Top as usize] > 0.0;
             let from_top = !(edge == crate::docking::Edge::Bottom || (top_strip && edge.vertical()));
             let pane = pane.map(|a| if from_top { egui::Rect::from_min_max(egui::pos2(a.left(), ctx.screen_rect().top().min(a.top())), a.max) } else { a });
             let inside = pointer.is_some_and(|q| pane.is_some_and(|a| a.contains(q)) || divider.is_some_and(|a| a.contains(q)) || hit.buttons.iter().any(|b| b.contains(q)));
@@ -1130,9 +1130,9 @@ impl App {
         // buttons).
         let cap = screen.top() + crate::ribbon::caption_h();
         let divider = crate::dpi::s(DIVIDER_PX);
-        self.dock_areas.clear();
-        self.dock_dividers.clear();
-        self.slid_ranges.clear();
+        self.geo.dock_areas.clear();
+        self.geo.dock_dividers.clear();
+        self.geo.slid_ranges.clear();
         for v in views.iter().cloned() {
             let d = self.docks[v.unit];
             if d.place != Place::AutoHide || d.slide <= 0.0 {
@@ -1148,7 +1148,7 @@ impl App {
             }
             let edge = self.docks.edge(v.unit);
             let ext = d.slide_extent.unwrap_or_else(|| v.natural());
-            let s = self.dock_strips.at(v.unit);
+            let s = self.geo.dock_strips.at(v.unit);
             let k = d.slide;
             // Along the pane's edge it spans the frame; across it, up to
             // its strip, as far as the frame leaves room.
@@ -1182,12 +1182,12 @@ impl App {
                 Edge::Bottom => egui::Rect::from_min_max(egui::pos2(rect.left(), rect.top() - divider), egui::pos2(rect.right(), rect.top())),
                 Edge::Top => egui::Rect::from_min_max(egui::pos2(rect.left(), rect.bottom()), egui::pos2(rect.right(), rect.bottom() + divider)),
             };
-            self.dock_areas.insert(v.unit, rect);
-            self.dock_dividers.insert(v.unit, div);
-            let (c0, g0) = (self.pane_canvas.len(), self.pane_grid.len());
+            self.geo.dock_areas.insert(v.unit, rect);
+            self.geo.dock_dividers.insert(v.unit, div);
+            let (c0, g0) = (self.geo.pane_canvas.len(), self.geo.pane_grid.len());
             let one = DockView { strip: false, ..v.clone() };
             self.slide_area(ctx, egui::Id::new(("fv_slide", v.unit)), rect, |app, ui| app.unit_body(ui, one));
-            self.slid_ranges.insert(v.unit, [c0, self.pane_canvas.len(), g0, self.pane_grid.len()]);
+            self.geo.slid_ranges.insert(v.unit, [c0, self.geo.pane_canvas.len(), g0, self.geo.pane_grid.len()]);
             // The divider: dragged, it resizes the pane (the new size
             // stays when the pane is shown again).
             let r = self.slide_divider(ctx, egui::Id::new(("fv_slide_div", v.unit)), div, edge.vertical());
@@ -1213,7 +1213,7 @@ impl App {
         // The window's own buttons stay at the window's edge beside a
         // right strip and on the caption row under a top strip: drawn here,
         // where no panel clips them.
-        if self.own_caption && (self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0) {
+        if self.own_caption && (self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0) {
             let row = self.caption_buttons_row(ctx);
             let modal = self.modal_up;
             let area = egui::Area::new(egui::Id::new("fv_caption_buttons")).order(egui::Order::Foreground).fixed_pos(row.min).constrain(false).fade_in(false).show(ctx, |ui| {
@@ -1373,7 +1373,7 @@ impl App {
     /// CompareNoCase) and the document is marked modified.
     pub fn pane_drop(&mut self, ui: &egui::Ui, rect: egui::Rect, pane: PaneId) {
         let ctx = ui.ctx();
-        self.drop_targets.push((pane, rect));
+        self.geo.drop_targets.push((pane, rect));
         let (released, pos) = ctx.input(|i| (i.pointer.primary_released(), i.pointer.latest_pos()));
         let Some(drag) = egui::DragAndDrop::payload::<crate::lanes::ChanDrag>(ctx) else { return };
         // The window under the pointer takes the drop: not a diagram that a
@@ -2007,7 +2007,7 @@ mod pane_tests {
         for _ in 0..n {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(w, 800.0))), ..Default::default() };
             let out = ctx.run(raw, |ctx| {
-                app.pane_tab_rects.clear();
+                app.geo.pane_tab_rects.clear();
                 app.diagram_panes(ctx);
                 app.render_tab(ctx);
             });
@@ -2034,8 +2034,8 @@ mod pane_tests {
                     app.dispatch(Command::ActivatePane(target));
                     let texts = frames_of(&mut app, &ctx, 1000.0, 4);
                     let host = app.docks.host(target);
-                    let group = app.dock_rects.at(host).expect("the group's rect");
-                    let rects = app.pane_tab_rects.clone();
+                    let group = app.geo.dock_rects.at(host).expect("the group's rect");
+                    let rects = app.geo.pane_tab_rects.clone();
                     let k = crate::dpi::k();
                     assert!(rects.iter().any(|(p, _)| *p == target), "{dpi} dpi {n_copies}/{front}: the front tab shows: {rects:?}");
                     for (p, r) in &rects {
@@ -2059,7 +2059,7 @@ mod pane_tests {
             ctx.set_fonts(crate::app_fonts());
             let c = app.add_copy(Pane::Vector);
             frames_of(&mut app, &ctx, 1400.0, 4);
-            let w = |p: PaneId| app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.width()).unwrap();
+            let w = |p: PaneId| app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.width()).unwrap();
             assert!(w(c) > w(PaneId::VECTOR), "{dpi} dpi: the copy's tab carries its number");
         }
         crate::dpi::set(96);
@@ -2105,7 +2105,7 @@ mod pane_tests {
                     for front in [0, copies / 2, copies] {
                         let size = 600.0;
                         let (app, _ctx, texts, host, members) = strip_run(edge, copies, front, size);
-                        let hit = &app.strip_hits[host];
+                        let hit = &app.geo.strip_hits[host];
                         let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
                         assert_eq!(hit.buttons.len(), hit.panes.len(), "{tag}");
                         assert!(hit.panes.contains(&members[front]), "{tag}: the front one shows: {:?}", hit.panes);
@@ -2162,7 +2162,7 @@ mod pane_tests {
                 for (copies, front) in [(1usize, 0usize), (8, 0), (8, 4), (8, 8)] {
                     let size = 600.0;
                     let (app, _ctx, _, host, members) = strip_run(edge, copies, front, size);
-                    let hit = &app.strip_hits[host];
+                    let hit = &app.geo.strip_hits[host];
                     let tag = format!("{dpi} dpi {edge:?} {copies} copies, front {front}");
                     let first = members.iter().position(|m| *m == hit.panes[0]).unwrap();
                     let last = first + hit.panes.len();
@@ -2201,33 +2201,33 @@ mod pane_tests {
             for edge in [Edge::Left, Edge::Right, Edge::Bottom] {
                 let (mut app, ctx, _, host, members) = strip_run(edge, 8, 0, 600.0);
                 let tag = format!("{dpi} dpi {edge:?}");
-                let first = |app: &App| members.iter().position(|m| *m == app.strip_hits[host].panes[0]).unwrap();
+                let first = |app: &App| members.iter().position(|m| *m == app.geo.strip_hits[host].panes[0]).unwrap();
                 let centre = |t: [egui::Pos2; 3]| egui::pos2((t[0].x + t[1].x + t[2].x) / 3.0, (t[0].y + t[1].y + t[2].y) / 3.0);
                 let click = |app: &mut App, at: egui::Pos2| {
                     let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
                     strip_frame(app, &ctx, 600.0, vec![egui::Event::PointerMoved(at)]);
                     strip_frame(app, &ctx, 600.0, vec![ev(true)]);
-                    let pressed = app.strip_hits[host].pressed || app.strip_hits[host].on;
+                    let pressed = app.geo.strip_hits[host].pressed || app.geo.strip_hits[host].on;
                     strip_frame(app, &ctx, 600.0, vec![ev(false)]);
                     strip_frame(app, &ctx, 600.0, vec![]);
                     pressed
                 };
                 assert_eq!(first(&app), 0, "{tag}");
-                let after = centre(app.strip_hits[host].after.expect("a mark after"));
+                let after = centre(app.geo.strip_hits[host].after.expect("a mark after"));
                 assert!(!click(&mut app, after), "{tag}: the mark is no button");
                 assert_eq!(first(&app), 1, "{tag}: a click on the mark after steps one button on");
-                let before = centre(app.strip_hits[host].before.expect("a mark before"));
+                let before = centre(app.geo.strip_hits[host].before.expect("a mark before"));
                 assert!(!click(&mut app, before), "{tag}: the mark is no button");
                 assert_eq!(first(&app), 0, "{tag}: a click on the mark before steps back");
                 // The wheel over a mark.
-                let after = centre(app.strip_hits[host].after.unwrap());
+                let after = centre(app.geo.strip_hits[host].after.unwrap());
                 let line = ctx.options(|o| o.line_scroll_speed);
                 strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(after)]);
                 strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, -line), modifiers: Default::default() }]);
                 strip_frame(&mut app, &ctx, 600.0, vec![]);
                 assert_eq!(first(&app), 1, "{tag}: the wheel over the mark steps");
                 // A button beside the marks is still a button: its press is the strip's.
-                let button = app.strip_hits[host].buttons[0].center();
+                let button = app.geo.strip_hits[host].buttons[0].center();
                 assert!(click(&mut app, button), "{tag}: a press on a button still reaches the strip");
             }
         }
@@ -2240,7 +2240,7 @@ mod pane_tests {
         use crate::docking::Edge;
         crate::dpi::set(96);
         let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 5, 0, 600.0);
-        let hit = app.strip_hits[host].clone();
+        let hit = app.geo.strip_hits[host].clone();
         let at = hit.panes.iter().position(|&p| p == members[3]).expect("a button for the fourth diagram");
         let target = hit.buttons[at].center();
         // (The tip's area sizes itself in a frame of its own, so it shows in some frames only: all are collected.)
@@ -2268,7 +2268,7 @@ mod pane_tests {
         use crate::docking::Edge;
         crate::dpi::set(96);
         let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 0, 600.0);
-        let first_shown = |app: &App| app.strip_hits[host].panes[0];
+        let first_shown = |app: &App| app.geo.strip_hits[host].panes[0];
         let frame = |app: &mut App, events: Vec<egui::Event>| {
             let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), time: Some(ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
             let _ = ctx.run(raw, |ctx| {
@@ -2276,7 +2276,7 @@ mod pane_tests {
                 app.strip_bottom(ctx);
             });
         };
-        assert!(app.strip_hits[host].panes.len() < members.len(), "a window");
+        assert!(app.geo.strip_hits[host].panes.len() < members.len(), "a window");
         assert_eq!(first_shown(&app), members[0]);
         let over = egui::pos2(300.0, 590.0);
         frame(&mut app, vec![egui::Event::PointerMoved(over)]);
@@ -2290,7 +2290,7 @@ mod pane_tests {
         app.dispatch(Command::ActivatePane(last));
         frame(&mut app, vec![]);
         frame(&mut app, vec![]);
-        assert!(app.strip_hits[host].panes.contains(&last), "{:?}", app.strip_hits[host].panes);
+        assert!(app.geo.strip_hits[host].panes.contains(&last), "{:?}", app.geo.strip_hits[host].panes);
     }
 
     /// One strip frame at `size` points with `events`; the app keeps its state between calls.
@@ -2310,18 +2310,18 @@ mod pane_tests {
         crate::dpi::set(96);
         let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 8, 1600.0);
         let last = members[8];
-        assert!(app.strip_hits[host].panes.contains(&last) && app.strip_hits[host].panes.len() == members.len(), "wide: all shown");
+        assert!(app.geo.strip_hits[host].panes.contains(&last) && app.geo.strip_hits[host].panes.len() == members.len(), "wide: all shown");
         for size in [600.0, 420.0, 600.0, 1600.0, 500.0] {
             strip_frame(&mut app, &ctx, size, vec![]);
             strip_frame(&mut app, &ctx, size, vec![]);
-            assert!(app.strip_hits[host].panes.contains(&last), "{size}: the front stays: {:?}", app.strip_hits[host].panes);
+            assert!(app.geo.strip_hits[host].panes.contains(&last), "{size}: the front stays: {:?}", app.geo.strip_hits[host].panes);
         }
         // A pane hidden before the window: the indices shift, the front stays.
         app.dispatch(Command::HidePane(members[1]));
         strip_frame(&mut app, &ctx, 500.0, vec![]);
         strip_frame(&mut app, &ctx, 500.0, vec![]);
-        assert!(!app.strip_hits[host].panes.contains(&members[1]));
-        assert!(app.strip_hits[host].panes.contains(&last), "{:?}", app.strip_hits[host].panes);
+        assert!(!app.geo.strip_hits[host].panes.contains(&members[1]));
+        assert!(app.geo.strip_hits[host].panes.contains(&last), "{:?}", app.geo.strip_hits[host].panes);
         // The wheel may take the window away from the front, but nothing else may: after it a narrowing, a pane list
         // changed (hidden: the count; reordered: the pane at the window's start) brings the front back.
         let line = ctx.options(|o| o.line_scroll_speed);
@@ -2330,24 +2330,24 @@ mod pane_tests {
             for _ in 0..12 {
                 strip_frame(app, &ctx, 500.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: egui::vec2(0.0, line), modifiers: Default::default() }]);
             }
-            assert!(!app.strip_hits[host].panes.contains(&last), "the wheel took the window away: {:?}", app.strip_hits[host].panes);
+            assert!(!app.geo.strip_hits[host].panes.contains(&last), "the wheel took the window away: {:?}", app.geo.strip_hits[host].panes);
         };
         wheel_away(&mut app);
         strip_frame(&mut app, &ctx, 500.0, vec![]);
-        assert!(!app.strip_hits[host].panes.contains(&last), "it stays away while nothing changes");
+        assert!(!app.geo.strip_hits[host].panes.contains(&last), "it stays away while nothing changes");
         strip_frame(&mut app, &ctx, 430.0, vec![]);
-        assert!(app.strip_hits[host].panes.contains(&last), "narrowed: {:?}", app.strip_hits[host].panes);
+        assert!(app.geo.strip_hits[host].panes.contains(&last), "narrowed: {:?}", app.geo.strip_hits[host].panes);
         strip_frame(&mut app, &ctx, 500.0, vec![]);
         wheel_away(&mut app);
         app.dispatch(Command::HidePane(members[2]));
         strip_frame(&mut app, &ctx, 500.0, vec![]);
-        assert!(app.strip_hits[host].panes.contains(&last), "a pane hidden: {:?}", app.strip_hits[host].panes);
+        assert!(app.geo.strip_hits[host].panes.contains(&last), "a pane hidden: {:?}", app.geo.strip_hits[host].panes);
         wheel_away(&mut app);
-        let (a, b) = (app.strip_hits[host].panes[0], app.strip_hits[host].panes[1]);
+        let (a, b) = (app.geo.strip_hits[host].panes[0], app.geo.strip_hits[host].panes[1]);
         let (at, other) = (app.tab_order.iter().position(|p| *p == a).unwrap(), app.tab_order.iter().position(|p| *p == b).unwrap());
         app.tab_order.swap(at, other);
         strip_frame(&mut app, &ctx, 500.0, vec![]);
-        assert!(app.strip_hits[host].panes.contains(&last), "panes reordered: {:?}", app.strip_hits[host].panes);
+        assert!(app.geo.strip_hits[host].panes.contains(&last), "panes reordered: {:?}", app.geo.strip_hits[host].panes);
     }
 
     /// #418 review: a scroll step needs a line of delta (collected over frames), the wheel acts on the group under
@@ -2358,7 +2358,7 @@ mod pane_tests {
         crate::dpi::set(96);
         let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 0, 600.0);
         let line = ctx.options(|o| o.line_scroll_speed);
-        let first = |app: &App| app.strip_hits[host].panes[0];
+        let first = |app: &App| app.geo.strip_hits[host].panes[0];
         let scroll = |app: &mut App, d: egui::Vec2| strip_frame(app, &ctx, 600.0, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Point, delta: d, modifiers: Default::default() }]);
         let over = egui::pos2(300.0, 590.0);
         strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(over)]);
@@ -2378,12 +2378,12 @@ mod pane_tests {
         app.docks[f].pin();
         strip_frame(&mut app, &ctx, 600.0, vec![]);
         strip_frame(&mut app, &ctx, 600.0, vec![]);
-        let before = app.strip_hits[host].panes.clone();
-        let other = app.strip_hits[f].buttons[0].center();
-        assert!(app.strip_hits[host].buttons.iter().all(|r| !r.contains(other)), "the other group's button lies apart");
+        let before = app.geo.strip_hits[host].panes.clone();
+        let other = app.geo.strip_hits[f].buttons[0].center();
+        assert!(app.geo.strip_hits[host].buttons.iter().all(|r| !r.contains(other)), "the other group's button lies apart");
         strip_frame(&mut app, &ctx, 600.0, vec![egui::Event::PointerMoved(other)]);
         scroll(&mut app, egui::vec2(0.0, -line * 2.0));
-        assert_eq!(app.strip_hits[host].panes, before, "the wheel over the other group does not move this window");
+        assert_eq!(app.geo.strip_hits[host].panes, before, "the wheel over the other group does not move this window");
     }
 
     /// A cut tab name keeps the copy's number and cuts the type's words, so copies stay apart: «Векторна діагр… 2»,
@@ -2405,7 +2405,7 @@ mod pane_tests {
             distinct.sort();
             distinct.dedup();
             assert_eq!(distinct.len(), cut.len(), "{dpi} dpi: the cut names differ: {cut:?}");
-            assert!(cut.iter().any(|t| t.ends_with(" 2")) || app.pane_tab_rects.iter().all(|(p, _)| *p != c2), "{dpi} dpi: {cut:?}");
+            assert!(cut.iter().any(|t| t.ends_with(" 2")) || app.geo.pane_tab_rects.iter().all(|(p, _)| *p != c2), "{dpi} dpi: {cut:?}");
             assert!(cut.iter().any(|t| t.ends_with(" 3")), "{dpi} dpi: {cut:?}");
         }
         crate::dpi::set(96);

@@ -13,6 +13,9 @@ use std::collections::{BTreeSet, HashMap};
 pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
+mod groups;
+use groups::FrameGeo;
+
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
 /// files carry, so a record saved under one language's library opens under the other's.
@@ -2045,6 +2048,11 @@ pub struct App {
     // ribbon / view
     pub view: View,
     pub panes: Panes,
+
+    // the groups (`app/groups.rs`)
+    /// What the last frame drew and where.
+    pub geo: FrameGeo,
+
     /// The diagram panes' docking: each pane's unit, a group
     /// being dragged after it detached (with the pointer's grab offset in
     /// its rect), and the slid-out auto-hide areas.
@@ -2053,25 +2061,11 @@ pub struct App {
     /// The pane menu open on a caption: the unit, the
     /// pane shown in it, another shown tab of its group, the popup.
     pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
-    /// The frame client (the edge markers' rect) and each docked group's
-    /// pane rect this frame (by the group's own unit).
-    pub dock_client: egui::Rect,
-    pub dock_rects: PaneMap<egui::Rect>,
     /// The diagram tabs' order (a tab dragged over another swaps with it).
     pub tab_order: Vec<PaneId>,
     /// Keeps a smart-docking drag going without a held button (the
     /// `window_dump` state `dockmarkers`).
     pub dock_drag_hold: bool,
-    pub dock_areas: PaneMap<egui::Rect>,
-    pub dock_strips: PaneMap<egui::Rect>,
-    /// What each pinned group's strip buttons saw this frame.
-    pub strip_hits: PaneMap<crate::views::StripHit>,
-    /// The width / height of the strips on the left, right, top and bottom
-    /// edges this frame (0: none): the ribbon, bars and status row make
-    /// room for them.
-    pub strip_inset: [f32; 4],
-    /// Each slid-out group's divider rect, and whether it is being dragged.
-    pub dock_dividers: PaneMap<egui::Rect>,
     pub divider_drag: PaneMap<bool>,
 
     // formula editor
@@ -2098,7 +2092,6 @@ pub struct App {
     pub show_about: bool,
     /// Ribbon keytips and, per frame, the elements they sit on.
     pub keytips: crate::keytips::Keytips,
-    pub kt_rects: Vec<(crate::keytips::Target, egui::Rect, bool)>,
     /// The application menu's bar id and button, to open / close it from
     /// the keyboard.
     pub kt_bar: Option<(egui::Id, egui::Rect, egui::Id)>,
@@ -2160,42 +2153,12 @@ pub struct App {
     /// (vertical part high, horizontal low) and when the delay last
     /// restarted or it last scrolled.
     pub drag_scroll: Option<(u16, f64)>,
-    /// Width of the oscillogram view at the last layout (for the whole-record fit).
-    pub view_width: f32,
-    /// Stats-panel width at the last layout (fitted to the text).
-    pub view_left: f32,
-    /// The oscillogram view's rect and its client part (without the scroll
-    /// bars) as last drawn — the size of copy's picture.
-    pub view_rects: Option<(egui::Rect, egui::Rect)>,
-    /// The diagram windows (the canvas, without toolbar or property grid)
-    /// as last drawn.
-    pub pane_canvas: Vec<(PaneId, egui::Rect)>,
-    /// The diagram windows that take a channel drop (the circle's: its grid
-    /// and diagram, not its toolbar), as last drawn.
-    pub drop_targets: Vec<(PaneId, egui::Rect)>,
-    /// Each diagram window's rect as it was last drawn, kept while its pane
-    /// is hidden (a hidden window keeps its size; copy of a focused hidden
-    /// diagram takes its picture).
-    pub canvas_memo: Vec<(PaneId, egui::Rect)>,
-    /// The diagram tab strips' tabs this frame.
-    pub pane_tab_rects: Vec<(PaneId, egui::Rect)>,
-    /// The document tabs this frame, in strip order.
-    pub doc_tab_rects: Vec<egui::Rect>,
-    /// The frame's own windows that take the copy focus when pressed (the
-    /// enabled combo boxes and buttons of the merge bar, the document
-    /// tabs' ▾ button) this frame: `CopyFocus::Other`.
-    pub focus_other: Vec<egui::Rect>,
-    /// The ribbon and the status bar as last drawn (the status bar last): a press on
-    /// them leaves the keyboard focus where it was.
-    pub keep_focus_rects: Vec<egui::Rect>,
     /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
     pub key_owner: Option<egui::Id>,
     /// The foreground layers of the last frame (`keep_key_focus`).
     pub fg_prev: Vec<egui::LayerId>,
     /// A document group's ▾ list was open at the last frame.
     pub doc_list_open: bool,
-    /// Each document group's ▾ button as last drawn.
-    pub list_buttons: Vec<egui::Rect>,
     /// The active document (its serial) the copy focus was last settled
     /// for: a change is an MDI activation, which focuses its view.
     pub focus_doc: Option<u64>,
@@ -2212,16 +2175,6 @@ pub struct App {
     /// The groups side by side (else stacked); with one group the next
     /// split may go either way.
     pub mdi_vertical: bool,
-    /// The area the groups were last laid out in.
-    pub mdi_area: egui::Rect,
-    /// Each group's window (with its edge) as last laid out.
-    pub mdi_wins: Vec<egui::Rect>,
-    /// What each group's documents get (its window less its edge) as last
-    /// laid out; the press that activates a group is tested against them
-    /// before anything is drawn.
-    pub mdi_rects: Vec<egui::Rect>,
-    /// Each group's tab strip as last drawn.
-    pub mdi_strips: Vec<egui::Rect>,
     /// A document tab let go off its strip (its document's serial, where).
     pub mdi_drop: Option<(u64, egui::Pos2)>,
     /// The cursor a channel drag shows over a drop target this frame (the
@@ -2234,15 +2187,8 @@ pub struct App {
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
-    /// The circle / differential property grids as last drawn, by pane.
-    pub pane_grid: Vec<(PaneId, egui::Rect)>,
     /// Where the keyboard focus is, as far as copy cares.
     pub copy_focus: CopyFocus,
-    /// Each slid-out group's diagram windows and grids in `pane_canvas` /
-    /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
-    pub slid_ranges: PaneMap<[usize; 4]>,
-    /// Screen pixels per point, for pictures at the screen's resolution.
-    pub ppp: f32,
     /// The merge bar (shown after a paste).
     pub merge: Option<crate::merge_ui::MergeBar>,
     /// A pending lane being dragged in time: start x and start offset.
@@ -2304,8 +2250,6 @@ pub struct App {
     pub status_hidden: [bool; 7],
     /// That menu, open at a point since a pass.
     pub status_menu: Option<(egui::Pos2, u64)>,
-    /// The size grip's box while a normal window draws it (a press there resizes: south-east).
-    pub status_grip: Option<egui::Rect>,
     /// Commands from a menu that open a system file dialog, run in a
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
@@ -2407,7 +2351,7 @@ impl App {
     /// (`GetClientRect`): the plot's width. The horizontal zoom's
     /// fit scale and the visor toggles read it.
     pub fn client_width(&self) -> f32 {
-        self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
+        self.geo.view_rects.map_or(self.geo.view_width, |(_, plot)| plot.width())
     }
 
     /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
@@ -2481,20 +2425,14 @@ impl App {
             active: None,
             view: View::Oscillogram,
             panes: Panes::default(),
+            geo: Default::default(),
             // The group on the right edge; the frequency pane below it in the same
             // column (the layout a user's screenshot showed).
             docks: crate::docking::Docks::default(),
             dock_drag: None,
             pane_menu: None,
-            dock_client: egui::Rect::NOTHING,
-            dock_rects: PaneMap::new(),
             tab_order: PaneId::FIRST.to_vec(),
             dock_drag_hold: false,
-            dock_areas: PaneMap::new(),
-            dock_strips: PaneMap::new(),
-            strip_hits: PaneMap::new(),
-            strip_inset: [0.0; 4],
-            dock_dividers: PaneMap::new(),
             divider_drag: PaneMap::new(),
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
@@ -2507,7 +2445,6 @@ impl App {
             persist: false,
             show_about: false,
             keytips: Default::default(),
-            kt_rects: Vec::new(),
             kt_bar: None,
             kt_open_menu: false,
             show_file_params: false,
@@ -2535,39 +2472,21 @@ impl App {
             level_seen: 0,
             stats_drag_arm: None,
             drag_scroll: None,
-            view_width: 1000.0,
-            view_left: crate::lanes::LEFT_W_DEFAULT,
-            view_rects: None,
-            pane_canvas: Vec::new(),
-            drop_targets: Vec::new(),
-            canvas_memo: Vec::new(),
-            pane_tab_rects: Vec::new(),
-            doc_tab_rects: Vec::new(),
-            focus_other: Vec::new(),
-            keep_focus_rects: Vec::new(),
             key_owner: None,
             fg_prev: Vec::new(),
             doc_list_open: false,
-            list_buttons: Vec::new(),
             focus_doc: None,
-            pane_grid: Vec::new(),
             view_pointer: None,
             tab_auto: TabAuto::default(),
             mdi_widths: Vec::new(),
             mdi_len: 0.0,
             mdi_vertical: true,
-            mdi_area: egui::Rect::NOTHING,
-            mdi_wins: Vec::new(),
-            mdi_rects: Vec::new(),
-            mdi_strips: Vec::new(),
             mdi_drop: None,
             drag_cursor: None,
             front_counter: 0,
             windows_dlg: None,
             next_serial: 1,
             copy_focus: CopyFocus::View,
-            slid_ranges: PaneMap::new(),
-            ppp: 1.0,
             window_title: String::new(),
             min_size_ppp: 0.0,
             placement_px: None,
@@ -2591,7 +2510,6 @@ impl App {
             splash_until: None,
             status_hidden: [false; 7],
             status_menu: None,
-            status_grip: None,
             deferred: Vec::new(),
             pane_renumbers: Vec::new(),
             sysdlg: None,
@@ -2959,7 +2877,7 @@ impl App {
             }
             Command::ToggleVizir(k) => {
                 let w = self.client_width();
-                let left = self.view_left;
+                let left = self.geo.view_left;
                 if let Some(d) = self.active_doc_mut() {
                     d.toggle_vizir(k, w, left);
                 }
@@ -3004,7 +2922,7 @@ impl App {
                 self.run_definition_batch();
             }
             Command::ZoomX(zin) => {
-                let (w, left) = (self.client_width(), self.view_left);
+                let (w, left) = (self.client_width(), self.geo.view_left);
                 if let Some(d) = self.active_doc_mut() {
                     d.zoom_x(zin, w, left);
                 }
@@ -4764,7 +4682,7 @@ mod tests {
         assert_eq!(empty.zoom_enabled(), [false; 4], "no document: zoom greyed");
         assert!(!empty.can_save());
         let mut app = demo_app();
-        app.view_width = 1000.0;
+        app.geo.view_width = 1000.0;
         app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
         d.xscale = Some(1.0);
@@ -4776,7 +4694,7 @@ mod tests {
         // #464: the states follow the active document's own height, not another open document's.
         let mut two = demo_app();
         two.dispatch(Command::Demo);
-        two.view_width = 1000.0;
+        two.geo.view_width = 1000.0;
         two.docs[0].y_analog = 500.0;
         two.docs[1].y_analog = 70.0;
         for (i, want) in [(0, [false, true]), (1, [true, false])] {

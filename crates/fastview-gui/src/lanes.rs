@@ -1887,13 +1887,13 @@ impl App {
         // without a hover of the frame before (a grip there would not take it, #456).
         ui.advance_cursor_after_rect(full);
         let resp = ui.interact(full, egui::Id::new(("fv_lanes_view", self.docs[ai].serial)), Sense::click_and_drag());
-        self.view_width = full.width();
+        self.geo.view_width = full.width();
         {
             let pref = self.xscale_pref;
             if self.docs[ai].xscale.is_none() {
                 // Measured as a default-sized MDI child (see
                 // `view_width_at_creation`), not at its final size.
-                let area = self.mdi_area;
+                let area = self.geo.mdi_area;
                 let d = &self.docs[ai];
                 let band = band_h(d);
                 let lanes_h: f32 = lane_layout(d).iter().map(|r| r.h).sum::<f32>();
@@ -1912,8 +1912,8 @@ impl App {
         let lv = LaneView::new(doc, full);
         let LaneView { ref fr, client, left_w, vmin, hmax, .. } = lv;
         let LaneFrame { left, right: plot_right, plot_bottom, ruler_bottom, .. } = *fr;
-        self.view_left = left_w;
-        self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
+        self.geo.view_left = left_w;
+        self.geo.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
 
         // ---- paint (the order is the picture's) ----
         let hover = resp.hover_pos();
@@ -3834,7 +3834,7 @@ mod menu_tests {
                     egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
                 });
             }
-            let (full, client) = app.view_rects.expect("the view was drawn");
+            let (full, client) = app.geo.view_rects.expect("the view was drawn");
             let lanes: f32 = lane_layout(app.active_doc().unwrap()).iter().map(|r| r.h).sum();
             assert!(lanes > full.height() + 200.0, "the lanes are far taller than the view");
             let bar = client.right() < full.right();
@@ -4110,7 +4110,7 @@ mod menu_tests {
         assert_eq!(h.app.apply_file_rate(0, "2450"), Ok(()));
         h.frame(vec![]);
         h.frame(vec![]);
-        let (left, short) = (h.app.view_left, curve_right(&h));
+        let (left, short) = (h.app.geo.view_left, curve_right(&h));
         assert!(full > 1100.0, "before the change the curves run to the right edge: {full}");
         let w = full - left;
         assert!((short - left - w / 1.225).abs() < 12.0, "after it they stop at W/1.225: {short} (W = {w})");
@@ -4306,7 +4306,7 @@ mod menu_tests {
         let f = h.doc().xscale.unwrap();
         let notch = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -1.0), modifiers: egui::Modifiers::CTRL };
         h.frame_mod(vec![egui::Event::PointerMoved(at), notch.clone(), notch], egui::Modifiers::CTRL);
-        let fit = g::fit_scale(h.app.view_width, h.doc().osc.sample_count());
+        let fit = g::fit_scale(h.app.geo.view_width, h.doc().osc.sample_count());
         assert_eq!(h.doc().xscale.unwrap(), (f / 4.0).max(fit), "two steps");
         // egui-winit's merged notches (2.0 lines in one event) are two too.
         let merged = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
@@ -4632,7 +4632,7 @@ mod menu_tests {
         assert_eq!(s[1].value, format!("-1.#INF {unit}"));
         assert_eq!(s[2].value, format!("1.#QNAN {unit}"));
         let label = |t: &str| h.shapes.iter().find_map(|c| match &c.shape { Shape::Text(x) if x.galley.text() == t => Some(x.pos), _ => None });
-        let top = h.app.view_rects.unwrap().0.top();
+        let top = h.app.geo.view_rects.unwrap().0.top();
         for t in ["ГВ1", "ГВ2"] {
             let at = label(t).unwrap_or_else(|| panic!("the label {t}"));
             assert!((at.y - top).abs() < 3.0, "{t} at the top of the view: {at:?} (top {top})");
@@ -4655,8 +4655,8 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().first = 0;
         h.frame(vec![]);
         h.frame(vec![]);
-        let (full, plot) = h.app.view_rects.unwrap();
-        let left = full.left() + h.app.view_left;
+        let (full, plot) = h.app.geo.view_rects.unwrap();
+        let left = full.left() + h.app.geo.view_left;
         // A mark is the twelve unit squares of `sample_mark` in one mesh: the first sample's spans x - 2 ..= x + 1.
         let marks: Vec<(&egui::Mesh, Rect)> = h
             .shapes
@@ -4696,8 +4696,8 @@ mod menu_tests {
         }
         h.frame(vec![]);
         h.frame(vec![]);
-        let (full, _) = h.app.view_rects.unwrap();
-        let left = full.left() + h.app.view_left;
+        let (full, _) = h.app.geo.view_rects.unwrap();
+        let left = full.left() + h.app.geo.view_left;
         let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
@@ -4724,7 +4724,7 @@ mod menu_tests {
     #[test]
     fn no_horizontal_bar_while_the_record_fits() {
         let mut h = Harness::new();
-        let fit = g::fit_scale(h.app.view_width, h.doc().osc.sample_count());
+        let fit = g::fit_scale(h.app.geo.view_width, h.doc().osc.sample_count());
         h.app.active_doc_mut().unwrap().xscale = Some(fit / 4.0);
         h.frame(vec![]);
         h.frame(vec![]);
@@ -4750,7 +4750,7 @@ mod menu_tests {
         let client_h = SCREEN.y - 16.0 - HSCROLL_H;
         let vbar = rows.iter().map(|r| r.h).sum::<f32>() + band + 2.0 > client_h;
         let plot_right = SCREEN.x - 8.0 - if vbar { VSCROLL_W } else { 0.0 };
-        let visible = g::visible_count(plot_right - 8.0, h.app.view_left, doc.xscale.unwrap());
+        let visible = g::visible_count(plot_right - 8.0, h.app.geo.view_left, doc.xscale.unwrap());
         assert!(g::max_first(doc.osc.sample_count(), visible) > 2 * visible, "zoomed in far enough");
         assert_eq!(doc.first, 0);
         // Visible: the track is painted inside its clip rect, also under the
@@ -5257,9 +5257,9 @@ mod menu_tests {
             let mut h = Harness::new();
             h.app.active_doc_mut().unwrap().y_analog = y_analog;
             h.frame(vec![]);
-            let (full, plot) = h.app.view_rects.expect("the view was drawn");
+            let (full, plot) = h.app.geo.view_rects.expect("the view was drawn");
             assert_eq!(plot.width() < full.width(), bar, "the vertical bar at {y_analog}");
-            let (left_w, f, first) = (h.app.view_left, h.doc().xscale.unwrap(), h.doc().first);
+            let (left_w, f, first) = (h.app.geo.view_left, h.doc().xscale.unwrap(), h.doc().first);
             let n = h.doc().osc.sample_count();
             for k in 0..3 {
                 h.app.dispatch(Command::ToggleVizir(k));
@@ -5295,7 +5295,7 @@ mod menu_tests {
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
-        let (full, plot) = h.app.view_rects.expect("the view was drawn");
+        let (full, plot) = h.app.geo.view_rects.expect("the view was drawn");
         assert!(plot.width() < full.width(), "the vertical bar is shown");
         let n = (50..3000)
             .find(|&n| g::fit_scale(full.width(), n) != g::fit_scale(plot.width(), n))
@@ -5304,7 +5304,7 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
         h.frame(vec![]);
-        let (full, plot) = h.app.view_rects.unwrap();
+        let (full, plot) = h.app.geo.view_rects.unwrap();
         assert!(plot.width() < full.width());
         let (fit_full, fit_plot) = (g::fit_scale(full.width(), n), g::fit_scale(plot.width(), n));
         assert_eq!(fit_plot, fit_full / 2.0);
@@ -5318,7 +5318,7 @@ mod menu_tests {
         h.app.dispatch(Command::ZoomX(false));
         assert_eq!(h.doc().xscale, Some(fit_plot), "not below the fit scale");
         // The first sample after a zoom-in is clamped to the client's last screen.
-        let left = h.app.view_left;
+        let left = h.app.geo.view_left;
         h.app.active_doc_mut().unwrap().first = n;
         h.app.dispatch(Command::ZoomX(true));
         let want = g::max_first(n, g::visible_count(plot.width(), left, fit_plot * 2.0));
@@ -5357,8 +5357,8 @@ mod menu_tests {
         use crate::oscgeom as g;
         let n = 400;
         let mut h = cut_harness(n);
-        let (_, plot) = h.app.view_rects.expect("the view was drawn");
-        let left = h.app.view_left;
+        let (_, plot) = h.app.geo.view_rects.expect("the view was drawn");
+        let left = h.app.geo.view_left;
         let fit = g::fit_scale(plot.width(), n);
         // Zoom in from twice the fit scale with the first sample past the end.
         h.app.active_doc_mut().unwrap().xscale = Some(fit * 2.0);
@@ -5571,7 +5571,7 @@ mod menu_tests {
         d.main_cursor = d.first;
         d.v_shown[0] = true;
         h.frame(vec![]);
-        let left = 8.0 + h.app.view_left;
+        let left = 8.0 + h.app.geo.view_left;
         let y = h.row(0).y;
         drag(&mut h, Pos2::new(left + 1.0, y), Pos2::new(left + 200.0, y));
         assert!(h.doc().main_cursor > h.doc().first, "В1 dragged from the plot edge: {}", h.doc().main_cursor);
@@ -5598,14 +5598,14 @@ mod menu_tests {
     fn the_panel_is_274_at_least_and_names_do_not_widen_it() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let w0 = h.app.view_left;
+        let w0 = h.app.geo.view_left;
         assert!(w0 >= 274.0, "{w0}");
         h.app.active_doc_mut().unwrap().osc.analog[0].id = "Ш".repeat(40);
         h.frame(vec![]);
-        assert_eq!(h.app.view_left, w0, "a long name is cut, not given room");
+        assert_eq!(h.app.geo.view_left, w0, "a long name is cut, not given room");
         h.app.active_doc_mut().unwrap().osc.analog[0].unit = "qq".into();
         h.frame(vec![]);
-        assert!(h.app.view_left > w0, "E-notation values need the wider column: {}", h.app.view_left);
+        assert!(h.app.geo.view_left > w0, "E-notation values need the wider column: {}", h.app.geo.view_left);
     }
 
     /// The top of lane `li` on the screen (the central panel's margin 8, no scroll).
@@ -5617,7 +5617,7 @@ mod menu_tests {
     fn marker_pos(h: &Harness, li: usize, t: crate::laneheader::Marker) -> Pos2 {
         let rows = lane_layout(h.doc());
         let on = crate::laneheader::markers_on(h.doc(), &rows[li].members);
-        let rects = crate::laneheader::marker_rects(&crate::laneheader::metrics(), 8.0, h.app.view_left, lane_top(h, li), rows[li].h, &on);
+        let rects = crate::laneheader::marker_rects(&crate::laneheader::metrics(), 8.0, h.app.geo.view_left, lane_top(h, li), rows[li].h, &on);
         rects.iter().find(|(x, _)| *x == t).expect("the marker is shown").1.center()
     }
 
@@ -5687,7 +5687,7 @@ mod menu_tests {
             assert_eq!(markers_on(h.doc(), &rows[0].members), [Marker::Dc, Marker::Rms]);
             let (dc, rms) = (marker_pos(&h, 0, Marker::Dc), marker_pos(&h, 0, Marker::Rms));
             assert!((rms.x - dc.x - (m.marker + m.gap)).abs() < 0.01, "no gap for the hidden -1: {} {}", dc.x, rms.x);
-            let (top, w) = (lane_top(&h, 0), h.app.view_left);
+            let (top, w) = (lane_top(&h, 0), h.app.geo.view_left);
             assert_eq!(marker_at(h.doc(), &rows[0].members, rms, 8.0, w, top, rows[0].h), Some(Marker::Rms));
             assert_eq!(marker_at(h.doc(), &rows[0].members, dc, 8.0, w, top, rows[0].h), Some(Marker::Dc));
             let hidden = Pos2::new(dc.x - (m.marker + m.gap), dc.y);
@@ -5822,7 +5822,7 @@ mod menu_tests {
         let id = h.doc().osc.analog[0].id.clone();
         let rows = lane_layout(h.doc());
         let uw = crate::laneheader::lane_unit_chars(h.doc(), rows.iter().find(|r| r.has(ChanKey::Analog(0))).expect("lane"), h.doc().main_cursor);
-        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.view_left, uw, h.doc().main_cursor).0;
+        let cut = crate::laneheader::shown_name(&h.ctx, h.doc(), ChanKey::Analog(0), false, &id, h.app.geo.view_left, uw, h.doc().main_cursor).0;
         let named = |h: &Harness| texts(h).into_iter().find(|(s, ..)| *s == cut).map(|t| t.1);
         assert_eq!(named(&h), Some(crate::theme::TEXT));
         h.app.active_doc_mut().unwrap().chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
@@ -5849,7 +5849,7 @@ mod menu_tests {
         let b = bars(&h, crate::theme::TEXT);
         assert!(!b.is_empty(), "a bar in the curve colour (black by default)");
         assert_eq!(b[0].center().y, top + 23.0, "centred on the row's middle");
-        let right = 8.0 + h.app.view_left;
+        let right = 8.0 + h.app.geo.view_left;
         let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 23.5)).abs() < 16.0 && p.x < right && p.x > right - 40.0);
         assert!(one.is_some(), "the value 1 right-aligned in the panel: {:?}", texts(&h).iter().filter(|t| t.0 == "1").collect::<Vec<_>>());
         // Selected: the accent.
@@ -6044,7 +6044,7 @@ mod menu_tests {
         h.frame(vec![egui::Event::PointerMoved(o + Vec2::new(1.0, 0.0))]);
         h.frame(vec![egui::Event::PointerMoved(o + Vec2::new(5.0, 0.0))]);
         assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx));
-        let client = h.app.view_rects.unwrap().1;
+        let client = h.app.geo.view_rects.unwrap().1;
         let bottom = Pos2::new(o.x + 5.0, client.bottom() - 5.0);
         h.frame(vec![egui::Event::PointerMoved(bottom)]);
         assert_eq!(h.doc().vscroll, 0.0, "not before 50 ms");
@@ -6413,7 +6413,7 @@ mod menu_tests {
         h.frame(vec![]);
         h.frame(vec![]);
         let field = h.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rename").with(0usize))).expect("the field");
-        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, field.center().y);
+        let edge = Pos2::new(8.0 + h.app.geo.view_left - 1.0, field.center().y);
         assert!(field.contains(edge), "the field covers the edge: {field:?} {edge:?}");
         h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
         h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(-15.0, 0.0))]);
@@ -6506,7 +6506,7 @@ mod menu_tests {
     fn a_double_click_beside_the_name_does_not_rename() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let at = Pos2::new(8.0 + h.app.view_left - 8.0, name_pos(&h, 0).y);
+        let at = Pos2::new(8.0 + h.app.geo.view_left - 8.0, name_pos(&h, 0).y);
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
         assert!(h.app.rename_edit.is_none());
@@ -6679,7 +6679,7 @@ mod menu_tests {
     #[test]
     fn a_horizontal_visor_is_placed_on_a_computed_lane() {
         let mut h = record_and_formula_lanes();
-        let at = Pos2::new(h.app.view_left + 500.0, h.row(1).y);
+        let at = Pos2::new(h.app.geo.view_left + 500.0, h.row(1).y);
         shift_press(&mut h, at, egui::PointerButton::Primary);
         assert!(h.doc().hviz[0].shown && h.doc().hviz[0].chan == Some(ChanKey::Computed(0)), "{:?}", h.doc().hviz[0]);
         let (lo, hi) = row_range(h.doc(), &lane_layout(h.doc())[1]);
@@ -6701,7 +6701,7 @@ mod menu_tests {
         let v = row_range(h.doc(), &lane_layout(h.doc())[0]);
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Analog(0)), value: (v.0 + v.1) / 2.0 };
         h.frame(vec![]);
-        let x = h.app.view_left + 500.0;
+        let x = h.app.geo.view_left + 500.0;
         let from = Pos2::new(x, hviz_row(&h, 0, (v.0 + v.1) / 2.0));
         let to = Pos2::new(x, h.row(1).y);
         drag(&mut h, from, to);
@@ -6742,7 +6742,7 @@ mod menu_tests {
         let grab = |h: &mut Harness, li: usize| {
             let y = hviz_row(h, li, h.doc().hviz[0].value);
             h.app.vizir_drag = None;
-            let pos = Pos2::new(h.app.view_left + 500.0, y);
+            let pos = Pos2::new(h.app.geo.view_left + 500.0, y);
             h.frame(vec![egui::Event::PointerMoved(pos)]);
             let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             h.frame(vec![ev(true)]);
@@ -6967,7 +6967,7 @@ mod menu_tests {
         assert_ne!(h.app.active, Some(first), "a second document is active");
         h.app.vizir_drag = Some(VizDrag::H(0));
         h.app.drag_doc = Some(serial);
-        let at = Pos2::new(h.app.view_left + 500.0, h.row(0).y);
+        let at = Pos2::new(h.app.geo.view_left + 500.0, h.row(0).y);
         h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "the other document's view does not follow the drag");
@@ -7139,7 +7139,7 @@ ASCII
             (d.xscale, d.first, d.main_cursor, d.v_shown[0], d.v1_placed) = (Some(f), start_first, start_c, true, true);
             h.frame(vec![]);
             h.frame(vec![]);
-            let (plot_left, kk) = (8.0 + h.app.view_left, g::px_per_sample() * f);
+            let (plot_left, kk) = (8.0 + h.app.geo.view_left, g::px_per_sample() * f);
             let case = format!("n {n}, f {f}, from {start_first}/{start_c}, {k:?}");
             let max_step = (1.0 / kk).ceil().max(1.0) as usize + 1;
             for step in 0..presses {
@@ -7160,7 +7160,7 @@ ASCII
                     assert!((at - c as i64).abs() <= i64::from(kk < 1.0), "{case} step {step}: status {c}, drawn at sample {at} (x {x}, first {first})");
                 } else {
                     // Several samples a pixel: the column the waveform's own search finds for the sample.
-                    let (full, plot) = h.app.view_rects.expect("the view's rects");
+                    let (full, plot) = h.app.geo.view_rects.expect("the view's rects");
                     let want = full.left() + g::vizir_x(c, first, n, f, plot_left - full.left(), plot.right() - full.left());
                     assert!((x - want).abs() <= 1.0, "{case} step {step}: status {c}, drawn at x {x}, its column is {want} (first {first})");
                 }
@@ -7701,7 +7701,7 @@ ASCII
         h.frame(vec![egui::Event::PointerMoved(o), ev(o, true)]);
         h.frame(vec![egui::Event::PointerMoved(o + Vec2::new(1.0, 0.0))]);
         h.frame(vec![egui::Event::PointerMoved(o + Vec2::new(5.0, 0.0))]);
-        let client = h.app.view_rects.unwrap().1;
+        let client = h.app.geo.view_rects.unwrap().1;
         crate::app::stale_flags::make(&mut h.app);
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(o.x + 5.0, client.bottom() - 5.0))]);
         for _ in 0..3 {
@@ -7911,7 +7911,7 @@ ASCII
         let rows = lane_layout(d);
         let name = lane_stats(d, &rows[0].key, d.main_cursor).0;
         let unit_w = crate::laneheader::lane_unit_chars(d, &rows[0], d.main_cursor);
-        let panel = crate::laneheader::panel_width_set(d, app.view_width, d.panel_w);
+        let panel = crate::laneheader::panel_width_set(d, app.geo.view_width, d.panel_w);
         let shown = crate::laneheader::shown_name(&ctx, d, rows[0].key, false, &name, panel, unit_w, d.main_cursor);
         assert!(shown.0.is_empty() && shown.1, "the name is cut to nothing in a {panel} px panel: {shown:?}");
         let m = crate::laneheader::metrics();
@@ -8267,7 +8267,7 @@ ASCII
                 let d = h.app.active_doc_mut().unwrap();
                 d.v_shown[0] = true;
                 d.main_cursor = 10;
-                let (f, first, left) = (h.doc().xscale.unwrap_or(1.0), h.doc().first, h.app.view_left);
+                let (f, first, left) = (h.doc().xscale.unwrap_or(1.0), h.doc().first, h.app.geo.view_left);
                 let x = 8.0 + left + ((10.0 - first as f64) * g::px_per_sample() * f).trunc() as f32;
                 let pos = Pos2::new(x + 4.0, 8.0 + 20.0);
                 h.frame(vec![egui::Event::PointerMoved(pos)]);
@@ -8350,7 +8350,7 @@ ASCII
         // `band` above it and the ruler's top `ruler_h` above it (the last lane's border merges into that line when the
         // lanes end right there, so the rule under the last lane is one border thick).
         let rules = |h: &Harness, band_shown: bool| -> (f32, f32, usize) {
-            let client = h.app.view_rects.unwrap().1;
+            let client = h.app.geo.view_rects.unwrap().1;
             let doc = h.app.active_doc().unwrap();
             let band = g::ruler_h() + if band_shown { g::diff_band_h() } else { 0.0 };
             let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
@@ -8806,7 +8806,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let b = border_y(&h, 0);
-        for x in [60.0, h.app.view_left + 200.0] {
+        for x in [60.0, h.app.geo.view_left + 200.0] {
             h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 1.0))]);
             assert_eq!(h.cursor, egui::CursorIcon::ResizeVertical, "x {x}");
             h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 8.0))]);
@@ -8836,7 +8836,7 @@ ASCII
         crate::dpi::set(96);
         let mut h = Harness::new();
         let before = heights(&h);
-        let from = Pos2::new(h.app.view_left + 300.0, border_y(&h, 1) - 1.0);
+        let from = Pos2::new(h.app.geo.view_left + 300.0, border_y(&h, 1) - 1.0);
         hold(&mut h, from, from + Vec2::new(0.0, 20.0));
         release(&mut h, from + Vec2::new(0.0, 20.0));
         assert_eq!(heights(&h)[1], before[1] + 20.0);
@@ -8948,10 +8948,10 @@ ASCII
         crate::dpi::set(96);
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
-            let auto = h.app.view_left;
+            let auto = h.app.geo.view_left;
             h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
-            let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
+            let at = Pos2::new(8.0 + h.app.geo.view_left + dx, 120.0);
             h.button(at, egui::PointerButton::Primary);
             h.button(at, egui::PointerButton::Primary);
             assert_eq!(h.doc().panel_w, None, "dx {dx}");
@@ -8974,7 +8974,7 @@ ASCII
         let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_digital(j) || h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
         assert!(p >= 1 && crate::lanesize::resizable(h.doc(), &rows[p - 1]));
         let b = border_y(&h, p - 1);
-        let x = h.app.view_left + 300.0;
+        let x = h.app.geo.view_left + 300.0;
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b - 1.0))]);
         assert_eq!(h.cursor, egui::CursorIcon::ResizeVertical, "just above the border: the lane's grip");
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0))]);
@@ -8988,7 +8988,7 @@ ASCII
     fn the_panel_edge_grip_yields_to_shift_and_to_a_visor() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let edge = Pos2::new(8.0 + h.app.geo.view_left - 1.0, 120.0);
         let shift = egui::Modifiers { shift: true, ..Default::default() };
         h.frame_mod(vec![egui::Event::PointerMoved(edge), egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
         h.frame_mod(vec![], shift);
@@ -9054,13 +9054,13 @@ ASCII
     fn the_panels_right_edge_is_dragged_for_all_lanes_and_reset_by_a_double_click() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let auto = h.app.view_left;
-        let edge = |h: &Harness| 8.0 + h.app.view_left;
+        let auto = h.app.geo.view_left;
+        let edge = |h: &Harness| 8.0 + h.app.geo.view_left;
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(edge(&h) - 1.0, 120.0))]);
         assert_eq!(h.cursor, egui::CursorIcon::ResizeHorizontal);
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(60.0, 0.0));
-        assert_eq!(h.app.view_left, auto + 60.0, "live");
+        assert_eq!(h.app.geo.view_left, auto + 60.0, "live");
         release(&mut h, from + Vec2::new(60.0, 0.0));
         assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         // The cap: 40 % of the view.
@@ -9068,7 +9068,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(4000.0, 0.0));
         release(&mut h, from + Vec2::new(4000.0, 0.0));
         let cap = (h.ctx.screen_rect().width() - 16.0) * crate::laneheader::PANEL_MAX_SHARE;
-        assert!(h.app.view_left <= cap.floor() && h.app.view_left > cap - 3.0, "{} against the cap {cap}", h.app.view_left);
+        assert!(h.app.geo.view_left <= cap.floor() && h.app.geo.view_left > cap - 3.0, "{} against the cap {cap}", h.app.geo.view_left);
         // The narrowest.
         let from = Pos2::new(edge(&h) - 1.0, 120.0);
         hold(&mut h, from, from + Vec2::new(-4000.0, 0.0));
@@ -9079,7 +9079,7 @@ ASCII
         h.button(at, egui::PointerButton::Primary);
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().panel_w, None);
-        assert_eq!(h.app.view_left, auto);
+        assert_eq!(h.app.geo.view_left, auto);
     }
 
     #[test]
@@ -9092,7 +9092,7 @@ ASCII
             d.main_cursor = d.first;
         }
         h.frame(vec![]);
-        let left = 8.0 + h.app.view_left;
+        let left = 8.0 + h.app.geo.view_left;
         let from = Pos2::new(left, 120.0);
         hold(&mut h, from, from + Vec2::new(40.0, 0.0));
         release(&mut h, from + Vec2::new(40.0, 0.0));
@@ -9164,8 +9164,8 @@ ASCII
     fn the_panel_width_drag_and_reset_are_undo_steps() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let auto = h.app.view_left;
-        let edge = |h: &Harness| Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let auto = h.app.geo.view_left;
+        let edge = |h: &Harness| Pos2::new(8.0 + h.app.geo.view_left - 1.0, 120.0);
         let from = edge(&h);
         hold(&mut h, from, from + Vec2::new(60.0, 0.0));
         release(&mut h, from + Vec2::new(60.0, 0.0));
@@ -9181,7 +9181,7 @@ ASCII
         h.app.undo();
         assert_eq!(h.doc().panel_w, None);
         h.frame(vec![]);
-        assert_eq!(h.app.view_left, auto);
+        assert_eq!(h.app.geo.view_left, auto);
         h.app.redo();
         assert_eq!(h.doc().panel_w, Some(auto + 60.0));
         h.app.redo();
@@ -9230,7 +9230,7 @@ ASCII
         h.app.undo();
         assert_eq!((h.doc().chans[0].height, h.doc().chans[1].height), (None, one), "the drag's step holds lane 0 only");
         // The panel edge the same way, with a redo pending.
-        let edge = Pos2::new(8.0 + h.app.view_left - 1.0, 120.0);
+        let edge = Pos2::new(8.0 + h.app.geo.view_left - 1.0, 120.0);
         idle(&mut h, 0.5);
         hold(&mut h, edge, edge + Vec2::new(40.0, 0.0));
         h.app.dispatch(Command::Redo);
@@ -9441,13 +9441,13 @@ ASCII
         assert_eq!(h.doc().selection, [Lane::Analog(0)].into_iter().collect(), "the press selected the lane under it");
         assert!(!h.doc().set.modified, "nothing to save");
         // The panel's edge: the automatic width stays; the header press selects the lane at that height.
-        let at = Pos2::new(8.0 + h.app.view_left - 1.0, h.row(1).y);
+        let at = Pos2::new(8.0 + h.app.geo.view_left - 1.0, h.row(1).y);
         click(&mut h, at);
         assert_eq!(h.doc().panel_w, None);
         assert_eq!(h.doc().selection, [Lane::Analog(1)].into_iter().collect());
         assert!(!h.doc().set.modified && heights(&h) == before);
         // A still click on the border in the plot does nothing: the resize cursor was showing, so no visor is placed.
-        let at = Pos2::new(h.app.view_left + 300.0, border_y(&h, 0) - 1.0);
+        let at = Pos2::new(h.app.geo.view_left + 300.0, border_y(&h, 0) - 1.0);
         click(&mut h, at);
         assert!(!h.doc().v_shown[0] && h.app.lane_resize.is_none());
         assert_eq!(heights(&h), before);
@@ -9464,7 +9464,7 @@ ASCII
         }
         h.frame(vec![]);
         let d = h.doc();
-        let x = 8.0 + h.app.view_left + ((d.main_cursor - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;
+        let x = 8.0 + h.app.geo.view_left + ((d.main_cursor - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;
         let before = heights(&h);
         let b = border_y(&h, 0) - 1.0;
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b))]);
@@ -9475,7 +9475,7 @@ ASCII
         assert_ne!(h.doc().main_cursor, k0, "the visor moved");
         assert_eq!(heights(&h), before, "and the height did not");
         // Shift+press on the border places a horizontal visor, as it did.
-        let at = Pos2::new(h.app.view_left + 500.0, b);
+        let at = Pos2::new(h.app.geo.view_left + 500.0, b);
         let shift = egui::Modifiers { shift: true, ..Default::default() };
         h.frame_mod(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
         h.frame_mod(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: shift }], shift);
@@ -9500,7 +9500,7 @@ ASCII
                 d.v_shown[0] = true;
                 h.frame(vec![]);
                 h.frame(vec![]);
-                let (left, first, f) = (8.0 + h.app.view_left, h.doc().first, h.doc().xscale.unwrap());
+                let (left, first, f) = (8.0 + h.app.geo.view_left, h.doc().first, h.doc().xscale.unwrap());
                 let px = 25.0 * kz * f;
                 // The pixel of sample 24, a drag of 6 samples and a bit to the right.
                 let x0 = left + ((24.0 - first as f64) * px).trunc() as f32;
@@ -9539,7 +9539,7 @@ ASCII
             h.frame(vec![]);
             let d = h.doc();
             assert_eq!((d.first, d.main_cursor), (30, 40), "{percent} %");
-            let (left, f) = (h.app.view_left, d.xscale.unwrap());
+            let (left, f) = (h.app.geo.view_left, d.xscale.unwrap());
             assert_eq!(g::sample_at(left, d.first, f, left), 30, "the left edge");
             assert_eq!(g::x_of(40.0, 30, f, left), left + (10.0 * 25.0 * f64::from(percent) / 100.0 * f).round() as f32, "{percent} %");
         }
@@ -9566,7 +9566,7 @@ ASCII
         h.frame(vec![]);
         h.frame(vec![]);
         let at100 = h.doc().first;
-        let visible = g::visible_count(h.app.client_width(), h.app.view_left, 0.25);
+        let visible = g::visible_count(h.app.client_width(), h.app.geo.view_left, 0.25);
         assert_eq!(at100, g::max_first(n, visible).min(at200), "the wider span at 100 % shows more samples: first only goes down");
         assert!(at100 <= at200);
         h.app.change_area_scale(200);
@@ -9625,7 +9625,7 @@ ASCII
                 c.locked = true;
                 d.comments.push(c);
                 let d = h.doc();
-                8.0 + h.app.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32
+                8.0 + h.app.geo.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32
             } else {
                 60.0
             };
@@ -9674,7 +9674,7 @@ ASCII
         d.comments.push(c);
         h.frame(vec![]);
         let d = h.doc();
-        let x = 8.0 + h.app.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;
+        let x = 8.0 + h.app.geo.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;
         let b = border_y(&h, 0);
         let grip = Pos2::new(x, b + 1.0);
         h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
@@ -9732,10 +9732,10 @@ ASCII
         crate::dpi::set(96);
         for dx in [-1.0f32, 0.0] {
             let mut h = Harness::new();
-            let auto = h.app.view_left;
+            let auto = h.app.geo.view_left;
             h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
-            let at = Pos2::new(8.0 + h.app.view_left + dx, 120.0);
+            let at = Pos2::new(8.0 + h.app.geo.view_left + dx, 120.0);
             h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
             assert!(h.app.panel_resize.is_some(), "dx {dx}: the first press is the edge grip");
             h.frame(vec![ev_button(at, false)]);
@@ -9756,7 +9756,7 @@ ASCII
     fn the_header_border_grip_does_not_yield_to_a_visor_scrolled_off_to_the_left() {
         crate::dpi::set(96);
         let mut h = Harness::new();
-        let (left, f) = (h.app.view_left, h.doc().xscale.unwrap());
+        let (left, f) = (h.app.geo.view_left, h.doc().xscale.unwrap());
         let pps = g::px_per_sample() * f;
         // `first` so that visor 1 on sample 0 maps to about x 100 of the header.
         let first = ((left as f64 - 92.0) / pps).ceil() as usize;
@@ -9791,11 +9791,11 @@ ASCII
         let rows = lane_layout(h.doc());
         let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
         let y = 8.0 + rows[..p].iter().map(|r| r.h).sum::<f32>() + rows[p].h / 2.0;
-        let header = Pos2::new(8.0 + h.app.view_left - 2.0, y);
+        let header = Pos2::new(8.0 + h.app.geo.view_left - 2.0, y);
         h.frame(vec![egui::Event::PointerMoved(header), ev_button(header, true)]);
         assert!(h.app.panel_resize.is_some(), "the edge's header column over the pasted lane is the edge grip");
         release(&mut h, header);
-        let plot = Pos2::new(8.0 + h.app.view_left, y);
+        let plot = Pos2::new(8.0 + h.app.geo.view_left, y);
         h.frame(vec![egui::Event::PointerMoved(plot), ev_button(plot, true)]);
         assert!(h.app.panel_resize.is_none(), "its plot column is the pasted lane's");
         release(&mut h, plot);

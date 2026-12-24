@@ -732,14 +732,14 @@ impl App {
         self.docks.renumber(gone);
         self.panes.renumber(gone);
         self.tab_order = self.tab_order.iter().filter_map(|&p| f(p)).collect();
-        for m in [&mut self.dock_rects, &mut self.dock_areas, &mut self.dock_strips, &mut self.dock_dividers] {
+        for m in [&mut self.geo.dock_rects, &mut self.geo.dock_areas, &mut self.geo.dock_strips, &mut self.geo.dock_dividers] {
             m.renumber(gone);
         }
         self.divider_drag.renumber(gone);
-        self.slid_ranges.renumber(gone);
+        self.geo.slid_ranges.renumber(gone);
         // The auto-hide strips' hits are the last frame's, laid out again by the next: none until then.
-        self.strip_hits.clear();
-        for v in [&mut self.pane_canvas, &mut self.drop_targets, &mut self.canvas_memo, &mut self.pane_tab_rects, &mut self.pane_grid] {
+        self.geo.strip_hits.clear();
+        for v in [&mut self.geo.pane_canvas, &mut self.geo.drop_targets, &mut self.geo.canvas_memo, &mut self.geo.pane_tab_rects, &mut self.geo.pane_grid] {
             *v = v.iter().filter_map(|&(p, r)| f(p).map(|q| (q, r))).collect();
         }
         self.dock_drag = self.dock_drag.and_then(|(p, v)| f(p).map(|q| (q, v)));
@@ -881,7 +881,7 @@ mod tests {
         app.opts_mut(c).circle_readout = 2;
         (app.insts[c].view.z, app.insts[c].view.ox) = (1.5, 2);
         frames(&mut app, &ctx, 3);
-        let painted = |app: &App, p: PaneId| app.pane_canvas.iter().any(|(q, _)| *q == p);
+        let painted = |app: &App, p: PaneId| app.geo.pane_canvas.iter().any(|(q, _)| *q == p);
         assert!(painted(&app, PaneId::CIRCLE) && painted(&app, c), "both planes painted");
         let char_max = |app: &App, p: PaneId| app.insts[p].geom.expect("painted").char_max;
         assert_ne!(char_max(&app, PaneId::CIRCLE), char_max(&app, c), "each painted its own block's characteristics");
@@ -1041,7 +1041,7 @@ mod tests {
         // A new copy shows no channel: it is given the first one's.
         app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 300.0));
-        app.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
+        app.geo.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
         let first = app.diagram_picture(PaneId::VECTOR).expect("the first one's picture").px;
         assert_eq!(app.diagram_picture(v).expect("the copy's picture").px, first, "the same state, the same picture");
         app.diag_cmd(v, DiagCmd::ToggleChan(4), Pos2::ZERO);
@@ -1202,7 +1202,7 @@ mod tests {
         assert_eq!(app.panes.active, c2);
         assert!(!app.docs[0].set.modified && app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>() == flags, "the record untouched");
         frames(&mut app, &ctx, 2);
-        assert!(app.panes.visible(c2) && app.pane_canvas.iter().any(|(p, _)| *p == c2));
+        assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
         app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO) });
@@ -1264,7 +1264,7 @@ mod tests {
             ctx.data_mut(|d| d.insert_persisted(id, st));
         }
         frames(&mut app, &ctx, 2);
-        let grid = |app: &App, p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        let grid = |app: &App, p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
         assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
         // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
         let b = blocks_with_chars(&app)[0];
@@ -1281,7 +1281,7 @@ mod tests {
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == param)).count()
         };
         let open = count(&mut app);
-        let g = app.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
+        let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
         for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
             // The expand box, then the group's name.
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -1601,7 +1601,7 @@ mod tests {
         frames(&mut app, &ctx, 1);
         let saves = crate::persist::SAVES.with(std::cell::Cell::get);
         frames(&mut app, &ctx, 3);
-        let grid = |p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        let grid = |p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
         assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
         assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
         assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
@@ -1693,7 +1693,7 @@ mod tests {
         frames(&mut app, &ctx, 2);
         app.docs[0].set.modified = false;
         let tree = app.docs[0].set.tree.clone();
-        let grid = app.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
+        let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
         // The first group row: «Тип блоку»'s 17 px row, then its middle, in the value part.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);

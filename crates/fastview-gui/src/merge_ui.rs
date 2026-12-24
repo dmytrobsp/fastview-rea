@@ -729,7 +729,7 @@ impl App {
             f => f,
         };
         let focus = match focus {
-            CopyFocus::Diagram(p) if !self.pane_canvas.iter().chain(&self.canvas_memo).any(|(q, _)| *q == p) => CopyFocus::View,
+            CopyFocus::Diagram(p) if !self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).any(|(q, _)| *q == p) => CopyFocus::View,
             f => f,
         };
         if let CopyFocus::Diagram(pane) = focus {
@@ -1037,9 +1037,9 @@ impl App {
         let w = r.width() - s(20.0);
         let at_w = |back: f32, y: f32, bw: f32, h: f32| egui::Rect::from_min_size(r.min + egui::vec2(w - s(back), s(y)), egui::vec2(s(bw), s(h)));
         // The enabled ones take the focus when pressed (`track_copy_focus`).
-        self.focus_other.extend([at(110.0, 10.0, 170.0, 21.0), at_w(220.0, 9.0, 100.0, 23.0), at_w(110.0, 9.0, 100.0, 23.0)]);
+        self.geo.focus_other.extend([at(110.0, 10.0, 170.0, 21.0), at_w(220.0, 9.0, 100.0, 23.0), at_w(110.0, 9.0, 100.0, 23.0)]);
         if on {
-            self.focus_other.extend([at(350.0, 10.0, 90.0, 21.0), at(510.0, 10.0, 90.0, 21.0)]);
+            self.geo.focus_other.extend([at(350.0, 10.0, 90.0, 21.0), at(510.0, 10.0, 90.0, 21.0)]);
         }
         // A bar is no dialog (Tab goes nowhere, a push button takes no
         // arrow): a button holding the focus keeps egui from walking it away.
