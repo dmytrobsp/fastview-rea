@@ -275,17 +275,19 @@ Tried and left out (#487, 2026-12-24, the same PC with no other build running; e
 
 | What | Today | With it |
 |---|---|---|
-| cargo-nextest: the test run on a warm tree, median of 3 | 48 s | 45 s |
-| sccache: two new worktrees at once, until both gates end | 496 s (one run) | 396 and 401 s |
+| cargo-nextest 0.9.154: the test run on a warm tree, median of 3 | 48 s | 45 s |
+| sccache 0.23.0: two new worktrees at once, until both gates end | 496 s (one run) | 396 and 401 s |
 | sccache: the same two after an edit of the engine | 187 s (one run) | 187 and 189 s |
 
-(The two worktrees ran `tools/gates.sh` without the publish guard.)
+(Both worktrees ran the gates as they were before #489: no `cargo check` step, and here without the publish guard.
+sccache's cache had been filled by an earlier build of the same commit; an empty cache was not timed. The run with
+separate targets came first. This table and the one above are from different sittings: compare within a row only.)
 
-- **cargo-nextest**: the longest test alone (`the_printed_diagram_pages_with_content_are_unchanged`, 41 s) sets the
-  length of the run, so another runner cannot shorten it much. Not worth a second way to run the tests.
+- **cargo-nextest**: one test (`the_printed_diagram_pages_with_content_are_unchanged`) takes 41 s of the 45 s run, with
+  the others beside it, so another runner cannot shorten the run much. Not worth a second way to run the tests.
 - **sccache** saves about 100 s when two new worktrees build for the first time, and nothing after that. Not worth a
   compiler wrapper on every machine.
-- **One `CARGO_TARGET_DIR` for several worktrees gives wrong results: never set it.** Two checkouts write artifacts
+- **One `CARGO_TARGET_DIR` for several worktrees can give wrong results: never set it.** Two checkouts write artifacts
   of the same names, and cargo goes by their times: a build in one worktree silently ran the other's code.
 
 ## Verification and honesty
