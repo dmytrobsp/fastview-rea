@@ -1069,9 +1069,11 @@ pub struct Doc {
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
     pub hdr_pasted: bool,
     /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
-    /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark, and what the
-    /// save finds a summary left on the disk by (#519).
+    /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark (#519).
     pub hdr_saved: Option<Vec<u8>>,
+    /// The last summary of a paste a save wrote to a `.hdr` file: the only text a save may take back from the disk
+    /// (#519), never a comment the record came with.
+    pub hdr_summary: Option<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1195,6 +1197,7 @@ impl Doc {
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
             hdr_saved: None,
+            hdr_summary: None,
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -1941,7 +1944,7 @@ impl DocSnapshot {
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _,
+            hdr_saved: _, hdr_summary: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
@@ -5972,6 +5975,8 @@ mod undo_gap_tests {
         app.undo();
         app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
         assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        assert!(!dir.path().join("other.hdr").exists(), "a save in between forgets nothing");
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), None);
@@ -5981,6 +5986,18 @@ mod undo_gap_tests {
         let one_file = dir.path().join("REC.HDR").exists();
         app.save_doc_to(0, &dir.path().join("REC.cfg")).unwrap();
         assert_eq!(dir.path().join("rec.hdr").exists(), !one_file, "another spelling of the same file");
+    }
+
+    /// #519: a save takes back only a summary it wrote. The comment the record came with stays on the disk, whatever
+    /// would empty the document's.
+    #[test]
+    fn a_save_never_removes_a_comment_the_record_came_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), Some(b"Feeder trip"));
+        saved(&mut app, dir.path());
+        app.docs[0].hdr = None;
+        saved(&mut app, dir.path());
+        assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"Feeder trip");
     }
 
     /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.

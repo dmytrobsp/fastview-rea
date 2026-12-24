@@ -1678,13 +1678,16 @@ impl Doc {
 
 impl Doc {
     /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary
-    /// found there that the last save wrote (its paste undone since, #519: a comment goes in no other way), else the
-    /// next open would read it as the record's comment; a file with anything else in it stays.
+    /// found there that a save wrote ([`Doc::hdr_summary`], its paste undone since, #519), else the next open would read it
+    /// as the record's comment; a file with anything else in it stays.
     fn save_hdr(&mut self, file: &std::path::Path) -> Result<(), String> {
         let now = self.hdr_file_bytes();
         if let Some(b) = &now {
             std::fs::write(file, b).map_err(|e| e.to_string())?;
-        } else if self.hdr_saved.as_ref().is_some_and(|b| std::fs::read(file).is_ok_and(|f| f == *b)) {
+            if self.hdr_pasted {
+                self.hdr_summary = now.clone();
+            }
+        } else if self.hdr_summary.as_ref().is_some_and(|b| std::fs::read(file).is_ok_and(|f| f == *b)) {
             // A comment that is there but empty (an empty `.hdr`, or an empty `Comments/UserData`) leaves an empty file.
             let back = if self.hdr.is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
             back.map_err(|e| e.to_string())?;
