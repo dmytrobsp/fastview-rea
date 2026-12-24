@@ -51,7 +51,8 @@ Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
 - **Milestone 0.10.1 is open** ([ledger](milestones/0.10.1.md), issues #485–#496): code order, which means
   refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. In by
   2026-12-24: the faster publish guard and test profile, the layer of shared widgets, and the splits of the lane
-  view, the diagrams, the property grid and the merge. Left: #487, #489, #490, #491, #496 and the band's arrow (#510).
+  view, the diagrams, the property grid and the merge. The rasteriser is its own
+  crate. Left: #487, #490, #491 and #496.
 
 ## Next topics
 
