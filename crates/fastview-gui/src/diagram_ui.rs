@@ -3298,6 +3298,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
 mod tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::{self, demo_app, event, Harness};
 
     fn visor_labels(app: &App, pane: PaneId) -> Vec<(String, bool)> {
         app.visor_entries(pane)
@@ -3317,8 +3318,7 @@ mod tests {
         for (lang, rec, sub) in [("uk", "Візири запису", "Візири"), ("en", "Record's visors", "Visors")] {
             let _g = crate::i18n::isolate();
             assert!(crate::i18n::set_language(lang));
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let copy = app.add_copy(Pane::Vector);
             // The menu is the last entry of every kind of diagram's full menu.
             for pane in [PaneId::VECTOR, PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL, copy] {
@@ -3356,8 +3356,7 @@ mod tests {
     #[test]
     fn a_fixed_visor_the_record_lacks_stays_marked_and_follows() {
         let _g = crate::i18n::isolate();
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.diag_cmd(PaneId::VECTOR, DiagCmd::Visor(VisorChoice::One(1)), Pos2::ZERO);
         let l = visor_labels(&app, PaneId::VECTOR);
         assert_eq!(l.iter().filter(|(_, on)| *on).count(), 1);
@@ -3441,40 +3440,27 @@ mod tests {
         assert_ne!(g.ppu_at(1.0), dg::plane_scale(100, 100, 1.0, [10.0, 10.0]).ppu[0]);
     }
 
-    struct H {
-        app: App,
-        ctx: egui::Context,
-        t: f64,
+    /// The docked diagram panes and the front one's window.
+    struct Panes;
+
+    impl testkit::Frame for Panes {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.diagram_panes(ctx);
+            app.render_tab(ctx);
+        }
     }
+
+    type H = Harness<Panes>;
 
     const SCREEN: egui::Vec2 = egui::vec2(1320.0, 860.0);
 
     impl H {
         fn new(pane: PaneId) -> H {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dispatch(Command::ActivatePane(pane));
-            let mut h = H { app, ctx: egui::Context::default(), t: 0.0 };
-            for _ in 0..3 {
-                h.frame(vec![], Default::default());
-            }
+            let mut h = Harness::of(app, SCREEN, Panes);
+            h.idle(3);
             h
-        }
-
-        fn frame(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
-            self.t += 0.05;
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)),
-                time: Some(self.t),
-                events,
-                modifiers,
-                ..Default::default()
-            };
-            let app = &mut self.app;
-            let _ = self.ctx.run(raw, |ctx| {
-                app.diagram_panes(ctx);
-                app.render_tab(ctx);
-            });
         }
 
         /// A point inside the plane / vector window of the right column
@@ -3483,30 +3469,28 @@ mod tests {
             Pos2::new(SCREEN.x - 260.0, 380.0)
         }
 
-        fn wheel(&mut self, notches: f32, m: egui::Modifiers) {
-            let at = self.plane_point();
-            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, notches), modifiers: m };
-            self.frame(vec![egui::Event::PointerMoved(at), ev], m);
-            self.frame(vec![], Default::default());
+        /// The wheel at [`H::plane_point`].
+        fn wheel_plane(&mut self, notches: f32, m: egui::Modifiers) {
+            self.wheel(self.plane_point(), notches, m);
         }
 
         /// A drag of `button` from `from` to `to` in five frames; `release` ends it with the button up (else the
         /// button stays down after the last move).
         fn drag(&mut self, button: egui::PointerButton, from: Pos2, to: Pos2, release: bool) {
-            let ev = |at, pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
-            self.frame(vec![egui::Event::PointerMoved(from), ev(from, true)], Default::default());
+            let ev = |at, pressed| event::button(at, button, pressed);
+            self.frame(vec![egui::Event::PointerMoved(from), ev(from, true)]);
             for k in 1..=3 {
                 let at = from + (to - from) * (k as f32 / 3.0);
-                self.frame(vec![egui::Event::PointerMoved(at)], Default::default());
+                self.frame(vec![egui::Event::PointerMoved(at)]);
             }
             if release {
-                self.frame(vec![ev(to, false)], Default::default());
-                self.frame(vec![], Default::default());
+                self.frame(vec![ev(to, false)]);
+                self.frame(vec![]);
             }
         }
 
         fn escape(&mut self) {
-            self.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
+            self.frame(vec![event::key(egui::Key::Escape)]);
         }
 
         /// The circle plane given an Ω channel, so that it has a scale to zoom.
@@ -3517,14 +3501,12 @@ mod tests {
             let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
             (z.unit, z.on_circle) = ("Ohm".into(), true);
             d.computed.push(z);
-            self.frame(vec![], Default::default());
+            self.frame(vec![]);
         }
 
         fn right_click(&mut self, at: Pos2) {
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
-            self.frame(vec![egui::Event::PointerMoved(at), ev(true)], Default::default());
-            self.frame(vec![ev(false)], Default::default());
-            self.frame(vec![], Default::default());
+            self.click_at_once(at, egui::PointerButton::Secondary);
+            self.idle(1);
         }
     }
 
@@ -3532,8 +3514,7 @@ mod tests {
     /// until В1 has been placed; placed and hidden again, they stay.
     #[test]
     fn the_vector_table_values_wait_for_the_first_vizir() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.insts[PaneId::VECTOR].opts.vec_show_values = true;
         app.active_doc_mut().unwrap().chans[3].on_vector = true;
         let texts = |app: &mut App| -> Vec<String> {
@@ -3565,8 +3546,7 @@ mod tests {
     /// fundamental» mode, also where a plain `(v·100)/v` lands one bit under 100 and would print «100.0».
     #[test]
     fn the_fundamentals_percent_label_is_painted_100() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.insts[PaneId::FREQUENCY].opts.freq_percent = true;
         app.insts[PaneId::FREQUENCY].opts.freq_use_rms = false;
         let periods = app.insts[PaneId::FREQUENCY].opts.freq_periods.max(1);
@@ -3601,8 +3581,7 @@ mod tests {
     /// legend entry and its bars.
     #[test]
     fn a_pasted_analog_lane_is_drawn_on_the_frequency_diagram() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.chans.iter_mut().for_each(|c| c.on_freq = false);
         d.selection.insert(crate::app::ChanKey::Analog(0));
@@ -3636,8 +3615,7 @@ mod tests {
     /// test of the channel's kind) and its own rate's window.
     #[test]
     fn a_pasted_lane_at_its_own_rate_is_corrected_on_the_frequency_diagram() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         // A synthetic frequency channel, selected.
         let last = d.osc.analog.len() - 1;
@@ -3675,8 +3653,7 @@ mod tests {
     /// corrected bins, at a cursor where a corrected label differs from the uncorrected one.
     #[test]
     fn the_frequency_painter_labels_a_pasted_lane_with_the_corrected_bins() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.chans.iter_mut().for_each(|c| c.on_freq = false);
         let last = d.osc.analog.len() - 1;
@@ -3746,7 +3723,7 @@ mod tests {
         let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов (с 2025 г.в.)").expect("the block");
         h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
         h.app.ensure_block_state(PaneId::CIRCLE);
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert_eq!(g.max[0], 64.0);
     }
@@ -3760,7 +3737,7 @@ mod tests {
         let b = h.app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the block");
         h.app.plane_mut(PaneId::CIRCLE).block_idx = b;
         h.app.ensure_block_state(PaneId::CIRCLE);
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         let g = h.app.insts[PaneId::CIRCLE].geom.as_ref().expect("the circle plane painted");
         assert!(g.max[0] > 0.0 && g.char_max == g.max[0], "the Ω extent: {:?}", g.max);
         assert_eq!(g.max[1], 0.0, "nothing on the power scale");
@@ -3770,12 +3747,12 @@ mod tests {
     fn circle_wheel_pans_and_zooms_without_egui_plot() {
         let mut h = H::new(PaneId::CIRCLE);
         assert!(h.app.insts[PaneId::CIRCLE].geom.is_some(), "the circle plane painted");
-        h.wheel(1.0, egui::Modifiers::NONE);
+        h.wheel_plane(1.0, egui::Modifiers::NONE);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "plain wheel up: oy + 2");
-        h.wheel(-1.0, egui::Modifiers::SHIFT);
+        h.wheel_plane(-1.0, egui::Modifiers::SHIFT);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.ox, -2, "Shift+wheel down: ox − 2");
         // No block and no Ω locus: the Ω scale is infinite, no zoom.
-        h.wheel(1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(1.0, egui::Modifiers::CTRL);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "no Ω locus: Ctrl+wheel cannot zoom");
         let d = h.app.active_doc_mut().unwrap();
         let n = d.osc.sample_count();
@@ -3784,10 +3761,10 @@ mod tests {
         let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::RED);
         (z.unit, z.on_circle) = ("Ohm".into(), true);
         d.computed.push(z);
-        h.frame(vec![], Default::default());
-        h.wheel(1.0, egui::Modifiers::CTRL);
+        h.frame(vec![]);
+        h.wheel_plane(1.0, egui::Modifiers::CTRL);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
-        h.wheel(-1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(-1.0, egui::Modifiers::CTRL);
         assert_eq!((h.app.insts[PaneId::CIRCLE].view.z, h.app.insts[PaneId::CIRCLE].view.ox, h.app.insts[PaneId::CIRCLE].view.oy), (1.0, 0, 0), "back to z = 1 resets the pans");
     }
 
@@ -3802,18 +3779,18 @@ mod tests {
         let mut p = crate::app::Computed::new("P".into(), "Zf: ()".into(), wave, Color32::RED);
         (p.unit, p.on_circle) = ("W".into(), true);
         d.computed.push(p);
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         let g = h.app.insts[PaneId::CIRCLE].geom.expect("the circle plane painted");
         assert!(g.max[0] == 0.0 && g.max[1] > 0.0, "only the power scale: {:?}", g.max);
-        h.wheel(1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(1.0, egui::Modifiers::CTRL);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.5, "Ctrl+wheel up: ×1.5");
-        h.wheel(-1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(-1.0, egui::Modifiers::CTRL);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "and back");
         let at = h.plane_point();
         h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
         let v = h.app.insts[PaneId::CIRCLE].view;
         assert!(v.z > 1.0 && v.fit.is_some_and(|f| f.upc[1] > 0.0), "the rectangle zoomed the power scale: {v:?}");
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "and the zoom stays: {:?}", h.app.insts[PaneId::CIRCLE].view);
     }
 
@@ -3839,8 +3816,8 @@ mod tests {
         h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), false);
         h.escape();
         let to = at + Vec2::new(130.0, -20.0);
-        h.frame(vec![egui::Event::PointerButton { pos: to, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }], Default::default());
-        h.frame(vec![], Default::default());
+        h.frame(vec![event::button(to, egui::PointerButton::Secondary, false)]);
+        h.frame(vec![]);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.z, 1.0, "cancelled: no zoom");
         assert!(h.app.diag.menu.is_none(), "and no menu either");
     }
@@ -3874,9 +3851,7 @@ mod tests {
         let copy = h.app.add_copy(Pane::Circle);
         // A new diagram starts clean (#426): it is given the Ω channel too, for a scale to zoom.
         h.app.choice_mut(copy).expect("its choice").on.insert("Z".into(), true);
-        for _ in 0..3 {
-            h.frame(vec![], Default::default());
-        }
+        h.idle(3);
         let first = h.app.insts[PaneId::CIRCLE].view;
         let at = h.plane_point();
         h.drag(egui::PointerButton::Secondary, at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0), true);
@@ -3892,9 +3867,9 @@ mod tests {
         h.with_locus();
         let at = h.plane_point();
         let (from, to) = (at + Vec2::new(30.0, -90.0), at + Vec2::new(130.0, -20.0));
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
-        h.frame(vec![egui::Event::PointerMoved(from), ev(from, true), egui::Event::PointerMoved(to), ev(to, false)], Default::default());
-        h.frame(vec![], Default::default());
+        let ev = |pos, pressed| event::button(pos, egui::PointerButton::Secondary, pressed);
+        h.frame(vec![egui::Event::PointerMoved(from), ev(from, true), egui::Event::PointerMoved(to), ev(to, false)]);
+        h.frame(vec![]);
         assert!(h.app.insts[PaneId::CIRCLE].view.z > 1.0, "a quick drag in one pass zooms: {:?}", h.app.insts[PaneId::CIRCLE].view);
     }
 
@@ -3910,9 +3885,7 @@ mod tests {
             };
             self.app.plane_mut(pane).block_idx = b;
             self.app.ensure_block_state(pane);
-            for _ in 0..3 {
-                self.frame(vec![], Default::default());
-            }
+            self.idle(3);
         }
 
         fn map(&self, pane: PaneId) -> PlaneMap {
@@ -3934,9 +3907,7 @@ mod tests {
         assert!(m0.frame.contains_rect(r), "the rectangle {r:?} lies in the grid {:?}", m0.frame);
         let (a, b) = (world(&m0, r.left_bottom()), world(&m0, r.right_top()));
         h.drag(egui::PointerButton::Secondary, r.min, r.max, true);
-        for _ in 0..3 {
-            h.frame(vec![], Default::default());
-        }
+        h.idle(3);
         assert!(h.app.diag.menu.is_none(), "a drag is not a click: no menu");
         let m1 = h.map(pane);
         let tol = 0.5 / m1.ppu[0].expect("an Ω scale");
@@ -4026,13 +3997,13 @@ mod tests {
         let m0 = h.map(PaneId::CIRCLE);
         let centre = |m: &PlaneMap| world(m, m.frame.center());
         let half = |m: &PlaneMap| 0.5 / m.ppu[0].unwrap();
-        h.wheel(1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(1.0, egui::Modifiers::CTRL);
         let m1 = h.map(PaneId::CIRCLE);
         assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "in: {} -> {}", m0.upc[0], m1.upc[0]);
         for k in 0..2 {
             assert!((centre(&m1)[k] - centre(&m0)[k]).abs() <= half(&m1), "in, axis {k}: {:?} -> {:?}", centre(&m0), centre(&m1));
         }
-        h.wheel(-1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(-1.0, egui::Modifiers::CTRL);
         let m2 = h.map(PaneId::CIRCLE);
         assert!((m2.upc[0] / m0.upc[0] - 1.0).abs() < 1e-9, "and back: {} against {}", m2.upc[0], m0.upc[0]);
         for k in 0..2 {
@@ -4051,11 +4022,11 @@ mod tests {
         let g = h.app.insts[PaneId::CIRCLE].geom.expect("painted");
         let m0 = h.map(PaneId::CIRCLE);
         assert!(g.char_max * m0.ppu[0].unwrap() * 1.5 >= dg::ZOOM_IN_LIMIT_PX, "the characteristics are past the gate");
-        h.wheel(1.0, egui::Modifiers::CTRL);
+        h.wheel_plane(1.0, egui::Modifiers::CTRL);
         let m1 = h.map(PaneId::CIRCLE);
         assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "Ctrl + wheel in: {} -> {}", m0.upc[0], m1.upc[0]);
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         let m2 = h.map(PaneId::CIRCLE);
         assert!((m1.upc[0] / m2.upc[0] - 1.5).abs() < 1e-9, "the + button: {} -> {}", m1.upc[0], m2.upc[0]);
     }
@@ -4111,9 +4082,9 @@ mod tests {
         let far = world(&m0, m0.frame.right_top());
         for _ in 0..2 {
             let at = h.map(pane).frame.center();
-            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
-            h.frame(vec![egui::Event::PointerMoved(at), ev], egui::Modifiers::CTRL);
-            h.frame(vec![], Default::default());
+            let ev = event::wheel(1.0, egui::Modifiers::CTRL);
+            h.frame_mod(vec![egui::Event::PointerMoved(at), ev], egui::Modifiers::CTRL);
+            h.frame(vec![]);
         }
         let v = h.app.insts[pane].view;
         assert!(v.fit.is_none() && (v.z - 2.25).abs() < 1e-9, "two round steps: {v:?}");
@@ -4155,8 +4126,7 @@ mod tests {
         let (mut cases, mut decisive) = (0, 0);
         for (w, hh) in [(300.0, 250.0), (350.0, 370.0), (400.0, 490.0), (500.0, 430.0), (700.0, 560.0), (860.0, 620.0)] {
             for z in [1.5, 2.25, 3.375] {
-                let mut app = App::new();
-                app.dispatch(Command::Demo);
+                let mut app = demo_app();
                 let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
                 app.plane_mut(pane).block_idx = b;
                 app.ensure_block_state(pane);
@@ -4230,8 +4200,7 @@ mod tests {
             crate::dpi::set(dpi);
             for (pane, w, h, block) in sizes {
                 let (w, h) = (w * k, h * k);
-                let mut app = App::new();
-                app.dispatch(Command::Demo);
+                let mut app = demo_app();
                 if block {
                     let b = app.plane(pane).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
                     app.plane_mut(pane).block_idx = b;
@@ -4405,9 +4374,9 @@ mod tests {
     fn a_wheel_over_the_pane_toolbar_reaches_the_plane() {
         let mut h = H::new(PaneId::CIRCLE);
         let at = h.app.insts[PaneId::CIRCLE].toolbar.expect("the circle toolbar drawn").center();
-        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
-        h.frame(vec![egui::Event::PointerMoved(at), ev], Default::default());
-        h.frame(vec![], Default::default());
+        let ev = event::wheel(1.0, egui::Modifiers::NONE);
+        h.frame(vec![egui::Event::PointerMoved(at), ev]);
+        h.frame(vec![]);
         assert_eq!(h.app.insts[PaneId::CIRCLE].view.oy, 2, "posted on to the plane");
     }
 
@@ -4439,7 +4408,7 @@ mod tests {
         let e = h.app.menu_entries(&m);
         assert!(matches!(&e[0], Entry::Sub { label, .. } if label == "Канали"));
         // Escape closes it.
-        h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }], Default::default());
+        h.frame(vec![event::key(egui::Key::Escape)]);
         assert!(h.app.diag.menu.is_none());
         let mut h = H::new(PaneId::VECTOR);
         h.right_click(at);
@@ -4482,9 +4451,7 @@ mod tests {
         let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);
         let l = loci.iter().find(|l| l.name == format!("{} {}", names[0], names[1])).expect("R X locus");
         assert!(!l.power && !l.pts.is_empty());
-        for _ in 0..2 {
-            h.frame(vec![], Default::default());
-        }
+        h.idle(2);
         assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
         // Disabled from the «Канали» submenu: gone.
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
@@ -4502,8 +4469,7 @@ mod tests {
         let ch = |pending: bool| DChan { name: "F".into(), unit: String::new(), shown: Default::default(), color: Color32::RED, analog: None, computed: Some(0), pending };
         assert!(listed(Window::Freq, &ch(false)));
         assert!(!listed(Window::Freq, &ch(true)), "pending a merge");
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.computed.push(crate::app::Computed::new("F".into(), "Ua".into(), vec![0.0; d.osc.sample_count()], Color32::RED));
         let idx = d.chans.len();
@@ -4633,7 +4599,7 @@ mod tests {
         assert!(h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "percent is the default");
         h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
         h.app.diag.freq_dlg.as_mut().unwrap().percent = false;
-        h.frame(vec![], Default::default());
+        h.frame(vec![]);
         assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "not applied before OK");
         let dlg = h.app.diag.freq_dlg.take().unwrap();
         h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
@@ -4727,8 +4693,7 @@ mod tests {
     /// reads 0; a magnitude of 0 (the wiring dropped) would print the noise.
     #[test]
     fn a_constant_channel_prints_zero_percent_labels() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.samples_per_cycle().max(2);
         let len = d.osc.analog[0].samples.len();
@@ -4797,7 +4762,7 @@ mod tests {
 
         fn right_click(&mut self, along: f32) {
             let at = self.at(along);
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::button(at, egui::PointerButton::Secondary, pressed);
             // The bar is laid out once before the pointer can hit it.
             self.frame(vec![]);
             self.frame(vec![egui::Event::PointerMoved(at)]);
@@ -4808,7 +4773,7 @@ mod tests {
 
         /// Picks the menu's `n`th selectable item by the keys (↓ n + 1 times, Enter).
         fn pick(&mut self, n: usize) -> Option<i32> {
-            let key = |key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+            let key = |key| event::key(key);
             for _ in 0..=n {
                 self.frame(vec![key(egui::Key::ArrowDown)]);
             }
@@ -4856,7 +4821,7 @@ mod tests {
             // Its press and release in one pass (an outside window's input): the menu all the same.
             let mut bar = Bar::new(h, 2500);
             let at = bar.at(150.0);
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::button(at, egui::PointerButton::Secondary, pressed);
             bar.frame(vec![]);
             bar.frame(vec![egui::Event::PointerMoved(at)]);
             bar.frame(vec![ev(true), ev(false)]);
@@ -4886,7 +4851,7 @@ mod tests {
     /// The left button pressed at `along` the bar, the pointer already there.
     fn press(bar: &mut Bar, along: f32) -> Option<i32> {
         let at = bar.at(along);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         bar.frame(vec![egui::Event::PointerMoved(at)]);
         bar.frame(vec![]);
         bar.frame(vec![ev(true)]).0
@@ -4894,7 +4859,7 @@ mod tests {
 
     fn release(bar: &mut Bar, along: f32) {
         let at = bar.at(along);
-        bar.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        bar.frame(vec![event::primary(at, false)]);
     }
 
     /// Runs `secs` of frames with the button held, feeding every position the bar returns back to it;
@@ -5066,7 +5031,7 @@ mod tests {
         let mut bar = Bar::new(false, 2500);
         let at = bar.at(250.0);
         let track = bar.track();
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         let run = |bar: &mut Bar, events: Vec<egui::Event>| {
             bar.t += bar.dt;
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(bar.t), events, ..Default::default() };
@@ -5109,7 +5074,7 @@ mod tests {
     fn dragging_a_plane_scroll_bars_thumb_to_the_end_reaches_m_plus_one() {
         let mut bar = Bar::new(false, 2500);
         let thumb_at = bar.at(150.0);
-        let ev = |pressed| egui::Event::PointerButton { pos: thumb_at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(thumb_at, pressed);
         bar.frame(vec![egui::Event::PointerMoved(thumb_at)]);
         bar.frame(vec![]);
         bar.frame(vec![ev(true)]);
@@ -5321,8 +5286,7 @@ mod tests {
         let mut out = Vec::new();
         for dpi in if rich { vec![96u32, 158] } else { vec![96u32, 120, 158, 192] } {
             crate::dpi::set(dpi);
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.docs[0].print_ticks = [true; 5];
             if rich {
                 let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
