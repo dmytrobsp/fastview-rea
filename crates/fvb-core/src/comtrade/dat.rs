@@ -94,7 +94,6 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
             p.set_total(dat.len());
         }
     }
-    let cancelled = || prog.is_some_and(Progress::cancelled);
     let na = rec.analog.len();
     let nd = rec.digital.len();
     // The samples reserved: the last endsamp, no more than the data file
@@ -115,200 +114,9 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     let mut stamps: Vec<Option<f64>> = Vec::new();
 
     match fmt {
-        DataFormat::Ascii if rules.ascii_rows => {
-            // A row per line: n, timestamp, the analog values, the digital
-            // states; a short row's absent fields are missing values; blank
-            // lines (and a trailing ^Z) are no rows.
-            let mut at = 0;
-            while at < dat.len() {
-                if cancelled() {
-                    break;
-                }
-                let end = dat[at..].iter().position(|&c| c == b'\n').map_or(dat.len(), |p| at + p);
-                let line = &dat[at..end];
-                at = (end + 1).min(dat.len());
-                if line.iter().all(|c| matches!(c, 9 | 13 | 32 | 0x1A)) {
-                    continue;
-                }
-                let line = line.strip_suffix(b"\r").unwrap_or(line);
-                let f: Vec<&[u8]> = line.split(|&c| c == b',').collect();
-                // A row has at least its sample number and stamp; and the
-                // samples (absent fields are missing ones) stay within four
-                // per byte of the data — a full row takes two bytes a field,
-                // so only a file of short rows passes it, and it is refused
-                // (not cut short).
-                if f.len() < 2 {
-                    continue;
-                }
-                if (stamps.len() + 1) * (na + nd) > 4 * dat.len() + na + nd {
-                    return Err(ComtradeError::Format);
-                }
-                let get = |i: usize| f.get(i).copied().unwrap_or(b"");
-                stamps.push(ascii_stamp(get(1), rules));
-                for (i, ch) in rec.analog.iter_mut().enumerate() {
-                    push_sample(ch, ascii_value(get(2 + i), rules));
-                }
-                for (j, ch) in rec.digital.iter_mut().enumerate() {
-                    ch.samples.push(int_field(trim_blanks(get(2 + na + j))) != 0);
-                }
-                if let Some(p) = prog {
-                    p.pos.store(at as u32, Ordering::Relaxed);
-                }
-            }
-        }
-        DataFormat::Ascii => {
-            // A byte cursor over the mapped file, a
-            // row being 2 + nA + nD fields wherever the line ends fall.
-            let mut sc = AsciiScan { b: dat, at: 0 };
-            loop {
-                sc.blank();
-                if sc.at >= dat.len() || cancelled() {
-                    break;
-                }
-                // The sample number, read and dropped; the timestamp.
-                sc.int();
-                let ts = sc.field();
-                // Nothing after them: the reader is at the buffer's end
-                // — no row (a trailing ^Z).
-                sc.blank();
-                if sc.at >= dat.len() {
-                    break;
-                }
-                stamps.push(ascii_stamp(ts, rules));
-                // value = mult·a·raw + b; fields past the end
-                // read as 0.
-                for ch in rec.analog.iter_mut() {
-                    push_sample(ch, ascii_value(sc.field(), rules));
-                }
-                for ch in rec.digital.iter_mut() {
-                    ch.samples.push(sc.int() != 0);
-                }
-                if let Some(p) = prog {
-                    p.pos.store(sc.at as u32, Ordering::Relaxed);
-                }
-            }
-        }
-        DataFormat::Int16 | DataFormat::Int32 | DataFormat::Float32 => {
-            let width = |k: DataFormat| if k == DataFormat::Int16 { 2usize } else { 4 };
-            // record = 4 (sample#) + 4 (timestamp) + na·width + the digital words.
-            let words = nd.div_ceil(16);
-            let size_of = |w: usize| 8 + na * w + words * 2;
-            let sample_no = |at: usize| -> Option<i32> { dat.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
-            let packed = nd / 8 + usize::from(!nd.is_multiple_of(16)) + 8 + na * 2;
-            let (rec_len, kind) = if rules.record_size {
-                // The standard size, unless the sample numbers run on only at
-                // the size an older writer used: 4-byte values under BINARY
-                // (older builds of ours at revision 2013), or the digital part
-                // packed to bytes.
-                let std_len = size_of(width(fmt));
-                let runs_on = |size: usize| {
-                    let k = (dat.len() / size).min(4);
-                    k >= 2 && (1..k).all(|i| matches!((sample_no((i - 1) * size), sample_no(i * size)), (Some(a), Some(b)) if b == a.wrapping_add(1)))
-                };
-                let mut sizes = vec![(std_len, fmt)];
-                if fmt == DataFormat::Int16 {
-                    sizes.extend([(size_of(4), DataFormat::Int32), (packed, DataFormat::Int16)]);
-                }
-                if fmt == DataFormat::Int32 {
-                    // Older builds wrote int16 values under BINARY32 (and in a
-                    // `.cff` of an ASCII record) at revisions other than 2013.
-                    sizes.push((size_of(2), DataFormat::Int16));
-                }
-                sizes.into_iter().find(|&(s, _)| runs_on(s)).unwrap_or((std_len, fmt))
-            } else {
-                // The readers test the record size against the data (BINARY and BINARY32): the
-                // sample numbers of the first three records, `size` apart, are
-                // read unconditionally and must be 1, 2, 3; the fourth is read
-                // (and must be 4) only then. A record that does not fit is a
-                // null pointer for a reader that dereferences it, which faults when fewer than three
-                // records exist, or when 1, 2, 3 have no fourth after them (#171);
-                // here the computed size is taken instead. Some(true) = numbered, Some(false) = not,
-                // None = the fault zone.
-                let numbered = |size: usize| -> Option<bool> {
-                    let at = |k: usize| sample_no(k * size).filter(|_| (k + 1) * size <= dat.len());
-                    let (a, b, c) = (at(0)?, at(1)?, at(2)?);
-                    if (a, b, c) != (1, 2, 3) {
-                        return Some(false);
-                    }
-                    at(3).map(|d| d == 4)
-                };
-                match fmt {
-                    DataFormat::Int16 => {
-                        // BINARY: the size the reader computes first has a slip
-                        // — a digital part of `nd/8 + 2` bytes when nd is not a
-                        // multiple of 16, one too many for nd = 8..15 mod 16 —;
-                        // when the numbers do not read 1, 2, 3, 4 at that size it
-                        // takes the digital part as `nd/8 + 1` bytes.
-                        let first = nd / 8 + if nd.is_multiple_of(16) { 0 } else { 2 } + (na + 4) * 2;
-                        (if numbered(first) == Some(false) { packed } else { first }, fmt)
-                    }
-                    DataFormat::Int32 => {
-                        // BINARY32: the check failing is [`ComtradeError::Format`],
-                        // unless the records are numbered at int16 values (older
-                        // builds wrote BINARY32 records so before revision 2013).
-                        if numbered(size_of(4)) == Some(false) {
-                            if Rules::of(rec.rev_year).missing && numbered(size_of(2)) == Some(true) {
-                                (size_of(2), DataFormat::Int16)
-                            } else {
-                                return Err(ComtradeError::Format);
-                            }
-                        } else {
-                            (size_of(4), fmt)
-                        }
-                    }
-                    _ => (size_of(4), fmt),
-                }
-            };
-            if rec_len == 0 {
-                return Err(ComtradeError::Dat("zero record length".into()));
-            }
-            let count = dat.len() / rec_len;
-            for r in 0..count {
-                if cancelled() {
-                    break;
-                }
-                let base = r * rec_len;
-                let word = |at: usize| [dat[at], dat[at + 1], dat[at + 2], dat[at + 3]];
-                stamps.push(if rules.time {
-                    Some(u32::from_le_bytes(word(base + 4))).filter(|&t| t != u32::MAX).map(f64::from)
-                } else {
-                    Some(f64::from(i32::from_le_bytes(word(base + 4))))
-                });
-                let mut off = base + 8; // skip sample# + timestamp
-                for ch in rec.analog.iter_mut() {
-                    // The raw value and whether it is the type's missing-data marker.
-                    let (raw, marker) = match kind {
-                        DataFormat::Int16 => {
-                            let v = i16::from_le_bytes([dat[off], dat[off + 1]]);
-                            (f64::from(v), v == i16::MIN)
-                        }
-                        DataFormat::Int32 => {
-                            let v = i32::from_le_bytes(word(off));
-                            (f64::from(v), v == i32::MIN)
-                        }
-                        _ => {
-                            let v = f32::from_le_bytes(word(off));
-                            (f64::from(v), v == -f32::MAX)
-                        }
-                    };
-                    // Every type folds in the unit multiplier:
-                    // unit · a · raw + b.
-                    // A non-finite FLOAT32 value (NaN, ±inf) is no value at
-                    // all: missing at every revision.
-                    push_sample(ch, (!(rules.missing && marker) && raw.is_finite()).then_some(raw));
-                    off += width(kind);
-                }
-                // The digital bits, byte by byte (byte b / 8,
-                // bit b mod 8 — the words' own order).
-                for di in 0..nd {
-                    let byte = dat.get(off + di / 8).copied().unwrap_or(0);
-                    rec.digital[di].samples.push(byte >> (di % 8) & 1 == 1);
-                }
-                if let Some(p) = prog {
-                    p.set_remaining(dat.len() - (base + rec_len));
-                }
-            }
-        }
+        DataFormat::Ascii if rules.ascii_rows => read_ascii_rows(rec, rules, dat, prog, &mut stamps)?,
+        DataFormat::Ascii => read_ascii_fields(rec, rules, dat, prog, &mut stamps),
+        DataFormat::Int16 | DataFormat::Int32 | DataFormat::Float32 => read_binary(rec, fmt, rules, dat, prog, &mut stamps)?,
     }
     let rows = rec.analog.first().map_or(stamps.len(), |c| c.samples.len());
     stamps.truncate(rows);
@@ -355,6 +163,227 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
         rec.rate_r = int_rate(1.0 / rec.time[1], rec.line_freq);
     }
     rec.rebuild_freq_track();
+    Ok(())
+}
+
+/// The ASCII reader with a row per line ([`Rules::ascii_rows`]). Each row's time stamp goes to `stamps`, as the other
+/// readers' do.
+fn read_ascii_rows(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Option<&Progress>, stamps: &mut Vec<Option<f64>>) -> Result<(), ComtradeError> {
+    let cancelled = || prog.is_some_and(Progress::cancelled);
+    let na = rec.analog.len();
+    let nd = rec.digital.len();
+    // A row per line: n, timestamp, the analog values, the digital
+    // states; a short row's absent fields are missing values; blank
+    // lines (and a trailing ^Z) are no rows.
+    let mut at = 0;
+    while at < dat.len() {
+        if cancelled() {
+            break;
+        }
+        let end = dat[at..].iter().position(|&c| c == b'\n').map_or(dat.len(), |p| at + p);
+        let line = &dat[at..end];
+        at = (end + 1).min(dat.len());
+        if line.iter().all(|c| matches!(c, 9 | 13 | 32 | 0x1A)) {
+            continue;
+        }
+        let line = line.strip_suffix(b"\r").unwrap_or(line);
+        let f: Vec<&[u8]> = line.split(|&c| c == b',').collect();
+        // A row has at least its sample number and stamp; and the
+        // samples (absent fields are missing ones) stay within four
+        // per byte of the data — a full row takes two bytes a field,
+        // so only a file of short rows passes it, and it is refused
+        // (not cut short).
+        if f.len() < 2 {
+            continue;
+        }
+        if (stamps.len() + 1) * (na + nd) > 4 * dat.len() + na + nd {
+            return Err(ComtradeError::Format);
+        }
+        let get = |i: usize| f.get(i).copied().unwrap_or(b"");
+        stamps.push(ascii_stamp(get(1), rules));
+        for (i, ch) in rec.analog.iter_mut().enumerate() {
+            push_sample(ch, ascii_value(get(2 + i), rules));
+        }
+        for (j, ch) in rec.digital.iter_mut().enumerate() {
+            ch.samples.push(int_field(trim_blanks(get(2 + na + j))) != 0);
+        }
+        if let Some(p) = prog {
+            p.pos.store(at as u32, Ordering::Relaxed);
+        }
+    }
+    Ok(())
+}
+
+/// The ASCII reader that takes the fields in order, wherever the line ends fall.
+fn read_ascii_fields(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Option<&Progress>, stamps: &mut Vec<Option<f64>>) {
+    let cancelled = || prog.is_some_and(Progress::cancelled);
+    // A byte cursor over the mapped file, a
+    // row being 2 + nA + nD fields wherever the line ends fall.
+    let mut sc = AsciiScan { b: dat, at: 0 };
+    loop {
+        sc.blank();
+        if sc.at >= dat.len() || cancelled() {
+            break;
+        }
+        // The sample number, read and dropped; the timestamp.
+        sc.int();
+        let ts = sc.field();
+        // Nothing after them: the reader is at the buffer's end
+        // — no row (a trailing ^Z).
+        sc.blank();
+        if sc.at >= dat.len() {
+            break;
+        }
+        stamps.push(ascii_stamp(ts, rules));
+        // value = mult·a·raw + b; fields past the end
+        // read as 0.
+        for ch in rec.analog.iter_mut() {
+            push_sample(ch, ascii_value(sc.field(), rules));
+        }
+        for ch in rec.digital.iter_mut() {
+            ch.samples.push(sc.int() != 0);
+        }
+        if let Some(p) = prog {
+            p.pos.store(sc.at as u32, Ordering::Relaxed);
+        }
+    }
+}
+
+/// The bytes of one analog value.
+fn width(k: DataFormat) -> usize {
+    if k == DataFormat::Int16 { 2usize } else { 4 }
+}
+
+/// A binary data file's record: its size in bytes and the type its values really have ([`Rules::record_size`]).
+fn binary_record(rec: &Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8]) -> Result<(usize, DataFormat), ComtradeError> {
+    let na = rec.analog.len();
+    let nd = rec.digital.len();
+    // record = 4 (sample#) + 4 (timestamp) + na·width + the digital words.
+    let words = nd.div_ceil(16);
+    let size_of = |w: usize| 8 + na * w + words * 2;
+    let sample_no = |at: usize| -> Option<i32> { dat.get(at..at + 4).map(|b| i32::from_le_bytes([b[0], b[1], b[2], b[3]])) };
+    let packed = nd / 8 + usize::from(!nd.is_multiple_of(16)) + 8 + na * 2;
+    let found = if rules.record_size {
+        // The standard size, unless the sample numbers run on only at
+        // the size an older writer used: 4-byte values under BINARY
+        // (older builds of ours at revision 2013), or the digital part
+        // packed to bytes.
+        let std_len = size_of(width(fmt));
+        let runs_on = |size: usize| {
+            let k = (dat.len() / size).min(4);
+            k >= 2 && (1..k).all(|i| matches!((sample_no((i - 1) * size), sample_no(i * size)), (Some(a), Some(b)) if b == a.wrapping_add(1)))
+        };
+        let mut sizes = vec![(std_len, fmt)];
+        if fmt == DataFormat::Int16 {
+            sizes.extend([(size_of(4), DataFormat::Int32), (packed, DataFormat::Int16)]);
+        }
+        if fmt == DataFormat::Int32 {
+            // Older builds wrote int16 values under BINARY32 (and in a
+            // `.cff` of an ASCII record) at revisions other than 2013.
+            sizes.push((size_of(2), DataFormat::Int16));
+        }
+        sizes.into_iter().find(|&(s, _)| runs_on(s)).unwrap_or((std_len, fmt))
+    } else {
+        // The readers test the record size against the data (BINARY and BINARY32): the
+        // sample numbers of the first three records, `size` apart, are
+        // read unconditionally and must be 1, 2, 3; the fourth is read
+        // (and must be 4) only then. A record that does not fit is a
+        // null pointer for a reader that dereferences it, which faults when fewer than three
+        // records exist, or when 1, 2, 3 have no fourth after them (#171);
+        // here the computed size is taken instead. Some(true) = numbered, Some(false) = not,
+        // None = the fault zone.
+        let numbered = |size: usize| -> Option<bool> {
+            let at = |k: usize| sample_no(k * size).filter(|_| (k + 1) * size <= dat.len());
+            let (a, b, c) = (at(0)?, at(1)?, at(2)?);
+            if (a, b, c) != (1, 2, 3) {
+                return Some(false);
+            }
+            at(3).map(|d| d == 4)
+        };
+        match fmt {
+            DataFormat::Int16 => {
+                // BINARY: the size the reader computes first has a slip
+                // — a digital part of `nd/8 + 2` bytes when nd is not a
+                // multiple of 16, one too many for nd = 8..15 mod 16 —;
+                // when the numbers do not read 1, 2, 3, 4 at that size it
+                // takes the digital part as `nd/8 + 1` bytes.
+                let first = nd / 8 + if nd.is_multiple_of(16) { 0 } else { 2 } + (na + 4) * 2;
+                (if numbered(first) == Some(false) { packed } else { first }, fmt)
+            }
+            DataFormat::Int32 => {
+                // BINARY32: the check failing is [`ComtradeError::Format`],
+                // unless the records are numbered at int16 values (older
+                // builds wrote BINARY32 records so before revision 2013).
+                if numbered(size_of(4)) == Some(false) {
+                    if Rules::of(rec.rev_year).missing && numbered(size_of(2)) == Some(true) {
+                        (size_of(2), DataFormat::Int16)
+                    } else {
+                        return Err(ComtradeError::Format);
+                    }
+                } else {
+                    (size_of(4), fmt)
+                }
+            }
+            _ => (size_of(4), fmt),
+        }
+    };
+    Ok(found)
+}
+
+/// The BINARY, BINARY32 and FLOAT32 reader: the three differ only in how a value's bytes read.
+fn read_binary(rec: &mut Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8], prog: Option<&Progress>, stamps: &mut Vec<Option<f64>>) -> Result<(), ComtradeError> {
+    let cancelled = || prog.is_some_and(Progress::cancelled);
+    let nd = rec.digital.len();
+    let (rec_len, kind) = binary_record(rec, fmt, rules, dat)?;
+    if rec_len == 0 {
+        return Err(ComtradeError::Dat("zero record length".into()));
+    }
+    let count = dat.len() / rec_len;
+    for r in 0..count {
+        if cancelled() {
+            break;
+        }
+        let base = r * rec_len;
+        let word = |at: usize| [dat[at], dat[at + 1], dat[at + 2], dat[at + 3]];
+        stamps.push(if rules.time {
+            Some(u32::from_le_bytes(word(base + 4))).filter(|&t| t != u32::MAX).map(f64::from)
+        } else {
+            Some(f64::from(i32::from_le_bytes(word(base + 4))))
+        });
+        let mut off = base + 8; // skip sample# + timestamp
+        for ch in rec.analog.iter_mut() {
+            // The raw value and whether it is the type's missing-data marker.
+            let (raw, marker) = match kind {
+                DataFormat::Int16 => {
+                    let v = i16::from_le_bytes([dat[off], dat[off + 1]]);
+                    (f64::from(v), v == i16::MIN)
+                }
+                DataFormat::Int32 => {
+                    let v = i32::from_le_bytes(word(off));
+                    (f64::from(v), v == i32::MIN)
+                }
+                _ => {
+                    let v = f32::from_le_bytes(word(off));
+                    (f64::from(v), v == -f32::MAX)
+                }
+            };
+            // Every type folds in the unit multiplier:
+            // unit · a · raw + b.
+            // A non-finite FLOAT32 value (NaN, ±inf) is no value at
+            // all: missing at every revision.
+            push_sample(ch, (!(rules.missing && marker) && raw.is_finite()).then_some(raw));
+            off += width(kind);
+        }
+        // The digital bits, byte by byte (byte b / 8,
+        // bit b mod 8 — the words' own order).
+        for di in 0..nd {
+            let byte = dat.get(off + di / 8).copied().unwrap_or(0);
+            rec.digital[di].samples.push(byte >> (di % 8) & 1 == 1);
+        }
+        if let Some(p) = prog {
+            p.set_remaining(dat.len() - (base + rec_len));
+        }
+    }
     Ok(())
 }
 
