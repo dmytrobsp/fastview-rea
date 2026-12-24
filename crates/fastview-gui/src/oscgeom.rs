@@ -32,6 +32,11 @@ pub fn ruler_h() -> f32 {
 pub fn diff_band_h() -> f32 {
     crate::dpi::zs(45.0)
 }
+/// Where the vertical visors and the comment moments' lines end in the difference band over a ruler whose top is
+/// `ruler_top`: above the marks' labels.
+pub fn band_visor_end(ruler_top: f32) -> f32 {
+    ruler_top - crate::dpi::zs(25.0)
+}
 /// Vertical scroll per wheel notch at 100 %.
 pub const WHEEL_NOTCH_PX: f32 = 120.0;
 

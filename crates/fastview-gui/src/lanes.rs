@@ -250,7 +250,7 @@ impl<'a> LaneFrame<'a> {
         let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
         let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
         let ruler_top = ruler_bottom - g::ruler_h();
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
+        let v_bottom = if doc.diff_band { g::band_visor_end(ruler_top) } else { ruler_top };
         let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
         LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
     }
@@ -1061,15 +1061,16 @@ impl OscView<'_> {
         // x_b − x_a > 16; no right-edge test.
         let keys: std::collections::BTreeSet<usize> = self.viz().iter().filter(|v| v.1).map(|v| v.0).chain(moments.keys().copied()).collect();
         let marks: Vec<(f32, usize)> = keys.into_iter().map(|k| (bx(k), k)).collect();
-        // The arrow and the number on it, together, in the middle of the free rows between the band's top line and the
-        // marks' labels (#510). The number and the labels are one font, digits both, so the blank rows above their
-        // digits cancel out and a cell's height (measured: it rounds differently at every scale) is all it takes:
-        // above the arrow its number (`num_h - blank`) and the gap under it, below it an end tick; free are the rows
-        // from the line's bottom to the labels' digits (`label_mid - num_h / 2 + blank`). In whole device pixels.
-        let (end, gap) = (crate::dpi::zs(4.0), crate::dpi::zs(1.0));
+        // The arrow with its number stands in the middle of the free rows between the band's top line and the digits of
+        // the marks' labels (#510), whole device pixels from the band's top. Only the number's height is measured, as it
+        // rounds differently at every scale; the blank rows over the digits are the same in both texts and drop out.
+        let (end, gap, px) = (crate::dpi::zs(4.0), crate::dpi::zs(1.0), 1.0 / crate::dpi::device());
         let num_h = painter.layout_no_wrap("0".into(), font.clone(), text_col).size().y;
         let dim_down = (lw + (label_mid - band_top) + num_h / 2.0 + gap - end) / 2.0;
-        let dim_y = band_top + (dim_down * crate::dpi::device()).round() / crate::dpi::device();
+        let dim_y = band_top + (dim_down / px).round() * px;
+        // An end tick stays under the visor (or a moment's line) painted over it: it ends a device pixel higher, as the
+        // last row of a line can be half transparent.
+        let ticks = dim_y - end..=(dim_y + end).min(g::band_visor_end(ruler_top) - px);
         for w in marks.windows(2) {
             let (xa, xb) = (w[0].0, w[1].0);
             if xa <= left || xb - xa <= crate::dpi::zs(16.0) {
@@ -1077,8 +1078,8 @@ impl OscView<'_> {
             }
             let st = Stroke::new(lw, text_col);
             painter.px_hline(xa..=xb, g::px_at(dim_y, lw), st);
-            painter.px_vline(g::px_at(xa, lw), dim_y - end..=dim_y + end, st);
-            painter.px_vline(g::px_at(xb, lw), dim_y - end..=dim_y + end, st);
+            painter.px_vline(g::px_at(xa, lw), ticks.clone(), st);
+            painter.px_vline(g::px_at(xb, lw), ticks.clone(), st);
             for (tip, dir) in [(xa, 1.0f32), (xb, -1.0)] {
                 painter.add(Shape::convex_polygon(
                     vec![Pos2::new(tip, dim_y), Pos2::new(tip + crate::dpi::zs(8.0) * dir, dim_y - crate::dpi::zs(2.0)), Pos2::new(tip + crate::dpi::zs(8.0) * dir, dim_y + crate::dpi::zs(2.0))],
@@ -9835,7 +9836,7 @@ ASCII
 }
 
 /// The difference band's arrow and number (#510): both lie wholly in the band, clear of the line above it and of the
-/// marks' labels, at every scale.
+/// marks' labels, at every scale swept.
 #[cfg(test)]
 pub(crate) mod band_tests {
     use super::*;
@@ -9854,8 +9855,12 @@ pub(crate) mod band_tests {
         pub arrow: Rows,
         pub ticks: Rows,
         pub heads: Rows,
+        /// Where the dimension lines lie: the row the heads' tips are on.
+        pub tip: f32,
         /// The top of the marks' labels' ink.
         pub labels: f32,
+        /// Where the vertical visors end.
+        pub visors: f32,
     }
 
     impl BandInk {
@@ -9864,14 +9869,24 @@ pub(crate) mod band_tests {
             [self.num.0 - self.line, self.arrow.0 - self.num.1, self.labels - self.arrow.1.max(self.ticks.1).max(self.heads.1)]
         }
 
-        /// At least one device pixel is free in each of [`BandInk::gaps`], and nothing starts above the band.
-        pub fn check(&self, what: &str) -> Result<(), String> {
+        /// What is wrong with the band, if anything. `grid`: the layout's pixel in device pixels (one on the screen; a page
+        /// is laid out in whole points).
+        pub fn check(&self, what: &str, grid: f32) -> Result<(), String> {
+            // The rounding of a fractional scale.
+            const EPS: f32 = 0.001;
             let top = self.num.0.min(self.ticks.0).min(self.heads.0).min(self.arrow.0);
-            // (A thousandth: the rounding of a fractional scale.)
-            if self.gaps().iter().all(|&g| g > 0.999) && top > self.line {
-                Ok(())
-            } else {
-                Err(format!("{what}: free above the number, under it, under the arrow: {:?}; {self:?}", self.gaps()))
+            let steps = self.tip / grid;
+            let faults = [
+                (self.gaps().iter().any(|&g| g < 1.0 - EPS), "under one free row above the number, under it or under the arrow"),
+                (top <= self.line, "something starts on the band's top line or above it"),
+                // (Half a pixel: the heads' edges are not rounded at a fractional number of pixels per point.)
+                (self.heads.0 < self.num.1 - 0.5 - EPS, "the heads reach into the number"),
+                (self.ticks.1 > self.visors + EPS, "a tick ends below its visor"),
+                ((steps - steps.round()).abs() > EPS, "the arrow is not a whole number of pixels from the band's top"),
+            ];
+            match faults.iter().find(|f| f.0) {
+                None => Ok(()),
+                Some((_, fault)) => Err(format!("{what}: {fault}; free rows {:?}; {self:?}", self.gaps())),
             }
         }
     }
@@ -9898,7 +9913,7 @@ pub(crate) mod band_tests {
         let rel = |a: f32, b: f32| ((a - band.top()) * ppp, (b - band.top()) * ppp);
         let black = eframe::epaint::ColorMode::Solid(crate::theme::TEXT);
         let mut texts: Vec<Rows> = Vec::new();
-        let (mut line, mut arrow, mut ticks, mut heads) = (NONE, NONE, NONE, NONE);
+        let (mut line, mut arrow, mut ticks, mut heads, mut visors) = (NONE, NONE, NONE, NONE, NONE);
         for s in shapes {
             match &s.shape {
                 Shape::Text(t) => {
@@ -9918,6 +9933,9 @@ pub(crate) mod band_tests {
                         arrow = join(arrow, rel(a.y - half, a.y + half));
                     }
                 }
+                Shape::LineSegment { points: [a, b], stroke } if a.x == b.x && a.x > band.left() && crate::theme::VISOR.iter().any(|&c| stroke.color == eframe::epaint::ColorMode::Solid(c)) => {
+                    visors = join(visors, rel(a.y.min(b.y), a.y.max(b.y)));
+                }
                 Shape::Path(p) if p.fill == crate::theme::TEXT && p.points.iter().all(|q| band.expand2(Vec2::new(0.0, 5.0)).contains(*q)) => {
                     heads = p.points.iter().fold(heads, |h, q| join(h, rel(q.y, q.y)));
                 }
@@ -9926,12 +9944,13 @@ pub(crate) mod band_tests {
         }
         // In the order of painting: the three marks' labels, then the two numbers.
         assert_eq!(texts.len(), 5, "three marks' labels and two numbers in {band:?}");
-        assert!(line != NONE && arrow != NONE && ticks != NONE && heads != NONE, "{line:?} {arrow:?} {ticks:?} {heads:?}");
+        assert!(line != NONE && arrow != NONE && ticks != NONE && heads != NONE && visors != NONE, "{line:?} {arrow:?} {ticks:?} {heads:?} {visors:?}");
         let all = |t: &[Rows]| t.iter().copied().fold(NONE, join);
-        BandInk { line: line.1, num: all(&texts[3..]), arrow, ticks, heads, labels: all(&texts[..3]).0 }
+        BandInk { line: line.1, num: all(&texts[3..]), arrow, ticks, heads, tip: (heads.0 + heads.1) / 2.0, labels: all(&texts[..3]).0, visors: visors.1 }
     }
 
-    const DPIS: [u32; 8] = [96, 120, 144, 158, 168, 192, 240, 288];
+    /// Display scales from 100 % to the most Windows allows, 500 %.
+    const DPIS: [u32; 11] = [96, 112, 120, 144, 158, 168, 192, 240, 288, 384, 480];
     const UNITS: [TimeUnit; 5] = [TimeUnit::Micro, TimeUnit::Milli, TimeUnit::Sec, TimeUnit::Absolute, TimeUnit::Samples];
     /// The band's place on the test's screen, at 100 %.
     const TOP: f32 = 20.0;
@@ -9946,21 +9965,29 @@ pub(crate) mod band_tests {
         ctx
     }
 
-    /// Paint the band alone, at this thread's scales, on `ctx`; its rectangle.
-    fn paint_band(ctx: &egui::Context, doc: &crate::app::Doc, print: bool) -> Rect {
+    /// Paint the band and the visors over it (`what`: which of the two), at this thread's scales, on `ctx`; its rectangle.
+    fn paint_band(ctx: &egui::Context, doc: &crate::app::Doc, print: bool, what: (bool, bool)) -> Rect {
         let right = LEFT + 24.0 * g::px_per_sample() as f32;
         let fr = LaneFrame::new(doc, Vec::new(), Vec::new(), LanePlace { first: 0, x0: 0.0, left: LEFT, right, top: 0.0, ruler_bottom: TOP + g::diff_band_h() + g::ruler_h() });
-        fr.osc_view(print, None).band(&ctx.layer_painter(egui::LayerId::background()), fr.ruler_top, right, false);
+        let (ov, painter) = (fr.osc_view(print, None), ctx.layer_painter(egui::LayerId::background()));
+        if what.0 {
+            ov.band(&painter, fr.ruler_top, right, false);
+        }
+        if what.1 {
+            ov.vizirs(&painter, 0.0, fr.v_bottom, false);
+        }
         Rect::from_min_max(Pos2::new(LEFT, TOP), Pos2::new(right, fr.ruler_top))
     }
 
     fn measure(ctx: &egui::Context, doc: &crate::app::Doc, print: bool) -> BandInk {
         let mut band = Rect::NOTHING;
-        let out = ctx.run(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |ctx| band = paint_band(ctx, doc, print));
+        let out = ctx.run(egui::RawInput { max_texture_side: Some(16384), ..Default::default() }, |ctx| band = paint_band(ctx, doc, print, (true, true)));
         read_band(&out.shapes, ctx.pixels_per_point(), band)
     }
 
-    /// Every display scale x every channel-area scale the ribbon offers x device pixels per point x time unit; on paper
+    /// The display scales of [`DPIS`] x every channel-area scale the ribbon offers x 1, 1.25, 1.5 and 2 device pixels per
+    /// point (other fractions are not swept) x every time unit; at one pixel per point (Windows) also every display scale
+    /// between, in ms; on paper
     /// (always at 96 dpi and one device pixel per point in the layout) the resolutions a page is drawn at: from one
     /// pixel a point (a preview is drawn no coarser, then shrunk) to 600 dpi. `FV_BAND_TABLE=1` prints the geometry with
     /// the unit ms.
@@ -9983,12 +10010,56 @@ pub(crate) mod band_tests {
                             println!("{what}: gaps {:?} {ink:?}", ink.gaps());
                         }
                         runs += 1;
-                        bad.extend(ink.check(&what).err());
+                        bad.extend(ink.check(&what, if print { ppp } else { 1.0 }).err());
                     }
                 }
             }
         }
+        let ctx = context(1.0);
+        app.docs[0].time_unit = TimeUnit::Milli;
+        for dpi in DPIS[0]..=DPIS[DPIS.len() - 1] {
+            for percent in App::AREA_SCALES {
+                let ink = crate::dpi::with_dpi_zoom(dpi, f32::from(percent) / 100.0, || measure(&ctx, &app.docs[0], false));
+                runs += 1;
+                bad.extend(ink.check(&format!("screen, {dpi} dpi, area {percent} %"), 1.0).err());
+            }
+        }
         assert!(bad.is_empty(), "{} of {runs} combinations; the first: {:#?}", bad.len(), &bad[..bad.len().min(4)]);
+    }
+
+    /// On the pixels, smooth as the screen draws them: in a visor's columns, from its last rows down to the mark's label,
+    /// the band adds nothing, so no dark row of an end tick shows under the coloured line.
+    #[test]
+    fn no_tick_shows_under_the_end_of_a_visor() {
+        let mut app = app_with_visors();
+        app.docs[0].time_unit = TimeUnit::Milli;
+        let mut bad = Vec::new();
+        for (dpi, percent, ppp) in [(96, 75, 1.0), (96, 100, 1.0), (96, 150, 1.0), (112, 75, 1.0), (120, 100, 1.0), (120, 125, 1.0), (144, 100, 1.0), (144, 175, 1.0), (168, 150, 1.0), (192, 75, 1.0), (192, 100, 1.0), (192, 200, 1.0), (96, 75, 1.25), (96, 100, 1.25), (96, 100, 1.5), (96, 100, 2.0)] {
+            crate::dpi::with_dpi_zoom(dpi, percent as f32 / 100.0, || {
+                crate::dpi::with_device(ppp, || {
+                    let size = Vec2::new(LEFT + 24.0 * g::px_per_sample() as f32, TOP + g::diff_band_h());
+                    let picture = |band: bool| {
+                        crate::raster::render(size, ppp, Some(&crate::app_fonts()), |ctx| {
+                            paint_band(ctx, &app.docs[0], false, (band, true));
+                        })
+                    };
+                    let (with, without) = (picture(true), picture(false));
+                    let ink = measure(&context(ppp), &app.docs[0], false);
+                    let row = |y: f32| (TOP * ppp + y).floor() as usize;
+                    for k in [3.0, 11.0, 20.0] {
+                        let x = ((LEFT + (k * g::px_per_sample() as f32).trunc()) * ppp) as usize;
+                        for y in row(ink.visors) - 1..row(ink.labels) - 1 {
+                            let (a, b) = (with.get(x, y), without.get(x, y));
+                            // (Two levels: the rounding of a pixel blended over another.)
+                            if a.iter().zip(b).any(|(&a, b)| a.abs_diff(b) > 2) {
+                                bad.push(format!("{dpi} dpi, area {percent} %, {ppp} px a point, sample {k}, {} rows from the visor's end: {a:?}, the visor alone {b:?}", y as i64 - row(ink.visors) as i64));
+                            }
+                        }
+                    }
+                })
+            });
+        }
+        assert!(bad.is_empty(), "{bad:#?}");
     }
 
     /// The same on the pixels: down the middle of a number and down an end tick there is a white row between the line,
@@ -10002,7 +10073,7 @@ pub(crate) mod band_tests {
                 crate::dpi::with_device(ppp, || {
                     let size = Vec2::new(LEFT + 24.0 * g::px_per_sample() as f32, TOP + g::diff_band_h());
                     let c = crate::raster::crisp(|| crate::raster::render(size, ppp, Some(&crate::app_fonts()), |ctx| {
-                        paint_band(ctx, &app.docs[0], false);
+                        paint_band(ctx, &app.docs[0], false, (true, false));
                     }));
                     // The runs of rows with ink among the columns `x0..x1` (points): each run's top and bottom edge, down
                     // to a point above the ruler's top line.

@@ -2996,7 +2996,7 @@ mod dump {
                 let ruler_top = plan.page_h - g::ruler_h();
                 Rect::from_min_max(Pos2::new(left, ruler_top - g::diff_band_h()), Pos2::new(plan.client_w, ruler_top))
             });
-            if let Err(e) = read_band(&out.shapes, 1.0, band).check(&format!("{dpi} dpi, area {percent} %, print at 100 % {at_100}")) {
+            if let Err(e) = read_band(&out.shapes, 1.0, band).check(&format!("{dpi} dpi, area {percent} %, print at 100 % {at_100}"), 1.0) {
                 panic!("{e}");
             }
         }
