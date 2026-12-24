@@ -4,8 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-/// The modules above the leaves: the application, the oscillogram view and the views.
-const UPPER: [&str; 3] = ["app", "lanes", "views"];
+/// The modules above the leaves: the application, the oscillogram view and the views; and `App`, which the root
+/// imports, so it can be named as `crate::App`.
+const UPPER: [&str; 4] = ["app", "lanes", "views", "App"];
 
 /// The leaf modules besides `widgets/` (every file of that folder is one).
 const LEAVES: [&str; 8] = ["raster.rs", "scene.rs", "vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
@@ -17,6 +18,12 @@ fn leaf_files() -> Vec<PathBuf> {
     files.sort();
     files.extend(LEAVES.iter().map(|f| src.join(f)));
     files
+}
+
+/// How many modules below the crate root a source file is: `a.rs` and `a/mod.rs` one, `a/b.rs` two.
+fn depth(file: &Path) -> usize {
+    let rel = file.strip_prefix(Path::new(env!("CARGO_MANIFEST_DIR")).join("src")).expect("a file under src");
+    rel.components().count() - usize::from(rel.ends_with("mod.rs"))
 }
 
 /// `src` without its comments and the contents of its string and character literals (a lifetime stays), so that
@@ -135,12 +142,14 @@ fn without_tests(code: &str) -> String {
     out
 }
 
-/// The tokens that matter for a path: identifiers and `::`, `{`, `}`, `,`, `;`.
+/// The tokens that matter for a path: identifiers (`r#name` as `name`) and `::`, `{`, `}`, `,`, `;`, `*`.
 fn tokens(code: &str) -> Vec<String> {
     let c: Vec<char> = code.chars().collect();
     let (mut out, mut i) = (Vec::new(), 0);
     while i < c.len() {
-        if c[i].is_alphanumeric() || c[i] == '_' {
+        if c[i] == 'r' && c.get(i + 1) == Some(&'#') && c.get(i + 2).is_some_and(|x| x.is_alphabetic() || *x == '_') {
+            i += 2;
+        } else if c[i].is_alphanumeric() || c[i] == '_' {
             let s = i;
             while i < c.len() && (c[i].is_alphanumeric() || c[i] == '_') {
                 i += 1;
@@ -150,7 +159,7 @@ fn tokens(code: &str) -> Vec<String> {
             out.push("::".into());
             i += 2;
         } else {
-            if matches!(c[i], '{' | '}' | ',' | ';') {
+            if matches!(c[i], '{' | '}' | ',' | ';' | '*') {
                 out.push(c[i].to_string());
             }
             i += 1;
@@ -159,77 +168,113 @@ fn tokens(code: &str) -> Vec<String> {
     out
 }
 
-/// The upper modules `src` (a file's text) names in its production code: `crate::app…`, `super::…::lanes…` and the
-/// members of a `crate::{…}` group, in the order found.
-fn upper_names(src: &str) -> Vec<String> {
+/// The upper modules `src` (a file's text, `depth` modules below the crate root) names in its production code, in the
+/// order found. A path starts at `crate` or at a chain of `self` / `super`; what follows it is a name or a `{…}` group.
+/// Reported: an upper name there, and, when the path is the crate root itself, a glob of it or another name for it
+/// (`as`), either of which brings the upper modules in unnamed.
+fn upper_names(src: &str, depth: usize) -> Vec<String> {
     let t = tokens(&without_tests(&code_only(src)));
+    let at = |k: usize| t.get(k).map_or("", String::as_str);
     let upper = |s: &str| UPPER.contains(&s);
     let mut found = Vec::new();
     for i in 0..t.len() {
-        let next = |k: usize| t.get(i + k).map(String::as_str);
-        if t[i] == "crate" && next(1) == Some("::") {
-            match next(2) {
-                Some(m) if upper(m) => found.push(format!("crate::{m}")),
-                // A group: its members at its own level.
-                Some("{") => {
-                    let mut depth = 0;
-                    for k in i + 2..t.len() {
-                        match t[k].as_str() {
-                            "{" => depth += 1,
-                            "}" => {
-                                depth -= 1;
-                                if depth == 0 {
-                                    break;
-                                }
+        if !matches!(at(i), "crate" | "self" | "super") || (i > 0 && at(i - 1) == "::") {
+            continue;
+        }
+        // `k`: the last keyword of the start; `supers`: how far up a chain goes.
+        let (mut k, mut supers) = (i, usize::from(at(i) == "super"));
+        while at(i) != "crate" && at(k + 1) == "::" && matches!(at(k + 2), "self" | "super") {
+            k += 2;
+            supers += usize::from(at(k) == "super");
+        }
+        let start = if at(i) == "crate" { "crate" } else { "super" };
+        if start == "super" && supers == 0 {
+            continue;
+        }
+        let root = start == "crate" || supers >= depth;
+        match (at(k + 1), at(k + 2)) {
+            ("as", _) if root => found.push(format!("{start} as")),
+            ("::", m) if upper(m) => found.push(format!("{start}::{m}")),
+            ("::", "*") if root => found.push(format!("{start}::*")),
+            // A group: its members at its own level.
+            ("::", "{") => {
+                let mut level = 0;
+                for j in k + 2..t.len() {
+                    let first = level == 1 && matches!(at(j - 1), "{" | ",");
+                    match at(j) {
+                        "{" => level += 1,
+                        "}" => {
+                            level -= 1;
+                            if level == 0 {
+                                break;
                             }
-                            m if depth == 1 && upper(m) && matches!(t[k - 1].as_str(), "{" | ",") => found.push(format!("crate::{{{m}}}")),
-                            _ => {}
                         }
+                        m if first && upper(m) => found.push(format!("{start}::{{{m}}}")),
+                        "*" if first && root => found.push(format!("{start}::{{*}}")),
+                        "self" if first && root && at(j + 1) == "as" => found.push(format!("{start}::{{self as}}")),
+                        _ => {}
                     }
                 }
-                _ => {}
             }
-        }
-        if t[i] == "super" && (i < 2 || t[i - 1] != "::") {
-            let mut k = i;
-            while t.get(k).map(String::as_str) == Some("super") && t.get(k + 1).map(String::as_str) == Some("::") {
-                k += 2;
-            }
-            if let Some(m) = t.get(k).filter(|m| upper(m)) {
-                found.push(format!("super::{m}"));
-            }
+            _ => {}
         }
     }
     found
 }
 
-/// The checker itself: it finds each way of naming an upper module, and nothing in comments, strings or tests.
+/// The checker itself: it finds the ways of naming an upper module listed here, and nothing in comments, strings or
+/// tests. The number is the file's depth: 1 for `raster.rs`, 2 for `widgets/dialog.rs`.
 #[test]
 fn the_check_finds_an_upper_module_named_in_code_only() {
-    for (src, want) in [
-        ("use crate::app::App;", vec!["crate::app"]),
-        ("fn f() { crate::lanes::scrollbar(ui); }", vec!["crate::lanes"]),
-        ("use crate::{dpi, views::outside};", vec!["crate::{views}"]),
-        ("use crate::{app as a, theme};", vec!["crate::{app}"]),
-        ("use super::super::views::is_floating_pane_layer;", vec!["super::views"]),
-        ("let x = crate :: app :: APP_TITLE;", vec!["crate::app"]),
-        ("#[cfg(test)]\nfn t() {}\nuse crate::app::Doc;", vec!["crate::app"]),
+    for (depth, src, want) in [
+        (1, "use crate::app::App;", vec!["crate::app"]),
+        (1, "fn f() { crate::lanes::scrollbar(ui); }", vec!["crate::lanes"]),
+        (1, "use crate::{dpi, views::outside};", vec!["crate::{views}"]),
+        (1, "use crate::{app as a, theme};", vec!["crate::{app}"]),
+        (2, "use super::super::views::is_floating_pane_layer;", vec!["super::views"]),
+        (1, "let x = crate :: app :: APP_TITLE;", vec!["crate::app"]),
+        (1, "#[cfg(test)]\nfn t() {}\nuse crate::app::Doc;", vec!["crate::app"]),
+        (1, "use super::{app::App, dpi};", vec!["super::{app}"]),
+        (2, "use super::super::{views::outside, dpi};", vec!["super::{views}"]),
+        (1, "use self::super::app::App;", vec!["super::app"]),
+        (1, "use crate::App;", vec!["crate::App"]),
+        (2, "use crate::{App, dpi};", vec!["crate::{App}"]),
+        (1, "use crate::*;", vec!["crate::*"]),
+        (1, "use crate::{dpi, *};", vec!["crate::{*}"]),
+        (1, "use super::*;", vec!["super::*"]),
+        (2, "use super::super::*;", vec!["super::*"]),
+        (1, "use crate as c;\nfn f() { c::app::f(); }", vec!["crate as"]),
+        (1, "use crate::{self as c};", vec!["crate::{self as}"]),
+        (1, "use super as c;", vec!["super as"]),
+        (2, "use super::super::{self as c};", vec!["super::{self as}"]),
+        (1, "let x = crate::r#app::APP_TITLE;", vec!["crate::app"]),
     ] {
-        assert_eq!(upper_names(src), want, "{src}");
+        assert_eq!(upper_names(src, depth), want, "{src}");
     }
-    for src in [
-        "// crate::app::App\nfn f() {}",
-        "/* crate::lanes /* nested */ crate::views */ fn f() {}",
-        "/// See [`crate::views::outside::FLASH`].\nconst A: u8 = 1;",
-        "let s = \"crate::app\"; let r = r#\"crate::lanes\"#;",
-        "#[cfg(test)]\nmod tests {\n    use crate::app::App;\n    fn f<'a>(x: &'a str) { let c = '{'; }\n}",
-        "#[cfg(test)]\nuse crate::lanes::Row;",
-        "fn f() {\n    #[cfg(test)]\n    let _ = crate::views::outside::viewport_id(7);\n}",
-        "use crate::{dpi, theme::{app, ACCENT}};",
-        "use crate::app_fonts; use crate::lanesize;",
-        "use crate::widgets::views;",
+    for (depth, src) in [
+        (1, "// crate::app::App\nfn f() {}"),
+        (1, "/* crate::lanes /* nested */ crate::views */ fn f() {}"),
+        (1, "/// See [`crate::views::outside::FLASH`].\nconst A: u8 = 1;"),
+        (1, "let s = \"crate::app\"; let r = r#\"crate::lanes\"#;"),
+        (1, "#[cfg(test)]\nmod tests {\n    use crate::app::App;\n    fn f<'a>(x: &'a str) { let c = '{'; }\n}"),
+        (1, "#[cfg(test)]\nuse crate::lanes::Row;"),
+        (1, "fn f() {\n    #[cfg(test)]\n    let _ = crate::views::outside::viewport_id(7);\n}"),
+        (1, "use crate::{dpi, theme::{app, ACCENT}};"),
+        (1, "use crate::app_fonts; use crate::lanesize;"),
+        (1, "use crate::widgets::views;"),
+        (1, "use super::{dpi, theme::{app, App}};"),
+        (2, "use super::*;"),
+        (2, "use super::{controls, *};"),
+        (2, "use super::super::dpi;"),
+        (1, "use self::app::f;"),
+        (1, "use self::*;"),
+        (1, "use crate::theme::*; use crate::{theme::*, dpi};"),
+        (1, "use crate::{self, dpi};"),
+        (1, "use crate::theme as app; use crate::{dpi as views};"),
+        (1, "pub(crate) fn f(a: u32, b: u32) -> u32 { a * b }"),
+        (1, "struct AppState; use crate::apple::App_;"),
     ] {
-        assert_eq!(upper_names(src), Vec::<String>::new(), "{src}");
+        assert_eq!(upper_names(src, depth), Vec::<String>::new(), "{src}");
     }
 }
 
@@ -243,7 +288,7 @@ fn the_widgets_and_the_leaf_modules_never_name_the_upper_modules() {
         .flat_map(|f| {
             let src = std::fs::read_to_string(f).unwrap_or_else(|e| panic!("{}: {e}", f.display()));
             let name = f.strip_prefix(Path::new(env!("CARGO_MANIFEST_DIR"))).unwrap_or(f).display().to_string();
-            upper_names(&src).into_iter().map(move |m| format!("{name} names {m}"))
+            upper_names(&src, depth(f)).into_iter().map(move |m| format!("{name} names {m}"))
         })
         .collect();
     assert!(bad.is_empty(), "{bad:#?}");
