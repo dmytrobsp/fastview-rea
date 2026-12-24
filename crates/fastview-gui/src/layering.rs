@@ -10,7 +10,7 @@ use std::path::{Path, PathBuf};
 const UPPER: [&str; 10] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "App"];
 
 /// The leaf modules besides `widgets/` (every file of that folder and of its subfolders is one).
-const LEAVES: [&str; 5] = ["oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
+const LEAVES: [&str; 6] = ["vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];
 
 /// The leaf files: every `.rs` under `widgets/`, and [`LEAVES`].
 fn leaf_files() -> Vec<PathBuf> {
@@ -241,7 +241,7 @@ fn upper_names(src: &str, depth: usize) -> Vec<String> {
 }
 
 /// The checker itself: it finds the ways of naming an upper module listed here, and nothing in comments, strings or
-/// tests. The number is the file's depth: 1 for `raster.rs`, 2 for `widgets/dialog.rs`.
+/// tests. The number is the file's depth: 1 for `dpi.rs`, 2 for `widgets/dialog.rs`.
 #[test]
 fn the_check_finds_an_upper_module_named_in_code_only() {
     for (depth, src, want) in [

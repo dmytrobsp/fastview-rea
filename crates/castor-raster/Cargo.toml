@@ -4,7 +4,7 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 authors.workspace = true
-description = "CASTOR's page description (scene), its CPU rasteriser and its vector walker, over egui alone"
+description = "CASTOR's page description (scene), its CPU rasteriser and its vector walker, over egui and a font parser"
 
 [features]
 # The tests' handles (`Canvas::get`, `Scene::rasterise`, the `Recorder` sink, the counters), for the tests of the crates

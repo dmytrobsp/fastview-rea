@@ -19,8 +19,8 @@ debug = "line-tables-only"
 opt-level = 2
 debug = false
 
-# The rasteriser and the vector walker (#489), where the printing and the pictures' tests spend their time: optimised in
-# debug and test builds alike (the key above does not reach our own crates). The release profile is its own.
+# The rasteriser and the vector walker (#489) at 3 in debug and test builds (the key above does not reach our own
+# crates); the test run showed no measurable gain from it (docs/agents/workflow.md). The release profile is its own.
 [profile.dev.package.castor-raster]
 opt-level = 3
 
