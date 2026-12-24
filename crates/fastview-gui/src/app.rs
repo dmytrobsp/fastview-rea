@@ -1062,11 +1062,15 @@ pub struct Doc {
     /// The station's, the recorder's and each channel's name as read (see
     /// [`RawName`]), in step with the channels (`Doc::ensure_name_raw`).
     pub name_raw: Vec<RawName>,
-    /// The record comment (`.hdr` text, `Command::HdrComment`) and its code page.
+    /// The record comment (`.hdr` text) and its code page. After the open only a paste writes them; the comment the user
+    /// types (`Command::HdrComment`) is `Comments/UserData` of the settings, read here at the next open.
     pub hdr: Option<String>,
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
     pub hdr_pasted: bool,
+    /// The `.hdr` file the last save wrote with a paste's summary, and its bytes: a save after the paste was undone
+    /// removes it when the record has no comment of its own (#519).
+    pub hdr_saved: Option<(std::path::PathBuf, Vec<u8>)>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1189,6 +1193,7 @@ impl Doc {
             hdr: None,
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
+            hdr_saved: None,
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -1877,7 +1882,7 @@ impl UndoStep {
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header, and the channels' groups. The lanes' heights and places are the lane
+/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights and places are the lane
 /// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
 /// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
 /// dropped with its channel comes back with this one (#414).
@@ -1898,6 +1903,12 @@ pub struct DocSnapshot {
     pub keys: Vec<String>,
     /// The members' names of the groups the channels are in (#517).
     pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
+    /// The record comment, its code page, whether a paste made it, and the settings' `Comments/Codepage`, which a save
+    /// of a pasted one rewrites (#519).
+    pub hdr: Option<String>,
+    pub hdr_cp: Encoding,
+    pub hdr_pasted: bool,
+    pub hdr_code: Option<String>,
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
@@ -1912,8 +1923,8 @@ impl DocSnapshot {
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            group_names,
-            // Of it the file names' keys; the rest of the tree is a settings load's.
+            group_names, hdr, hdr_cp, hdr_pasted,
+            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's.
             set,
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
             // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
@@ -1926,9 +1937,10 @@ impl DocSnapshot {
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _,
-            // What a paste writes beside the channels: the record comment, which its undo leaves as written (a known gap,
-            // #519), and the pasted lanes' offset in time (the merge bar zeroes it once no lane is pending).
-            hdr: _, hdr_cp: _, hdr_pasted: _, merge_offset: _,
+            // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
+            merge_offset: _,
+            // What the last save left on the disk, which an undo does not change.
+            hdr_saved: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
@@ -1956,6 +1968,10 @@ impl DocSnapshot {
             name_raw: name_raw.clone(),
             keys: set.keys.clone(),
             group_names: group_names.clone(),
+            hdr: hdr.clone(),
+            hdr_cp: *hdr_cp,
+            hdr_pasted: *hdr_pasted,
+            hdr_code: set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned(),
             loose_defs: loose_defs.clone(),
             def_order: def_order.clone(),
             dropped: Vec::new(),
@@ -1967,7 +1983,7 @@ impl DocSnapshot {
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, dropped: _,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _,
         } = self;
         d.osc = osc;
         d.chans = chans;
@@ -1981,6 +1997,21 @@ impl DocSnapshot {
         d.def_order = def_order;
         d.set.keys = keys;
         d.group_names = group_names;
+        // Only across a paste: when a save between other steps wrote a pasted comment's code page into the settings,
+        // their undo leaves it there.
+        if d.hdr_pasted != hdr_pasted {
+            match hdr_code {
+                Some(v) => d.set.tree.section_mut("Comments").set_str("Codepage", &v),
+                None => {
+                    if let Some(c) = d.set.tree.sections.get_mut("Comments") {
+                        c.attrs.remove("Codepage");
+                    }
+                }
+            }
+        }
+        d.hdr = hdr;
+        d.hdr_cp = hdr_cp;
+        d.hdr_pasted = hdr_pasted;
     }
 }
 
@@ -5475,7 +5506,8 @@ mod tests {
     }
 }
 
-/// What the undo of a record step has to give back beside the channels: their groups' member names (#517).
+/// What the undo of a record step has to give back beside the channels: their groups' member names (#517), the record
+/// comment a paste rewrites (#519).
 #[cfg(test)]
 mod undo_gap_tests {
     use super::*;
@@ -5718,6 +5750,147 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).set.keys, merged);
         app.active_doc_mut().unwrap().prune_groups();
         assert!(can_split(&mut app, ChanKey::Analog(3)));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The record comment as the document holds it.
+    fn comment(app: &App) -> (Option<String>, Encoding, bool) {
+        let d = doc(app);
+        (d.hdr.clone(), d.hdr_cp, d.hdr_pasted)
+    }
+
+    /// The files a save writes for the record comment: the `.hdr`, the `.set`'s `Comments/Codepage`.
+    fn saved(app: &mut App, dir: &Path) -> (Option<Vec<u8>>, Option<String>) {
+        assert!(app.save_active() && app.dlg.alert().is_none());
+        let mut t = fvb_core::recset::SetTree::default();
+        assert!(t.load_path(&dir.join("rec.set")));
+        (std::fs::read(dir.join("rec.hdr")).ok(), t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()))
+    }
+
+    /// A record comment in code page 866 (synthetic; the reader guesses the page from the letters).
+    fn oem_comment() -> Vec<u8> {
+        fvb_core::comtrade::encode_text("Коментар до запису: проба\r\nдругий рядок\r\n", Encoding::Cp866)
+    }
+
+    /// #519: a paste undone gives the record comment back with its code page and mark, the redo brings the summary; a
+    /// save after the undo writes what a save without the paste writes. For a record with a comment and without one.
+    #[test]
+    fn a_paste_undone_gives_the_record_comment_back() {
+        for (tag, own) in [("own", Some(oem_comment())), ("none", None)] {
+            let dir = temp_dir(&format!("hdr_{tag}"));
+            let mut app = opened(&dir, own.as_deref());
+            let before = comment(&app);
+            assert_eq!((before.0.is_some(), before.2), (own.is_some(), false), "{tag}");
+            if own.is_some() {
+                assert_eq!(before.1, Encoding::Cp866, "the reader's guess");
+            }
+            let unpasted = saved(&mut app, &dir);
+            assert_eq!(unpasted.0, own, "{tag}");
+            paste(&mut app, A0, A1);
+            let summary = comment(&app);
+            assert!(summary.2 && summary.0 != before.0);
+            app.undo();
+            assert_eq!(comment(&app), before, "{tag}: undone");
+            assert_eq!(saved(&mut app, &dir), unpasted, "{tag}: saved as if not pasted");
+            app.redo();
+            assert_eq!(comment(&app), summary, "{tag}: redone");
+            let again = saved(&mut app, &dir);
+            assert_eq!(again.1.as_deref(), Some("1"), "{tag}");
+            assert_eq!(again.0, doc(&app).hdr_file_bytes(), "{tag}: the summary's file");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #519: a save between the paste and its undo wrote the summary and its code page; after the undo the next save
+    /// writes the record's own again, and a record that had no comment has no `.hdr` left with the summary.
+    #[test]
+    fn a_paste_saved_and_undone_leaves_no_summary_behind() {
+        for (tag, own) in [("own", Some(oem_comment())), ("empty", Some(Vec::new())), ("none", None)] {
+            let dir = temp_dir(&format!("saved_{tag}"));
+            let mut app = opened(&dir, own.as_deref());
+            let before = comment(&app);
+            let unpasted = saved(&mut app, &dir);
+            paste(&mut app, A0, A1);
+            let pasted = saved(&mut app, &dir);
+            assert!(pasted.0.is_some() && pasted.0 != own && pasted.1.as_deref() == Some("1"), "{tag}");
+            let print = doc(&app).settings_print();
+            app.undo();
+            assert_eq!(comment(&app), before, "{tag}");
+            app.track_settings();
+            assert!(doc(&app).set.modified, "{tag}: the file holds the paste, the record does not");
+            app.redo();
+            assert_eq!(doc(&app).settings_print(), print, "{tag}: the redo is the saved state");
+            app.undo();
+            assert_eq!(saved(&mut app, &dir), unpasted, "{tag}: saved as if not pasted");
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #519: the save removes only the summary it wrote itself: a `.hdr` changed since then stays.
+    #[test]
+    fn a_comment_file_changed_by_another_hand_is_not_removed() {
+        let dir = temp_dir("foreign");
+        let mut app = opened(&dir, None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, &dir);
+        std::fs::write(dir.join("rec.hdr"), "a note of the user's").unwrap();
+        app.undo();
+        assert_eq!(saved(&mut app, &dir).0.as_deref(), Some(b"a note of the user's".as_slice()));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #519: two pastes, each merged: the merge's own undo point keeps the comment of its paste, each paste's undo gives
+    /// back the comment from before it, and the redos bring the summaries in order.
+    #[test]
+    fn two_pastes_undone_give_back_each_comment() {
+        for own in [Some(oem_comment()), None] {
+            let dir = temp_dir(if own.is_some() { "two_own" } else { "two_none" });
+            let mut app = opened(&dir, own.as_deref());
+            let before = comment(&app);
+            paste(&mut app, A0, A1);
+            let first = comment(&app);
+            app.merge_records();
+            assert_eq!(comment(&app), first, "the merge leaves the comment");
+            paste(&mut app, A2, A1);
+            let second = comment(&app);
+            assert_ne!(second.0, first.0, "a summary of the summary");
+            app.undo();
+            assert_eq!(comment(&app), first, "the second paste undone");
+            app.undo();
+            assert_eq!(comment(&app), first, "the merge undone: the pasted channels are still there");
+            app.undo();
+            assert_eq!(comment(&app), before, "the first paste undone");
+            app.redo();
+            assert_eq!(comment(&app), first);
+            app.redo();
+            app.redo();
+            assert_eq!(comment(&app), second);
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
+    /// #519: the comment the user types («Коментарі») is the settings' `Comments/UserData`, not the text a paste
+    /// rewrites: typed after the paste it stays when the paste, or another step, is undone, and is what a save keeps.
+    #[test]
+    fn a_comment_typed_after_the_paste_survives_its_undo() {
+        let dir = temp_dir("typed");
+        let mut app = opened(&dir, Some(&oem_comment()));
+        let before = comment(&app);
+        paste(&mut app, A0, A1);
+        app.open_hdr_comment();
+        let mut st = app.dlg.hdr_edit.take().expect("the comment dialog");
+        st.text = "typed".into();
+        app.active_doc_mut().unwrap().set.tree.section_mut("Comments").set_str("UserData", &st.text);
+        bold(&mut app, A0);
+        app.undo();
+        assert!(doc(&app).hdr_pasted, "the other step's undo leaves the summary");
+        app.undo();
+        let typed = |app: &App| doc(app).set.tree.section("Comments").unwrap().get_str("UserData", "");
+        assert_eq!((comment(&app), typed(&app).as_str()), (before, "typed"));
+        saved(&mut app, &dir);
+        app.close_doc_now(0);
+        open(&mut app, &dir.join("rec.cfg"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
         let _ = std::fs::remove_dir_all(&dir);
     }
 }

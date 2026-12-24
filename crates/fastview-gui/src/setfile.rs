@@ -1278,9 +1278,7 @@ impl App {
             }
         }
         if kind == ".cfg" {
-            if let Some(b) = d.hdr_file_bytes() {
-                std::fs::write(target.with_extension("hdr"), b).map_err(|e| e.to_string())?;
-            }
+            self.docs[di].save_hdr(target.with_extension("hdr"))?;
         }
         let d = &mut self.docs[di];
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
@@ -1671,6 +1669,24 @@ impl Doc {
             codepage: self.codepage,
             cp_raw: self.cp_raw,
         }
+    }
+}
+
+impl Doc {
+    /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back the
+    /// summary of a paste undone since the last save wrote it there (#519), else the next open would read it as the
+    /// record's comment; a file changed since then stays.
+    fn save_hdr(&mut self, file: std::path::PathBuf) -> Result<(), String> {
+        if let Some(b) = self.hdr_file_bytes() {
+            std::fs::write(&file, &b).map_err(|e| e.to_string())?;
+            self.hdr_saved = self.hdr_pasted.then_some((file, b));
+        } else if self.hdr_saved.as_ref().is_some_and(|(f, b)| *f == file && std::fs::read(f).is_ok_and(|now| now == *b)) {
+            // An empty comment file the record was opened with is empty again.
+            let back = if self.hdr.is_some() { std::fs::write(&file, []) } else { std::fs::remove_file(&file) };
+            back.map_err(|e| e.to_string())?;
+            self.hdr_saved = None;
+        }
+        Ok(())
     }
 }
 
