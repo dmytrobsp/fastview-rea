@@ -14,7 +14,7 @@ pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
 mod groups;
-use groups::{Chrome, DockUi, FrameGeo, MdiUi, ViewDrags};
+use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -2061,10 +2061,8 @@ pub struct App {
     pub mdi: MdiUi,
     /// The main window's own parts: keytips, status bar, focus, caption, placement.
     pub chrome: Chrome,
-
-    // formula editor
-    /// «Додати нову формулу» while open.
-    pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
+    /// The dialogs that are open.
+    pub dialogs: DialogSlots,
 
     // analysis
     pub analysis_tab: AnalysisTab,
@@ -2082,14 +2080,9 @@ pub struct App {
     pub store: crate::persist::Store,
     pub persist: bool,
 
-    // dialogs / panels
-    pub show_about: bool,
-    pub show_file_params: bool,
-    pub show_channel_map: bool,
-    pub show_settings: bool,
+    // files
     pub encoding: Encoding,
     pub explorer_dir: std::path::PathBuf,
-    pub comment_edit: Option<CommentEdit>,
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
 
@@ -2110,8 +2103,6 @@ pub struct App {
     /// view, the frequency / vector / circle diagram); [`App::finish_drag_cursor`]
     /// applies it, "no-drop" where nothing set it (#73).
     pub drag_cursor: Option<egui::CursorIcon>,
-    /// The «Вікна» dialog (the list of open documents), when open.
-    pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
     /// The merge bar (shown after a paste).
@@ -2120,8 +2111,6 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
-    /// «Провідник», the modal finder.
-    pub finder: Option<crate::finder::Finder>,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2132,16 +2121,6 @@ pub struct App {
     pub lane_menu_serial: u64,
     /// A press that dismissed the menu is swallowed until the button is up.
     pub lane_menu_eat: bool,
-    /// The channel colour dialog, initialised from the first
-    /// selected channel and applied to every selected channel on OK.
-    pub color_dialog: Option<egui::Color32>,
-    /// What the open colour dialog colours: the curve or the name's text (design §3.1).
-    pub color_target: ColorTarget,
-    /// The screen and the mouse capture behind that dialog's «Вибір...» (a test feeds its own).
-    pub screen: Box<dyn crate::eyedrop::ScreenSource>,
-    /// A dialog window was up last frame: the dialogs are all modal, so the
-    /// main window takes no pointer or key input.
-    pub modal_up: bool,
     /// An `Event::Paste` came since Ctrl+V was last let go.
     pub paste_announced: bool,
     /// Commands from a menu that open a system file dialog, run in a
@@ -2151,8 +2130,6 @@ pub struct App {
     /// Diagrams gone and not yet followed by the egui state (#426), each with the panes as they were: the state of
     /// their groups follows the renumbered panes in `run_deferred`, right after the removal ([`App::renumber_ui`]).
     pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
-    /// The system dialog in progress (#190): [`crate::sysdlg`].
-    pub sysdlg: Option<crate::sysdlg::Pending>,
     /// Dialogs and bars of `chandlg` / `recdlg`.
     pub dlg: crate::recdlg::DialogState,
 
@@ -2322,7 +2299,7 @@ impl App {
             dock: Default::default(),
             mdi: Default::default(),
             chrome: Default::default(),
-            formula_dlg: None,
+            dialogs: Default::default(),
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
             quick_shown: [false; 6],
@@ -2331,22 +2308,15 @@ impl App {
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
-            show_about: false,
-            show_file_params: false,
-            show_channel_map: false,
-            show_settings: false,
             encoding: Encoding::Cp1251,
             explorer_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-            comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
             area_zoom: 1.0,
             xscale_pref: None,
             view_pointer: None,
             drag_cursor: None,
-            windows_dlg: None,
             next_serial: 1,
-            finder: None,
             loading: Vec::new(),
             mru: Vec::new(),
             merge: None,
@@ -2354,14 +2324,9 @@ impl App {
             lane_menu: None,
             lane_menu_serial: 0,
             lane_menu_eat: false,
-            color_dialog: None,
-            color_target: ColorTarget::Curve,
-            screen: crate::eyedrop::system(),
-            modal_up: false,
             paste_announced: false,
             deferred: Vec::new(),
             pane_renumbers: Vec::new(),
-            sysdlg: None,
             dlg: Default::default(),
             status: String::new(),
             instance: None,
@@ -2620,12 +2585,12 @@ impl App {
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
-            Command::FileParams => self.show_file_params = true,
-            Command::ChannelMap => self.show_channel_map = true,
-            Command::About => self.show_about = true,
+            Command::FileParams => self.dialogs.show_file_params = true,
+            Command::ChannelMap => self.dialogs.show_channel_map = true,
+            Command::About => self.dialogs.show_about = true,
             Command::Settings => {
                 self.reload_user_languages();
-                self.show_settings = true;
+                self.dialogs.show_settings = true;
             }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
@@ -4899,11 +4864,11 @@ mod tests {
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0)]);
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.dialogs.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
+        assert!(app.dialogs.color_dialog.is_none(), "Enter accepted the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -4911,12 +4876,12 @@ mod tests {
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
         let mut app = demo_app();
-        app.show_file_params = true;
+        app.dialogs.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         crate::app::stale_flags::make(&mut app);
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        assert!(!app.dialogs.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -4939,20 +4904,20 @@ mod tests {
         app.docs[0].set.modified = false;
         let k = 300;
         let plain = app.docs[0].computed[0].samples[k];
-        app.show_file_params = true;
+        app.dialogs.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         // The choice left as it is: nothing stored, nothing recomputed.
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        assert!(!app.dialogs.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
         // The Hz channel picked (item 1 after «Не коригувати»).
-        app.show_file_params = true;
+        app.dialogs.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params);
+        assert!(!app.dialogs.show_file_params);
         assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
         assert!(app.docs[0].set.modified, "the document marked modified");
         assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
@@ -5200,12 +5165,12 @@ mod tests {
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
         let mut app = demo_app();
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.dialogs.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let mut raw = egui::RawInput::default();
         raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
         let _ = egui::Context::default().run(raw, |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none());
+        assert!(app.dialogs.color_dialog.is_none());
         assert!(crate::app::stale_flags::swept(&app));
     }
 

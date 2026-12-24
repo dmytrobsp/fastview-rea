@@ -238,7 +238,7 @@ impl App {
     /// (`None`: cancelled). One dialog at a time: a second request while one
     /// is up is dropped (the first holds the window's input).
     pub fn pick(&mut self, job: Job, then: impl FnOnce(&mut App, &egui::Context, Picked) + 'static) {
-        if self.sysdlg.is_some() {
+        if self.dialogs.sysdlg.is_some() {
             return;
         }
         // The print window and the page setup reach the program through a pointer: never from inside a frame.
@@ -252,23 +252,23 @@ impl App {
         };
         #[cfg(not(test))]
         let runner: Box<dyn FnOnce() -> Picked + Send> = Box::new(move || run(job));
-        self.sysdlg = Some(Pending { rx: start(runner, in_frame_ok), then: Box::new(then) });
+        self.dialogs.sysdlg = Some(Pending { rx: start(runner, in_frame_ok), then: Box::new(then) });
     }
 
     /// A system dialog is up (its worker has not answered yet).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn sysdlg_busy(&self) -> bool {
-        self.sysdlg.is_some()
+        self.dialogs.sysdlg.is_some()
     }
 
     /// Called every frame: runs the continuation of a dialog that ended.
     pub fn poll_sysdlg(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.sysdlg.take() else { return };
+        let Some(p) = self.dialogs.sysdlg.take() else { return };
         match p.rx.try_recv() {
             Ok(r) => (p.then)(self, ctx, r),
             // The worker died without an answer: as a cancel.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => (p.then)(self, ctx, None),
-            Err(std::sync::mpsc::TryRecvError::Empty) => self.sysdlg = Some(p),
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.dialogs.sysdlg = Some(p),
         }
     }
 }
@@ -401,7 +401,7 @@ mod tests {
         app.docs.iter_mut().find(|d| d.serial == b).unwrap().set.modified = true;
         app.open_windows_dialog();
         {
-            let dlg = app.windows_dlg.as_mut().unwrap();
+            let dlg = app.dialogs.windows_dlg.as_mut().unwrap();
             dlg.closing = vec![b, a];
             dlg.refresh = true;
         }

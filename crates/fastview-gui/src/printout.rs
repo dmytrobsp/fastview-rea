@@ -710,7 +710,7 @@ impl App {
     /// press in the oscillogram view takes it back (copy follows the
     /// focus).
     pub fn track_copy_focus(&mut self, ctx: &egui::Context) {
-        if self.modal_up {
+        if self.dialogs.modal_up {
             return;
         }
         let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { crate::lanes::press_pos(i) } else { None }) else { return };
@@ -790,7 +790,7 @@ impl App {
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
         let own_list = self.mdi.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
-        if self.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
+        if self.dialogs.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
             ctx.memory_mut(|m| m.surrender_focus(owner));
             return;
         }

@@ -1352,8 +1352,8 @@ impl App {
         // The colour dialog for that one channel's curve or name; its OK is one undo step (as the menu's), none when
         // the colour stays.
         if let Some((target, col)) = pick_colour {
-            self.color_target = target;
-            self.color_dialog = Some(col);
+            self.dialogs.color_target = target;
+            self.dialogs.color_dialog = Some(col);
         }
         if toggled {
             st.formatting = !st.formatting;
@@ -2131,15 +2131,15 @@ mod ui_tests {
         h.app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Digital(0)].into_iter().collect();
         let undo0 = h.app.docs[0].undo.len();
         h.click(ch_cell(h.ch_origin(), None, NAME_COLOR_COL));
-        assert!(h.app.color_dialog.is_none(), "the header opens nothing");
+        assert!(h.app.dialogs.color_dialog.is_none(), "the header opens nothing");
         h.click(ch_cell(h.ch_origin(), Some(1), NAME_COLOR_COL));
-        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(own), crate::app::ColorTarget::NameOf(ChanKey::Analog(1))), "the dialog on Ub's own colour");
+        assert_eq!((h.app.dialogs.color_dialog, h.app.dialogs.color_target), (Some(own), crate::app::ColorTarget::NameOf(ChanKey::Analog(1))), "the dialog on Ub's own colour");
         let new = Color32::from_rgb(200, 0, 100);
-        h.app.color_dialog = Some(new);
+        h.app.dialogs.color_dialog = Some(new);
         let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let app = &mut h.app;
         let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
-        assert!(h.app.color_dialog.is_none(), "accepted");
+        assert!(h.app.dialogs.color_dialog.is_none(), "accepted");
         let d = &h.app.docs[0];
         assert_eq!(d.name_color_of(ChanKey::Analog(1)), new);
         assert_eq!((d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Digital(0))), (crate::app::NAME_COLOR, crate::app::NAME_COLOR), "the selected channels keep theirs");
@@ -2153,11 +2153,11 @@ mod ui_tests {
 
     /// The colour dialog's OK on `col` (Enter), as the dialog the cell opened shows it.
     fn colour_ok(h: &mut Harness, col: Color32) {
-        h.app.color_dialog = Some(col);
+        h.app.dialogs.color_dialog = Some(col);
         let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
         let app = &mut h.app;
         let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
-        assert!(h.app.color_dialog.is_none(), "accepted");
+        assert!(h.app.dialogs.color_dialog.is_none(), "accepted");
     }
 
     /// #469: the curve-colour column (9, before the name colour's) shows the colour each curve is drawn in — the
@@ -2183,11 +2183,11 @@ mod ui_tests {
         assert_eq!(CURVE_COLOR_COL + 1, NAME_COLOR_COL, "the curve colour before the name colour");
         h.app.docs[0].set.modified = false;
         h.click(ch_cell(h.ch_origin(), None, CURVE_COLOR_COL));
-        assert!(h.app.color_dialog.is_none(), "the header opens nothing");
+        assert!(h.app.dialogs.color_dialog.is_none(), "the header opens nothing");
         assert_eq!((h.app.docs[0].undo.len(), h.app.docs[0].set.modified), (undo0, false), "and changes nothing");
         // An analog channel: the dialog on its automatic colour; the OK as the menu's.
         h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
-        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(auto), crate::app::ColorTarget::CurveOf(ChanKey::Analog(1))), "the dialog on Ub's curve colour");
+        assert_eq!((h.app.dialogs.color_dialog, h.app.dialogs.color_target), (Some(auto), crate::app::ColorTarget::CurveOf(ChanKey::Analog(1))), "the dialog on Ub's curve colour");
         let new = Color32::from_rgb(200, 0, 100);
         // The same record recoloured through the channel menu's OK.
         let mut menu_app = Harness::new().app;
@@ -2207,19 +2207,19 @@ mod ui_tests {
         assert!(h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.rect == swatch && r.fill == new)), "the swatch in the new colour");
         // The same colour again: no step.
         h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
-        assert_eq!(h.app.color_dialog, Some(new));
+        assert_eq!(h.app.dialogs.color_dialog, Some(new));
         colour_ok(&mut h, new);
         assert_eq!(h.app.docs[0].undo.len(), undo0 + 1, "no step for the same colour");
         // A discrete channel: its bar colour (black until it has one), then the bar recoloured.
         h.click(ch_cell(h.ch_origin(), Some(trip), CURVE_COLOR_COL));
-        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(crate::app::NAME_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
+        assert_eq!((h.app.dialogs.color_dialog, h.app.dialogs.color_target), (Some(crate::app::NAME_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
         let blue = Color32::from_rgb(10, 60, 200);
         colour_ok(&mut h, blue);
         assert_eq!((h.app.docs[0].dig(0).color, h.app.docs[0].bar_color_of(ChanKey::Digital(0))), (Some(blue), blue), "the bar's colour");
         assert_eq!(h.app.docs[0].undo.len(), undo0 + 2);
         // A formula channel: its own colour.
         h.click(ch_cell(h.ch_origin(), Some(x), CURVE_COLOR_COL));
-        assert_eq!((h.app.color_dialog, h.app.color_target), (Some(Color32::RED), crate::app::ColorTarget::CurveOf(ChanKey::Computed(0))));
+        assert_eq!((h.app.dialogs.color_dialog, h.app.dialogs.color_target), (Some(Color32::RED), crate::app::ColorTarget::CurveOf(ChanKey::Computed(0))));
         let green = Color32::from_rgb(0, 150, 0);
         colour_ok(&mut h, green);
         assert_eq!((h.app.docs[0].computed[0].color, h.app.docs[0].computed[0].custom_color), (green, true));
@@ -2424,14 +2424,14 @@ mod ui_tests {
                 let (was, undo0) = (fields(&h.app.docs[0]), h.app.docs[0].undo.len());
                 if via_menu {
                     h.app.docs[0].selection = [k].into_iter().collect();
-                    h.app.color_target = crate::app::ColorTarget::Curve;
-                    h.app.color_dialog = h.app.docs[0].first_selected_color();
+                    h.app.dialogs.color_target = crate::app::ColorTarget::Curve;
+                    h.app.dialogs.color_dialog = h.app.docs[0].first_selected_color();
                 } else {
                     let row = grid.iter().position(|&r| r == DlgRow::Chan(k)).expect("a row");
                     h.click(ch_cell(h.ch_origin(), Some(row), CURVE_COLOR_COL));
                 }
-                if h.app.color_dialog != Some(shown) {
-                    failures.push(format!("{at}: the dialog on {:?}, not on the colour shown {shown:?}", h.app.color_dialog));
+                if h.app.dialogs.color_dialog != Some(shown) {
+                    failures.push(format!("{at}: the dialog on {:?}, not on the colour shown {shown:?}", h.app.dialogs.color_dialog));
                 }
                 colour_ok(&mut h, shown);
                 let d = &h.app.docs[0];

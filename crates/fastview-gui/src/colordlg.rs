@@ -81,11 +81,11 @@ impl App {
     /// gives the new colour to every selected channel.
     pub fn color_window(&mut self, ctx: &egui::Context) {
         let key = egui::Id::new("fv_color_state");
-        let Some(current) = self.color_dialog else {
+        let Some(current) = self.dialogs.color_dialog else {
             // The dialog went away (a document closed, say) in the middle of
             // a pick: the capture goes back.
             if ctx.data(|d| d.get_temp::<ColorState>(key)).is_some_and(|st| st.pick.is_some()) {
-                self.screen.release();
+                self.dialogs.screen.release();
             }
             ctx.data_mut(|d| d.remove::<ColorState>(key));
             return;
@@ -95,12 +95,12 @@ impl App {
         // colour follows the screen pixel under the pointer until a click,
         // Enter or Esc, read from this window's own input events.
         if let Some(mut e) = st.pick {
-            self.screen.show_cursor();
-            self.screen.keep_capture();
+            self.dialogs.screen.show_cursor();
+            self.dialogs.screen.keep_capture();
             ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
             ctx.request_repaint();
             let evs = eyedrop::input_events(&ctx.input(|i| i.events.clone()));
-            match e.step(&evs, self.screen.pixel(), st.new, self.screen.capture_lost() || self.screen.displaced()) {
+            match e.step(&evs, self.dialogs.screen.pixel(), st.new, self.dialogs.screen.capture_lost() || self.dialogs.screen.displaced()) {
                 Step::Preview(c) => {
                     st.new = c;
                     st.pick = Some(e);
@@ -108,7 +108,7 @@ impl App {
                 Step::Done(c) | Step::Restore(c) => {
                     st.new = c;
                     st.pick = None;
-                    self.screen.release();
+                    self.dialogs.screen.release();
                 }
             }
             // Every key but the two that steer the mode is dropped, and
@@ -121,7 +121,7 @@ impl App {
             });
         }
         // «Вибір...» stays enabled during the pick (the shield stops clicks on it).
-        let can_pick = self.screen.available();
+        let can_pick = self.dialogs.screen.available();
         let mut open = true;
         let mut done: Option<bool> = None;
         let mut start_pick = false;
@@ -261,14 +261,14 @@ impl App {
         // The mode starts here (the button's click) with the capture taken;
         // a dialog that ends this frame hands it back at once.
         if start_pick {
-            self.screen.capture();
+            self.dialogs.screen.capture();
         }
         if (done.is_some() || !open) && st.pick.is_some() {
-            self.screen.release();
+            self.dialogs.screen.release();
         }
         match done {
             Some(true) => {
-                let target = self.color_target;
+                let target = self.dialogs.color_target;
                 if let Some(d) = self.active_doc_mut() {
                     // One undo step when the OK changes a colour, none when it changes nothing.
                     let before = App::snapshot_of_doc(d);
@@ -285,18 +285,18 @@ impl App {
                 }
                 // The dialog ends in the refresh-all, whatever it returned.
                 self.refresh_blocks();
-                self.color_dialog = None;
+                self.dialogs.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));
             }
             Some(false) => {
                 self.refresh_blocks();
-                self.color_dialog = None;
+                self.dialogs.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));
             }
             None if open => ctx.data_mut(|d| d.insert_temp(key, st)),
             None => {
                 self.refresh_blocks();
-                self.color_dialog = None;
+                self.dialogs.color_dialog = None;
                 ctx.data_mut(|d| d.remove::<ColorState>(key));
             }
         }
@@ -467,9 +467,9 @@ mod tests {
     /// An app with the dialog open and the pick mode running over `Fake`.
     fn picking() -> (App, egui::Context, Rc<RefCell<Log>>) {
         let mut app = App::new();
-        app.color_dialog = Some(Color32::from_rgb(1, 2, 3));
+        app.dialogs.color_dialog = Some(Color32::from_rgb(1, 2, 3));
         let log = Rc::new(RefCell::new(Log { pixel: Some(SEEN), ..Log::default() }));
-        app.screen = Box::new(Fake(log.clone()));
+        app.dialogs.screen = Box::new(Fake(log.clone()));
         let ctx = egui::Context::default();
         ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_color_state"), ColorState { new: START, spectrum: false, pick: Some(Eyedrop::new(START)) }));
         (app, ctx, log)
@@ -508,7 +508,7 @@ mod tests {
         for (k, want) in [(egui::Key::Enter, SEEN), (egui::Key::Escape, START)] {
             let (mut app, ctx, log) = picking();
             frame(&mut app, &ctx, vec![key(k)]);
-            assert!(app.color_dialog.is_some(), "{k:?}: the dialog stays");
+            assert!(app.dialogs.color_dialog.is_some(), "{k:?}: the dialog stays");
             let st = state(&ctx).unwrap();
             assert!(st.pick.is_none(), "{k:?}: the pick ended");
             assert_eq!(st.new, want, "{k:?}");
@@ -524,7 +524,7 @@ mod tests {
         for evs in [vec![button(B::Primary, true), button(B::Primary, false)], vec![button(B::Secondary, true)]] {
             let (mut app, ctx, log) = picking();
             frame(&mut app, &ctx, evs);
-            assert!(app.color_dialog.is_some());
+            assert!(app.dialogs.color_dialog.is_some());
             let st = state(&ctx).unwrap();
             assert!(st.pick.is_none());
             assert_eq!(st.new, SEEN);
@@ -588,7 +588,7 @@ mod tests {
     #[test]
     fn closing_the_dialog_mid_pick_releases_the_capture() {
         let (mut app, ctx, log) = picking();
-        app.color_dialog = None;
+        app.dialogs.color_dialog = None;
         frame(&mut app, &ctx, vec![]);
         assert_eq!(log.borrow().released, 1);
         assert!(state(&ctx).is_none());

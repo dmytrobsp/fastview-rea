@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, CopyFocus, PaneId, PaneMap, RectZoom, TabAuto};
+use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom, TabAuto};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -344,6 +344,55 @@ impl Default for Chrome {
             min_size_ppp: 0.0,
             placement_px: None,
             frame_normal: None,
+        }
+    }
+}
+
+/// Which dialogs are open, and the state of the ones without a home of their own. The dialogs of `recdlg` and `chandlg`
+/// keep theirs in `App::dlg`, the diagrams' in `App::diag`, the printing's in `App::print`.
+pub struct DialogSlots {
+    /// A dialog window was up last frame: the dialogs are all modal, so the
+    /// main window takes no pointer or key input.
+    pub modal_up: bool,
+    pub show_about: bool,
+    pub show_file_params: bool,
+    pub show_channel_map: bool,
+    pub show_settings: bool,
+    /// The comment whose text is being edited.
+    pub comment_edit: Option<CommentEdit>,
+    /// «Додати нову формулу» while open.
+    pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
+    /// The «Вікна» dialog (the list of open documents), when open.
+    pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
+    /// «Провідник», the modal finder.
+    pub finder: Option<crate::finder::Finder>,
+    /// The channel colour dialog, initialised from the first
+    /// selected channel and applied to every selected channel on OK.
+    pub color_dialog: Option<egui::Color32>,
+    /// What the open colour dialog colours: the curve or the name's text (design §3.1).
+    pub color_target: ColorTarget,
+    /// The screen and the mouse capture behind that dialog's «Вибір...» (a test feeds its own).
+    pub screen: Box<dyn crate::eyedrop::ScreenSource>,
+    /// The system dialog in progress (#190): [`crate::sysdlg`].
+    pub sysdlg: Option<crate::sysdlg::Pending>,
+}
+
+impl Default for DialogSlots {
+    fn default() -> Self {
+        DialogSlots {
+            modal_up: false,
+            show_about: false,
+            show_file_params: false,
+            show_channel_map: false,
+            show_settings: false,
+            comment_edit: None,
+            formula_dlg: None,
+            windows_dlg: None,
+            finder: None,
+            color_dialog: None,
+            color_target: ColorTarget::Curve,
+            screen: crate::eyedrop::system(),
+            sysdlg: None,
         }
     }
 }
