@@ -525,13 +525,8 @@ pub const LANE_H_MAX: f32 = 650.0;
 mod tests {
     use super::*;
     use crate::app::{ChanKey, Command};
+    use crate::testkit::{demo_app, key_input};
     use eframe::egui::{self, Color32};
-
-    fn demo() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
-        app
-    }
 
     fn doc(app: &App) -> &Doc {
         app.active_doc().unwrap()
@@ -544,7 +539,7 @@ mod tests {
 
     #[test]
     fn minus_a_hides_every_analog_lane_and_shows_exactly_them_again() {
-        let mut app = demo();
+        let mut app = demo_app();
         let na = doc(&app).osc.analog.len();
         assert!(na > 2);
         app.active_doc_mut().unwrap().chans[1].visible = false;
@@ -564,7 +559,7 @@ mod tests {
 
     #[test]
     fn minus_a_forgets_its_memory_when_visibility_changed_by_other_means() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().chans[1].visible = false;
         app.dispatch(Command::HideLanes(HideKind::Analog));
         // A formula channel made by other means (hidden, so the button stays checked) changes the lanes.
@@ -577,7 +572,7 @@ mod tests {
 
     #[test]
     fn minus_a_does_not_touch_pending_pasted_lanes() {
-        let mut app = demo();
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let mut c = crate::app::Computed::new("p".into(), crate::merge_ui::PENDING.into(), vec![0.0; 4], Color32::RED);
         c.visible = true;
@@ -590,7 +585,7 @@ mod tests {
 
     #[test]
     fn minus_a_takes_computed_channels_too() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
         assert!(doc(&app).computed.iter().any(|c| c.visible));
         app.dispatch(Command::HideLanes(HideKind::Analog));
@@ -601,7 +596,7 @@ mod tests {
 
     #[test]
     fn minus_d_toggles_the_discrete_lanes() {
-        let mut app = demo();
+        let mut app = demo_app();
         let cmd = Command::HideLanes(HideKind::Digital);
         assert!(app.is_enabled(&cmd));
         {
@@ -628,7 +623,7 @@ mod tests {
         for k in [HideKind::Analog, HideKind::Digital, HideKind::Unchanged] {
             assert!(!app.is_enabled(&Command::HideLanes(k)), "no record open");
         }
-        let mut app = demo();
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.digital.clear();
         d.digital_visible.clear();
@@ -659,7 +654,7 @@ mod tests {
 
     #[test]
     fn minus_c_hides_flat_analog_and_discrete_lanes_and_shows_them_again() {
-        let mut app = demo();
+        let mut app = demo_app();
         flatten(&mut app, 2);
         let cmd = Command::HideLanes(HideKind::Unchanged);
         let flat_digital: Vec<usize> = {
@@ -684,7 +679,7 @@ mod tests {
 
     #[test]
     fn minus_c_is_unchecked_once_a_hidden_lane_is_shown_by_other_means() {
-        let mut app = demo();
+        let mut app = demo_app();
         flatten(&mut app, 2);
         let cmd = Command::HideLanes(HideKind::Unchanged);
         app.dispatch(cmd.clone());
@@ -697,7 +692,7 @@ mod tests {
     /// instead of pointing at other lanes (final review, minor 6).
     #[test]
     fn minus_c_memory_is_dropped_when_channels_are_removed() {
-        let mut app = demo();
+        let mut app = demo_app();
         let cmd = Command::HideLanes(HideKind::Unchanged);
         {
             let d = app.active_doc_mut().unwrap();
@@ -718,7 +713,7 @@ mod tests {
 
     #[test]
     fn minus_c_takes_a_group_only_when_every_member_is_flat() {
-        let mut app = demo();
+        let mut app = demo_app();
         flatten(&mut app, 2);
         {
             let d = app.active_doc_mut().unwrap();
@@ -738,7 +733,7 @@ mod tests {
 
     #[test]
     fn zoom_y_with_a_selection_scales_only_the_selected_lanes() {
-        let mut app = demo();
+        let mut app = demo_app();
         let y = doc(&app).y_analog;
         let before: Vec<f32> = (0..4).map(|i| lane_h(&app, i)).collect();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
@@ -755,7 +750,7 @@ mod tests {
 
     #[test]
     fn zoom_y_without_a_selection_changes_the_documents_height_and_keeps_factors() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::ZoomY(true));
         let f = doc(&app).height_factor(ChanKey::Analog(1)).unwrap();
@@ -768,7 +763,7 @@ mod tests {
 
     #[test]
     fn a_selected_digital_lane_alone_leaves_the_documents_height_rule() {
-        let mut app = demo();
+        let mut app = demo_app();
         let y = doc(&app).y_analog;
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Digital(0));
         app.dispatch(Command::ZoomY(true));
@@ -777,7 +772,7 @@ mod tests {
 
     #[test]
     fn lane_height_steps_stop_at_todays_limits() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         for _ in 0..30 {
             app.dispatch(Command::ZoomY(true));
@@ -797,7 +792,7 @@ mod tests {
 
     #[test]
     fn reset_clears_the_selected_lanes_factors_only() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1)]);
         app.dispatch(Command::ZoomY(true));
         app.active_doc_mut().unwrap().selection.clear();
@@ -809,7 +804,7 @@ mod tests {
 
     #[test]
     fn a_group_lane_shares_one_factor() {
-        let mut app = demo();
+        let mut app = demo_app();
         {
             let d = app.active_doc_mut().unwrap();
             d.chans[1].group = Some(3);
@@ -831,7 +826,7 @@ mod tests {
 
     #[test]
     fn name_colour_defaults_and_is_set_on_the_selection() {
-        let mut app = demo();
+        let mut app = demo_app();
         assert_eq!(doc(&app).name_color_of(ChanKey::Analog(0)), NAME_COLOR);
         assert_eq!(NAME_COLOR, Color32::from_rgb(0x1B, 0x1F, 0x24));
         let d = app.active_doc_mut().unwrap();
@@ -847,7 +842,7 @@ mod tests {
     /// too): on for all of them while one lacks it, off once all have it; the others keep theirs.
     #[test]
     fn name_format_defaults_plain_and_toggles_on_every_selected_channel() {
-        let mut app = demo();
+        let mut app = demo_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let keys = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0), ChanKey::Digital(0)];
@@ -875,7 +870,7 @@ mod tests {
     /// a click that changes nothing is no step; the record is marked modified (the `.set` changed).
     #[test]
     fn the_name_format_menu_toggle_is_undoable() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.docs[0].set.modified = false;
         app.track_settings();
         let d = app.active_doc_mut().unwrap();
@@ -900,15 +895,9 @@ mod tests {
         assert_eq!(doc(&app).undo.len(), n);
     }
 
-    fn enter_key() -> egui::RawInput {
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
-        raw
-    }
-
     /// Two selected channels with different name and curve colours; the dialog starts from the first one's.
     fn two_selected() -> (App, [Color32; 2], [Color32; 2]) {
-        let mut app = demo();
+        let mut app = demo_app();
         let names = [Color32::from_rgb(9, 8, 7), Color32::from_rgb(70, 80, 90)];
         let curves = [Color32::from_rgb(200, 100, 50), Color32::from_rgb(10, 120, 230)];
         {
@@ -929,7 +918,7 @@ mod tests {
     fn the_time_axis_menu_sets_its_own_documents_unit_and_grid() {
         use crate::app::TimeUnit;
         use crate::lanes::MenuCmd;
-        let mut app = demo();
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         assert_eq!(app.docs.len(), 2);
         let view = |app: &App, i: usize| {
@@ -953,7 +942,7 @@ mod tests {
         assert_eq!(app.slots.color_target, crate::app::ColorTarget::Name);
         assert_eq!(app.slots.color_dialog, Some(names[0]), "the dialog starts from the first channel's name colour");
         let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
         assert_eq!(d.name_color_of(ChanKey::Analog(1)), names[0], "OK applied the dialog's colour to the second channel");
@@ -975,7 +964,7 @@ mod tests {
             app.run_menu_cmd(0, cmd());
             app.slots.color_dialog = Some(new);
             let ctx = egui::Context::default();
-            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
             assert_eq!(both(doc(&app)), [new, new], "applied (name {name})");
             assert_eq!(doc(&app).undo.len(), n + 1, "one step for both channels (name {name})");
             app.dispatch(Command::Undo);
@@ -987,7 +976,7 @@ mod tests {
             app.run_menu_cmd(0, cmd());
             assert_eq!(app.slots.color_dialog, Some(new));
             let ctx = egui::Context::default();
-            let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+            let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
             assert_eq!(doc(&app).undo.len(), n, "no change, no step (name {name})");
         }
     }
@@ -999,7 +988,7 @@ mod tests {
         assert_eq!(app.slots.color_target, crate::app::ColorTarget::Curve);
         assert_eq!(app.slots.color_dialog, Some(curves[0]), "the dialog starts from the first channel's curve colour");
         let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
         assert_eq!(d.chans[1].color, curves[0], "OK applied the dialog's colour to the second channel");
@@ -1015,13 +1004,13 @@ mod tests {
     /// a curve colour), and an OK without a change leaves the bar black and stores no colour.
     #[test]
     fn the_curve_colour_dialog_starts_from_the_bar_colour_of_a_discrete_channel() {
-        let mut app = demo();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         assert_ne!(doc(&app).color_of(ChanKey::Digital(0)), NAME_COLOR, "the colour table's entry differs from the bar's black");
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
         assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the dialog opens on the bar's black");
         let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none());
         assert_eq!(doc(&app).dig(0).color, None, "no colour is stored");
         assert_eq!(doc(&app).bar_color_of(ChanKey::Digital(0)), NAME_COLOR, "the bar stays black");
@@ -1041,7 +1030,7 @@ mod tests {
         d.selection = [ChanKey::Computed(j)].into_iter().collect();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
         assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the pasted one opens on black");
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(!doc(&app).computed[j].custom_color, "no colour is stored for it either");
         assert_eq!(doc(&app).bar_color_of(ChanKey::Computed(j)), NAME_COLOR);
     }
@@ -1055,7 +1044,7 @@ mod tests {
         crate::dpi::set(144);
         assert_eq!(digital_row_h(), 71.0, "scaled with the chrome (150 %)");
         crate::dpi::set(96);
-        let app = demo();
+        let app = demo_app();
         let rows = crate::lanes::lane_layout(doc(&app));
         assert!(rows.iter().filter(|r| matches!(r.key, ChanKey::Digital(_))).all(|r| r.h == digital_row_h()));
         // No other user reads the constants.
@@ -1068,7 +1057,7 @@ mod tests {
 
     #[test]
     fn the_menu_entries_run_their_commands() {
-        let mut app = demo();
+        let mut app = demo_app();
         assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Off);
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Cmd(Command::RectZoom));
         assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "«Прямокутне збільшення»");
@@ -1079,7 +1068,7 @@ mod tests {
 
     #[test]
     fn a_lane_never_grows_past_the_zoom_steps_range() {
-        let mut app = demo();
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.chans[1].height = Some(10.8);
         d.y_analog = 592.0;
@@ -1092,7 +1081,7 @@ mod tests {
 
     #[test]
     fn minus_c_is_disabled_without_analog_lanes() {
-        let mut app = demo();
+        let mut app = demo_app();
         assert!(app.is_enabled(&Command::HideLanes(HideKind::Unchanged)));
         let d = app.active_doc_mut().unwrap();
         d.chans.clear();
@@ -1103,7 +1092,7 @@ mod tests {
 
     #[test]
     fn show_discrete_shows_all_even_after_a_hide_and_a_dialog_hide() {
-        let mut app = demo();
+        let mut app = demo_app();
         let kind = HideKind::Digital;
         {
             let d = app.active_doc_mut().unwrap();

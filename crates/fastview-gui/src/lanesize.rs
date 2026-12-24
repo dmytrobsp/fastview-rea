@@ -396,13 +396,8 @@ impl Doc {
 mod tests {
     use super::*;
     use crate::app::{App, Command};
+    use crate::testkit::demo_app;
     use eframe::egui::Rect;
-
-    fn app3() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
-        app
-    }
 
     fn rows_tops(app: &App) -> (Vec<Row>, Vec<f32>) {
         let rows = crate::lanes::lane_layout(app.active_doc().unwrap());
@@ -425,7 +420,7 @@ mod tests {
         for (dpi, zoom) in [(96u32, 1.0f32), (158, 1.5)] {
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
-                let app = app3();
+                let app = demo_app();
                 let (rows, tops) = rows_tops(&app);
                 let doc = app.active_doc().unwrap();
                 let b = tops[0] + rows[0].h;
@@ -445,7 +440,7 @@ mod tests {
 
     #[test]
     fn a_discrete_rows_border_is_not_a_grip() {
-        let app = app3();
+        let app = demo_app();
         let (rows, tops) = rows_tops(&app);
         let doc = app.active_doc().unwrap();
         let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(_))).expect("the demo has a discrete row");
@@ -480,7 +475,7 @@ mod tests {
     /// writes it into the document's settings, redo applies it again.
     #[test]
     fn a_zoom_step_on_the_selected_lanes_is_one_undo_step() {
-        let mut app = app3();
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.chans[1].height = Some(1.2);
         d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
@@ -516,7 +511,7 @@ mod tests {
         assert_eq!((doc(&app), factors(&app)), ((y, text(y), 0, 2), before), "both steps undone in turn");
         // Each step (a button press, a wheel notch) is a step of its own, like the selected lanes'; one at the limit
         // changes nothing and makes none.
-        let mut app = app3();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.clear();
         app.active_doc_mut().unwrap().set_y_analog(510.0);
         app.dispatch(Command::ZoomY(true));
@@ -532,7 +527,7 @@ mod tests {
     /// Ctrl+Z takes back the zoom, not the drag, and Ctrl+Y applies the zoom again.
     #[test]
     fn an_undo_after_a_document_zoom_takes_back_the_zoom_not_the_drag_before_it() {
-        let mut app = app3();
+        let mut app = demo_app();
         let serial = app.active_doc().unwrap().serial;
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
         app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(0)]], 140.0));
@@ -558,7 +553,7 @@ mod tests {
     /// height it did not see.
     #[test]
     fn a_document_zoom_clears_the_redo_history() {
-        let mut app = app3();
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
         app.dispatch(Command::ZoomY(true));
         assert!(app.active_doc().unwrap().chans[0].height.is_some());
@@ -577,7 +572,7 @@ mod tests {
     /// record step after an undone lane step — and the redo then does nothing.
     #[test]
     fn a_new_step_clears_the_redo_history_whatever_its_kind() {
-        let mut app = app3();
+        let mut app = demo_app();
         app.snapshot_undo();
         app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
         app.dispatch(Command::Undo);
@@ -601,7 +596,7 @@ mod tests {
     /// leaves a formula lane changed since outside the history alone.
     #[test]
     fn a_lane_step_carries_formula_lanes_and_leaves_the_others() {
-        let mut app = app3();
+        let mut app = demo_app();
         app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
         let serial = app.active_doc().unwrap().serial;
         app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Computed(0)]], 150.0));
@@ -623,7 +618,7 @@ mod tests {
     #[test]
     fn the_reset_zoom_is_one_undo_step_for_the_lane_heights() {
         for menu in [false, true] {
-            let mut app = app3();
+            let mut app = demo_app();
             let d = app.active_doc_mut().unwrap();
             d.chans[0].height = Some(1.4);
             d.chans[1].height = Some(0.8);
@@ -648,7 +643,7 @@ mod tests {
     /// #394: a lane step keeps only the lanes it changed; nothing changed, no step.
     #[test]
     fn a_lane_step_holds_only_the_changed_lanes() {
-        let mut app = app3();
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let s0 = d.lane_view_state();
         assert_eq!(ViewStep::lanes(s0.clone(), d.lane_view_state()), None);
@@ -662,7 +657,7 @@ mod tests {
     #[test]
     fn a_drop_on_a_lanes_middle_combines_and_near_a_border_inserts() {
         crate::dpi::set(96);
-        let app = app3();
+        let app = demo_app();
         let (rows, tops) = rows_tops(&app);
         let doc = app.active_doc().unwrap();
         let n = rows.iter().take_while(|r| !crate::lanes::is_discrete(doc, r)).count();
@@ -686,7 +681,7 @@ mod tests {
     #[test]
     fn moving_a_lane_between_lanes_reorders_them_and_keeps_the_rest() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let before = keys(&app);
         let analog: Vec<ChanKey> = before.iter().copied().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         assert!(analog.len() >= 3);
@@ -704,7 +699,7 @@ mod tests {
     #[test]
     fn moving_to_the_top_and_to_the_bottom() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         let n = analog.len();
         let last = *analog.last().unwrap();
@@ -719,7 +714,7 @@ mod tests {
     #[test]
     fn several_selected_lanes_move_together_keeping_their_order() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         assert!(analog.len() >= 4);
         // Drag the third and the first (given out of order) to the end: they keep their order 0, 2.
@@ -733,7 +728,7 @@ mod tests {
     #[test]
     fn a_group_moves_as_one_lane() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         {
             let d = app.active_doc_mut().unwrap();
@@ -754,7 +749,7 @@ mod tests {
     #[test]
     fn dropping_a_lane_where_it_is_changes_nothing() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let before = keys(&app);
         let first = before[0];
         let d = app.active_doc_mut().unwrap();
@@ -766,7 +761,7 @@ mod tests {
     #[test]
     fn an_undo_does_not_take_back_view_only_drags() {
         crate::dpi::set(96);
-        let mut app = app3();
+        let mut app = demo_app();
         let analog: Vec<ChanKey> = keys(&app).into_iter().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
         app.snapshot_undo();
         {
