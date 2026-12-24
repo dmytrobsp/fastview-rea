@@ -271,7 +271,7 @@ The `castor` test executable went from 480 MB to 120 MB. The test list (1730 ent
 2 ignored) are the same, the golden page hashes included. The publish guard over the whole history takes about
 6 s (#485; 384 s before).
 
-Tried and left out (#487, 2026-12-24, the same PC with nothing else running; every run passed all its tests):
+Tried and left out (#487, 2026-12-24, the same PC with no other build running; every run passed all its tests):
 
 | What | Today | With it |
 |---|---|---|
@@ -283,9 +283,9 @@ Tried and left out (#487, 2026-12-24, the same PC with nothing else running; eve
 
 - **cargo-nextest**: the longest test alone (`the_printed_diagram_pages_with_content_are_unchanged`, 41 s) sets the
   length of the run, so another runner cannot shorten it much. Not worth a second way to run the tests.
-- **sccache** saves about 100 s, once per new worktree, and nothing after that. Not worth a compiler wrapper on every
-  machine.
-- **One `CARGO_TARGET_DIR` for several worktrees is wrong, not only slow: never set it.** Two checkouts write artifacts
+- **sccache** saves about 100 s when two new worktrees build for the first time, and nothing after that. Not worth a
+  compiler wrapper on every machine.
+- **One `CARGO_TARGET_DIR` for several worktrees gives wrong results: never set it.** Two checkouts write artifacts
   of the same names, and cargo goes by their times: a build in one worktree silently ran the other's code.
 
 ## Verification and honesty
