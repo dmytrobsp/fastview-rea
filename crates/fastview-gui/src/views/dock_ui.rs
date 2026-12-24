@@ -1987,6 +1987,7 @@ pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, outline: bool) {
 #[cfg(test)]
 mod pane_tests {
     use super::*;
+    use crate::testkit::{demo_app, event, next_input};
 
     /// Every text the last frame drew.
     fn texts_of(out: &egui::FullOutput) -> Vec<String> {
@@ -2025,8 +2026,7 @@ mod pane_tests {
             crate::dpi::set(dpi);
             for n_copies in [1usize, 4, 8] {
                 for front in 0..(n_copies + 1) {
-                    let mut app = App::new();
-                    app.dispatch(Command::Demo);
+                    let mut app = demo_app();
                     let ctx = egui::Context::default();
                     ctx.set_fonts(crate::app_fonts());
                     let copies: Vec<PaneId> = (0..n_copies).map(|_| app.add_copy(Pane::Vector)).collect();
@@ -2053,8 +2053,7 @@ mod pane_tests {
                 }
             }
             // Minor 6: a copy's tab is labelled with its own name (longer than the first one's), not the type's.
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
             let c = app.add_copy(Pane::Vector);
@@ -2068,8 +2067,7 @@ mod pane_tests {
     /// An auto-hidden group on `edge` with `copies` more vector diagrams, `front` (0: the first) in front; the
     /// frames' texts and the app after a few frames at `size` points.
     fn strip_run(edge: crate::docking::Edge, copies: usize, front: usize, size: f32) -> (App, egui::Context, Vec<String>, PaneId, Vec<PaneId>) {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let all: Vec<PaneId> = std::iter::once(PaneId::VECTOR).chain((0..copies).map(|_| app.add_copy(Pane::Vector))).collect();
@@ -2204,7 +2202,7 @@ mod pane_tests {
                 let first = |app: &App| members.iter().position(|m| *m == app.geo.strip_hits[host].panes[0]).unwrap();
                 let centre = |t: [egui::Pos2; 3]| egui::pos2((t[0].x + t[1].x + t[2].x) / 3.0, (t[0].y + t[1].y + t[2].y) / 3.0);
                 let click = |app: &mut App, at: egui::Pos2| {
-                    let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    let ev = |pressed| event::primary(at, pressed);
                     strip_frame(app, &ctx, 600.0, vec![egui::Event::PointerMoved(at)]);
                     strip_frame(app, &ctx, 600.0, vec![ev(true)]);
                     let pressed = app.geo.strip_hits[host].pressed || app.geo.strip_hits[host].on;
@@ -2270,7 +2268,7 @@ mod pane_tests {
         let (mut app, ctx, _, host, members) = strip_run(Edge::Bottom, 8, 0, 600.0);
         let first_shown = |app: &App| app.geo.strip_hits[host].panes[0];
         let frame = |app: &mut App, events: Vec<egui::Event>| {
-            let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(600.0, 600.0))), time: Some(ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+            let raw = next_input(&ctx, egui::vec2(600.0, 600.0), events);
             let _ = ctx.run(raw, |ctx| {
                 app.strips_outer(ctx);
                 app.strip_bottom(ctx);
@@ -2282,7 +2280,7 @@ mod pane_tests {
         frame(&mut app, vec![egui::Event::PointerMoved(over)]);
         frame(&mut app, vec![]);
         assert_eq!(first_shown(&app), members[0], "nothing moves it");
-        frame(&mut app, vec![egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: egui::vec2(0.0, -1.0), modifiers: Default::default() }]);
+        frame(&mut app, vec![event::wheel(-1.0, egui::Modifiers::NONE)]);
         frame(&mut app, vec![]);
         assert_eq!(first_shown(&app), members[1], "one notch: one button");
         // A front pane out of the window brings the window to it.
@@ -2295,7 +2293,7 @@ mod pane_tests {
 
     /// One strip frame at `size` points with `events`; the app keeps its state between calls.
     fn strip_frame(app: &mut App, ctx: &egui::Context, size: f32, events: Vec<egui::Event>) {
-        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(size, size))), time: Some(ctx.input(|i| i.time) + 0.05), events, ..Default::default() };
+        let raw = next_input(ctx, egui::vec2(size, size), events);
         let _ = ctx.run(raw, |ctx| {
             app.strips_outer(ctx);
             app.strip_bottom(ctx);
@@ -2392,8 +2390,7 @@ mod pane_tests {
     fn cut_copy_names_keep_their_numbers() {
         for dpi in [96u32, 158] {
             crate::dpi::set(dpi);
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
             let (c2, c3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
@@ -2434,8 +2431,7 @@ mod pane_tests {
     #[test]
     fn a_removal_carries_the_ui_state_at_once() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         let id = |p: PaneId| egui::Id::new(("fv_float_anchor", p));
         ctx.data_mut(|d| d.insert_temp(id(v3), [true, true]));
@@ -2451,8 +2447,7 @@ mod pane_tests {
     /// from the lists and the strip — №1's too, the next one becoming №1 —; the type's only diagram's «×» hides it.
     #[test]
     fn a_close_button_removes_its_diagram_and_the_only_one_hides() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         let copy = app.add_copy(Pane::Vector);
         let unit = app.dock.docks.host(copy);
@@ -2488,8 +2483,7 @@ mod pane_tests {
     /// at a normal and at the frame's minimum size (866×500).
     #[test]
     fn panes_render_in_every_arrangement() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         let frame = |app: &mut App, size: egui::Vec2| {
             let raw = egui::RawInput {
