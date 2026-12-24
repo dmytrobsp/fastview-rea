@@ -4,6 +4,7 @@ The dropped names are not spelled here either: each test word is written with ev
 (`up`), and `down` turns it back at run time.
 """
 import os
+import shutil
 import subprocess
 import sys
 import tempfile
@@ -439,6 +440,457 @@ class History(unittest.TestCase):
         self.commit("fixed")
         with mock.patch.object(sys, "argv", ["pg", "--all"]):
             self.assertEqual(pg.main(), 0)
+
+
+def check_commits_one_by_one(rev_args, problems):
+    """The guard's first way of reading history, kept as the reference: a few git processes for each commit. It
+    calls the guard's own git, check_path and diff_items, so it cannot see a change in those: the Plumbing tests
+    state their findings instead."""
+    for c in pg.git("rev-list", *rev_args).split():
+        meta = pg.git("show", "-s", "--format=%ae%n%ce%n%B", c)
+        a, cm, body = meta.split("\n", 2)
+        short = c[:9]
+        for who, e in (("author", a), ("committer", cm)):
+            if not pg.email_ok(e):
+                problems.append(f"{short}: {who} email is not approved")
+        for m in pg.EMAIL.finditer(body):
+            if not pg.email_ok(m.group(0)):
+                problems.append(f"{short}: commit message contains a non-approved email")
+        for row in pg.git("diff-tree", "-r", "--root", "--no-commit-id", "--diff-filter=AMR", "-z", c).split("\0:"):
+            parts = row.lstrip(":").split("\0")
+            if len(parts) >= 2 and parts[0]:
+                blob, path = parts[0].split()[3], parts[1]
+                size = int(pg.git("cat-file", "-s", blob).strip()) if set(blob) != {"0"} else None
+                pg.check_path(path, size, short, problems)
+        pg.check_added_lines(pg.git("show", *pg.PATCH, "--format=", "-U0", c), short, problems)
+
+
+class Commits(unittest.TestCase):
+    """check_commits (one pass over the history) finds what the commit-by-commit reading finds, on a repository with
+    one commit for each kind of violation."""
+
+    def test_one_pass_equals_commit_by_commit(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            repo = Path(tmp)
+            git(repo, "init", "-q", "-b", "main")
+            git(repo, "config", "user.name", "test")
+            git(repo, "config", "user.email", "noreply@anthropic.com")
+            git(repo, "config", "commit.gpgsign", "false")
+            git(repo, "config", "core.hooksPath", os.devnull)
+
+            def commit(msg, files=None, *extra, **env):
+                for name, data in (files or {}).items():
+                    path = repo / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_bytes(data if isinstance(data, bytes) else data.encode("utf-8"))
+                git(repo, "add", "-A")
+                subprocess.run(["git", "-C", str(repo), "commit", "-q", "--allow-empty", *extra, "-m", msg],
+                               check=True, capture_output=True, env=dict(os.environ, **env))
+
+            commit("clean root", {"a.txt": "clean\n"})
+            commit("a forbidden path", {"dumps/x.txt": "x\n", "bin/tool.exe": "MZ"})
+            commit("an oversized blob", {"big.bin": b"\0" * (pg.MAX_BYTES + 1)})
+            commit("a pseudocode line", {"p.c": "int x;\nundefined4 local_8;\n"})
+            commit("an objdump line", {"o.txt": "  401000:\t55 48 89 e5\n"})
+            commit("a wrong author", {"e.txt": "e\n"}, "--author=Somebody <somebody@example.org>")
+            commit("a wrong committer", {"f.txt": "f\n"}, GIT_COMMITTER_EMAIL="somebody@example.org")
+            commit("a wrong email, mail me at somebody@example.org", {"g.txt": "g\n"})
+            commit(f"a dropped name: {PROGRAM_CASED}", {f"{PROGRAM}.md": f"{PROGRAM_CASED}\n"})
+            git(repo, "mv", "p.c", "q.c")
+            commit("a rename keeps its lines")
+            git(repo, "rm", "-q", "a.txt")
+            commit("a deletion")
+            commit("an empty commit")
+            git(repo, "branch", "side", "HEAD~3")
+            git(repo, "switch", "-q", "side")
+            commit("on the side", {"side.c": "in_" + "ECX = 1;\n"})
+            git(repo, "switch", "-q", "main")
+            commit("main moves", {"m.txt": "m\n"})
+            git(repo, "merge", "-q", "--no-ff", "-m", "merge side", "side")
+            git(repo, "switch", "-q", "-c", "other", "HEAD~1")
+            commit("other", {"m.txt": "other\n", "t.txt": "t\n"})
+            git(repo, "switch", "-q", "main")
+            commit("main edits the same file", {"m.txt": "main\n"})
+            subprocess.run(["git", "-C", str(repo), "merge", "-q", "--no-ff", "other"], capture_output=True)
+            commit("conflict resolved", {"m.txt": "Ordinal" + "_3(x)\n"})
+
+            cwd = os.getcwd()
+            os.chdir(repo)
+            try:
+                for revs in (["--all"], ["main~4..main"], ["side"]):
+                    with self.subTest(revs=revs):
+                        old, new = [], []
+                        check_commits_one_by_one(revs, old)
+                        pg.check_commits(revs, new)
+                        self.assertEqual(new, old)
+                        if revs == ["--all"]:
+                            self.assertGreaterEqual(len(old), 9)
+            finally:
+                os.chdir(cwd)
+
+
+class Plumbing(unittest.TestCase):
+    """check_commits on repositories built with git's plumbing (odd paths, symlinks, gitlinks, octopus merges, text
+    that looks like the guard's own framing). The old commit-by-commit reading is the reference: the one-pass reading
+    must give the same findings, and only where the old one skipped or failed it may give more."""
+
+    def setUp(self):
+        self._tmp = tempfile.TemporaryDirectory()
+        self.repo = Path(self._tmp.name)
+        git(self.repo, "init", "-q", "-b", "main")
+        git(self.repo, "config", "user.name", "test")
+        git(self.repo, "config", "user.email", "noreply@anthropic.com")
+        git(self.repo, "config", "commit.gpgsign", "false")
+        git(self.repo, "config", "core.hooksPath", os.devnull)
+        self._cwd = os.getcwd()
+        os.chdir(self.repo)
+
+    def tearDown(self):
+        os.chdir(self._cwd)
+        self._tmp.cleanup()
+
+    def run_git(self, *args, data=b"", env=None):
+        r = subprocess.run(["git", "-C", str(self.repo), *args], input=data, capture_output=True, check=True,
+                           env=dict(os.environ, **(env or {})))
+        return r.stdout.decode("utf-8", "surrogateescape").strip()
+
+    def blob(self, data):
+        return self.run_git("hash-object", "-w", "--stdin", data=data)
+
+    def tree(self, entries):
+        """The tree of ENTRIES, {path (bytes, `/` between folders): (mode, id)}."""
+        here, sub = [], {}
+        for path, (mode, oid) in entries.items():
+            head, sep, tail = path.partition(b"/")
+            if sep:
+                sub.setdefault(head, {})[tail] = (mode, oid)
+            else:
+                here.append(f"{mode} {'tree' if mode == '040000' else 'commit' if mode == '160000' else 'blob'} "
+                            f"{oid}\t".encode() + path + b"\0")
+        for head, inner in sub.items():
+            here.append(f"040000 tree {self.tree(inner)}\t".encode() + head + b"\0")
+        return self.run_git("mktree", "-z", "--missing", data=b"".join(here))
+
+    def commit(self, files, parents=(), msg="c"):
+        """A commit with exactly FILES: {bytes path: bytes content, or (mode, id)}."""
+        entries = {p: v if isinstance(v, tuple) else ("100644", self.blob(v)) for p, v in files.items()}
+        args = ["commit-tree", self.tree(entries), "-m", msg]
+        for parent in parents:
+            args += ["-p", parent]
+        return self.run_git(*args)
+
+    def both(self, revs, **env):
+        old, new = [], []
+        with mock.patch.dict(os.environ, env):
+            check_commits_one_by_one(revs, old)
+            pg.check_commits(revs, new)
+        return old, new
+
+    def base(self):
+        return {b"a.txt": b"clean\n"}
+
+    def test_odd_paths_a_symlink_and_a_big_binary(self):
+        files = dict(self.base())
+        files.update({
+            b"nl\nname.exe": b"x", b"tab\tname.txt": b"x", b'q"uote.txt': b"x", b"\x01lead.exe": b"x",
+            b"bad\xff.exe": b"x", b"sub/ok.txt": b"x", b"sp ace.txt": b"x", b"big.bin": b"\0" * (pg.MAX_BYTES + 1),
+            b"link": ("120000", self.blob(b"target")),
+        })
+        c = self.commit(files)
+        old, new = self.both([c])
+        self.assertEqual(new, old)
+        self.assertEqual(len(old), 4, old)  # three `.exe` paths and the big file
+
+    def test_text_that_looks_like_a_header_does_not_hide_lines(self):
+        framing = b"a\r\x01" + b"0" * 40 + b"\n+" + b"undefined" + b"4 local_8;\nundefined" + b"4 local_9;\n"
+        c = self.commit({**self.base(), b"inj.c": framing, b"inj2.c": b"x\n\x01" + b"0" * 40 + b"\nin_" + b"ECX = 1;\n"})
+        old, new = self.both([c])
+        self.assertEqual(new, old)
+        self.assertGreaterEqual(len(new), 3, new)
+
+    def test_a_path_that_starts_with_a_colon_is_found(self):
+        c = self.commit({**self.base(), b":colon.exe": b"x"})
+        old, new = self.both([c])
+        self.assertTrue(set(old) <= set(new))
+        self.assertTrue(any("forbidden path :colon.exe" in p for p in new), new)
+
+    def test_a_gitlink_is_checked_by_path(self):
+        c = self.commit({**self.base(), b"extracted/sub": ("160000", "1" * 40)})  # a submodule's commit: not here
+        with self.assertRaises(subprocess.CalledProcessError):  # the old reading could not size a gitlink
+            check_commits_one_by_one([c], [])
+        new = []
+        pg.check_commits([c], new)
+        self.assertEqual(len(new), 1, new)
+        self.assertIn("forbidden path extracted/sub", new[0])
+        with mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.ignoreSubmodules",
+                                          "GIT_CONFIG_VALUE_0": "all"}):
+            again = []
+            pg.check_commits([c], again)
+        self.assertEqual(again, new)
+
+    def test_an_octopus_merge(self):
+        root = self.commit(self.base())
+        sides = [self.commit({**self.base(), f"s{i}.txt".encode(): b"x\n"}, [root]) for i in range(3)]
+        merged = {**self.base(), **{f"s{i}.txt".encode(): b"x\n" for i in range(3)}}
+        quiet = self.commit(merged, sides)
+        old, new = self.both([quiet])
+        self.assertEqual((old, new), ([], []))
+        # a merge's own files are checked: one that is in none of its parents
+        evil = self.commit({**merged, b"evil.exe": b"x", b"big.bin": b"\0" * (pg.MAX_BYTES + 1)}, sides)
+        old, new = self.both([evil])
+        self.assertEqual(old, [])
+        self.assertEqual(len(new), 2, new)
+        self.assertTrue(any("evil.exe" in p for p in new) and any("big.bin" in p for p in new), new)
+
+    def test_user_settings_do_not_change_what_is_read(self):
+        c1 = self.commit({**self.base(), b"p.c": b"in_" + b"ECX = 1;\n"})
+        c2 = self.commit({**self.base(), b"p.c": b"in_" + b"ECX = 1;\n", b"tool.exe": b"x"}, [c1])
+        git(self.repo, "update-ref", "refs/heads/main", c2)
+        old, new = self.both([c2])
+        self.assertEqual(len(old), 2, old)
+        for key, value in (("log.showSignature", "true"), ("diff.relative", "true"), ("diff.ignoreSubmodules", "all"),
+                           ("diff.renames", "copies"), ("log.showRoot", "false")):
+            with self.subTest(setting=key):
+                env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": key, "GIT_CONFIG_VALUE_0": value}
+                self.assertEqual(self.both([c2], **env)[1], new)
+
+    def test_diff_relative_from_a_subdirectory(self):
+        git(self.repo, "checkout", "-q", "--orphan", "w")
+        (self.repo / "sub").mkdir()
+        (self.repo / "sub" / "x.txt").write_text("x\n")
+        (self.repo / "tool.exe").write_bytes(b"x")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "c")
+        os.chdir(self.repo / "sub")
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "diff.relative", "GIT_CONFIG_VALUE_0": "true"}
+        old, new = self.both(["HEAD"])
+        self.assertEqual(len(old), 1, old)
+        self.assertEqual(self.both(["HEAD"], **env)[1], new)
+
+    def test_a_signed_commit_with_log_show_signature(self):
+        if not shutil.which("ssh-keygen"):
+            self.skipTest("no ssh-keygen")
+        key = self.repo.parent / (self.repo.name + "-key")
+        subprocess.run(["ssh-keygen", "-q", "-t", "ed25519", "-N", "", "-f", str(key)], check=True, capture_output=True)
+        signers = self.repo.parent / (self.repo.name + "-signers")
+        signers.write_text("noreply@anthropic.com " + Path(str(key) + ".pub").read_text())
+        for k, v in (("gpg.format", "ssh"), ("user.signingkey", str(key)), ("gpg.ssh.allowedSignersFile", str(signers))):
+            git(self.repo, "config", k, v)
+        (self.repo / "p.c").write_text("in_" + "ECX = 1;\n")
+        git(self.repo, "add", "-A")
+        try:
+            git(self.repo, "commit", "-q", "-S", "-m", "signed")
+        except subprocess.CalledProcessError:
+            self.skipTest("cannot sign here")
+        (self.repo / "q.exe").write_bytes(b"x")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "unsigned")
+        old, new = self.both(["HEAD"])
+        self.assertEqual(len(old), 2, old)
+        shown = git(self.repo, "-c", "log.showSignature=true", "log", "-1", "HEAD~1")
+        self.assertIn("signature", shown.lower())  # the setting does print a signature check here
+        env = {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "log.showSignature", "GIT_CONFIG_VALUE_0": "true"}
+        self.assertEqual(self.both(["HEAD"], **env)[1], new)  # (the old reading, shifted by the signature text, is not the reference here)
+        signed, problems = git(self.repo, "rev-parse", "HEAD~1"), []
+        with mock.patch.dict(os.environ, env), mock.patch.object(pg, "NAMES_SINCE", signed):
+            pg.check_names_since("HEAD", None, "t", problems)
+        self.assertEqual(problems, [])
+        # the names rule labels a signed commit's message with that commit
+        git(self.repo, "commit", "-q", "-S", "--allow-empty", "-m", PROGRAM)
+        named, problems = git(self.repo, "rev-parse", "HEAD"), []
+        with mock.patch.dict(os.environ, env), mock.patch.object(pg, "NAMES_SINCE", signed):
+            pg.check_names_since("HEAD", None, "t", problems)
+        self.assertEqual(problems, [f"{named[:9]}: a dropped name in the commit message, line 1"])
+
+    def test_a_failing_git_names_its_command(self):
+        with self.assertRaises(subprocess.CalledProcessError) as caught:
+            pg.check_commits(["no-such-revision"], [])
+        self.assertEqual(caught.exception.cmd[0], "git")
+        self.assertIn("log", caught.exception.cmd)
+
+    def test_added_lines_between_carriage_returns_are_checked(self):
+        diff = "diff --git a/x.c b/x.c\n--- a/x.c\n+++ b/x.c\n@@ -0,0 +1,3 @@\n+head\rundefined" + "4 v;\r  401000:\t55 48 89\n"
+        problems = []
+        pg.check_added_lines(diff, "t", problems)
+        self.assertEqual(len(problems), 2, problems)
+
+    def test_a_piece_after_a_carriage_return_that_looks_added_is_read_without_its_plus(self):
+        c = self.commit({**self.base(), b"o.txt": b"x\r+  401000:\t55 48 \n"})
+        new = []
+        pg.check_commits([c], new)
+        self.assertEqual(new, [f"{c[:9]}: objdump listing in o.txt: 401000:\t55 48"])
+
+    def test_a_path_that_ends_with_a_carriage_return_is_forbidden_as_without_it(self):
+        git(self.repo, "config", "core.protectNTFS", "false")
+        for name in (b"x.exe\r", b"x.exe\r\n"):
+            with self.subTest(name=name):
+                c = self.commit({**self.base(), name: b"x"})
+                new = []
+                pg.check_commits([c], new)
+                self.assertEqual(new, [f"{c[:9]}: forbidden path x.exe\n"])
+                git(self.repo, "read-tree", c)
+                staged = []
+                pg.check_staged(staged)
+                self.assertTrue(any("x.exe" in p for p in staged), staged)
+
+    def test_a_message_with_carriage_returns_keeps_its_line_numbers(self):
+        root = self.commit(self.base())
+        tip = self.commit(self.base(), [root], msg=f"Subject\r\r{PROGRAM}")
+        new = []
+        with mock.patch.object(pg, "NAMES_SINCE", root):
+            pg.check_names_since(tip, None, "t", new)
+        self.assertEqual(new, [f"{tip[:9]}: a dropped name in the commit message, line 3"])
+
+    def test_a_blob_git_cannot_size_raises(self):
+        with self.assertRaises(RuntimeError):
+            pg.blob_sizes(["1" * 40])
+
+    def test_output_out_of_step_raises(self):
+        c = self.commit(self.base())
+        real = pg.run_log
+
+        def extra_field(cmd):
+            out = real(cmd)
+            return out + "x\0" if "--raw" not in cmd else out
+
+        def unlisted(cmd):
+            out = real(cmd)
+            return out + "\x01" + "2" * 40 + "\0" if "--raw" in cmd else out
+        for fake in (extra_field, unlisted):
+            with self.subTest(fake=fake.__name__), mock.patch.object(pg, "run_log", fake):
+                with self.assertRaises(RuntimeError):
+                    pg.check_commits([c], [])
+
+    def test_a_stream_that_leaves_commits_out_raises(self):
+        c = self.commit({**self.base(), b"x.exe": b"x"})
+        real = pg.run_log
+        no_raw = mock.patch.object(pg, "run_log", lambda cmd: "" if "--raw" in cmd else real(cmd))
+        no_patch = mock.patch.object(pg, "git_stream", lambda cmd: iter(()))
+        for name, patched in (("raw", no_raw), ("patch", no_patch)):
+            with self.subTest(stream=name), patched:
+                with self.assertRaises(RuntimeError):
+                    pg.check_commits([c], [])
+        with mock.patch.object(pg, "blob_sizes", lambda blobs: {}), self.assertRaises(KeyError):
+            pg.check_commits([c], [])
+
+    def test_a_ref_that_moves_between_two_streams_raises(self):
+        a = self.commit(self.base())
+        b = self.commit({**self.base(), b"x.exe": b"x"}, [a])
+        real_log, real_stream = pg.run_log, pg.git_stream
+
+        def move(to):
+            git(self.repo, "update-ref", "refs/heads/main", to)
+
+        def moved_before_raw(cmd):
+            if "--raw" in cmd:
+                move(a)
+            return real_log(cmd)
+
+        def moved_before_patch(cmd):
+            move(a)
+            return real_stream(cmd)
+        for name, fake in (("run_log", moved_before_raw), ("git_stream", moved_before_patch)):
+            move(b)
+            with self.subTest(before=name), mock.patch.object(pg, name, fake):
+                with self.assertRaises(RuntimeError):
+                    pg.check_commits(["--all"], [])
+
+    def test_commits_that_only_delete_or_change_nothing_are_listed(self):
+        a = self.commit({**self.base(), b"b.exe": b"b\n"})
+        deletes = self.commit(self.base(), [a])  # deleting a forbidden file is not a finding
+        empty = self.commit(self.base(), [deletes])
+        new = []
+        pg.check_commits(["-2", empty], new)
+        self.assertEqual(new, [])
+
+    def test_a_changed_type_is_checked(self):
+        a = self.commit({**self.base(), b"big.bin": ("120000", self.blob(b"target")),
+                         b"t.exe": ("120000", self.blob(b"target"))})
+        b = self.commit({**self.base(), b"big.bin": b"\0" * (pg.MAX_BYTES + 1), b"t.exe": b"x"}, [a])
+        new = []
+        pg.check_commits(["-1", b], new)
+        self.assertEqual(new, [f"{b[:9]}: big.bin is {pg.MAX_BYTES + 1} bytes (limit {pg.MAX_BYTES})",
+                               f"{b[:9]}: forbidden path t.exe"])
+
+    def test_an_email_with_a_line_end_inside_is_refused(self):
+        tree = self.tree({b"a.txt": ("100644", self.blob(b"clean\n"))})
+        who = "t <evil@example.org\r@users.noreply.github.com> 1700000000 +0000"
+        c = self.run_git("hash-object", "-t", "commit", "-w", "--stdin", "--literally",
+                         data=f"tree {tree}\nauthor {who}\ncommitter {who}\n\nc\n".encode())
+        new = []
+        pg.check_commits([c], new)
+        self.assertEqual(new, [f"{c[:9]}: author email is not approved", f"{c[:9]}: committer email is not approved"])
+        self.assertFalse(pg.email_ok("evil@example.org\n@users.noreply.github.com"))
+
+    def test_a_line_only_a_merge_holds_is_read_without_its_columns(self):
+        root = self.commit(self.base())
+        for parents in (2, 3):
+            with self.subTest(parents=parents):
+                sides = [self.commit({**self.base(), f"s{i}.txt".encode(): b"x\n"}, [root]) for i in range(parents)]
+                merged = {**self.base(), **{f"s{i}.txt".encode(): b"x\n" for i in range(parents)}}
+                m = self.commit({**merged, b"new.txt": b"00401000:\t55 48 89 e5\nin_" + b"ECX = 1;\n"}, sides)
+                new = []
+                pg.check_commits([m, *(f"^{s}" for s in sides)], new)
+                self.assertEqual(new, [f"{m[:9]}: objdump listing in new.txt: 00401000:\t55 48 89 e5",
+                                       f"{m[:9]}: decompiler pseudocode in new.txt: in_" + "ECX = 1;"])
+
+    def test_a_message_byte_01_does_not_hide_the_rest(self):
+        root = self.commit(self.base())
+        tip = self.commit(self.base(), [root], msg=f"ok\n\nx\x01y\n{PROGRAM}")
+        new = []
+        with mock.patch.object(pg, "NAMES_SINCE", root):
+            pg.check_names_since(tip, None, "t", new)
+        self.assertEqual(new, [f"{tip[:9]}: a dropped name in the commit message, line 4"])
+
+    def settings(self, key, value):
+        return mock.patch.dict(os.environ, {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": key,
+                                            "GIT_CONFIG_VALUE_0": value})
+
+    def staged_and_since(self, root):
+        """The findings of --staged, then of the names rule for a commit of what is staged."""
+        staged, since = [], []
+        pg.check_staged(staged)
+        git(self.repo, "commit", "-q", "-m", "c")
+        with mock.patch.object(pg, "NAMES_SINCE", root):
+            pg.check_names_since("HEAD", None, "t", since)
+        return staged, since
+
+    def start(self):
+        (self.repo / "a.txt").write_text("clean\n")
+        git(self.repo, "add", "-A")
+        git(self.repo, "commit", "-q", "-m", "root")
+        return git(self.repo, "rev-parse", "HEAD")
+
+    def test_diff_relative_does_not_cut_the_staged_and_names_rules(self):
+        root = self.start()
+        (self.repo / "sub").mkdir()
+        (self.repo / "tool.exe").write_bytes(b"x")
+        (self.repo / f"{PROGRAM}.png").write_bytes(b"\0\1")
+        (self.repo / "n.md").write_text(f"{PROGRAM}\n")
+        git(self.repo, "add", "-A")
+        os.chdir(self.repo / "sub")
+        with self.settings("diff.relative", "true"):
+            staged, since = self.staged_and_since(root)
+        os.chdir(self.repo)
+        names = ["a dropped name in the path " + f"{PROGRAM}.png", "a dropped name in n.md line 1"]
+        self.assertEqual(staged, ["staged: forbidden path tool.exe", *(f"staged: {n}" for n in names)])
+        self.assertEqual(since, [f"t: {n}" for n in names])
+
+    def test_ignored_submodules_do_not_hide_a_gitlinks_name(self):
+        root = self.start()
+        git(self.repo, "update-index", "--add", "--cacheinfo", "160000," + "1" * 40 + "," + PROGRAM)
+        with self.settings("diff.ignoreSubmodules", "all"):
+            staged, since = self.staged_and_since(root)
+        self.assertEqual(staged, [f"staged: a dropped name in the path {PROGRAM}"])
+        self.assertEqual(since, [f"t: a dropped name in the path {PROGRAM}"])
+
+    def test_a_staged_path_with_a_carriage_return_is_reported_as_unreadable(self):
+        git(self.repo, "config", "core.protectNTFS", "false")
+        git(self.repo, "update-index", "--add", "--cacheinfo", "100644," + self.blob(b"x") + ",x.txt\r")
+        staged = []
+        pg.check_staged(staged)
+        self.assertEqual(staged, ["staged: the path 'x.txt\\n' cannot be read here (its name has a character this "
+                                  "system cannot pass on; rename the file)"])
 
 
 if __name__ == "__main__":

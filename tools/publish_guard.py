@@ -39,6 +39,7 @@ within a pushed range, are not its business.
 """
 import functools
 import hashlib
+import io
 import re
 import subprocess
 import sys
@@ -93,6 +94,9 @@ OWN_COMPOUNDS = {
 # The patch format diff_items reads, whatever the user's diff settings say (diff.noprefix, diff.mnemonicPrefix,
 # diff.external, textconv filters): as CI sees it.
 PATCH = ("--no-color", "--no-ext-diff", "--no-textconv", "--src-prefix=a/", "--dst-prefix=b/")
+# What `git diff` is told (--staged and the names rule), so that diff.relative does not cut its paths to a
+# subdirectory and diff.ignoreSubmodules does not hide a gitlink's path.
+DIFF_ISOLATION = ("--no-relative", "--ignore-submodules=none")
 LETTERS = re.compile(r"[^\W\d_]+")
 COMPOUND_TAIL = re.compile(r"([-_])([^\W\d_]+)")
 SPLIT_TAIL = re.compile(r"([-_ ])([^\W\d_]+)")
@@ -158,9 +162,16 @@ def text_has_name(text):
 
 def git(*args):
     # Paths as they are (not octal-quoted), so a path with letters beyond ASCII is checked like any other. Bytes
-    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading.
-    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True, capture_output=True,
-                          encoding="utf-8", errors="surrogateescape").stdout
+    # that are not UTF-8 are kept as surrogates, for text_has_name's second reading. Line ends are not translated: a
+    # CR stays in the line it is in (diff_items checks each piece of an added line between CRs).
+    return subprocess.run(["git", "-c", "core.quotePath=false", *args], check=True,
+                          capture_output=True).stdout.decode("utf-8", "surrogateescape")
+
+
+def universal(text):
+    """TEXT as a text-mode read gives it: CRLF and a lone CR are line ends. For where a CR must not hide a finding
+    or move its line number: the end of a path (`x.exe` CR matches `\\.exe$` only so), a staged path, a message."""
+    return text.replace("\r\n", "\n").replace("\r", "\n")
 
 
 def git_ok(*args):
@@ -168,17 +179,20 @@ def git_ok(*args):
 
 
 def email_ok(e):
+    if "\r" in e or "\n" in e:  # `evil@host` CR `@users.noreply.github.com` ends in an allowed suffix
+        return False
     e = e.lower()
     return e in ALLOWED_EMAILS or e.endswith(ALLOWED_EMAIL_SUFFIXES)
 
 
 def check_path(path, size, where, problems):
+    shown = universal(path)
     for pat in FORBIDDEN_PATHS:
-        if re.search(pat, path):
-            problems.append(f"{where}: forbidden path {path}")
+        if re.search(pat, shown) or re.search(pat, path):
+            problems.append(f"{where}: forbidden path {shown}")
             return
     if size is not None and size > MAX_BYTES:
-        problems.append(f"{where}: {path} is {size} bytes (limit {MAX_BYTES})")
+        problems.append(f"{where}: {shown} is {size} bytes (limit {MAX_BYTES})")
 
 
 GIT_ESCAPES = {"a": 7, "b": 8, "t": 9, "n": 10, "v": 11, "f": 12, "r": 13, '"': 34, "\\": 92}
@@ -208,7 +222,7 @@ def diff_items(diff):
     """Walk a `-U0` diff: ("file", path, 0, "") when a file's new side starts (path None for a deleted file), then
     ("line", path, line number, text) for each of its added lines. A `+++` inside a hunk is an added line. A rename or
     copy (`-M` / `-C`) announces its new path in its `rename to` / `copy to` header: a pure one has no `+++` line."""
-    path, n, header = None, 0, False
+    path, n, header, columns = None, 0, False, 1
     for line in diff.split("\n"):
         if line.startswith("diff "):
             path, header = None, True
@@ -224,10 +238,14 @@ def diff_items(diff):
                 yield "file", path, 0, ""
         elif line.startswith("@@"):
             header = False
+            columns = max(1, len(line) - len(line.lstrip("@")) - 1)  # a merge's `--cc` hunk: one column per parent
             m = re.match(r"@@ -\S+ \+(\d+)", line)
             n = int(m.group(1)) if m else 0
         elif not header and line.startswith("+"):
-            yield "line", path, n, line[1:]
+            for i, piece in enumerate(line[columns:].split("\r")):  # an old Mac file has CR alone between its lines
+                if i and piece.startswith("+"):  # a piece that looks like an added line is read without its `+`
+                    piece = piece[1:]
+                yield "line", path, n, piece
             n += 1
 
 
@@ -245,7 +263,7 @@ def check_names(diff, where, problems, paths=None):
     the line's text (CI logs are public). PATHS, a NUL-separated `--name-only` list, replaces the patch headers as
     the source of the paths: a binary or empty new file has no `+++` header."""
     if paths is not None:
-        for path in paths.split("\0"):
+        for path in universal(paths).split("\0"):
             if path and text_has_name(path):
                 problems.append(f"{where}: a dropped name in the path {path}")
     for kind, path, n, text in diff_items(diff):
@@ -292,13 +310,16 @@ def check_names_since(tip, start, where, problems):
     base = names_base(tip, start)
     if base is None:
         return
-    check_names(git("diff", *PATCH, "-M", "-U0", base, tip), where, problems,
-                paths=git("diff", "--name-only", "-z", "-M", "--diff-filter=ACR", base, tip))
-    cut_time = int(git("show", "-s", "--format=%ct", NAMES_SINCE).strip())
-    for entry in git("log", "--format=%H%x00%ct%x00%B%x01", f"{base}..{tip}").split("\x01"):
-        parts = entry.strip("\n").split("\x00", 2)
-        if len(parts) == 3 and int(parts[1]) >= cut_time:
-            check_message(parts[2], parts[0][:9], problems)
+    check_names(git("diff", *DIFF_ISOLATION, *PATCH, "-M", "-U0", base, tip), where, problems,
+                paths=git("diff", *DIFF_ISOLATION, "--name-only", "-z", "-M", "--diff-filter=ACR", base, tip))
+    cut_time = int(git("show", "--no-show-signature", "-s", "--format=%ct", NAMES_SINCE).strip())
+    # NUL between the fields and the commits: the one byte a message cannot hold.
+    log = git("log", "--no-show-signature", "-z", "--format=%H%x00%ct%x00%B", f"{base}..{tip}", "--").split("\0")
+    if len(log) % 3 != 1 or log[-1]:
+        raise RuntimeError("unexpected output of git log: the commits and their messages are out of step")
+    for c, when, body in zip(log[0::3], log[1::3], log[2::3]):
+        if int(when) >= cut_time:
+            check_message(universal(body), c[:9], problems)
 
 
 def comment_chars():
@@ -333,7 +354,8 @@ def check_staged(problems):
     e = git("config", "user.email").strip()
     if not email_ok(e):
         problems.append("git config user.email is not an approved address for this repository")
-    for line in git("diff", "--cached", "--name-only", "--diff-filter=AMR", "-z").split("\0"):
+    # `universal`: a path with a CR cannot be passed back to git everywhere, so it is reported as unreadable.
+    for line in universal(git("diff", *DIFF_ISOLATION, "--cached", "--name-only", "--diff-filter=AMR", "-z")).split("\0"):
         if line and staged_is_gitlink(line):
             continue  # a submodule's commit id: there is no content in this repository to check
         if line:
@@ -347,31 +369,144 @@ def check_staged(problems):
                 continue
             check_path(line, size, "staged", problems)
     # -M whatever diff.renames says: a renamed file announces its new path, and its old lines are not added lines.
-    diff = git("diff", "--cached", *PATCH, "-M", "-U0")
+    diff = git("diff", *DIFF_ISOLATION, "--cached", *PATCH, "-M", "-U0")
     check_added_lines(diff, "staged", problems)
     check_names(diff, "staged", problems,
-                paths=git("diff", "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
+                paths=git("diff", *DIFF_ISOLATION, "--cached", "--name-only", "-z", "-M", "--diff-filter=ACR"))
+
+
+# What `git log` is told, so that no user setting (log.showSignature, diff.relative, diff.ignoreSubmodules) changes
+# what the guard reads: the streams below are framed by their own markers, and a signature check or a path cut to a
+# subdirectory would shift them.
+LOG_ISOLATION = ("--no-show-signature", "--no-relative", "--ignore-submodules=none")
+COMMIT_HEADER = re.compile(r"\x01([0-9a-f]{40}|[0-9a-f]{64})")
+GITLINK = "160000"
+
+
+def toplevel():
+    return git("rev-parse", "--show-toplevel").rstrip("\r\n")
+
+
+def git_log(*rev_args_and_options):
+    """The argument list of one `git log` run for the guard: from the top level of the work tree, isolated from the
+    user's settings, ended with `--` (a revision is never taken for a path)."""
+    return ["git", "-C", toplevel(), "-c", "core.quotePath=false", "log", *LOG_ISOLATION, *rev_args_and_options, "--"]
+
+
+def run_log(cmd):
+    r = subprocess.run(cmd, capture_output=True)
+    if r.returncode:
+        raise subprocess.CalledProcessError(r.returncode, cmd, r.stdout, r.stderr)
+    return r.stdout.decode("utf-8", "surrogateescape")
+
+
+def git_stream(cmd):
+    """The output of CMD as lines, read as it is written (the history's patches are too big to hold at once), cut at
+    LF only, bytes that are not UTF-8 kept as surrogates. Raises when git fails."""
+    p = subprocess.Popen(cmd, stdout=subprocess.PIPE)
+    out = io.TextIOWrapper(p.stdout, encoding="utf-8", errors="surrogateescape", newline="\n")
+    for line in out:
+        yield line[:-1] if line.endswith("\n") else line
+    out.close()
+    if p.wait():
+        raise subprocess.CalledProcessError(p.returncode, cmd)
+
+
+def blob_sizes(blobs):
+    """{blob id: size in bytes} read with one `git cat-file --batch-check`. An id git does not have raises."""
+    ids = sorted(set(blobs))
+    if not ids:
+        return {}
+    r = subprocess.run(["git", "-C", toplevel(), "cat-file", "--batch-check"], input="".join(i + "\n" for i in ids),
+                       check=True, capture_output=True, encoding="utf-8")
+    sizes = {}
+    for line in r.stdout.splitlines():
+        parts = line.split(" ")
+        if len(parts) != 3 or parts[1] == "missing" or not parts[2].isdigit():
+            raise RuntimeError(f"git cat-file --batch-check could not size a blob: {line!r}")
+        sizes[parts[0]] = int(parts[2])
+    return sizes
+
+
+def commit_changes(rev_args):
+    """{commit: [(blob id or None, path)]} for the files each commit adds or changes (its type too), in one
+    `git log --raw -z`. Every commit has an entry: no `--diff-filter`, which would leave out the header of a commit
+    that only deletes. A merge lists the files it changes against all its parents (`--cc`: a file brought in by
+    the merge itself). None for a gitlink (no content here to size) and for an all-zero id."""
+    changes, cur = {}, None
+    tokens = run_log(git_log(*rev_args, "--cc", "--raw", "-z", "--no-abbrev", "--no-renames", "--root",
+                             "--format=%x01%H")).split("\0")
+    i = 0
+    while i < len(tokens):
+        t = tokens[i].lstrip("\n")
+        if t.startswith("\x01"):
+            if not COMMIT_HEADER.fullmatch(t):
+                raise RuntimeError(f"unexpected commit header in git log --raw: {t!r}")
+            cur = changes.setdefault(t[1:], [])
+            i += 1
+        elif t.startswith(":") and cur is not None and i + 1 < len(tokens):
+            fields = t.lstrip(":").split(" ")  # `:` (one parent) or `::` (a merge's `--cc`): modes, ids, status
+            parents = (len(fields) - 3) // 2
+            mode, blob = fields[parents], fields[-2]
+            if set(fields[-1]) != {"D"}:  # a deleted file has nothing to check
+                cur.append((None if mode == GITLINK or set(blob) == {"0"} else blob, tokens[i + 1]))
+            i += 2
+        elif t:
+            raise RuntimeError(f"unexpected output of git log --raw: {t[:80]!r}")
+        else:
+            i += 1
+    return changes
 
 
 def check_commits(rev_args, problems):
-    for c in git("rev-list", *rev_args).split():
-        meta = git("show", "-s", "--format=%ae%n%ce%n%B", c)
-        a, cm, body = meta.split("\n", 2)
-        short = c[:9]
+    """Every commit of REV_ARGS: its author, committer and message, the paths and sizes of its files, and its added
+    lines. Four git processes in all (messages, file lists, patches, sizes), not a few per commit.
+
+    Every stream must name exactly the commits of the first one, or the run raises (a ref that moves during the run
+    is enough to make them differ).
+
+    It finds everything that reading each commit with `git show` and `git diff-tree` found on added lines, paths,
+    sizes, messages and identities (that reading also reported some removed text: after a CR, `+`). It finds more: a
+    path that starts with a colon, a gitlink's path, the files and objdump lines a merge itself brings in, a file
+    whose type changed, and the pieces of an added line between bare CRs."""
+    meta = run_log(git_log(*rev_args, "-z", "--format=%H%x00%ae%x00%ce%x00%B")).split("\0")
+    commits = [(meta[i], meta[i + 1], meta[i + 2], meta[i + 3]) for i in range(0, len(meta) - 3, 4)]
+    found = {c: [] for c, *_ in commits}
+    if len(meta) % 4 != 1 or meta[-1] or not all(COMMIT_HEADER.fullmatch("\x01" + c) for c in found):
+        raise RuntimeError("unexpected output of git log: the commits and their messages are out of step")
+    changes = commit_changes(rev_args)
+    if changes.keys() != found.keys():
+        raise RuntimeError("git log --raw and git log did not list the same commits")
+    sizes = blob_sizes(blob for files in changes.values() for blob, _ in files if blob)
+    cur, lines, seen = None, [], set()
+    for line in git_stream(git_log(*rev_args, "--cc", "-p", *PATCH, "-U0", "--root", "--format=%x01%H")):
+        if COMMIT_HEADER.fullmatch(line):
+            if cur is not None:
+                check_added_lines("\n".join(lines), cur[:9], found[cur])
+            cur, lines = line[1:], []
+            seen.add(cur)
+            if cur not in found:
+                raise RuntimeError(f"git log -p named a commit that git log did not list: {cur}")
+        elif cur is None:
+            if line:
+                raise RuntimeError(f"unexpected output of git log -p before a commit header: {line[:80]!r}")
+        else:
+            lines.append(line)
+    if cur is not None:
+        check_added_lines("\n".join(lines), cur[:9], found[cur])
+    if seen != found.keys():
+        raise RuntimeError("git log -p and git log did not list the same commits")
+    for c, a, cm, body in commits:
+        short, mine = c[:9], []
         for who, e in (("author", a), ("committer", cm)):
             if not email_ok(e):
-                problems.append(f"{short}: {who} email is not approved")
+                mine.append(f"{short}: {who} email is not approved")
         for m in EMAIL.finditer(body):
             if not email_ok(m.group(0)):
-                problems.append(f"{short}: commit message contains a non-approved email")
-        for row in git("diff-tree", "-r", "--root", "--no-commit-id", "--diff-filter=AMR", "-z", c).split("\0:"):
-            parts = row.lstrip(":").split("\0")
-            if len(parts) >= 2 and parts[0]:
-                fields = parts[0].split()
-                blob, path = fields[3], parts[1]
-                size = int(git("cat-file", "-s", blob).strip()) if set(blob) != {"0"} else None
-                check_path(path, size, short, problems)
-        check_added_lines(git("show", *PATCH, "--format=", "-U0", c), short, problems)
+                mine.append(f"{short}: commit message contains a non-approved email")
+        for blob, path in changes[c]:
+            check_path(path, sizes[blob] if blob else None, short, mine)
+        problems.extend(mine + found[c])
 
 
 def main():
