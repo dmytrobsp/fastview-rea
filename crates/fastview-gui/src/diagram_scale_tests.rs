@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::app::{Command, Pane, PaneId};
+use crate::testkit::{demo_app, event};
 use egui::epaint::ClippedShape;
 
 const AREA: Vec2 = egui::vec2(640.0, 480.0);
@@ -12,8 +13,7 @@ const DPI_165: u32 = 158;
 /// A diagram's shapes on the screen at `dpi`: the second frame of the pane painted alone in a 640 × 480 area.
 fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedShape> {
     crate::dpi::set(dpi);
-    let mut app = App::new();
-    app.dispatch(Command::Demo);
+    let mut app = demo_app();
     app.dispatch(Command::ActivatePane(PaneId::first(pane)));
     setup(&mut app);
     let ctx = egui::Context::default();
@@ -242,8 +242,7 @@ fn the_plane_frame_pen_grows_square() {
 fn the_copied_picture_of_a_diagram_follows_the_screen() {
     let picture = |pane: Pane, dpi: u32| {
         crate::dpi::set(dpi);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::ActivatePane(PaneId::first(pane)));
         for c in &mut app.docs[0].chans[..3] {
             c.on_freq = true;
@@ -266,8 +265,7 @@ fn the_zoom_command_reads_the_display_scale() {
     // A plane whose zoom-in lands at 600 px: refused at 100 % (limit 400), taken at 165 % (limit 660).
     for (dpi, taken) in [(96, false), (DPI_165, true)] {
         crate::dpi::set(dpi);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368), map: None, unzoomed: None };
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
@@ -314,8 +312,7 @@ fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
 /// the last frame): the app and the last frame's shapes.
 fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<ClippedShape>) {
     crate::dpi::set(dpi);
-    let mut app = App::new();
-    app.dispatch(Command::Demo);
+    let mut app = demo_app();
     app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     app.plane_mut(PaneId::CIRCLE).block_idx = app.plane(PaneId::CIRCLE).library.blocks.iter().position(|b| b.id == "Защита генераторов").expect("the shipped block");
     app.ensure_block_state(PaneId::CIRCLE);
@@ -369,7 +366,7 @@ fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
 fn the_mouse_wheel_zoom_reads_the_display_scale() {
     // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
     let wheel = |dpi| {
-        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: egui::Modifiers::CTRL };
+        let ev = event::wheel(1.0, egui::Modifiers::CTRL);
         zoomed_circle(dpi, 1.5, vec![ev]).0.insts[PaneId::CIRCLE].view.z
     };
     assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
@@ -545,8 +542,7 @@ fn a_deep_fitted_view_draws_a_circle_on_its_true_edge() {
     for (print, frame) in [(None, FRAME), (Some(3.0f32), Color32::from_rgb(50, 50, 50))] {
         let t0 = std::time::Instant::now();
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         let pl = app.plane_mut(PaneId::CIRCLE);
         pl.library.blocks.push(block.clone());
@@ -597,8 +593,7 @@ mod narrow_table {
         crate::dpi::set(dpi);
         let _lang = crate::i18n::isolate();
         assert!(crate::i18n::set_language(lang));
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::ActivatePane(PaneId::first(pane)));
         setup(&mut app);
         let ctx = egui::Context::default();

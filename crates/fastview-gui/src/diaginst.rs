@@ -805,12 +805,12 @@ mod tests {
     use crate::app::Command;
     use crate::diagram::DiagCmd;
     use crate::docking::{Drop, Edge};
+    use crate::testkit::{demo_app, event};
     use eframe::egui::{self, Pos2, Vec2};
 
     /// Two demo records, the second active, the settings watch in step.
     fn two_records() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         app.track_settings();
         app
@@ -836,8 +836,7 @@ mod tests {
     /// A demo record with a circle copy docked alone on the left and the first circle diagram in front of its group:
     /// both planes paint every frame.
     fn two_circles(ctx: &egui::Context) -> (App, PaneId) {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let c = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
@@ -1008,8 +1007,7 @@ mod tests {
     #[test]
     fn each_shown_diagram_prints_on_its_own_page() {
         use crate::printout::{Device, PageKind, PageSetup, A4_MM};
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3, f2) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector), app.add_copy(Pane::Frequency));
         app.dispatch(Command::HidePane(v3));
         app.docs[0].print_ticks = [false, true, true, false, false];
@@ -1034,8 +1032,7 @@ mod tests {
     /// #156: copy's picture (Ctrl+C on a focused diagram) is that diagram's own painter over its own state.
     #[test]
     fn a_copied_picture_is_the_diagrams_own() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let v = app.add_copy(Pane::Vector);
         // A new copy shows no channel: it is given the first one's.
@@ -1062,7 +1059,7 @@ mod tests {
         let hide = |app: &mut App, p: PaneId| {
             // The menu's «Сховати» item of pane `p` (the fifth of its items), chosen with the keyboard.
             app.dock.pane_menu = Some((app.dock.docks.host(p), p, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
-            let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            let k = |key| vec![event::key(key)];
             let mut batches = vec![vec![]];
             for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
                 batches.push(k(key));
@@ -1172,8 +1169,7 @@ mod tests {
     #[test]
     fn closing_the_middle_of_three() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (c2, c3) = (app.add_copy(Pane::Circle), app.add_copy(Pane::Circle));
         // №2 docked alone on the left, №3 a tab of №1's group.
         app.dock.docks.drop_on(c2, Drop::Edge(Edge::Left, true), None, 400.0);
@@ -1215,8 +1211,7 @@ mod tests {
     #[test]
     fn two_closes_in_one_frame_both_go() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         app.close_diagram(&ctx, v2);
         app.close_diagram(&ctx, v3);
@@ -1284,7 +1279,7 @@ mod tests {
         let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
         for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
             // The expand box, then the group's name.
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(at, pressed);
             frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
             frame_with(&mut app, &ctx, vec![ev(false)]);
             frames(&mut app, &ctx, 1);
@@ -1308,8 +1303,7 @@ mod tests {
     #[test]
     fn a_renumbered_floating_window_stays() {
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         let host = app.dock.docks.host(v3);
         app.dock.docks.float_tab(v3, host, v2, Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(320.0, 260.0)));
@@ -1373,8 +1367,7 @@ mod tests {
                 let _ = ctx.run(egui::RawInput::default(), |ctx| app.run_deferred(ctx));
             }
         };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         app.diag_cmd(v2, DiagCmd::ToggleChan(1), Pos2::ZERO);
         app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
@@ -1387,8 +1380,7 @@ mod tests {
         assert!(app.panes.visible(PaneId::VECTOR));
         assert_eq!(vflags(&app.docs[0]), [false, false, false, false, true, false], "its choice is the record's");
         // Both of two closed in one pass: №1 stays, hidden, the record untouched.
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let v2 = app.add_copy(Pane::Vector);
         app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
@@ -1407,8 +1399,7 @@ mod tests {
     /// and №2 holds the number; the others keep their own.
     #[test]
     fn the_channels_dialog_edits_number_one_after_a_renumber() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
         app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
@@ -1426,8 +1417,7 @@ mod tests {
     /// type's name, and the closed one's place is gone.
     #[test]
     fn the_workspace_stores_number_one() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let v2 = app.add_copy(Pane::Vector);
         app.dock.docks.drop_on(v2, Drop::Edge(Edge::Left, true), None, 345.0);
         let mut before = HashMap::new();
@@ -1449,8 +1439,7 @@ mod tests {
     #[test]
     fn print_pages_follow_a_renumber() {
         use crate::printout::{Device, PageKind, PageSetup, A4_MM};
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
@@ -1482,8 +1471,7 @@ mod tests {
     /// moving down one number; the stored workspace never names it.
     #[test]
     fn a_copy_joins_and_leaves_every_pane_list_together() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let c = app.add_copy(Pane::Vector);
         let at = |app: &App, p: PaneId| app.dock.tab_order.iter().position(|&q| q == p).unwrap();
         assert_eq!((c.n, app.dock.docks.host(c), app.panes.active, at(&app, c)), (1, app.dock.docks.host(PaneId::VECTOR), c, at(&app, PaneId::VECTOR) + 1), "right after its first");
@@ -1519,8 +1507,7 @@ mod tests {
     /// diagram applies), never on the record.
     #[test]
     fn a_drop_on_a_copy_goes_to_its_own_choice() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let (v, c) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
         app.drop_channels(&[crate::app::ChanKey::Analog(1), crate::app::ChanKey::Analog(4)], v);
         app.drop_channels(&[crate::app::ChanKey::Analog(1)], c);
@@ -1538,8 +1525,7 @@ mod tests {
     /// the second plane's refresh no longer writes over the first's.
     #[test]
     fn each_plane_keeps_the_unknown_block_name_of_its_section() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let t = &mut app.active_doc_mut().unwrap().set.tree;
         t.section_mut("Circle Chart").set_str("SelectedBlock", "XYZ - circle");
         t.section_mut("Diff Chart").set_str("SelectedBlock", "XYZ - diff");
@@ -1552,8 +1538,7 @@ mod tests {
     /// (circle, differential); a fixed one the record does not show falls back to the record's.
     #[test]
     fn a_diagram_reads_the_visors_it_chose() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         (d.main_cursor, d.aux_cursor, d.v3_cursor) = (111, 222, 333);
         let d = app.active_doc().unwrap();
@@ -1615,8 +1600,7 @@ mod tests {
     /// channel). The renamed record's copies follow either way.
     #[test]
     fn a_rename_leaves_an_angle_reference_another_record_still_uses() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         let a = app.docs[0].osc.analog[0].id.clone();
         assert_eq!(app.docs[1].osc.analog[0].id, a, "the same channel names");
@@ -1642,8 +1626,7 @@ mod tests {
 
     #[test]
     fn the_refresh_rule_reaches_a_copys_channels() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let d = &mut app.docs[0];
         d.chans[0].on_vector = true;
         d.osc.analog[1].unit = "VA".into();
@@ -1666,8 +1649,7 @@ mod tests {
     /// record's block again.
     #[test]
     fn a_reload_leaves_its_own_plane_on_none() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let bc = blocks_with_chars(&app)[0];
         let lib = &app.plane(PaneId::DIFFERENTIAL).library;
         let bd = (0..lib.blocks.len()).find(|&b| !lib.blocks[b].characteristics.is_empty()).expect("a differential block");
@@ -1684,7 +1666,6 @@ mod tests {
     /// copy's characteristic and leaves the record unmodified.
     #[test]
     fn a_click_in_a_copys_grid_leaves_the_record_alone() {
-        use egui::PointerButton::Primary;
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
         let b = blocks_with_chars(&app)[0];
@@ -1698,7 +1679,7 @@ mod tests {
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);
         let before = vis(&app);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
         frame_with(&mut app, &ctx, vec![ev(false)]);
         frames(&mut app, &ctx, 2);
@@ -1712,7 +1693,7 @@ mod tests {
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
         let at = app.insts[c].toolbar.expect("the copy's toolbar").center();
-        let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, 1.0), modifiers: Default::default() };
+        let ev = event::wheel(1.0, egui::Modifiers::NONE);
         frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev]);
         frames(&mut app, &ctx, 1);
         assert_eq!((app.insts[c].view.oy, app.insts[PaneId::CIRCLE].view.oy), (2, 0));
@@ -1722,8 +1703,7 @@ mod tests {
     /// channel added later takes the record's flag then.
     #[test]
     fn a_copy_takes_a_channel_added_later() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let v = app.add_copy(Pane::Vector);
         let seen = app.choice_mut(v).unwrap().seen;
         assert_eq!(app.choice_mut(v).unwrap().seen, seen, "no change, nothing redone");

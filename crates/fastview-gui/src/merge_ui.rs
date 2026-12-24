@@ -1096,12 +1096,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::Command;
-
-    fn demo_app() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
-        app
-    }
+    use crate::testkit::{demo_app, next_input};
 
     /// #405: the merge commit drops the pending lanes from the computed list; a horizontal visor and a level line on a
     /// formula channel added while the paste was pending follow the channel to its new index (were: another channel
@@ -2061,10 +2056,7 @@ ASCII
         use eframe::egui;
         fn frames(app: &mut App, ctx: &egui::Context, n: usize) {
             for _ in 0..n {
-                let t = ctx.input(|i| i.time) + 0.05;
-                let screen = egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(1280.0, 800.0));
-                let raw = egui::RawInput { screen_rect: Some(screen), time: Some(t), ..Default::default() };
-                let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
+                let _ = ctx.run(next_input(ctx, egui::Vec2::new(1280.0, 800.0), vec![]), |ctx| app.frame_ui(ctx));
             }
         }
         let mut app = App::new();

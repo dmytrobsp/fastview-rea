@@ -757,6 +757,7 @@ impl crate::app::App {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::demo_app;
 
     /// The header's row, markers and fonts follow the chrome's scale (scope change from the controller, 2026-12-09):
     /// at 1.0 / 1.5 / 1.65 / 2.0 the row height is `dpi::s(20)` and the font follows `dpi::font`.
@@ -770,8 +771,7 @@ mod tests {
             assert!((m.font.size / 15.7 - k).abs() < 0.06, "font {} at {k}", m.font.size);
             assert!((m.marker / 24.0 - k).abs() < 0.03 && (m.small.size / 11.0 - k).abs() < 0.1);
             assert!((m.cw - m.font.size * 0.6).abs() < 1e-3);
-            let mut app = crate::app::App::new();
-            app.dispatch(Command::Demo);
+            let app = demo_app();
             let doc = &app.docs[0];
             assert_eq!(panel_width(doc), crate::dpi::s(PANEL_MIN).max((2.0 * m.pad_x + m.cw * (NAME_MIN + value_chars(doc) + unit_chars(doc)) as f32).ceil()));
             assert!(panel_width(doc) >= 274.0 * k * 0.99, "the minimum panel at {k}: {}", panel_width(doc));
@@ -805,8 +805,7 @@ mod tests {
     fn a_narrow_view_keeps_sixty_percent_for_the_plot() {
         crate::dpi::set(158);
         crate::dpi::with_zoom(2.0, || {
-            let mut app = crate::app::App::new();
-            app.dispatch(Command::Demo);
+            let app = demo_app();
             let doc = &app.docs[0];
             let m = metrics();
             let ctx = fonts_ctx();
@@ -1133,8 +1132,7 @@ lane-stat-max = Max:
                 if (dpi, zoom) == (96, 2.0) {
                     assert_eq!((m.row, m.marker, m.marker_row, m.top, m.font.size, m.small.size, m.need(3)), (40.0, 48.0, 60.0, 12.0, 31.0, 22.0, 196.0));
                 }
-                let mut app = crate::app::App::new();
-                app.dispatch(Command::Demo);
+                let app = demo_app();
                 assert!(panel_width(&app.docs[0]) >= crate::dpi::zs(PANEL_MIN));
                 // The marker's rectangle is the scaled square and a click inside it is a hit.
                 let rects = marker_rects(&m, 0.0, panel_width(&app.docs[0]), 0.0, 300.0, &MARKERS);

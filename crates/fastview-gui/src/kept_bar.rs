@@ -5,22 +5,31 @@
 //! `Doc::hscroll_pos` (the lanes' own tests cover how the wheel sets it).
 
 use crate::app::{App, Command, Doc};
-use eframe::egui::{self, Event, Key, Pos2, Rect, Vec2};
+use crate::testkit::{self, demo_app, event, Harness};
+use eframe::egui::{self, Key, Pos2, Vec2};
 
 /// The marker position: `(first, visible, n, pos, view height)`, nothing a wheel step would match.
 const MARK: (usize, usize, usize, usize, i64) = (0, 10, 100, 500, 700);
 
-struct H {
-    ctx: egui::Context,
-    app: App,
-    t: f64,
+/// Every dialog of the application, and the print windows.
+struct Dialogs;
+
+impl testkit::Frame for Dialogs {
+    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+        app.dialogs_ui(ctx);
+        app.print_windows(ctx);
+    }
 }
 
+type H = Harness<Dialogs>;
+
 impl H {
+    fn over(app: App) -> H {
+        Harness::of(app, Vec2::new(1400.0, 1000.0), Dialogs)
+    }
+
     fn new() -> H {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
-        let mut h = H { ctx: egui::Context::default(), app, t: 0.0 };
+        let mut h = H::over(demo_app());
         // The comment command wants a `.cfg` record.
         h.doc().path = Some(std::path::PathBuf::from("kept.cfg"));
         h.mark();
@@ -39,36 +48,19 @@ impl H {
         self.doc().hscroll_pos == Some(MARK)
     }
 
-    fn frame(&mut self, events: Vec<Event>) {
-        self.t += 0.05;
-        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1400.0, 1000.0))), time: Some(self.t), events, ..Default::default() };
-        let app = &mut self.app;
-        let _ = self.ctx.run(raw, |ctx| {
-            app.dialogs_ui(ctx);
-            app.print_windows(ctx);
-        });
-    }
-
     fn settle(&mut self) {
-        for _ in 0..8 {
-            self.frame(vec![]);
-        }
+        self.idle(8);
     }
 
     fn key(&mut self, key: Key) {
-        self.frame(vec![Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        self.frame(vec![event::key(key)]);
         self.settle();
     }
 
+    /// A click, then frames past the double-click delay.
     fn click(&mut self, pos: Pos2) {
-        let ev = |pressed| Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        self.frame(vec![Event::PointerMoved(pos)]);
-        self.frame(vec![ev(true)]);
-        self.frame(vec![ev(false)]);
-        // Past the double-click delay.
-        for _ in 0..7 {
-            self.frame(vec![]);
-        }
+        self.arrive_and_click(pos, egui::PointerButton::Primary, Default::default());
+        self.idle(7);
     }
 
     /// Opens `cmd`, lets its window settle: the position is still there.
@@ -201,7 +193,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     let osc = fvb_core::comtrade::parse(&cfg, crate::app::DEMO_DAT).unwrap();
     let mut app = App::new();
     app.add_doc(Doc::new(osc, "f".into()));
-    let mut h = H { ctx: egui::Context::default(), app, t: 0.0 };
+    let mut h = H::over(app);
     h.doc().osc.freq_sel = 0;
     h.mark();
     h.open(Command::FileParams);

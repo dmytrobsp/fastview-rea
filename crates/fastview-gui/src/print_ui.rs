@@ -1000,6 +1000,7 @@ mod tests {
     use super::*;
     use crate::app::Command;
     use crate::printout::PageKind;
+    use crate::testkit::{demo_app, event};
 
     fn frame(ctx: &egui::Context, app: &mut App, events: Vec<egui::Event>) {
         let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1200.0, 900.0))), events, ..Default::default() };
@@ -1014,7 +1015,7 @@ mod tests {
     /// One key press in a frame.
     fn press(ctx: &egui::Context, app: &mut App, key: egui::Key) {
         frame(ctx, app, vec![]);
-        frame(ctx, app, vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        frame(ctx, app, vec![event::key(key)]);
     }
 
     /// The media box of a PDF's first page in points.
@@ -1033,9 +1034,7 @@ mod tests {
     /// The pages saved are the range's (#336): all, a range, a list; each keeps its page of the job.
     #[test]
     fn the_pdf_holds_only_the_chosen_pages() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         let total = app.pdf_page_count(0, 0);
         assert!(total >= 5, "an oscillogram page and the four diagrams: {total}");
@@ -1053,9 +1052,7 @@ mod tests {
     /// The page size in points for each paper, turned by the page setup's orientation (#336).
     #[test]
     fn the_pdf_page_is_the_chosen_paper() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         for portrait in [true, false] {
             app.print.setup.portrait = portrait;
@@ -1085,9 +1082,7 @@ mod tests {
     #[test]
     fn the_save_pdf_dialog_takes_its_keys() {
         let (_guard, tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         let ctx = egui::Context::default();
         let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
@@ -1139,19 +1134,13 @@ mod tests {
         });
     }
 
-    fn key_event(key: egui::Key) -> Vec<egui::Event> {
-        vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]
-    }
-
     /// A keyboard user's pass through the dialog (#336): Tab from «Усі» through the range edit to the paper and OK
     /// leaves «Усі» chosen (only typing picks the range), Enter saves every page; typing «2-3» in the edit picks the
     /// range and Enter makes two pages; the arrows on the radios choose between «Усі» and «Сторінки:».
     #[test]
     fn a_tab_through_the_range_edit_keeps_all_pages() {
         let run = |keys: &dyn Fn(&egui::Context, &mut App, &mut f64), remembered: Option<PdfChoice>| -> (App, usize) {
-            let mut app = App::new();
-            app.persist = false;
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.docs[0].print_ticks = [true, true, true, true, true];
             app.print.pdf_choice = remembered;
             let ctx = egui::Context::default();
@@ -1167,13 +1156,12 @@ mod tests {
             (app, made)
         };
         let tab = |ctx: &egui::Context, app: &mut App, t: &mut f64| {
-            keyed_pass(ctx, app, t, key_event(egui::Key::Tab));
+            keyed_pass(ctx, app, t, vec![event::key(egui::Key::Tab)]);
             keyed_pass(ctx, app, t, vec![]);
         };
         let total = {
             let (_g, _tx) = crate::sysdlg::testing::gate();
-            let mut a = App::new();
-            a.dispatch(Command::Demo);
+            let mut a = demo_app();
             a.docs[0].print_ticks = [true, true, true, true, true];
             a.pdf_page_count(0, 0)
         };
@@ -1186,7 +1174,7 @@ mod tests {
                         tab(ctx, app, t);
                     }
                     assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "Tab through the edit leaves «Усі»");
-                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                    keyed_pass(ctx, app, t, vec![event::key(egui::Key::Enter)]);
                 },
                 remembered,
             );
@@ -1201,7 +1189,7 @@ mod tests {
                     tab(ctx, app, t);
                     keyed_pass(ctx, app, t, vec![egui::Event::Text("2-3".into())]);
                     assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "typing picks the range");
-                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                    keyed_pass(ctx, app, t, vec![event::key(egui::Key::Enter)]);
                 },
                 None,
             );
@@ -1215,7 +1203,7 @@ mod tests {
                 &|ctx, app, t| {
                     tab(ctx, app, t);
                     keyed_pass(ctx, app, t, vec![egui::Event::Text("99".into())]);
-                    keyed_pass(ctx, app, t, key_event(egui::Key::Enter));
+                    keyed_pass(ctx, app, t, vec![event::key(egui::Key::Enter)]);
                     keyed_pass(ctx, app, t, vec![]);
                     assert!(app.print.pdf_dlg.as_ref().unwrap().error.is_some(), "refused");
                     keyed_pass(ctx, app, t, vec![egui::Event::Text("2".into())]);
@@ -1230,13 +1218,13 @@ mod tests {
             let (app, _) = run(
                 &|ctx, app, t| {
                     tab(ctx, app, t);
-                    let back = vec![egui::Event::Key { key: egui::Key::Tab, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::SHIFT }];
+                    let back = vec![event::key_mod(egui::Key::Tab, egui::Modifiers::SHIFT)];
                     keyed_pass(ctx, app, t, back);
                     keyed_pass(ctx, app, t, vec![]);
-                    keyed_pass(ctx, app, t, key_event(egui::Key::ArrowDown));
+                    keyed_pass(ctx, app, t, vec![event::key(egui::Key::ArrowDown)]);
                     keyed_pass(ctx, app, t, vec![]);
                     assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "↓ on «Усі» chooses «Сторінки:»");
-                    keyed_pass(ctx, app, t, key_event(egui::Key::ArrowUp));
+                    keyed_pass(ctx, app, t, vec![event::key(egui::Key::ArrowUp)]);
                     keyed_pass(ctx, app, t, vec![]);
                     assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "↑ back to «Усі»");
                 },
@@ -1250,9 +1238,7 @@ mod tests {
     #[test]
     fn the_save_pdf_dialog_focuses_its_first_control_and_alt_down_opens_the_paper_list() {
         let (_guard, _tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         let mut t = 0.0;
         app.dispatch(Command::SavePdf);
@@ -1261,23 +1247,21 @@ mod tests {
         }
         let first = ctx.memory(|m| m.focused()).expect("the first control takes the focus on opening");
         // It is the «Усі» radio: Alt+↓ on it does nothing (not a step, not a move of the focus), ↓ then chooses «Сторінки:».
-        let alt_down = || vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT }];
+        let alt_down = || vec![event::key_mod(egui::Key::ArrowDown, egui::Modifiers::ALT)];
         keyed_pass(&ctx, &mut app, &mut t, alt_down());
         keyed_pass(&ctx, &mut app, &mut t, vec![]);
         assert_eq!(ctx.memory(|m| m.focused()), Some(first), "Alt+↓ on a radio leaves the focus where it is");
         assert!(app.print.pdf_dlg.as_ref().unwrap().choice.all, "and chooses nothing");
-        keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::ArrowDown));
+        keyed_pass(&ctx, &mut app, &mut t, vec![event::key(egui::Key::ArrowDown)]);
         keyed_pass(&ctx, &mut app, &mut t, vec![]);
         assert!(!app.print.pdf_dlg.as_ref().unwrap().choice.all, "the focus was on «Усі»: ↓ chooses «Сторінки:»");
         // Tab ×2 (the range edit, the paper list), then the keys that drop the list.
         let opened = |ctx: &egui::Context| ctx.data(|d| d.get_temp::<bool>(egui::Id::new("fv_save_pdf_paper").with("open"))).unwrap_or(false);
         for keys in [
-            vec![egui::Event::Key { key: egui::Key::ArrowDown, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::ALT }],
-            key_event(egui::Key::F4),
+            vec![event::key_mod(egui::Key::ArrowDown, egui::Modifiers::ALT)],
+            vec![event::key(egui::Key::F4)],
         ] {
-            let mut app = App::new();
-            app.persist = false;
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let ctx = egui::Context::default();
             let mut t = 0.0;
             app.dispatch(Command::SavePdf);
@@ -1285,7 +1269,7 @@ mod tests {
                 keyed_pass(&ctx, &mut app, &mut t, vec![]);
             }
             for _ in 0..2 {
-                keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::Tab));
+                keyed_pass(&ctx, &mut app, &mut t, vec![event::key(egui::Key::Tab)]);
                 keyed_pass(&ctx, &mut app, &mut t, vec![]);
             }
             assert!(!opened(&ctx));
@@ -1301,9 +1285,7 @@ mod tests {
     #[test]
     fn the_pdf_is_made_after_the_frame_that_asked_with_a_wait_cue() {
         let (_guard, tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         let ctx = egui::Context::default();
         let letter = spool::Paper::whole("Letter", (215.9, 279.4));
@@ -1321,10 +1303,10 @@ mod tests {
                 keyed_pass(&ctx, &mut app, &mut t, vec![]);
             }
             for _ in 0..2 {
-                keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::Tab));
+                keyed_pass(&ctx, &mut app, &mut t, vec![event::key(egui::Key::Tab)]);
                 keyed_pass(&ctx, &mut app, &mut t, vec![]);
             }
-            keyed_pass(&ctx, &mut app, &mut t, key_event(egui::Key::ArrowDown));
+            keyed_pass(&ctx, &mut app, &mut t, vec![event::key(egui::Key::ArrowDown)]);
             keyed_pass(&ctx, &mut app, &mut t, vec![]);
             let d = app.print.pdf_dlg.as_ref().unwrap();
             assert_eq!(d.choice.paper, 1, "the arrow chose the next paper");
@@ -1337,7 +1319,7 @@ mod tests {
         frame(&ctx, &mut app, vec![]);
         let raw = egui::RawInput {
             screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, Vec2::new(1200.0, 900.0))),
-            events: vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }],
+            events: vec![event::key(egui::Key::Enter)],
             ..Default::default()
         };
         let out = ctx.run(raw, |ctx| app.print_windows(ctx));
@@ -1362,9 +1344,7 @@ mod tests {
     #[test]
     fn a_pdf_that_cannot_be_made_ends_the_cue_with_the_error() {
         let (_guard, _tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.save_pdf_run(0, &PdfChoice { paper: 0, all: false, text: "0".into() });
         assert!(app.print.pdf_busy && app.status.starts_with("Створення PDF"));
@@ -1380,9 +1360,7 @@ mod tests {
     /// #342: the preview's printer query is posted too: nothing is read, and no preview exists, in the frame that asked.
     #[test]
     fn the_preview_reads_the_printer_after_the_frame_that_asked() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let letter = spool::Paper::whole("Letter", (215.9, 279.4));
         spool::stub::with_paper(letter, || {
             app.dispatch(Command::PrintPreview);
@@ -1400,9 +1378,7 @@ mod tests {
     #[test]
     fn the_reason_follows_the_paper_and_the_printers_paper_is_preselected() {
         let (_guard, _tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         let ctx = egui::Context::default();
         let letter = spool::Paper::whole("Letter", (215.9, 279.4));
@@ -1430,9 +1406,7 @@ mod tests {
     /// A saved page keeps its own number: page 3 of the job is printed with «3» whatever the range before it.
     #[test]
     fn a_saved_page_keeps_its_number() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         let texts = |app: &mut App, text: &str| -> Vec<String> {
             let pdf = app.pdf_bytes(0, &PdfChoice { paper: 0, all: false, text: text.into() }).unwrap();
@@ -1469,10 +1443,8 @@ mod tests {
     fn our_page_setup_takes_margins_up_to_the_paper() {
         // comdlg32's own message, ru-RU.
         assert_eq!(margins_refused(), tr("print-margins-refused"));
-        let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let enter = || vec![event::key(egui::Key::Enter)];
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         // Beyond the old clamp, still on the paper: OK stores them as typed.
         app.page_setup_open();
@@ -1496,11 +1468,9 @@ mod tests {
     #[test]
     fn the_margin_refusal_keeps_page_setup_open() {
         // A press and its release, so the next press is not a repeat of a key still down.
-        let key = |k| vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }, egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }];
+        let key = |k| vec![event::key(k), egui::Event::Key { key: k, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }];
         for dismiss in [Some(egui::Key::Enter), Some(egui::Key::Escape), None] {
-            let mut app = App::new();
-            app.persist = false;
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let ctx = egui::Context::default();
             app.print_open();
             app.page_setup_open();
@@ -1517,7 +1487,7 @@ mod tests {
                     // 10 px under the white area (the 42 px strip); the aim is inside it whatever the frame's width.
                     let area = ctx.memory(|m| m.area_rect(egui::Id::new("fv_ps_refusal"))).expect("the box is shown");
                     let at = egui::Pos2::new(area.right() - 15.0 - 37.0 - 3.0, area.bottom() - 24.0);
-                    let btn = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+                    let btn = |pressed| event::primary(at, pressed);
                     frame(&ctx, &mut app, vec![egui::Event::PointerMoved(at)]);
                     frame(&ctx, &mut app, vec![btn(true)]);
                     assert!(app.print.setup_dlg.as_ref().is_some_and(|d| d.invalid), "a press alone does not dismiss it");
@@ -1539,10 +1509,8 @@ mod tests {
     #[cfg(not(windows))]
     #[test]
     fn the_margin_refusal_is_centred_over_page_setup() {
-        let enter = || vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let enter = || vec![event::key(egui::Key::Enter)];
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         app.print_open();
         app.page_setup_open();
@@ -1595,15 +1563,14 @@ mod tests {
 
     #[test]
     fn ctrl_p_over_the_preview_opens_the_print_dialog_and_keeps_the_preview() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
         assert!(!print_asked(&app));
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
+        frame(&ctx, &mut app, vec![event::key_mod(egui::Key::P, ctrl)]);
         assert!(print_asked(&app), "the dialog opens (Windows: the print window is asked for)");
         assert!(app.print.preview.is_some(), "the preview stays under it");
     }
@@ -1611,8 +1578,7 @@ mod tests {
     /// Under another dialog the preview's accelerators do nothing (the frame is disabled by it).
     #[test]
     fn ctrl_p_over_the_preview_does_nothing_under_another_dialog() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
         let ctx = egui::Context::default();
@@ -1620,14 +1586,14 @@ mod tests {
         app.slots.color_dialog = Some(egui::Color32::RED);
         app.slots.modal_up = true;
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
+        frame(&ctx, &mut app, vec![event::key_mod(egui::Key::P, ctrl)]);
         assert!(!print_asked(&app), "no print dialog over the colour dialog");
         assert!(app.print.preview.is_some());
     }
 
     #[test]
     fn the_preview_keeps_ctrl_p_s_and_o_live() {
-        let ev = |key, shift| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers { ctrl: true, command: true, shift, ..Default::default() } }];
+        let ev = |key, shift| vec![event::key_mod(key, egui::Modifiers { ctrl: true, command: true, shift, ..Default::default() })];
         let mut app = App::new();
         let mut accel = |e: Vec<egui::Event>| app.accel_commands(&e, (0, 0), true).into_iter().next();
         assert!(matches!(accel(ev(egui::Key::P, false)), Some(Command::Print)));
@@ -1639,8 +1605,7 @@ mod tests {
 
     #[test]
     fn an_accelerator_over_the_preview_keeps_a_document_it_activated() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         app.active = Some(1);
         // Nothing activated: the old active document comes back.
@@ -1658,7 +1623,7 @@ mod tests {
     /// key press; only Ctrl+Z / Ctrl+Y come as keys.
     #[test]
     fn the_edit_keys_stay_live_over_the_preview() {
-        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
+        let key = |k| event::key_mod(k, egui::Modifiers::COMMAND);
         let mut app = App::new();
         assert_eq!(app.accel_commands(&[egui::Event::Copy], (0, 0), true), vec![Command::Copy]);
         assert_eq!(app.accel_commands(&[egui::Event::Paste("x".into())], (0, 0), true), vec![Command::Paste]);
@@ -1672,7 +1637,7 @@ mod tests {
         for (k, c) in [(egui::Key::C, Command::Copy), (egui::Key::V, Command::Paste), (egui::Key::Z, Command::Undo), (egui::Key::Y, Command::Redo)] {
             assert_eq!(app.accel_commands(&[key(k)], (0, 0), true), vec![c]);
         }
-        let shift = egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND } };
+        let shift = event::key_mod(egui::Key::Z, egui::Modifiers { shift: true, ..egui::Modifiers::COMMAND });
         assert!(app.accel_commands(&[shift], (0, 0), true).is_empty());
     }
 
@@ -1680,8 +1645,7 @@ mod tests {
     /// not a stale copy), Ctrl+V as `Event::Paste` pastes it.
     #[test]
     fn ctrl_c_and_ctrl_v_as_egui_sends_them_work_over_the_preview() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0)]);
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
@@ -1703,9 +1667,8 @@ mod tests {
     /// pages, undo takes it off, redo puts it back).
     #[test]
     fn a_paste_over_the_preview_is_laid_out_again_and_undo_redo_follow() {
-        let ctrl = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::COMMAND };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let ctrl = |k| event::key_mod(k, egui::Modifiers::COMMAND);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0), crate::app::ChanKey::Analog(1)]);
         app.dispatch(Command::Copy);
         assert!(app.clip.available());
@@ -1731,12 +1694,10 @@ mod tests {
     #[test]
     fn with_no_printer_the_print_dialog_prints_nothing_and_the_preview_is_on_a4() {
         let (_guard, _tx) = crate::sysdlg::testing::gate();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         #[cfg(not(windows))]
         {
-            let enter = vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
+            let enter = vec![event::key(egui::Key::Enter)];
             crate::spool::stub::with_printers(&[], || app.dispatch(Command::Print));
             assert!(app.print.dialog.is_some() && app.print.printers.is_empty());
             let ctx = egui::Context::default();
@@ -1763,8 +1724,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         for (answer, pages) in [(Some((dir.join("two.pdf"), None)), 2usize), (None, 0)] {
             let (_guard, tx) = crate::sysdlg::testing::gate();
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.docs[0].print_ticks = [true, false, false, true, false];
             let before = crate::printout::PAGES_RENDERED.with(|c| c.get());
             app.dispatch(Command::SavePdf);
@@ -1805,8 +1765,7 @@ mod tests {
     fn a_real_print_runs_outside_the_frame_and_a_failure_shows_its_box() {
         for (answer, boxes) in [(Some((std::path::PathBuf::new(), None)), 0), (None, 1)] {
             let (_guard, tx) = crate::sysdlg::testing::gate();
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dlg.alerts.clear();
             app.print_run(0, "A printer".into());
             assert!(app.sysdlg_busy(), "the job waits for its turn outside the frame");
@@ -1828,8 +1787,7 @@ mod tests {
     /// The pages laid out again after a paste keep the sheet's own setup, not the page setup of the moment.
     #[test]
     fn the_preview_lays_out_again_by_its_own_setup() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection.extend([crate::app::ChanKey::Analog(0)]);
         app.dispatch(Command::Copy);
         app.dispatch(Command::PrintPreview);
@@ -1851,8 +1809,7 @@ mod tests {
     /// print-u8's M6), with the paper's hardware margins turned with it.
     #[test]
     fn the_preview_lays_the_page_setups_orientation_on_the_printers_paper() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let letter = spool::Paper { name: "Letter".into(), mm: (215.9, 279.4), margins: [4.23, 5.08, 4.23, 6.35] };
         let sheet = |app: &App| {
             let j = &app.print.preview.as_ref().unwrap().job;
@@ -1871,8 +1828,7 @@ mod tests {
 
     #[test]
     fn dialog_keeps_the_ticks_and_preview_shows_the_job() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         assert_eq!(app.docs[0].print_ticks, [true, false, false, false, false], "«Осцилограма» on by default");
         let ctx = egui::Context::default();
         // Our dialog (Linux, macOS; Windows' ticks are the print window's toggles, `modernprint`).
@@ -1885,7 +1841,7 @@ mod tests {
             frame(&ctx, &mut app, vec![]);
             assert!(app.docs[0].print_ticks[2], "kept per document");
             // Escape cancels; the ticks stay.
-            frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            frame(&ctx, &mut app, vec![event::key(egui::Key::Escape)]);
             assert!(app.print.dialog.is_none());
             assert!(app.docs[0].print_ticks[2]);
         }
@@ -1919,8 +1875,7 @@ mod tests {
     /// the enable rules and the status text follow it.
     #[test]
     fn preview_category_commands_and_page_text() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, false, false];
         app.dispatch(Command::PrintPreview);
         app.run_posted_now();
@@ -1941,7 +1896,7 @@ mod tests {
         run(&mut app, PreviewCmd::Next);
         assert_eq!(app.print.preview.as_ref().unwrap().cur, 1);
         // The preview's keys: PgUp / PgDn page.
-        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |k| event::key(k);
         frame(&ctx, &mut app, vec![key(egui::Key::PageUp)]);
         assert_eq!(app.print.preview.as_ref().unwrap().cur, 0, "PgUp");
         frame(&ctx, &mut app, vec![key(egui::Key::PageDown)]);
@@ -1961,8 +1916,7 @@ mod tests {
     fn the_print_dialogs_client_follows_the_system_dpi() {
         for (dpi, client, caption) in [(96, (512.0, 419.0), 25.0), (120, (597.0, 516.0), 31.0), (144, (767.0, 613.0), 35.0)] {
             crate::dpi::set(dpi);
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dispatch(Command::Print);
             let ctx = egui::Context::default();
             frame(&ctx, &mut app, vec![]);
@@ -1981,9 +1935,7 @@ mod tests {
     #[test]
     fn the_print_window_is_one_at_a_time_and_its_end_frees_print() {
         use crate::modernprint::TaskEnd;
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dlg.alerts.clear();
         app.docs[0].print_ticks = [true, false, true, false, false];
         app.dispatch(Command::Print);
@@ -2038,9 +1990,7 @@ mod tests {
     /// 100 % with it on, and the pictures differ (the same picture as the 100 % view's).
     #[test]
     fn the_preview_follows_print_at_100() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let letter = spool::Paper { name: "Letter".into(), mm: (215.9, 279.4), margins: [4.23, 5.08, 4.23, 6.35] };
         let shown = |app: &mut App, zoom: f32| {
             app.set_area_zoom(zoom);

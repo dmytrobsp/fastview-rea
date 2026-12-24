@@ -2426,45 +2426,45 @@ mod tests {
     use super::*;
     use crate::app::{CopyFocus, Pane};
     use crate::docking::Docks;
+    use crate::testkit::{self, demo_app, event, Harness};
     use egui::{Pos2, Rect, Vec2};
+
+    /// The main window's frame, and the window's information (its screen rect, maximised).
+    struct Window {
+        main: egui::ViewportInfo,
+    }
+
+    impl testkit::Frame for Window {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.frame_ui(ctx);
+        }
+
+        fn input(&mut self, _: &egui::Context, raw: &mut egui::RawInput) {
+            raw.viewports.insert(egui::ViewportId::ROOT, self.main.clone());
+        }
+    }
 
     /// The main window (1320 × 860) with the demo record and the docking tests' layout: the vector, circle and
     /// differential diagrams tabbed on the right, the frequency one below them.
-    struct W {
-        ctx: egui::Context,
-        app: App,
-        /// The main window's information (its screen rect, maximised) and the modifiers held.
-        main: egui::ViewportInfo,
-        held: egui::Modifiers,
-    }
+    type W = Harness<Window>;
 
     impl W {
+        fn over(app: App) -> W {
+            Harness::of(app, Vec2::new(1320.0, 860.0), Window { main: Default::default() })
+        }
+
         /// `forced`: outside windows are made (embedded, they show as in-window floats); `child`: a stand-in
         /// context runs the outside window's passes as a native window's.
         fn new(forced: bool, child: bool) -> W {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dock.docks = Docks::one_group();
             app.outside.forced = forced;
             if child {
                 app.outside.child = Some(StandIn::default());
             }
-            let mut w = W { ctx: egui::Context::default(), app, main: Default::default(), held: Default::default() };
+            let mut w = W::over(app);
             w.idle(3);
             w
-        }
-
-        fn run(&mut self, events: Vec<egui::Event>) {
-            let t = self.ctx.input(|i| i.time) + 0.05;
-            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events, modifiers: self.held, ..Default::default() };
-            raw.viewports.insert(egui::ViewportId::ROOT, self.main.clone());
-            let _ = self.ctx.run(raw, |c| self.app.frame_ui(c));
-        }
-
-        fn idle(&mut self, n: usize) {
-            for _ in 0..n {
-                self.run(vec![]);
-            }
         }
 
         /// The vector group's outside window's next pass gets `events`.
@@ -2475,7 +2475,7 @@ mod tests {
         /// Group `head`'s outside window's next pass gets `events` (then a main-window pass runs).
         fn child_of(&mut self, head: PaneId, events: Vec<egui::Event>) {
             self.stand_in(head).2 = events;
-            self.run(vec![]);
+            self.frame(vec![]);
         }
 
         /// Group `head`'s stand-in window (it has shown).
@@ -2492,16 +2492,16 @@ mod tests {
         fn press_caption(&mut self, head: PaneId) -> Pos2 {
             let r = self.app.geo.dock_rects.at(head).expect("docked");
             let at = Pos2::new(r.left() + 60.0, r.top() + 8.0);
-            self.run(vec![egui::Event::PointerMoved(at)]);
-            self.run(vec![press(at, egui::PointerButton::Primary, true)]);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![event::primary(at, true)]);
             at
         }
 
         /// The primary button pressed on the tab of `pane` in its group's strip.
         fn press_tab(&mut self, pane: PaneId) -> Pos2 {
             let at = self.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == pane).map(|(_, r)| r.center()).expect("the tab");
-            self.run(vec![egui::Event::PointerMoved(at)]);
-            self.run(vec![press(at, egui::PointerButton::Primary, true)]);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![event::primary(at, true)]);
             at
         }
 
@@ -2509,12 +2509,12 @@ mod tests {
         fn move_to(&mut self, to: Pos2) {
             let from = self.ctx.input(|i| i.pointer.latest_pos()).unwrap_or(to);
             for k in 1..=4 {
-                self.run(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
+                self.frame(vec![egui::Event::PointerMoved(from + (to - from) * (k as f32 / 4.0))]);
             }
         }
 
         fn release(&mut self, at: Pos2) {
-            self.run(vec![press(at, egui::PointerButton::Primary, false)]);
+            self.frame(vec![event::primary(at, false)]);
             self.idle(2);
         }
 
@@ -2522,20 +2522,16 @@ mod tests {
         fn double_click_caption(&mut self, head: PaneId) {
             let r = self.app.geo.dock_rects.at(head).expect("docked");
             let at = Pos2::new(r.left() + 60.0, r.top() + 8.0);
-            self.run(vec![egui::Event::PointerMoved(at)]);
+            self.frame(vec![egui::Event::PointerMoved(at)]);
             for _ in 0..2 {
-                self.run(vec![press(at, egui::PointerButton::Primary, true), press(at, egui::PointerButton::Primary, false)]);
+                self.frame(vec![event::primary(at, true), event::primary(at, false)]);
             }
             self.idle(2);
         }
     }
 
-    fn press(pos: Pos2, button: egui::PointerButton, pressed: bool) -> egui::Event {
-        egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() }
-    }
-
     fn click(at: Pos2, button: egui::PointerButton) -> Vec<egui::Event> {
-        vec![egui::Event::PointerMoved(at), press(at, button, true), press(at, button, false)]
+        vec![egui::Event::PointerMoved(at), event::button(at, button, true), event::button(at, button, false)]
     }
 
     fn front(app: &App, head: PaneId) -> Option<PaneId> {
@@ -2778,7 +2774,7 @@ mod tests {
     }
 
     fn arrow(k: egui::Key, modifiers: egui::Modifiers) -> egui::Event {
-        egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers }
+        event::key_mod(k, modifiers)
     }
 
     /// The vector group outside, its diagram clicked (the copy focus), the record's view at 1 sample to 25 px from
@@ -2813,7 +2809,7 @@ mod tests {
         for step in 0..80 {
             let before = at(&out);
             out.child(vec![arrow(egui::Key::ArrowRight, none)]);
-            view.run(vec![arrow(egui::Key::ArrowRight, none)]);
+            view.frame(vec![arrow(egui::Key::ArrowRight, none)]);
             assert_eq!(at(&out).0, before.0 + 1, "step {step}: one sample");
             assert_eq!(at(&out), at(&view), "step {step}: as the view's own key");
             scrolled |= at(&out).1 != before.1;
@@ -2873,13 +2869,13 @@ mod tests {
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked, drawn").1;
-        w.run(click(canvas.center(), egui::PointerButton::Primary));
+        w.frame(click(canvas.center(), egui::PointerButton::Primary));
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
-        w.run(vec![arrow(egui::Key::ArrowRight, none)]);
+        w.frame(vec![arrow(egui::Key::ArrowRight, none)]);
         w.idle(1);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a docked diagram's focus");
         w.app.chrome.copy_focus = CopyFocus::View;
-        w.run(vec![arrow(egui::Key::ArrowRight, none)]);
+        w.frame(vec![arrow(egui::Key::ArrowRight, none)]);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "the view's own");
     }
 
@@ -2912,7 +2908,7 @@ mod tests {
         let lists = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).expect("the window's lists").clone();
         let canvas = lists.canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram's window").1;
         w.app.chrome.copy_focus = CopyFocus::Pane(PaneId::FREQUENCY);
-        w.run(click(canvas.center(), egui::PointerButton::Primary));
+        w.frame(click(canvas.center(), egui::PointerButton::Primary));
         w.idle(1);
         assert_ne!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the main window");
         w.child(click(canvas.center(), egui::PointerButton::Primary));
@@ -2929,8 +2925,8 @@ mod tests {
         w.idle(2);
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         let at = canvas.center();
-        w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
+        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
         w.child(vec![]);
         let m = w.app.diag.menu.expect("the diagram's menu is open");
         assert_eq!(m.pane, PaneId::VECTOR);
@@ -2990,13 +2986,12 @@ mod tests {
         let mut v = std::collections::HashMap::new();
         stored.store_all(&mut v);
         for forced in [true, false] {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.dock.docks = Docks::one_group();
             app.dock.docks.restore_all(&v);
             assert_eq!(app.dock.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");
             app.outside.forced = forced;
-            let mut w = W { ctx: egui::Context::default(), app, main: Default::default(), held: Default::default() };
+            let mut w = W::over(app);
             w.idle(2);
             let want = if forced { Place::Docked } else { Place::Floating };
             assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, want, "outside windows made: {forced}");
@@ -3034,14 +3029,14 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
-        let both = |at: Pos2, b: egui::PointerButton| vec![press(at, b, true), press(at, b, false)];
+        let both = |at: Pos2, b: egui::PointerButton| vec![event::button(at, b, true), event::button(at, b, false)];
         // The canvas, a right click.
         let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
         w.child(vec![egui::Event::PointerMoved(at)]);
         w.child(both(at, egui::PointerButton::Secondary));
         w.child(vec![]);
         assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::VECTOR), "the canvas's menu");
-        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         assert!(w.app.diag.menu.is_none());
         // The toolbar's first button (the channels' menu).
@@ -3052,7 +3047,7 @@ mod tests {
         w.child(both(at, egui::PointerButton::Primary));
         w.child(vec![]);
         assert!(w.app.diag.menu.is_some(), "the toolbar button's menu");
-        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         // A grid row (the circle diagram in front), right click: the pane's menu; a left click: the grid's focus.
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
@@ -3063,7 +3058,7 @@ mod tests {
         w.child(both(row, egui::PointerButton::Secondary));
         w.child(vec![]);
         assert!(w.app.dock.pane_menu.is_some(), "the grid row's pane menu");
-        w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
@@ -3097,31 +3092,31 @@ mod tests {
         let mut w = W::new(true, false);
         let tab = |w: &W, p: PaneId| w.app.geo.pane_tab_rects.iter().find(|t| t.0 == p).expect("the tab").1.center();
         let (a, b) = (tab(&w, PaneId::CIRCLE), tab(&w, PaneId::VECTOR));
-        w.run(click(a, egui::PointerButton::Primary));
-        w.run(click(b, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
+        w.frame(click(b, egui::PointerButton::Primary));
         w.idle(3);
         assert!([PaneId::VECTOR, PaneId::CIRCLE].iter().all(|&p| w.app.dock.docks[p].place == Place::Docked), "two clicks on different tabs float nothing");
         // A click on a tab, one elsewhere, one on the tab: no double click either.
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
-        w.run(click(a, egui::PointerButton::Primary));
-        w.run(click(canvas, egui::PointerButton::Primary));
-        w.run(click(a, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
+        w.frame(click(canvas, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "a click between them");
         // Another button's click between them breaks it too.
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
-        w.run(click(a, egui::PointerButton::Primary));
-        w.run(click(canvas, egui::PointerButton::Middle));
-        w.run(click(a, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
+        w.frame(click(canvas, egui::PointerButton::Middle));
+        w.frame(click(a, egui::PointerButton::Primary));
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "a middle click between them");
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
-        w.run(click(a, egui::PointerButton::Primary));
-        w.run(click(a, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
+        w.frame(click(a, egui::PointerButton::Primary));
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Outside, "two on one tab take it out");
     }
@@ -3138,24 +3133,24 @@ mod tests {
         let mut w = W::new(true, true);
         w.idle(2);
         let at = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
-        w.run(click(at, egui::PointerButton::Primary));
+        w.frame(click(at, egui::PointerButton::Primary));
         assert_eq!(w.app.outside.raised, 0, "no outside window: nothing raised");
         w.double_click_caption(PaneId::VECTOR);
         let r0 = w.app.outside.raised;
         assert_eq!(r0, 0, "the click that makes the window raises nothing (the new window comes above)");
         w.idle(3);
-        w.run(vec![egui::Event::Key { key: egui::Key::ArrowRight, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.frame(vec![event::key(egui::Key::ArrowRight)]);
         assert_eq!(w.app.outside.raised, r0, "idle passes and a key raise nothing");
-        w.run(click(at, egui::PointerButton::Primary));
+        w.frame(click(at, egui::PointerButton::Primary));
         assert_eq!(w.app.outside.raised, r0 + 1, "a click in the main window");
         // A button-down that starts a drag, the drag and its release: nothing raised.
-        w.run(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Primary, true)]);
+        w.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
         w.move_to(at + Vec2::new(60.0, 40.0));
         w.release(at + Vec2::new(60.0, 40.0));
         assert_eq!(w.app.outside.raised, r0 + 1, "a drag raises nothing");
-        w.run(click(at, egui::PointerButton::Secondary));
+        w.frame(click(at, egui::PointerButton::Secondary));
         assert_eq!(w.app.outside.raised, r0 + 2, "a right click raises too");
-        w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        w.frame(vec![event::key(egui::Key::Escape)]);
         w.idle(2);
         w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
@@ -3208,8 +3203,8 @@ mod tests {
         w.stand_in(PaneId::VECTOR).3.outer_rect = rect([100.0, 50.0, 616.0, 589.0]);
         // A menu, then the window loses the focus.
         let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
+        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
         assert!(w.app.diag.menu.is_some());
         w.stand_in(PaneId::VECTOR).3.focused = Some(false);
         w.idle(1);
@@ -3229,8 +3224,8 @@ mod tests {
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(1);
         let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(at), press(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![press(at, egui::PointerButton::Secondary, false)]);
+        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
         assert!(w.app.diag.menu.is_some());
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(1);
@@ -3316,22 +3311,22 @@ mod tests {
     #[test]
     fn a_one_pass_right_click_with_a_menu_open_closes_it() {
         let sec = egui::PointerButton::Secondary;
-        let both = |at: Pos2| vec![egui::Event::PointerMoved(at), press(at, sec, true), press(at, sec, false)];
+        let both = |at: Pos2| vec![egui::Event::PointerMoved(at), event::button(at, sec, true), event::button(at, sec, false)];
         // The main window: the docked vector diagram.
         let mut w = W::new(false, false);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked").1;
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
-        w.run(vec![egui::Event::PointerMoved(a), press(a, sec, true)]);
-        w.run(vec![press(a, sec, false)]);
+        w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true)]);
+        w.frame(vec![event::button(a, sec, false)]);
         w.idle(1);
         assert!(w.app.diag.menu.is_some(), "main window: open");
-        w.run(both(b));
+        w.frame(both(b));
         w.idle(2);
         assert!(w.app.diag.menu.is_none(), "main window: the one-pass right click closes it");
-        w.run(vec![egui::Event::PointerMoved(a), press(a, sec, true), press(a, sec, false), press(b, egui::PointerButton::Primary, true)]);
-        w.run(vec![press(b, egui::PointerButton::Primary, false)]);
+        w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
+        w.frame(vec![event::primary(b, false)]);
         w.idle(1);
         assert!(w.app.diag.menu.is_none(), "main window: press, release, press in one pass");
         // An outside window.
@@ -3342,15 +3337,15 @@ mod tests {
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
         w.child(vec![egui::Event::PointerMoved(a)]);
-        w.child(vec![press(a, sec, true), press(a, sec, false)]);
+        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
         w.child(vec![]);
         assert!(w.app.diag.menu.is_some(), "outside: open (one pass)");
         w.child(both(b));
         w.child(vec![]);
         w.child(vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: the one-pass right click closes it");
-        w.child(vec![egui::Event::PointerMoved(a), press(a, sec, true), press(a, sec, false), press(b, egui::PointerButton::Primary, true)]);
-        w.child(vec![press(b, egui::PointerButton::Primary, false)]);
+        w.child(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
+        w.child(vec![event::primary(b, false)]);
         w.child(vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: press, release, press in one pass");
     }
@@ -3403,13 +3398,13 @@ mod tests {
         w.idle(2);
         let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         let m = main.center();
-        w.run(vec![egui::Event::PointerMoved(m), press(m, sec, true)]);
-        w.run(vec![press(m, sec, false)]);
+        w.frame(vec![egui::Event::PointerMoved(m), event::button(m, sec, true)]);
+        w.frame(vec![event::button(m, sec, false)]);
         w.idle(1);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::FREQUENCY), "open in the main window");
         let a = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
         w.child(vec![egui::Event::PointerMoved(a)]);
-        w.child(vec![press(a, sec, true), press(a, sec, false)]);
+        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
         w.child(vec![]);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::VECTOR), "moved to the outside window");
     }
@@ -3601,7 +3596,7 @@ mod tests {
     #[test]
     fn a_maximised_main_window_keeps_the_drag_and_the_double_click_takes_it_out() {
         let mut w = W::new(true, false);
-        w.main.maximized = Some(true);
+        w.own.main.maximized = Some(true);
         w.idle(1);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
@@ -3679,7 +3674,7 @@ mod tests {
         let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         // The outside window lies over the docked frequency diagram: its target's centre on that diagram's.
         let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
-        w.main.inner_rect = Some(main);
+        w.own.main.inner_rect = Some(main);
         let size = w.stand_in(PaneId::VECTOR).1.screen_rect().size();
         let inner = Rect::from_min_size(main.min + freq.center().to_vec2() - target.center().to_vec2(), size);
         {
@@ -3694,10 +3689,10 @@ mod tests {
         let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
         assert_eq!(flags(&w), (false, false));
         egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
-        w.run(vec![egui::Event::PointerMoved(p)]);
-        w.run(vec![]);
+        w.frame(vec![egui::Event::PointerMoved(p)]);
+        w.frame(vec![]);
         assert_eq!(crate::lanes::drop_picture(&w.ctx), crate::dragcursor::Drop::Move, "the move-drop cursor over the outside diagram");
-        w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+        w.frame(vec![event::primary(p, false)]);
         w.idle(1);
         assert_eq!(flags(&w), (true, false), "added to the outside vector diagram, not the frequency one under it");
     }
@@ -3712,7 +3707,7 @@ mod tests {
         let view = w.app.geo.view_rects.expect("the view").1;
         let p = Pos2::new(view.center().x, view.top() + 40.0);
         let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
-        w.main.inner_rect = Some(main);
+        w.own.main.inner_rect = Some(main);
         let size = w.stand_in(PaneId::VECTOR).1.screen_rect().size();
         // The window's client 15 points below the pointer: the pointer on its title bar.
         let inner = Rect::from_min_size(main.min + p.to_vec2() + Vec2::new(-100.0, 15.0), size);
@@ -3725,8 +3720,8 @@ mod tests {
         w.app.active_doc_mut().unwrap().set.modified = false;
         let (serial, selection) = (w.app.active_doc().unwrap().serial, w.app.active_doc().unwrap().selection.clone());
         egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![1], computed: vec![], doc: serial });
-        w.run(vec![egui::Event::PointerMoved(p)]);
-        w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+        w.frame(vec![egui::Event::PointerMoved(p)]);
+        w.frame(vec![event::primary(p, false)]);
         w.idle(1);
         let d = w.app.active_doc().unwrap();
         assert!(!d.set.modified && d.selection == selection, "no lane took the channel (no combine, no move)");
@@ -3744,7 +3739,7 @@ mod tests {
         w.idle(2);
         assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR, PaneId::FREQUENCY], "the vector window drawn first");
         let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
-        w.main.inner_rect = Some(main);
+        w.own.main.inner_rect = Some(main);
         // Both windows' clients at the same place on the screen: their diagrams overlap.
         let at = Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(400.0, 300.0));
         for head in [PaneId::VECTOR, PaneId::FREQUENCY] {
@@ -3761,8 +3756,8 @@ mod tests {
         let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
         let drop = |w: &mut W| {
             egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
-            w.run(vec![egui::Event::PointerMoved(p)]);
-            w.run(vec![press(p, egui::PointerButton::Primary, false)]);
+            w.frame(vec![egui::Event::PointerMoved(p)]);
+            w.frame(vec![event::primary(p, false)]);
             w.idle(1);
         };
         // Another program's window on top: nothing.
@@ -3821,10 +3816,10 @@ mod tests {
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
-        w.main.focused = Some(false);
+        w.own.main.focused = Some(false);
         w.idle(8);
         assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.drag), (Place::Docked, None), "focus lost: back where it was");
-        w.main.focused = Some(true);
+        w.own.main.focused = Some(true);
         // Back with egui still holding the button pressed on that caption: it does not come off again.
         w.move_to(Pos2::new(620.0, 640.0));
         w.idle(2);

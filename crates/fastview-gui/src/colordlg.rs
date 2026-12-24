@@ -431,6 +431,7 @@ mod tests {
     }
 
     use crate::eyedrop::{Eyedrop, ScreenSource};
+    use crate::testkit::event::{self, key};
     use std::{cell::RefCell, rc::Rc};
 
     /// A screen of the test's making: the pixel under the pointer, and a log
@@ -483,12 +484,8 @@ mod tests {
         ctx.data(|d| d.get_temp(egui::Id::new("fv_color_state")))
     }
 
-    fn key(key: egui::Key) -> egui::Event {
-        egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE }
-    }
-
     fn button(button: egui::PointerButton, pressed: bool) -> egui::Event {
-        egui::Event::PointerButton { pos: Pos2::new(5.0, 5.0), button, pressed, modifiers: egui::Modifiers::NONE }
+        event::button(Pos2::new(5.0, 5.0), button, pressed)
     }
 
     #[test]

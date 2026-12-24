@@ -651,12 +651,11 @@ fn a_warp_render_matches_the_preview_raster() {
 /// page uses; a smoke test over a whole real page of the app.
 #[test]
 fn a_real_page_records_on_warp() {
-    use crate::app::App;
     use crate::printout::{Device, PageSetup};
     use crate::scene::Target;
+    use crate::testkit::demo_app;
     let fonts = crate::app_fonts();
-    let mut app = App::new();
-    app.dispatch(crate::app::Command::Demo);
+    let mut app = demo_app();
     app.docs[0].print_ticks = [true, false, false, false, false];
     let setup = PageSetup::default();
     let job = app.print_job(0, Device::sheet(&setup, 150.0), setup);

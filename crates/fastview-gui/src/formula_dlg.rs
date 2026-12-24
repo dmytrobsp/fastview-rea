@@ -596,7 +596,7 @@ fn field_ui(ui: &mut egui::Ui, id: u16, kind: Kind, st: &mut AddFormulaDlg, widt
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::Command;
+    use crate::testkit::{self, demo_app, event};
     use eframe::egui::{Pos2, Vec2};
 
     /// Every label of every hosted form fits its template rectangle in each language at every DPI step, with no
@@ -646,49 +646,30 @@ mod tests {
 "));
     }
 
-    struct Harness {
-        ctx: egui::Context,
-        app: App,
-        t: f64,
+    /// The formula dialog.
+    struct Dialog;
+
+    impl testkit::Frame for Dialog {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.formula_dlg_window(ctx);
+        }
     }
+
+    type Harness = testkit::Harness<Dialog>;
 
     impl Harness {
         fn new() -> Harness {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.open_formula_dlg();
-            let mut h = Harness { ctx: egui::Context::default(), app, t: 0.0 };
-            for _ in 0..3 {
-                h.frame(vec![]);
-            }
+            let mut h = Harness::of(app, Vec2::new(1200.0, 800.0), Dialog);
+            h.idle(3);
             h
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
-            self.t += 0.05;
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1200.0, 800.0))),
-                time: Some(self.t),
-                events,
-                ..Default::default()
-            };
-            let app = &mut self.app;
-            let _ = self.ctx.run(raw, |ctx| app.formula_dlg_window(ctx));
-        }
-
+        /// A click, then idle past the double-click delay (0.3 s).
         fn click(&mut self, pos: Pos2) {
-            let ev = |pressed| egui::Event::PointerButton {
-                pos,
-                button: egui::PointerButton::Primary,
-                pressed,
-                modifiers: Default::default(),
-            };
-            self.frame(vec![egui::Event::PointerMoved(pos), ev(true)]);
-            self.frame(vec![ev(false)]);
-            // Idle past the double-click delay (0.3 s).
-            for _ in 0..7 {
-                self.frame(vec![]);
-            }
+            self.click_at_once(pos, egui::PointerButton::Primary);
+            self.idle(7);
         }
 
         fn dlg(&self) -> &AddFormulaDlg {
@@ -741,9 +722,7 @@ mod tests {
         h.ok();
         assert!(h.app.slots.formula_dlg.is_none());
         h.app.open_formula_dlg();
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         h.app.slots.formula_dlg.as_mut().unwrap().name = "X1".into();
         h.ok();
         assert_eq!(h.dlg().alerts, vec![(af::MSG_NAME_TAKEN, MsgIcon::Error)]);
@@ -775,21 +754,11 @@ mod tests {
             h.ok();
             assert_eq!(h.dlg().alerts, msgs, "{name:?}");
             for _ in &msgs {
-                h.frame(vec![egui::Event::Key {
-                    key: egui::Key::Enter,
-                    physical_key: None,
-                    pressed: true,
-                    repeat: false,
-                    modifiers: Default::default(),
-                }]);
-                for _ in 0..3 {
-                    h.frame(vec![]);
-                }
+                h.frame(vec![event::key(egui::Key::Enter)]);
+                h.idle(3);
             }
             assert!(h.dlg().alerts.is_empty());
-            for _ in 0..7 {
-                h.frame(vec![]);
-            }
+            h.idle(7);
         }
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }

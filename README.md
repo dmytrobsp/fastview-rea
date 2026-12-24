@@ -129,6 +129,8 @@ crates/
     widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
+    window_tests/  tests of the whole window, by area
+    testkit.rs     what the tests share: the demo application, input events, the frame driver
 tools/           synthetic records, publish guard, Windows clone harness, milestone helper, gates
 ```
 

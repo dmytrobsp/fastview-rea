@@ -206,12 +206,11 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::{Doc, HVizir};
+    use crate::testkit::demo_record_app;
     use std::collections::HashMap;
 
     fn app() -> App {
-        let mut app = App::new();
-        let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
-        app.add_doc(Doc::new(osc, "demo".into()));
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().time_unit = TimeUnit::Milli;
         app
     }
