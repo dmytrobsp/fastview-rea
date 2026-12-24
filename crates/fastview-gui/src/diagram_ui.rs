@@ -844,6 +844,14 @@ struct CharDraw {
     curves: bool,
 }
 
+/// What a plane shows on its grid.
+struct PlaneContent {
+    draws: Vec<CharDraw>,
+    loci: Vec<Locus>,
+    /// The reset characteristics are painted too.
+    show_reset: bool,
+}
+
 /// Paint one region: even-odd fill (alpha 50) clipped to the region, then
 /// a 1 px frame (`FrameRgn`): the region's own edge pixels, solid (a
 /// shallow edge 1–2 rows of the frame colour, not a thin line).
@@ -1069,6 +1077,101 @@ fn paint_plane_labels(p: &egui::Painter, f: &PlaneFrame, diff: bool) {
     // One cell filled (240,240,240), outlined with the axes pen — black ⌊2s/3⌋ on paper.
     p.rect(labels.cell_box, 0.0, Color32::from_gray(240), f.axes_pen);
     labels.scale.iter().for_each(opaque);
+}
+
+/// Paints a plane's grid, its frame and its axes.
+fn paint_plane_grid(p: &egui::Painter, f: &PlaneFrame) {
+    let PlaneFrame { c, origin, frame, .. } = *f;
+    let cell = f.sc.cell_pt;
+    let (nx, ny) = f.sc.half_cells;
+    // Grid: lines every cell outward from the centre, the
+    // frame at a whole number of cells, axes through the origin.
+    for k in 0..ny {
+        for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
+            p.px_segment([Pos2::new(frame.left(), y), Pos2::new(frame.right(), y)], f.grid_pen);
+        }
+    }
+    for k in 0..nx {
+        for x in [c.x + k as f32 * cell, c.x - k as f32 * cell] {
+            p.px_segment([Pos2::new(x, frame.top()), Pos2::new(x, frame.bottom())], f.grid_pen);
+        }
+    }
+    // The frame as four aligned 1 px lines (a stroked rect straddles
+    // its outline and blurs over two pixels; this gives one crisp row). GDI's
+    // Rectangle leaves out its right and bottom
+    // edges: those lines are a device pixel in.
+    let (fr, fb) = (frame.right() - dpx(1.0), frame.bottom() - dpx(1.0));
+    p.px_hline(frame.left()..=fr, frame.top(), f.frame_pen);
+    p.px_hline(frame.left()..=fr, fb, f.frame_pen);
+    p.px_vline(frame.left(), frame.top()..=fb, f.frame_pen);
+    p.px_vline(fr, frame.top()..=fb, f.frame_pen);
+    if (f.rect.left()..=f.rect.right()).contains(&origin.x) {
+        p.px_segment([Pos2::new(origin.x, frame.top()), Pos2::new(origin.x, frame.bottom())], f.axes_pen);
+    }
+    if (f.rect.top()..=f.rect.bottom()).contains(&origin.y) {
+        p.px_segment([Pos2::new(frame.left(), origin.y), Pos2::new(frame.right(), origin.y)], f.axes_pen);
+    }
+}
+
+/// Paints a plane's loci over its plot (`p` clipped to it).
+fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool) {
+    let to_px = |x: f64, y: f64, ppu: f64| [f.origin.x + (x * ppu) as f32, f.origin.y - (y * ppu) as f32];
+    // Loci: the channels' polylines, then their "+" at
+    // cursor 1 (200, 0, 0) and cursor 2 (0, 0, 200), then the R/X
+    // pairs' polylines.
+    // (The same for the differential plane.)
+    let (red, blue) = (Color32::from_rgb(200, 0, 0), Color32::from_rgb(0, 0, 200));
+    let ordered = loci.iter().filter(|l| l.markers).map(|l| (l, false)).chain(loci.iter().filter(|l| l.markers).map(|l| (l, true))).chain(loci.iter().filter(|l| !l.markers).map(|l| (l, false)));
+    for (l, marks) in ordered {
+        let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
+        let mut run: Vec<Pos2> = Vec::new();
+        let flush = |run: &mut Vec<Pos2>| {
+            if run.len() >= 2 {
+                p.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
+            }
+            run.clear();
+        };
+        if !marks {
+            for v in &l.pts {
+                if v[0].is_finite() && v[1].is_finite() {
+                    let q = to_px(v[0], v[1], ppu);
+                    run.push(Pos2::new(q[0], q[1]));
+                } else {
+                    flush(&mut run);
+                }
+            }
+            flush(&mut run);
+            continue;
+        }
+        for (v, col) in [(l.c1, red), (l.c2, blue)] {
+            if v[0].is_finite() && v[1].is_finite() {
+                let q = to_px(v[0], v[1], ppu);
+                let q = Pos2::new(q[0], q[1]);
+                // Arms ±4·s; the pens are function-static (made at the
+                // first, screen, call), so a print keeps them 1 px.
+                let w = dpx(1.0);
+                let arm = ds(4.0);
+                p.line_segment([q - Vec2::new(arm, 0.0), q + Vec2::new(arm, 0.0)], stroke(w, col));
+                p.line_segment([q - Vec2::new(0.0, arm), q + Vec2::new(0.0, arm)], stroke(w, col));
+            }
+        }
+    }
+}
+
+/// Whites out what a printed plane paints past its frame.
+fn crop_printed_plane(p: &egui::Painter, f: &PlaneFrame) {
+    // Real print only: four white
+    // FillSolidRect(x, y, width, height) measured from the PAGE origin
+    // around the frame inflated by ⌊2s/3⌋ + 1 — (0, 0, R, T),
+    // (0, 0, L, B), (R, 0, L, B), (0, B, L + R, T) in page terms — crop
+    // what overflows it, oddly sized.
+    if let (Some(s), Some(o)) = (print_s(), PRINT_PAGE.with(std::cell::Cell::get)) {
+        let edge = f.frame.expand(((2.0 * s / 3.0).floor() + 1.0) / s);
+        let (l, t, r, b) = (edge.left() + o.x, edge.top() + o.y, edge.right() + o.x, edge.bottom() + o.y);
+        for (x, y, w, h) in [(0.0, 0.0, r, t), (0.0, 0.0, l, b), (r, 0.0, l, b), (0.0, b, l + r, t)] {
+            p.rect_filled(Rect::from_min_size(Pos2::new(x - o.x, y - o.y), Vec2::new(w, h)), 0.0, Color32::WHITE);
+        }
+    }
 }
 
 /// The area the plot's shapes may cover: the pixels inside the frame's four lines as they are really drawn. The pen
@@ -1812,6 +1915,67 @@ impl App {
         max
     }
 
+    /// Paints the plane `f` of `pane`, in this order: the grid with its frame and axes, the texts beside it, the
+    /// characteristics, the loci, on a real print what crops them, and the readout table or the legend below.
+    fn paint_plane_content(&self, ui: &egui::Ui, p: &egui::Painter, pane: PaneId, f: &PlaneFrame, content: &PlaneContent) {
+        let diff = pane.kind == Pane::Differential;
+        paint_plane_grid(p, f);
+        paint_plane_labels(p, f, diff);
+        // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
+        // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
+        let clip = p.with_clip_rect(f.plot);
+        self.paint_plane_chars(&clip, pane, f, content);
+        paint_plane_loci(&clip, f, &content.loci, diff);
+        crop_printed_plane(p, f);
+        if f.table {
+            readout_table(p, ui, f.rect, f.layout.text_h, &content.loci, f.layout.readout, diff);
+        } else {
+            legend(p, ui, f.rect, &content.loci);
+        }
+    }
+
+    /// The characteristics of plane `pane` over its plot.
+    fn paint_plane_chars(&self, clip: &egui::Painter, pane: PaneId, f: &PlaneFrame, content: &PlaneContent) {
+        // Characteristics, last first so the first ends on top,
+        // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
+        let Some(ppu) = f.sc.ppu[0].filter(|ppu| f.fitted || f.char_max * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) else { return };
+        // The world box the plot shows, as `char_view` measures it.
+        let wbox = f.world_box(ppu);
+        for d in content.draws.iter().rev() {
+            let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
+            // A fitted view can be deep: its circles and ellipses are flattened for this view and scale, within a
+            // quarter of a point of the true curve where they meet the plot (#424 review; the usual 180 points are
+            // many pixels off there).
+            let fine = (f.fitted && d.curves)
+                .then(|| {
+                    let cs = self.plane(pane);
+                    let b = cs.block_idx;
+                    let ch = cs.library.blocks.get(b)?.characteristics.get(d.ci)?;
+                    let st = cs.chars.get(&(b, d.ci))?;
+                    Some(fvb_core::geom::build_geometry_fine(ch, &st.figs, Some(wbox), Some(0.25 / ppu)))
+                })
+                .flatten();
+            let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
+            // Polygon's whole-pixel points: the scaled offsets
+            // truncated (so the slopes fall on the same pixels as GDI's).
+            let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
+                shapes
+                    .iter()
+                    .map(|Shape::Region(rr)| rr.iter().filter(|r| r.len() >= 3).map(|r| r.iter().map(|p| [f.origin.x + (p[0] * ppu).trunc() as f32, f.origin.y - (p[1] * ppu).trunc() as f32]).collect()).collect())
+                    .collect()
+            };
+            if content.show_reset {
+                for r in rings(d_rs) {
+                    paint_region(clip, &r, None, rgb(rs), f.plot);
+                }
+            }
+            let (r, g, bb) = fl;
+            for r_ in rings(d_op) {
+                paint_region(clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), f.plot);
+            }
+        }
+    }
+
     /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
     pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
@@ -1850,138 +2014,9 @@ impl App {
         let max = self.plane_extents(pane, between, &loci, char_ext);
         let layout = PlaneLayout::new(readout, loci.len());
         let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
-        let PlaneFrame { rect, pan, table, char_max: char_ext, ps, fitted, sc, c, origin, frame, plot, lim, .. } = f;
-        let (gs, fs, axs) = (f.grid_pen, f.frame_pen, f.axes_pen);
+        self.paint_plane_content(ui, &painter, pane, &f, &PlaneContent { draws, loci, show_reset });
+        let PlaneFrame { pan, char_max: char_ext, ps, sc, c, plot, lim, .. } = f;
         let cell = sc.cell_pt;
-        let (nx, ny) = sc.half_cells;
-        // Grid: lines every cell outward from the centre, the
-        // frame at a whole number of cells, axes through the origin.
-        for k in 0..ny {
-            for y in [c.y + k as f32 * cell, c.y - k as f32 * cell] {
-                painter.px_segment([Pos2::new(frame.left(), y), Pos2::new(frame.right(), y)], gs);
-            }
-        }
-        for k in 0..nx {
-            for x in [c.x + k as f32 * cell, c.x - k as f32 * cell] {
-                painter.px_segment([Pos2::new(x, frame.top()), Pos2::new(x, frame.bottom())], gs);
-            }
-        }
-        // The frame as four aligned 1 px lines (a stroked rect straddles
-        // its outline and blurs over two pixels; this gives one crisp row). GDI's
-        // Rectangle leaves out its right and bottom
-        // edges: those lines are a device pixel in.
-        let (fr, fb) = (frame.right() - dpx(1.0), frame.bottom() - dpx(1.0));
-        painter.px_hline(frame.left()..=fr, frame.top(), fs);
-        painter.px_hline(frame.left()..=fr, fb, fs);
-        painter.px_vline(frame.left(), frame.top()..=fb, fs);
-        painter.px_vline(fr, frame.top()..=fb, fs);
-        if (rect.left()..=rect.right()).contains(&origin.x) {
-            painter.px_segment([Pos2::new(origin.x, frame.top()), Pos2::new(origin.x, frame.bottom())], axs);
-        }
-        if (rect.top()..=rect.bottom()).contains(&origin.y) {
-            painter.px_segment([Pos2::new(frame.left(), origin.y), Pos2::new(frame.right(), origin.y)], axs);
-        }
-        paint_plane_labels(&painter, &f, diff);
-        let to_px = |x: f64, y: f64, ppu: f64| [origin.x + (x * ppu) as f32, origin.y - (y * ppu) as f32];
-        // What belongs to the plot (characteristics, loci, points) stays inside the grid area: the frame's own lines
-        // (a pixel in on the right and bottom) and what lies outside it are not painted over (#424).
-        let clip = painter.with_clip_rect(plot);
-        // Characteristics, last first so the first ends on top,
-        // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
-        if let Some(ppu) = sc.ppu[0].filter(|ppu| fitted || char_ext * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) {
-            // The world box the plot shows, as `char_view` measures it.
-            let wbox = f.world_box(ppu);
-            for d in draws.iter().rev() {
-                let [op, rs, fl, _] = dg::CHAR_PALETTE[d.pal];
-                // A fitted view can be deep: its circles and ellipses are flattened for this view and scale, within a
-                // quarter of a point of the true curve where they meet the plot (#424 review; the usual 180 points are
-                // many pixels off there).
-                let fine = (fitted && d.curves)
-                    .then(|| {
-                        let cs = self.plane(pane);
-                        let b = cs.block_idx;
-                        let ch = cs.library.blocks.get(b)?.characteristics.get(d.ci)?;
-                        let st = cs.chars.get(&(b, d.ci))?;
-                        Some(fvb_core::geom::build_geometry_fine(ch, &st.figs, Some(wbox), Some(0.25 / ppu)))
-                    })
-                    .flatten();
-                let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
-                // Polygon's whole-pixel points: the scaled offsets
-                // truncated (so the slopes fall on the same pixels as GDI's).
-                let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
-                    shapes
-                        .iter()
-                        .map(|Shape::Region(rr)| rr.iter().filter(|r| r.len() >= 3).map(|r| r.iter().map(|p| [origin.x + (p[0] * ppu).trunc() as f32, origin.y - (p[1] * ppu).trunc() as f32]).collect()).collect())
-                        .collect()
-                };
-                if show_reset {
-                    for r in rings(d_rs) {
-                        paint_region(&clip, &r, None, rgb(rs), plot);
-                    }
-                }
-                let (r, g, bb) = fl;
-                for r_ in rings(d_op) {
-                    paint_region(&clip, &r_, Some(crate::theme::alpha(r, g, bb, dg::FILL_ALPHA)), rgb(op), plot);
-                }
-            }
-        }
-        // Loci: the channels' polylines, then their "+" at
-        // cursor 1 (200, 0, 0) and cursor 2 (0, 0, 200), then the R/X
-        // pairs' polylines.
-        // (The same for the differential plane.)
-        let (red, blue) = (Color32::from_rgb(200, 0, 0), Color32::from_rgb(0, 0, 200));
-        let ordered = loci.iter().filter(|l| l.markers).map(|l| (l, false)).chain(loci.iter().filter(|l| l.markers).map(|l| (l, true))).chain(loci.iter().filter(|l| !l.markers).map(|l| (l, false)));
-        for (l, marks) in ordered {
-            let Some(ppu) = sc.ppu[usize::from(l.power && !diff)] else { continue };
-            let mut run: Vec<Pos2> = Vec::new();
-            let flush = |run: &mut Vec<Pos2>| {
-                if run.len() >= 2 {
-                    clip.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
-                }
-                run.clear();
-            };
-            if !marks {
-                for p in &l.pts {
-                    if p[0].is_finite() && p[1].is_finite() {
-                        let q = to_px(p[0], p[1], ppu);
-                        run.push(Pos2::new(q[0], q[1]));
-                    } else {
-                        flush(&mut run);
-                    }
-                }
-                flush(&mut run);
-                continue;
-            }
-            for (p, col) in [(l.c1, red), (l.c2, blue)] {
-                if p[0].is_finite() && p[1].is_finite() {
-                    let q = to_px(p[0], p[1], ppu);
-                    let q = Pos2::new(q[0], q[1]);
-                    // Arms ±4·s; the pens are function-static (made at the
-                    // first, screen, call), so a print keeps them 1 px.
-                    let w = dpx(1.0);
-                    let arm = ds(4.0);
-                    clip.line_segment([q - Vec2::new(arm, 0.0), q + Vec2::new(arm, 0.0)], stroke(w, col));
-                    clip.line_segment([q - Vec2::new(0.0, arm), q + Vec2::new(0.0, arm)], stroke(w, col));
-                }
-            }
-        }
-        // Real print only: four white
-        // FillSolidRect(x, y, width, height) measured from the PAGE origin
-        // around the frame inflated by ⌊2s/3⌋ + 1 — (0, 0, R, T),
-        // (0, 0, L, B), (R, 0, L, B), (0, B, L + R, T) in page terms — crop
-        // what overflows it, oddly sized.
-        if let (Some(s), Some(o)) = (print_s(), PRINT_PAGE.with(std::cell::Cell::get)) {
-            let f = frame.expand(((2.0 * s / 3.0).floor() + 1.0) / s);
-            let (l, t, r, b) = (f.left() + o.x, f.top() + o.y, f.right() + o.x, f.bottom() + o.y);
-            for (x, y, w, h) in [(0.0, 0.0, r, t), (0.0, 0.0, l, b), (r, 0.0, l, b), (0.0, b, l + r, t)] {
-                painter.rect_filled(Rect::from_min_size(Pos2::new(x - o.x, y - o.y), Vec2::new(w, h)), 0.0, Color32::WHITE);
-            }
-        }
-        if table {
-            readout_table(&painter, ui, rect, layout.text_h, &loci, readout, diff);
-        } else {
-            legend(&painter, ui, rect, &loci);
-        }
         // World view of the plot for open polypoints.
         if let Some(ppu) = sc.ppu[0] {
             let next = Some(f.world_box(ppu));
