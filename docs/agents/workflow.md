@@ -283,8 +283,9 @@ Tried and left out (#487, 2026-12-24, the same PC with no other build running; e
 sccache's cache had been filled by an earlier build of the same commit; an empty cache was not timed. The run with
 separate targets came first. This table and the one above are from different sittings: compare within a row only.)
 
-- **cargo-nextest**: one test (`the_printed_diagram_pages_with_content_are_unchanged`) takes 41 s of the 45 s run, with
-  the others beside it, so another runner cannot shorten the run much. Not worth a second way to run the tests.
+- **cargo-nextest**: one test (`the_printed_diagram_pages_with_content_are_unchanged`, split into parts that run side
+  by side since, #514) took 41 s of the 45 s run, with the others beside it, so another runner could not shorten the run
+  much. Not worth a second way to run the tests.
 - **sccache** saves about 100 s when two new worktrees build for the first time, and nothing after that. Not worth a
   compiler wrapper on every machine.
 - **One `CARGO_TARGET_DIR` for several worktrees can give wrong results: never set it.** Two checkouts write artifacts

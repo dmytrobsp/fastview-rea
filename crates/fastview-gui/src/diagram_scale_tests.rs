@@ -1,5 +1,5 @@
 //! The diagram panes at the display scale (#155): every screen size goes through `ds`, the print arms never read it.
-//! (The printed pages are pinned by `the_printed_diagram_pages_are_unchanged` in `diagram_ui`.)
+//! (The printed pages are pinned by the `the_printed_diagram_pages_…` tests in `diagram_ui`.)
 
 use super::*;
 use crate::app::{Command, Pane, PaneId};
