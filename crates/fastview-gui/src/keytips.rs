@@ -18,6 +18,18 @@ pub enum Level {
     Preview,
 }
 
+/// A command of the print preview's ribbon category.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PreviewCmd {
+    Print,
+    ZoomIn,
+    ZoomOut,
+    NumPage,
+    Next,
+    Prev,
+    Close,
+}
+
 /// What a keytip stands for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Target {
@@ -33,7 +45,7 @@ pub enum Target {
     /// Recent document `n` (0-based): «&1»…«&9», «1&0».
     Recent(usize),
     /// A print-preview button.
-    Preview(crate::print_ui::PreviewCmd),
+    Preview(PreviewCmd),
 }
 
 /// The top-left of a keytip box of `size` on its element `r` (halves truncate):
@@ -55,7 +67,7 @@ pub fn tip_origin(target: Target, r: Rect, size: Vec2) -> Pos2 {
         // The preview's large buttons: centred across, on the bottom edge;
         // the two small ones at their left + 10 on the top edge.
         Target::Preview(c) => {
-            use crate::print_ui::PreviewCmd as P;
+            use crate::keytips::PreviewCmd as P;
             match c {
                 P::Next | P::Prev => Pos2::new(r.left() + 10.0, r.top() - half(size.y)),
                 _ => Pos2::new(cx - half(size.x), r.bottom() - half(size.y)),
@@ -115,7 +127,7 @@ pub fn tips(level: Level) -> Vec<(String, Target)> {
         // The preview's keys «p», «qi», «qo», «x», «v», «c»; the
         // one / two pages button shows «2».
         Level::Preview => {
-            use crate::print_ui::PreviewCmd as P;
+            use crate::keytips::PreviewCmd as P;
             own(vec![("P", Target::Preview(P::Print)), ("QI", Target::Preview(P::ZoomIn)), ("QO", Target::Preview(P::ZoomOut)), ("2", Target::Preview(P::NumPage)), ("X", Target::Preview(P::Next)), ("V", Target::Preview(P::Prev)), ("C", Target::Preview(P::Close))])
         }
         Level::AppMenu => {

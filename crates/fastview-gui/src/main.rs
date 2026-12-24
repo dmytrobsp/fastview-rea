@@ -37,6 +37,8 @@ mod lanecmd;
 mod lanesize;
 mod laneheader;
 mod lanes;
+#[cfg(test)]
+mod layering;
 mod mdi;
 mod merge_ui;
 #[cfg(windows)]
@@ -75,6 +77,7 @@ mod tips;
 mod util;
 mod vector;
 mod views;
+mod widgets;
 mod winframe;
 mod windows_dlg;
 mod winkeys;

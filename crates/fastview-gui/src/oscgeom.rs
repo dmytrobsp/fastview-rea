@@ -3,7 +3,16 @@
 //! fixed lane heights, the per-channel min..max amplitude mapping, the time
 //! ruler and the wheel zoom steps.
 
-use crate::app::TimeUnit;
+/// Time-axis unit (the time ruler's context menu).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum TimeUnit {
+    Micro,
+    Milli,
+    Sec,
+    /// Time of day from the record's start stamp.
+    Absolute,
+    Samples,
+}
 
 /// Pixels per sample at `f = 1.0` on this thread: 25 at 100 %, times the work-area scale `k·zoom` (display scale times
 /// ribbon item 35); a printed page runs at display scale 100 % with the screen's item 35 (25 times item 35), or at exactly 25 under «Print at 100 %». Every x <-> sample mapping goes through it.

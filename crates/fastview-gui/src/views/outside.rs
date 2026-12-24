@@ -29,6 +29,8 @@
 use super::DockView;
 use crate::app::{App, Command, PaneId};
 use crate::docking::{Drop, Place};
+#[cfg(windows)]
+use crate::widgets::dialog::FLASH;
 use eframe::egui;
 
 /// What an outside window asks of the program.
@@ -115,10 +117,6 @@ pub fn dialog_forward(foreground: bool, minimised: bool, ours: bool) -> Forward 
         (true, true) => Forward::Attention,
     }
 }
-
-/// The flash of [`Forward::Flash`] and of our dialog's [`Forward::Attention`]: how many times the title bar
-/// flashes, and how fast (ms per flash).
-pub const FLASH: (u32, u32) = (4, 70);
 
 /// The outside window's title bar, white whatever the Windows theme (#423): DWM's attributes set on it, by number
 /// and value — DWMWA_USE_IMMERSIVE_DARK_MODE off (Windows 10 20H1 on) and DWMWA_CAPTION_COLOR white (Windows 11; a

@@ -14,6 +14,7 @@ use crate::printout::{Device, Job, PageSetup, PREVIEW_DPI};
 use crate::raster::Canvas;
 use crate::spool;
 use eframe::egui::{self, Color32, Vec2};
+pub(crate) use crate::keytips::PreviewCmd;
 
 #[derive(Default)]
 pub struct PrintUi {
@@ -181,18 +182,6 @@ fn mm_text(v: f32) -> String {
     } else {
         format!("{:.2}", v).trim_end_matches('0').replace('.', ",")
     }
-}
-
-/// A command of the print preview's ribbon category.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum PreviewCmd {
-    Print,
-    ZoomIn,
-    ZoomOut,
-    NumPage,
-    Next,
-    Prev,
-    Close,
 }
 
 pub struct Preview {

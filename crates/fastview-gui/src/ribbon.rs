@@ -13,6 +13,7 @@ use crate::ribbon_items::{self as items, Act, Face, Group, Kind, Spec};
 use crate::tips;
 pub(crate) use crate::appmenu::{app_sub_id, AppSub};
 use eframe::egui::{self, Color32};
+pub(crate) use crate::widgets::text::bold_id;
 
 thread_local! {
     /// Whether our own title row is drawn (the frame sets it each frame): with the system's title bar
@@ -174,11 +175,6 @@ fn paint_state(ui: &egui::Ui, rect: egui::Rect, resp: &egui::Response, enabled: 
 fn icon_colors(look: &Look) -> IconColors {
     let p = crate::theme::palette();
     IconColors { icon: p.icon, accent: p.accent, muted: p.muted, phases: crate::theme::PHASE, visors: crate::theme::VISOR, background: look.bg }
-}
-
-/// The semibold face at `size`; the regular one where the fonts have none (a bare context).
-pub(crate) fn bold_id(ctx: &egui::Context, size: f32) -> egui::FontId {
-    ctx.fonts(|f| crate::lanes::bold_font(f, size)).unwrap_or_else(|| egui::FontId::proportional(size))
 }
 
 /// The registered slot's text fitted: its lines, the font and whether it was cut.
