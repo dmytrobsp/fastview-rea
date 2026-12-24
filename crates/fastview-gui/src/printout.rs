@@ -12,7 +12,7 @@
 
 use crate::app::{App, CopyFocus, Pane, PaneId};
 use crate::i18n::{tr, tr_args};
-use crate::lanes::{self, OscView, Row};
+use crate::lanes::{self, LaneFrame, LanePlace, OscView, Row};
 use crate::oscgeom as g;
 use crate::raster::{self, Canvas, RasterParts};
 pub(crate) use crate::raster::Device;
@@ -305,7 +305,7 @@ impl App {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
-        let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
+        let band = lanes::band_h(d);
         let mut rows = lanes::lane_layout_with(d, scale.lane_factors);
         // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
@@ -433,22 +433,25 @@ impl App {
         let mut rows: Vec<Row> = lanes::lane_layout_with(doc, plan.lane_factors);
         let left_w = crate::laneheader::panel_width_set(doc, plan.client_w, plan.panel_w);
         let n = doc.osc.sample_count();
-        let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
         let left = x0 + left_w;
         // The first sample as the view holds it, no clamp of its own (the bar keeps it in range on screen). It can lie
         // past the print width's last screenful when the print's client width differs.
         let first = doc.first.min(n.saturating_sub(1));
-        let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
+        let band = lanes::band_h(doc);
         cap_lanes(&mut rows, band, plan.page_h);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
+        let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0, left, right, top: dy, ruler_bottom: dy + total });
+        let LaneFrame { rows, tops, ranges, v_bottom, ruler_top, .. } = &fr;
+        let (v_bottom, ruler_top) = (*v_bottom, *ruler_top);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));
         let lp = painter.with_clip_rect(image);
         let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, dy), Pos2::new(right, dy + total)));
         painter.rect_filled(image, 0.0, Color32::WHITE);
         // Flat white like the screen: no alternating background, no selected highlight.
-        let grid_bottom = dy + total - g::ruler_h();
+        let grid_bottom = ruler_top;
         if doc.show_grid {
             // On the labelled major ticks, as on the screen.
             for x in g::grid_xs(left, right) {
@@ -461,56 +464,34 @@ impl App {
         // A lane that ends right at a ruler's / the band's top line leaves that line as the one rule under it, `lw` thick.
         let lw = g::line_w();
         let mut rules: Vec<f32> = paged.ruler_before.iter().flatten().map(|b| g::px_at(dy + b - g::ruler_h(), lw)).collect();
-        rules.push(g::px_at(dy + total - band, lw));
+        rules.push(g::px_at(fr.plot_bottom, lw));
         for (li, r) in rows.iter().enumerate() {
-            let y = dy + paged.tops[li] + r.h - 1.0;
+            let y = tops[li] + r.h - 1.0;
             if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw, 1.0)) {
                 lp.hline(x0..=right, y, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
             }
         }
-        let ov = OscView { doc, unit: doc.time_unit, f, first, n, left, right, x0, print: true, hover: None };
+        let ov = fr.osc_view(true, None);
         for (li, r) in rows.iter().enumerate() {
             if let Some(bottom) = paged.ruler_before[li] {
                 ov.ruler(&painter, dy + bottom, right, g::ruler_h());
             }
-            let range = lanes::row_range(doc, r);
-            ov.row(&lp, &pp, r, dy + paged.tops[li], range);
+            ov.row(&lp, &pp, r, tops[li], ranges[li]);
         }
-        ov.ruler(&painter, dy + total, right, g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 });
-        let ruler_top = dy + total - g::ruler_h();
+        ov.ruler(&painter, fr.ruler_bottom, right, band);
         if doc.diff_band {
             ov.band(&painter, ruler_top, right, doc.show_grid);
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
-        let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
-        let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
-        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| lanes::visor_window(doc, r, rg)).collect();
         // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels).
-        let ys = [0, 1].map(|j| {
-            let hv = &doc.hviz[j];
-            let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
-            (hv.shown, y)
-        });
+        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
+        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
+        let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
         // Comments over the whole image's plot area.
-        let x_of = |k: f64| ov.x_of(k);
-        let lane_of = |k: crate::app::ChanKey| {
-            rows.iter()
-                .position(|r| r.has(k))
-                .map(|li| (tops[li], rows[li].h))
-        };
-        // As on screen: the line's own channel range, nothing outside it.
-        let level_y = |k: crate::app::ChanKey, v: f64| lanes::level_place(doc, (&rows, &tops, &ranges), k, v);
-        let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
-        let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
-        let us_at = |k: usize| crate::oscgeom::micros(time_at(k));
-        let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
-        let cgeo = crate::comments::Geo { x_of: &x_of, lane: &lane_of, value_y: &level_y, top: dy, v_bottom, us: &us_at, abs: &abs_at };
         // The element under the pointer prints selected (the same Draw).
-        crate::comments::paint(&pp, &doc.comments, doc.comment_hot, &cgeo);
+        fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
     }
 
     /// The header and footer of page `idx` of the

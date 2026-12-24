@@ -106,7 +106,8 @@ crates/
   fvb-core/      pure engine, no GUI
     expr.rs        formula language (tokenizer, grammar, values)
     model.rs parse.rs geom.rs   .fvb library, evaluation, region engine
-    comtrade.rs    .cfg/.dat, .cff readers/writers, time stamps
+    comtrade.rs    the COMTRADE record, its rules, time stamps
+    comtrade/      .cfg/.dat, .cff readers/writers, encodings
     signal.rs channels.rs analysis.rs quick.rs   channel math, quick analysis
     merge.rs       oscillogram synchronisation and resampling
     views.rs       diagram/readout helpers (scales, SI units, formats)
@@ -118,9 +119,13 @@ crates/
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
-    views.rs diagram.rs diagram_ui.rs popmenu.rs  diagram panes
+    diagram.rs diagram_ui.rs popmenu.rs   diagrams, menus
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
+    views/doc_area.rs       document tab groups
+    views/dock_ui.rs        docking of the diagram panes
+    views/char_pane.rs      circle / differential pane
     views/outside.rs        diagram windows outside the main window
+    widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
 tools/           synthetic records, publish guard, Windows clone harness, milestone helper, gates

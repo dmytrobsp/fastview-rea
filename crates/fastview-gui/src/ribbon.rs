@@ -526,7 +526,7 @@ impl App {
             // The row is its full size even when the buttons are drawn elsewhere.
             ui.set_min_size(egui::vec2(width, h));
             let row = ui.max_rect();
-            // Beside a side strip the buttons stay at the window's edge (drawn by the frame, `views.rs`).
+            // Beside a side strip the buttons stay at the window's edge (drawn by the frame, `views/dock_ui.rs`).
             if self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0 {
                 ui.add_space((3.0 * caption_button_w() - self.strip_inset[1]).max(0.0));
             } else {

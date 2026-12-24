@@ -407,6 +407,308 @@ impl Doc {
 // not translated: an internal marker, never shown or saved (a file keeps the lane's flag, not this text).
 pub const PENDING: &str = "\u{1}merge-pending";
 
+/// What a merge («Об’єднати») takes from the document, read before anything changes.
+struct MergePlan {
+    /// What is resampled onto the merged grid.
+    input: merge::MergeInput,
+    /// The pending analog and digital channels, in the pending order.
+    pend_a: Vec<Pend>,
+    pend_d: Vec<Pend>,
+    /// The record's analog and digital channel counts.
+    nb: usize,
+    nd: usize,
+    /// Where the merged analog and digital channels go in.
+    at_a: usize,
+    at_d: usize,
+    /// The record's sample rate.
+    old_rate: f64,
+}
+
+/// A pending channel's lane, found by its link. The merged channels come
+/// out in the pending order (analog ones, then digital ones), so the
+/// k-th new channel of a kind is the k-th pending one of that kind —
+/// names may coincide.
+struct Pend {
+    flags: Option<(bool, bool, ValueMode)>,
+    color: Option<(egui::Color32, bool)>,
+    // The pasted channels' display modes (`primary_mode`).
+    mode: bool,
+    /// Pasted at the block's end or before a formula channel.
+    after: Option<(Option<String>, u64)>,
+    picked: bool,
+    /// The lane's name as read (its bytes, its alias flag).
+    raw: Option<crate::app::RawName>,
+    /// The lane's frequency / vector / circle bits (#133): the merged
+    /// channel is the lane's channel and keeps them.
+    bits: Option<[bool; 3]>,
+    /// The lane's place in the computed list (its `ChanKey::Computed`).
+    lane: Option<usize>,
+    /// The lane's name colour and format: the merged channel keeps them.
+    name: Option<(Option<egui::Color32>, crate::app::NameStyle)>,
+}
+
+impl Pend {
+    fn of(d: &Doc, p: &ClipChan) -> Pend {
+        let j = d.computed.iter().position(|c| c.formula == PENDING && c.seq == p.lane);
+        let c = j.map(|j| &d.computed[j]);
+        let after = c.and_then(|c| {
+            let at = match c.before {
+                Some(ChanKey::Analog(_)) => None,
+                Some(ChanKey::Computed(f)) => Some(d.computed.get(f).map(|c| c.name.clone())),
+                _ => Some(None),
+            };
+            at.map(|at| (at, c.seq))
+        });
+        Pend {
+            flags: c.map(|c| (c.invert, c.remove_dc, c.mode)),
+            color: c.map(|c| (c.color, c.custom_color)),
+            mode: p.primary_mode,
+            after,
+            picked: j.is_some_and(|j| d.selection.contains(&ChanKey::Computed(j))),
+            raw: c.and_then(|c| c.name_raw.clone()),
+            bits: c.map(|c| [c.on_freq, c.on_vector, c.on_circle]),
+            lane: j,
+            name: c.map(|c| (c.name_color, c.name_style)),
+        }
+    }
+}
+
+impl MergePlan {
+    /// Only reads the document.
+    fn of(d: &Doc) -> MergePlan {
+        // Pending channels are read through the accessor too: their flags
+        // baked in (k = 1), and kept on the merged channels (`apply_merge`) — so they
+        // apply a second time (kept so on purpose).
+        let lane_of = |p: &ClipChan| d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
+        let pasted: Vec<Pasted> = d
+            .pending
+            .iter()
+            .map(|p| {
+                let mut q = p.pasted.clone();
+                if let Some(c) = lane_of(p).filter(|c| !c.pending_own.is_empty()) {
+                    // The accessor's reading of a zero sample: −DC, negated.
+                    let sign = if c.invert { -1.0 } else { 1.0 };
+                    // The lane's own values back from the shown ones (÷k).
+                    let k = p.display_k();
+                    let k = if k != 0.0 { k } else { 1.0 };
+                    match &mut q.channel {
+                        Ok(a) => {
+                            let x0 = a.samples.first().copied().filter(|v| !v.is_nan()).unwrap_or(0.0);
+                            q.pad = c.pending_own[0] / k - sign * x0;
+                            a.samples = c.pending_own.iter().map(|v| v / k).collect();
+                        }
+                        Err(dch) => {
+                            q.pad = f64::from(u8::from(c.invert));
+                            dch.samples = c.pending_own.iter().map(|v| *v != 0.0).collect();
+                        }
+                    }
+                }
+                q
+            })
+            .collect();
+        let (pend_a, pend_d): (Vec<Pend>, Vec<Pend>) = {
+            let (a, dg): (Vec<&ClipChan>, Vec<&ClipChan>) = d.pending.iter().partition(|p| p.pasted.channel.is_ok());
+            (a.into_iter().map(|p| Pend::of(d, p)).collect(), dg.into_iter().map(|p| Pend::of(d, p)).collect())
+        };
+        // Every channel is resampled as the accessor reads it (the
+        // ADC code, minus the DC, inverted, ×k, NaN as 0), then divided by
+        // k: the flags' transforms are baked into the data
+        // while the flags stay set. The flagged series has the DC and
+        // the invert but not ×k, so a value comes back as it is; only an
+        // ADC-mode code (which the accessor does not scale) ends ÷k. (A
+        // plain ÷k would multiply a channel shown secondary by its ratio:
+        // after a merge such a channel must come out at the value it
+        // showed.)
+        let unscale = |i: usize, v: f64| {
+            let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
+            if !v.is_finite() {
+                0.0
+            } else if d.chans[i].adc_counts && k != 0.0 {
+                v / k
+            } else {
+                v
+            }
+        };
+        let mut src = d.osc.clone();
+        for (i, a) in src.analog.iter_mut().enumerate() {
+            a.samples = d.flagged.analog[i].samples.iter().map(|&v| unscale(i, v)).collect();
+        }
+        // Digital channels are picked through the accessor too:
+        // an inverted one is baked in, its flag stays.
+        for (i, dch) in src.digital.iter_mut().enumerate() {
+            if d.dig(i).invert {
+                dch.samples.iter_mut().for_each(|v| *v = !*v);
+            }
+        }
+        // The padding's zeros are read through the accessor too.
+        let pads: Vec<f64> = (0..d.osc.analog.len())
+            .map(|i| {
+                let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
+                let mut z = d.osc.analog[i].clone();
+                z.samples = vec![0.0];
+                unscale(i, crate::app::flag_series(&z, &d.chans[i], d.dc_mean[i], k)[0])
+            })
+            .collect();
+        let dig_pads: Vec<bool> = (0..d.osc.digital.len()).map(|i| d.dig(i).invert).collect();
+        // The formula channels present count in R with their own rates,
+        // else the record's.
+        let formula_rates: Vec<f64> = d.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect();
+        let input = merge::MergeInput { base: src, pasted, offset: d.merge_offset, base_pads: pads, dig_pads, formula_rates };
+        let old_rate = d.osc.sample_rate;
+        let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
+        let anchor = |digital: bool| {
+            d.computed.iter().filter(|c| c.formula == PENDING).find_map(|c| match c.before {
+                Some(ChanKey::Analog(i)) if !digital => Some(i),
+                Some(ChanKey::Digital(i)) if digital => Some(i),
+                _ => None,
+            })
+        };
+        let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
+        MergePlan { input, pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
+    }
+}
+
+impl Doc {
+    /// Puts the merged record in the document's place, the pending channels into the record's channels with their
+    /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
+    /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
+    /// the first undo only reverts the rate and a second one the paste.
+    fn apply_merge(&mut self, plan: MergePlan, merged: fvb_core::Oscillogram) -> Option<String> {
+        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, .. } = plan;
+        let d = self;
+        d.osc = merged;
+        // The formula channels present get the merged rate too.
+        for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
+            c.own_rate = d.osc.sample_rate;
+        }
+        for (i, p) in (nb..d.osc.analog.len()).zip(&pend_a) {
+            let mut v = ChanView::new(&d.osc.analog[i], i);
+            if let Some((color, custom)) = p.color {
+                (v.color, v.custom_color) = (color, custom);
+            }
+            if let Some((inv, dc, mode)) = p.flags {
+                (v.invert, v.remove_dc, v.mode) = (inv, dc, mode);
+            }
+            v.primary = p.mode;
+            if let Some([freq, vector, circle]) = p.bits {
+                (v.on_freq, v.on_vector, v.on_circle) = (freq, vector, circle);
+            }
+            if let Some((col, style)) = p.name {
+                (v.name_color, v.name_style) = (col, style);
+            }
+            // Pasted at the block's end or before a formula channel: the
+            // merged channel stays there, among the formula channels.
+            v.merged_after = p.after.clone();
+            d.chans.push(v);
+        }
+        d.digital_visible.resize(d.osc.digital.len(), true);
+        for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
+            if let Some((invert, remove_dc, mode)) = p.flags {
+                let (name_color, name_style) = p.name.unwrap_or_default();
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
+            }
+        }
+        d.move_appended(at_a, nb, at_d, nd);
+        // The merged channels keep their lanes' names as read: the bytes as
+        // pasted, the alias of a rename.
+        let (ka, kd) = (d.osc.analog.len() - nb, d.osc.digital.len() - nd);
+        if d.name_raw.len() == 2 + d.osc.analog.len() + d.osc.digital.len() {
+            let na = d.osc.analog.len();
+            for (k, p) in pend_a.iter().enumerate().take(ka) {
+                if let Some(r) = &p.raw {
+                    d.name_raw[2 + at_a + k] = r.clone();
+                }
+            }
+            for (k, p) in pend_d.iter().enumerate().take(kd) {
+                if let Some(r) = &p.raw {
+                    d.name_raw[2 + na + at_d + k] = r.clone();
+                }
+            }
+        }
+        // A selected pending lane stays selected as its merged channel (a
+        // pasted channel still highlighted after «Об’єднати»); the
+        // formula channels' keys follow their new places.
+        let mut kept = 0;
+        let new_at: Vec<Option<usize>> = d
+            .computed
+            .iter()
+            .map(|c| {
+                (c.formula != PENDING).then(|| {
+                    kept += 1;
+                    kept - 1
+                })
+            })
+            .collect();
+        let remap = |k: ChanKey| match k {
+            ChanKey::Computed(j) => new_at.get(j).copied().flatten().map(ChanKey::Computed),
+            k => Some(k),
+        };
+        d.selection = d.selection.iter().filter_map(|&k| remap(k)).collect();
+        d.sel_anchor = d.sel_anchor.and_then(remap);
+        for (i, p) in (at_a..at_a + ka).zip(&pend_a) {
+            if p.picked {
+                d.selection.insert(ChanKey::Analog(i));
+            }
+        }
+        for (i, p) in (at_d..at_d + kd).zip(&pend_d) {
+            if p.picked {
+                d.selection.insert(ChanKey::Digital(i));
+            }
+        }
+        // The visors and the level / area comments on formula channels follow their channels' new places.
+        for h in &mut d.hviz {
+            if let Some(k) = h.chan {
+                match remap(k) {
+                    Some(k) => h.chan = Some(k),
+                    None => *h = crate::app::HVizir::default(),
+                }
+            }
+        }
+        // A comment on a pending lane follows it to the merged record channel it became (its rank among the pending
+        // lanes of its kind, as the selection above); one that maps nowhere goes.
+        let merged = |j: usize| {
+            let rank = |pend: &[Pend], n: usize| pend.iter().take(n).position(|p| p.lane == Some(j));
+            rank(&pend_a, ka).map(|k| ChanKey::Analog(at_a + k)).or_else(|| rank(&pend_d, kd).map(|k| ChanKey::Digital(at_d + k)))
+        };
+        let follow = |k: ChanKey| match k {
+            ChanKey::Computed(j) => remap(k).or_else(|| merged(j)),
+            k => Some(k),
+        };
+        d.comments.retain_mut(|c| {
+            use crate::comments::CommentKind::*;
+            match &mut c.kind {
+                Level { chan, .. } => follow(*chan).map(|k| *chan = k).is_some(),
+                Area { chan_from, chan_to, .. } => match (follow(*chan_from), follow(*chan_to)) {
+                    (Some(a), Some(b)) => {
+                        (*chan_from, *chan_to) = (a, b);
+                        true
+                    }
+                    _ => false,
+                },
+                _ => true,
+            }
+        });
+        d.computed.retain(|c| c.formula != PENDING);
+        d.pending.clear();
+        // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
+        let merged_keys: Vec<ChanKey> = (at_a..at_a + ka).filter(|&i| d.chans[i].merged_after.is_none()).map(ChanKey::Analog).collect();
+        d.rank_merged(&merged_keys, (at_a + ka < d.osc.analog.len()).then_some(ChanKey::Analog(at_a + ka)));
+        d.recolor();
+        d.channels_changed();
+        d.merge_offset = 0.0;
+        let mut snap = App::snapshot_of_doc(d);
+        snap.osc.sample_rate = old_rate;
+        App::push_undo(d, snap);
+        let last = d.osc.time.len().saturating_sub(1);
+        for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
+            *k = (*k).min(last);
+        }
+        let failed = d.recompute_with_batch();
+        d.set.modified = true;
+        failed
+    }
+}
+
 impl App {
     /// `Command::Copy`: the selected file channels, analog
     /// then discrete, with the record's times, rate and header, as the
@@ -625,10 +927,9 @@ impl App {
     }
 
     /// «Об’єднати»: the record and the pending channels
-    /// resampled onto one grid. The undo snapshot is taken after the
-    /// resampling but before the record's rate is set, so the
-    /// first undo only reverts the rate and a second one the paste. Visors,
-    /// comments and the view keep their sample indices; then the modified
+    /// resampled onto one grid: the plan is read from the document, its channels resampled
+    /// ([`merge::MergeInput::resample`]), the result put in place ([`Doc::apply_merge`], which keeps the undo order).
+    /// Visors, comments and the view keep their sample indices; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
@@ -639,268 +940,9 @@ impl App {
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
-        // Pending channels are read through the accessor too: their flags
-        // baked in (k = 1), and kept on the merged channels below — so they
-        // apply a second time (kept so on purpose).
-        let lane_of = |p: &ClipChan| d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
-        let pasted: Vec<Pasted> = d
-            .pending
-            .iter()
-            .map(|p| {
-                let mut q = p.pasted.clone();
-                if let Some(c) = lane_of(p).filter(|c| !c.pending_own.is_empty()) {
-                    // The accessor's reading of a zero sample: −DC, negated.
-                    let sign = if c.invert { -1.0 } else { 1.0 };
-                    // The lane's own values back from the shown ones (÷k).
-                    let k = p.display_k();
-                    let k = if k != 0.0 { k } else { 1.0 };
-                    match &mut q.channel {
-                        Ok(a) => {
-                            let x0 = a.samples.first().copied().filter(|v| !v.is_nan()).unwrap_or(0.0);
-                            q.pad = c.pending_own[0] / k - sign * x0;
-                            a.samples = c.pending_own.iter().map(|v| v / k).collect();
-                        }
-                        Err(dch) => {
-                            q.pad = f64::from(u8::from(c.invert));
-                            dch.samples = c.pending_own.iter().map(|v| *v != 0.0).collect();
-                        }
-                    }
-                }
-                q
-            })
-            .collect();
-        // Each pending channel's lane, by its link: the merged channels come
-        // out in the pending order (analog ones, then digital ones), so the
-        // k-th new channel of a kind is the k-th pending one of that kind —
-        // names may coincide.
-        struct Pend {
-            flags: Option<(bool, bool, ValueMode)>,
-            color: Option<(egui::Color32, bool)>,
-            // The pasted channels' display modes (`primary_mode`).
-            mode: bool,
-            /// Pasted at the block's end or before a formula channel.
-            after: Option<(Option<String>, u64)>,
-            picked: bool,
-            /// The lane's name as read (its bytes, its alias flag).
-            raw: Option<crate::app::RawName>,
-            /// The lane's frequency / vector / circle bits (#133): the merged
-            /// channel is the lane's channel and keeps them.
-            bits: Option<[bool; 3]>,
-            /// The lane's place in the computed list (its `ChanKey::Computed`).
-            lane: Option<usize>,
-            /// The lane's name colour and format: the merged channel keeps them.
-            name: Option<(Option<egui::Color32>, crate::app::NameStyle)>,
-        }
-        let pend = |p: &ClipChan| {
-            let j = d.computed.iter().position(|c| c.formula == PENDING && c.seq == p.lane);
-            let c = j.map(|j| &d.computed[j]);
-            let after = c.and_then(|c| {
-                let at = match c.before {
-                    Some(ChanKey::Analog(_)) => None,
-                    Some(ChanKey::Computed(f)) => Some(d.computed.get(f).map(|c| c.name.clone())),
-                    _ => Some(None),
-                };
-                at.map(|at| (at, c.seq))
-            });
-            Pend {
-                flags: c.map(|c| (c.invert, c.remove_dc, c.mode)),
-                color: c.map(|c| (c.color, c.custom_color)),
-                mode: p.primary_mode,
-                after,
-                picked: j.is_some_and(|j| d.selection.contains(&ChanKey::Computed(j))),
-                raw: c.and_then(|c| c.name_raw.clone()),
-                bits: c.map(|c| [c.on_freq, c.on_vector, c.on_circle]),
-                lane: j,
-                name: c.map(|c| (c.name_color, c.name_style)),
-            }
-        };
-        let (pend_a, pend_d): (Vec<Pend>, Vec<Pend>) = {
-            let (a, dg): (Vec<&ClipChan>, Vec<&ClipChan>) = d.pending.iter().partition(|p| p.pasted.channel.is_ok());
-            (a.into_iter().map(pend).collect(), dg.into_iter().map(pend).collect())
-        };
-        // Every channel is resampled as the accessor reads it (the
-        // ADC code, minus the DC, inverted, ×k, NaN as 0), then divided by
-        // k: the flags' transforms are baked into the data
-        // while the flags stay set. The flagged series has the DC and
-        // the invert but not ×k, so a value comes back as it is; only an
-        // ADC-mode code (which the accessor does not scale) ends ÷k. (A
-        // plain ÷k would multiply a channel shown secondary by its ratio:
-        // after a merge such a channel must come out at the value it
-        // showed.)
-        let unscale = |i: usize, v: f64| {
-            let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
-            if !v.is_finite() {
-                0.0
-            } else if d.chans[i].adc_counts && k != 0.0 {
-                v / k
-            } else {
-                v
-            }
-        };
-        let mut src = d.osc.clone();
-        for (i, a) in src.analog.iter_mut().enumerate() {
-            a.samples = d.flagged.analog[i].samples.iter().map(|&v| unscale(i, v)).collect();
-        }
-        // Digital channels are picked through the accessor too:
-        // an inverted one is baked in, its flag stays.
-        for (i, dch) in src.digital.iter_mut().enumerate() {
-            if d.dig(i).invert {
-                dch.samples.iter_mut().for_each(|v| *v = !*v);
-            }
-        }
-        // The padding's zeros are read through the accessor too.
-        let pads: Vec<f64> = (0..d.osc.analog.len())
-            .map(|i| {
-                let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
-                let mut z = d.osc.analog[i].clone();
-                z.samples = vec![0.0];
-                unscale(i, crate::app::flag_series(&z, &d.chans[i], d.dc_mean[i], k)[0])
-            })
-            .collect();
-        let dig_pads: Vec<bool> = (0..d.osc.digital.len()).map(|i| d.dig(i).invert).collect();
-        // The formula channels present count in R with their own rates,
-        // else the record's.
-        let formula_rates: Vec<f64> = d.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect();
-        let merged = merge::merge_with(&src, &pasted, d.merge_offset, &pads, &dig_pads, &formula_rates);
-        let old_rate = d.osc.sample_rate;
-        let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
-        let anchor = |digital: bool| {
-            d.computed.iter().filter(|c| c.formula == PENDING).find_map(|c| match c.before {
-                Some(ChanKey::Analog(i)) if !digital => Some(i),
-                Some(ChanKey::Digital(i)) if digital => Some(i),
-                _ => None,
-            })
-        };
-        let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
-        d.osc = merged;
-        // The formula channels present get the merged rate too.
-        for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
-            c.own_rate = d.osc.sample_rate;
-        }
-        for (i, p) in (nb..d.osc.analog.len()).zip(&pend_a) {
-            let mut v = ChanView::new(&d.osc.analog[i], i);
-            if let Some((color, custom)) = p.color {
-                (v.color, v.custom_color) = (color, custom);
-            }
-            if let Some((inv, dc, mode)) = p.flags {
-                (v.invert, v.remove_dc, v.mode) = (inv, dc, mode);
-            }
-            v.primary = p.mode;
-            if let Some([freq, vector, circle]) = p.bits {
-                (v.on_freq, v.on_vector, v.on_circle) = (freq, vector, circle);
-            }
-            if let Some((col, style)) = p.name {
-                (v.name_color, v.name_style) = (col, style);
-            }
-            // Pasted at the block's end or before a formula channel: the
-            // merged channel stays there, among the formula channels.
-            v.merged_after = p.after.clone();
-            d.chans.push(v);
-        }
-        d.digital_visible.resize(d.osc.digital.len(), true);
-        for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
-            if let Some((invert, remove_dc, mode)) = p.flags {
-                let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
-            }
-        }
-        d.move_appended(at_a, nb, at_d, nd);
-        // The merged channels keep their lanes' names as read: the bytes as
-        // pasted, the alias of a rename.
-        let (ka, kd) = (d.osc.analog.len() - nb, d.osc.digital.len() - nd);
-        if d.name_raw.len() == 2 + d.osc.analog.len() + d.osc.digital.len() {
-            let na = d.osc.analog.len();
-            for (k, p) in pend_a.iter().enumerate().take(ka) {
-                if let Some(r) = &p.raw {
-                    d.name_raw[2 + at_a + k] = r.clone();
-                }
-            }
-            for (k, p) in pend_d.iter().enumerate().take(kd) {
-                if let Some(r) = &p.raw {
-                    d.name_raw[2 + na + at_d + k] = r.clone();
-                }
-            }
-        }
-        // A selected pending lane stays selected as its merged channel (a
-        // pasted channel still highlighted after «Об’єднати»); the
-        // formula channels' keys follow their new places.
-        let mut kept = 0;
-        let new_at: Vec<Option<usize>> = d
-            .computed
-            .iter()
-            .map(|c| {
-                (c.formula != PENDING).then(|| {
-                    kept += 1;
-                    kept - 1
-                })
-            })
-            .collect();
-        let remap = |k: ChanKey| match k {
-            ChanKey::Computed(j) => new_at.get(j).copied().flatten().map(ChanKey::Computed),
-            k => Some(k),
-        };
-        d.selection = d.selection.iter().filter_map(|&k| remap(k)).collect();
-        d.sel_anchor = d.sel_anchor.and_then(remap);
-        for (i, p) in (at_a..at_a + ka).zip(&pend_a) {
-            if p.picked {
-                d.selection.insert(ChanKey::Analog(i));
-            }
-        }
-        for (i, p) in (at_d..at_d + kd).zip(&pend_d) {
-            if p.picked {
-                d.selection.insert(ChanKey::Digital(i));
-            }
-        }
-        // The visors and the level / area comments on formula channels follow their channels' new places.
-        for h in &mut d.hviz {
-            if let Some(k) = h.chan {
-                match remap(k) {
-                    Some(k) => h.chan = Some(k),
-                    None => *h = crate::app::HVizir::default(),
-                }
-            }
-        }
-        // A comment on a pending lane follows it to the merged record channel it became (its rank among the pending
-        // lanes of its kind, as the selection above); one that maps nowhere goes.
-        let merged = |j: usize| {
-            let rank = |pend: &[Pend], n: usize| pend.iter().take(n).position(|p| p.lane == Some(j));
-            rank(&pend_a, ka).map(|k| ChanKey::Analog(at_a + k)).or_else(|| rank(&pend_d, kd).map(|k| ChanKey::Digital(at_d + k)))
-        };
-        let follow = |k: ChanKey| match k {
-            ChanKey::Computed(j) => remap(k).or_else(|| merged(j)),
-            k => Some(k),
-        };
-        d.comments.retain_mut(|c| {
-            use crate::comments::CommentKind::*;
-            match &mut c.kind {
-                Level { chan, .. } => follow(*chan).map(|k| *chan = k).is_some(),
-                Area { chan_from, chan_to, .. } => match (follow(*chan_from), follow(*chan_to)) {
-                    (Some(a), Some(b)) => {
-                        (*chan_from, *chan_to) = (a, b);
-                        true
-                    }
-                    _ => false,
-                },
-                _ => true,
-            }
-        });
-        d.computed.retain(|c| c.formula != PENDING);
-        d.pending.clear();
-        // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
-        let merged_keys: Vec<ChanKey> = (at_a..at_a + ka).filter(|&i| d.chans[i].merged_after.is_none()).map(ChanKey::Analog).collect();
-        d.rank_merged(&merged_keys, (at_a + ka < d.osc.analog.len()).then_some(ChanKey::Analog(at_a + ka)));
-        d.recolor();
-        d.channels_changed();
-        d.merge_offset = 0.0;
-        let mut snap = Self::snapshot_of_doc(d);
-        snap.osc.sample_rate = old_rate;
-        Self::push_undo(d, snap);
-        let last = d.osc.time.len().saturating_sub(1);
-        for k in [&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor, &mut d.first] {
-            *k = (*k).min(last);
-        }
-        let failed = d.recompute_with_batch();
-        d.set.modified = true;
+        let plan = MergePlan::of(d);
+        let merged = plan.input.resample();
+        let failed = d.apply_merge(plan, merged);
         if let Some(m) = failed {
             self.push_batch_alert(ai, m);
         }
