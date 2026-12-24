@@ -10066,8 +10066,9 @@ mod window_tests {
     /// `FV_LANES_DUMP=<file.png>`: the channel area alone (demo record, own fonts) at `FV_WINDOW_NATIVE` and
     /// `FV_WINDOW_ZOOM`, `FV_WINDOW_SIZE` device pixels, in the state `FV_LANES_STATE`: `plain` (default), `resize` (a lane's
     /// bottom border dragged down, the button held), `panel` (the panel's right edge dragged right, held), `drop` (a
-    /// channel dragged near the border between two lanes: the insertion line) or `formats` (names in a mix of formats,
-    /// a lane whose zero line lies next to its border) or `noband` (the difference band hidden).
+    /// channel dragged near the border between two lanes: the insertion line), `formats` (names in a mix of formats,
+    /// a lane whose zero line lies next to its border), `noband` (the difference band hidden) or
+    /// `visors` (В1, В2 and В3 shown, two numbers in the difference band).
     #[test]
     fn lanes_dump() {
         let Ok(path) = std::env::var("FV_LANES_DUMP") else { return };
@@ -10083,6 +10084,12 @@ mod window_tests {
         // `noband`: the difference band hidden (only the ruler under the last lane).
         if state == "noband" {
             app.active_doc_mut().unwrap().diff_band = false;
+        }
+        // `visors`: 50, 200 and 375 px (at 100 %) right of the panel (#510).
+        if state == "visors" {
+            let d = app.active_doc_mut().unwrap();
+            (d.first, d.xscale, d.v_shown) = (0, Some(0.5), [true; 3]);
+            (d.main_cursor, d.aux_cursor, d.v3_cursor) = (4, 16, 30);
         }
         // `formats`: the names in a mix of formats and a lane whose zero line lies next to its border (#453, #454).
         if state == "formats" {
