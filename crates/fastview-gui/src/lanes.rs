@@ -3702,65 +3702,41 @@ fn edit_key_at_release(ui: &egui::Ui, id: egui::Id, key: egui::Key, listening: b
 mod menu_tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::{self, demo_app, event};
 
     const SCREEN: Vec2 = Vec2::new(1200.0, 1500.0);
 
-    struct Harness {
-        ctx: egui::Context,
-        app: App,
-        t: f64,
-        /// The last frame's painted shapes.
-        shapes: Vec<egui::epaint::ClippedShape>,
-        /// The last frame's cursor.
-        cursor: egui::CursorIcon,
+    /// The oscillogram view of the active record, filling the window but for the panel's margin.
+    #[derive(Default)]
+    struct Lanes {
         /// A window drawn over the lanes (its area id, order, rect).
         cover: Option<(egui::Id, egui::Order, Rect)>,
     }
 
+    impl testkit::Frame for Lanes {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
+            app.finish_drag_cursor(ctx);
+            if let Some((id, order, r)) = self.cover {
+                egui::Area::new(id).order(order).fixed_pos(r.min).show(ctx, |ui| {
+                    ui.allocate_exact_size(r.size(), egui::Sense::click_and_drag());
+                });
+            }
+        }
+    }
+
+    type Harness = testkit::Harness<Lanes>;
+
     impl Harness {
         fn new() -> Harness {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            let mut h = Harness { ctx: egui::Context::default(), app, t: 0.0, shapes: vec![], cursor: egui::CursorIcon::Default, cover: None };
-            h.frame(vec![]);
-            h.frame(vec![]);
+            let mut h = Harness::of(demo_app(), SCREEN, Lanes::default());
+            h.idle(2);
             h
         }
 
-        fn frame(&mut self, events: Vec<egui::Event>) {
-            self.frame_mod(events, Default::default());
-        }
-
-        fn frame_mod(&mut self, events: Vec<egui::Event>, modifiers: egui::Modifiers) {
-            self.t += 0.05;
-            let raw = egui::RawInput {
-                screen_rect: Some(Rect::from_min_size(Pos2::ZERO, SCREEN)),
-                time: Some(self.t),
-                events,
-                modifiers,
-                ..Default::default()
-            };
-            let app = &mut self.app;
-            let cover = self.cover;
-            let out = self.ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.lanes_ui(ui));
-                app.finish_drag_cursor(ctx);
-                if let Some((id, order, r)) = cover {
-                    egui::Area::new(id).order(order).fixed_pos(r.min).show(ctx, |ui| {
-                        ui.allocate_exact_size(r.size(), egui::Sense::click_and_drag());
-                    });
-                }
-            });
-            self.cursor = out.platform_output.cursor_icon;
-            self.shapes = out.shapes;
-        }
-
         fn button(&mut self, pos: Pos2, button: egui::PointerButton) {
-            let ev = |pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
-            self.frame(vec![egui::Event::PointerMoved(pos), ev(true)]);
-            self.frame(vec![ev(false)]);
-            self.frame(vec![]);
-            self.frame(vec![]);
+            self.click_at_once(pos, button);
+            self.idle(2);
         }
 
         fn menu_rect(&self) -> Rect {
@@ -3788,12 +3764,6 @@ mod menu_tests {
             (0..n).take_while(|&li| self.row(li).y < self.plot_bottom()).count()
         }
 
-        fn wheel(&mut self, at: Pos2, notches: f32, modifiers: egui::Modifiers) {
-            let ev = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, notches), modifiers };
-            self.frame_mod(vec![egui::Event::PointerMoved(at), ev], modifiers);
-            self.frame(vec![]);
-        }
-
         fn doc(&self) -> &crate::app::Doc {
             self.app.active_doc().unwrap()
         }
@@ -3807,8 +3777,7 @@ mod menu_tests {
         crate::dpi::set(96);
         let mut seen = std::collections::BTreeMap::new();
         for screen_h in 90..=130 {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.active_doc_mut().unwrap().y_analog = 400.0;
             let ctx = egui::Context::default();
             for k in 0..3 {
@@ -3929,7 +3898,7 @@ mod menu_tests {
         let (v1, first) = (h.doc().main_cursor, h.doc().first);
         // Drag from 2 px off the visor to 80 px further right.
         let at = Pos2::new(502.0, y);
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(at), ev(at, true)]);
         for dx in [20.0, 40.0, 60.0, 80.0] {
             h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(dx, 0.0))]);
@@ -3944,7 +3913,7 @@ mod menu_tests {
     /// Press on stats row `from`, move in 5 px steps to row `to`, release.
     fn drag_rows(h: &mut Harness, from: usize, to: usize) {
         let (a, b) = (h.row(from), h.row(to));
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(a), ev(a, true)]);
         let steps = ((b.y - a.y).abs() / 5.0).ceil().max(1.0) as usize;
         for k in 1..=steps {
@@ -3971,7 +3940,7 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into_iter().collect();
         let b = h.row(other);
         let a = egui::pos2(b.x + 400.0, b.y);
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(a), ev(a, true)]);
         h.frame(vec![egui::Event::PointerMoved(b)]);
         for _ in 0..4 {
@@ -4033,14 +4002,14 @@ mod menu_tests {
             let to = h.row(same);
             if covered {
                 let id = egui::Id::new(("fv_slide", crate::app::PaneId::FREQUENCY));
-                h.cover = Some((id, egui::Order::Foreground, Rect::from_min_size(Pos2::new(to.x + 100.0, to.y - 20.0), Vec2::new(300.0, 40.0))));
+                h.own.cover = Some((id, egui::Order::Foreground, Rect::from_min_size(Pos2::new(to.x + 100.0, to.y - 20.0), Vec2::new(300.0, 40.0))));
                 h.frame(vec![]);
             }
             let (Lane::Analog(c0), Lane::Analog(cs)) = (lane_layout(h.doc())[0].key, lane_layout(h.doc())[same].key) else { unreachable!() };
             // Release at x 200 past the stats panel, over the cover when there is one.
             let b = Pos2::new(to.x + 200.0, to.y);
             let a = h.row(0);
-            let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, modifiers: Default::default(), pressed };
+            let ev = |pos, pressed| event::primary(pos, pressed);
             h.frame(vec![egui::Event::PointerMoved(a), ev(a, true)]);
             let steps = ((b - a).length() / 5.0).ceil().max(1.0) as usize;
             for k in 1..=steps {
@@ -4150,7 +4119,7 @@ mod menu_tests {
         // lane: the enable check walks the whole list and refuses.
         let other = (file + 1..rows.len()).find(|&i| matches!(rows[i].key, Lane::Analog(_))).expect("another analog lane");
         let (pa, pb) = (h.row(file), h.row(other));
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(pa), ev(pa, true)]);
         // The press selected the lane alone; the digital lane joins it.
         h.app.active_doc_mut().unwrap().selection = [fk, dk].into_iter().collect();
@@ -4175,7 +4144,7 @@ mod menu_tests {
         let started = |h: &Harness| egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx);
         let hold = |h: &mut Harness, from: usize| {
             let (pa, pb) = (h.row(from), h.row(from) + Vec2::new(0.0, 12.0));
-            let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pos, pressed| event::primary(pos, pressed);
             h.frame(vec![egui::Event::PointerMoved(pa), ev(pa, true)]);
             h.frame(vec![egui::Event::PointerMoved(pb)]);
             h.t += 0.3;
@@ -4185,11 +4154,11 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().selection = [pdk].into_iter().collect();
         assert!(!hold(&mut h, pd), "a pasted digital lane alone starts no drag");
         assert!(h.app.dlg.alert().is_none());
-        h.frame(vec![egui::Event::PointerButton { pos: h.row(pd), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        h.frame(vec![event::primary(h.row(pd), false)]);
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).unwrap();
         h.app.active_doc_mut().unwrap().selection = [rows[dig].key].into_iter().collect();
         assert!(!hold(&mut h, dig), "a file digital lane alone starts no drag");
-        h.frame(vec![egui::Event::PointerButton { pos: h.row(dig), button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }]);
+        h.frame(vec![event::primary(h.row(dig), false)]);
         // A drop on the pasted digital lane does nothing.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, pd);
@@ -4208,8 +4177,7 @@ mod menu_tests {
     /// that is not pending.
     #[test]
     fn dropping_formula_channels_on_diagram_panes() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         assert!(app.append_computed(&[("X".into(), "Ub".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "Ohm".into();
@@ -4243,8 +4211,7 @@ mod menu_tests {
 
     #[test]
     fn dropping_on_diagram_panes_adds_the_channels() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         for c in &mut d.chans {
             (c.on_freq, c.on_vector, c.on_circle) = (false, false, false);
@@ -4292,12 +4259,12 @@ mod menu_tests {
         // One step a notch: two notches in one frame zoom twice;
         // a touchpad's 30 points scroll the lanes 30 px, not a notch.
         let f = h.doc().xscale.unwrap();
-        let notch = egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, -1.0), modifiers: egui::Modifiers::CTRL };
+        let notch = event::wheel(-1.0, egui::Modifiers::CTRL);
         h.frame_mod(vec![egui::Event::PointerMoved(at), notch.clone(), notch], egui::Modifiers::CTRL);
         let fit = g::fit_scale(h.app.geo.view_width, h.doc().osc.sample_count());
         assert_eq!(h.doc().xscale.unwrap(), (f / 4.0).max(fit), "two steps");
         // egui-winit's merged notches (2.0 lines in one event) are two too.
-        let merged = |d: f32| egui::Event::MouseWheel { unit: egui::MouseWheelUnit::Line, delta: Vec2::new(0.0, d), modifiers: egui::Modifiers::NONE };
+        let merged = |d: f32| event::wheel(d, egui::Modifiers::NONE);
         assert_eq!(wheel_deltas(&[merged(2.0)]), vec![g::WHEEL_NOTCH_PX; 2]);
         assert_eq!(wheel_deltas(&[merged(-0.25)]), vec![-0.25 * g::WHEEL_NOTCH_PX], "a fine wheel's part-notch stays one");
         let v = h.doc().vscroll;
@@ -4610,9 +4577,7 @@ mod menu_tests {
         let unit = d.osc.analog[0].shown_unit().text(&crate::i18n::tr);
         h.app.dispatch(Command::ToggleVizir(3));
         h.app.dispatch(Command::ToggleVizir(4));
-        for _ in 0..4 {
-            h.frame(vec![]);
-        }
+        h.idle(4);
         let d = h.doc();
         assert_eq!((d.hviz[0].value, d.hviz[1].value), (f64::NEG_INFINITY, f64::NEG_INFINITY), "read off the DBL_MAX window");
         let s = h.app.cursor_status().unwrap();
@@ -4628,9 +4593,7 @@ mod menu_tests {
         // A lane with finite samples keeps its normal value.
         let mut h = Harness::new();
         h.app.dispatch(Command::ToggleVizir(3));
-        for _ in 0..4 {
-            h.frame(vec![]);
-        }
+        h.idle(4);
         assert!(h.doc().hviz[0].value.is_finite());
     }
 
@@ -4864,7 +4827,7 @@ mod menu_tests {
                 }
                 if k == 3 {
                     t_press = Some(t);
-                    events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                    events.push(event::primary(at, true));
                 }
                 k += 1;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
@@ -4905,7 +4868,7 @@ mod menu_tests {
             }
             if k == 3 {
                 t_press = Some(t);
-                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                events.push(event::primary(at, true));
             }
             k += 1;
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
@@ -4948,7 +4911,7 @@ mod menu_tests {
             }
             if k == 3 {
                 t_press = Some(t);
-                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                events.push(event::primary(at, true));
             }
             let since = t_press.map_or(0.0, |p| t - p);
             let leaving = t_press.is_some() && (0.6..0.616).contains(&since);
@@ -4993,7 +4956,7 @@ mod menu_tests {
                 events.push(egui::Event::PointerMoved(at));
             }
             if k == 3 {
-                events.push(egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() });
+                events.push(event::primary(at, true));
             }
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(800.0, 600.0))), time: Some(t), events, ..Default::default() };
             let _ = ctx.run(raw, |ctx| {
@@ -5169,7 +5132,7 @@ mod menu_tests {
                 });
                 got
             };
-            let ev = |pressed| egui::Event::PointerButton { pos: arrow, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(arrow, pressed);
             frame(vec![]);
             frame(vec![egui::Event::PointerMoved(arrow)]);
             frame(vec![]);
@@ -5199,7 +5162,7 @@ mod menu_tests {
         let y = SCREEN.y - 8.0 - HSCROLL_H / 2.0;
         // The thumb sits just right of the left arrow at first = 0.
         let grab = Pos2::new(8.0 + HSCROLL_H + 3.0, y);
-        let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let press = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(grab)]);
         h.frame(vec![press(grab, true)]);
         let mut last = 0;
@@ -5374,28 +5337,22 @@ mod menu_tests {
         }
         let y = SCREEN.y - 8.0 - HSCROLL_H / 2.0;
         let plot_right = SCREEN.x - 8.0 - VSCROLL_W;
-        let press = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let press = |pos, pressed| event::primary(pos, pressed);
         let arrow = Pos2::new(plot_right - HSCROLL_H / 2.0, y);
         h.frame(vec![egui::Event::PointerMoved(arrow), press(arrow, true)]);
         let one = h.doc().first;
         assert!(one > 0, "the press steps at once");
-        for _ in 0..20 {
-            h.frame(vec![]);
-        }
+        h.idle(20);
         let held = h.doc().first;
         assert!(held >= 5 * one, "a held arrow repeats: {held} after {one}");
         h.frame(vec![press(arrow, false)]);
-        for _ in 0..10 {
-            h.frame(vec![]);
-        }
+        h.idle(10);
         assert_eq!(h.doc().first, held, "release stops it");
         // Track left of the thumb (now at the right end), held mid-track:
         // pages back and stops with the thumb under the pointer, not at 0.
         let spot = Pos2::new((8.0 + plot_right) / 2.0, y);
         h.frame(vec![egui::Event::PointerMoved(spot), press(spot, true)]);
-        for _ in 0..80 {
-            h.frame(vec![]);
-        }
+        h.idle(80);
         h.frame(vec![press(spot, false)]);
         assert!(h.doc().first > 0 && h.doc().first < held, "stopped at the pointer: {}", h.doc().first);
     }
@@ -5896,7 +5853,7 @@ mod menu_tests {
         assert!(h.app.lane_menu.is_none(), "no menu below the ruler");
         h.button(Pos2::new(600.0, rb - 10.0), egui::PointerButton::Secondary);
         assert!(matches!(h.app.lane_menu, Some(LaneMenu { kind: LaneMenuKind::TimeAxis, .. })), "the ruler opens the time-axis menu");
-        h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![event::key(egui::Key::Escape)]);
         h.frame(vec![]);
         // Lanes taller than the view: pinned to the bottom.
         h.app.dispatch(Command::HideLanes(crate::lanecmd::HideKind::Analog));
@@ -5908,7 +5865,7 @@ mod menu_tests {
 
     /// Press, move, release with the left button.
     fn drag(h: &mut Harness, from: Pos2, to: Pos2) {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(from), ev(from, true)]);
         for t in [0.25f32, 0.5, 0.75, 1.0] {
             h.frame(vec![egui::Event::PointerMoved(from + (to - from) * t)]);
@@ -5993,7 +5950,7 @@ mod menu_tests {
     #[test]
     fn the_level_edit_commits_within_the_range_on_the_selected_level() {
         use crate::comments::{Comment, CommentKind};
-        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |k| event::key(k);
         let mut h = Harness::new();
         let d = h.app.active_doc_mut().unwrap();
         d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false });
@@ -6023,7 +5980,7 @@ mod menu_tests {
     /// line down every 50 ms after the first 50 ms; in the top 11 px, up.
     #[test]
     fn a_channel_drag_scrolls_at_the_top_and_bottom_edges() {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
@@ -6064,7 +6021,7 @@ mod menu_tests {
     /// the first move was, or after 200 ms held; a release first cancels.
     #[test]
     fn a_stats_drag_starts_after_2_px_or_200_ms() {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         let started = |h: &Harness| egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx);
         let mut h = Harness::new();
         let o = h.row(0);
@@ -6088,9 +6045,7 @@ mod menu_tests {
         // Released early: no drag.
         press(&mut h);
         h.frame(vec![ev(o, false)]);
-        for _ in 0..5 {
-            h.frame(vec![]);
-        }
+        h.idle(5);
         assert!(!started(&h));
         // Two left of the anchor stays inside, three leaves; two right leaves.
         press(&mut h);
@@ -6112,7 +6067,7 @@ mod menu_tests {
     /// modified on every commit.
     #[test]
     fn inline_rename_commits_as_typed_or_refuses_a_taken_name() {
-        let enter = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let enter = || event::key(egui::Key::Enter);
         let enter_up = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() };
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().init_set_keys();
@@ -6141,13 +6096,11 @@ mod menu_tests {
         // A press elsewhere in the view commits too; idle
         // frames (the focus anywhere) leave the edit open.
         h.app.drags.rename_edit = Some((0, "Ia 3".to_string()));
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         assert!(h.app.drags.rename_edit.is_some(), "still open");
         let at = Pos2::new(600.0, h.row(1).y);
-        h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: true, modifiers: Default::default() }]);
-        h.frame(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed: false, modifiers: Default::default() }]);
+        h.frame(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        h.frame(vec![event::button(at, egui::PointerButton::Secondary, false)]);
         assert_eq!(h.doc().osc.analog[0].id, "Ia 3", "committed by the press");
         commit(&mut h, "");
         assert_eq!(h.doc().osc.analog[0].id, own, "an empty alias shows the file's name");
@@ -6185,9 +6138,7 @@ mod menu_tests {
         let own = h.doc().osc.analog[1].id.clone();
         open(&mut h, 1);
         assert_eq!(h.app.drags.rename_edit.as_ref().map(|e| e.0), Some(1), "the field is open after the double click");
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         assert!(h.app.drags.rename_edit.is_some(), "and still open on the next frames");
         h.frame(vec![egui::Event::Text("Qz7".into())]);
         h.frame(vec![key(egui::Key::Enter, true)]);
@@ -6321,9 +6272,7 @@ mod menu_tests {
         };
         let rename = |h: &mut Harness, li: usize, text: &str| {
             // Past the double-click time of the last rename's clicks.
-            for _ in 0..8 {
-                h.frame(vec![]);
-            }
+            h.idle(8);
             open_rename(h, li);
             h.frame(vec![]);
             type_and_enter(h, text);
@@ -6380,7 +6329,7 @@ mod menu_tests {
         open_rename(&mut h, 0);
         h.frame(vec![]);
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        h.frame_mod(vec![egui::Event::Key { key: egui::Key::Z, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }], ctrl);
+        h.frame_mod(vec![event::key_mod(egui::Key::Z, ctrl)], ctrl);
         h.frame(vec![]);
         h.frame(vec![rk(egui::Key::Enter, true)]);
         h.frame(vec![rk(egui::Key::Enter, false)]);
@@ -6403,7 +6352,7 @@ mod menu_tests {
         let field = h.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rename").with(0usize))).expect("the field");
         let edge = Pos2::new(8.0 + h.app.geo.view_left - 1.0, field.center().y);
         assert!(field.contains(edge), "the field covers the edge: {field:?} {edge:?}");
-        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge), event::primary(edge, true)]);
         h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(-15.0, 0.0))]);
         assert!(h.app.drags.panel_resize.is_none(), "no panel drag under the caret");
         assert!(h.app.drags.rename_edit.is_some(), "the rename stays open");
@@ -6532,7 +6481,7 @@ mod menu_tests {
     #[test]
     fn an_inline_rename_unbinds_a_level_and_feeds_the_formulas() {
         use crate::comments::{Comment, CommentKind};
-        let enter = || egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let enter = || event::key(egui::Key::Enter);
         let mut h = Harness::new();
         let old = h.doc().osc.analog[0].id.clone();
         h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
@@ -6657,7 +6606,7 @@ mod menu_tests {
 
     fn shift_press(h: &mut Harness, at: Pos2, button: egui::PointerButton) {
         let shift = egui::Modifiers { shift: true, ..Default::default() };
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: shift };
+        let ev = |pressed| event::button_mod(at, button, pressed, shift);
         h.frame_mod(vec![egui::Event::PointerMoved(at), ev(true)], shift);
         h.frame_mod(vec![ev(false)], shift);
         h.frame(vec![]);
@@ -6732,7 +6681,7 @@ mod menu_tests {
             h.app.drags.vizir_drag = None;
             let pos = Pos2::new(h.app.geo.view_left + 500.0, y);
             h.frame(vec![egui::Event::PointerMoved(pos)]);
-            let ev = |pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::primary(pos, pressed);
             h.frame(vec![ev(true)]);
             let grabbed = h.app.drags.vizir_drag.is_some();
             h.frame(vec![ev(false)]);
@@ -6956,7 +6905,7 @@ mod menu_tests {
         h.app.drags.vizir_drag = Some(VizDrag::H(0));
         h.app.drags.drag_doc = Some(serial);
         let at = Pos2::new(h.app.geo.view_left + 500.0, h.row(0).y);
-        h.frame(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }]);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
         h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "the other document's view does not follow the drag");
         assert_eq!(h.app.docs[first].hviz[0].chan, Some(ChanKey::Computed(0)));
@@ -7031,7 +6980,7 @@ mod menu_tests {
         h.button(Pos2::new(500.0, y), egui::PointerButton::Primary);
         h.button(Pos2::new(700.0, y), egui::PointerButton::Secondary);
         let (v1, v2) = (h.doc().main_cursor, h.doc().aux_cursor);
-        let key = |k, m: egui::Modifiers| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
+        let key = |k, m: egui::Modifiers| event::key_mod(k, m);
         h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1 + 1);
         h.frame_mod(vec![key(egui::Key::ArrowLeft, egui::Modifiers::CTRL)], egui::Modifiers::CTRL);
@@ -7101,7 +7050,7 @@ ASCII
     /// painter's fallback (without the panel's width) drew the visor at another sample's place.
     #[test]
     fn a_visor_moved_by_the_keys_past_the_view_scrolls_it_and_is_drawn_at_its_sample() {
-        let key = |k, m: egui::Modifiers| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: m };
+        let key = |k, m: egui::Modifiers| event::key_mod(k, m);
         // (record length, xscale, start of the view, visor, key, presses)
         let right = egui::Key::ArrowRight;
         let left = egui::Key::ArrowLeft;
@@ -7165,7 +7114,7 @@ ASCII
     /// the active one, and took the key too: the other group's visor moved, and now it scrolled as well).
     #[test]
     fn the_visor_keys_do_not_reach_the_other_tab_groups_record() {
-        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
+        let key = |k| event::key(k);
         let mut h = Harness::new();
         let before = (h.doc().main_cursor, h.doc().first);
         h.app.mdi.view_in_front = false;
@@ -7208,7 +7157,7 @@ ASCII
         h.button(top, egui::PointerButton::Secondary);
         assert!(h.app.lane_menu.is_some());
         let (before, v1) = (h.doc().chans[0].on_freq, h.doc().main_cursor);
-        let key = |k| egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: egui::Modifiers::NONE };
+        let key = |k| event::key(k);
         h.frame(vec![key(egui::Key::ArrowDown)]);
         h.frame(vec![key(egui::Key::Enter)]);
         h.frame(vec![]);
@@ -7261,7 +7210,7 @@ ASCII
             if h.doc().selected_analog().len() == 1 && h.doc().flag_state(ChanFlag::OnVector).enabled {
                 return li;
             }
-            h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+            h.frame(vec![event::key(egui::Key::Escape)]);
         }
         panic!("no analog channel the vector flag is enabled for");
     }
@@ -7404,7 +7353,7 @@ ASCII
 
     /// One key pressed, then frames to draw it (a window newly shown is drawn from its second frame).
     fn key(h: &mut Harness, key: egui::Key) {
-        h.frame(vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![event::key(key)]);
         h.frame(vec![]);
         h.frame(vec![]);
     }
@@ -7485,7 +7434,7 @@ ASCII
         }
         let (old, sub) = h.ctx.data(|d| d.get_temp::<(u64, Rect)>(sub_rect_id())).expect("the open list's window");
         // A press there closes the menu and forgets the list.
-        let ev = |pressed| egui::Event::PointerButton { pos: far, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(far, pressed);
         h.frame(vec![ev(true)]);
         h.frame(vec![ev(false)]);
         h.frame(vec![]);
@@ -7577,13 +7526,7 @@ ASCII
         for p in [Pos2::new(600.0, last.y + 40.0), last, Pos2::new(40.0, last.y + 40.0)] {
             h.button(p, egui::PointerButton::Secondary);
             assert!(h.app.lane_menu.is_some(), "no menu at {p:?} (rows {}, geometry {:?})", h.rows(), h.plot_bottom());
-            h.frame(vec![egui::Event::Key {
-                key: egui::Key::Escape,
-                physical_key: None,
-                pressed: true,
-                repeat: false,
-                modifiers: Default::default(),
-            }]);
+            h.frame(vec![event::key(egui::Key::Escape)]);
             assert!(h.app.lane_menu.is_none(), "Escape closes the menu");
             // egui still treats the closed popup as on top for the next frame.
             h.frame(vec![]);
@@ -7610,7 +7553,7 @@ ASCII
     fn a_quick_click_on_the_plot_still_acts() {
         let mut h = Harness::new();
         let at = Pos2::new(700.0, h.row(0).y);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::button(at, egui::PointerButton::Secondary, pressed);
         h.frame(vec![egui::Event::PointerMoved(at)]);
         h.frame(vec![ev(true), ev(false)]);
         h.frame(vec![]);
@@ -7640,8 +7583,7 @@ ASCII
             ("split", MenuCmd::Split),
         ];
         for (what, cmd) in picks {
-            let mut app = App::new();
-            app.dispatch(crate::app::Command::Demo);
+            let mut app = demo_app();
             let d = app.active_doc_mut().unwrap();
             d.selection = std::collections::BTreeSet::from([ChanKey::Analog(1)]);
             crate::app::stale_flags::make(&mut app);
@@ -7654,8 +7596,7 @@ ASCII
     /// The combine ends in the refresh-all once it has combined; a refused one does not.
     #[test]
     fn combining_lanes_ends_in_the_refresh_all() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0), ChanKey::Analog(1)]);
         crate::app::stale_flags::make(&mut app);
         app.active_doc_mut().unwrap().osc.analog[1].unit = "Hz".into();
@@ -7665,8 +7606,7 @@ ASCII
         assert!(d.group_of(ChanKey::Analog(0)).is_some(), "combined");
         assert!(crate::app::stale_flags::swept(&app));
         // Refused for different rates: nothing changes, no refresh.
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.osc.analog[0].unit = "Hz".into();
         d.osc.analog[1].unit = "Hz".into();
@@ -7681,7 +7621,7 @@ ASCII
     /// end in the refresh-all, which clears a stale circle / vector flag.
     #[test]
     fn scrolling_and_renaming_end_in_the_refresh_all() {
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().y_analog = 400.0;
         h.frame(vec![]);
@@ -7692,9 +7632,7 @@ ASCII
         let client = h.app.geo.view_rects.unwrap().1;
         crate::app::stale_flags::make(&mut h.app);
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(o.x + 5.0, client.bottom() - 5.0))]);
-        for _ in 0..3 {
-            h.frame(vec![]);
-        }
+        h.idle(3);
         assert_eq!(h.doc().vscroll, -100.0, "the drag scrolled");
         assert!(crate::app::stale_flags::swept(&h.app), "scroll");
         // The rename.
@@ -7703,7 +7641,7 @@ ASCII
         crate::app::stale_flags::make(&mut h.app);
         h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
         h.frame(vec![]);
-        h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
         h.frame(vec![]);
         assert_eq!(h.doc().osc.analog[1].id, "Zz9");
@@ -7718,7 +7656,7 @@ ASCII
         crate::app::stale_flags::make(&mut h.app);
         h.app.drags.rename_edit = Some((1, "Zz9".to_string()));
         h.frame(vec![]);
-        h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
+        h.frame(vec![event::key(egui::Key::Escape)]);
         h.frame(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
         h.frame(vec![]);
         assert!(h.app.drags.rename_edit.is_none());
@@ -7728,7 +7666,7 @@ ASCII
         h.app.active_doc_mut().unwrap().selection.clear();
         crate::app::stale_flags::make(&mut h.app);
         let o = h.row(0);
-        let ev = |pressed| egui::Event::PointerButton { pos: o, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(o, pressed);
         h.frame(vec![egui::Event::PointerMoved(o), ev(true)]);
         h.frame(vec![ev(false)]);
         assert!(!h.doc().selection.is_empty(), "the click selected the lane");
@@ -7748,7 +7686,7 @@ ASCII
         let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let o = h.row(pend) + Vec2::new(400.0, 0.0);
-        let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(o), ev(o, true)]);
         h.frame(vec![]);
         let before = h.doc().merge_offset;
@@ -7777,7 +7715,7 @@ ASCII
                 })
                 .shapes
             };
-            let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+            let ev = |pressed| event::button(at, egui::PointerButton::Secondary, pressed);
             frame(vec![]);
             frame(vec![egui::Event::PointerMoved(at)]);
             frame(vec![ev(true)]);
@@ -7812,7 +7750,7 @@ ASCII
             let text: Vec<String> = h.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
             names.iter().all(|n| text.contains(n))
         };
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::button(at, egui::PointerButton::Secondary, pressed);
         h.frame(vec![egui::Event::PointerMoved(at)]);
         h.frame(vec![ev(true)]);
         h.frame(vec![ev(false)]);
@@ -7838,8 +7776,8 @@ ASCII
         let gone = 987_654_321u64;
         assert!(h.app.docs.iter().all(|d| d.serial != gone));
         let at = Pos2::new(600.0, h.row(0).y);
-        let press = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() };
-        let release = egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() };
+        let press = event::primary(at, true);
+        let release = event::primary(at, false);
         h.app.active_doc_mut().unwrap().comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Moment { pos: 30 }));
         let y0 = h.row(0).y;
         let state = |h: &Harness| {
@@ -7879,8 +7817,7 @@ ASCII
     #[test]
     fn a_name_cut_to_nothing_has_its_tooltip_over_its_row() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let screen = Vec2::new(150.0, 600.0);
@@ -8762,10 +8699,6 @@ ASCII
 
     // ---- the grips (`lanesize`): lane height, panel width, lane order ----
 
-    fn ev_button(pos: Pos2, pressed: bool) -> egui::Event {
-        egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() }
-    }
-
     /// The y of lane `li`'s bottom border in the harness's view (margin 8).
     fn border_y(h: &Harness, li: usize) -> f32 {
         8.0 + lane_layout(h.doc())[..=li].iter().map(|r| r.h).sum::<f32>()
@@ -8777,7 +8710,7 @@ ASCII
 
     /// Presses at `from` and moves (a few frames) to `to`, the button still down.
     fn hold(h: &mut Harness, from: Pos2, to: Pos2) {
-        h.frame(vec![egui::Event::PointerMoved(from), ev_button(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
         for t in [0.5f32, 1.0] {
             h.frame(vec![egui::Event::PointerMoved(from + (to - from) * t)]);
         }
@@ -8785,7 +8718,7 @@ ASCII
     }
 
     fn release(h: &mut Harness, at: Pos2) {
-        h.frame(vec![ev_button(at, false)]);
+        h.frame(vec![event::primary(at, false)]);
         h.frame(vec![]);
     }
 
@@ -8967,7 +8900,7 @@ ASCII
         assert_eq!(h.cursor, egui::CursorIcon::ResizeVertical, "just above the border: the lane's grip");
         h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0))]);
         assert_ne!(h.cursor, egui::CursorIcon::ResizeVertical, "just below it, inside the pasted lane: not the grip");
-        h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0)), ev_button(Pos2::new(x, b + 1.0), true)]);
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(x, b + 1.0)), event::primary(Pos2::new(x, b + 1.0), true)]);
         assert!(h.app.drags.lane_resize.is_none(), "the press is the pasted lane's");
     }
 
@@ -8978,7 +8911,7 @@ ASCII
         let mut h = Harness::new();
         let edge = Pos2::new(8.0 + h.app.geo.view_left - 1.0, 120.0);
         let shift = egui::Modifiers { shift: true, ..Default::default() };
-        h.frame_mod(vec![egui::Event::PointerMoved(edge), egui::Event::PointerButton { pos: edge, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
+        h.frame_mod(vec![egui::Event::PointerMoved(edge), event::button_mod(edge, egui::PointerButton::Primary, true, shift)], shift);
         h.frame_mod(vec![], shift);
         assert!(h.app.drags.panel_resize.is_none(), "Shift+press is not an edge grip");
         release(&mut h, edge);
@@ -8989,13 +8922,13 @@ ASCII
             d.main_cursor = d.first;
         }
         h.frame(vec![]);
-        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge), event::primary(edge, true)]);
         assert!(h.app.drags.panel_resize.is_none(), "a visor on the edge is not an edge grip");
         release(&mut h, edge);
         // Without Shift or a visor the same press is the grip.
         h.app.active_doc_mut().unwrap().v_shown[0] = false;
         idle(&mut h, 0.5);
-        h.frame(vec![egui::Event::PointerMoved(edge), ev_button(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge), event::primary(edge, true)]);
         assert!(h.app.drags.panel_resize.is_some());
     }
 
@@ -9013,7 +8946,7 @@ ASCII
         h.frame(vec![]);
         let li = lane_layout(h.doc()).len() - 1;
         let at = Pos2::new(60.0, border_y(&h, li) + 1.0);
-        h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
         h.frame(vec![]);
         assert!(h.app.drags.lane_resize.is_some(), "the press is on the last lane's border band");
         release(&mut h, at);
@@ -9187,7 +9120,7 @@ ASCII
         let tops: Vec<f32> = (0..before.len()).map(|li| border_y(&h, li) - lane_layout(h.doc())[li].h).collect();
         let target = Pos2::new(60.0, tops[2] + 4.0);
         drag_row_to(&mut h, 0, target);
-        h.frame(vec![ev_button(target, false)]);
+        h.frame(vec![event::primary(target, false)]);
         h.frame(vec![]);
         let moved = analog_keys(&h);
         assert_ne!(moved, before);
@@ -9299,7 +9232,7 @@ ASCII
     /// Press on stats row `from` (selecting its lane), move to `to` and release there.
     fn drag_row_to(h: &mut Harness, from: usize, to: Pos2) {
         let a = h.row(from);
-        h.frame(vec![egui::Event::PointerMoved(a), ev_button(a, true)]);
+        h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
         let steps = ((to - a).length() / 5.0).ceil().max(1.0) as usize;
         for k in 1..=steps {
             h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / steps as f32))]);
@@ -9323,7 +9256,7 @@ ASCII
         assert!(egui::DragAndDrop::has_any_payload(&h.ctx), "the channel drag is on");
         let accent = h.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT))).count();
         assert!(accent >= 1, "the insertion line is drawn while the pointer is near the border");
-        h.frame(vec![ev_button(target, false)]);
+        h.frame(vec![event::primary(target, false)]);
         h.frame(vec![]);
         let mut want = before.clone();
         let first = want.remove(0);
@@ -9341,7 +9274,7 @@ ASCII
         let n = before.len();
         // Above the first lane: just inside its top.
         drag_row_to(&mut h, n - 1, Pos2::new(60.0, 8.0 + 3.0));
-        h.frame(vec![ev_button(Pos2::new(60.0, 11.0), false)]);
+        h.frame(vec![event::primary(Pos2::new(60.0, 11.0), false)]);
         h.frame(vec![]);
         assert_eq!(analog_keys(&h)[0], before[n - 1], "the last lane is first now");
         let after_top = analog_keys(&h);
@@ -9349,7 +9282,7 @@ ASCII
         h.app.active_doc_mut().unwrap().selection.clear();
         let bottom = border_y(&h, n - 1);
         drag_row_to(&mut h, 0, Pos2::new(60.0, bottom - 3.0));
-        h.frame(vec![ev_button(Pos2::new(60.0, bottom - 3.0), false)]);
+        h.frame(vec![event::primary(Pos2::new(60.0, bottom - 3.0), false)]);
         h.frame(vec![]);
         let mut want = after_top.clone();
         let first = want.remove(0);
@@ -9369,13 +9302,13 @@ ASCII
         // The press on lane 0 starts the drag; the selection (lanes 2 and 0, set out of order) is what the first
         // move takes as the payload.
         let a = h.row(0);
-        h.frame(vec![egui::Event::PointerMoved(a), ev_button(a, true)]);
+        h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
         h.app.active_doc_mut().unwrap().selection = [before[2], before[0]].into_iter().collect();
         let to = Pos2::new(60.0, target_y);
         for k in 1..=40 {
             h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / 40.0))]);
         }
-        h.frame(vec![ev_button(to, false)]);
+        h.frame(vec![event::primary(to, false)]);
         h.frame(vec![]);
         let got = analog_keys(&h);
         let mut want: Vec<ChanKey> = before.iter().copied().filter(|k| *k != before[0] && *k != before[2]).collect();
@@ -9412,15 +9345,13 @@ ASCII
         h.app.docs[0].set.modified = false;
         let (before, f0, f2) = (heights(&h), h.doc().height_factor(Lane::Analog(0)), h.doc().height_factor(Lane::Analog(2)));
         let click = |h: &mut Harness, at: Pos2| {
-            h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
+            h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
             h.frame(vec![]);
             h.frame(vec![]);
             release(h, at);
             h.app.track_settings();
             // Longer than egui's double-click delay (0.3 s): the next click is a click of its own.
-            for _ in 0..8 {
-                h.frame(vec![]);
-            }
+            h.idle(8);
         };
         // The border of lane 0 in the header: only the selection changes, to that lane.
         let at = Pos2::new(60.0, border_y(&h, 0) - 1.0);
@@ -9465,8 +9396,8 @@ ASCII
         // Shift+press on the border places a horizontal visor, as it did.
         let at = Pos2::new(h.app.geo.view_left + 500.0, b);
         let shift = egui::Modifiers { shift: true, ..Default::default() };
-        h.frame_mod(vec![egui::Event::PointerMoved(at), egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: shift }], shift);
-        h.frame_mod(vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: shift }], shift);
+        h.frame_mod(vec![egui::Event::PointerMoved(at), event::button_mod(at, egui::PointerButton::Primary, true, shift)], shift);
+        h.frame_mod(vec![event::button_mod(at, egui::PointerButton::Primary, false, shift)], shift);
         assert!(h.doc().hviz[0].shown && h.app.drags.lane_resize.is_none(), "Shift+press placed a horizontal visor");
         assert_eq!(heights(&h), before);
     }
@@ -9622,7 +9553,7 @@ ASCII
             let case = format!("pause {pause}, plot {in_plot}");
             // The grip click: inside the band, 1 px below lane 0's bottom (lane 1's top).
             let grip = Pos2::new(x, b + 1.0);
-            h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
+            h.frame(vec![egui::Event::PointerMoved(grip), event::primary(grip, true)]);
             h.frame(vec![]);
             assert!(h.app.drags.lane_resize.is_some(), "{case}: the press is a grip press");
             release(&mut h, grip);
@@ -9665,12 +9596,12 @@ ASCII
         let x = 8.0 + h.app.geo.view_left + ((k - d.first) as f64 * g::px_per_sample() * d.xscale.unwrap()).trunc() as f32;
         let b = border_y(&h, 0);
         let grip = Pos2::new(x, b + 1.0);
-        h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
+        h.frame(vec![egui::Event::PointerMoved(grip), event::primary(grip, true)]);
         assert!(h.app.drags.lane_resize.is_some());
         release(&mut h, grip);
         idle(&mut h, 0.5);
         let at = Pos2::new(x, b + 3.0);
-        h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true), ev_button(at, false), ev_button(at, true), ev_button(at, false)]);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true), event::primary(at, false), event::primary(at, true), event::primary(at, false)]);
         h.frame(vec![]);
         let d = h.doc();
         assert_eq!((d.height_factor(Lane::Analog(0)), d.height_factor(Lane::Analog(1))), (Some(1.3), Some(0.9)), "the old grip click reset nothing");
@@ -9697,15 +9628,15 @@ ASCII
         idle(&mut h, 1.0);
         let b = border_y(&h, 0);
         let grip = Pos2::new(60.0, b + 1.0);
-        h.frame(vec![egui::Event::PointerMoved(grip), ev_button(grip, true)]);
+        h.frame(vec![egui::Event::PointerMoved(grip), event::primary(grip, true)]);
         assert!(h.app.drags.lane_resize.is_some());
-        h.frame(vec![ev_button(grip, false)]);
+        h.frame(vec![event::primary(grip, false)]);
         assert!(h.app.drags.last_grip.is_some());
         // Straight to the other record, and a click there 2 px from the grip click's spot, off the band, its press and
         // release in one frame (so the press's forgetting comes after the double click is looked at).
         h.app.active = Some(b_doc);
         let at = Pos2::new(60.0, b + 3.0);
-        h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true), ev_button(at, false)]);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true), event::primary(at, false)]);
         h.frame(vec![]);
         let d = &h.app.docs[b_doc];
         assert_eq!((d.height_factor(Lane::Analog(0)), d.height_factor(Lane::Analog(1))), (Some(1.3), Some(0.9)), "the other record's lanes keep their heights");
@@ -9724,9 +9655,9 @@ ASCII
             h.app.active_doc_mut().unwrap().panel_w = Some(auto + 40.0);
             h.frame(vec![]);
             let at = Pos2::new(8.0 + h.app.geo.view_left + dx, 120.0);
-            h.frame(vec![egui::Event::PointerMoved(at), ev_button(at, true)]);
+            h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
             assert!(h.app.drags.panel_resize.is_some(), "dx {dx}: the first press is the edge grip");
-            h.frame(vec![ev_button(at, false)]);
+            h.frame(vec![event::primary(at, false)]);
             {
                 let d = h.app.active_doc_mut().unwrap();
                 d.v_shown[0] = true;
@@ -9760,7 +9691,7 @@ ASCII
         let vx = 8.0 + (left as f64 - first as f64 * pps).trunc() as f32;
         assert!(vx > 30.0 && vx < left - 20.0, "the scrolled-off visor maps into the header: {vx}");
         let b = border_y(&h, 0) - 1.0;
-        h.frame(vec![egui::Event::PointerMoved(Pos2::new(vx, b)), ev_button(Pos2::new(vx, b), true)]);
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(vx, b)), event::primary(Pos2::new(vx, b), true)]);
         assert!(h.app.drags.lane_resize.is_some(), "the header border at the visor's mapped column is a grip");
         release(&mut h, Pos2::new(vx, b));
     }
@@ -9780,11 +9711,11 @@ ASCII
         let p = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().computed[j].formula == crate::merge_ui::PENDING)).expect("the pasted lane");
         let y = 8.0 + rows[..p].iter().map(|r| r.h).sum::<f32>() + rows[p].h / 2.0;
         let header = Pos2::new(8.0 + h.app.geo.view_left - 2.0, y);
-        h.frame(vec![egui::Event::PointerMoved(header), ev_button(header, true)]);
+        h.frame(vec![egui::Event::PointerMoved(header), event::primary(header, true)]);
         assert!(h.app.drags.panel_resize.is_some(), "the edge's header column over the pasted lane is the edge grip");
         release(&mut h, header);
         let plot = Pos2::new(8.0 + h.app.geo.view_left, y);
-        h.frame(vec![egui::Event::PointerMoved(plot), ev_button(plot, true)]);
+        h.frame(vec![egui::Event::PointerMoved(plot), event::primary(plot, true)]);
         assert!(h.app.drags.panel_resize.is_none(), "its plot column is the pasted lane's");
         release(&mut h, plot);
     }
@@ -9813,7 +9744,7 @@ ASCII
         h.app.active_doc_mut().unwrap().selection = [Lane::Analog(0)].into_iter().collect();
         h.frame(vec![]);
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: ctrl };
+        let ev = |pressed| event::button_mod(at, egui::PointerButton::Primary, pressed, ctrl);
         h.frame_mod(vec![egui::Event::PointerMoved(at), ev(true)], ctrl);
         assert!(h.app.drags.lane_resize.is_some(), "the press is on the last lane's border band");
         h.frame_mod(vec![ev(false)], ctrl);
@@ -9828,7 +9759,7 @@ ASCII
 #[cfg(test)]
 pub(crate) mod band_tests {
     use super::*;
-    use crate::app::Command;
+    use crate::testkit::demo_app;
 
     /// A run of rows: its top and its bottom edge.
     type Rows = (f32, f32);
@@ -9885,8 +9816,7 @@ pub(crate) mod band_tests {
 
     /// The demo record with the difference band and three visors far enough apart for a number at every unit.
     pub(crate) fn app_with_visors() -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         (d.diff_band, d.show_grid, d.v_shown) = (true, false, [true; 3]);
         (d.main_cursor, d.aux_cursor, d.v3_cursor) = (3, 11, 20);

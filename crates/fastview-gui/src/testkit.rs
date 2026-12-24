@@ -129,4 +129,10 @@ impl<F: Frame> Harness<F> {
         self.frame(vec![egui::Event::PointerMoved(pos), event::button(pos, button, true)]);
         self.frame(vec![event::button(pos, button, false)]);
     }
+
+    /// The wheel turned by `notches` at `pos` with `modifiers` held, then a frame without an event.
+    pub fn wheel(&mut self, pos: Pos2, notches: f32, modifiers: Modifiers) {
+        self.frame_mod(vec![egui::Event::PointerMoved(pos), event::wheel(notches, modifiers)], modifiers);
+        self.frame(vec![]);
+    }
 }
