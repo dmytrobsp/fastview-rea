@@ -246,10 +246,11 @@ Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differ
 in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. A test of `fvb-core` compares with a
 sine folded at compile time (#500, fixed by #504); level 2 can be measured again after that.
 
-`castor-raster` (the page description, the rasteriser and the vector walker, #489) is built at `opt-level = 3` in debug
-and test builds. It was split out for the boundary: it cannot name the program. The level gives the test run nothing
-measurable (2026-12-24, the Windows PC, the `castor` tests three times each, alternating: 46-52 s before the split,
-47-48 s after it at level 1, 47-50 s at level 3); incremental test builds did not change measurably either.
+`castor-raster` (the page description, the rasteriser and the vector walker, #489) is the one exception: it is built at
+`opt-level = 3` in debug and test builds. It was split out for the boundary (it cannot name the program). The level
+gives the test run nothing measurable (2026-12-24, the Windows PC, the `castor` tests three times each, alternating:
+46-52 s before the split, 47-48 s after it at level 1, 47-50 s at level 3); incremental test builds did not change
+measurably either.
 
 Measured 2026-12-24 on the Windows PC (20 cores, 28 threads), before (0.10.0) / after; cold = an empty target folder,
 warm = nothing changed:
