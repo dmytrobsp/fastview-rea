@@ -32,7 +32,7 @@ The work queue is [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issu
 ```sh
 cargo build                                             # target/debug/castor
 cargo test --workspace                                  # the whole suite, before every Rust commit
-tools/gates.sh                                          # clippy (Linux + Windows target), tests, publish guard: GATES-OK
+tools/gates.sh                                          # clippy (host; Windows gnu too elsewhere), tests, publish guard: GATES-OK
 cargo build -p fastview-gui --release --target x86_64-pc-windows-gnu   # ours for a Windows clone
 python3 -I -m unittest discover -s tools/milestone -p 'test_*.py'      # the milestone helper's tests
 ```

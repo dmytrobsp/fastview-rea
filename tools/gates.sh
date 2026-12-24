@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# gates.sh: clippy (Linux and the Windows cross-target, no warnings), the
-# whole test suite, the publish guard over the history. Prints GATES-OK only
-# when everything passed; logs in target/gates/. Run it as its own command,
+# gates.sh: clippy (the host, and the Windows gnu target when the host is
+# another one; no warnings), the whole test suite, the publish guard over the
+# history. Prints GATES-OK only when everything passed; logs in target/gates/. Run it as its own command,
 # never chained with a commit.
 set -euo pipefail
 cd "$(dirname "$0")/.."
