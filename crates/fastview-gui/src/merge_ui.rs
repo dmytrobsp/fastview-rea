@@ -477,7 +477,7 @@ impl MergePlan {
     /// Only reads the document.
     fn of(d: &Doc) -> MergePlan {
         // Pending channels are read through the accessor too: their flags
-        // baked in (k = 1), and kept on the merged channels below — so they
+        // baked in (k = 1), and kept on the merged channels (`apply_merge`) — so they
         // apply a second time (kept so on purpose).
         let lane_of = |p: &ClipChan| d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
         let pasted: Vec<Pasted> = d

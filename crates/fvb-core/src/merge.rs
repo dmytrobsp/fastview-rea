@@ -520,11 +520,13 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
 pub struct MergeInput {
     /// The record, its channels read through the accessor.
     pub base: Oscillogram,
+    /// The pasted channels, on their own grid.
     pub pasted: Vec<Pasted>,
     /// The pasted record's start after the document's, s.
     pub offset: f64,
-    /// The base analog and digital channels' padding.
+    /// The value each base analog channel is padded with outside the record.
     pub base_pads: Vec<f64>,
+    /// The state each base digital channel is padded with outside the record.
     pub dig_pads: Vec<bool>,
     /// The formula channels' own rates.
     pub formula_rates: Vec<f64>,

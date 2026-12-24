@@ -106,7 +106,8 @@ crates/
   fvb-core/      pure engine, no GUI
     expr.rs        formula language (tokenizer, grammar, values)
     model.rs parse.rs geom.rs   .fvb library, evaluation, region engine
-    comtrade.rs    .cfg/.dat, .cff readers/writers, time stamps
+    comtrade.rs    the COMTRADE record, its rules, time stamps
+    comtrade/      .cfg/.dat, .cff readers/writers, encodings
     signal.rs channels.rs analysis.rs quick.rs   channel math, quick analysis
     merge.rs       oscillogram synchronisation and resampling
     views.rs       diagram/readout helpers (scales, SI units, formats)
