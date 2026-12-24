@@ -301,7 +301,7 @@ fn every_diagrams_text_and_pens_follow_the_display_at_each_step() {
 
 #[test]
 fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
-    // `views.rs` paints the strip 1 + s(5); the plane reserves exactly s(5) under it, whatever the display.
+    // `views/char_pane.rs` (`plane_strip_h`) paints the strip 1 + s(5); the plane reserves exactly s(5) under it, whatever the display.
     for dpi in [96, 120, DPI_165] {
         crate::dpi::set(dpi);
         assert_eq!(splitter_rows(), crate::dpi::s(5.0), "dpi {dpi}");

@@ -499,8 +499,8 @@ fn dpx(v: f32) -> f32 {
     }
 }
 
-/// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)` in `views.rs`): `s(5)` on screen
-/// (`ds(5)`), 5 device pixels on paper.
+/// The plane's top rows under the pane's splitter strip (1 px hairline + `dpi::s(5)`, `plane_strip_h` in
+/// `views/char_pane.rs`): `s(5)` on screen (`ds(5)`), 5 device pixels on paper.
 fn splitter_rows() -> f32 {
     match print_s() {
         Some(s) => 5.0 / s,
@@ -4326,7 +4326,8 @@ mod tests {
     }
 
     /// Whatever the window's width, the placed texts keep the gap between them and stay inside the grid, and narrowing
-    /// it goes from full labels over short ones to hidden ones.
+    /// it goes from full labels over short ones to hidden ones. The top and bottom labels, the short ones by their own
+    /// width, start right of the centre line or as far left of there as they need to end inside the frame.
     #[test]
     fn the_edge_labels_give_way_as_the_plane_narrows() {
         let _g = crate::i18n::isolate();
@@ -4342,11 +4343,29 @@ mod tests {
                     assert!(a.left() >= f.frame.left() - 0.5 && a.right() <= f.frame.right() + 0.5, "{w}: {a:?} leaves {:?}", f.frame);
                     assert!(boxes[i + 1..].iter().all(|b| !a.expand(3.0).intersects(*b)), "{w}: {a:?} in {boxes:?}");
                 }
+                for t in l.edges.iter().filter(|t| t.at.y != f.c.y - 3.0) {
+                    let x = (f.c.x + 3.0).min(f.frame.right() - 3.0 - six_by_13(&t.text).x).max(f.frame.left() + 3.0);
+                    assert_eq!(t.at.x, x, "{w}: {t:?}");
+                }
                 full += l.edges.iter().filter(|t| texts.iter().any(|x| x.0 == t.text)).count();
                 short += l.edges.iter().filter(|t| texts.iter().any(|x| x.1 == t.text)).count();
                 hidden += 4 - l.edges.len();
             }
             assert!(full > 0 && short > 0 && hidden > 0, "diff {diff}: {full} full, {short} short, {hidden} hidden");
+        }
+    }
+
+    /// The left and the right label in full 4 px apart are both written in full; 1.5 px apart, under the 3 px gap, the
+    /// right one (placed later) gives way to its short form.
+    #[test]
+    fn the_left_and_right_labels_keep_the_gap() {
+        let _g = crate::i18n::isolate();
+        let f = plane_frame(Vec2::new(500.0, 420.0), PlaneView::default(), [10.0, 0.0]);
+        let texts = f.edge_texts(true);
+        for (apart, right) in [(4.0, &texts[0].0), (1.5, &texts[0].1)] {
+            let wide = (f.frame.width() - 6.0 - apart) / 2.0;
+            let l = plane_edge_labels(&f, true, |t| Vec2::new(if texts[..2].iter().any(|x| x.0 == t) { wide } else { 20.0 }, 13.0));
+            assert_eq!((&l.edges[0].text, &l.edges[1].text), (right, &texts[1].0), "{apart} px apart");
         }
     }
 
@@ -4361,6 +4380,10 @@ mod tests {
         let l = plane_edge_labels(&f, true, |_| Vec2::new(1.5 * room, 13.0));
         let top = l.edges.iter().find(|t| t.align == egui::Align2::LEFT_TOP).expect("the top label");
         assert_eq!(top.at.x, f.frame.right() - 3.0 - 1.5 * room);
+        // As wide as the frame less 4 px: it stops at the frame's left, 3 px in, and ends past the 3 px on the right.
+        let l = plane_edge_labels(&f, true, |_| Vec2::new(2.0 * room - 4.0, 13.0));
+        let top = l.edges.iter().find(|t| t.align == egui::Align2::LEFT_TOP).expect("the top label");
+        assert_eq!(top.at.x, f.frame.left() + 3.0);
         // Wider than the frame: it would start at the frame's left, so nothing fits.
         let l = plane_edge_labels(&f, true, |_| Vec2::new(2.5 * room, 13.0));
         assert_eq!((l.edges, l.scale), (vec![], None));
