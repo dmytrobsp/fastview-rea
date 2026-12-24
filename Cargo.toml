@@ -9,6 +9,24 @@ license = "MIT OR Apache-2.0"
 authors = ["Dmytro <dmytrobsp@gmail.com>"]
 repository = "https://github.com/dmytrobsp/fastview-rea"
 
+# Test and debug builds: the dependencies (image, fonts, zip, ...) are optimised and carry no debug info; our own crates
+# keep opt-level 0 and line tables only (panic backtraces still show file and line). Measured in docs/agents/workflow.md.
+# After changing a profile, change the `check` job's cache `prefix-key` in .github/workflows/ci.yml.
+[profile.dev]
+debug = "line-tables-only"
+
+[profile.dev.package."*"]
+opt-level = 2
+debug = false
+
+# Test builds only (`cargo test`; `cargo build` / `cargo run` are not affected): our own test targets at opt-level 1.
+# The printing / raster tests were minutes long unoptimised. Measured with the Windows GNU toolchain (probes over the
+# maths the engine uses): levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square in 2000
+# (`x.powi(2)` called the library). Level 1 is what we measured and use. A test of fvb-core compares with a sine folded
+# at compile time (#500, fixed by #504); level 2 can be measured again after that. Measured in docs/agents/workflow.md.
+[profile.test]
+opt-level = 1
+
 [profile.release]
 opt-level = 3
 lto = "thin"
