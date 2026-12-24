@@ -22,9 +22,9 @@ debug = false
 # Test builds only (`cargo test`; `cargo build` / `cargo run` are not affected): our own test targets at opt-level 1.
 # The printing / raster tests were minutes long unoptimised. Measured with the Windows GNU toolchain (probes over the
 # maths the engine uses): levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square in 2000
-# (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a test
-# of fvb-core that compared with a sine folded at compile time; it is fixed (#500), so level 2 can be measured again.
-# Measured in docs/agents/workflow.md.
+# (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a test of fvb-core that
+# compared with a sine folded at compile time; it is fixed (#500), so level 2 can be measured again. The numbers are in
+# docs/agents/workflow.md.
 [profile.test]
 opt-level = 1
 

@@ -234,8 +234,8 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 
 ## The gates and their speed
 
-`tools/gates.sh` runs clippy, the whole test suite, the engine's tests again with `--release` (about a minute cold, a
-few seconds warm; CI does the same on every platform), the publish guard and the conflict-marker check. Since 0.10.1 the
+`tools/gates.sh` runs clippy, the whole test suite, the engine's tests again with `--release` (one to two minutes cold,
+a few seconds warm; CI does the same on every platform), the publish guard and the conflict-marker check. Since 0.10.1 the
 root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
 only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
 keep level 0 for our own crates). For variables in a debugger: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. CI's cache of
