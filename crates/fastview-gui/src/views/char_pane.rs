@@ -59,7 +59,7 @@ impl App {
             self.store.view.insert(key, format!("{now}"));
             self.store.save();
         }
-        self.pane_grid.push((pane, grid.response.rect));
+        self.geo.pane_grid.push((pane, grid.response.rect));
         let grid_menu = (ui.rect_contains_pointer(grid.response.rect) && ui.input(|i| i.pointer.secondary_clicked())).then(|| ui.ctx().pointer_interact_pos()).flatten();
         let strip_col = crate::theme::SPLITTER;
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
@@ -78,7 +78,7 @@ impl App {
             // `s(5)` (unit B), so the strip is the line plus `s(5)`.
             let outer = ui.available_rect_before_wrap();
             let client = egui::Rect::from_min_max(egui::pos2(outer.left() + 1.0, strip.top() + 1.0), egui::pos2(outer.right() - 2.0, outer.bottom() - 1.0));
-            self.pane_canvas.push((pane, client));
+            self.geo.pane_canvas.push((pane, client));
             let mut inner = ui.new_child(egui::UiBuilder::new().max_rect(client).layout(*ui.layout()));
             self.plane_ui(&mut inner, pane);
             ui.advance_cursor_after_rect(outer);
@@ -153,7 +153,7 @@ impl App {
                 changed |= grid.text_row(ui, *ci, pi, p, text);
             }
         }
-        match grid.keys(ui, self.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(pane).block_text }) {
+        match grid.keys(ui, self.slots.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(pane).block_text }) {
             Some(GridKey::Selected(ci)) => self.plane_mut(pane).selected_char = Some(ci),
             Some(GridKey::Typed { edit, group: ci, row, text }) => {
                 let name = groups.iter().find(|g| g.0 == ci).and_then(|g| g.2.get(row)).cloned();

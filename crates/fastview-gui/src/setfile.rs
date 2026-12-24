@@ -1538,7 +1538,7 @@ impl App {
             let inner = v.inner_rect.filter(|_| restored)?;
             Some(egui::Rect::from_min_size(v.outer_rect.map_or(inner.min, |o| o.min), inner.size()))
         }) {
-            self.frame_normal = Some(r);
+            self.chrome.frame_normal = Some(r);
         }
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
@@ -2723,8 +2723,8 @@ mod tests {
         // Another channel selected: the cell's OK leaves it.
         app.docs[di].selection = [ChanKey::Analog(0)].into_iter().collect();
         for (k, col) in [(ChanKey::Analog(1), red), (ChanKey::Digital(0), blue)] {
-            app.color_target = crate::app::ColorTarget::CurveOf(k);
-            app.color_dialog = Some(col);
+            app.slots.color_target = crate::app::ColorTarget::CurveOf(k);
+            app.slots.color_dialog = Some(col);
             let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
             let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
         }

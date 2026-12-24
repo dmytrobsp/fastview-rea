@@ -13,6 +13,9 @@ use std::collections::{BTreeSet, HashMap};
 pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
+mod groups;
+use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
+
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
 /// files carry, so a record saved under one language's library opens under the other's.
@@ -637,8 +640,9 @@ pub use crate::comments::{Comment, CommentEdit};
 pub use crate::merge_ui::ClipChan;
 
 /// State of the rectangle vertical zoom.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum RectZoom {
+    #[default]
     Off,
     /// Armed: the next press on an analog lane starts the rectangle.
     Armed,
@@ -1897,6 +1901,76 @@ pub struct DocSnapshot {
     pub dropped: Vec<crate::setfile::DroppedComment>,
 }
 
+impl DocSnapshot {
+    /// A copy of the record's fields of `d`. Every field of [`Doc`] is named here, without `..`: a new one is either
+    /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
+    fn of(d: &Doc) -> DocSnapshot {
+        let Doc {
+            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
+            // load's (`UndoStep::Settings`: these two too, of `set` its tree).
+            panel_w: _, y_analog: _,
+            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _, set: _,
+            // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
+            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
+            hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
+            // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
+            analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
+            // A known gap: the channels' group numbers come back with them, their members' names here do not (#517).
+            group_names: _,
+            // Only counts up, so that no number is given twice.
+            next_group: _,
+            // What a paste writes beside the channels: the record comment, which its undo leaves as written (a known gap,
+            // #519), and the pasted lanes' offset in time (the merge bar zeroes it once no lane is pending).
+            hdr: _, hdr_cp: _, hdr_pasted: _, merge_offset: _,
+            // The document's identity: its file as opened or saved, its tab.
+            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            serial: _, mdi_group: _, front_stamp: _, tab_color: _,
+            // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
+            // what the hide buttons hid, the print ticks.
+            v_shown: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
+            hide_memo: _, print_ticks: _,
+            // Flags and messages of a recompute or an open under way, and a box that shows once per record.
+            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            // The history itself.
+            undo: _, redo: _,
+            #[cfg(test)]
+            open_recomputes: _,
+            #[cfg(test)]
+            bar_trace: _,
+        } = d;
+        DocSnapshot {
+            osc: osc.clone(),
+            chans: chans.clone(),
+            computed: computed.clone(),
+            pending: pending.clone(),
+            selection: selection.clone(),
+            digital_visible: digital_visible.clone(),
+            dig_flags: dig_flags.clone(),
+            name_raw: name_raw.clone(),
+            loose_defs: loose_defs.clone(),
+            def_order: def_order.clone(),
+            dropped: Vec::new(),
+        }
+    }
+
+    /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
+    /// taken `dropped` out before.
+    fn put(self, d: &mut Doc) {
+        let DocSnapshot { osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order, dropped: _ } = self;
+        d.osc = osc;
+        d.chans = chans;
+        d.computed = computed;
+        d.pending = pending;
+        d.selection = selection;
+        d.digital_visible = digital_visible;
+        d.dig_flags = dig_flags;
+        d.name_raw = name_raw;
+        d.loose_defs = loose_defs;
+        d.def_order = def_order;
+    }
+}
+
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Def {
@@ -2045,38 +2119,20 @@ pub struct App {
     // ribbon / view
     pub view: View,
     pub panes: Panes,
-    /// The diagram panes' docking: each pane's unit, a group
-    /// being dragged after it detached (with the pointer's grab offset in
-    /// its rect), and the slid-out auto-hide areas.
-    pub docks: crate::docking::Docks,
-    pub dock_drag: Option<(PaneId, egui::Vec2)>,
-    /// The pane menu open on a caption: the unit, the
-    /// pane shown in it, another shown tab of its group, the popup.
-    pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
-    /// The frame client (the edge markers' rect) and each docked group's
-    /// pane rect this frame (by the group's own unit).
-    pub dock_client: egui::Rect,
-    pub dock_rects: PaneMap<egui::Rect>,
-    /// The diagram tabs' order (a tab dragged over another swaps with it).
-    pub tab_order: Vec<PaneId>,
-    /// Keeps a smart-docking drag going without a held button (the
-    /// `window_dump` state `dockmarkers`).
-    pub dock_drag_hold: bool,
-    pub dock_areas: PaneMap<egui::Rect>,
-    pub dock_strips: PaneMap<egui::Rect>,
-    /// What each pinned group's strip buttons saw this frame.
-    pub strip_hits: PaneMap<crate::views::StripHit>,
-    /// The width / height of the strips on the left, right, top and bottom
-    /// edges this frame (0: none): the ribbon, bars and status row make
-    /// room for them.
-    pub strip_inset: [f32; 4],
-    /// Each slid-out group's divider rect, and whether it is being dragged.
-    pub dock_dividers: PaneMap<egui::Rect>,
-    pub divider_drag: PaneMap<bool>,
 
-    // formula editor
-    /// «Додати нову формулу» while open.
-    pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
+    // the groups (`app/groups.rs`)
+    /// What the last frame drew and where.
+    pub geo: FrameGeo,
+    /// The drags and in-place edits under way in a record's view.
+    pub drags: ViewDrags,
+    /// The docking of the diagrams' panes.
+    pub dock: DockUi,
+    /// The document tabs and their groups.
+    pub mdi: MdiUi,
+    /// The main window's own parts: keytips, status bar, focus, caption, placement.
+    pub chrome: Chrome,
+    /// The dialogs that are open.
+    pub slots: DialogSlots,
 
     // analysis
     pub analysis_tab: AnalysisTab,
@@ -2094,21 +2150,9 @@ pub struct App {
     pub store: crate::persist::Store,
     pub persist: bool,
 
-    // dialogs / panels
-    pub show_about: bool,
-    /// Ribbon keytips and, per frame, the elements they sit on.
-    pub keytips: crate::keytips::Keytips,
-    pub kt_rects: Vec<(crate::keytips::Target, egui::Rect, bool)>,
-    /// The application menu's bar id and button, to open / close it from
-    /// the keyboard.
-    pub kt_bar: Option<(egui::Id, egui::Rect, egui::Id)>,
-    pub kt_open_menu: bool,
-    pub show_file_params: bool,
-    pub show_channel_map: bool,
-    pub show_settings: bool,
+    // files
     pub encoding: Encoding,
     pub explorer_dir: std::path::PathBuf,
-    pub comment_edit: Option<CommentEdit>,
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
 
@@ -2116,150 +2160,27 @@ pub struct App {
     /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
-    // undo / redo of per-document view edits
-
-    /// «Прямокутне збільшення»: armed, or a rectangle being dragged
-    /// on an analog lane.
-    pub rect_zoom: RectZoom,
-    /// The comment being created or dragged and its part.
-    pub comment_drag: Option<(usize, crate::comments::Part)>,
-    /// «Змінити рівень»: the level line being edited in place.
-    pub level_edit: Option<(usize, String)>,
-    /// The visor being dragged.
-    pub vizir_drag: Option<crate::lanes::VizDrag>,
-    /// A lane-height drag and a panel-width drag under way (`lanesize`).
-    pub lane_resize: Option<crate::lanesize::LaneResize>,
-    pub panel_resize: Option<crate::lanesize::PanelResize>,
-    /// The last grip click, for the double click after it.
-    pub last_grip: Option<crate::lanesize::LastGrip>,
-    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
-    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
-    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
-    pub drag_doc: Option<u64>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
     pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
-    /// Inline rename of an analog channel (double-click on its name badge).
-    pub rename_edit: Option<(usize, String)>,
-    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
-    /// edit not opened by a view, which belongs to the active document's.
-    pub rename_doc: Option<u64>,
-    /// The same for `level_edit`.
-    pub level_doc: Option<u64>,
-    /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
-    pub rename_seen: u64,
-    pub level_seen: u64,
-    /// A stats-panel drag waiting to start (on a move past the slack, or once
-    /// the button is held past the drag delay): where the pointer was, when,
-    /// and the channels.
-    pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
-    /// A channel drag in the view's 11 px scroll inset: its scroll code
-    /// (vertical part high, horizontal low) and when the delay last
-    /// restarted or it last scrolled.
-    pub drag_scroll: Option<(u16, f64)>,
-    /// Width of the oscillogram view at the last layout (for the whole-record fit).
-    pub view_width: f32,
-    /// Stats-panel width at the last layout (fitted to the text).
-    pub view_left: f32,
-    /// The oscillogram view's rect and its client part (without the scroll
-    /// bars) as last drawn — the size of copy's picture.
-    pub view_rects: Option<(egui::Rect, egui::Rect)>,
-    /// The diagram windows (the canvas, without toolbar or property grid)
-    /// as last drawn.
-    pub pane_canvas: Vec<(PaneId, egui::Rect)>,
-    /// The diagram windows that take a channel drop (the circle's: its grid
-    /// and diagram, not its toolbar), as last drawn.
-    pub drop_targets: Vec<(PaneId, egui::Rect)>,
-    /// Each diagram window's rect as it was last drawn, kept while its pane
-    /// is hidden (a hidden window keeps its size; copy of a focused hidden
-    /// diagram takes its picture).
-    pub canvas_memo: Vec<(PaneId, egui::Rect)>,
-    /// The diagram tab strips' tabs this frame.
-    pub pane_tab_rects: Vec<(PaneId, egui::Rect)>,
-    /// The document tabs this frame, in strip order.
-    pub doc_tab_rects: Vec<egui::Rect>,
-    /// The frame's own windows that take the copy focus when pressed (the
-    /// enabled combo boxes and buttons of the merge bar, the document
-    /// tabs' ▾ button) this frame: `CopyFocus::Other`.
-    pub focus_other: Vec<egui::Rect>,
-    /// The ribbon and the status bar as last drawn (the status bar last): a press on
-    /// them leaves the keyboard focus where it was.
-    pub keep_focus_rects: Vec<egui::Rect>,
-    /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
-    pub key_owner: Option<egui::Id>,
-    /// The foreground layers of the last frame (`keep_key_focus`).
-    pub fg_prev: Vec<egui::LayerId>,
-    /// A document group's ▾ list was open at the last frame.
-    pub doc_list_open: bool,
-    /// Each document group's ▾ button as last drawn.
-    pub list_buttons: Vec<egui::Rect>,
-    /// The active document (its serial) the copy focus was last settled
-    /// for: a change is an MDI activation, which focuses its view.
-    pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
     /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
-    /// The tabs' auto-colour state, one for the whole program.
-    pub tab_auto: TabAuto,
-    /// The MDI tab groups' widths left to right, the 4 px splitters
-    /// between them not counted (`crate::mdi`); fewer than two: one group.
-    pub mdi_widths: Vec<f32>,
-    /// The length along the groups' axis `mdi_widths` were fitted to.
-    pub mdi_len: f32,
-    /// The groups side by side (else stacked); with one group the next
-    /// split may go either way.
-    pub mdi_vertical: bool,
-    /// The area the groups were last laid out in.
-    pub mdi_area: egui::Rect,
-    /// Each group's window (with its edge) as last laid out.
-    pub mdi_wins: Vec<egui::Rect>,
-    /// What each group's documents get (its window less its edge) as last
-    /// laid out; the press that activates a group is tested against them
-    /// before anything is drawn.
-    pub mdi_rects: Vec<egui::Rect>,
-    /// Each group's tab strip as last drawn.
-    pub mdi_strips: Vec<egui::Rect>,
-    /// A document tab let go off its strip (its document's serial, where).
-    pub mdi_drop: Option<(u64, egui::Pos2)>,
     /// The cursor a channel drag shows over a drop target this frame (the
     /// view, the frequency / vector / circle diagram); [`App::finish_drag_cursor`]
     /// applies it, "no-drop" where nothing set it (#73).
     pub drag_cursor: Option<egui::CursorIcon>,
-    /// The counter behind `Doc::front_stamp`.
-    pub front_counter: u64,
-    /// The «Вікна» dialog (the list of open documents), when open.
-    pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
-    /// The circle / differential property grids as last drawn, by pane.
-    pub pane_grid: Vec<(PaneId, egui::Rect)>,
-    /// Where the keyboard focus is, as far as copy cares.
-    pub copy_focus: CopyFocus,
-    /// Each slid-out group's diagram windows and grids in `pane_canvas` /
-    /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
-    pub slid_ranges: PaneMap<[usize; 4]>,
-    /// Screen pixels per point, for pictures at the screen's resolution.
-    pub ppp: f32,
     /// The merge bar (shown after a paste).
     pub merge: Option<crate::merge_ui::MergeBar>,
-    /// A pending lane being dragged in time: start x and start offset.
-    pub merge_drag: Option<(f32, f64)>,
     /// «Останні документи»: up to 10 files, most recent first.
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
-    /// «Провідник», the modal finder.
-    pub finder: Option<crate::finder::Finder>,
-    /// The window title last sent to the viewport.
-    pub window_title: String,
-    /// The scale the minimum window size was last sent for.
-    pub min_size_ppp: f32,
-    /// The saved window placement (device pixels) to send again in the
-    /// first frame (`device_pixels`).
-    pub placement_px: Option<egui::Rect>,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2270,42 +2191,8 @@ pub struct App {
     pub lane_menu_serial: u64,
     /// A press that dismissed the menu is swallowed until the button is up.
     pub lane_menu_eat: bool,
-    /// The channel colour dialog, initialised from the first
-    /// selected channel and applied to every selected channel on OK.
-    pub color_dialog: Option<egui::Color32>,
-    /// What the open colour dialog colours: the curve or the name's text (design §3.1).
-    pub color_target: ColorTarget,
-    /// The screen and the mouse capture behind that dialog's «Вибір...» (a test feeds its own).
-    pub screen: Box<dyn crate::eyedrop::ScreenSource>,
-    /// A dialog window was up last frame: the dialogs are all modal, so the
-    /// main window takes no pointer or key input.
-    pub modal_up: bool,
-    /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
-    /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
-    pub view_in_front: bool,
-    /// The frame's last restored (not maximised) rect this session, saved
-    /// as the normal placement when the frame closes maximised (GDI's
-    /// `rcNormalPosition`).
-    pub frame_normal: Option<egui::Rect>,
     /// An `Event::Paste` came since Ctrl+V was last let go.
     pub paste_announced: bool,
-    /// The window has no system decorations and draws its own caption row
-    /// (the ribbon's); off in tests and with `FV_SYSTEM_TITLEBAR`.
-    pub own_caption: bool,
-    /// The start-up splash: shown until this time (s).
-    pub splash_until: Option<f64>,
-    /// The status bar's fields as last written: none until a document is
-    /// active, then whatever the last one showed.
-    pub status_fields: Vec<crate::statusbar::StatusField>,
-    /// The language `status_fields` were made in.
-    pub status_lang: String,
-    /// The kinds of status field hidden from the bar's configuration menu
-    /// (`statusbar::FieldKind::index`).
-    pub status_hidden: [bool; 7],
-    /// That menu, open at a point since a pass.
-    pub status_menu: Option<(egui::Pos2, u64)>,
-    /// The size grip's box while a normal window draws it (a press there resizes: south-east).
-    pub status_grip: Option<egui::Rect>,
     /// Commands from a menu that open a system file dialog, run in a
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
@@ -2313,14 +2200,10 @@ pub struct App {
     /// Diagrams gone and not yet followed by the egui state (#426), each with the panes as they were: the state of
     /// their groups follows the renumbered panes in `run_deferred`, right after the removal ([`App::renumber_ui`]).
     pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
-    /// The system dialog in progress (#190): [`crate::sysdlg`].
-    pub sysdlg: Option<crate::sysdlg::Pending>,
     /// Dialogs and bars of `chandlg` / `recdlg`.
     pub dlg: crate::recdlg::DialogState,
 
     pub status: String,
-    /// The last `status` shown as a toast and when it appeared (ctx time).
-    pub toast: (String, f64),
     /// The single-instance listener (files handed over by later starts).
     pub instance: Option<crate::instance::Server>,
     /// Printing: page setup, the dialogs and the preview.
@@ -2407,7 +2290,7 @@ impl App {
     /// (`GetClientRect`): the plot's width. The horizontal zoom's
     /// fit scale and the visor toggles read it.
     pub fn client_width(&self) -> f32 {
-        self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
+        self.geo.view_rects.map_or(self.geo.view_width, |(_, plot)| plot.width())
     }
 
     /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
@@ -2444,15 +2327,15 @@ impl App {
             d.vscroll = (d.vscroll * ratio).round().min(0.0);
             d.vbar_pos = None;
         }
-        self.rename_edit = None;
-        self.level_edit = None;
-        self.comment_drag = None;
-        self.vizir_drag = None;
-        self.stats_drag_arm = None;
-        self.drag_scroll = None;
-        self.merge_drag = None;
-        if matches!(self.rect_zoom, RectZoom::Dragging { .. }) {
-            self.rect_zoom = RectZoom::Armed;
+        self.drags.rename_edit = None;
+        self.drags.level_edit = None;
+        self.drags.comment_drag = None;
+        self.drags.vizir_drag = None;
+        self.drags.stats_drag_arm = None;
+        self.drags.drag_scroll = None;
+        self.drags.merge_drag = None;
+        if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
+            self.drags.rect_zoom = RectZoom::Armed;
         }
         self.store.view.insert("View/AreaScale".into(), percent.to_string());
         if self.persist {
@@ -2481,22 +2364,12 @@ impl App {
             active: None,
             view: View::Oscillogram,
             panes: Panes::default(),
-            // The group on the right edge; the frequency pane below it in the same
-            // column (the layout a user's screenshot showed).
-            docks: crate::docking::Docks::default(),
-            dock_drag: None,
-            pane_menu: None,
-            dock_client: egui::Rect::NOTHING,
-            dock_rects: PaneMap::new(),
-            tab_order: PaneId::FIRST.to_vec(),
-            dock_drag_hold: false,
-            dock_areas: PaneMap::new(),
-            dock_strips: PaneMap::new(),
-            strip_hits: PaneMap::new(),
-            strip_inset: [0.0; 4],
-            dock_dividers: PaneMap::new(),
-            divider_drag: PaneMap::new(),
-            formula_dlg: None,
+            geo: Default::default(),
+            drags: Default::default(),
+            dock: Default::default(),
+            mdi: Default::default(),
+            chrome: Default::default(),
+            slots: Default::default(),
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
             quick_shown: [false; 6],
@@ -2505,101 +2378,27 @@ impl App {
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
-            show_about: false,
-            keytips: Default::default(),
-            kt_rects: Vec::new(),
-            kt_bar: None,
-            kt_open_menu: false,
-            show_file_params: false,
-            show_channel_map: false,
-            show_settings: false,
             encoding: Encoding::Cp1251,
             explorer_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-            comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
-            rect_zoom: RectZoom::Off,
-            comment_drag: None,
-            level_edit: None,
-            vizir_drag: None,
-            lane_resize: None,
-            panel_resize: None,
-            last_grip: None,
-            drag_doc: None,
             area_zoom: 1.0,
             xscale_pref: None,
-            rename_edit: None,
-            rename_doc: None,
-            level_doc: None,
-            rename_seen: 0,
-            level_seen: 0,
-            stats_drag_arm: None,
-            drag_scroll: None,
-            view_width: 1000.0,
-            view_left: crate::lanes::LEFT_W_DEFAULT,
-            view_rects: None,
-            pane_canvas: Vec::new(),
-            drop_targets: Vec::new(),
-            canvas_memo: Vec::new(),
-            pane_tab_rects: Vec::new(),
-            doc_tab_rects: Vec::new(),
-            focus_other: Vec::new(),
-            keep_focus_rects: Vec::new(),
-            key_owner: None,
-            fg_prev: Vec::new(),
-            doc_list_open: false,
-            list_buttons: Vec::new(),
-            focus_doc: None,
-            pane_grid: Vec::new(),
             view_pointer: None,
-            tab_auto: TabAuto::default(),
-            mdi_widths: Vec::new(),
-            mdi_len: 0.0,
-            mdi_vertical: true,
-            mdi_area: egui::Rect::NOTHING,
-            mdi_wins: Vec::new(),
-            mdi_rects: Vec::new(),
-            mdi_strips: Vec::new(),
-            mdi_drop: None,
             drag_cursor: None,
-            front_counter: 0,
-            windows_dlg: None,
             next_serial: 1,
-            copy_focus: CopyFocus::View,
-            slid_ranges: PaneMap::new(),
-            ppp: 1.0,
-            window_title: String::new(),
-            min_size_ppp: 0.0,
-            placement_px: None,
-            finder: None,
             loading: Vec::new(),
             mru: Vec::new(),
             merge: None,
-            merge_drag: None,
             dst_file: None,
             lane_menu: None,
             lane_menu_serial: 0,
             lane_menu_eat: false,
-            color_dialog: None,
-            color_target: ColorTarget::Curve,
-            screen: crate::eyedrop::system(),
-            modal_up: false,
-            view_in_front: true,
-            frame_normal: None,
             paste_announced: false,
-            own_caption: false,
-            splash_until: None,
-            status_hidden: [false; 7],
-            status_menu: None,
-            status_grip: None,
             deferred: Vec::new(),
             pane_renumbers: Vec::new(),
-            sysdlg: None,
-            status_fields: Vec::new(),
-            status_lang: String::new(),
             dlg: Default::default(),
             status: String::new(),
-            toast: (String::new(), f64::NEG_INFINITY),
             instance: None,
             print: Default::default(),
             outside: Default::default(),
@@ -2719,7 +2518,7 @@ impl App {
     /// auto-hidden pane's never checks, slid out or not (the check asks the
     /// pane's window). Only the look: what a click does reads [`App::type_shown`].
     pub fn pane_checked(&self, kind: Pane) -> bool {
-        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
+        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.dock.docks[self.dock.docks.host(p)].auto_hidden())
     }
 
     /// Any diagram of type `kind` is shown, its group docked, floating, outside or auto-hidden (slid out or not):
@@ -2745,8 +2544,8 @@ impl App {
         if !self.panes.visible(p) {
             return;
         }
-        let host = self.docks.host(p);
-        let strip: Vec<PaneId> = self.tab_order.iter().copied().filter(|&q| self.docks.host(q) == host).collect();
+        let host = self.dock.docks.host(p);
+        let strip: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|&q| self.dock.docks.host(q) == host).collect();
         let was_front = self.panes.front(strip.iter().copied()) == Some(p);
         self.panes.set(p, false);
         if was_front {
@@ -2758,10 +2557,10 @@ impl App {
             // that closes it, #143) stays out with the next tab in
             // front, and the focus the press gave is on the group's window
             // showing that tab; with no tab left the group hides: the view.
-            if matches!(self.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
+            if matches!(self.chrome.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
                 let tabbed = strip.len() > 1;
                 let next_shown = strip.iter().any(|&q| q != p && self.panes.visible(q));
-                self.copy_focus = match (tabbed, self.docks[host].auto_hidden()) {
+                self.chrome.copy_focus = match (tabbed, self.dock.docks[host].auto_hidden()) {
                     (true, false) => CopyFocus::Diagram(p),
                     (true, true) if next_shown => CopyFocus::Pane(host),
                     _ => CopyFocus::View,
@@ -2778,11 +2577,11 @@ impl App {
     /// Pane `p` shows. An auto-hidden pane (in or out, it stays in its strip): its group slides
     /// out with it in front.
     fn show_pane(&mut self, p: PaneId) {
-        let host = self.docks.host(p);
+        let host = self.dock.docks.host(p);
         self.panes.set(p, true);
-        if self.docks[host].auto_hidden() {
+        if self.dock.docks[host].auto_hidden() {
             self.dispatch(Command::ActivatePane(p));
-            self.docks[host].request_show();
+            self.dock.docks[host].request_show();
         }
     }
 
@@ -2856,12 +2655,12 @@ impl App {
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
-            Command::FileParams => self.show_file_params = true,
-            Command::ChannelMap => self.show_channel_map = true,
-            Command::About => self.show_about = true,
+            Command::FileParams => self.slots.show_file_params = true,
+            Command::ChannelMap => self.slots.show_channel_map = true,
+            Command::About => self.slots.show_about = true,
             Command::Settings => {
                 self.reload_user_languages();
-                self.show_settings = true;
+                self.slots.show_settings = true;
             }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
@@ -2932,12 +2731,12 @@ impl App {
             }
             Command::AddCopy(kind) => {
                 let p = self.add_copy(kind);
-                let host = self.docks.host(p);
-                if self.docks[host].auto_hidden() {
-                    self.docks[host].request_show();
+                let host = self.dock.docks.host(p);
+                if self.dock.docks[host].auto_hidden() {
+                    self.dock.docks[host].request_show();
                 }
                 // Into an outside window: it comes forward, so the new diagram is seen (#434).
-                self.outside.bring_forward(host, self.docks[host].place);
+                self.outside.bring_forward(host, self.dock.docks[host].place);
             }
             Command::RemoveDiagram(p) => self.remove_diagram(p),
             Command::ActivatePane(p) => self.panes.activate(p),
@@ -2959,7 +2758,7 @@ impl App {
             }
             Command::ToggleVizir(k) => {
                 let w = self.client_width();
-                let left = self.view_left;
+                let left = self.geo.view_left;
                 if let Some(d) = self.active_doc_mut() {
                     d.toggle_vizir(k, w, left);
                 }
@@ -2968,8 +2767,8 @@ impl App {
                 if let Some(d) = self.active_doc_mut() {
                     d.comment_mode = 0;
                 }
-                if self.rect_zoom == RectZoom::Off && self.active.is_some() {
-                    self.rect_zoom = RectZoom::Armed;
+                if self.drags.rect_zoom == RectZoom::Off && self.active.is_some() {
+                    self.drags.rect_zoom = RectZoom::Armed;
                 }
             }
             Command::ResetZoom => {
@@ -2979,7 +2778,7 @@ impl App {
                 }
             }
             Command::CommentMode(k) => {
-                self.rect_zoom = RectZoom::Off;
+                self.drags.rect_zoom = RectZoom::Off;
                 if let Some(d) = self.active_doc_mut() {
                     if d.comments_allowed() {
                         d.comment_mode = if d.comment_mode == k { 0 } else { k };
@@ -3004,7 +2803,7 @@ impl App {
                 self.run_definition_batch();
             }
             Command::ZoomX(zin) => {
-                let (w, left) = (self.client_width(), self.view_left);
+                let (w, left) = (self.client_width(), self.geo.view_left);
                 if let Some(d) = self.active_doc_mut() {
                     d.zoom_x(zin, w, left);
                 }
@@ -3242,13 +3041,13 @@ impl App {
         // The removed parameters bar's visibility (#319): dropped from files that still carry it.
         v.remove("Workspace/ParamBar/IsVisible");
         // The status bar's hidden kinds of field (the older key of the command ids is dropped).
-        crate::statusbar::write_hidden(&mut v, &self.status_hidden);
+        crate::statusbar::write_hidden(&mut v, &self.chrome.status_hidden);
         // Maximised, the normal rect stays the one saved before (GDI's
         // `rcNormalPosition`; egui reports only the maximised one).
         if let Some((r, max)) = placement {
             let fmt = |r: egui::Rect| format!("{} {} {} {}", r.left(), r.top(), r.right(), r.bottom());
             let saved = v.get("Workspace/WindowPlacement").and_then(|s| s.rsplit_once(' ')).map(|(r, _)| r.to_string());
-            let rect = match (self.frame_normal, saved) {
+            let rect = match (self.chrome.frame_normal, saved) {
                 (Some(n), _) if max => fmt(n),
                 (None, Some(n)) if max => n,
                 _ => fmt(r),
@@ -3262,8 +3061,8 @@ impl App {
     /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
     /// under its workspace name ([`PaneId::key`]; only №1 of a type is stored, #426), the active tab and the tab order.
     pub(crate) fn store_panes(&self, v: &mut HashMap<String, String>) {
-        self.docks.store_all(v);
-        for p in self.docks.ids() {
+        self.dock.docks.store_all(v);
+        for p in self.dock.docks.ids() {
             let Some(k) = p.key() else { continue };
             v.insert(format!("Workspace/{k}/IsVisible"), u8::from(self.panes.visible(p)).to_string());
             v.insert(format!("Workspace/{k}/Activated"), self.panes.stamp.at(p).unwrap_or(0).to_string());
@@ -3271,7 +3070,7 @@ impl App {
                 v.insert("Workspace/ActiveTab".into(), k.into());
             }
         }
-        let names: Vec<&str> = self.tab_order.iter().filter_map(|p| p.key()).collect();
+        let names: Vec<&str> = self.dock.tab_order.iter().filter_map(|p| p.key()).collect();
         v.insert("Workspace/TabOrder".into(), names.join(" "));
     }
 
@@ -3280,19 +3079,19 @@ impl App {
         let v = &self.store.view;
         // The new key, else the older one of the command ids.
         if let Some(h) = crate::statusbar::read_hidden(v) {
-            self.status_hidden = h;
+            self.chrome.status_hidden = h;
         }
         // The first diagrams' order, kept when it names all four once; the others after them.
         if let Some(o) = v.get("Workspace/TabOrder") {
             let all = PaneId::FIRST;
             let read: Vec<PaneId> = o.split_whitespace().filter_map(PaneId::from_key).collect();
             if read.len() == 4 && all.iter().all(|p| read.contains(p)) {
-                let rest: Vec<PaneId> = self.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
-                self.tab_order = read.into_iter().chain(rest).collect();
+                let rest: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
+                self.dock.tab_order = read.into_iter().chain(rest).collect();
             }
         }
-        self.docks.restore_all(v);
-        for p in self.docks.ids().collect::<Vec<_>>() {
+        self.dock.docks.restore_all(v);
+        for p in self.dock.docks.ids().collect::<Vec<_>>() {
             let Some(k) = p.key() else { continue };
             if let Some(on) = v.get(&format!("Workspace/{k}/IsVisible")) {
                 self.panes.set(p, on == "1");
@@ -3601,19 +3400,7 @@ impl App {
 
     // ---- undo / redo ----
     pub fn snapshot_of_doc(d: &Doc) -> DocSnapshot {
-        DocSnapshot {
-            osc: d.osc.clone(),
-            chans: d.chans.clone(),
-            computed: d.computed.clone(),
-            pending: d.pending.clone(),
-            selection: d.selection.clone(),
-            digital_visible: d.digital_visible.clone(),
-            dig_flags: d.dig_flags.clone(),
-            name_raw: d.name_raw.clone(),
-            loose_defs: d.loose_defs.clone(),
-            def_order: d.def_order.clone(),
-            dropped: Vec::new(),
-        }
+        DocSnapshot::of(d)
     }
 
     /// Assign a snapshot over the live record. The derived caches (flagged
@@ -3641,16 +3428,7 @@ impl App {
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
-        d.osc = s.osc;
-        d.chans = s.chans;
-        d.computed = s.computed;
-        d.pending = s.pending;
-        d.selection = s.selection;
-        d.digital_visible = s.digital_visible;
-        d.dig_flags = s.dig_flags;
-        d.name_raw = s.name_raw;
-        d.loose_defs = s.loose_defs;
-        d.def_order = s.def_order;
+        s.put(d);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
@@ -3732,7 +3510,7 @@ impl App {
     /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
     /// press to the release, which a step put in between would join.
     fn step_history(&mut self, back: bool) {
-        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+        if self.drags.lane_resize.is_some() || self.drags.panel_resize.is_some() {
             return;
         }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -4244,7 +4022,7 @@ mod tests {
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
         let mut app = demo_app();
-        app.docks = crate::docking::Docks::one_group();
+        app.dock.docks = crate::docking::Docks::one_group();
         assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.visible(PaneId::FREQUENCY));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the vector pane is the active tab");
         app.dispatch(Command::TogglePane(Pane::Vector));
@@ -4764,7 +4542,7 @@ mod tests {
         assert_eq!(empty.zoom_enabled(), [false; 4], "no document: zoom greyed");
         assert!(!empty.can_save());
         let mut app = demo_app();
-        app.view_width = 1000.0;
+        app.geo.view_width = 1000.0;
         app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
         d.xscale = Some(1.0);
@@ -4776,7 +4554,7 @@ mod tests {
         // #464: the states follow the active document's own height, not another open document's.
         let mut two = demo_app();
         two.dispatch(Command::Demo);
-        two.view_width = 1000.0;
+        two.geo.view_width = 1000.0;
         two.docs[0].y_analog = 500.0;
         two.docs[1].y_analog = 70.0;
         for (i, want) in [(0, [false, true]), (1, [true, false])] {
@@ -5135,11 +4913,11 @@ mod tests {
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0)]);
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
+        assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -5147,12 +4925,12 @@ mod tests {
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
         let mut app = demo_app();
-        app.show_file_params = true;
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         crate::app::stale_flags::make(&mut app);
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -5175,20 +4953,20 @@ mod tests {
         app.docs[0].set.modified = false;
         let k = 300;
         let plain = app.docs[0].computed[0].samples[k];
-        app.show_file_params = true;
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         // The choice left as it is: nothing stored, nothing recomputed.
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
         // The Hz channel picked (item 1 after «Не коригувати»).
-        app.show_file_params = true;
+        app.slots.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params);
+        assert!(!app.slots.show_file_params);
         assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
         assert!(app.docs[0].set.modified, "the document marked modified");
         assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
@@ -5436,12 +5214,12 @@ mod tests {
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
         let mut app = demo_app();
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let mut raw = egui::RawInput::default();
         raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
         let _ = egui::Context::default().run(raw, |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none());
+        assert!(app.slots.color_dialog.is_none());
         assert!(crate::app::stale_flags::swept(&app));
     }
 

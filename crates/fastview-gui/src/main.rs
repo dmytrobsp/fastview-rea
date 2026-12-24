@@ -586,9 +586,9 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     if let Some(m) = lang_report {
         app.status = m;
     }
-    app.own_caption = own_caption;
-    app.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
-    app.splash_until = Some(2.0);
+    app.chrome.own_caption = own_caption;
+    app.chrome.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
+    app.chrome.splash_until = Some(2.0);
     app.print.fonts = fonts;
     let c = ctx.clone();
     app.instance = inst_dir.and_then(|d| instance::serve(d, move || c.request_repaint()));
@@ -780,7 +780,7 @@ impl App {
         let mut released = None;
         let mut tabs: Vec<(usize, egui::Rect)> = Vec::new();
         let strip = ui.max_rect();
-        if let Some(s) = self.mdi_strips.get_mut(g) {
+        if let Some(s) = self.geo.mdi_strips.get_mut(g) {
             *s = strip;
         }
         let members: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].mdi_group == g).collect();
@@ -797,11 +797,11 @@ impl App {
             for (k, &i) in members.iter().enumerate() {
                 if self.docs[i].tab_color.is_none() {
                     let prev = k.checked_sub(1).and_then(|j| self.docs[members[j]].tab_color);
-                    self.docs[i].tab_color = Some(self.tab_auto.assign(k, prev));
+                    self.docs[i].tab_color = Some(self.mdi.tab_auto.assign(k, prev));
                 }
                 if k < first_shown || k >= first_shown + shown {
                     // Not in the row: no tab to hit (it stays reachable through the ▾ list).
-                    if let Some(t) = self.doc_tab_rects.get_mut(i) {
+                    if let Some(t) = self.geo.doc_tab_rects.get_mut(i) {
                         *t = egui::Rect::NOTHING;
                     }
                     continue;
@@ -864,7 +864,7 @@ impl App {
                 // right-click.
                 // Not mid-drag: a drag in the view, the left button still held, stays with its view (as a mouse
                 // capture would hold it); a tab switched now would leave the drag waiting in a hidden record (#396).
-                let view_drag = self.view_drag_under_way() && ui.input(|i| i.pointer.primary_down());
+                let view_drag = self.drags.under_way() && ui.input(|i| i.pointer.primary_down());
                 if (resp.clicked() || resp.drag_started() || (resp.secondary_clicked() && !view_drag)) && close.is_none() {
                     activate = Some(i);
                 }
@@ -885,8 +885,8 @@ impl App {
             // at the button's left under it.
             let list_id = ui.id().with("fv_doc_list");
             let btn = ui.interact(hit, list_id.with("btn"), egui::Sense::click());
-            self.focus_other.push(hit);
-            if let Some(b) = self.list_buttons.get_mut(g) {
+            self.geo.focus_other.push(hit);
+            if let Some(b) = self.geo.list_buttons.get_mut(g) {
                 *b = hit;
             }
             // A window of the frame: a press gives it the keyboard focus,
@@ -949,7 +949,7 @@ impl App {
                     open = None;
                 }
             }
-            self.doc_list_open |= open.is_some();
+            self.mdi.doc_list_open |= open.is_some();
             ui.data_mut(|d| match hot.filter(|_| open.is_some()) {
                 Some(h) => d.insert_temp(hot_id, h),
                 None => d.remove::<usize>(hot_id),
@@ -960,7 +960,7 @@ impl App {
             });
         });
         for &(i, r) in &tabs {
-            if let Some(t) = self.doc_tab_rects.get_mut(i) {
+            if let Some(t) = self.geo.doc_tab_rects.get_mut(i) {
                 *t = r;
             }
         }
@@ -986,7 +986,7 @@ impl App {
         // Let go off the strip: taken up before the next frame's layout.
         if let (Some(i), Some(at)) = (released, at) {
             if !strip.contains(at) {
-                self.mdi_drop = Some((self.docs[i].serial, at));
+                self.mdi.drop = Some((self.docs[i].serial, at));
             }
         }
         if let Some(i) = close {
@@ -999,17 +999,17 @@ impl App {
         // No document: the bar keeps the fields it last showed.
         let lang = i18n::language();
         if let Some(s) = self.cursor_status() {
-            self.status_fields = s;
-            self.status_lang = lang.clone();
-        } else if self.status_lang != lang {
+            self.chrome.status_fields = s;
+            self.chrome.status_lang = lang.clone();
+        } else if self.chrome.status_lang != lang {
             // The language changed with no record to remake the fields from: the labels follow, the old values go.
-            for f in &mut self.status_fields {
+            for f in &mut self.chrome.status_fields {
                 f.label = f.kind.label(false);
                 f.value.clear();
             }
-            self.status_lang = lang;
+            self.chrome.status_lang = lang;
         }
-        let fields = self.status_fields.clone();
+        let fields = self.chrome.status_fields.clone();
         let r = ui.max_rect();
         let painter = ui.painter();
         // Flat: the window colour under a 1 pt `line` on top.
@@ -1020,7 +1020,7 @@ impl App {
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         let room = status_room(r.right(), maximised);
         // A field per shown visor; a kind switched off in the configuration menu leaves no gap.
-        let shown: Vec<&crate::statusbar::StatusField> = fields.iter().filter(|f| !self.status_hidden[f.kind.index()]).collect();
+        let shown: Vec<&crate::statusbar::StatusField> = fields.iter().filter(|f| !self.chrome.status_hidden[f.kind.index()]).collect();
         let measure = |t: &str, f: &egui::FontId| if t.is_empty() { 0.0 } else { ui.fonts(|fo| fo.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x) };
         let space = measure(" ", &label_font);
         let widths: Vec<f32> = shown.iter().map(|f| measure(&f.label, &label_font) + if f.value.is_empty() { 0.0 } else { space + measure(&f.value, &value_font) }).collect();
@@ -1050,7 +1050,7 @@ impl App {
         }
         let painter = ui.painter();
         // The size grip, in a normal window only.
-        self.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
+        self.geo.status_grip = (!maximised).then(|| egui::Rect::from_min_max(egui::pos2(r.right() - 11.0, r.bottom() - 11.0), r.right_bottom()));
         if !maximised {
             for rect in status_grip_shapes(r.right(), r.bottom()) {
                 painter.rect_filled(rect, 0.0, p.muted);
@@ -1060,7 +1060,7 @@ impl App {
         let bar = ui.allocate_rect(r, egui::Sense::click());
         if bar.secondary_clicked() {
             if let Some(at) = bar.interact_pointer_pos() {
-                self.status_menu = Some((at, ui.ctx().cumulative_pass_nr()));
+                self.chrome.status_menu = Some((at, ui.ctx().cumulative_pass_nr()));
             }
         }
         self.status_config_menu(ui.ctx(), &fields);
@@ -1073,7 +1073,7 @@ impl App {
     /// toggles it and the menu stays; Esc or a press outside closes it. Opened upward from the point when it would run
     /// past the bottom.
     fn status_config_menu(&mut self, ctx: &egui::Context, fields: &[crate::statusbar::StatusField]) {
-        let Some((at, opened)) = self.status_menu else { return };
+        let Some((at, opened)) = self.chrome.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
         let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
@@ -1084,7 +1084,7 @@ impl App {
                     for kind in crate::statusbar::FieldKind::ALL {
                         let label = kind.label(true);
                         let value = fields.iter().find(|f| f.kind == kind).map(|f| f.value.as_str()).filter(|v| !v.is_empty());
-                        let shown = !self.status_hidden[kind.index()];
+                        let shown = !self.chrome.status_hidden[kind.index()];
                         if crate::popmenu::mark_item_keys(ui, &label, value, true, shown.then_some("✓"), false).clicked() {
                             toggle = Some(kind.index());
                         }
@@ -1093,12 +1093,12 @@ impl App {
             })
         });
         if let Some(i) = toggle {
-            self.status_hidden[i] = !self.status_hidden[i];
+            self.chrome.status_hidden[i] = !self.chrome.status_hidden[i];
         }
         let fresh = ctx.cumulative_pass_nr() == opened;
         let away = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|q| !area.response.rect.contains(q)));
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (away && !fresh) {
-            self.status_menu = None;
+            self.chrome.status_menu = None;
         }
     }
 
@@ -1112,7 +1112,7 @@ impl App {
         let Some(native) = ctx.input(|i| i.viewport().native_pixels_per_point) else { return };
         follow_monitor(DEVICE_PIXELS, ctx, native);
         if DEVICE_PIXELS {
-            if let Some(r) = self.placement_px.take() {
+            if let Some(r) = self.chrome.placement_px.take() {
                 let ppp = ctx.pixels_per_point();
                 // Moved first: a move onto a monitor of another dpi resizes
                 // the window by Windows' suggestion.
@@ -1120,8 +1120,8 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(r.size() / ppp));
             }
         }
-        if self.min_size_ppp != native {
-            self.min_size_ppp = native;
+        if self.chrome.min_size_ppp != native {
+            self.chrome.min_size_ppp = native;
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::Vec2::from(min_visible_at(dpi::dpi())) / ctx.pixels_per_point()));
         }
     }
@@ -1131,12 +1131,12 @@ impl App {
     fn resize_edges(&mut self, ctx: &egui::Context) {
         use egui::viewport::ResizeDirection as D;
         // A dialog disables the frame: no resizing from its border or its grip while one is up.
-        if self.modal_up || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        if self.slots.modal_up || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             return;
         }
         let screen = ctx.screen_rect();
         let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-        let dir = resize_dir_at(self.own_caption, self.status_grip, screen, p);
+        let dir = resize_dir_at(self.chrome.own_caption, self.geo.status_grip, screen, p);
         let Some(dir) = dir else { return };
         ctx.set_cursor_icon(match dir {
             D::North | D::South => egui::CursorIcon::ResizeVertical,
@@ -1154,11 +1154,11 @@ impl App {
     fn status_toast(&mut self, ctx: &egui::Context) {
         const SHOW_S: f64 = 4.0;
         let now = ctx.input(|i| i.time);
-        if self.toast.0 != self.status {
-            self.toast = (self.status.clone(), now);
+        if self.chrome.toast.0 != self.status {
+            self.chrome.toast = (self.status.clone(), now);
         }
-        let age = now - self.toast.1;
-        if self.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
+        let age = now - self.chrome.toast.1;
+        if self.chrome.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
             return;
         }
         let screen = ctx.screen_rect();
@@ -1169,7 +1169,7 @@ impl App {
             .fixed_pos(screen.right_bottom() - egui::vec2(12.0, 34.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new(&self.toast.0).small());
+                    ui.label(egui::RichText::new(&self.chrome.toast.0).small());
                 });
             });
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(SHOW_S - age));
@@ -1207,7 +1207,7 @@ fn startup_args(args: impl Iterator<Item = String>) -> StartupArgs {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         device_screen(ctx, raw);
-        if self.own_caption {
+        if self.chrome.own_caption {
             winframe::inset_screen(raw, ctx.zoom_factor());
         }
         winkeys::filter(ctx, raw);
@@ -1228,7 +1228,7 @@ impl eframe::App for App {
         #[cfg(windows)]
         {
             minsize::install_on(_frame);
-            if self.own_caption {
+            if self.chrome.own_caption {
                 winframe::install_on(_frame, ctx);
             }
             printq::set_app(self);
@@ -1252,9 +1252,9 @@ impl App {
     /// at (965, 496) on a 2560 × 1440 screen with a 48 px taskbar),
     /// destroyed by its timer after 2000 ms. Its picture is drawn.
     fn splash(&mut self, ctx: &egui::Context) {
-        let Some(until) = self.splash_until else { return };
+        let Some(until) = self.chrome.splash_until else { return };
         if ctx.input(|i| i.time) > until {
-            self.splash_until = None;
+            self.chrome.splash_until = None;
             return;
         }
         // The picture is static: one wake, at the end, destroys it (the 2 s timer). A
@@ -1315,7 +1315,7 @@ impl App {
         self.device_pixels(ctx);
         // The title row (`ribbon::caption_h`) is ours only with our own caption: set first so nothing in the frame
         // sees the previous frame's kind.
-        ribbon::set_title_row(self.own_caption);
+        ribbon::set_title_row(self.chrome.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.open_requested_folder();
@@ -1333,9 +1333,9 @@ impl App {
             Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
             None => app::APP_TITLE.to_string(),
         };
-        if self.window_title != title {
+        if self.chrome.window_title != title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.window_title = title;
+            self.chrome.window_title = title;
         }
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for f in dropped {
@@ -1351,39 +1351,39 @@ impl App {
             self.load_comtrade_path(&f);
         }
         theme::apply(ctx);
-        self.ppp = ctx.pixels_per_point();
+        self.geo.ppp = ctx.pixels_per_point();
         // Line widths round to whole device pixels: off Windows egui's points may be 1.25 or 1.5 device pixels (#383).
-        dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.ppp });
+        dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.geo.ppp });
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
         // list's ▾): a press on the ribbon or the status bar leaves it there (#186). Only a control of the frame itself
         // (the background layer): a dialog's control that lies over such a control (a scrolled dialog over the ▾) is no
         // frame control, and would lose the focus to the modal rule below (#460).
-        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.focus_other.iter().any(|q| q.contains(r.rect.center()))));
-        self.keep_focus_rects.clear();
-        self.focus_other.clear();
+        self.chrome.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.geo.focus_other.iter().any(|q| q.contains(r.rect.center()))));
+        self.geo.keep_focus_rects.clear();
+        self.geo.focus_other.clear();
         let panes = self.pane_keys();
-        let was_modal = std::mem::replace(&mut self.modal_up, dialogs::window_up(ctx, &panes));
-        winframe::set_modal(self.modal_up);
+        let was_modal = std::mem::replace(&mut self.slots.modal_up, dialogs::window_up(ctx, &panes));
+        winframe::set_modal(self.slots.modal_up);
         // A closed dialog gives the activation back to the frame, which
         // hands the focus to its view (a pane's or a window's focus is the
         // view's after the dialog; copy asks the focus window).
-        if was_modal && !self.modal_up {
-            self.copy_focus = app::CopyFocus::View;
+        if was_modal && !self.slots.modal_up {
+            self.chrome.copy_focus = app::CopyFocus::View;
         }
         // An MDI activation — a document picked from the ▾ list, opened or
         // closed — focuses the activated child's view (a document's tab, the
         // list's pick, an Open). A system file dialog closed unanswered
         // leaves the focus where it was (Ctrl+O, Esc).
         let doc = self.active_doc().map(|d| d.serial);
-        if doc != self.focus_doc {
-            self.copy_focus = app::CopyFocus::View;
+        if doc != self.chrome.focus_doc {
+            self.chrome.copy_focus = app::CopyFocus::View;
         }
-        self.focus_doc = doc;
-        if self.modal_up {
+        self.chrome.focus_doc = doc;
+        if self.slots.modal_up {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
-            self.keytips.exit();
+            self.chrome.keytips.exit();
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
             // Print preview swaps the main accelerators for its own.
             self.handle_keys(ctx);
@@ -1402,7 +1402,7 @@ impl App {
                 let r = ui.max_rect();
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
             });
-        self.keep_focus_rects.push(ribbon.response.rect);
+        self.geo.keep_focus_rects.push(ribbon.response.rect);
         // The frame's client area shows the splitter brush between its bars.
         let strip = theme::SPLITTER;
         egui::TopBottomPanel::top("fv_under_ribbon").exact_height(dpi::s(6.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
@@ -1424,7 +1424,7 @@ impl App {
             .show_separator_line(false)
             .frame(egui::Frame::none().fill(pal.window))
             .show(ctx, |ui| self.status_bar(ui));
-        self.keep_focus_rects.push(status.response.rect);
+        self.geo.keep_focus_rects.push(status.response.rect);
 
 
         // The print preview takes the document view's place in its window
@@ -1710,7 +1710,7 @@ mod window_tests {
     fn demo(cmds: &[app::Command]) -> App {
         let mut app = App::new();
         // Our own title bar, as the program runs (`FV_SYSTEM_TITLEBAR=1`: the system's, no row of ours).
-        app.own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
+        app.chrome.own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
         app.dispatch(app::Command::Demo);
         for c in cmds {
             app.dispatch(c.clone());
@@ -1801,9 +1801,9 @@ mod window_tests {
                 raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
             };
             raster::render_native(Vec2::new(1280.0, 722.0), 1.0, |ctx| device_options(ctx, Some(1.0)), hook, Some(&fonts), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
-            assert_eq!(app.status_grip.is_some(), some, "maximised {maximised}");
+            assert_eq!(app.geo.status_grip.is_some(), some, "maximised {maximised}");
         }
-        assert!(app.status_grip.is_none());
+        assert!(app.geo.status_grip.is_none());
     }
 
     /// #138: a normal window's status bar draws the size grip, a triangle of six 2 px dots at its bottom-right
@@ -1849,14 +1849,14 @@ mod window_tests {
     fn the_size_grip_resizes_only_while_no_dialog_is_up() {
         let resizes = |dialog: bool| {
             let mut w = Win::new();
-            w.app.own_caption = false;
+            w.app.chrome.own_caption = false;
             w.idle(3);
             if dialog {
-                w.app.color_dialog = Some(egui::Color32::RED);
+                w.app.slots.color_dialog = Some(egui::Color32::RED);
                 w.idle(3);
             }
-            assert_eq!(w.app.modal_up, dialog);
-            let grip = w.app.status_grip.expect("a normal window has the grip");
+            assert_eq!(w.app.slots.modal_up, dialog);
+            let grip = w.app.geo.status_grip.expect("a normal window has the grip");
             let at = grip.center();
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             let mut begun = false;
@@ -2040,7 +2040,7 @@ mod window_tests {
         let ctx = egui::Context::default();
         device_options(&ctx, Some(1.25));
         let mut app = App::new();
-        app.placement_px = Some(Rect::from_min_size(Pos2::new(2600.0, 40.0), Vec2::new(1906.0, 1016.0)));
+        app.chrome.placement_px = Some(Rect::from_min_size(Pos2::new(2600.0, 40.0), Vec2::new(1906.0, 1016.0)));
         let ppp = device_zoom(1.25) * 1.5;
         let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1906.0, 1016.0) / ppp)), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
@@ -2049,7 +2049,7 @@ mod window_tests {
         let size = cmds.iter().find_map(|c| if let egui::ViewportCommand::InnerSize(s) = c { Some(*s * ppp) } else { None }).expect("the size sent");
         let at = cmds.iter().find_map(|c| if let egui::ViewportCommand::OuterPosition(p) = c { Some(p.to_vec2() * ppp) } else { None }).expect("the position sent");
         assert!((size - Vec2::new(1906.0, 1016.0)).length() < 0.01 && (at - Vec2::new(2600.0, 40.0)).length() < 0.01, "{size:?} at {at:?}");
-        assert!(app.placement_px.is_none(), "once");
+        assert!(app.chrome.placement_px.is_none(), "once");
     }
 
     /// The saved placement is kept for the first frame only where device
@@ -2177,23 +2177,23 @@ mod window_tests {
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         let menu_open = |app: &App, ctx: &egui::Context| {
-            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let (bar, ..) = app.chrome.kt_bar.expect("the application button was drawn");
             let state = egui::menu::BarState::load(ctx, bar);
             let root: &Option<egui::menu::MenuRoot> = &state;
             root.is_some()
         };
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::Tabs));
-        assert!(app.kt_rects.iter().any(|(t, r, _)| *t == keytips::Target::AppButton && r.width() > 0.0));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::Tabs));
+        assert!(app.geo.kt_rects.iter().any(|(t, r, _)| *t == keytips::Target::AppButton && r.width() > 0.0));
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
         assert!(menu_open(&app, &ctx), "«F» opens the application menu");
-        assert!(app.kt_rects.iter().any(|(t, ..)| *t == keytips::Target::PrintMain), "its rows carry keytips: {:?}", app.kt_rects);
+        assert!(app.geo.kt_rects.iter().any(|(t, ..)| *t == keytips::Target::PrintMain), "its rows carry keytips: {:?}", app.geo.kt_rects);
         frames(&mut app, &ctx, size, vec![key(egui::Key::Escape), vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::Tabs));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::Tabs));
         assert!(!menu_open(&app, &ctx), "Esc closes it");
         frames(&mut app, &ctx, size, vec![key(egui::Key::Escape), vec![]]);
-        assert!(!app.keytips.shown());
+        assert!(!app.chrome.keytips.shown());
     }
 
     /// #318: the «?» button is gone; the key tip «A» it had no longer exists, and pressing «A» after F10 opens nothing.
@@ -2206,7 +2206,7 @@ mod window_tests {
         assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        assert!(!app.show_about);
+        assert!(!app.slots.show_about);
     }
 
     /// How a test opens a dialog on the demo record; the path is an empty folder of the test's own, for the finder.
@@ -2217,7 +2217,7 @@ mod window_tests {
         use crate::diagram::DiagCmd;
         use app::Command as C;
         let dialogs: Vec<(&str, OpenDialog)> = vec![
-            ("diagram comment", |a, _| a.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
+            ("diagram comment", |a, _| a.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
             ("channels", |a, _| a.dispatch(C::ChannelsDialog)),
             ("header comment text", |a, _| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
             ("names encoding", |a, _| {
@@ -2241,7 +2241,7 @@ mod window_tests {
             }),
             ("add formula", |a, _| a.open_formula_dlg()),
             ("windows", |a, _| a.open_windows_dialog()),
-            ("colour", |a, _| a.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
+            ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
             ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
             ("pair", |a, _| {
                 let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
@@ -2480,12 +2480,12 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let window = painted(&mut app);
         clean("window", &texts(&window).join("\n"));
-        assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
+        assert_eq!(app.chrome.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
         // The status bar draws the message («Готово») at its right end, in the bar and not in a pane of its own.
         let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
         let ready = window.iter().find(|(t, _)| t == "Готово").expect("«Готово» drawn");
         assert!(bar.contains_rect(ready.1) && ready.1.right() > bar.right() - 40.0, "at the right end: {:?} in {bar:?}", ready.1);
-        app.show_about = true;
+        app.slots.show_about = true;
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
@@ -2505,12 +2505,12 @@ mod window_tests {
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
         frames(&mut app, &ctx, size, vec![key(egui::Key::X), vec![], vec![]]);
-        assert!(!app.show_about);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
+        assert!(!app.slots.show_about);
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
         frames(&mut app, &ctx, size, vec![key(egui::Key::B), vec![], vec![]]);
-        assert!(app.show_about, "the About box opened");
+        assert!(app.slots.show_about, "the About box opened");
     }
 
     /// F10 → «F» → an item's Latin letter runs that item, as a click on its row does, and closes the menu: Open (the
@@ -2525,21 +2525,21 @@ mod window_tests {
             let ctx = egui::Context::default();
             frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
             frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-            assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
+            assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
             let docs = app.docs.len();
             frames(&mut app, &ctx, size, vec![key(letter), vec![]]);
             let ran = match name {
-                "Open" => app.sysdlg.is_some(),
-                "Settings" => app.show_settings,
-                "File parameters" => app.show_file_params,
+                "Open" => app.slots.sysdlg.is_some(),
+                "Settings" => app.slots.show_settings,
+                "File parameters" => app.slots.show_file_params,
                 _ => app.docs.len() + 1 == docs,
             };
             assert!(ran, "{name}: its letter ran the command");
-            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let (bar, ..) = app.chrome.kt_bar.expect("the application button was drawn");
             let state = egui::menu::BarState::load(&ctx, bar);
             let root: &Option<egui::menu::MenuRoot> = &state;
             assert!(root.is_none(), "{name}: the menu closed");
-            assert!(!app.keytips.shown(), "{name}: the keytips are gone");
+            assert!(!app.chrome.keytips.shown(), "{name}: the keytips are gone");
         }
     }
 
@@ -2580,7 +2580,7 @@ mod window_tests {
         let at = about + Vec2::new(20.0, 6.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, at.y)), egui::Event::PointerMoved(at)]);
         w.press(egui::PointerButton::Primary, at, at);
-        assert!(w.app.show_about, "the About box opened");
+        assert!(w.app.slots.show_about, "the About box opened");
     }
 
     /// No help UI (#56, the user's decision): «Параметри сторінки» shows no Help button, and the «?»
@@ -2623,7 +2623,7 @@ mod window_tests {
             let mut w = Win { ctx: egui::Context::default(), app: demo(&[]), held: egui::Modifiers::NONE };
             // The docking tests start from one tabbed group (not the
             // start-up layout, which `docking::tests` pins).
-            w.app.docks = docking::Docks::one_group();
+            w.app.dock.docks = docking::Docks::one_group();
             w.idle(3);
             w
         }
@@ -2697,7 +2697,7 @@ mod window_tests {
         w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
         w.app.active_doc_mut().unwrap().set.modified = false;
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         // The first group row: «Тип блоку»'s 17 px row, then its middle.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |w: &Win| w.app.plane(PaneId::CIRCLE).chars.get(&(w.app.plane(PaneId::CIRCLE).block_idx, 0)).map(|c| c.visible);
@@ -2754,7 +2754,7 @@ mod window_tests {
         app.persist = true;
         let ctx = egui::Context::default();
         frames_held(&mut app, &ctx, Vec2::new(944.0, 560.0), vec![vec![]; 3], egui::Modifiers::NONE);
-        let g = app.pane_grid.first().map(|g| g.1).expect("the differential grid");
+        let g = app.geo.pane_grid.first().map(|g| g.1).expect("the differential grid");
         assert_eq!(g.height().round(), 200.0, "{g:?}");
         let saved = app.store.view.get("Diff Diagram\\Properties Height");
         assert!(!matches!(saved, Some(v) if v != "200"), "kept, not clamped: {saved:?}");
@@ -2770,8 +2770,8 @@ mod window_tests {
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.app.store.view.insert(r"Circle Diagram\Properties Height".into(), "450".into());
         w.idle(3);
-        let g = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
-        let canvas = *w.app.pane_canvas.iter().find(|c| c.0 == app::PaneId::CIRCLE).expect("the plane");
+        let g = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let canvas = *w.app.geo.pane_canvas.iter().find(|c| c.0 == app::PaneId::CIRCLE).expect("the plane");
         let pane_h = canvas.1.bottom() - g.top();
         // The pane's client (grid, splitter, plane); the 365 px grid of a
         // saved 450 overflows the limit pane - 150 either way.
@@ -2781,11 +2781,11 @@ mod window_tests {
         w.run(vec![egui::Event::PointerMoved(from)]);
         w.run(vec![ev(from, true)]);
         w.idle(2);
-        let pressed = w.app.pane_grid.first().map(|g| g.1).unwrap();
+        let pressed = w.app.geo.pane_grid.first().map(|g| g.1).unwrap();
         assert!((pressed.height() - g.height()).abs() <= 6.0, "a press alone leaves the grid: {} -> {}", g.height(), pressed.height());
         w.run(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, 1.0))]);
         w.idle(1);
-        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
+        let g1 = w.app.geo.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g1.height() - (pane_h - 150.0)).abs() <= 6.0, "snapped to pane - 150 at the first move: {} -> {}", g.height(), g1.height());
         w.run(vec![ev(from, false)]);
     }
@@ -2827,7 +2827,7 @@ mod window_tests {
         let mut seen = Vec::new();
         for size in [Vec2::new(944.0, 560.0), Vec2::new(1280.0, 760.0), Vec2::new(852.0, 493.0)] {
             frames_held(&mut app, &ctx, size, vec![vec![]; 3], egui::Modifiers::NONE);
-            let r = app.dock_rects.clone();
+            let r = app.geo.dock_rects.clone();
             let (v, d, f) = (r.at(PaneId::VECTOR).expect("vector"), r.at(PaneId::DIFFERENTIAL).expect("differential"), r.at(PaneId::FREQUENCY).expect("frequency"));
             seen.push((v.width(), d.width(), f.height()));
             if size.x == 944.0 {
@@ -2848,10 +2848,10 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let g0 = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let g0 = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(g0.center().x, g0.bottom() + 2.0);
         w.press(Primary, at, at + Vec2::new(0.0, 12.0));
-        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
+        let g1 = w.app.geo.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g1.bottom() - at.y - 12.0).abs() <= 1.0, "{g0:?} → {g1:?}");
         // After a click on a pane tab too (the splitters once stopped
         // dragging after one).
@@ -2861,15 +2861,15 @@ mod window_tests {
             w.run(vec![egui::Event::PointerMoved(at), ev(true), ev(false)]);
             w.idle(2);
         };
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| r.center()).expect("the vector tab");
+        let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| r.center()).expect("the vector tab");
         quick(&mut w, tab);
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
+        let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
         quick(&mut w, tab);
-        assert_eq!(w.app.pane_grid.len(), 1, "the circle in front");
-        let g1 = w.app.pane_grid.first().map(|g| g.1).unwrap();
+        assert_eq!(w.app.geo.pane_grid.len(), 1, "the circle in front");
+        let g1 = w.app.geo.pane_grid.first().map(|g| g.1).unwrap();
         let at = Pos2::new(g1.center().x, g1.bottom() + 2.0);
         w.press(Primary, at, at - Vec2::new(0.0, 12.0));
-        let g2 = w.app.pane_grid.first().map(|g| g.1).unwrap();
+        let g2 = w.app.geo.pane_grid.first().map(|g| g.1).unwrap();
         assert!((g2.bottom() - (at.y - 12.0)).abs() <= 1.0, "after a tab click: {g1:?} → {g2:?}");
         // Its line and brush show the resize cursor; the plane under them
         // does not.
@@ -2883,10 +2883,10 @@ mod window_tests {
         assert_ne!(hover(&mut w, g2.bottom() + 40.0), egui::CursorIcon::ResizeVertical, "on the plane");
         // The start-up layout's differential pane too.
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::DIFFERENTIAL));
         w.idle(3);
-        let g = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
+        let g = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         for dy in [1.0, 3.0, 5.0] {
             let c = { w.run(vec![egui::Event::PointerMoved(Pos2::new(g.center().x, g.bottom() + dy))]); w.run(vec![]) };
             assert_eq!(c, egui::CursorIcon::ResizeVertical, "{dy} under the differential grid {g:?}");
@@ -2903,7 +2903,7 @@ mod window_tests {
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
         assert_eq!(w.app.plane(PaneId::CIRCLE).block_idx, 0, "«Немає»");
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 30.0, grid.top() + 9.0);
         w.app.active_doc_mut().unwrap().set.modified = false;
         w.press(Primary, at, at);
@@ -2948,7 +2948,7 @@ mod window_tests {
         w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
         w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(2);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         w.press(Primary, at, at);
         assert_eq!(w.app.plane(PaneId::CIRCLE).selected_char, Some(0));
@@ -2984,7 +2984,7 @@ mod window_tests {
         w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
         w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
         let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
@@ -3016,7 +3016,7 @@ mod window_tests {
         w.app.plane_mut(PaneId::CIRCLE).block_idx = b;
         w.app.ensure_block_state(PaneId::CIRCLE);
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 60.0, grid.top() + 1.0 + 8.0);
         w.press(Primary, at, at);
         let sid = egui::Id::new(("char_grid_scroll", w.app.insts[app::PaneId::CIRCLE].uid));
@@ -3052,7 +3052,7 @@ mod window_tests {
     fn the_view_ignores_input_while_a_dialog_is_up() {
         let at = Pos2::new(420.0, 470.0);
         let mut w = Win::new();
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!win.contains(at));
@@ -3060,12 +3060,12 @@ mod window_tests {
         // Beside the dialog, on its colour plane, on its right margin.
         for p in [at, win.center(), Pos2::new(win.right() - 3.0, win.center().y)] {
             w.poke(p);
-            assert!(w.app.color_dialog.is_some());
+            assert!(w.app.slots.color_dialog.is_some());
         }
         assert_eq!(w.view_state(), before, "input reached the view under the dialog");
-        assert!(w.app.color_dialog.is_some());
+        assert!(w.app.slots.color_dialog.is_some());
         // Sanity: without the dialog the same input does reach the view.
-        w.app.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.poke(at);
         assert_ne!(w.view_state(), before);
@@ -3088,7 +3088,7 @@ mod window_tests {
                 w.app.dispatch(c.clone());
                 w.idle(3);
             }
-            assert!(w.app.modal_up, "{cmds:?}: a dialog is up");
+            assert!(w.app.slots.modal_up, "{cmds:?}: a dialog is up");
             let windows: Vec<Rect> = w.ctx.memory(|m| {
                 let ids = m.areas().visible_layer_ids();
                 ids.iter().filter(|l| l.order >= egui::Order::Middle).filter_map(|l| m.area_rect(l.id)).filter(|r| r.width() < 1300.0).collect()
@@ -3099,7 +3099,7 @@ mod window_tests {
                 .expect("a point of the view beside the dialogs");
             w.poke(free);
             assert_eq!(w.view_state(), before, "{cmds:?}: input reached the view");
-            assert!(w.app.modal_up, "{cmds:?}: the dialog stays up");
+            assert!(w.app.slots.modal_up, "{cmds:?}: the dialog stays up");
         }
     }
 
@@ -3231,11 +3231,11 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let [w, h] = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
-            assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.geo.mdi_area.width(), want, "dpi {dpi}: {:?}", app.geo.mdi_area);
+            assert_eq!(app.geo.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.geo.mdi_area);
         }
         dpi::set(96);
     }
@@ -3250,10 +3250,10 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let [w, h] = first_run_client([1000.0, 566.0], dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
-            let got = (app.mdi_area.width(), app.mdi_area.height());
+            let got = (app.geo.mdi_area.width(), app.geo.mdi_area.height());
             assert!(got.0 >= dpi::s(docking::MDI_MIN_PT) - 1.0, "dpi {dpi}: {got:?} is under the documents' minimum");
             assert!((got.0 - want).abs() <= 1.0 && got.1 > 0.0, "dpi {dpi}: {got:?} against {want}");
         }
@@ -3271,7 +3271,7 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let first = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(first[0], first[1]), vec![vec![]; 4]);
             for _ in 0..4 {
@@ -3279,8 +3279,8 @@ mod window_tests {
                 raw.viewports.insert(raw.viewport_id, egui::ViewportInfo { maximized: Some(true), ..Default::default() });
                 let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
             }
-            assert_eq!(app.mdi_area.width(), want, "dpi {dpi}: {:?}", app.mdi_area);
-            assert_eq!(app.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.mdi_area);
+            assert_eq!(app.geo.mdi_area.width(), want, "dpi {dpi}: {:?}", app.geo.mdi_area);
+            assert_eq!(app.geo.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.geo.mdi_area);
         }
         dpi::set(96);
     }
@@ -3296,7 +3296,7 @@ mod window_tests {
             for _ in 0..4 {
                 frames_held(&mut app, &ctx, Vec2::new(1280.0, 720.0), vec![vec![]], egui::Modifiers::NONE);
             }
-            assert!(app.mdi_area.width() >= dpi::s(docking::MDI_MIN_PT) - 1.0, "{dpi_step} dpi: {:?}", app.mdi_area);
+            assert!(app.geo.mdi_area.width() >= dpi::s(docking::MDI_MIN_PT) - 1.0, "{dpi_step} dpi: {:?}", app.geo.mdi_area);
         }
         dpi::set(96);
     }
@@ -3318,7 +3318,7 @@ mod window_tests {
         assert!(!app.store.view.contains_key("Workspace/ParamBar/IsVisible"), "an old file's key is dropped");
         // The first thing under the ribbon's strip is the MDI area (the merge bar is off).
         let top = PanelState::load(&ctx, egui::Id::new("fv_under_ribbon")).expect("the strip").rect.bottom();
-        assert!((app.mdi_area.top() - top).abs() < 12.0, "MDI area {:?} under the strip at {top}", app.mdi_area);
+        assert!((app.geo.mdi_area.top() - top).abs() < 12.0, "MDI area {:?} under the strip at {top}", app.geo.mdi_area);
     }
 
     /// The document tabs sit in the MDI area: under the ribbon and
@@ -3330,11 +3330,11 @@ mod window_tests {
         let mut app = demo(&[]);
         frames(&mut app, &ctx, Vec2::new(1320.0, 860.0), vec![vec![]; 3]);
         assert!(egui::containers::panel::PanelState::load(&ctx, egui::Id::new("parambar")).is_none(), "no parameters bar (#319)");
-        let tab = app.doc_tab_rects[0];
+        let tab = app.geo.doc_tab_rects[0];
         let ribbon = PanelState::load(&ctx, egui::Id::new("top")).map(|p| p.rect.bottom()).unwrap_or(0.0);
         assert!(tab.top() >= ribbon, "tab {tab:?} under the ribbon ({ribbon})");
         // The panes beside it (the frequency diagram docks below it).
-        let diagrams = app.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
+        let diagrams = app.geo.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(_, r)| r.left()).fold(f32::MAX, f32::min);
         assert!(tab.right() < diagrams, "tab {tab:?} left of the diagrams at {diagrams}");
     }
 
@@ -3346,7 +3346,7 @@ mod window_tests {
     fn diagram_panes_float_redock_and_auto_hide() {
         use docking::Place;
         let mut w = Win::new();
-        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
+        let canvas = |w: &Win| w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
         let double = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -3356,17 +3356,17 @@ mod window_tests {
         };
         let docked = canvas(&w).expect("the vector pane is drawn");
         double(&mut w, Pos2::new(docked.left() + 60.0, docked.top() - 10.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         let floating = canvas(&w).expect("drawn in its window");
         double(&mut w, Pos2::new(floating.left() + 60.0, floating.top() - 10.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "a double-click on the floating caption redocks");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "a double-click on the floating caption redocks");
         // Pin: the strip on the right; hover its first button 400 ms.
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
         assert!(canvas(&w).is_none(), "pinned away");
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(10);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.idle(14);
         assert!(canvas(&w).is_some(), "drawn over the content");
     }
@@ -3379,7 +3379,7 @@ mod window_tests {
     fn a_floating_pane_is_no_dialog() {
         use docking::Place;
         let mut w = Win::new();
-        let canvas = |w: &Win| w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
+        let canvas = |w: &Win| w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
         let docked = canvas(&w).expect("the vector pane is drawn");
         let at = Pos2::new(docked.left() + 60.0, docked.top() - 10.0);
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, modifiers: Default::default(), pressed };
@@ -3387,8 +3387,8 @@ mod window_tests {
         w.run(vec![ev(true), ev(false)]);
         w.run(vec![ev(true), ev(false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        assert!(!w.app.modal_up, "a floating pane is no dialog");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
+        assert!(!w.app.slots.modal_up, "a floating pane is no dialog");
         let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
         // The view takes input beside the window.
         let free = [Pos2::new(700.0, 470.0), Pos2::new(700.0, 330.0), Pos2::new(420.0, 470.0), Pos2::new(560.0, 330.0), Pos2::new(250.0, 600.0)]
@@ -3400,20 +3400,20 @@ mod window_tests {
         assert_ne!(w.view_state(), before, "input reaches the view at {free:?} (window {win:?})");
         // A press on the window's caption, tab strip or toolbar over the
         // view leaves the focus off the view.
-        let tab = w.app.pane_tab_rects.iter().map(|(_, r)| r.center()).next().expect("the tab strip");
+        let tab = w.app.geo.pane_tab_rects.iter().map(|(_, r)| r.center()).next().expect("the tab strip");
         let toolbar = Pos2::new(win.right() - 12.0, win.center().y);
         let caption = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.press(egui::PointerButton::Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
         for (what, p) in [("tab strip", tab), ("toolbar", toolbar)] {
             w.press(egui::PointerButton::Primary, p, p);
-            assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "{what}: the press leaves the focus on the pane");
+            assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "{what}: the press leaves the focus on the pane");
         }
         // The same from the view's focus: the window's caption takes it.
         w.press(egui::PointerButton::Primary, free, free);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.press(egui::PointerButton::Primary, caption, caption);
-        assert_ne!(w.app.copy_focus, app::CopyFocus::View);
+        assert_ne!(w.app.chrome.copy_focus, app::CopyFocus::View);
     }
 
     /// A docked pane's caption drag floats it once the pointer is past the
@@ -3431,7 +3431,7 @@ mod window_tests {
             let fresh = || {
                 let mut w = Win::new();
                 w.idle(3);
-                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+                let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
                 (w, pane)
             };
             // The press on the caption body, 60 px in from the pane's left.
@@ -3441,13 +3441,13 @@ mod window_tests {
             assert_eq!(w.run(vec![ev(at, true)]), Move, "{dpi}: the press arms the drag: move cursor");
             // Up to the distance: still docked, still armed.
             assert_eq!(w.run(vec![egui::Event::PointerMoved(at + Vec2::new(reach, 0.0))]), Move);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: {reach} px is not past the distance");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: {reach} px is not past the distance");
             // One more px, the pointer still over the pane: it floats.
             let to = at + Vec2::new(reach + 1.0, 0.0);
-            assert!(w.app.dock_rects.at(PaneId::VECTOR).is_some_and(|r| r.contains(to)));
+            assert!(w.app.geo.dock_rects.at(PaneId::VECTOR).is_some_and(|r| r.contains(to)));
             assert_eq!(w.run(vec![egui::Event::PointerMoved(to)]), Move, "{dpi}: the cursor goes on while dragging");
             w.idle(1);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: past the drag distance");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: past the drag distance");
             assert_eq!(w.run(vec![egui::Event::PointerMoved(to + Vec2::new(3.0, 3.0))]), Move, "{dpi}: moving the floated pane");
             w.run(vec![ev(to, false)]);
             w.idle(3);
@@ -3458,10 +3458,10 @@ mod window_tests {
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true)]);
             w.run(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, reach))]);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
             w.run(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, reach + 1.0))]);
             w.idle(1);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: down past the distance");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "{dpi}: down past the distance");
             // The caption's buttons (close at 11 px from the right edge, pin
             // at 26) never start a drag, however far the pointer goes.
             for from_right in [11.0, 26.0] {
@@ -3472,7 +3472,7 @@ mod window_tests {
                 for k in 1..=6 {
                     w.run(vec![egui::Event::PointerMoved(btn + Vec2::new(-20.0 * k as f32, 3.0 * k as f32))]);
                 }
-                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: a drag from the button at {from_right} did not float it");
+                assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "{dpi}: a drag from the button at {from_right} did not float it");
             }
         }
         dpi::set(96);
@@ -3490,12 +3490,12 @@ mod window_tests {
             dpi::set(dpi);
             let fresh = || {
                 let mut w = Win::new();
-                w.app.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
+                w.app.dock.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
                 w.idle(3);
                 // Away from the screen's edges, room to shrink and grow.
-                w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
+                w.app.dock.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(70.0, 70.0), Vec2::new(820.0, 640.0)));
                 w.idle(3);
-                let r = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
+                let r = w.app.dock.docks[PaneId::VECTOR].float_rect.unwrap();
                 (w, r)
             };
             let shown = |w: &Win| w.ctx.memory(|m| m.area_rect(views::floating_pane_layer(w.app.insts[PaneId::VECTOR].uid).id)).expect("the window");
@@ -3508,11 +3508,11 @@ mod window_tests {
             for k in 1..=8 {
                 w.run(vec![egui::Event::PointerMoved(at + Vec2::new(9.0 * k as f32, 5.0 * k as f32))]);
                 assert_eq!(shown(&w), r, "{dpi}: step {k}: the window does not jitter");
-                assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(r), "{dpi}: step {k}: float_rect");
+                assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, Some(r), "{dpi}: step {k}: float_rect");
             }
             w.run(vec![ev(at + Vec2::new(72.0, 40.0), false)]);
             w.idle(2);
-            assert_eq!((shown(&w), w.app.docks[PaneId::VECTOR].float_rect), (r, Some(r)), "{dpi}: after the body drag");
+            assert_eq!((shown(&w), w.app.dock.docks[PaneId::VECTOR].float_rect), (r, Some(r)), "{dpi}: after the body drag");
             // The edges and corners: (grab point, which sides follow the pointer).
             let d = Vec2::new(-37.0, -23.0);
             type Grab = fn(Rect) -> Pos2;
@@ -3542,7 +3542,7 @@ mod window_tests {
                     if rt { want.max.x += d.x }
                     if t { want.min.y += d.y }
                     if b { want.max.y += d.y }
-                    let got = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
+                    let got = w.app.dock.docks[PaneId::VECTOR].float_rect.unwrap();
                     let close = |a: Rect, b: Rect| (a.min - b.min).abs().max_elem() <= 1.5 && (a.max - b.max).abs().max_elem() <= 1.5;
                     assert!(close(got, want), "{dpi}: {name} by {d:?}: {r:?} -> {got:?}, wanted {want:?}");
                     assert!(close(shown(&w), got), "{dpi}: {name}: the window follows float_rect: {:?} vs {got:?}", shown(&w));
@@ -3560,7 +3560,7 @@ mod window_tests {
                 }
                 w.run(vec![ev(at + far, false)]);
                 w.idle(3);
-                let got = w.app.docks[PaneId::VECTOR].float_rect.unwrap();
+                let got = w.app.dock.docks[PaneId::VECTOR].float_rect.unwrap();
                 if far.x != 0.0 {
                     assert_eq!((got.max.x, got.min.y, got.max.y), (r.max.x, r.min.y, r.max.y), "{dpi}: left past the minimum: the right edge stays: {got:?}");
                     assert!(got.width() >= 200.0 && got.width() < r.width(), "{dpi}: shrunk to the minimum: {got:?}");
@@ -3584,7 +3584,7 @@ mod window_tests {
                 for f in 0..6 {
                     w.run(vec![]);
                     assert_eq!(shown(&w).max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: the right edge stays");
-                    assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
+                    assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.unwrap().max.x, r.max.x, "{dpi}: {name}: held still, frame {f}: float_rect");
                 }
             }
         }
@@ -3599,7 +3599,7 @@ mod window_tests {
         use egui::CursorIcon::Move;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Secondary, pressed, modifiers: Default::default() };
         let mut w = Win::new();
-        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
         let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true)]);
@@ -3608,11 +3608,11 @@ mod window_tests {
         }
         w.run(vec![ev(at + Vec2::new(60.0, 0.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "a right-drag floats nothing");
-        w.app.pane_menu = None;
-        w.app.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "a right-drag floats nothing");
+        w.app.dock.pane_menu = None;
+        w.app.dock.docks[PaneId::VECTOR].double_click(Pos2::ZERO);
         w.idle(3);
-        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
+        let win = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("floating");
         let at = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true)]);
@@ -3621,7 +3621,7 @@ mod window_tests {
         }
         w.run(vec![ev(at + Vec2::new(60.0, 5.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(win), "a right-drag moves no window");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, Some(win), "a right-drag moves no window");
     }
 
     /// The new drag rule leaves the other captions alone (#90): a floating
@@ -3635,37 +3635,37 @@ mod window_tests {
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // Slid out.
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out);
-        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out);
+        let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let at = Pos2::new(area.left() + 60.0, area.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         assert_ne!(w.run(vec![ev(at, true)]), Move, "a slid-out caption keeps the arrow");
         w.run(vec![egui::Event::PointerMoved(at + Vec2::new(30.0, 10.0))]);
         w.run(vec![ev(at + Vec2::new(30.0, 10.0), false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide, "no float from a drag");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::AutoHide, "no float from a drag");
         // Floating: a click (press and release in place) changes nothing,
         // the press shows the move cursor.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("drawn");
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("drawn");
         let dbl = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.run(vec![egui::Event::PointerMoved(dbl)]);
         w.run(vec![ev(dbl, true), ev(dbl, false)]);
         w.run(vec![ev(dbl, true), ev(dbl, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
+        let win = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("floating");
         let at = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         assert_eq!(w.run(vec![ev(at, true)]), Move);
         w.run(vec![ev(at, false)]);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(win), "a click moves nothing");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, Some(win), "a click moves nothing");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
     }
 
     /// An auto-hidden group slid out by hovering its strip button stays
@@ -3684,29 +3684,29 @@ mod window_tests {
             let case = format!("{unit:?} {spot:?}");
             let mut w = Win::new();
             if let Some(spot) = spot {
-                w.app.docks[unit].spot = spot;
+                w.app.dock.docks[unit].spot = spot;
                 w.idle(2);
             }
-            w.app.docks[unit].pin();
+            w.app.dock.docks[unit].pin();
             w.idle(2);
-            let strip = w.app.dock_strips.at(unit).unwrap_or_else(|| panic!("{case}: its strip"));
+            let strip = w.app.geo.dock_strips.at(unit).unwrap_or_else(|| panic!("{case}: its strip"));
             // The top strip lies under the caption's glass and the pane
             // slides out over it, from the window's top: the pane
             // covers its buttons, so the hover ends once it is out.
-            let top = w.app.docks.edge(unit) == docking::Edge::Top;
+            let top = w.app.dock.docks.edge(unit) == docking::Edge::Top;
             let area = |w: &Win| w.ctx.memory(|m| m.area_rect(egui::Id::new(("fv_slide", unit))));
             // On the first button.
-            let on = w.app.strip_hits[unit].buttons[0].center();
+            let on = w.app.geo.strip_hits[unit].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(on)]);
             let mut first = None;
             for k in 0..80 {
                 w.run(vec![]);
-                let d = w.app.docks[unit];
+                let d = w.app.dock.docks[unit];
                 assert!(d.on_button() || (top && d.out), "{case}: frame {k}: the button lost its hover: layer {:?} at {on:?}", w.ctx.layer_id_at(on));
                 if d.out {
                     first.get_or_insert(k);
                     // The pane keeps to its rect: the strip stays uncovered.
-                    let (a, r) = (area(&w).expect("the slid-out pane"), w.app.dock_areas.at(unit).expect("its rect"));
+                    let (a, r) = (area(&w).expect("the slid-out pane"), w.app.geo.dock_areas.at(unit).expect("its rect"));
                     assert!(r.expand(0.5).contains_rect(a) && (top || !a.intersects(strip.shrink(0.5))), "{case}: frame {k}: area {a:?}, rect {r:?}, strip {strip:?}");
                 } else {
                     assert!(first.is_none(), "{case}: frame {k}: it went back while the button was hovered");
@@ -3718,15 +3718,15 @@ mod window_tests {
             let first = first.unwrap_or_else(|| panic!("{case}: the hover slid it out"));
             assert!(first * 50 <= 600, "{case}: out after {} ms", first * 50);
             // Into the pane: still out; then away from both: it slides back.
-            let rect = w.app.dock_areas.at(unit).expect("its rect");
+            let rect = w.app.geo.dock_areas.at(unit).expect("its rect");
             w.run(vec![egui::Event::PointerMoved(rect.center())]);
             w.idle(30);
-            assert!(w.app.docks[unit].out, "{case}: the pointer in the pane keeps it out");
-            let view = w.app.view_rects.expect("the view").0.shrink(10.0);
+            assert!(w.app.dock.docks[unit].out, "{case}: the pointer in the pane keeps it out");
+            let view = w.app.geo.view_rects.expect("the view").0.shrink(10.0);
             let away = [view.left_top(), view.right_top(), view.left_bottom(), view.right_bottom()].into_iter().find(|&q| !rect.contains(q) && !strip.contains(q)).expect("a point off both");
             w.run(vec![egui::Event::PointerMoved(away)]);
             for _ in 0..30 {
-                if !w.app.docks[unit].out {
+                if !w.app.dock.docks[unit].out {
                     break;
                 }
                 w.run(vec![]);
@@ -3734,17 +3734,17 @@ mod window_tests {
             // Sliding in, back on the button: hovered at once, out again
             // (not under the top pane, which covers it).
             w.idle(3);
-            assert!(!w.app.docks[unit].out && w.app.docks[unit].slide > 0.0, "{case}: sliding in");
+            assert!(!w.app.dock.docks[unit].out && w.app.dock.docks[unit].slide > 0.0, "{case}: sliding in");
             if !top {
                 w.run(vec![egui::Event::PointerMoved(on)]);
-                assert!(w.app.docks[unit].on_button(), "{case}: the button is hovered while the pane slides in");
+                assert!(w.app.dock.docks[unit].on_button(), "{case}: the button is hovered while the pane slides in");
                 w.idle(20);
-                assert!(w.app.docks[unit].out, "{case}: the hover slid it out again");
+                assert!(w.app.dock.docks[unit].out, "{case}: the hover slid it out again");
             }
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(30);
-            let pane = w.app.dock_areas.at(unit);
-            assert!(!w.app.docks[unit].out && pane.is_none(), "{case}: away from both it slid back ({pane:?})");
+            let pane = w.app.geo.dock_areas.at(unit);
+            assert!(!w.app.dock.docks[unit].out && pane.is_none(), "{case}: away from both it slid back ({pane:?})");
         }
     }
 
@@ -3756,7 +3756,7 @@ mod window_tests {
     fn auto_hide_wakes_only_for_its_slide_and_timers() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
         // One frame with `events`, then frames only as asked, for `secs`;
         // the frames' times and delays.
@@ -3768,7 +3768,7 @@ mod window_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: std::mem::take(&mut events), ..Default::default() };
                 let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                 let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
-                log.push((t - start, w.app.docks[PaneId::VECTOR].out, w.app.docks[PaneId::VECTOR].slide, delay));
+                log.push((t - start, w.app.dock.docks[PaneId::VECTOR].out, w.app.dock.docks[PaneId::VECTOR].slide, delay));
                 // The delay less the frame time egui expects (a 60 Hz
                 // display): the next frame comes that much later.
                 t += (delay + 1.0 / 60.0).min(10.0);
@@ -3776,7 +3776,7 @@ mod window_tests {
             log
         };
         // On the button: out at 400 ms, with no frames between.
-        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         let log = run(&mut w, vec![egui::Event::PointerMoved(button)], 0.6);
         let open = log.iter().find(|f| f.1).expect("the hover slid it out");
         assert!((0.4..0.45).contains(&open.0), "out at {:.3} s: {log:?}", open.0);
@@ -3788,7 +3788,7 @@ mod window_tests {
         assert!(resting.iter().skip(1).all(|f| f.3 > 0.1), "no 16 ms frames at rest: {log:?}");
         assert!(log.len() < 12 + 6, "frames in 3 s: {}", log.len());
         // Away from both: back at the next check, within 700 ms.
-        let view = w.app.view_rects.expect("the view").0;
+        let view = w.app.geo.view_rects.expect("the view").0;
         let log = run(&mut w, vec![egui::Event::PointerMoved(view.left_bottom() + Vec2::new(20.0, -20.0))], 1.5);
         let back = log.iter().find(|f| !f.1).expect("it slid back");
         assert!(back.0 <= 0.75, "back at {:.3} s: {log:?}", back.0);
@@ -3804,13 +3804,13 @@ mod window_tests {
     fn a_focused_slid_out_pane_stays_out() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out vector diagram");
-        let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out vector diagram");
+        let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         let press = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -3818,14 +3818,14 @@ mod window_tests {
             w.run(vec![ev(false)]);
         };
         press(&mut w, canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(90);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
         press(&mut w, away);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.docks[PaneId::VECTOR].slide == 0.0, "the focus gone, it slid back");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out && w.app.dock.docks[PaneId::VECTOR].slide == 0.0, "the focus gone, it slid back");
     }
 
     /// A press on the strip button gives the pane the focus (clicked out,
@@ -3836,29 +3836,29 @@ mod window_tests {
     fn a_pane_clicked_out_holds_the_focus_until_it_hides() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
-        let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
+        let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(on), ev(on, true), ev(on, false)]);
         w.idle(2);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the click slid it out at once");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the click slid it out at once");
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(90);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
         // Pinned to its edge and back: hidden, the focus is gone.
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "the focus left the hidden pane");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "the focus left the hidden pane");
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "no focus: away, it slid back");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "no focus: away, it slid back");
     }
 
     /// The slid-out pane only slides: from its first frame out it is
@@ -3867,16 +3867,16 @@ mod window_tests {
     fn a_sliding_pane_is_opaque_from_its_first_frame() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.app.docks[PaneId::VECTOR].out = true;
+        w.app.dock.docks[PaneId::VECTOR].out = true;
         let (mut seen, mut out_frames) = (0, 0);
         for k in 0..14 {
             let t = w.ctx.input(|i| i.time) + 0.016;
-            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: if k == 0 { vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())] } else { vec![] }, ..Default::default() };
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: if k == 0 { vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())] } else { vec![] }, ..Default::default() };
             let app = &mut w.app;
             let out = w.ctx.run(raw, |ctx| app.frame_ui(ctx));
-            let Some(rect) = w.app.dock_areas.at(PaneId::VECTOR) else { continue };
+            let Some(rect) = w.app.geo.dock_areas.at(PaneId::VECTOR) else { continue };
             out_frames += 1;
             let fill = w.ctx.style().visuals.panel_fill;
             // The pane's background: the shape filling its rect.
@@ -3900,11 +3900,11 @@ mod window_tests {
         use docking::{Edge, Spot};
         let mut w = Win::new();
         // The frequency diagram on the left edge, clear of the slid-out vector pane.
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let away = w.app.view_rects.expect("the view").0.center();
-        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let away = w.app.geo.view_rects.expect("the view").0.center();
+        let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
         let press = |w: &mut Win, at: Pos2, button| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -3913,21 +3913,21 @@ mod window_tests {
         };
         let freq = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram docked");
         for button in [egui::PointerButton::Primary, egui::PointerButton::Secondary] {
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
             let v = canvas(&w, app::PaneId::VECTOR).expect("the slid-out vector diagram");
-            assert!(w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and the frequency diagram clear of the pane");
+            assert!(w.app.geo.dock_areas.at(PaneId::VECTOR).is_some_and(|a| !a.contains(away) && !a.contains(freq.center())), "away and the frequency diagram clear of the pane");
             press(&mut w, Pos2::new(v.left() + 60.0, v.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(60);
-            assert!(w.app.docks[PaneId::VECTOR].out, "{button:?}: its caption pressed, it stays out");
+            assert!(w.app.dock.docks[PaneId::VECTOR].out, "{button:?}: its caption pressed, it stays out");
             // The frequency diagram's caption: the focus goes there.
             press(&mut w, Pos2::new(freq.left() + 60.0, freq.top() - 10.0), button);
             w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::PointerMoved(away)]);
             w.idle(30);
-            assert!(!w.app.docks[PaneId::VECTOR].out, "{button:?}: another caption pressed, it slid back");
+            assert!(!w.app.dock.docks[PaneId::VECTOR].out, "{button:?}: another caption pressed, it slid back");
         }
     }
 
@@ -3937,11 +3937,11 @@ mod window_tests {
     fn a_group_hidden_while_out_shows_in_its_strip() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out);
+        assert!(w.app.dock.docks[PaneId::VECTOR].out);
         let shown: Vec<app::PaneId> = [app::PaneId::VECTOR, app::PaneId::CIRCLE, app::PaneId::DIFFERENTIAL].into_iter().filter(|&p| w.app.panes.visible(p)).collect();
         // (The ribbon's toggle does not hide an auto-hidden pane: closed here
         // as the pane's caption does.)
@@ -3952,8 +3952,8 @@ mod window_tests {
         for &p in &shown {
             w.app.panes.set(p, true);
         }
-        w.run(vec![egui::Event::PointerMoved(w.app.view_rects.expect("the view").0.center())]);
-        let d = w.app.docks[PaneId::VECTOR];
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.view_rects.expect("the view").0.center())]);
+        let d = w.app.dock.docks[PaneId::VECTOR];
         assert!(!d.out && d.slide == 0.0, "in its strip: {d:?}");
     }
 
@@ -3970,13 +3970,13 @@ mod window_tests {
         let (screen, cap) = (Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0)), ribbon::caption_h());
         for edge in Edge::ALL {
             let mut w = Win::new();
-            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
             w.idle(2);
-            let base = w.app.dock_client;
-            w.app.docks[PaneId::VECTOR].pin();
+            let base = w.app.geo.dock_client;
+            w.app.dock.docks[PaneId::VECTOR].pin();
             w.idle(2);
-            let strip = w.app.dock_strips.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: its strip"));
-            let after = w.app.dock_client;
+            let strip = w.app.geo.dock_strips.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: its strip"));
+            let after = w.app.geo.dock_client;
             match edge {
                 Edge::Right => {
                     assert_eq!((strip.right(), strip.top(), strip.bottom(), strip.width()), (screen.right(), cap, screen.bottom(), 23.0), "{edge:?}: {strip:?}");
@@ -3998,10 +3998,10 @@ mod window_tests {
             // Out: the pane against its strip, over the whole extent along it,
             // from below the caption row (not from the window's top: its
             // caption's buttons would lie under the window's).
-            let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+            let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(button)]);
             w.idle(30);
-            let pane = w.app.dock_areas.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: slid out"));
+            let pane = w.app.geo.dock_areas.at(PaneId::VECTOR).unwrap_or_else(|| panic!("{edge:?}: slid out"));
             match edge {
                 Edge::Right => assert_eq!((pane.right(), pane.top(), pane.bottom()), (strip.left(), cap, screen.bottom()), "{edge:?}: {pane:?}"),
                 Edge::Left => assert_eq!((pane.left(), pane.top(), pane.bottom()), (strip.right(), cap, screen.bottom()), "{edge:?}: {pane:?}"),
@@ -4021,9 +4021,9 @@ mod window_tests {
         let screen = Vec2::new(1320.0, 860.0);
         for edge in [Edge::Right, Edge::Top] {
             let mut w = Win::new();
-            w.app.own_caption = true;
-            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
-            w.app.docks[PaneId::VECTOR].pin();
+            w.app.chrome.own_caption = true;
+            w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.dock.docks[PaneId::VECTOR].pin();
             w.idle(3);
             for y in [2.0, 15.0, ribbon::caption_h() - 3.0] {
                 for dx in [2.0, 10.0] {
@@ -4049,9 +4049,9 @@ mod window_tests {
         use docking::{Edge, Spot};
         let screen = Vec2::new(1320.0, 860.0);
         let mut w = Win::new();
-        w.app.own_caption = true;
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.chrome.own_caption = true;
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         // The strip is 23 px wide and the three buttons 3 bw together: the free space ends at W - 3 bw (the buttons
@@ -4082,7 +4082,7 @@ mod window_tests {
         for d in [96u32, 158] {
             dpi::set(d);
             let mut w = Win::new();
-            w.app.own_caption = true;
+            w.app.chrome.own_caption = true;
             w.idle(3);
             let cap = ribbon::caption_h();
             let cmds = |w: &mut Win, frames: Vec<Vec<egui::Event>>| {
@@ -4127,26 +4127,26 @@ mod window_tests {
     fn an_auto_hidden_tabbed_group_has_a_button_per_tab_and_hovering_one_brings_its_pane() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let buttons = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        let buttons = w.app.geo.strip_hits[PaneId::VECTOR].buttons.clone();
         assert!(buttons.len() >= 2, "a button per tab: {buttons:?}");
         assert!(buttons.iter().all(|r| r.height() > 80.0), "each as long as its name: {buttons:?}");
         assert!(buttons.windows(2).all(|b| (b[0].bottom() - b[1].top()).abs() < 0.5), "one after the other");
         assert!((buttons[0].top() - (ribbon::caption_h() + 4.0)).abs() < 0.5, "from 4 px under the caption row: {:?}", buttons[0]);
-        let shown = |w: &Win| w.app.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(p, _)| *p).collect::<Vec<_>>();
+        let shown = |w: &Win| w.app.geo.pane_canvas.iter().filter(|(p, _)| *p != app::PaneId::FREQUENCY).map(|(p, _)| *p).collect::<Vec<_>>();
         assert!(shown(&w).is_empty(), "in its strip nothing of it is drawn");
         // A background tab's button: its pane in front, alone in the pane.
-        let front = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
+        let front = w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR));
         let hovered = *buttons.last().unwrap();
         w.run(vec![egui::Event::PointerMoved(hovered.center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out);
-        let now = w.app.panes.front(w.app.docks.members(PaneId::VECTOR));
+        assert!(w.app.dock.docks[PaneId::VECTOR].out);
+        let now = w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR));
         assert_ne!(now, front, "the hovered button's pane came to the front");
-        assert!(w.app.pane_tab_rects.is_empty(), "no tab strip in the slid-out pane: {:?}", w.app.pane_tab_rects);
+        assert!(w.app.geo.pane_tab_rects.is_empty(), "no tab strip in the slid-out pane: {:?}", w.app.geo.pane_tab_rects);
         assert!(shown(&w).iter().all(|&p| Some(p) == now), "only the front pane is drawn: {:?}", shown(&w));
-        let after = w.app.strip_hits[PaneId::VECTOR].buttons.clone();
+        let after = w.app.geo.strip_hits[PaneId::VECTOR].buttons.clone();
         assert_eq!(after.len(), buttons.len());
         assert!(buttons.iter().zip(&after).all(|(a, b)| (a.top() - b.top()).abs() < 0.5 && (a.height() - b.height()).abs() < 0.5), "the buttons did not move: {buttons:?} {after:?}");
     }
@@ -4158,17 +4158,17 @@ mod window_tests {
     fn a_slid_out_pane_has_a_divider_that_resizes_it_and_holds_it_out() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let (pane, div) = (w.app.dock_areas.at(PaneId::VECTOR).expect("its rect"), w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider"));
+        let (pane, div) = (w.app.geo.dock_areas.at(PaneId::VECTOR).expect("its rect"), w.app.geo.dock_dividers.at(PaneId::VECTOR).expect("its divider"));
         assert_eq!((div.right(), div.width(), div.top(), div.bottom()), (pane.left(), docking::DIVIDER_PX, pane.top(), pane.bottom()), "against the pane on the side facing the view: {div:?} {pane:?}");
         // The pointer on the divider alone: still out through the checks.
         w.run(vec![egui::Event::PointerMoved(div.center())]);
         w.idle(40);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the divider counts as inside");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the divider counts as inside");
         // Dragged, it resizes the pane; the size stays for the next time.
         let before = pane.width();
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -4180,28 +4180,28 @@ mod window_tests {
         w.idle(2);
         w.run(vec![ev(to, false)]);
         w.idle(3);
-        let wider = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
+        let wider = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
         assert!((wider - before - 120.0).abs() <= 2.0, "wider by the drag: {before} → {wider}");
         w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 400.0))]);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out);
-        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out);
+        let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let again = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
+        let again = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("its rect").width();
         assert!((again - wider).abs() <= 1.0, "the size stays: {wider} → {again}");
         // A visible tooltip of the pane holds it out with the pointer away
         // (the anchor the tips module records for the check).
-        let inside = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect").shrink(20.0);
+        let inside = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("its rect").shrink(20.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 400.0))]);
         for _ in 0..40 {
             let pass = w.ctx.cumulative_pass_nr();
             w.ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (inside, pass)));
             w.run(vec![]);
         }
-        assert!(w.app.docks[PaneId::VECTOR].out, "its tooltip holds it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "its tooltip holds it out");
         w.idle(40);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "the tooltip gone, it slides back");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "the tooltip gone, it slides back");
     }
 
     /// The ribbon's pane toggle on an auto-hidden group (#64): the ribbon button never checks for it, slid out or not;
@@ -4213,49 +4213,49 @@ mod window_tests {
         use docking::Place;
         let mut w = Win::new();
         assert!(w.app.pane_checked(app::Pane::Vector), "docked, its button is checked");
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let away = w.app.view_rects.expect("the view").0.center();
+        let away = w.app.geo.view_rects.expect("the view").0.center();
         w.run(vec![egui::Event::PointerMoved(away)]);
         assert!(!w.app.pane_checked(app::Pane::Vector) && !w.app.pane_checked(app::Pane::Differential), "auto-hidden, its buttons do not check");
         assert!(w.app.pane_checked(app::Pane::Frequency), "a docked pane's still does");
         // In its strip: the toggle slides it out, the check takes it back.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(3);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the toggle slid it out");
-        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == Place::AutoHide, "not closed, not docked");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the toggle slid it out");
+        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.dock.docks[PaneId::VECTOR].place == Place::AutoHide, "not closed, not docked");
         assert!(!w.app.pane_checked(app::Pane::Vector), "slid out, still unchecked");
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "taken back by the next check");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "taken back by the next check");
         // The pointer on the pane keeps it out.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(4);
-        let rect = w.app.dock_areas.at(PaneId::VECTOR).expect("its rect");
+        let rect = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("its rect");
         w.run(vec![egui::Event::PointerMoved(rect.center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the pointer in the pane holds it");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the pointer in the pane holds it");
         // Out, toggled again: still out, still in its strip afterwards.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Vector));
         w.idle(3);
-        assert!(w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR));
+        assert!(w.app.dock.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "back in its strip, open");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "back in its strip, open");
         // The real click on the ribbon's button, the pane out from a hover:
         // taken back with the pointer left on the ribbon.
-        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(20);
-        assert!(w.app.docks[PaneId::VECTOR].out, "hovered out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "hovered out");
         let ribbon = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row: on the ribbon, on no button
         w.press(egui::PointerButton::Primary, ribbon, ribbon);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "taken back with the pointer on the ribbon");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out && w.app.panes.visible(app::PaneId::VECTOR), "taken back with the pointer on the ribbon");
         // A tab of the group other than the front one: shown in front.
         w.app.dispatch(app::Command::TogglePane(app::Pane::Differential));
         w.idle(3);
-        assert!(w.app.docks[PaneId::VECTOR].out);
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::DIFFERENTIAL), "the toggled pane in front");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out);
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(app::PaneId::DIFFERENTIAL), "the toggled pane in front");
     }
 
     /// Toggled out from a hover, the pane is taken back with frames only as
@@ -4265,7 +4265,7 @@ mod window_tests {
     fn a_toggled_out_pane_is_taken_back_by_the_timer_alone() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
         let run = |w: &mut Win, events: Vec<egui::Event>, secs: f64| {
             let (start, mut events) = (w.ctx.input(|i| i.time) + 0.05, events);
@@ -4275,20 +4275,20 @@ mod window_tests {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0))), time: Some(t), events: std::mem::take(&mut events), ..Default::default() };
                 let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
                 let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map_or(f64::INFINITY, |v| v.repaint_delay.as_secs_f64());
-                log.push((t - start, w.app.docks[PaneId::VECTOR].out));
+                log.push((t - start, w.app.dock.docks[PaneId::VECTOR].out));
                 t += (delay + 1.0 / 60.0).min(10.0);
             }
             log
         };
-        let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         run(&mut w, vec![egui::Event::PointerMoved(button)], 1.0);
-        assert!(w.app.docks[PaneId::VECTOR].out);
+        assert!(w.app.dock.docks[PaneId::VECTOR].out);
         let at = Pos2::new(240.0, ribbon::caption_h() + 1.0 + 130.0); // the captions row, on no button
         let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let log = run(&mut w, vec![egui::Event::PointerMoved(at), ev(true), ev(false)], 2.0);
         assert!(log[0].1, "still out right after the press (the toggle shows it, never hides it): {log:?}");
         assert!(log.iter().any(|f| !f.1), "taken back within 2 s: {log:?}");
-        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == docking::Place::AutoHide, "still open and auto-hidden");
+        assert!(w.app.panes.visible(app::PaneId::VECTOR) && w.app.dock.docks[PaneId::VECTOR].place == docking::Place::AutoHide, "still open and auto-hidden");
     }
 
     /// A strip press gives the pane window the focus, the one focus there
@@ -4299,28 +4299,28 @@ mod window_tests {
     fn a_pane_focus_takes_the_keys_and_copy_from_the_view() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        let view = w.app.view_rects.expect("the view").0;
+        let view = w.app.geo.view_rects.expect("the view").0;
         let at = view.left_top() + Vec2::new(300.0, 60.0);
         w.press(egui::PointerButton::Primary, at, at);
         let b1 = |w: &Win| w.app.active_doc().unwrap().main_cursor;
         let before = b1(&w);
         w.key(egui::Key::ArrowRight);
         assert_ne!(b1(&w), before, "the view has the keys");
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         let ev = |pressed| egui::Event::PointerButton { pos: on, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(on), ev(true)]);
         w.idle(1);
-        assert!(w.app.docks[PaneId::VECTOR].out, "out on the press");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "out on the press");
         w.run(vec![ev(false)]);
         w.idle(14);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR));
         let before = b1(&w);
         w.key(egui::Key::ArrowRight);
         assert_eq!(b1(&w), before, "the pane has the keys");
         w.app.dispatch(app::Command::Copy);
-        let canvas = w.app.pane_canvas.iter().rev().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
+        let canvas = w.app.geo.pane_canvas.iter().rev().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
         assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)), "the pane's diagram");
         assert_eq!(w.app.clip.get(), None, "no document");
     }
@@ -4331,13 +4331,13 @@ mod window_tests {
     fn the_focus_follows_a_pane_into_another_group() {
         use docking::Spot;
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
+        let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
         w.press(egui::PointerButton::Primary, freq.center(), freq.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Tab(PaneId::VECTOR);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Tab(PaneId::VECTOR);
         w.idle(3);
-        assert_eq!(w.app.docks.host(PaneId::FREQUENCY), PaneId::VECTOR);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY), "still shown: the focus stays");
+        assert_eq!(w.app.dock.docks.host(PaneId::FREQUENCY), PaneId::VECTOR);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY), "still shown: the focus stays");
     }
 
     /// Two slid-out groups over one another: a press goes to the one on
@@ -4346,11 +4346,11 @@ mod window_tests {
     fn a_press_goes_to_the_slid_out_pane_on_top() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
-        w.app.docks[PaneId::FREQUENCY].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::FREQUENCY].pin();
         w.idle(3);
         let button = |w: &Win, u: PaneId| {
-            w.app.strip_hits[u].buttons[0].center()
+            w.app.geo.strip_hits[u].buttons[0].center()
         };
         // The frequency diagram clicked out (it keeps the focus), then the vector group
         // hovered out over it.
@@ -4361,12 +4361,12 @@ mod window_tests {
         let v = button(&w, PaneId::VECTOR);
         w.run(vec![egui::Event::PointerMoved(v)]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::FREQUENCY].out && w.app.docks[PaneId::VECTOR].out, "both out: {:?} {:?} f {f:?} v {v:?} {:?}", w.app.docks[PaneId::FREQUENCY], w.app.docks[PaneId::VECTOR], w.app.dock_strips);
-        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        assert!(w.app.dock.docks[PaneId::FREQUENCY].out && w.app.dock.docks[PaneId::VECTOR].out, "both out: {:?} {:?} f {f:?} v {v:?} {:?}", w.app.dock.docks[PaneId::FREQUENCY], w.app.dock.docks[PaneId::VECTOR], w.app.geo.dock_strips);
+        let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
         let over = canvas(&w, app::PaneId::VECTOR).expect("the vector diagram").intersect(canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram"));
         assert!(over.is_positive(), "they overlap");
         w.press(egui::PointerButton::Primary, over.center(), over.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
     }
 
     /// Presses inside a slid-out pane stay in it: its property grid holds it
@@ -4377,61 +4377,61 @@ mod window_tests {
         use docking::{Edge, Spot};
         // Out, the circle diagram in front: its property grid.
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
-        let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
+        let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
-        w.run(vec![egui::Event::PointerMoved(w.app.dock_areas.at(PaneId::VECTOR).expect("out").center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.dock_areas.at(PaneId::VECTOR).expect("out").center())]);
         w.idle(3);
-        let [_, _, g0, g1] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
+        let [_, _, g0, g1] = w.app.geo.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
         assert!(g1 > g0, "its grid drawn");
-        let grid = w.app.pane_grid[g0].1;
+        let grid = w.app.geo.pane_grid[g0].1;
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Grid(app::PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Grid(app::PaneId::CIRCLE));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(60);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
         w.press(egui::PointerButton::Primary, away, away);
         w.idle(30);
         // Over the docked frequency diagram: a press on the pane off its diagram.
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("out");
-        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
-        let freq = w.app.pane_canvas[..c0].iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram docked");
-        let own = w.app.pane_canvas[c0..c1].to_vec();
+        let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("out");
+        let [c0, c1, ..] = w.app.geo.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
+        let freq = w.app.geo.pane_canvas[..c0].iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram docked");
+        let own = w.app.geo.pane_canvas[c0..c1].to_vec();
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(freq.left() + freq.width() * i as f32 / 200.0, freq.top() + freq.height() * j as f32 / 200.0)))
             .find(|&q| area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
             .expect("a point of the pane, off its diagram, over the frequency diagram");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
         // Over the view: the frequency diagram on the left edge, the pane over the view.
         let mut w = Win::new();
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("out");
-        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
-        let own = w.app.pane_canvas[c0..c1].to_vec();
-        let view = w.app.view_rects.expect("the view").0;
+        let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("out");
+        let [c0, c1, ..] = w.app.geo.slid_ranges.at(PaneId::VECTOR).expect("drawn out");
+        let own = w.app.geo.pane_canvas[c0..c1].to_vec();
+        let view = w.app.geo.view_rects.expect("the view").0;
         let canvas = own.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(area.left() + area.width() * i as f32 / 200.0, area.top() + area.height() * j as f32 / 200.0)))
             .find(|&q| view.contains(q) && area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
             .expect("a point of the pane, off its diagram, over the view");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
     }
 
     /// The focus leaves a standalone pane that closes (#77; the frequency diagram's
@@ -4444,22 +4444,22 @@ mod window_tests {
         use app::{Command, CopyFocus, Pane};
         // A focused diagram.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
         // A focused property grid, in a pane of its own.
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
         w.app.dispatch(Command::TogglePane(Pane::Differential));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the grid's pane closed");
         // The view's keys work again without a press in it.
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
@@ -4479,12 +4479,12 @@ mod window_tests {
         // The focused diagram of the front tab.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         w.press(Primary, canvas.center(), canvas.center());
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE), "the next tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the hidden pane keeps the focus");
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE), "the next tab came to the front");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the hidden pane keeps the focus");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), before, "the view's keys stay dead");
@@ -4496,30 +4496,30 @@ mod window_tests {
         let mut w = Win::new();
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
         // A property grid, the whole group hidden: the grid's window keeps it and copy takes the document alone.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
         for p in [Pane::Circle, Pane::Vector, Pane::Differential] {
             w.app.dispatch(Command::TogglePane(p));
         }
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the group is gone, the grid's window keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the group is gone, the grid's window keeps the focus");
         w.app.dispatch(Command::Copy);
         assert_eq!(w.app.clip.picture(), None);
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // Shown again, the same window: the focus is still on it.
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
     }
 
     /// The same through the pane's caption «×» (#77): the press on the
@@ -4530,32 +4530,32 @@ mod window_tests {
         use crate::app::PaneId;
         // The caption sits right over the pane's window, its «×» 11 px in from the group's right edge.
         let close_button = |w: &Win, unit: PaneId, window_top: f32| {
-            let r = w.app.dock_rects.at(unit).expect("the group's rect");
+            let r = w.app.geo.dock_rects.at(unit).expect("the group's rect");
             Pos2::new(r.right() - dpi::s(11.0), window_top - dpi::s(10.0))
         };
         // A focused diagram.
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
         let at = close_button(&w, PaneId::FREQUENCY, canvas.top());
         w.press(egui::PointerButton::Primary, at, at);
         assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the caption button closed the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
         // A focused property grid.
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
         let at = close_button(&w, PaneId::DIFFERENTIAL, grid.top());
         w.press(egui::PointerButton::Primary, at, at);
         assert!(!w.app.panes.visible(PaneId::DIFFERENTIAL), "the caption button closed the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the grid's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4569,22 +4569,22 @@ mod window_tests {
         use app::{Command, CopyFocus, Pane};
         use egui::PointerButton::{Primary, Secondary};
         let caption = |w: &Win| {
-            let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
             Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0)
         };
         // The pane menu's last entry, «Сховати».
         let mut w = Win::new();
         let at = caption(&w);
         w.press(Secondary, at, at);
-        assert!(w.app.pane_menu.is_some(), "the pane menu opens");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY), "the right-click gave the pane the focus");
+        assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY), "the right-click gave the pane the focus");
         for _ in 0..5 {
             w.key(egui::Key::ArrowDown);
         }
         w.key(egui::Key::Enter);
         w.idle(3);
         assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the menu hid the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the menu's «Сховати»");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the menu's «Сховати»");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4592,10 +4592,10 @@ mod window_tests {
         let mut w = Win::new();
         let at = caption(&w);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the ribbon toggle");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the ribbon toggle");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4610,21 +4610,21 @@ mod window_tests {
         use docking::{Edge, Spot};
         for edge in [Edge::Bottom, Edge::Right] {
             let mut w = Win::new();
-            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
-            w.app.docks[PaneId::VECTOR].pin();
+            w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.dock.docks[PaneId::VECTOR].pin();
             w.idle(3);
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
-            let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+            let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
             let at = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
             w.press(egui::PointerButton::Primary, at, at);
             w.idle(30);
             assert!(!w.app.panes.visible(PaneId::VECTOR), "{edge:?}: the caption button closed the pane");
             // #143: the group stays out, the next tab in front, and
             // the focus the press gave sits on the group's window.
-            assert!(w.app.docks[PaneId::VECTOR].out, "{edge:?}: the group stays slid out");
-            assert!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)).is_some_and(|p| p != PaneId::VECTOR), "{edge:?}: another tab in front");
-            assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "{edge:?}");
+            assert!(w.app.dock.docks[PaneId::VECTOR].out, "{edge:?}: the group stays slid out");
+            assert!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)).is_some_and(|p| p != PaneId::VECTOR), "{edge:?}: another tab in front");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "{edge:?}");
         }
     }
 
@@ -4643,9 +4643,9 @@ mod window_tests {
             // size, with the first one.
             let run = |drag: f32| {
                 let mut w = Win::new();
-                w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+                w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
                 // On its own: no pane beside it to share its slot.
-                w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: edge.opposite(), outer: true };
+                w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: edge.opposite(), outer: true };
                 w.idle(3);
                 let across = |r: Rect| if edge.vertical() { r.width() } else { r.height() };
                 let pin = |w: &mut Win, pane: Rect| {
@@ -4656,18 +4656,18 @@ mod window_tests {
                 let slid = |w: &mut Win| {
                     w.run(vec![egui::Event::PointerMoved(Pos2::new(300.0, 300.0))]);
                     w.idle(40);
-                    let button = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+                    let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
                     w.run(vec![egui::Event::PointerMoved(button)]);
                     w.idle(30);
-                    w.app.dock_areas.at(PaneId::VECTOR).expect("slid out")
+                    w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out")
                 };
-                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+                let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
                 pin(&mut w, pane);
-                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide);
+                assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::AutoHide);
                 let first = across(slid(&mut w));
-                let mut area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+                let mut area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
                 if drag != 0.0 {
-                    let div = w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider");
+                    let div = w.app.geo.dock_dividers.at(PaneId::VECTOR).expect("its divider");
                     let by = if edge.vertical() { Vec2::new(-drag, 0.0) } else { Vec2::new(0.0, -drag) };
                     w.run(vec![egui::Event::PointerMoved(div.center())]);
                     w.run(vec![ev(div.center(), true)]);
@@ -4676,13 +4676,13 @@ mod window_tests {
                     w.idle(2);
                     w.run(vec![ev(div.center() + by, false)]);
                     w.idle(3);
-                    area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+                    area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
                     assert!((across(area) - first - drag).abs() <= 2.0, "{edge:?}: wider by the drag: {first} → {}", across(area));
                 }
                 pin(&mut w, area);
-                assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{edge:?}: docked again");
-                let back = across(w.app.dock_rects.at(PaneId::VECTOR).expect("docked"));
-                let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+                assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "{edge:?}: docked again");
+                let back = across(w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked"));
+                let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
                 pin(&mut w, pane);
                 (first, back, across(slid(&mut w)))
             };
@@ -4707,13 +4707,13 @@ mod window_tests {
             for close in [false, true] {
                 let case = format!("{edge:?} close={close}");
                 let mut w = Win::new();
-                w.app.own_caption = true;
-                w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
-                w.app.docks[PaneId::VECTOR].pin();
+                w.app.chrome.own_caption = true;
+                w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+                w.app.dock.docks[PaneId::VECTOR].pin();
                 w.idle(3);
-                w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+                w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
                 w.idle(30);
-                let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+                let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
                 assert!(area.top() >= cap, "{case}: below the caption row: {area:?}");
                 let at = Pos2::new(area.right() - dpi::s(if close { 11.0 } else { 26.0 }), area.top() + dpi::s(10.0));
                 w.press(egui::PointerButton::Primary, at, at);
@@ -4721,7 +4721,7 @@ mod window_tests {
                 if close {
                     assert!(!w.app.panes.visible(app::PaneId::VECTOR), "{case}: the close acts");
                 } else {
-                    assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "{case}: the pin acts");
+                    assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "{case}: the pin acts");
                 }
             }
         }
@@ -4735,19 +4735,19 @@ mod window_tests {
         use docking::{Edge, Spot};
         for (edge, y) in [(Edge::Top, 23.0), (Edge::Right, 5.0), (Edge::Left, 5.0)] {
             let mut w = Win::new();
-            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
-            w.app.docks[PaneId::VECTOR].pin();
+            w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.dock.docks[PaneId::VECTOR].pin();
             w.idle(3);
-            w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+            w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
             w.idle(30);
-            let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+            let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
             assert!(y < area.top(), "{edge:?}: the probe lies above the pane");
             let at = Pos2::new(area.center().x, y);
-            let button = w.app.strip_hits[PaneId::VECTOR].buttons.iter().any(|b| b.contains(at));
+            let button = w.app.geo.strip_hits[PaneId::VECTOR].buttons.iter().any(|b| b.contains(at));
             assert!(!button, "{edge:?}: the probe is on no button");
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.idle(60);
-            assert!(w.app.docks[PaneId::VECTOR].out, "{edge:?}: resting above the pane keeps it out");
+            assert!(w.app.dock.docks[PaneId::VECTOR].out, "{edge:?}: resting above the pane keeps it out");
         }
     }
 
@@ -4759,19 +4759,19 @@ mod window_tests {
     fn a_side_pane_beside_a_top_strip_is_not_held_from_the_windows_top() {
         use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Top, outer: true };
-        w.app.docks[PaneId::FREQUENCY].pin();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Top, outer: true };
+        w.app.dock.docks[PaneId::FREQUENCY].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+        let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let at = Pos2::new(area.center().x, 5.0);
         assert!(at.y < area.top());
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.idle(60);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "resting in the caption row above the pane lets it slide in");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "resting in the caption row above the pane lets it slide in");
     }
 
     /// The first button of a side strip starts below the caption row, whole (#418; 4 px under the window's
@@ -4780,17 +4780,17 @@ mod window_tests {
     fn the_first_side_strip_button_lies_below_the_caption_row_and_slides_its_pane_out() {
         use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Left, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Left, outer: true };
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let cap = ribbon::caption_h();
-        let first = w.app.strip_hits[PaneId::VECTOR].buttons[0];
+        let first = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0];
         assert!(first.top() >= cap, "the first button is clear of the glass: {first:?}");
         w.run(vec![egui::Event::PointerMoved(first.center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid the group out");
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(app::PaneId::VECTOR), "with the first button's pane in front");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid the group out");
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(app::PaneId::VECTOR), "with the first button's pane in front");
     }
 
     /// Hiding a background tab of the focused pane's group leaves the focus.
@@ -4798,14 +4798,14 @@ mod window_tests {
     fn hiding_a_background_tab_keeps_the_pane_focus() {
         use app::{Command, CopyFocus, Pane};
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(egui::PointerButton::Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
         assert!(!w.app.panes.visible(PaneId::CIRCLE));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane keeps the focus");
     }
 
     /// A press on a menu or other popup over a pane gives that pane no
@@ -4813,7 +4813,7 @@ mod window_tests {
     #[test]
     fn a_press_on_a_popup_reaches_no_pane_under_it() {
         let mut w = Win::new();
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
+        let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
         let at = freq.center();
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
         for events in [vec![egui::Event::PointerMoved(at)], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: true, modifiers: Default::default() }], vec![egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed: false, modifiers: Default::default() }], vec![]] {
@@ -4829,7 +4829,7 @@ mod window_tests {
                 app.frame_ui(ctx);
             });
         }
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "the popup took the press");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "the popup took the press");
     }
 
     /// The focus belongs to the window pressed — the slid-out pane over a
@@ -4839,11 +4839,11 @@ mod window_tests {
     fn the_focus_is_the_pressed_windows_group() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
-        let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
-        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
+        let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().rev().find(|(q, _)| *q == p).map(|(_, r)| *r);
         let press = |w: &mut Win, at: Pos2| {
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -4859,19 +4859,19 @@ mod window_tests {
         let at = over.center();
         // Pressed there while out: the vector diagram's.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::VECTOR), Some(PaneId::VECTOR)));
+        assert_eq!((w.app.chrome.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::VECTOR), Some(PaneId::VECTOR)));
         press(&mut w, away);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "the focus in the view: back");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "the focus in the view: back");
         // Pressed there while in: the frequency diagram's; out again, away, it slides back.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.docks.host(PaneId::FREQUENCY))));
+        assert_eq!((w.app.chrome.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.dock.docks.host(PaneId::FREQUENCY))));
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out && w.app.dock_areas.at(PaneId::VECTOR).is_some_and(|a| a.contains(at)));
+        assert!(w.app.dock.docks[PaneId::VECTOR].out && w.app.geo.dock_areas.at(PaneId::VECTOR).is_some_and(|a| a.contains(at)));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(30);
-        assert!(!w.app.docks[PaneId::VECTOR].out, "the frequency diagram's focus does not hold the vector pane");
+        assert!(!w.app.dock.docks[PaneId::VECTOR].out, "the frequency diagram's focus does not hold the vector pane");
     }
 
     /// The hide check finds the pointer on the strip button by position
@@ -4882,12 +4882,12 @@ mod window_tests {
     fn a_window_over_the_strip_button_keeps_the_pane_out() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        let on = w.app.strip_hits[PaneId::VECTOR].buttons[0].center();
+        let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
         // A window over the button (as a dialog or tooltip would be).
         let cover = Rect::from_center_size(on, Vec2::splat(60.0));
         for k in 0..40 {
@@ -4900,7 +4900,7 @@ mod window_tests {
                     ui.allocate_exact_size(cover.size(), egui::Sense::click());
                 });
             });
-            let d = w.app.docks[PaneId::VECTOR];
+            let d = w.app.dock.docks[PaneId::VECTOR];
             assert!(k < 2 || !d.on_button(), "frame {k}: the cover takes the button's hover");
             assert!(d.out, "frame {k}: the pointer on the button keeps it out");
         }
@@ -4916,19 +4916,19 @@ mod window_tests {
             let ctx = egui::Context::default();
             ctx.set_pixels_per_point(1.25);
             let mut app = demo(&[]);
-            app.docks = docking::Docks::one_group();
-            app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
-            app.docks[PaneId::VECTOR].pin();
+            app.dock.docks = docking::Docks::one_group();
+            app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            app.dock.docks[PaneId::VECTOR].pin();
             for k in 0..60 {
                 // Out from frame 3 to 29 (no pointer: the check would close it).
-                let d = &mut app.docks[PaneId::VECTOR];
+                let d = &mut app.dock.docks[PaneId::VECTOR];
                 d.out = (3..30).contains(&k);
                 let t = ctx.input(|i| i.time) + 0.05;
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1056.0, 688.0))), time: Some(t), ..Default::default() };
                 let shapes = format!("{:?}", ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes);
                 assert!(!shapes.contains("Double use"), "{edge:?}: frame {k}: an id clash");
                 // The rect the hide check and the presses use is the one drawn.
-                if let Some(r) = app.dock_areas.at(PaneId::VECTOR) {
+                if let Some(r) = app.geo.dock_areas.at(PaneId::VECTOR) {
                     let drawn = ctx.memory(|m| m.area_rect(egui::Id::new(("fv_slide", PaneId::VECTOR)))).expect("drawn");
                     assert!((drawn.min - r.min).length() < 0.01 && (drawn.max - r.max).length() < 0.01, "{edge:?}: frame {k}: drawn {drawn:?}, kept {r:?}");
                 }
@@ -4944,8 +4944,8 @@ mod window_tests {
         use docking::Place;
         let mut w = Win::new();
         let caption_pin = |w: &Win| {
-            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector pane");
-            let group = w.app.dock_rects.at(PaneId::VECTOR).expect("its group");
+            let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector pane");
+            let group = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("its group");
             Pos2::new(group.right() - 26.0, r.top() - 10.0)
         };
         let click = |w: &mut Win, at: Pos2, ctrl: bool| {
@@ -4956,23 +4956,23 @@ mod window_tests {
             w.run(vec![ev(true), ev(false)]);
             w.held = egui::Modifiers::NONE;
         };
-        let edge = w.app.docks.edge(PaneId::VECTOR);
+        let edge = w.app.dock.docks.edge(PaneId::VECTOR);
         let same: Vec<PaneId> = PaneId::FIRST
             .into_iter()
-            .filter(|&u| w.app.docks.host(u) == u && w.app.docks[u].place == Place::Docked && w.app.docks.edge(u) == edge && w.app.panes.front(w.app.docks.members(u)).is_some())
+            .filter(|&u| w.app.dock.docks.host(u) == u && w.app.dock.docks[u].place == Place::Docked && w.app.dock.docks.edge(u) == edge && w.app.panes.front(w.app.dock.docks.members(u)).is_some())
             .collect();
         let at = caption_pin(&w);
         click(&mut w, at, true);
         for &u in &same {
-            assert_eq!((w.app.docks[u].place, w.app.docks[u].slide), (Place::AutoHide, 0.0), "{u:?} at once");
+            assert_eq!((w.app.dock.docks[u].place, w.app.dock.docks[u].slide), (Place::AutoHide, 0.0), "{u:?} at once");
         }
         // A plain pin back, then a plain pin: it slides shut from 1.
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
         let at = caption_pin(&w);
         click(&mut w, at, false);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::AutoHide);
-        assert!(w.app.docks[PaneId::VECTOR].slide > 0.0, "sliding shut");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::AutoHide);
+        assert!(w.app.dock.docks[PaneId::VECTOR].slide > 0.0, "sliding shut");
     }
 
     /// Smart docking: the frequency diagram's caption dragged out of its pane
@@ -4984,7 +4984,7 @@ mod window_tests {
         use docking::{Edge, Place, Spot};
         let mut w = Win::new();
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let canvas = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
+        let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
         // Press on a caption, pull it out over the lanes (it detaches),
         // then over the marker `target` picks from the layout, release.
         let drag = |w: &mut Win, from: Pos2, target: &dyn Fn(&App) -> Pos2| {
@@ -5002,32 +5002,32 @@ mod window_tests {
             w.idle(3);
         };
         let f = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram drawn");
-        let centre = |a: &App| docking::five_way(a.dock_rects.at(PaneId::VECTOR).expect("the group's pane"), true)[4].0.center();
+        let centre = |a: &App| docking::five_way(a.geo.dock_rects.at(PaneId::VECTOR).expect("the group's pane"), true)[4].0.center();
         drag(&mut w, Pos2::new(f.left() + 80.0, f.top() - 10.0), &centre);
-        assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Docked, Spot::Tab(PaneId::VECTOR)));
+        assert_eq!((w.app.dock.docks[PaneId::FREQUENCY].place, w.app.dock.docks[PaneId::FREQUENCY].spot), (Place::Docked, Spot::Tab(PaneId::VECTOR)));
         assert_eq!(w.app.dock_views_shown(), 1, "one tabbed group");
         // The group's caption out to the left edge marker.
         let v = canvas(&w, app::PaneId::VECTOR).or_else(|| canvas(&w, app::PaneId::FREQUENCY)).expect("the group's pane");
         let left = |_: &App| docking::edge_markers(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0)).expand(8.0))[0].0.center();
         drag(&mut w, Pos2::new(v.left() + 80.0, v.top() - 10.0), &left);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].spot, Spot::Tab(PaneId::VECTOR), "the tab went along");
-        let g = w.app.dock_rects.at(PaneId::VECTOR).unwrap();
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].spot, Spot::Tab(PaneId::VECTOR), "the tab went along");
+        let g = w.app.geo.dock_rects.at(PaneId::VECTOR).unwrap();
         assert!(g.left() < 20.0, "on the left edge: {g:?}");
         // The frequency tab pulled out of the strip floats it alone (it
         // remembers its tab place); released over nothing it stays.
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| r.center()).expect("the frequency tab");
+        let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| r.center()).expect("the frequency tab");
         let nowhere = |_: &App| Pos2::new(600.0, 600.0);
         drag(&mut w, tab, &nowhere);
-        assert_eq!((w.app.docks[PaneId::FREQUENCY].place, w.app.docks[PaneId::FREQUENCY].spot), (Place::Floating, Spot::Tab(PaneId::VECTOR)));
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_views_shown()), (Place::Docked, 2));
+        assert_eq!((w.app.dock.docks[PaneId::FREQUENCY].place, w.app.dock.docks[PaneId::FREQUENCY].spot), (Place::Floating, Spot::Tab(PaneId::VECTOR)));
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock_views_shown()), (Place::Docked, 2));
         // The pane's corner under the pointer, the frame 4 left, 27 up.
-        let at = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating").min;
+        let at = w.app.dock.docks[PaneId::FREQUENCY].float_rect.expect("floating").min;
         assert!((at - Pos2::new(596.0, 573.0)).length() < 1.0, "{at:?}");
         // With Ctrl held nothing docks: the
         // floating frequency diagram released on the group's centre marker stays
         // floating where it was let go.
-        let fr = w.app.docks[PaneId::FREQUENCY].float_rect.expect("floating");
+        let fr = w.app.dock.docks[PaneId::FREQUENCY].float_rect.expect("floating");
         let from = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
         w.held = egui::Modifiers::CTRL;
         w.run(vec![egui::Event::PointerMoved(from)]);
@@ -5040,8 +5040,8 @@ mod window_tests {
         w.run(vec![ev(to, false)]);
         w.idle(3);
         w.held = egui::Modifiers::NONE;
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "Ctrl held: no dock");
-        let moved = w.app.docks[PaneId::FREQUENCY].float_rect.unwrap();
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating, "Ctrl held: no dock");
+        let moved = w.app.dock.docks[PaneId::FREQUENCY].float_rect.unwrap();
         assert!((moved.min - (fr.min + (to - from))).length() < 2.0, "it moved with the pointer: {fr:?} → {moved:?}");
     }
 
@@ -5057,7 +5057,7 @@ mod window_tests {
             let mut w = Win::new();
             w.idle(2);
             let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-            let from = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
+            let from = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
             let to = Pos2::new(500.0, 400.0);
             w.run(vec![egui::Event::PointerMoved(from)]);
             w.run(vec![ev(from, true)]);
@@ -5066,9 +5066,9 @@ mod window_tests {
             }
             w.run(vec![ev(to, false)]);
             w.idle(3);
-            assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Floating);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
-            let at = w.app.docks[PaneId::CIRCLE].float_rect.expect("floating").min;
+            assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Floating);
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
+            let at = w.app.dock.docks[PaneId::CIRCLE].float_rect.expect("floating").min;
             let grab = docking::tab_float_grab();
             assert!((at - (to - grab)).length() < 1.0, "{dpi_step} dpi: {at:?} for the grab {grab:?}");
             if dpi_step == 96 {
@@ -5087,44 +5087,44 @@ mod window_tests {
     fn a_slid_out_pane_is_as_large_as_it_was_docked() {
         use crate::app::PaneId;
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.idle(4);
         let slide_out = |w: &mut Win, u: PaneId| -> egui::Rect {
             // A click on the caption's pin.
             let pane = if u == PaneId::VECTOR { app::PaneId::VECTOR } else { app::PaneId::FREQUENCY };
-            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == pane).map(|(_, r)| *r).expect("the pane");
-            let at = Pos2::new(w.app.dock_rects.at(u).expect("docked").right() - 26.0, r.top() - 10.0);
+            let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|(_, r)| *r).expect("the pane");
+            let at = Pos2::new(w.app.geo.dock_rects.at(u).expect("docked").right() - 26.0, r.top() - 10.0);
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true), ev(false)]);
             w.idle(3);
-            assert_eq!(w.app.docks[u].place, docking::Place::AutoHide, "{u:?} pinned");
-            let button = w.app.strip_hits[u].buttons[0].center();
+            assert_eq!(w.app.dock.docks[u].place, docking::Place::AutoHide, "{u:?} pinned");
+            let button = w.app.geo.strip_hits[u].buttons[0].center();
             w.run(vec![egui::Event::PointerMoved(button)]);
             w.idle(30);
-            assert!(w.app.docks[u].out, "{u:?} slid out");
-            w.app.dock_areas.at(u).expect("its rect")
+            assert!(w.app.dock.docks[u].out, "{u:?} slid out");
+            w.app.geo.dock_areas.at(u).expect("its rect")
         };
         // The lone bottom pane: the docked height, the window with no inset.
-        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        let docked = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked");
         let area = slide_out(&mut w, PaneId::FREQUENCY);
         assert_eq!(area.height(), docked.height(), "the pane as tall as docked: {area:?} vs {docked:?}");
-        let div = w.app.dock_dividers.at(PaneId::FREQUENCY).expect("its divider");
+        let div = w.app.geo.dock_dividers.at(PaneId::FREQUENCY).expect("its divider");
         assert_eq!((div.height(), div.bottom()), (docking::DIVIDER_PX, area.top()), "the divider above it");
         // The right group (two tabs): the docked width less 3 + 4 px.
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.idle(4);
-        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
         let area = slide_out(&mut w, PaneId::VECTOR);
         assert_eq!(area.width(), docked.width() - docking::GROUP_FRAME_PX - docking::DIVIDER_PX, "the group's pane: {area:?} vs {docked:?}");
         // A group on the bottom edge: its tab strip lies across the extent
         // (48 px lower than docked at 100 %).
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
-        w.app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Bottom, outer: true };
+        w.app.dock.docks = docking::Docks::default();
+        w.app.dock.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Bottom, outer: true };
         w.idle(4);
-        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
         let area = slide_out(&mut w, PaneId::VECTOR);
         assert_eq!(area.height(), docked.height() - 48.0, "the bottom group's pane: {area:?} vs {docked:?}");
     }
@@ -5140,25 +5140,25 @@ mod window_tests {
         for (dpi_step, neighbour_share, resize) in [96u32, 158].into_iter().flat_map(|d| [(d, 500.0, None), (d, 500.0, Some(280.0)), (d, 250.0, None)]) {
             dpi::set(dpi_step);
             let mut w = Win::new();
-            w.app.docks = docking::Docks::default();
-            w.app.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
-            w.app.docks[PaneId::DIFFERENTIAL].extent = Some(neighbour_share);
+            w.app.dock.docks = docking::Docks::default();
+            w.app.dock.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
+            w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(neighbour_share);
             w.idle(4);
             if let Some(e) = resize {
-                w.app.docks[PaneId::DIFFERENTIAL].extent = Some(e);
+                w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(e);
                 w.idle(3);
             }
-            let before = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").width();
-            let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
-            let at = Pos2::new(w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
+            let before = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").width();
+            let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+            let at = Pos2::new(w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(true), ev(false)]);
             w.idle(3);
-            assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "pinned");
-            w.app.docks[PaneId::FREQUENCY].pin();
+            assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::AutoHide, "pinned");
+            w.app.dock.docks[PaneId::FREQUENCY].pin();
             w.idle(4);
-            let after = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked again").width();
+            let after = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked again").width();
             assert!((after - before).abs() < 1.0, "{dpi_step} dpi, share {neighbour_share} {resize:?}: it docks back at {after}, was {before}");
         }
         dpi::set(96);
@@ -5171,13 +5171,13 @@ mod window_tests {
     fn a_dragged_block_keeps_its_size_through_a_pin_and_unpin() {
         use docking::{Edge, Place, Spot};
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
-        w.app.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
-        w.app.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
+        w.app.dock.docks = docking::Docks::default();
+        w.app.dock.docks[PaneId::DIFFERENTIAL].spot = Spot::Beside(PaneId::FREQUENCY, Edge::Right);
+        w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
         w.idle(4);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let h0 = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
-        let top = w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().top();
+        let h0 = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
+        let top = w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().top();
         let from = Pos2::new(100.0, top - 2.0);
         w.run(vec![egui::Event::PointerMoved(from)]);
         w.run(vec![ev(from, true)]);
@@ -5186,20 +5186,20 @@ mod window_tests {
         }
         w.run(vec![ev(from - Vec2::new(0.0, 60.0), false)]);
         w.idle(3);
-        let h1 = w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().height();
+        let h1 = w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().height();
         assert!((h1 - h0 - 60.0).abs() < 2.0, "the grip drag grew the block: {h0} -> {h1}");
         // Pin the frequency diagram by its caption; the differential diagram keeps the block's size.
-        let r = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
-        let at = Pos2::new(w.app.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - 26.0, r.top() - 10.0);
+        let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+        let at = Pos2::new(w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - 26.0, r.top() - 10.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(4);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide);
-        let d = w.app.dock_rects.at(PaneId::DIFFERENTIAL).expect("it took the block").height();
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::AutoHide);
+        let d = w.app.geo.dock_rects.at(PaneId::DIFFERENTIAL).expect("it took the block").height();
         assert!((d - h1).abs() < 2.0, "the neighbour's block keeps the dragged size: {d} vs {h1}");
-        w.app.docks[PaneId::FREQUENCY].pin();
+        w.app.dock.docks[PaneId::FREQUENCY].pin();
         w.idle(4);
-        let back = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked again").height();
+        let back = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked again").height();
         assert!((back - h1).abs() < 2.0, "it docks back at {back}, was {h1}");
     }
 
@@ -5208,15 +5208,15 @@ mod window_tests {
     #[test]
     fn a_frame_shrunk_and_grown_back_keeps_the_extents() {
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
+        w.app.dock.docks = docking::Docks::default();
         w.idle(4);
-        let before: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.docks[u].extent).collect();
+        let before: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.dock.docks[u].extent).collect();
         for size in [Vec2::new(420.0, 360.0), Vec2::new(1320.0, 860.0)] {
             for _ in 0..3 {
                 frames_held(&mut w.app, &w.ctx, size, vec![vec![]], w.held);
             }
         }
-        let after: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.docks[u].extent).collect();
+        let after: Vec<Option<f32>> = PaneId::FIRST.iter().map(|&u| w.app.dock.docks[u].extent).collect();
         assert_eq!(before, after, "no clamp is stored");
     }
 
@@ -5226,24 +5226,24 @@ mod window_tests {
     fn auto_hide_from_the_pane_menu_slides_out_at_the_docked_size() {
         use docking::Place;
         let mut w = Win::new();
-        w.app.docks = docking::Docks::default();
-        w.app.docks[PaneId::FREQUENCY].extent = Some(260.0);
+        w.app.dock.docks = docking::Docks::default();
+        w.app.dock.docks[PaneId::FREQUENCY].extent = Some(260.0);
         w.idle(4);
-        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+        let docked = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
+        let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
         let at = Pos2::new(f.left() + 80.0, f.top() - 10.0);
         w.press(egui::PointerButton::Secondary, at, at);
-        assert!(w.app.pane_menu.is_some(), "the pane menu opens");
+        assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
         for _ in 0..4 {
             w.key(egui::Key::ArrowDown);
         }
         w.key(egui::Key::Enter);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::AutoHide, "«Автоматично ховати»");
-        let button = w.app.strip_hits[PaneId::FREQUENCY].buttons[0].center();
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::AutoHide, "«Автоматично ховати»");
+        let button = w.app.geo.strip_hits[PaneId::FREQUENCY].buttons[0].center();
         w.run(vec![egui::Event::PointerMoved(button)]);
         w.idle(30);
-        let area = w.app.dock_areas.at(PaneId::FREQUENCY).expect("slid out");
+        let area = w.app.geo.dock_areas.at(PaneId::FREQUENCY).expect("slid out");
         assert!((area.height() - docked).abs() < 1.0, "slid out at {} but docked {docked}", area.height());
     }
 
@@ -5254,19 +5254,19 @@ mod window_tests {
         use app::CopyFocus;
         use docking::{Edge, Spot};
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
         for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
-            if w.app.docks.members(PaneId::VECTOR).any(|u| u == p) {
+            if w.app.dock.docks.members(PaneId::VECTOR).any(|u| u == p) {
                 w.app.dispatch(app::Command::HidePane(p));
             }
         }
-        w.app.copy_focus = CopyFocus::Pane(PaneId::VECTOR);
+        w.app.chrome.copy_focus = CopyFocus::Pane(PaneId::VECTOR);
         w.app.close_pane(PaneId::VECTOR);
-        assert_eq!(w.app.copy_focus, CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View);
     }
 
     /// #124: a double-click on a tab of a docked group's strip floats that
@@ -5276,7 +5276,7 @@ mod window_tests {
     fn a_double_click_on_a_tab_floats_that_pane() {
         use docking::Place;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let tab_of = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let tab_of = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         // A single click only brings the tab to the front.
         let mut w = Win::new();
         w.idle(2);
@@ -5284,7 +5284,7 @@ mod window_tests {
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::VECTOR].place), (Place::Docked, Place::Docked), "a click floats nothing");
+        assert_eq!((w.app.dock.docks[PaneId::CIRCLE].place, w.app.dock.docks[PaneId::VECTOR].place), (Place::Docked, Place::Docked), "a click floats nothing");
         // A double-click on the other tab floats that pane; the group stays.
         let mut w = Win::new();
         w.idle(2);
@@ -5293,8 +5293,8 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::VECTOR].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window");
+        assert_eq!((w.app.dock.docks[PaneId::CIRCLE].place, w.app.dock.docks[PaneId::VECTOR].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window");
         // On the front tab: the group's own pane floats, the next tab takes the group.
         let mut w = Win::new();
         w.idle(2);
@@ -5303,8 +5303,8 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the front tab floats too");
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "the front tab floats too");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked);
     }
 
     /// #161: a pane floated for the first time opens with
@@ -5325,21 +5325,21 @@ mod window_tests {
         let mut w = Win::new();
         w.idle(3);
         let screen = w.ctx.screen_rect();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).expect("the frequency diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).expect("the frequency diagram").1;
         assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
         double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "the frequency diagram: the mini-frame's outer size is the create size");
-        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(200.0))), "the frequency diagram: the mini-frame's outer size is the create size");
+        let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(500.0))), "the group");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(screen.min, Vec2::splat(500.0))), "the group");
         // A tab's double-click floats that pane at the same corner.
         let mut w = Win::new();
         w.idle(2);
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
+        let at = w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        assert_eq!(w.app.docks[PaneId::CIRCLE].float_rect.map(|r| r.min), Some(w.ctx.screen_rect().min), "a tab");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].float_rect.map(|r| r.min), Some(w.ctx.screen_rect().min), "a tab");
     }
 
     /// #161: with a saved or maximised placement the frame is not where it was
@@ -5360,13 +5360,13 @@ mod window_tests {
         views::set_float_corner(&w.ctx, c(Some((screen, true))));
         w.idle(3);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
-        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+        let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(86.0, 78.0)), "a maximised start");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(86.0, 78.0)), "a maximised start");
     }
 
     /// #162: a double-click on a tab of a floating
@@ -5383,21 +5383,21 @@ mod window_tests {
             let mut w = Win::new();
             // The start-up layout (the group alone on its edge); the shared
             // slot is the next test.
-            w.app.docks = docking::Docks::default();
-            w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
+            w.app.dock.docks = docking::Docks::default();
+            w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
             w.idle(3);
             // Floated by its caption's double-click, as the UI does (the
             // slot's neighbours see it leave); idle past egui's click window.
-            let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+            let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
             let at = Pos2::new(pane.left() + 60.0, pane.top() + 8.0);
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
             w
         };
-        let tab_of = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let tab_of = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         let double = |w: &mut Win, at: Pos2| {
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
@@ -5411,20 +5411,20 @@ mod window_tests {
             w.run(vec![egui::Event::PointerMoved(at)]);
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
-            assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "{edge:?}: a click docks nothing");
+            assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "{edge:?}: a click docks nothing");
             let at = tab_of(&w, app::PaneId::CIRCLE);
             double(&mut w, at);
-            let c = w.app.docks[PaneId::CIRCLE];
+            let c = w.app.dock.docks[PaneId::CIRCLE];
             assert_eq!((c.place, c.spot), (Place::Docked, Spot::Edge { edge, outer: true }), "{edge:?}: the double-clicked pane docks at the group's edge");
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "{edge:?}: the group stays floating");
-            assert!(w.app.dock_rects.at(PaneId::CIRCLE).is_some_and(|r| (edge == Edge::Left) == (r.center().x < 600.0)), "{edge:?}: drawn on that side");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "{edge:?}: the group stays floating");
+            assert!(w.app.geo.dock_rects.at(PaneId::CIRCLE).is_some_and(|r| (edge == Edge::Left) == (r.center().x < 600.0)), "{edge:?}: drawn on that side");
             // The front tab: the group's own pane docks, the next tab takes the group.
             let mut w = floated(edge);
             let at = tab_of(&w, app::PaneId::VECTOR);
             double(&mut w, at);
-            let v = w.app.docks[PaneId::VECTOR];
+            let v = w.app.dock.docks[PaneId::VECTOR];
             assert_eq!((v.place, v.spot), (Place::Docked, Spot::Edge { edge, outer: true }), "{edge:?}: the front pane docks");
-            let c = w.app.docks[PaneId::CIRCLE];
+            let c = w.app.dock.docks[PaneId::CIRCLE];
             assert_eq!(c.place, Place::Floating, "{edge:?}: the next tab holds the floating group");
         }
     }
@@ -5445,31 +5445,31 @@ mod window_tests {
         let mut w = Win::new();
         // The start-up layout: the group outermost on the right, the differential diagram
         // a block of its own inside it.
-        w.app.docks = docking::Docks::default();
-        w.app.docks[PaneId::VECTOR].extent = Some(437.0);
+        w.app.dock.docks = docking::Docks::default();
+        w.app.dock.docks[PaneId::VECTOR].extent = Some(437.0);
         // Circle's own order is not the group's (a tab's is never read).
-        w.app.docks[PaneId::CIRCLE].order = 5;
+        w.app.dock.docks[PaneId::CIRCLE].order = 5;
         w.idle(6);
-        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+        let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         assert!((pane.width() - 437.0).abs() < 8.0, "the group's width: {pane:?}");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
+        let at = w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        let c = w.app.docks[PaneId::CIRCLE];
+        let c = w.app.dock.docks[PaneId::CIRCLE];
         assert_eq!((c.place, c.extent), (Place::Docked, Some(437.0)), "the group's size");
-        assert!(c.order < w.app.docks[PaneId::DIFFERENTIAL].order, "its block comes before the differential diagram's");
-        let (rc, rd) = (w.app.dock_rects.at(PaneId::CIRCLE).expect("docked"), w.app.dock_rects.at(PaneId::DIFFERENTIAL).expect("docked"));
+        assert!(c.order < w.app.dock.docks[PaneId::DIFFERENTIAL].order, "its block comes before the differential diagram's");
+        let (rc, rd) = (w.app.geo.dock_rects.at(PaneId::CIRCLE).expect("docked"), w.app.geo.dock_rects.at(PaneId::DIFFERENTIAL).expect("docked"));
         assert!((rc.width() - 437.0).abs() < 8.0, "docked at the group's width: {rc:?}");
         assert!(rc.left() >= rd.right() - 1.0, "outside the differential diagram's block: {rc:?} {rd:?}");
         assert_eq!(c.spot, Spot::Edge { edge: docking::Edge::Right, outer: true });
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
         // The floating rest's caption double-click joins the docked pane as a tab.
-        assert_eq!(w.app.docks[PaneId::VECTOR].spot, Spot::Tab(PaneId::CIRCLE));
-        let win = w.app.docks[PaneId::VECTOR].float_rect.expect("floating");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].spot, Spot::Tab(PaneId::CIRCLE));
+        let win = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("floating");
         double(&mut w, Pos2::new(win.left() + 60.0, win.top() + 10.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "redocked");
-        assert_eq!(w.app.docks.host(PaneId::VECTOR), PaneId::CIRCLE, "as a tab of the docked pane");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "redocked");
+        assert_eq!(w.app.dock.docks.host(PaneId::VECTOR), PaneId::CIRCLE, "as a tab of the docked pane");
     }
 
     /// #162: a group that shared its column with the frequency diagram docks the
@@ -5479,9 +5479,9 @@ mod window_tests {
         use docking::{Place, Spot};
         let mut w = Win::new();
         w.idle(3);
-        let before = w.app.docks[PaneId::VECTOR].spot;
+        let before = w.app.dock.docks[PaneId::VECTOR].spot;
         assert!(matches!(before, Spot::Edge { .. }));
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Beside(PaneId::VECTOR, docking::Edge::Top);
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Beside(PaneId::VECTOR, docking::Edge::Top);
         w.idle(3);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let double = |w: &mut Win, at: Pos2| {
@@ -5490,12 +5490,12 @@ mod window_tests {
             w.run(vec![ev(at, true), ev(at, false)]);
             w.idle(12);
         };
-        let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+        let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         double(&mut w, Pos2::new(pane.left() + 60.0, pane.top() + 8.0));
-        let root_spot = w.app.docks[PaneId::VECTOR].spot;
-        let at = w.app.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
+        let root_spot = w.app.dock.docks[PaneId::VECTOR].spot;
+        let at = w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the tab");
         double(&mut w, at);
-        let c = w.app.docks[PaneId::CIRCLE];
+        let c = w.app.dock.docks[PaneId::CIRCLE];
         assert_eq!((c.place, c.spot), (Place::Docked, root_spot), "in the group's slot beside the frequency diagram");
         assert!(matches!(c.spot, Spot::Beside(..) | Spot::Edge { .. }));
     }
@@ -5521,14 +5521,14 @@ mod window_tests {
             let pull = |dist: f32| {
                 let mut w = Win::new();
                 w.idle(2);
-                let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
+                let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
                 let at = Pos2::new(tab.center().x, tab.top() + 0.5);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(at)]), Arrow, "{dpi}: hovering a tab leaves the arrow");
                 assert_eq!(w.run(vec![ev(at, true, primary)]), Move, "{dpi}: the press arms the drag: move cursor");
                 let to = at - Vec2::new(0.0, dist);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(to)]), Move, "{dpi}: still");
                 w.idle(2);
-                let floated = w.app.docks[PaneId::CIRCLE].place == Place::Floating;
+                let floated = w.app.dock.docks[PaneId::CIRCLE].place == Place::Floating;
                 w.run(vec![ev(to, false, primary)]);
                 w.idle(3);
                 assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]), Arrow, "{dpi}: released: the arrow");
@@ -5542,17 +5542,17 @@ mod window_tests {
         // tab area), and only the left button arms the drag.
         let mut w = Win::new();
         w.idle(2);
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
+        let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| *r).expect("the circle tab");
         let at = Pos2::new(tab.center().x, tab.top() + 8.0);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true, primary)]);
         w.run(vec![egui::Event::PointerMoved(at - Vec2::new(0.0, 7.0))]);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "7 px up inside the strip floats nothing");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "7 px up inside the strip floats nothing");
         w.run(vec![ev(at, false, primary)]);
         w.idle(2);
         let sec = egui::PointerButton::Secondary;
-        w.app.pane_menu = None;
+        w.app.dock.pane_menu = None;
         w.run(vec![egui::Event::PointerMoved(at)]);
         assert_ne!(w.run(vec![ev(at, true, sec)]), Move, "a right press arms nothing");
     }
@@ -5616,24 +5616,24 @@ mod window_tests {
     fn the_pane_menu_floats_and_docks() {
         use docking::Place;
         let mut w = Win::new();
-        let f = w.app.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+        let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
         w.press(egui::PointerButton::Secondary, Pos2::new(f.left() + 80.0, f.top() - 10.0), Pos2::new(f.left() + 80.0, f.top() - 10.0));
-        assert!(w.app.pane_menu.is_some(), "the pane menu opens");
+        assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(w.app.pane_menu.is_none());
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "«Плаваюче»");
+        assert!(w.app.dock.pane_menu.is_none());
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating, "«Плаваюче»");
         // On the floating mini-frame: ↓ ↓ = «Закріплене».
-        let fr = w.app.docks[PaneId::FREQUENCY].float_rect.unwrap();
+        let fr = w.app.dock.docks[PaneId::FREQUENCY].float_rect.unwrap();
         let at = Pos2::new(fr.left() + 40.0, fr.top() + 8.0);
         w.press(egui::PointerButton::Secondary, at, at);
-        assert!(w.app.pane_menu.is_some());
+        assert!(w.app.dock.pane_menu.is_some());
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
     }
 
     /// A property grid leaves the right-click to its pane: the pane's menu
@@ -5643,10 +5643,10 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = Pos2::new(grid.left() + 40.0, grid.bottom() - 20.0);
         w.press(egui::PointerButton::Secondary, at, at);
-        let (_, pane, _, menu) = w.app.pane_menu.expect("the pane menu opens");
+        let (_, pane, _, menu) = w.app.dock.pane_menu.expect("the pane menu opens");
         assert_eq!(pane, app::PaneId::CIRCLE);
         assert_eq!(menu.pos, at, "at the pointer");
     }
@@ -5660,8 +5660,8 @@ mod window_tests {
         w.app.dispatch(app::Command::Demo);
         w.idle(3);
         assert_eq!((w.app.docs.len(), w.app.active), (2, Some(1)));
-        let tab = w.app.doc_tab_rects[0];
-        let area = w.app.mdi_rects[0];
+        let tab = w.app.geo.doc_tab_rects[0];
+        let area = w.app.geo.mdi_rects[0];
         let arrow = Pos2::new(area.right() - 10.0, tab.top() + 9.0);
         w.press(Primary, arrow, arrow);
         // The first row of the list: 2 px of frame, then 22 px rows.
@@ -5677,7 +5677,7 @@ mod window_tests {
     fn a_docked_container_resizes_from_its_strip_only() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let g = |w: &Win| w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+        let g = |w: &Win| w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
         let r = g(&w);
         let y = r.center().y;
         w.press(Primary, Pos2::new(r.left() - 6.0, y), Pos2::new(r.left() - 106.0, y));
@@ -5770,7 +5770,7 @@ mod window_tests {
         for dpi in [96, 158] {
             dpi::set(dpi);
             let mut w = Win::new();
-            let pane = w.app.dock_rects.at(PaneId::VECTOR).expect("the docked group");
+            let pane = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the docked group");
             let div = dpi::s(docking::DIVIDER_PX);
             let y = pane.center().y;
             // The grip lies on the pane's left side (a right-docked block), `div` wide.
@@ -5781,13 +5781,13 @@ mod window_tests {
             let mut w = Win::new();
             w.app.dispatch(app::Command::Demo);
             w.app.dispatch(app::Command::Demo);
-            w.app.mdi_vertical = true;
+            w.app.mdi.vertical = true;
             w.idle(2);
             let last = w.app.docs.len() - 1;
-            w.app.drop_doc_tab(last, Pos2::new(w.app.mdi_wins[0].right() - 100.0, w.app.mdi_wins[0].center().y));
+            w.app.drop_doc_tab(last, Pos2::new(w.app.geo.mdi_wins[0].right() - 100.0, w.app.geo.mdi_wins[0].center().y));
             w.idle(3);
             assert!(w.app.group_count() >= 2, "{dpi}: two groups");
-            let win = w.app.mdi_wins[0];
+            let win = w.app.geo.mdi_wins[0];
             let edge = mdi::edge_w();
             let y = win.center().y;
             assert_eq!(w.run(vec![egui::Event::PointerMoved(Pos2::new(win.right() - edge + 1.0, y))]), ResizeHorizontal, "{dpi}: the edge's far side");
@@ -5951,7 +5951,7 @@ mod window_tests {
         w.idle(3);
         assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");
         // The method combo and the two buttons come first among the bar's controls.
-        let controls = w.app.focus_other.clone();
+        let controls = w.app.geo.focus_other.clone();
         assert!(controls.len() >= 3, "the bar's controls are drawn: {controls:?}");
         for r in controls.into_iter().take(3).skip(1) {
             // The press reaches an enabled button: it takes the keyboard focus (a greyed one would not).
@@ -5985,15 +5985,15 @@ mod window_tests {
     fn record_tabs_are_162_by_19_in_a_23_strip() {
         let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
         w.idle(3);
-        let strip = w.app.mdi_strips[0];
+        let strip = w.app.geo.mdi_strips[0];
         assert_eq!(strip.height(), 23.0);
-        assert_eq!(w.app.doc_tab_rects.len(), 2, "a tab per open record");
-        for r in &w.app.doc_tab_rects {
+        assert_eq!(w.app.geo.doc_tab_rects.len(), 2, "a tab per open record");
+        for r in &w.app.geo.doc_tab_rects {
             assert_eq!((r.width(), r.height()), (162.0, 19.0));
             assert_eq!(r.top() - strip.top(), 3.0);
             assert_eq!(strip.bottom() - r.bottom(), 1.0, "the strip's 1 pt line under the tabs");
         }
-        let (a, b) = (w.app.doc_tab_rects[0], w.app.doc_tab_rects[1]);
+        let (a, b) = (w.app.geo.doc_tab_rects[0], w.app.geo.doc_tab_rects[1]);
         assert_eq!(b.left() - a.right(), 4.0);
     }
 
@@ -6033,17 +6033,17 @@ mod window_tests {
                     frames_held(&mut app, &ctx, Vec2::new(1280.0, 720.0), vec![vec![]], egui::Modifiers::NONE);
                 }
                 assert_eq!(app.docs.len(), n);
-                let btn = app.list_buttons[0];
-                let shown: Vec<usize> = (0..n).filter(|&i| app.doc_tab_rects[i].width() > 0.0).collect();
+                let btn = app.geo.list_buttons[0];
+                let shown: Vec<usize> = (0..n).filter(|&i| app.geo.doc_tab_rects[i].width() > 0.0).collect();
                 assert!(!shown.is_empty() && shown.contains(&act), "{dpi_step} dpi {n}/{act}: shown {shown:?}");
                 for &i in &shown {
-                    let r = app.doc_tab_rects[i];
+                    let r = app.geo.doc_tab_rects[i];
                     assert!(r.right() <= btn.left() + 0.5, "{dpi_step} dpi {n}/{act}: tab {i} {r:?} under the button {btn:?}");
                     let k = dpi::k();
                     assert!(r.width() >= 80.0 * k - 1.0 && r.width() <= 162.0 * k + 1.0, "{dpi_step} dpi {n}: {}", r.width());
                 }
                 if n <= 2 && dpi_step <= 158 {
-                    assert_eq!(shown.len(), n, "{dpi_step} dpi: {n} fit; btn {btn:?} rects {:?}", app.doc_tab_rects);
+                    assert_eq!(shown.len(), n, "{dpi_step} dpi: {n} fit; btn {btn:?} rects {:?}", app.geo.doc_tab_rects);
                 }
             }
         }
@@ -6095,7 +6095,7 @@ mod window_tests {
             let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
             out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some(t.galley.text().to_string()) } else { None }).collect::<Vec<_>>()
         };
-        let (short_tab, long_tab) = (w.app.doc_tab_rects[0].center(), w.app.doc_tab_rects[1].center());
+        let (short_tab, long_tab) = (w.app.geo.doc_tab_rects[0].center(), w.app.geo.doc_tab_rects[1].center());
         let on_short = texts(&mut w, short_tab);
         assert!(on_short.iter().all(|t| t != long), "no tooltip over a whole name");
         let on_long = texts(&mut w, long_tab);
@@ -6113,7 +6113,7 @@ mod window_tests {
         let active = w.app.active.unwrap();
         w.app.docs[active].path = Some(std::path::PathBuf::from(long));
         w.idle(2);
-        let r = w.app.doc_tab_rects[active];
+        let r = w.app.geo.doc_tab_rects[active];
         let at = Pos2::new(r.right() - 13.0, r.center().y);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.idle(14);
@@ -6133,12 +6133,12 @@ mod window_tests {
         let d = w.app.active_doc_mut().unwrap();
         d.v_shown = [true, false, false];
         w.idle(3);
-        assert!(w.app.status_fields.iter().any(|f| f.label.starts_with("Верт. візор 1")), "{:?}", w.app.status_fields);
+        assert!(w.app.chrome.status_fields.iter().any(|f| f.label.starts_with("Верт. візор 1")), "{:?}", w.app.chrome.status_fields);
         w.app.docs.clear();
         w.app.active = None;
         i18n::set_language("en");
         w.idle(3);
-        let f = &w.app.status_fields;
+        let f = &w.app.chrome.status_fields;
         assert!(!f.is_empty() && f.iter().all(|f| f.value.is_empty()), "values dropped");
         assert!(f.iter().any(|f| f.label.starts_with("Vert. visor 1")), "{f:?}");
     }
@@ -6163,7 +6163,7 @@ mod window_tests {
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.press(egui::PointerButton::Secondary, at, at);
         w.idle(2);
-        assert!(w.app.status_menu.is_some());
+        assert!(w.app.chrome.status_menu.is_some());
         let none_of = |w: &Win| w.app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
         for lang in ["uk", "en", "uk", "en"] {
             assert!(w.app.set_interface_language(lang));
@@ -6177,14 +6177,14 @@ mod window_tests {
                 assert!(texts.contains(&text), "{lang}: {what} {text:?} in {texts:?}");
             }
             let label = i18n::tr_args("status-v-visor", &[("n", 1.into())]);
-            assert!(w.app.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.status_fields);
+            assert!(w.app.chrome.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.chrome.status_fields);
             assert_eq!(none_of(&w), i18n::tr("block-none"), "{lang}: the block list's first entry");
             assert_eq!(w.app.plane(PaneId::CIRCLE).library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
         }
         // The texts of the other language are gone: no Ukrainian ribbon label under English.
         assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
         // A dialog's title follows the switch too: the Settings dialog, open across uk -> en -> uk.
-        w.app.status_menu = None;
+        w.app.chrome.status_menu = None;
         w.app.dispatch(app::Command::Settings);
         w.idle(3);
         for lang in ["uk", "en", "uk"] {
@@ -6243,7 +6243,7 @@ mod window_tests {
         w.app.dlg.settings = Some(recdlg::SettingsDlg { dst_folder: String::new(), utc: true, encoding: w.app.encoding, language: "en".into() });
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.show_settings);
+        assert!(!w.app.slots.show_settings);
         assert_eq!(i18n::language(), "en", "applied at once");
         assert!(painted_texts(&mut w).iter().any(|t| t == "File"), "the ribbon in English");
         // Cancel keeps the language.
@@ -6274,12 +6274,12 @@ mod window_tests {
         w.key(if down { egui::Key::ArrowDown } else { egui::Key::ArrowUp });
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(w.app.show_settings, "the dialog stays");
+        assert!(w.app.slots.show_settings, "the dialog stays");
         assert_eq!(w.app.dlg.settings.as_ref().map(|s| s.language.as_str()), Some(other.as_str()), "picked in the list");
         assert_eq!(i18n::language(), cur, "not applied before OK");
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.show_settings);
+        assert!(!w.app.slots.show_settings);
         assert_eq!(i18n::language(), other, "OK applies it");
     }
 
@@ -6297,12 +6297,12 @@ mod window_tests {
         w.idle(3);
         let active = w.app.active.unwrap();
         let other = 1 - active;
-        let (serial_other, tab) = (w.app.docs[other].serial, w.app.doc_tab_rects[active]);
+        let (serial_other, tab) = (w.app.docs[other].serial, w.app.geo.doc_tab_rects[active]);
         // A press on the inactive tab activates it.
-        let at = w.app.doc_tab_rects[other].center();
+        let at = w.app.geo.doc_tab_rects[other].center();
         w.press(Primary, at, at);
         assert_eq!(w.app.active, Some(other));
-        let tab_now = w.app.doc_tab_rects[other];
+        let tab_now = w.app.geo.doc_tab_rects[other];
         assert_ne!(tab, tab_now);
         // Its close button sits at the right end.
         let x = Pos2::new(tab_now.right() - 13.0, tab_now.center().y);
@@ -6342,7 +6342,7 @@ mod window_tests {
         assert!((first.1 - 18.0).abs() <= 1.5, "the first label 18 in (the glyph's own bearing): {}", first.1);
         // Hiding the vertical interval closes its gap.
         let before = texts[at("Г. візор 1:")].1;
-        w.app.status_hidden[crate::statusbar::FieldKind::VInterval.index()] = true;
+        w.app.chrome.status_hidden[crate::statusbar::FieldKind::VInterval.index()] = true;
         let (_, texts) = paint(&mut w);
         let after = texts.iter().find(|t| t.0.starts_with("Г. візор 1:")).unwrap().1;
         assert!(after < before - 50.0, "{before} -> {after}");
@@ -6362,25 +6362,25 @@ mod window_tests {
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.press(Secondary, at, at);
         w.idle(2);
-        assert!(w.app.status_menu.is_some());
+        assert!(w.app.chrome.status_menu.is_some());
         let menu = w.ctx.memory(|m| m.area_rect(egui::Id::new("fv_status_menu"))).expect("the menu shown");
         assert!((menu.bottom() - at.y).abs() <= 0.5, "opened upward from the point");
         // The title band, then seven 22-high rows: the fourth is the vertical interval.
         let row = Pos2::new(menu.center().x, menu.top() + 3.0 + 19.0 + 3.0 * 22.0 + 11.0);
         w.press(Primary, row, row);
-        assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
-        assert!(w.app.status_menu.is_some(), "the menu stays");
+        assert_eq!(w.app.chrome.status_hidden, [false, false, false, true, false, false, false]);
+        assert!(w.app.chrome.status_menu.is_some(), "the menu stays");
         w.key(egui::Key::Escape);
-        assert!(w.app.status_menu.is_none());
+        assert!(w.app.chrome.status_menu.is_none());
         // Restored from the new key (its writing is `statusbar`'s test); the older key still reads.
-        w.app.status_hidden = [false; 7];
+        w.app.chrome.status_hidden = [false; 7];
         w.app.store.view.insert("Workspace/StatusBar/HiddenFields".into(), "vi".into());
         w.app.restore_workspace();
-        assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
+        assert_eq!(w.app.chrome.status_hidden, [false, false, false, true, false, false, false]);
         w.app.store.view.remove("Workspace/StatusBar/HiddenFields");
         w.app.store.view.insert("Workspace/StatusBar/Hidden".into(), "32838".into());
         w.app.restore_workspace();
-        assert_eq!(w.app.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
+        assert_eq!(w.app.chrome.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
     }
 
     /// Opening «Швидкий аналіз» and leaving it with Esc does not mark
@@ -6431,12 +6431,12 @@ mod window_tests {
         w.key(egui::Key::ArrowUp);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(w.app.show_file_params, "the dialog stays");
+        assert!(w.app.slots.show_file_params, "the dialog stays");
         assert_ne!(w.app.docs[w.app.active.unwrap()].codepage, before, "the item above picked");
         // Closed, Enter is the dialog's again.
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.show_file_params);
+        assert!(!w.app.slots.show_file_params);
     }
 
     /// A right-click on a group's tab brings it to the front and opens the
@@ -6444,12 +6444,12 @@ mod window_tests {
     #[test]
     fn a_tab_right_click_opens_its_pane_menu() {
         let mut w = Win::new();
-        let tab = w.app.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
+        let tab = w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab");
         w.press(egui::PointerButton::Secondary, tab, tab);
-        let menu = w.app.pane_menu.as_ref().map(|m| m.1);
+        let menu = w.app.dock.pane_menu.as_ref().map(|m| m.1);
         assert_eq!(menu, Some(app::PaneId::CIRCLE), "the tab's pane menu");
-        assert!(w.app.pane_tab_rects.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "still tabbed");
-        assert!(w.app.pane_canvas.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "in front");
+        assert!(w.app.geo.pane_tab_rects.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "still tabbed");
+        assert!(w.app.geo.pane_canvas.iter().any(|(p, _)| *p == app::PaneId::CIRCLE), "in front");
     }
 
     /// Windows' dialog keys: Enter is the default button, Esc cancels; Enter on a
@@ -6491,23 +6491,23 @@ mod window_tests {
             w.run(vec![ev(to, false)]);
             w.idle(3);
         };
-        let tab = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
-        let side = |u: PaneId, k: usize| move |a: &App| docking::five_way(a.dock_rects.at(u).expect("the docked group"), true)[k].0.center();
+        let tab = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let side = |u: PaneId, k: usize| move |a: &App| docking::five_way(a.geo.dock_rects.at(u).expect("the docked group"), true)[k].0.center();
         let from = tab(&w, app::PaneId::CIRCLE);
         drag(&mut w, from, &side(PaneId::VECTOR, 0));
-        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks[PaneId::CIRCLE].spot), (Place::Docked, Spot::Beside(PaneId::VECTOR, Edge::Left)));
+        assert_eq!((w.app.dock.docks[PaneId::CIRCLE].place, w.app.dock.docks[PaneId::CIRCLE].spot), (Place::Docked, Spot::Beside(PaneId::VECTOR, Edge::Left)));
         assert_eq!(w.app.dock_views_shown(), 3, "vector | differential, circle, frequency");
-        let rects = w.app.dock_rects.clone();
+        let rects = w.app.geo.dock_rects.clone();
         w.idle(4);
-        assert_eq!(w.app.dock_rects, rects, "the slots keep their sizes");
-        let drawn = |w: &Win, p: app::PaneId| w.app.pane_canvas.iter().any(|(q, _)| *q == p);
+        assert_eq!(w.app.geo.dock_rects, rects, "the slots keep their sizes");
+        let drawn = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().any(|(q, _)| *q == p);
         assert!(drawn(&w, app::PaneId::VECTOR) && drawn(&w, app::PaneId::CIRCLE));
         let from = tab(&w, app::PaneId::DIFFERENTIAL);
         drag(&mut w, from, &side(PaneId::CIRCLE, 4));
-        assert_eq!(w.app.docks[PaneId::DIFFERENTIAL].spot, Spot::Tab(PaneId::CIRCLE));
+        assert_eq!(w.app.dock.docks[PaneId::DIFFERENTIAL].spot, Spot::Tab(PaneId::CIRCLE));
         assert_eq!(w.app.panes.active, app::PaneId::DIFFERENTIAL, "dropped in front");
         assert!(drawn(&w, app::PaneId::VECTOR) && drawn(&w, app::PaneId::DIFFERENTIAL) && !drawn(&w, app::PaneId::CIRCLE));
-        assert!(w.app.pane_tab_rects.iter().all(|(p, _)| *p != app::PaneId::VECTOR), "the vector diagram alone: no strip");
+        assert!(w.app.geo.pane_tab_rects.iter().all(|(p, _)| *p != app::PaneId::VECTOR), "the vector diagram alone: no strip");
         // Back to the circle tab: both planes keep their own state.
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
@@ -6528,7 +6528,7 @@ mod window_tests {
         w.idle(3);
         let serials = |w: &Win| w.app.docs.iter().map(|d| d.serial).collect::<Vec<_>>();
         let before = serials(&w);
-        assert_eq!(w.app.doc_tab_rects.len(), 2);
+        assert_eq!(w.app.geo.doc_tab_rects.len(), 2);
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let drag = |w: &mut Win, from: Pos2, to: Pos2| {
             w.run(vec![egui::Event::PointerMoved(from), ev(from, true)]);
@@ -6538,29 +6538,29 @@ mod window_tests {
             w.run(vec![ev(to, false)]);
             w.idle(2);
         };
-        let (a, b) = (w.app.doc_tab_rects[0], w.app.doc_tab_rects[1]);
+        let (a, b) = (w.app.geo.doc_tab_rects[0], w.app.geo.doc_tab_rects[1]);
         drag(&mut w, b.center(), Pos2::new(a.left() + 8.0, a.center().y));
         assert_eq!(serials(&w), [before[1], before[0]]);
         assert_eq!(w.app.active, Some(0), "the dragged tab in front");
-        let a = w.app.doc_tab_rects[0];
+        let a = w.app.geo.doc_tab_rects[0];
         drag(&mut w, a.center(), a.center() + Vec2::new(0.0, 300.0));
         assert_eq!(w.app.group_count(), 2, "out of the strip: a new group");
         let moved = w.app.active.expect("the moved document active");
         assert_eq!((w.app.docs[moved].serial, w.app.docs[moved].mdi_group), (before[1], 1));
-        let (g0, g1) = (w.app.mdi_rects[0], w.app.mdi_rects[1]);
-        let wins = &w.app.mdi_wins;
+        let (g0, g1) = (w.app.geo.mdi_rects[0], w.app.geo.mdi_rects[1]);
+        let wins = &w.app.geo.mdi_wins;
         assert!(wins[0].right() == wins[1].left() && g0.top() == g1.top(), "side by side: {wins:?}");
         // Both views drawn: the first group's tab is laid out too.
         let other = 1 - moved;
-        assert!(g0.contains(w.app.doc_tab_rects[other].center()) && g1.contains(w.app.doc_tab_rects[moved].center()));
+        assert!(g0.contains(w.app.geo.doc_tab_rects[other].center()) && g1.contains(w.app.geo.doc_tab_rects[moved].center()));
         let p = Pos2::new(g0.center().x, g0.bottom() - 60.0);
         w.run(vec![egui::Event::PointerMoved(p), ev(p, true)]);
         w.run(vec![ev(p, false)]);
         w.idle(2);
         assert_eq!(w.app.active, Some(other), "a press in the other group's view");
-        let t = w.app.doc_tab_rects[moved];
+        let t = w.app.geo.doc_tab_rects[moved];
         // Left of the 40 px hot zone at the group's right edge.
-        let onto = Pos2::new(w.app.mdi_strips[0].right() - 100.0, w.app.mdi_strips[0].center().y);
+        let onto = Pos2::new(w.app.geo.mdi_strips[0].right() - 100.0, w.app.geo.mdi_strips[0].center().y);
         drag(&mut w, t.center(), onto);
         assert_eq!(w.app.group_count(), 1, "back onto the first strip: one group");
         assert_eq!(w.app.docs[w.app.active.unwrap()].serial, before[1]);
@@ -6573,7 +6573,7 @@ mod window_tests {
         let mut w = Win { ctx: egui::Context::default(), app: demo(&[app::Command::Demo]), held: egui::Modifiers::NONE };
         w.idle(3);
         let other = 1 - w.app.active.unwrap();
-        let at = w.app.doc_tab_rects[other].center();
+        let at = w.app.geo.doc_tab_rects[other].center();
         w.press(Secondary, at, at);
         assert_eq!(w.app.active, Some(other));
         assert!(!w.ctx.memory(|m| m.any_popup_open()), "no menu");
@@ -6588,18 +6588,18 @@ mod window_tests {
         w.idle(3);
         let first = w.app.active.unwrap();
         let other = 1 - first;
-        let tab = w.app.doc_tab_rects[other].center();
-        let (_, client) = w.app.view_rects.expect("the view was drawn");
+        let tab = w.app.geo.doc_tab_rects[other].center();
+        let (_, client) = w.app.geo.view_rects.expect("the view was drawn");
         let d = &w.app.docs[first];
         let rows = lanes::lane_layout(d);
         let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
-        let plot = Pos2::new(client.left() + w.app.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
-        w.app.rect_zoom = app::RectZoom::Armed;
+        let plot = Pos2::new(client.left() + w.app.geo.view_left + (60.0 * pps).trunc() as f32 + 3.0, client.top() + rows[0].h / 2.0);
+        w.app.drags.rect_zoom = app::RectZoom::Armed;
         let ev = |button, pos, pressed| egui::Event::PointerButton { pos, button, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(plot)]);
         w.run(vec![ev(Primary, plot, true)]);
         w.run(vec![egui::Event::PointerMoved(plot + Vec2::new(10.0, 10.0))]);
-        assert!(matches!(w.app.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
+        assert!(matches!(w.app.drags.rect_zoom, app::RectZoom::Dragging { .. }), "a zoom-rectangle drag is under way");
         w.run(vec![egui::Event::PointerMoved(tab)]);
         w.run(vec![ev(Secondary, tab, true)]);
         w.run(vec![ev(Secondary, tab, false)]);
@@ -6607,7 +6607,7 @@ mod window_tests {
         assert_eq!(w.app.active, Some(first), "the right-click did not switch the tab mid-drag");
         w.run(vec![ev(Primary, tab, false)]);
         w.idle(2);
-        assert_eq!(w.app.rect_zoom, app::RectZoom::Off, "the release ended the drag");
+        assert_eq!(w.app.drags.rect_zoom, app::RectZoom::Off, "the release ended the drag");
         w.press(Secondary, tab, tab);
         assert_eq!(w.app.active, Some(other), "without a drag the right-click switches");
     }
@@ -6629,14 +6629,14 @@ mod window_tests {
             w.app.active = w.app.group_front(g);
             w.app.touch_front();
             w.idle(2);
-            let (full, client) = w.app.view_rects.expect("the group's view");
+            let (full, client) = w.app.geo.view_rects.expect("the group's view");
             w.held = egui::Modifiers::CTRL;
             for _ in 0..3 {
                 w.wheel(client.center());
             }
             w.held = egui::Modifiers::NONE;
             w.idle(2);
-            let (full, client2) = w.app.view_rects.unwrap_or((full, client));
+            let (full, client2) = w.app.geo.view_rects.unwrap_or((full, client));
             bars.push(Pos2::new(client2.center().x, (client2.bottom() + full.bottom()) / 2.0));
         }
         let names = lanes::scroll_menu_names(true);
@@ -6669,7 +6669,7 @@ mod window_tests {
     #[test]
     fn a_tab_dragged_over_another_swaps_with_it() {
         let mut w = Win::new();
-        let tab = |w: &Win, p: app::PaneId| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
+        let tab = |w: &Win, p: app::PaneId| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| *r).unwrap();
         let (circle, vector) = (tab(&w, app::PaneId::CIRCLE), tab(&w, app::PaneId::VECTOR));
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
         let (from, to) = (circle.center(), Pos2::new(vector.left() + 6.0, vector.center().y));
@@ -6679,9 +6679,9 @@ mod window_tests {
         }
         w.run(vec![ev(to, false)]);
         w.idle(2);
-        assert_eq!(w.app.tab_order[..2], [app::PaneId::CIRCLE, app::PaneId::VECTOR]);
+        assert_eq!(w.app.dock.tab_order[..2], [app::PaneId::CIRCLE, app::PaneId::VECTOR]);
         assert_eq!(w.app.panes.active, app::PaneId::CIRCLE, "the dragged tab in front");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, docking::Place::Docked, "inside the strip: no float");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, docking::Place::Docked, "inside the strip: no float");
     }
 
     /// Copy: a picture of the view's client area
@@ -6691,7 +6691,7 @@ mod window_tests {
     fn copy_pictures_the_view_or_the_focused_diagram() {
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let (full, client) = w.app.view_rects.expect("the view was drawn");
+        let (full, client) = w.app.geo.view_rects.expect("the view was drawn");
         let stats = full.min + Vec2::new(40.0, 30.0);
         w.press(Primary, stats, stats);
         assert!(!w.app.active_doc().unwrap().selection.is_empty(), "a channel is selected");
@@ -6705,31 +6705,31 @@ mod window_tests {
         }
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document follows the picture");
         // Focus the vector diagram.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).expect("the vector pane").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).expect("the vector pane").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.app.dispatch(app::Command::Copy);
         assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)));
         assert_eq!(w.app.clip.get(), None, "a diagram copy leaves no document");
         // Back to the view.
         w.press(Primary, stats, stats);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.app.dispatch(app::Command::Copy);
         assert!(w.app.clip.get().is_some());
         // The circle diagram's property grid: the document, no picture.
         w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
         w.idle(2);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = grid.center();
         w.press(Primary, at, at);
-        assert!(matches!(w.app.copy_focus, app::CopyFocus::Grid(_)), "{:?}", w.app.copy_focus);
+        assert!(matches!(w.app.chrome.copy_focus, app::CopyFocus::Grid(_)), "{:?}", w.app.chrome.copy_focus);
         w.app.dispatch(app::Command::Copy);
         assert_eq!(w.app.clip.picture(), None, "no picture with the grid focused");
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // A press in the diagram below the grid gives the pane the focus.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));
     }
 
     /// A press on a pane's tab — the front one's too, with either button —
@@ -6740,33 +6740,33 @@ mod window_tests {
     fn a_press_on_a_tab_gives_the_front_pane_the_focus() {
         use app::{Command, CopyFocus};
         use egui::PointerButton::{Primary, Secondary};
-        let tab = |w: &Win, p| w.app.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
+        let tab = |w: &Win, p| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
         let mut w = Win::new();
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let grid = w.app.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
+        let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
         let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::VECTOR), "the tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane holds the focus");
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::VECTOR), "the tab came to the front");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane holds the focus");
         // Copy now takes the shown pane's diagram, not the hidden grid's document.
         w.app.dispatch(Command::Copy);
         assert!(w.app.clip.picture().is_some() && w.app.clip.get().is_none(), "the vector diagram's picture alone");
         // The front tab, pressed while a diagram of the group holds the focus.
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the front tab too");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the front tab too");
         // A right press activates the tab and gives the pane the focus.
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         let at = tab(&w, PaneId::CIRCLE);
         w.press(Secondary, at, at);
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the right press");
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the right press");
     }
 
     /// Every dialog is modal, and the frame it gives the activation back to
@@ -6778,15 +6778,15 @@ mod window_tests {
         use app::CopyFocus;
         for before in [CopyFocus::Diagram(app::PaneId::VECTOR), CopyFocus::Grid(app::PaneId::CIRCLE), CopyFocus::Pane(app::PaneId::VECTOR), CopyFocus::Other] {
             let mut w = Win::new();
-            w.app.copy_focus = before;
-            w.app.color_dialog = Some(egui::Color32::RED);
+            w.app.chrome.copy_focus = before;
+            w.app.slots.color_dialog = Some(egui::Color32::RED);
             w.idle(3);
-            assert!(w.app.modal_up);
-            assert_eq!(w.app.copy_focus, before, "{before:?}: while the dialog is up it is the dialog's, not changed");
-            w.app.color_dialog = None;
+            assert!(w.app.slots.modal_up);
+            assert_eq!(w.app.chrome.copy_focus, before, "{before:?}: while the dialog is up it is the dialog's, not changed");
+            w.app.slots.color_dialog = None;
             w.idle(3);
-            assert!(!w.app.modal_up);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: the dialog closed");
+            assert!(!w.app.slots.modal_up);
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: the dialog closed");
             let at = w.view_state();
             w.key(egui::Key::ArrowRight);
             assert_ne!(w.view_state(), at, "{before:?}: the view's keys work again");
@@ -6803,17 +6803,17 @@ mod window_tests {
         use app::{ChanKey, CopyFocus};
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let focus_diagram = |w: &mut Win| {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         };
         // The tab list's button at the strip's right end.
-        let strip = w.app.mdi_strips[0];
+        let strip = w.app.geo.mdi_strips[0];
         let list = Pos2::new(strip.right() - 10.0, strip.center().y);
         focus_diagram(&mut w);
         w.press(Primary, list, list);
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the tab list's button");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the tab list's button");
         // Copy asks that window: no diagram, the view's picture and the document.
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         w.app.dispatch(app::Command::Copy);
@@ -6823,10 +6823,10 @@ mod window_tests {
         assert_eq!(w.view_state(), before, "the arrow key goes to that window, not the view");
         // The list's popup is closed again by a press elsewhere; a document's tab gives the view the focus.
         w.key(egui::Key::Escape);
-        let tab = w.app.doc_tab_rects[0].center();
+        let tab = w.app.geo.doc_tab_rects[0].center();
         focus_diagram(&mut w);
         w.press(Primary, tab, tab);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the document's tab");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the document's tab");
         // The merge bar after a paste: the combo box and the two buttons that are enabled.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
@@ -6834,13 +6834,13 @@ mod window_tests {
         w.app.paste_channels_for_merge();
         w.idle(3);
         assert!(w.app.merge.is_some(), "the merge bar is up");
-        let controls = w.app.focus_other.clone();
+        let controls = w.app.geo.focus_other.clone();
         assert_eq!(controls.len(), 4, "the method combo, «Синхронізація», «Об’єднати», the tab list's button: {controls:?}");
         // (The last one is the tab list's; «Об’єднати» takes the bar away.)
         for r in controls.into_iter().take(3) {
-            w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+            w.app.chrome.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
             w.press(Primary, r.center(), r.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Other, "{r:?}");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "{r:?}");
         }
     }
 
@@ -6857,7 +6857,7 @@ mod window_tests {
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
         w.idle(3);
-        let combo = w.app.focus_other[0];
+        let combo = w.app.geo.focus_other[0];
         let method = |w: &Win| w.app.merge.as_ref().unwrap().method;
         assert_eq!(method(&w), 0);
         // The press opens the list; the click at the focus window closes it.
@@ -6898,22 +6898,22 @@ mod window_tests {
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
         w.idle(3);
-        let combo = w.app.focus_other[0];
+        let combo = w.app.geo.focus_other[0];
         let method = |w: &Win| w.app.merge.as_ref().unwrap().method;
         w.press(Primary, combo.center(), combo.center());
         w.key(egui::Key::Escape);
-        let ribbon = w.app.keep_focus_rects[0];
+        let ribbon = w.app.geo.keep_focus_rects[0];
         let blank = Pos2::new(ribbon.center().x + 100.0, ribbon.top() + 8.0);
         w.press(Primary, blank, blank);
         w.key(egui::Key::ArrowDown);
         assert_eq!(method(&w), 1, "↓ still reaches the combo box after a press on the ribbon");
         // The status bar, too.
-        let status = *w.app.keep_focus_rects.last().unwrap();
+        let status = *w.app.geo.keep_focus_rects.last().unwrap();
         w.press(Primary, status.center(), status.center());
         w.key(egui::Key::ArrowDown);
         assert_eq!(method(&w), 2, "and after a press on the status bar");
         // A press on the bar's own button takes the focus (nothing to keep).
-        let sync = w.app.focus_other[1];
+        let sync = w.app.geo.focus_other[1];
         w.press(Primary, sync.center(), sync.center() + Vec2::new(0.0, 200.0));
         w.press(Primary, blank, blank);
         w.key(egui::Key::Space);
@@ -6944,10 +6944,10 @@ mod window_tests {
     fn a_big_load_in_flight_blocks_the_frames_input() {
         let mut w = Win::new();
         w.idle(3);
-        assert!(!w.app.modal_up);
+        assert!(!w.app.slots.modal_up);
         let _tx = w.app.test_hold_loading();
         w.idle(3);
-        assert!(w.app.modal_up, "the loading dialog is up: the frame is modal");
+        assert!(w.app.slots.modal_up, "the loading dialog is up: the frame is modal");
         let at = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
@@ -7070,7 +7070,7 @@ mod window_tests {
             panic!("{kind:?} not reached by Tab");
         };
         let mut w = Win::new();
-        w.app.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         to(&mut w, &crate::i18n::tr("settings-title"), GroupKind::Radio);
         let utc = focus(&w);
@@ -7367,14 +7367,14 @@ mod window_tests {
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        let combo = w.app.focus_other[0];
+        let combo = w.app.geo.focus_other[0];
         w.press(Primary, combo.center(), combo.center());
         w.key(egui::Key::Escape);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the hover slid it out");
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.app.merge.as_ref().unwrap().method, 1, "↓ still reaches the combo box");
     }
@@ -7391,7 +7391,7 @@ mod window_tests {
             w.app.copy_channels_for_merge();
             w.app.paste_channels_for_merge();
             w.idle(3);
-            let combo = w.app.focus_other[0];
+            let combo = w.app.geo.focus_other[0];
             w.press(Primary, combo.center(), combo.center());
             w.key(egui::Key::Escape);
             w
@@ -7424,7 +7424,7 @@ mod window_tests {
             w.app.copy_channels_for_merge();
             w.app.paste_channels_for_merge();
             w.idle(3);
-            let sync = w.app.focus_other[1];
+            let sync = w.app.geo.focus_other[1];
             w.press(Primary, sync.center(), sync.center() + Vec2::new(0.0, 200.0));
             assert!(w.app.merge.as_ref().unwrap().status.is_empty(), "no click: nothing synchronised");
             w.key(key);
@@ -7433,13 +7433,13 @@ mod window_tests {
         // The ▾ at the document strip's end.
         for (key, opens) in [(egui::Key::Space, true), (egui::Key::Enter, true), (egui::Key::ArrowDown, false), (egui::Key::ArrowUp, false)] {
             let mut w = Win::new();
-            let strip = w.app.mdi_strips[0];
+            let strip = w.app.geo.mdi_strips[0];
             let list = Pos2::new(strip.right() - 10.0, strip.center().y);
             // The press opens the list; Esc closes it, the button keeps the focus.
             w.press(Primary, list, list);
             w.key(egui::Key::Escape);
             w.idle(2);
-            let open = |w: &Win| w.app.doc_list_open;
+            let open = |w: &Win| w.app.mdi.doc_list_open;
             assert!(!open(&w), "closed");
             w.key(key);
             w.idle(2);
@@ -7461,7 +7461,7 @@ mod window_tests {
             w.app.copy_channels_for_merge();
             w.app.paste_channels_for_merge();
             w.idle(3);
-            let join = w.app.focus_other[2];
+            let join = w.app.geo.focus_other[2];
             w.press(Primary, join.center(), join.center() + Vec2::new(0.0, 200.0));
             assert!(w.app.merge.is_some(), "no click: the bar stays");
             w.key(key);
@@ -7474,7 +7474,7 @@ mod window_tests {
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
         w.idle(3);
-        let join = w.app.focus_other[2];
+        let join = w.app.geo.focus_other[2];
         w.press(Primary, join.center(), join.center());
         w.idle(2);
         assert!(w.app.merge.is_none(), "a click merges and the bar hides");
@@ -7495,13 +7495,13 @@ mod window_tests {
         w.idle(3);
         assert_eq!(w.app.group_count(), 2);
         let active = w.app.active;
-        let strip = w.app.mdi_strips[0];
+        let strip = w.app.geo.mdi_strips[0];
         let list = Pos2::new(strip.right() - 10.0, strip.center().y);
         w.press(Primary, list, list);
         w.idle(3);
         assert_eq!(w.app.active, active, "the press activates nothing");
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the button holds the focus");
-        assert!(w.app.doc_list_open, "its list is open");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the button holds the focus");
+        assert!(w.app.mdi.doc_list_open, "its list is open");
     }
 
     /// Two tab groups side by side, the demo record in each: every group's view is drawn each frame, so a lane-grip
@@ -7534,7 +7534,7 @@ mod window_tests {
                 }
                 w.idle(3);
                 assert_eq!(w.app.active, Some(a), "{case}");
-                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let (_, client) = w.app.geo.view_rects.expect("the active group's view");
                 let rows = lanes::lane_layout(&w.app.docs[a]);
                 let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
                 if mode == "double" {
@@ -7556,7 +7556,7 @@ mod window_tests {
                 } else if mode == "still" {
                     assert_eq!((da.chans[0].height, da.chans[1].height), (Some(1.3), Some(0.9)), "{case}: a click changes no height");
                     assert_eq!(da.selection, [ChanKey::Analog(0)].into_iter().collect(), "{case}: the click selected the lane under it");
-                    assert_eq!(w.app.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
+                    assert_eq!(w.app.drags.last_grip.as_ref().map(|g| g.doc), Some(da.serial), "{case}: the kept grip is the active document's");
                 } else {
                     assert!(da.chans[0].height.is_some_and(|f| f > 1.3) && da.chans[1].height == da.chans[0].height, "{case}: the active document's selected lanes took the dragged height");
                 }
@@ -7590,13 +7590,13 @@ mod window_tests {
                 }
             }
             w.idle(3);
-            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let (_, client) = w.app.geo.view_rects.expect("the active group's view");
             let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h - 1.0);
             w.press(Primary, at, at + Vec2::new(0.0, 30.0));
             let dragged = (w.app.docs[a].chans[0].height, w.app.docs[a].chans[1].height);
             assert!(dragged.0.is_some() && dragged.0 == dragged.1, "{case}: both selected lanes took the height");
-            let edge = Pos2::new(client.left() + w.app.view_left - 1.0, client.top() + 20.0);
+            let edge = Pos2::new(client.left() + w.app.geo.view_left - 1.0, client.top() + 20.0);
             w.press(Primary, edge, edge + Vec2::new(40.0, 0.0));
             let panel = w.app.docs[a].panel_w;
             assert!(panel.is_some(), "{case}: the panel was dragged");
@@ -7681,25 +7681,25 @@ mod window_tests {
                 w.app.active = Some(i);
                 w.app.touch_front();
                 w.idle(3);
-                client[i] = w.app.view_rects.expect("the active group's view").1;
-                auto[i] = w.app.view_left;
+                client[i] = w.app.geo.view_rects.expect("the active group's view").1;
+                auto[i] = w.app.geo.view_left;
             }
             let stored = |w: &Win, i: usize| w.app.docs[i].set.tree.section("View").and_then(|s| s.attrs.get("PanelWidth").cloned());
             let edge = |i: usize, left: f32| Pos2::new(client[i].left() + left - 1.0, client[i].top() + 20.0);
             w.press(Primary, edge(a, auto[a]), edge(a, auto[a]) + Vec2::new(40.0, 0.0));
             assert_eq!(w.app.active, Some(a), "{case}");
-            assert_eq!(w.app.view_left, auto[a] + 40.0, "{case}: the active group's panel widened");
+            assert_eq!(w.app.geo.view_left, auto[a] + 40.0, "{case}: the active group's panel widened");
             assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), None), "{case}: in its own document only");
             // The other group's edge is where its own (automatic) panel ends.
             w.press(Primary, edge(o, auto[o]), edge(o, auto[o]) + Vec2::new(20.0, 0.0));
             assert_eq!(w.app.active, Some(o), "{case}: the press activated the other group");
-            assert_eq!(w.app.view_left, auto[o] + 20.0, "{case}: the other group's panel widened from its own width");
+            assert_eq!(w.app.geo.view_left, auto[o] + 20.0, "{case}: the other group's panel widened from its own width");
             assert_eq!((stored(&w, a), stored(&w, o)), (Some(format!("{}", auto[a] + 40.0)), Some(format!("{}", auto[o] + 20.0))), "{case}: each document keeps its own");
             assert_eq!((w.app.docs[a].undo.len(), w.app.docs[o].undo.len()), (1, 1), "{case}: one undo step in each document");
             // Back to the first group: its edge is at its own width again, and a drag there starts from it.
             w.press(Primary, edge(a, auto[a] + 40.0), edge(a, auto[a] + 40.0) + Vec2::new(5.0, 0.0));
             assert_eq!(w.app.active, Some(a), "{case}");
-            assert_eq!(w.app.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
+            assert_eq!(w.app.geo.view_left, auto[a] + 45.0, "{case}: the first group's edge was at its own width");
             assert_eq!(stored(&w, o), Some(format!("{}", auto[o] + 20.0)), "{case}: the other document's width stays");
         }
     }
@@ -7728,7 +7728,7 @@ mod window_tests {
                 w.app.active = Some(i);
                 w.app.touch_front();
                 w.idle(3);
-                client[i] = w.app.view_rects.expect("the active group's view").1;
+                client[i] = w.app.geo.view_rects.expect("the active group's view").1;
             }
             w.app.docs[o].set_y_analog(300.0);
             w.app.docs[o].set_ruler(app::TimeUnit::Samples, false);
@@ -7801,7 +7801,7 @@ mod window_tests {
             w.app.active = Some(i);
             w.app.touch_front();
             w.idle(3);
-            client[i] = w.app.view_rects.expect("the active group's view").1;
+            client[i] = w.app.geo.view_rects.expect("the active group's view").1;
         }
         for d in &mut w.app.docs {
             d.selection.clear();
@@ -7969,7 +7969,7 @@ mod window_tests {
             }
             let own = w.app.docs[a].osc.analog[0].id.clone();
             let other = w.app.docs[o].osc.analog[0].id.clone();
-            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let (_, client) = w.app.geo.view_rects.expect("the active group's view");
             let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
             w.run(vec![egui::Event::PointerMoved(at)]);
@@ -7978,7 +7978,7 @@ mod window_tests {
                 w.run(vec![ev(false)]);
             }
             w.idle(2);
-            assert!(w.app.rename_edit.is_some(), "{case}: the rename is open");
+            assert!(w.app.drags.rename_edit.is_some(), "{case}: the rename is open");
             w.run(vec![egui::Event::Text("Qz".into())]);
             w.idle(1);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
@@ -8011,13 +8011,13 @@ mod window_tests {
                 if level {
                     w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
                     w.app.docs[a].comment_hot = Some(0);
-                    w.app.level_doc = Some(w.app.docs[a].serial);
-                    w.app.level_seen = u64::MAX;
-                    w.app.level_edit = Some((0, "0.00".into()));
+                    w.app.drags.level_doc = Some(w.app.docs[a].serial);
+                    w.app.drags.level_seen = u64::MAX;
+                    w.app.drags.level_edit = Some((0, "0.00".into()));
                     w.idle(3);
-                    assert!(w.app.level_edit.is_some(), "{case}: open");
+                    assert!(w.app.drags.level_edit.is_some(), "{case}: open");
                 } else {
-                    let (_, client) = w.app.view_rects.expect("the view");
+                    let (_, client) = w.app.geo.view_rects.expect("the view");
                     let at = Pos2::new(client.left() + 22.0, client.top() + laneheader::metrics().top + laneheader::metrics().row / 2.0);
                     let ev = |pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
                     w.run(vec![egui::Event::PointerMoved(at)]);
@@ -8028,7 +8028,7 @@ mod window_tests {
                     w.idle(2);
                     w.run(vec![egui::Event::Text("Qz".into())]);
                     w.idle(2);
-                    assert!(w.app.rename_edit.is_some(), "{case}: open");
+                    assert!(w.app.drags.rename_edit.is_some(), "{case}: open");
                 }
                 if close {
                     w.app.close_doc_now(a);
@@ -8038,7 +8038,7 @@ mod window_tests {
                     w.app.touch_front();
                     w.idle(4);
                 }
-                assert!(w.app.rename_edit.is_none() && w.app.level_edit.is_none(), "{case}: settled");
+                assert!(w.app.drags.rename_edit.is_none() && w.app.drags.level_edit.is_none(), "{case}: settled");
                 let cur = w.app.active.unwrap();
                 if !close {
                     if level {
@@ -8075,13 +8075,13 @@ mod window_tests {
                 d.set.modified = false;
             }
             w.idle(2);
-            w.app.level_doc = Some(w.app.docs[a].serial);
-            w.app.level_edit = Some((0, "0.00".into()));
+            w.app.drags.level_doc = Some(w.app.docs[a].serial);
+            w.app.drags.level_edit = Some((0, "0.00".into()));
             w.idle(3);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
             w.run(vec![egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: Default::default() }]);
             w.idle(2);
-            assert!(w.app.level_edit.is_none(), "{case}: committed");
+            assert!(w.app.drags.level_edit.is_none(), "{case}: committed");
             assert!(w.app.docs[a].set.modified, "{case}: the owner's record took the commit");
             assert!(!w.app.docs[o].set.modified, "{case}: the other record did not");
         }
@@ -8158,12 +8158,12 @@ mod window_tests {
                 }
                 w.idle(3);
                 assert_eq!(w.app.active, Some(a), "{case}");
-                let (_, client) = w.app.view_rects.expect("the active group's view");
+                let (_, client) = w.app.geo.view_rects.expect("the active group's view");
                 let d = &w.app.docs[a];
                 let rows = lanes::lane_layout(d);
                 let top = |li: usize| client.top() + rows[..li].iter().map(|r| r.h).sum::<f32>();
                 let pps = oscgeom::px_per_sample() * d.xscale.unwrap();
-                let xk = |k: usize| client.left() + w.app.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
+                let xk = |k: usize| client.left() + w.app.geo.view_left + ((k - d.first) as f64 * pps).trunc() as f32;
                 let mid0 = top(0) + rows[0].h / 2.0;
                 let first = d.first;
                 // What a drag can change in a document.
@@ -8176,7 +8176,7 @@ mod window_tests {
                     "visor" => w.press(Primary, Pos2::new(xk(first + 20), mid0), Pos2::new(xk(first + 20) + 80.0, mid0)),
                     "comment" => w.press(Primary, Pos2::new(xk(first + 40), mid0), Pos2::new(xk(first + 40) + 80.0, mid0)),
                     "rect" => {
-                        w.app.rect_zoom = app::RectZoom::Armed;
+                        w.app.drags.rect_zoom = app::RectZoom::Armed;
                         let x = xk(first + 60) + 3.0;
                         w.press(Primary, Pos2::new(x, mid0 - 20.0), Pos2::new(x, mid0 + 20.0));
                     }
@@ -8250,7 +8250,7 @@ mod window_tests {
             // (the first row, ↓ and Enter) acts on that document only.
             let (mut w, a) = setup();
             let o = 1 - a;
-            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let (_, client) = w.app.geo.view_rects.expect("the active group's view");
             let rows = lanes::lane_layout(&w.app.docs[a]);
             let at = Pos2::new(client.left() + 50.0, client.top() + rows[0].h / 2.0);
             w.press(Secondary, at, at);
@@ -8270,7 +8270,7 @@ mod window_tests {
             // the active view: it stays open and its command (Lock, the second row) acts on that record only.
             let (mut w, a) = setup();
             let o = 1 - a;
-            let (_, client) = w.app.view_rects.expect("the active group's view");
+            let (_, client) = w.app.geo.view_rects.expect("the active group's view");
             let x = client.left() + 300.0;
             let mut at = None;
             let mut y = client.top() + 2.0;
@@ -8471,7 +8471,7 @@ mod window_tests {
         // («Видалити» is disabled with no row selected.)
         // The program's settings: the folder link and «...».
         let mut w = Win::new();
-        w.app.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         // (No folder set: no link, «...» alone; with a folder the link joins it.)
         has(&w, &crate::i18n::tr("settings-title"), &[Push, Push]);
@@ -8534,7 +8534,7 @@ mod window_tests {
         w.idle(4);
         check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
         let mut w = Win::new();
-        w.app.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
+        w.app.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
         check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
         // The finder, the settings (no folder: no link), the pair dialog.
@@ -8543,7 +8543,7 @@ mod window_tests {
         w.idle(4);
         check(&w, "fv_finder", &["PPPOOOO", "POC"]);
         let mut w = Win::new();
-        w.app.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         check(&w, &crate::i18n::tr("settings-title"), &["PP", "P", "RR", "RRRR"]);
         let mut w = Win::new();
@@ -8591,7 +8591,7 @@ mod window_tests {
         // The method combo, then Tab, Space: nothing is pressed; Tab twice too.
         for tabs in [1, 2] {
             let mut w = setup();
-            let combo = w.app.focus_other[0];
+            let combo = w.app.geo.focus_other[0];
             w.press(Primary, combo.center(), combo.center());
             w.key(egui::Key::Escape);
             for _ in 0..tabs {
@@ -8603,7 +8603,7 @@ mod window_tests {
         // «Синхронізація» focused: →, ↓ and Tab move nothing, Space does not merge.
         for key in [egui::Key::ArrowRight, egui::Key::ArrowDown, egui::Key::Tab] {
             let mut w = setup();
-            let sync = w.app.focus_other[1];
+            let sync = w.app.geo.focus_other[1];
             w.press(Primary, sync.center(), sync.center() + Vec2::new(0.0, 200.0));
             let focus = w.ctx.memory(|m| m.focused());
             assert!(focus.is_some());
@@ -8611,14 +8611,14 @@ mod window_tests {
             assert_eq!(w.ctx.memory(|m| m.focused()), focus, "{key:?}");
         }
         let mut w = setup();
-        let sync = w.app.focus_other[1];
+        let sync = w.app.geo.focus_other[1];
         w.press(Primary, sync.center(), sync.center() + Vec2::new(0.0, 200.0));
         w.key(egui::Key::ArrowRight);
         w.key(egui::Key::Space);
         assert!(w.app.merge.is_some(), "→ then Space does not reach «Об’єднати»");
         // The tab list's ▾: Tab leaves the focus where it is.
         let mut w = Win::new();
-        let strip = w.app.mdi_strips[0];
+        let strip = w.app.geo.mdi_strips[0];
         let list = Pos2::new(strip.right() - 10.0, strip.center().y);
         w.press(Primary, list, list);
         w.key(egui::Key::Escape);
@@ -8637,16 +8637,16 @@ mod window_tests {
         w.app.dispatch(app::Command::Demo);
         w.idle(3);
         assert_eq!(w.app.active, Some(1));
-        let strip = w.app.mdi_strips[0];
+        let strip = w.app.geo.mdi_strips[0];
         let list = Pos2::new(strip.right() - 10.0, strip.center().y);
         w.press(Primary, list, list);
         w.key(egui::Key::Escape);
         w.key(egui::Key::Space);
-        assert!(w.app.doc_list_open);
+        assert!(w.app.mdi.doc_list_open);
         w.key(egui::Key::ArrowDown);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.doc_list_open, "Enter picked and closed it");
+        assert!(!w.app.mdi.doc_list_open, "Enter picked and closed it");
         assert_eq!(w.app.active, Some(0), "the first row (by title) is forward");
     }
 
@@ -8673,23 +8673,23 @@ mod window_tests {
         use docking::{Edge, Spot};
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out diagram");
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out diagram");
         // A press in its diagram: it holds the focus, so it stays out.
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
-        let away = w.app.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(5);
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.modal_up);
-        assert!(w.app.docks[PaneId::VECTOR].out, "the pane is still out under the dialog");
-        let area = w.app.dock_areas.at(PaneId::VECTOR).expect("slid out");
+        assert!(w.app.slots.modal_up);
+        assert!(w.app.dock.docks[PaneId::VECTOR].out, "the pane is still out under the dialog");
+        let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let close = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
         let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         // Wherever the dialog lies, it is the window on top there.
@@ -8703,9 +8703,9 @@ mod window_tests {
         assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays on top");
         // Its divider takes no drag either.
         // A point of it clear of the dialog (the dialog lies over its middle).
-        let strip = w.app.dock_dividers.at(PaneId::VECTOR).expect("its divider");
+        let strip = w.app.geo.dock_dividers.at(PaneId::VECTOR).expect("its divider");
         let div = [strip.top() + 30.0, strip.bottom() - 30.0].into_iter().map(|y| Pos2::new(strip.center().x, y)).find(|p| !dialog.contains(*p)).expect("a divider point clear of the dialog");
-        let extent = w.app.docks[PaneId::VECTOR].slide_extent;
+        let extent = w.app.dock.docks[PaneId::VECTOR].slide_extent;
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, pressed, modifiers: Default::default() };
         w.run(vec![egui::Event::PointerMoved(div)]);
         w.run(vec![ev(div, true)]);
@@ -8714,9 +8714,9 @@ mod window_tests {
         w.idle(2);
         w.run(vec![ev(div - Vec2::new(120.0, 0.0), false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].slide_extent, extent, "a drag of the divider does nothing");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].slide_extent, extent, "a drag of the divider does nothing");
         // The dialog gone, the same press closes the pane.
-        w.app.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.press(Primary, close, close);
         w.idle(30);
@@ -8734,44 +8734,44 @@ mod window_tests {
         use docking::Place;
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         let ev = |at, pressed| egui::Event::PointerButton { pos: at, button: Primary, modifiers: Default::default(), pressed };
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         let id = views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid);
         let win = |w: &Win| w.ctx.memory(|m| m.area_rect(id)).expect("the floating window");
-        let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
+        let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
-        w.app.copy_focus = CopyFocus::View;
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.chrome.copy_focus = CopyFocus::View;
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.modal_up);
+        assert!(w.app.slots.modal_up);
         let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
-        let (rect, front) = (win(&w), w.app.panes.front(w.app.docks.members(PaneId::VECTOR)));
+        let (rect, front) = (win(&w), w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)));
         w.press(Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the caption's press");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the caption's press");
         w.press(Primary, tab, tab);
-        assert_eq!(w.app.panes.front(w.app.docks.members(PaneId::VECTOR)), front, "the tab's press");
+        assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), front, "the tab's press");
         w.run(vec![egui::Event::PointerMoved(caption)]);
         w.run(vec![ev(caption, true), ev(caption, false)]);
         w.run(vec![ev(caption, true), ev(caption, false)]);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the double-click on the caption");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "the double-click on the caption");
         w.press(Primary, caption, caption + Vec2::new(90.0, 70.0));
         assert_eq!(win(&w), rect, "a drag of the caption");
         // A press on it does not raise it over the dialog.
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
         assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays above the floating window");
         // The dialog gone, the same press is the pane's again.
-        w.app.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.press(Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
         assert_eq!(win(&w).size(), shown.size(), "the window keeps its size");
     }
 
@@ -8799,12 +8799,12 @@ mod window_tests {
                 let same = (1..rows.len()).find(|&li| unit(li).is_some() && unit(li) == unit(0)).expect("a lane with the same unit");
                 (rows, same)
             };
-            let client = w.app.view_rects.expect("the view").1;
+            let client = w.app.geo.view_rects.expect("the view").1;
             let from = Pos2::new(client.left() + 40.0, client.top() + rows[0].h / 2.0);
             let to = Pos2::new(client.left() + 320.0, client.top() + rows[..same].iter().map(|r| r.h).sum::<f32>() + rows[same].h / 2.0);
             if floating {
                 // The window's caption (its top 20 px) over `to`.
-                let d = &mut w.app.docks[PaneId::VECTOR];
+                let d = &mut w.app.dock.docks[PaneId::VECTOR];
                 d.float_rect = Some(Rect::from_min_size(Pos2::new(to.x - 90.0, to.y - 8.0), Vec2::new(260.0, 220.0)));
                 d.place = Place::Floating;
                 w.idle(3);
@@ -8828,7 +8828,7 @@ mod window_tests {
         assert!(d.chans[c0].group.is_some() && d.chans[c0].group == d.chans[cs].group, "dropped on the lane");
         // On the floating window's caption lying over that lane: nothing.
         let (mut w, from, to, c0, cs) = setup(true);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         drag(&mut w, from, to);
         let d = w.app.active_doc().unwrap();
         assert!(d.chans[c0].group.is_none() && d.chans[cs].group.is_none(), "dropped on the window over the lane");
@@ -8844,8 +8844,8 @@ mod window_tests {
         use egui::CursorIcon::{Copy, NoDrop};
         let mut w = Win::new();
         let serial = w.app.active_doc().unwrap().serial;
-        let client = w.app.view_rects.expect("the view").1;
-        let canvas = |w: &Win, p: PaneId| w.app.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
+        let client = w.app.geo.view_rects.expect("the view").1;
+        let canvas = |w: &Win, p: PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
         let (vector, freq) = (canvas(&w, PaneId::VECTOR), canvas(&w, PaneId::FREQUENCY));
         egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
         let at = |w: &mut Win, p: Pos2| {
@@ -8897,10 +8897,10 @@ mod window_tests {
         let mut w = Win::new();
         let serial = w.app.active_doc().unwrap().serial;
         // The vector and circle panes share a dock: the toolbar column right of the vector canvas is the circle pane's too.
-        let toolbar = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
+        let toolbar = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(3);
-        let circle = w.app.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
+        let circle = w.app.geo.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
         let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial };
         let at = |w: &mut Win, p: Pos2| {
             egui::DragAndDrop::set_payload(&w.ctx, payload());
@@ -8914,14 +8914,14 @@ mod window_tests {
         // Every point that shows the drop cursor lies in the view window (its scroll bars too) or a drop target: none in the differential pane.
         w.app.dispatch(Command::ActivatePane(PaneId::DIFFERENTIAL));
         w.idle(3);
-        let view = w.app.view_rects.expect("the view").1;
+        let view = w.app.geo.view_rects.expect("the view").1;
         let mut seen = 0;
         for y in (20..840).step_by(41) {
             for x in (10..1310).step_by(43) {
                 let p = Pos2::new(x as f32, y as f32);
                 if at(&mut w, p) == drop {
                     seen += 1;
-                    assert!(view.expand2(Vec2::new(20.0, 20.0)).contains(p) || w.app.drop_targets.iter().any(|(_, r)| r.contains(p)), "{p:?}");
+                    assert!(view.expand2(Vec2::new(20.0, 20.0)).contains(p) || w.app.geo.drop_targets.iter().any(|(_, r)| r.contains(p)), "{p:?}");
                 }
             }
         }
@@ -8930,7 +8930,7 @@ mod window_tests {
         // A floating pane's window lying over the view: no-drop on its caption.
         w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
         let to = Pos2::new(view.left() + 200.0, view.center().y);
-        let d = &mut w.app.docks[PaneId::VECTOR];
+        let d = &mut w.app.dock.docks[PaneId::VECTOR];
         d.float_rect = Some(Rect::from_min_size(Pos2::new(to.x - 90.0, to.y - 8.0), Vec2::new(260.0, 220.0)));
         d.place = Place::Floating;
         w.idle(3);
@@ -8949,8 +8949,8 @@ mod window_tests {
         let mut w = Win::new();
         w.app.dispatch(app::Command::Demo);
         w.idle(3);
-        w.app.mdi_vertical = true;
-        let at = w.app.mdi_area.center();
+        w.app.mdi.vertical = true;
+        let at = w.app.geo.mdi_area.center();
         w.app.drop_doc_tab(1, at);
         w.idle(3);
         assert_eq!(w.app.group_count(), 2, "two tab groups");
@@ -8958,7 +8958,7 @@ mod window_tests {
         let (sa, sb) = (w.app.docs[a].serial, w.app.docs[b].serial);
         w.app.dispatch(app::Command::ActivateDoc(b));
         w.idle(3);
-        let client = w.app.view_rects.expect("the view").1;
+        let client = w.app.geo.view_rects.expect("the view").1;
         let (to, c0, cs) = {
             let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let d = w.app.active_doc().unwrap();
@@ -8997,7 +8997,7 @@ mod window_tests {
         assert!(w.app.dlg.alert().is_none(), "no message");
         assert!(!egui::DragAndDrop::has_any_payload(&w.ctx), "the drag is over");
         // Nor on a diagram that shows the other record.
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).unwrap().1;
+        let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).unwrap().1;
         w.app.docs[b].chans[c0].on_freq = false;
         egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], doc: sa });
         w.run(vec![egui::Event::PointerMoved(freq.center())]);
@@ -9016,33 +9016,33 @@ mod window_tests {
         use app::CopyFocus;
         use egui::PointerButton::Primary;
         let mut w = Win::new();
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let mut seen = 0;
         for edit in ["fv_rename", "fv_level_edit"] {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
             if edit == "fv_rename" {
-                w.app.rename_edit = Some((0, "Ia".into()));
+                w.app.drags.rename_edit = Some((0, "Ia".into()));
             } else {
-                w.app.rename_edit = None;
-                w.app.level_edit = Some((0, "1.00".into()));
+                w.app.drags.rename_edit = None;
+                w.app.drags.level_edit = Some((0, "1.00".into()));
             }
             w.idle(3);
             let Some(r) = w.ctx.memory(|m| m.area_rect(egui::Id::new(edit).with(0usize))) else { continue };
             seen += 1;
             w.press(Primary, r.center(), r.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{edit}: the press in the editor");
-            w.app.rename_edit = None;
-            w.app.level_edit = None;
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{edit}: the press in the editor");
+            w.app.drags.rename_edit = None;
+            w.app.drags.level_edit = None;
         }
         assert!(seen > 0, "an editor was up");
         // A menu or a combo box's list over the view takes no focus: the
         // window that holds it keeps it.
-        let (full, _) = w.app.view_rects.expect("the view");
+        let (full, _) = w.app.geo.view_rects.expect("the view");
         let at = full.min + Vec2::new(180.0, 200.0);
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
         for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR)] {
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             for pressed in [None, Some(true), Some(false), None] {
                 let events = match pressed {
                     None => vec![egui::Event::PointerMoved(at)],
@@ -9058,7 +9058,7 @@ mod window_tests {
                     app.frame_ui(ctx);
                 });
             }
-            assert_eq!(w.app.copy_focus, before, "a popup over the view took the press");
+            assert_eq!(w.app.chrome.copy_focus, before, "a popup over the view took the press");
         }
     }
 
@@ -9075,11 +9075,11 @@ mod window_tests {
         w.app.copy_channels_for_merge();
         w.app.paste_channels_for_merge();
         w.idle(3);
-        let join = w.app.focus_other[2];
+        let join = w.app.geo.focus_other[2];
         w.press(Primary, join.center(), join.center());
         w.idle(3);
         assert!(w.app.merge.is_none(), "the bar is gone");
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the hidden button holds the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the hidden button holds the focus");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), before, "the view's keys are dead");
@@ -9100,30 +9100,30 @@ mod window_tests {
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
         let run = |onto_diagram: bool| {
             let mut w = Win::new();
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
-            let d = &mut w.app.docks[PaneId::VECTOR];
+            let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            let d = &mut w.app.dock.docks[PaneId::VECTOR];
             d.float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             d.place = Place::Floating;
             w.idle(3);
             // The docked layout changed as the group left: place the window over where the frequency diagram is now.
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
-            w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
+            let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            w.app.dock.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(freq.min + Vec2::new(40.0, 4.0), Vec2::new(300.0, 200.0)));
             w.idle(3);
             {
                 let d = w.app.active_doc_mut().unwrap();
                 d.chans[0].on_freq = false;
                 d.chans[0].on_vector = false;
             }
-            let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+            let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
             let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
             let to = if onto_diagram {
-                let v = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the floating vector diagram").1;
+                let v = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the floating vector diagram").1;
                 Pos2::new(freq.left() + 60.0, v.center().y)
             } else {
                 Pos2::new(freq.left() + 30.0, win.top() + 10.0)
             };
             assert!(freq.contains(to), "the window lies over the frequency diagram");
-            let client = w.app.view_rects.expect("the view").1;
+            let client = w.app.geo.view_rects.expect("the view").1;
             let rows = lanes::lane_layout(w.app.active_doc().unwrap());
             let a = Pos2::new(client.left() + 40.0, client.top() + rows[0].h / 2.0);
             w.run(vec![egui::Event::PointerMoved(a), ev(a, true)]);
@@ -9150,15 +9150,15 @@ mod window_tests {
         use egui::PointerButton::Primary;
         let ev = |pos, pressed| egui::Event::PointerButton { pos, button: Primary, modifiers: Default::default(), pressed };
         let mut w = Win::new();
-        w.app.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        w.app.docks[PaneId::VECTOR].pin();
+        w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
-        w.run(vec![egui::Event::PointerMoved(w.app.strip_hits[PaneId::VECTOR].buttons[0].center())]);
+        w.run(vec![egui::Event::PointerMoved(w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center())]);
         w.idle(30);
-        let [c0, c1, ..] = w.app.slid_ranges.at(PaneId::VECTOR).expect("slid out");
-        let slid = w.app.pane_canvas[c0..c1].iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the slid-out vector diagram").1;
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        let [c0, c1, ..] = w.app.geo.slid_ranges.at(PaneId::VECTOR).expect("slid out");
+        let slid = w.app.geo.pane_canvas[c0..c1].iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the slid-out vector diagram").1;
+        let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         let to = Pos2::new(freq.center().x, slid.center().y);
         {
             let d = w.app.active_doc_mut().unwrap();
@@ -9196,26 +9196,26 @@ mod window_tests {
         for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR), CopyFocus::Pane(PaneId::VECTOR), CopyFocus::Grid(PaneId::CIRCLE)] {
             // The tab list's pick: the other document.
             let other = 1 - w.app.active.unwrap();
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::ActivateDoc(other));
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: activated");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: activated");
             // Closing the active one.
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::CloseDoc(w.app.active.unwrap()));
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: closed");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: closed");
             // Opening one.
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::Demo);
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: opened");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: opened");
             // Nothing else does it. (A system file dialog closed
             // unanswered leaves the focus where it was; it cannot be
             // driven headless, so the rule is not tested here.)
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.idle(3);
-            assert_eq!(w.app.copy_focus, before, "{before:?}: left alone");
+            assert_eq!(w.app.chrome.copy_focus, before, "{before:?}: left alone");
         }
     }
 
@@ -9273,18 +9273,18 @@ mod window_tests {
         let size = Vec2::new(1320.0, 860.0);
         let mut app = App::new();
         app.dispatch(app::Command::Demo);
-        app.splash_until = Some(2.0);
+        app.chrome.splash_until = Some(2.0);
         let ctx = egui::Context::default();
         let d = idle_delays(&mut app, &ctx, size, 8);
         let t = ctx.input(|i| i.time);
         assert!(t < 2.0, "still in the splash: {t}");
         assert!(d[4..].iter().all(|x| x.as_secs_f64() > 1.0 && x.as_secs_f64() < 2.0 - t + 1.0), "the splash's single wake at its end: {d:?}");
         idle_delays(&mut app, &ctx, size, 20);
-        assert!(app.splash_until.is_none());
+        assert!(app.chrome.splash_until.is_none());
         let rest = idle_delays(&mut app, &ctx, size, 6);
         assert!(rest.iter().all(|x| *x == std::time::Duration::MAX), "no pointer: {rest:?}");
         for own_caption in [false, true] {
-            app.own_caption = own_caption;
+            app.chrome.own_caption = own_caption;
             for y in [10.0, 45.0, 90.0, 200.0, 420.0, 700.0, 850.0] {
                 for x in [10.0, 150.0, 400.0, 700.0, 1000.0, 1300.0] {
                     let t = ctx.input(|i| i.time) + 0.075;
@@ -9309,7 +9309,7 @@ mod window_tests {
             dpi::set(d);
             let w = ribbon::caption_button_w() as i32;
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let ctx = egui::Context::default();
             idle_delays(&mut app, &ctx, size, 3);
             let r = winframe::max_button().expect("the caption's maximise button is published");
@@ -9326,25 +9326,25 @@ mod window_tests {
         use app::Command;
         use docking::Place;
         let mut w = Win::new();
-        w.app.own_caption = true;
+        w.app.chrome.own_caption = true;
         w.idle(3);
         let r = winframe::max_button().expect("published");
         // A floating pane over the top-right corner takes the clicks there.
         w.app.dispatch(Command::ActivatePane(PaneId::VECTOR));
-        let d = &mut w.app.docks[PaneId::VECTOR];
+        let d = &mut w.app.dock.docks[PaneId::VECTOR];
         d.float_rect = Some(Rect::from_min_size(Pos2::new(r[0] as f32 - 60.0, r[1] as f32 - 2.0), Vec2::new(260.0, 220.0)));
         d.place = Place::Floating;
         w.idle(4);
         assert_eq!(winframe::max_button(), None, "a floating pane lies over the button");
-        w.app.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::new(260.0, 220.0)));
+        w.app.dock.docks[PaneId::VECTOR].float_rect = Some(Rect::from_min_size(Pos2::new(300.0, 300.0), Vec2::new(260.0, 220.0)));
         w.idle(4);
         assert!(winframe::max_button().is_some(), "the pane moved away");
         // A modal dialog disables the frame's buttons.
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(4);
-        assert!(w.app.modal_up);
+        assert!(w.app.slots.modal_up);
         assert_eq!(winframe::max_button(), None, "a modal dialog is up");
-        w.app.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(4);
         assert!(winframe::max_button().is_some(), "the dialog closed");
     }
@@ -9411,9 +9411,9 @@ mod window_tests {
             for _ in 0..3 {
                 strip_shapes(&mut w.app, &ctx, Pos2::new(5.0, 5.0), false);
             }
-            let strips = w.app.mdi_strips.clone();
-            let btn = w.app.list_buttons[0];
-            let all = w.app.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
+            let strips = w.app.geo.mdi_strips.clone();
+            let btn = w.app.geo.list_buttons[0];
+            let all = w.app.geo.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
             let tab_colors: Vec<egui::Color32> = app::TAB_COLORS.iter().map(|&(r, g, b)| egui::Color32::from_rgb(r, g, b)).collect();
             for (name, at, down, face) in [("rest", Pos2::new(5.0, 5.0), false, pal.window), ("hover", btn.center(), false, pal.sunken), ("pressed", btn.center(), true, pal.pressed)] {
                 let shapes = strip_shapes(&mut w.app, &ctx, at, down);
@@ -9465,7 +9465,7 @@ mod window_tests {
             let mut flat = Vec::new();
             flat_shapes(&shapes, &mut flat);
             for (g, f) in [(0usize, f0), (1, f1)] {
-                let tab = w.app.doc_tab_rects[f];
+                let tab = w.app.geo.doc_tab_rects[f];
                 assert!(tab.width() > 10.0, "group {g}: its front tab is drawn");
                 let rect_with = |pred: &dyn Fn(&egui::epaint::RectShape) -> bool| flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == tab && pred(r)));
                 let semibold = flat.iter().any(|s| matches!(s, egui::Shape::Text(t) if tab.contains_rect(t.visual_bounding_rect().intersect(tab)) && tab.contains(t.pos) && t.galley.job.sections.iter().any(|sec| sec.format.font_id.family == egui::FontFamily::Name("bold".into()))));
@@ -9524,7 +9524,7 @@ mod window_tests {
             let tab_colors: Vec<[u8; 3]> = app::TAB_COLORS.iter().map(|&(r, g, b)| [r, g, b]).collect();
             let line = [pal.line.r(), pal.line.g(), pal.line.b()];
             for g in 0..groups {
-                let (win, strip) = (w.app.mdi_rects[g], w.app.mdi_strips[g]);
+                let (win, strip) = (w.app.geo.mdi_rects[g], w.app.geo.mdi_strips[g]);
                 let (top, bottom) = ((strip.bottom() + 1.0) as usize, (win.bottom() - 1.0) as usize);
                 let mid = (top + bottom) / 2;
                 // Each side of the view has one rule in its first 5 pixels: left, right (at mid height), bottom (at a
@@ -9680,7 +9680,7 @@ mod window_tests {
         }
         // `colordlg`: the colour dialog on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
-            app.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
+            app.slots.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
         }
         // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
         // or `FV_WINDOW_MENU_PANE=circle|diff`.
@@ -9727,8 +9727,8 @@ mod window_tests {
             for _ in 0..copies {
                 app.dispatch(C::AddCopy(app::Pane::Vector));
             }
-            let host = app.docks.host(PaneId::VECTOR);
-            app.docks.leave(host, |_| true);
+            let host = app.dock.docks.host(PaneId::VECTOR);
+            app.dock.docks.leave(host, |_| true);
             let edge = match std::env::var("FV_WINDOW_EDGE").unwrap_or_default().as_str() {
                 "left" => Some(docking::Edge::Left),
                 "right" => Some(docking::Edge::Right),
@@ -9737,9 +9737,9 @@ mod window_tests {
                 _ => None,
             };
             if let Some(edge) = edge {
-                app.docks[host].spot = docking::Spot::Edge { edge, outer: true };
+                app.dock.docks[host].spot = docking::Spot::Edge { edge, outer: true };
             }
-            app.docks[host].pin();
+            app.dock.docks[host].pin();
         }
         // `pairdlg`: the differential diagram's «Канали ▸ Створити» (the pair dialog).
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
@@ -9772,7 +9772,7 @@ mod window_tests {
                     }
                     None
                 }
-                if let (Some(path), Some(st)) = (find(fvb_core::addformula::TREE, &mut Vec::new(), d), app.formula_dlg.as_mut()) {
+                if let (Some(path), Some(st)) = (find(fvb_core::addformula::TREE, &mut Vec::new(), d), app.slots.formula_dlg.as_mut()) {
                     st.select(path, Some(d));
                 }
             }
@@ -9797,7 +9797,7 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=about`: «Про програму».
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
-            app.show_about = true;
+            app.slots.show_about = true;
         }
         // `FV_WINDOW_STATE=freqdlg`: the frequency diagram's settings.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
@@ -9833,7 +9833,7 @@ mod window_tests {
                 d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Digital(0), value: 0.3, from: 20, to: 120 }));
             }
             if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
-                app.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
+                app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
 вторая строка".into() });
             }
         }
@@ -9862,8 +9862,8 @@ mod window_tests {
         // `dockleft` / `dockbottom` / `docktab` / `dockmarkers` below.
         match std::env::var("FV_WINDOW_STATE").unwrap_or_default().as_str() {
             "floating" => {
-                app.docks.leave(PaneId::VECTOR, |_| true);
-                app.docks[PaneId::VECTOR].double_click(egui::pos2(60.0, 220.0));
+                app.dock.docks.leave(PaneId::VECTOR, |_| true);
+                app.dock.docks[PaneId::VECTOR].double_click(egui::pos2(60.0, 220.0));
             }
             // `groups`: the record open twice, the second copy's tab let go
             // over the view (a second, vertical tab group — at pass 2,
@@ -9879,8 +9879,8 @@ mod window_tests {
                 }
             }
             "autohide" => {
-                app.docks.leave(PaneId::VECTOR, |_| true);
-                let d = &mut app.docks[PaneId::VECTOR];
+                app.dock.docks.leave(PaneId::VECTOR, |_| true);
+                let d = &mut app.dock.docks[PaneId::VECTOR];
                 d.pin();
                 (d.out, d.slide) = (true, 1.0);
             }
@@ -9889,10 +9889,10 @@ mod window_tests {
             // into the group (in front); the frequency one dragged over the group
             // (the markers, the hot centre's preview — hover the pane);
             // the differential diagram on its own beside the group (`docksplit`).
-            "dockleft" => app.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true },
-            "dockbottom" => app.docks.drop_on(PaneId::FREQUENCY, docking::Drop::Edge(docking::Edge::Bottom, true), None, 200.0),
+            "dockleft" => app.dock.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true },
+            "dockbottom" => app.dock.docks.drop_on(PaneId::FREQUENCY, docking::Drop::Edge(docking::Edge::Bottom, true), None, 200.0),
             "docktab" => {
-                app.docks[PaneId::FREQUENCY].spot = docking::Spot::Tab(PaneId::VECTOR);
+                app.dock.docks[PaneId::FREQUENCY].spot = docking::Spot::Tab(PaneId::VECTOR);
                 app.dispatch(app::Command::ActivatePane(app::PaneId::FREQUENCY));
             }
             // An `.osc`-like trigger at sample 60 (the dotted line, the
@@ -9902,11 +9902,11 @@ mod window_tests {
                     d.osc.trigger_sample = 60;
                 }
             }
-            "docksplit" => app.docks[PaneId::DIFFERENTIAL].spot = docking::Spot::Beside(PaneId::VECTOR, docking::Edge::Left),
+            "docksplit" => app.dock.docks[PaneId::DIFFERENTIAL].spot = docking::Spot::Beside(PaneId::VECTOR, docking::Edge::Left),
             "dockmarkers" => {
-                app.docks[PaneId::FREQUENCY].double_click(egui::pos2(80.0, 300.0));
-                app.dock_drag = Some((PaneId::FREQUENCY, egui::vec2(40.0, 10.0)));
-                app.dock_drag_hold = true;
+                app.dock.docks[PaneId::FREQUENCY].double_click(egui::pos2(80.0, 300.0));
+                app.dock.drag = Some((PaneId::FREQUENCY, egui::vec2(40.0, 10.0)));
+                app.dock.drag_hold = true;
             }
             _ => {}
         }
@@ -10019,8 +10019,8 @@ mod window_tests {
         let mut pass = 0;
         let paint = |ctx: &egui::Context| {
             if pass == 7 && keys_n.is_some() {
-                if let Some((full, plot)) = app.view_rects {
-                    let left = app.view_left;
+                if let Some((full, plot)) = app.geo.view_rects {
+                    let left = app.geo.view_left;
                     if let Some(d) = app.active_doc_mut() {
                         let visible = oscgeom::visible_count(plot.right() - full.left(), left, d.xscale.unwrap_or(1.0));
                         (d.main_cursor, d.v_shown[0], d.v1_placed) = (d.first + visible, true, true);
@@ -10458,7 +10458,7 @@ mod window_tests {
                 }
                 pass += 1;
                 app.frame_ui(ctx);
-                grid = app.pane_grid.first().map(|g| g.1);
+                grid = app.geo.pane_grid.first().map(|g| g.1);
             });
             let g = grid.expect("the circle pane's grid");
             // The rows' rules (`BORDER`) down a column in the name part.

@@ -349,7 +349,7 @@ impl App {
                 let (r, look) = if spec.act == Act::File {
                     // The menu's anchor is the button's hit area; its face is ours.
                     let (r, open, rects) = self.app_menu(ui, rect, cmds);
-                    self.kt_rects.extend(rects);
+                    self.geo.kt_rects.extend(rects);
                     let look = paint_state(ui, rect, &r, true, open);
                     (r, look)
                 } else {
@@ -368,7 +368,7 @@ impl App {
             }
         }
         if spec.act == Act::File {
-            self.kt_rects.push((crate::keytips::Target::AppButton, rect, true));
+            self.geo.kt_rects.push((crate::keytips::Target::AppButton, rect, true));
         }
     }
 
@@ -491,12 +491,12 @@ impl App {
     pub fn ribbon_ui(&mut self, ui: &mut egui::Ui) {
         let p = crate::theme::palette();
         let mut cmds: Vec<Command> = Vec::new();
-        self.kt_rects.clear();
+        self.geo.kt_rects.clear();
         let full = ui.max_rect();
         ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), total_h())), 0.0, p.window);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let width = full.width();
-        if self.own_caption {
+        if self.chrome.own_caption {
             self.title_bar(ui, width);
             let (r, _) = ui.allocate_exact_size(egui::vec2(width, s(1.0)), egui::Sense::hover());
             ui.painter().rect_filled(r, 0.0, p.line);
@@ -527,8 +527,8 @@ impl App {
             ui.set_min_size(egui::vec2(width, h));
             let row = ui.max_rect();
             // Beside a side strip the buttons stay at the window's edge (drawn by the frame, `views/dock_ui.rs`).
-            if self.strip_inset[1] > 0.0 || self.strip_inset[2] > 0.0 {
-                ui.add_space((3.0 * caption_button_w() - self.strip_inset[1]).max(0.0));
+            if self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0 {
+                ui.add_space((3.0 * caption_button_w() - self.geo.strip_inset[1]).max(0.0));
             } else {
                 caption_buttons(ui);
             }
@@ -552,7 +552,7 @@ impl App {
     /// A menu opened from the ribbon is open: the scale menu (either place), the File menu, or a collapsed group's popup.
     fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
         let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
-        let file = self.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
+        let file = self.chrome.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
         scale || file || ctx.memory(|m| m.any_popup_open())
     }
 
@@ -573,7 +573,7 @@ impl App {
         if !plan.scrolls {
             // The stored offset does not outlive the scrolling: a later narrowing starts from the left.
             ctx.data_mut(|d| d.remove::<f32>(scroll_id));
-        } else if self.keytips.shown() || self.kt_open_menu {
+        } else if self.chrome.keytips.shown() || self.chrome.kt_open_menu {
             // The keytips (F10) and the File menu opened from the keyboard point at the File button: show it.
             offset = 0.0;
         } else if ui.rect_contains_pointer(row) && !self.ribbon_menu_open(&ctx) {
@@ -701,7 +701,7 @@ impl App {
                 paint_big_label(painter, rect, &lines, &font, look.ink);
             }
             tips::button_tip(ui, &resp, &tr(&format!("tip-preview-{tip}-title")), &tr(&format!("tip-preview-{tip}-desc")));
-            self.kt_rects.push((crate::keytips::Target::Preview(c), rect, enabled));
+            self.geo.kt_rects.push((crate::keytips::Target::Preview(c), rect, enabled));
             if resp.clicked() && enabled {
                 fire = Some(c);
             }
@@ -800,36 +800,36 @@ impl App {
     /// shown — Esc, Space and typed letters or digits. True when the keytips took the keyboard (no shortcuts then).
     pub fn keytips_input(&mut self, ctx: &egui::Context) -> bool {
         use crate::keytips::{Level, Outcome, Target};
-        let was = self.keytips.shown();
+        let was = self.chrome.keytips.shown();
         let (mods, keys, pressed) = ctx.input(|i| {
             let keys: Vec<egui::Key> = i.events.iter().filter_map(|e| if let egui::Event::Key { key, pressed: true, .. } = e { Some(*key) } else { None }).collect();
             (i.modifiers, keys, i.pointer.any_pressed())
         });
         let f10 = keys.contains(&egui::Key::F10) && !mods.shift && !mods.ctrl;
         if f10 {
-            self.keytips.f10();
+            self.chrome.keytips.f10();
             // The print preview has only its own ribbon: its keytips show at once.
-            if self.print.preview.is_some() && self.keytips.level == Some(Level::Tabs) {
-                self.keytips.level = Some(Level::Preview);
+            if self.print.preview.is_some() && self.chrome.keytips.level == Some(Level::Tabs) {
+                self.chrome.keytips.level = Some(Level::Preview);
             }
         }
         // Losing the focus (a click anywhere) removes them.
         if pressed {
-            self.keytips.exit();
+            self.chrome.keytips.exit();
         }
         // A letter with Alt held is a system key: it goes on to the window and never fires a keytip.
-        if was && self.keytips.shown() && !f10 && !mods.alt {
+        if was && self.chrome.keytips.shown() && !f10 && !mods.alt {
             for key in keys {
                 let out = match key {
-                    egui::Key::Escape => self.keytips.escape(),
+                    egui::Key::Escape => self.chrome.keytips.escape(),
                     egui::Key::Space => {
-                        self.keytips.exit();
+                        self.chrome.keytips.exit();
                         Outcome::Exit
                     }
                     k => match k.name().chars().next().filter(|c| k.name().len() == 1 && c.is_ascii_alphanumeric()) {
                         Some(c) => {
-                            let rects = &self.kt_rects;
-                            self.keytips.key(c, |t| rects.iter().find(|(x, ..)| *x == t).map(|r| r.2))
+                            let rects = &self.geo.kt_rects;
+                            self.chrome.keytips.key(c, |t| rects.iter().find(|(x, ..)| *x == t).map(|r| r.2))
                         }
                         None => Outcome::None,
                     },
@@ -838,7 +838,7 @@ impl App {
                     Outcome::Back => self.kt_menu(ctx, false),
                     Outcome::Activate(t) => {
                         match t {
-                            Target::AppButton => self.kt_open_menu = true,
+                            Target::AppButton => self.chrome.kt_open_menu = true,
                             Target::PrintMain => {
                                 self.kt_menu(ctx, false);
                                 self.dispatch(Command::Print);
@@ -881,13 +881,13 @@ impl App {
                 }
             }
         }
-        was || self.keytips.shown()
+        was || self.chrome.keytips.shown()
     }
 
     /// Open or close the application menu (its egui bar state).
     pub(crate) fn kt_menu(&mut self, ctx: &egui::Context, open: bool) {
         // A root shows for the button whose response id it carries (last frame's, stable while the layout is).
-        let Some((bar, button, id)) = self.kt_bar else { return };
+        let Some((bar, button, id)) = self.chrome.kt_bar else { return };
         let mut state = egui::menu::BarState::load(ctx, bar);
         let root: &mut Option<egui::menu::MenuRoot> = &mut state;
         *root = open.then(|| egui::menu::MenuRoot::new(button.left_bottom(), id));
@@ -898,12 +898,12 @@ impl App {
     /// and «O» plus 10 × 2, placed per element (`keytips::tip_origin`) and kept on the screen; flat in
     /// the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
-        let Some(level) = self.keytips.level else { return };
+        let Some(level) = self.chrome.keytips.level else { return };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_keytips")));
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
         for (keys, target) in crate::keytips::tips(level) {
-            let Some(&(_, r, enabled)) = self.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
+            let Some(&(_, r, enabled)) = self.geo.kt_rects.iter().find(|(t, ..)| *t == target) else { continue };
             let ink = if enabled { crate::theme::TEXT } else { crate::theme::TEXT.gamma_multiply(0.4) };
             let g = painter.layout_no_wrap(crate::keytips::Keytips::label(&keys), font.clone(), ink);
             let size = egui::vec2(g.size().x.max(o.x) + 10.0, g.size().y.max(o.y) + 2.0).round();
@@ -973,7 +973,7 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
             let mut r = Rig { ctx, app, size: egui::vec2(w, 700.0), t: 0.0 };
-            r.app.own_caption = true;
+            r.app.chrome.own_caption = true;
             r.frames(vec![vec![], vec![]]);
             r
         }
@@ -1175,24 +1175,24 @@ mod tests {
             let mut app = demo_app();
             app.persist = false;
             app.active_doc_mut().unwrap().vscroll = -200.0;
-            app.rename_edit = Some((0, "x".into()));
-            app.level_edit = Some((0, "1".into()));
-            app.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
-            app.comment_drag = Some((0, 1));
-            app.vizir_drag = Some(crate::lanes::VizDrag::V(0));
-            app.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, Vec::new()));
-            app.drag_scroll = Some((1, 0.0));
-            app.merge_drag = Some((0.0, 0.0));
+            app.drags.rename_edit = Some((0, "x".into()));
+            app.drags.level_edit = Some((0, "1".into()));
+            app.drags.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
+            app.drags.comment_drag = Some((0, 1));
+            app.drags.vizir_drag = Some(crate::lanes::VizDrag::V(0));
+            app.drags.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, Vec::new()));
+            app.drags.drag_scroll = Some((1, 0.0));
+            app.drags.merge_drag = Some((0.0, 0.0));
             app.active_doc_mut().unwrap().vbar_pos = Some((1.0, 2.0));
             let (before, set_before) = (app.active_doc().unwrap().settings_print(), app.area_percent());
             assert_eq!(set_before, 100);
             app.dispatch(Command::AreaScale(150));
             assert_eq!((app.area_percent(), crate::dpi::zoom()), (150, 1.5));
             assert_eq!(app.active_doc().unwrap().vscroll, -300.0, "the offset follows the lanes");
-            assert!(app.rename_edit.is_none() && app.level_edit.is_none(), "open edit boxes are cancelled");
-            assert_eq!(app.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
-            assert!(app.comment_drag.is_none() && app.vizir_drag.is_none() && app.stats_drag_arm.is_none(), "drags are cancelled");
-            assert!(app.drag_scroll.is_none() && app.merge_drag.is_none(), "drags are cancelled");
+            assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none(), "open edit boxes are cancelled");
+            assert_eq!(app.drags.rect_zoom, crate::app::RectZoom::Armed, "a drag is cancelled");
+            assert!(app.drags.comment_drag.is_none() && app.drags.vizir_drag.is_none() && app.drags.stats_drag_arm.is_none(), "drags are cancelled");
+            assert!(app.drags.drag_scroll.is_none() && app.drags.merge_drag.is_none(), "drags are cancelled");
             assert!(app.active_doc().unwrap().vbar_pos.is_none(), "the scroll bar position is dropped");
             assert_eq!(app.store.view.get("View/AreaScale").map(String::as_str), Some("150"));
             assert_eq!(app.active_doc().unwrap().settings_print(), before, "not in a `.set`");
@@ -1321,7 +1321,7 @@ mod tests {
         // The same through the paint: the face's fill in a rendered frame is `checked` exactly while it is on.
         for on in [false, true] {
             let mut app = demo_app();
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             if on {
                 app.dispatch(Command::ToggleVizir(0));
             }
@@ -1545,7 +1545,7 @@ mod tests {
         assert!(rig.rect(1).left() < x0, "scrolled away from File");
         let f10 = |pressed| egui::Event::Key { key: egui::Key::F10, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
         rig.frames(vec![vec![f10(true), f10(false)], vec![], vec![]]);
-        assert!(rig.app.keytips.shown());
+        assert!(rig.app.chrome.keytips.shown());
         assert_eq!(rig.rect(1).left(), x0, "F10 shows the File button");
         crate::dpi::set(96);
     }
@@ -1588,7 +1588,7 @@ mod tests {
         let _g = i18n::isolate();
         for own in [true, false] {
             let mut app = demo_app();
-            app.own_caption = own;
+            app.chrome.own_caption = own;
             let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
             // The separator under the title: a row of `line` pixels under the caption, none there without it.
             let line = [crate::theme::LINE.r(), crate::theme::LINE.g(), crate::theme::LINE.b()];
@@ -1619,7 +1619,7 @@ mod tests {
             assert_eq!(caption_button_w(), (caption_h() * 1.5).round());
             // The window's three buttons and the drag area share the row.
             let mut app = demo_app();
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
             assert!(c.w > 0);
             let r = crate::winframe::max_button().expect("published");
@@ -1737,7 +1737,7 @@ mod tests {
                     let copy = PaneId { kind: Pane::Vector, n };
                     assert_eq!(rig.app.pane_ids(Pane::Vector).len(), n as usize + 1, "{lang}: one more");
                     assert!(rig.app.panes.visible(copy) && rig.app.panes.active == copy, "{lang}: shown and in front");
-                    assert_eq!(rig.app.docks.host(copy), rig.app.docks.host(PaneId::VECTOR), "{lang}: a tab of the type's group");
+                    assert_eq!(rig.app.dock.docks.host(copy), rig.app.dock.docks.host(PaneId::VECTOR), "{lang}: a tab of the type's group");
                     assert_eq!(crate::views::pane_name(copy), name);
                 }
                 assert_eq!(crate::views::pane_name(PaneId::VECTOR), names[0]);
@@ -1781,25 +1781,25 @@ mod tests {
     fn the_button_works_for_an_auto_hidden_group() {
         let _g = i18n::isolate();
         let mut app = demo_app();
-        let host = app.docks.host(PaneId::VECTOR);
-        app.docks[host].pin();
-        assert!(app.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
+        let host = app.dock.docks.host(PaneId::VECTOR);
+        app.dock.docks[host].pin();
+        assert!(app.dock.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
         for n in 2..=4 {
             app.dispatch(Command::DiagramButton(Pane::Vector));
             assert_eq!(app.pane_ids(Pane::Vector).len(), n, "a click adds one");
         }
-        assert!(app.docks[app.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
+        assert!(app.dock.docks[app.dock.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
         assert_eq!(shown_of(&app, Pane::Vector), [0, 1, 2, 3]);
         // None shown: the click shows the diagram and slides the group out.
         let mut app = demo_app();
-        let host = app.docks.host(PaneId::VECTOR);
-        app.docks[host].pin();
+        let host = app.dock.docks.host(PaneId::VECTOR);
+        app.dock.docks[host].pin();
         app.dispatch(Command::HidePane(PaneId::VECTOR));
-        app.docks[host].hide();
+        app.dock.docks[host].hide();
         app.dispatch(Command::DiagramButton(Pane::Vector));
         assert_eq!(shown_of(&app, Pane::Vector), [0]);
         assert_eq!(app.pane_ids(Pane::Vector).len(), 1, "shown, not added");
-        assert!(app.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
+        assert!(app.dock.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
     }
 
     /// #426: no ▾ under the diagram buttons: the button is the whole control, a click just under it does nothing.

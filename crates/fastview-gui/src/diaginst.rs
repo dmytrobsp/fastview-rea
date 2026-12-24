@@ -571,14 +571,14 @@ impl App {
         let p = PaneId { kind, n };
         self.insts.insert(p, DiagramInst::new(kind, &self.full_library));
         self.choice_mut(p);
-        let create = self.docks[first].create;
-        self.docks.add(p, crate::docking::Dockable::new(create, crate::docking::Spot::Tab(self.docks.host(first))));
+        let create = self.dock.docks[first].create;
+        self.dock.docks.add(p, crate::docking::Dockable::new(create, crate::docking::Spot::Tab(self.dock.docks.host(first))));
         self.panes.set(p, true);
         self.panes.activate(p);
         // Beside №1: after the last diagram of its type in that group.
-        let host = self.docks.host(first);
-        let at = self.tab_order.iter().rposition(|&q| q.kind == kind && self.docks.host(q) == host).map_or(self.tab_order.len(), |i| i + 1);
-        self.tab_order.insert(at, p);
+        let host = self.dock.docks.host(first);
+        let at = self.dock.tab_order.iter().rposition(|&q| q.kind == kind && self.dock.docks.host(q) == host).map_or(self.dock.tab_order.len(), |i| i + 1);
+        self.dock.tab_order.insert(at, p);
         p
     }
 
@@ -616,7 +616,7 @@ impl App {
                 return;
             }
         }
-        let before: Vec<PaneId> = self.docks.ids().collect();
+        let before: Vec<PaneId> = self.dock.docks.ids().collect();
         // The new №1 has shown the active record: its own options and block become the record's. Else it takes the
         // record's, as on an activation (review of #426, round 2).
         let shown_active = p.n == 0 && self.active.and_then(|a| self.docs.get(a)).is_some_and(|d| self.insts.get(PaneId { kind: p.kind, n: 1 }).is_some_and(|i| i.chans.contains_key(&d.serial)));
@@ -627,14 +627,14 @@ impl App {
             }
         }
         self.close_pane(p);
-        self.docks.remove(p);
+        self.dock.docks.remove(p);
         self.panes.forget(p);
         self.insts.remove(p);
-        if matches!(self.copy_focus, crate::app::CopyFocus::Diagram(q) | crate::app::CopyFocus::Grid(q) | crate::app::CopyFocus::Pane(q) if q == p) {
-            self.copy_focus = crate::app::CopyFocus::View;
+        if matches!(self.chrome.copy_focus, crate::app::CopyFocus::Diagram(q) | crate::app::CopyFocus::Grid(q) | crate::app::CopyFocus::Pane(q) if q == p) {
+            self.chrome.copy_focus = crate::app::CopyFocus::View;
         }
-        if self.pane_menu.is_some_and(|m| m.0 == p || m.1 == p || m.2 == Some(p)) {
-            self.pane_menu = None;
+        if self.dock.pane_menu.is_some_and(|m| m.0 == p || m.1 == p || m.2 == Some(p)) {
+            self.dock.pane_menu = None;
         }
         self.renumber_panes(p);
         if p.n == 0 {
@@ -729,25 +729,25 @@ impl App {
     pub fn renumber_panes(&mut self, gone: PaneId) {
         let f = |p: PaneId| p.renumbered(gone);
         self.insts.renumber(gone);
-        self.docks.renumber(gone);
+        self.dock.docks.renumber(gone);
         self.panes.renumber(gone);
-        self.tab_order = self.tab_order.iter().filter_map(|&p| f(p)).collect();
-        for m in [&mut self.dock_rects, &mut self.dock_areas, &mut self.dock_strips, &mut self.dock_dividers] {
+        self.dock.tab_order = self.dock.tab_order.iter().filter_map(|&p| f(p)).collect();
+        for m in [&mut self.geo.dock_rects, &mut self.geo.dock_areas, &mut self.geo.dock_strips, &mut self.geo.dock_dividers] {
             m.renumber(gone);
         }
-        self.divider_drag.renumber(gone);
-        self.slid_ranges.renumber(gone);
+        self.dock.divider_drag.renumber(gone);
+        self.geo.slid_ranges.renumber(gone);
         // The auto-hide strips' hits are the last frame's, laid out again by the next: none until then.
-        self.strip_hits.clear();
-        for v in [&mut self.pane_canvas, &mut self.drop_targets, &mut self.canvas_memo, &mut self.pane_tab_rects, &mut self.pane_grid] {
+        self.geo.strip_hits.clear();
+        for v in [&mut self.geo.pane_canvas, &mut self.geo.drop_targets, &mut self.geo.canvas_memo, &mut self.geo.pane_tab_rects, &mut self.geo.pane_grid] {
             *v = v.iter().filter_map(|&(p, r)| f(p).map(|q| (q, r))).collect();
         }
-        self.dock_drag = self.dock_drag.and_then(|(p, v)| f(p).map(|q| (q, v)));
-        self.pane_menu = self.pane_menu.and_then(|(u, p, n, m)| Some((f(u)?, f(p)?, match n {
+        self.dock.drag = self.dock.drag.and_then(|(p, v)| f(p).map(|q| (q, v)));
+        self.dock.pane_menu = self.dock.pane_menu.and_then(|(u, p, n, m)| Some((f(u)?, f(p)?, match n {
             Some(n) => Some(f(n)?),
             None => None,
         }, m)));
-        self.copy_focus = match self.copy_focus {
+        self.chrome.copy_focus = match self.chrome.copy_focus {
             crate::app::CopyFocus::Diagram(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Diagram),
             crate::app::CopyFocus::Grid(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Grid),
             crate::app::CopyFocus::Pane(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Pane),
@@ -766,7 +766,7 @@ impl App {
     /// Every pane with its diagram's [`DiagramInst::uid`], in [`PaneId`] order: what the egui ids of a group's
     /// windows are made of.
     pub fn pane_keys(&self) -> Vec<(PaneId, u64)> {
-        self.docks.ids().map(|p| (p, self.insts.get(p).map_or(u64::MAX, |i| i.uid))).collect()
+        self.dock.docks.ids().map(|p| (p, self.insts.get(p).map_or(u64::MAX, |i| i.uid))).collect()
     }
 
     /// Circle / differential diagram `p`'s characteristics.
@@ -839,7 +839,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         let c = app.add_copy(Pane::Circle);
-        app.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
+        app.dock.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         frames(&mut app, ctx, 3);
         (app, c)
@@ -865,7 +865,7 @@ mod tests {
         let ctx = egui::Context::default();
         let c = app.add_copy(Pane::Circle);
         assert_eq!(c, PaneId { kind: Pane::Circle, n: 1 });
-        app.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
+        app.dock.docks.drop_on(c, Drop::Edge(Edge::Left, true), None, 500.0);
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         frames(&mut app, &ctx, 3);
         let b = blocks_with_chars(&app);
@@ -881,7 +881,7 @@ mod tests {
         app.opts_mut(c).circle_readout = 2;
         (app.insts[c].view.z, app.insts[c].view.ox) = (1.5, 2);
         frames(&mut app, &ctx, 3);
-        let painted = |app: &App, p: PaneId| app.pane_canvas.iter().any(|(q, _)| *q == p);
+        let painted = |app: &App, p: PaneId| app.geo.pane_canvas.iter().any(|(q, _)| *q == p);
         assert!(painted(&app, PaneId::CIRCLE) && painted(&app, c), "both planes painted");
         let char_max = |app: &App, p: PaneId| app.insts[p].geom.expect("painted").char_max;
         assert_ne!(char_max(&app, PaneId::CIRCLE), char_max(&app, c), "each painted its own block's characteristics");
@@ -1041,7 +1041,7 @@ mod tests {
         // A new copy shows no channel: it is given the first one's.
         app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 300.0));
-        app.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
+        app.geo.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
         let first = app.diagram_picture(PaneId::VECTOR).expect("the first one's picture").px;
         assert_eq!(app.diagram_picture(v).expect("the copy's picture").px, first, "the same state, the same picture");
         app.diag_cmd(v, DiagCmd::ToggleChan(4), Pos2::ZERO);
@@ -1061,7 +1061,7 @@ mod tests {
         let ctx = egui::Context::default();
         let hide = |app: &mut App, p: PaneId| {
             // The menu's «Сховати» item of pane `p` (the fifth of its items), chosen with the keyboard.
-            app.pane_menu = Some((app.docks.host(p), p, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
+            app.dock.pane_menu = Some((app.dock.docks.host(p), p, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
             let k = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
             let mut batches = vec![vec![]];
             for key in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::Enter] {
@@ -1176,33 +1176,33 @@ mod tests {
         app.dispatch(Command::Demo);
         let (c2, c3) = (app.add_copy(Pane::Circle), app.add_copy(Pane::Circle));
         // №2 docked alone on the left, №3 a tab of №1's group.
-        app.docks.drop_on(c2, Drop::Edge(Edge::Left, true), None, 400.0);
+        app.dock.docks.drop_on(c2, Drop::Edge(Edge::Left, true), None, 400.0);
         frames(&mut app, &ctx, 2);
         let u3 = app.insts[c3].uid;
         app.opts_mut(c3).circle_readout = 2;
         app.diag_cmd(c3, DiagCmd::CreatePairs, Pos2::ZERO);
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c3));
-        app.pane_menu = Some((app.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
-        app.copy_focus = crate::app::CopyFocus::Diagram(c3);
+        app.dock.pane_menu = Some((app.dock.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
+        app.chrome.copy_focus = crate::app::CopyFocus::Diagram(c3);
         app.dispatch(Command::ActivatePane(c3));
         app.docs[0].set.modified = false;
         let flags = app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>();
-        let order = |app: &App| app.tab_order.iter().filter(|p| p.kind == Pane::Circle).map(|&p| app.insts[p].uid).collect::<Vec<_>>();
+        let order = |app: &App| app.dock.tab_order.iter().filter(|p| p.kind == Pane::Circle).map(|&p| app.insts[p].uid).collect::<Vec<_>>();
         let before = order(&app);
         app.remove_diagram(c2);
         assert_eq!(app.pane_ids(Pane::Circle), [PaneId::CIRCLE, c2]);
         assert_eq!(app.insts[c2].uid, u3, "№3 is №2");
         assert_eq!(app.opts(c2).circle_readout, 2, "with its own options");
-        assert_eq!(app.docks.host(c2), app.docks.host(PaneId::CIRCLE), "and its place");
-        assert!(app.docks.ids().all(|p| p.kind != Pane::Circle || p.n < 2));
+        assert_eq!(app.dock.docks.host(c2), app.dock.docks.host(PaneId::CIRCLE), "and its place");
+        assert!(app.dock.docks.ids().all(|p| p.kind != Pane::Circle || p.n < 2));
         assert_eq!(order(&app), [before[0], before[2]], "the tab order");
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c2), "its dialog");
-        assert!(app.pane_menu.is_some_and(|m| m.1 == c2 && m.0 == app.docks.host(c2)), "its pane menu");
-        assert_eq!(app.copy_focus, crate::app::CopyFocus::Diagram(c2));
+        assert!(app.dock.pane_menu.is_some_and(|m| m.1 == c2 && m.0 == app.dock.docks.host(c2)), "its pane menu");
+        assert_eq!(app.chrome.copy_focus, crate::app::CopyFocus::Diagram(c2));
         assert_eq!(app.panes.active, c2);
         assert!(!app.docs[0].set.modified && app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>() == flags, "the record untouched");
         frames(&mut app, &ctx, 2);
-        assert!(app.panes.visible(c2) && app.pane_canvas.iter().any(|(p, _)| *p == c2));
+        assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
         app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO) });
@@ -1255,7 +1255,7 @@ mod tests {
         let ctx = egui::Context::default();
         let (mut app, c2) = two_circles(&ctx);
         let c3 = app.add_copy(Pane::Circle);
-        app.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
+        app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
         for (p, h) in [(c2, 90.0), (c3, 130.0)] {
             let id = crate::views::char_grid_id(app.insts[p].uid);
@@ -1264,7 +1264,7 @@ mod tests {
             ctx.data_mut(|d| d.insert_persisted(id, st));
         }
         frames(&mut app, &ctx, 2);
-        let grid = |app: &App, p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        let grid = |app: &App, p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
         assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
         // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
         let b = blocks_with_chars(&app)[0];
@@ -1281,7 +1281,7 @@ mod tests {
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == param)).count()
         };
         let open = count(&mut app);
-        let g = app.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
+        let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
         for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
             // The expand box, then the group's name.
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -1311,10 +1311,10 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        let host = app.docks.host(v3);
-        app.docks.float_tab(v3, host, v2, Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(320.0, 260.0)));
+        let host = app.dock.docks.host(v3);
+        app.dock.docks.float_tab(v3, host, v2, Rect::from_min_size(Pos2::new(300.0, 200.0), Vec2::new(320.0, 260.0)));
         frames(&mut app, &ctx, 3);
-        assert_eq!(app.docks[v3].place, crate::docking::Place::Floating);
+        assert_eq!(app.dock.docks[v3].place, crate::docking::Place::Floating);
         let layer = crate::views::floating_pane_layer(app.insts[v3].uid);
         let rect = ctx.memory(|m| m.area_rect(layer.id)).expect("its window");
         app.remove_diagram(v2);
@@ -1429,7 +1429,7 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         let v2 = app.add_copy(Pane::Vector);
-        app.docks.drop_on(v2, Drop::Edge(Edge::Left, true), None, 345.0);
+        app.dock.docks.drop_on(v2, Drop::Edge(Edge::Left, true), None, 345.0);
         let mut before = HashMap::new();
         app.store_panes(&mut before);
         assert_eq!(before["Workspace/Vector/Spot"], "edge right outer");
@@ -1441,7 +1441,7 @@ mod tests {
         assert_eq!(v["Workspace/Vector/IsVisible"], "1");
         assert!(v["Workspace/TabOrder"].split(' ').filter(|k| *k == "Vector").count() == 1);
         // The circle diagram, a tab of the closed one's group, is handed on with its group.
-        assert_eq!(app.docks.host(PaneId::CIRCLE), PaneId::CIRCLE);
+        assert_eq!(app.dock.docks.host(PaneId::CIRCLE), PaneId::CIRCLE);
     }
 
     /// #426: print pages follow a renumber: once №1 of three has closed, the job prints the type's №1 and №2 — the
@@ -1485,13 +1485,13 @@ mod tests {
         let mut app = App::new();
         app.dispatch(Command::Demo);
         let c = app.add_copy(Pane::Vector);
-        let at = |app: &App, p: PaneId| app.tab_order.iter().position(|&q| q == p).unwrap();
-        assert_eq!((c.n, app.docks.host(c), app.panes.active, at(&app, c)), (1, app.docks.host(PaneId::VECTOR), c, at(&app, PaneId::VECTOR) + 1), "right after its first");
+        let at = |app: &App, p: PaneId| app.dock.tab_order.iter().position(|&q| q == p).unwrap();
+        assert_eq!((c.n, app.dock.docks.host(c), app.panes.active, at(&app, c)), (1, app.dock.docks.host(PaneId::VECTOR), c, at(&app, PaneId::VECTOR) + 1), "right after its first");
         // Decision 12: copies sit beside their first, the type's copies in the order made, whatever was added between.
         let k = app.add_copy(Pane::Circle);
         let c3 = app.add_copy(Pane::Vector);
         let k2 = app.add_copy(Pane::Circle);
-        let kinds: Vec<(Pane, u32)> = app.tab_order.iter().map(|p| (p.kind, p.n)).collect();
+        let kinds: Vec<(Pane, u32)> = app.dock.tab_order.iter().map(|p| (p.kind, p.n)).collect();
         assert_eq!(&kinds[..5], [(Pane::Vector, 0), (Pane::Vector, 1), (Pane::Vector, 2), (Pane::Circle, 0), (Pane::Circle, 1)], "{kinds:?}");
         assert_eq!((c3.n, k.n, k2.n, at(&app, k2)), (2, 1, 2, at(&app, k) + 1));
         app.remove_diagram(k);
@@ -1501,16 +1501,16 @@ mod tests {
         app.remove_diagram(c3);
         app.dispatch(Command::ActivatePane(c));
         assert!(app.panes.visible(c) && app.panes.stamp.at(c).is_some() && app.insts.get(c).is_some());
-        assert_eq!(app.panes.front(app.docks.members(app.docks.host(c))), Some(c), "in front of its group");
+        assert_eq!(app.panes.front(app.dock.docks.members(app.dock.docks.host(c))), Some(c), "in front of its group");
         let mut v = HashMap::new();
         app.store_panes(&mut v);
         let firsts = ["Vector", "Circle", "Differential", "Frequency"];
         assert!(v.keys().all(|k| firsts.iter().any(|f| k.starts_with(&format!("Workspace/{f}/"))) || k == "Workspace/TabOrder"), "{v:?}");
         assert_eq!(v["Workspace/TabOrder"], "Vector Circle Differential Frequency");
         app.remove_diagram(c);
-        assert!(app.docks.ids().all(|p| p != c) && !app.tab_order.contains(&c) && app.insts.get(c).is_none() && app.panes.stamp.at(c).is_none());
+        assert!(app.dock.docks.ids().all(|p| p != c) && !app.dock.tab_order.contains(&c) && app.insts.get(c).is_none() && app.panes.stamp.at(c).is_none());
         assert!(!app.panes.visible(c) && app.panes.active != c);
-        assert!(app.docks.ids().all(|p| !matches!(app.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
+        assert!(app.dock.docks.ids().all(|p| !matches!(app.dock.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
         assert_eq!(app.add_copy(Pane::Vector).n, 1, "N + 1 again");
         assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
     }
@@ -1601,7 +1601,7 @@ mod tests {
         frames(&mut app, &ctx, 1);
         let saves = crate::persist::SAVES.with(std::cell::Cell::get);
         frames(&mut app, &ctx, 3);
-        let grid = |p: PaneId| app.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
+        let grid = |p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
         assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
         assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
         assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
@@ -1693,7 +1693,7 @@ mod tests {
         frames(&mut app, &ctx, 2);
         app.docs[0].set.modified = false;
         let tree = app.docs[0].set.tree.clone();
-        let grid = app.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
+        let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
         // The first group row: «Тип блоку»'s 17 px row, then its middle, in the value part.
         let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);

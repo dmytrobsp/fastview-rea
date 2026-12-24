@@ -787,7 +787,7 @@ impl App {
     /// USER / GDI objects and private bytes are logged before and after.
     fn outside_stress(&mut self, ctx: &egui::Context) {
         let Some(n) = win::stress() else { return };
-        if self.splash_until.is_some() {
+        if self.chrome.splash_until.is_some() {
             return;
         }
         win::set_ctx(ctx);
@@ -796,12 +796,12 @@ impl App {
         if k == 0 {
             win::log(&format!("stress: before: {}", win::resources()));
         }
-        let head = self.docks.host(PaneId::VECTOR);
+        let head = self.dock.docks.host(PaneId::VECTOR);
         if k <= 2 * n {
-            if self.docks[head].place == Place::Docked {
+            if self.dock.docks[head].place == Place::Docked {
                 self.dock_leave(head);
             }
-            self.docks[head].double_click(Self::float_origin(ctx));
+            self.dock.docks[head].double_click(Self::float_origin(ctx));
         } else {
             self.dispatch(Command::TogglePane(crate::app::Pane::Vector));
             self.dispatch(Command::TogglePane(crate::app::Pane::Circle));
@@ -809,7 +809,7 @@ impl App {
             crate::i18n::set_language(lang);
         }
         if k + 1 == 2 * n || k == 4 * n {
-            win::log(&format!("stress: step {k} of {}, vector group {:?}", 4 * n, self.docks[head].place));
+            win::log(&format!("stress: step {k} of {}, vector group {:?}", 4 * n, self.dock.docks[head].place));
         }
         if k == 4 * n {
             win::log(&format!("stress: after: {}", win::resources()));
@@ -825,9 +825,9 @@ impl App {
         let on = self.outside_available(ctx);
         let first = !std::mem::replace(&mut self.outside.started, true);
         self.outside.on = on;
-        let dragged = self.dock_drag.map(|d| d.0);
-        for u in self.docks.ids().collect::<Vec<_>>() {
-            let d = &mut self.docks[u];
+        let dragged = self.dock.drag.map(|d| d.0);
+        for u in self.dock.docks.ids().collect::<Vec<_>>() {
+            let d = &mut self.dock.docks[u];
             match d.place {
                 Place::Floating if on && first => d.place = Place::Docked,
                 Place::Floating if on && dragged != Some(u) => d.place = Place::Outside,
@@ -842,12 +842,12 @@ impl App {
     /// the main window's points, the window's outer corner from the main client's). None where outside windows
     /// are not made, or with a recent rect (kept).
     pub(super) fn outside_first_rect(&self, group: PaneId, pane: PaneId) -> Option<egui::Rect> {
-        if !self.outside.on || self.docks[pane].float_rect.is_some() {
+        if !self.outside.on || self.dock.docks[pane].float_rect.is_some() {
             return None;
         }
-        let r = self.dock_rects.at(group)?;
+        let r = self.geo.dock_rects.at(group)?;
         let client = egui::Rect::from_min_max(r.min + egui::vec2(0.0, crate::docking::pane_caption_h()), r.max);
-        let inset = win::frame_insets() / self.ppp.max(0.01);
+        let inset = win::frame_insets() / self.geo.ppp.max(0.01);
         Some(egui::Rect::from_min_size(client.min - inset, client.size()))
     }
 
@@ -896,7 +896,7 @@ impl App {
         // Another record's channel numbers mean nothing here (#74).
         let mine = self.active_doc().is_some_and(|d| d.serial == drag.doc);
         self.drag_cursor = Some(if mine { crate::lanes::MOVE_DROP_CURSOR } else { egui::CursorIcon::NoDrop });
-        if !released || !mine || self.modal_up {
+        if !released || !mine || self.slots.modal_up {
             return;
         }
         if let Some(drag) = egui::DragAndDrop::take_payload::<crate::lanes::ChanDrag>(ctx) {
@@ -907,8 +907,8 @@ impl App {
 
     /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
     pub(super) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
-        let targets = self.docks.ids().filter(|&t| Some(t) != moving && self.docks[t].place == Place::Docked).filter_map(|t| self.dock_rects.at(t).map(|r| (t, r))).collect();
-        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.dock_client, docs: ctx.available_rect(), targets }
+        let targets = self.dock.docks.ids().filter(|&t| Some(t) != moving && self.dock.docks[t].place == Place::Docked).filter_map(|t| self.geo.dock_rects.at(t).map(|r| (t, r))).collect();
+        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets }
     }
 
     /// After the groups are laid out: the markers' scene kept for the outside windows' move loops (read by their
@@ -918,7 +918,7 @@ impl App {
         if !self.outside.shown.is_empty() {
             win::publish(&self.outside.scene, ctx.pixels_per_point());
         }
-        if self.dock_drag.is_none() {
+        if self.dock.drag.is_none() {
             (self.outside.drag_out, self.outside.drag_from, self.outside.lost_since) = (None, None, None);
             win::overlay_from_drag_off();
         }
@@ -930,10 +930,10 @@ impl App {
     /// window). Without this the markers' topmost windows would stay over other programs, and an outside window
     /// would follow the pointer with no button held.
     pub(super) fn outside_drag_lost(&mut self, ctx: &egui::Context) -> bool {
-        if !self.outside.on || self.dock_drag_hold {
+        if !self.outside.on || self.dock.drag_hold {
             return false;
         }
-        if self.modal_up || self.sysdlg.is_some() {
+        if self.slots.modal_up || self.slots.sysdlg.is_some() {
             return true;
         }
         let focus = ctx.input(|i| i.viewport().focused == Some(false));
@@ -959,7 +959,7 @@ impl App {
         win::log(&format!("drag of {unit:?} ended without its release"));
         self.outside_drag_ended(unit);
         self.outside_markers(ctx, &[], None, None, &[]);
-        (self.dock_drag, self.outside.lost_since) = (None, None);
+        (self.dock.drag, self.outside.lost_since) = (None, None);
     }
 
     /// A caption drag (or a pulled-out tab) of group `unit`, floating in the main window while the button is held:
@@ -968,7 +968,7 @@ impl App {
     /// reading the pointer, and the button-up ends the drag). Where outside windows are not made, or the main
     /// window is maximised (decision 21), it stays a float in the window.
     pub(super) fn outside_drag_out(&mut self, ctx: &egui::Context, unit: PaneId, grab: egui::Vec2, pos: Option<egui::Pos2>) {
-        if !self.outside.on || self.docks[unit].place != Place::Floating {
+        if !self.outside.on || self.dock.docks[unit].place != Place::Floating {
             return;
         }
         let Some(p) = pos else { return };
@@ -976,7 +976,7 @@ impl App {
         if !leaves_main(p, ctx.screen_rect(), maximised) {
             return;
         }
-        let d = &mut self.docks[unit];
+        let d = &mut self.dock.docks[unit];
         let size = d.float_rect.map_or(d.create_size(), |r| r.size());
         d.float_rect = Some(egui::Rect::from_min_size(p - grab, size));
         d.place = Place::Outside;
@@ -987,7 +987,7 @@ impl App {
     /// While the button is held, the window a drag took outside follows the pointer: its corner at the screen
     /// pointer (`GetCursorPos`, not egui's converted points) less the grab (#156, mixed display scales).
     pub(super) fn outside_follow(&mut self, ctx: &egui::Context, unit: PaneId, grab: egui::Vec2) {
-        if self.outside.drag_out != Some(unit) || self.docks[unit].place != Place::Outside {
+        if self.outside.drag_out != Some(unit) || self.dock.docks[unit].place != Place::Outside {
             return;
         }
         if let Some(t) = self.outside.token_of(unit) {
@@ -1008,10 +1008,10 @@ impl App {
     pub(super) fn outside_drag_ended(&mut self, unit: PaneId) {
         self.outside.drag_out = None;
         let from = self.outside.drag_from.take();
-        if self.outside.on && self.docks[unit].place == Place::Floating {
-            self.docks[unit].place = Place::Docked;
+        if self.outside.on && self.dock.docks[unit].place == Place::Floating {
+            self.dock.docks[unit].place = Place::Docked;
             if let Some((u, before)) = from.filter(|f| f.0 == unit) {
-                self.docks[u].float_rect = before;
+                self.dock.docks[u].float_rect = before;
             }
         }
     }
@@ -1033,32 +1033,32 @@ impl App {
         let mut evs = std::mem::take(&mut self.outside.queued);
         evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
-            win::log(&format!("event {head:?} {ev:?} modal={}", self.modal_up));
+            win::log(&format!("event {head:?} {ev:?} modal={}", self.slots.modal_up));
             // The only event meant for while a dialog is up (#433).
             if ev == Ev::Attention {
                 crate::dialogs::call_attention(ctx);
                 continue;
             }
-            if self.modal_up || !self.docks.ids().any(|u| u == head) || self.docks[head].place != Place::Outside {
+            if self.slots.modal_up || !self.dock.docks.ids().any(|u| u == head) || self.dock.docks[head].place != Place::Outside {
                 continue;
             }
             match ev {
-                Ev::DockBack => self.docks[head].double_click(egui::Pos2::ZERO),
+                Ev::DockBack => self.dock.docks[head].double_click(egui::Pos2::ZERO),
                 // The docked ✕'s command (`caption_acts`): the front diagram closes (#426).
                 Ev::Close => {
-                    let Some(front) = self.panes.front(self.docks.members(head)) else { continue };
+                    let Some(front) = self.panes.front(self.dock.docks.members(head)) else { continue };
                     self.close_diagram(ctx, front);
                 }
                 // Dragged back by its title bar onto a marker: docked there as an in-window drag's drop (a target no
                 // longer docked: it stays outside).
                 Ev::Dock(d, target) => {
-                    let target = target.filter(|&t| t != head && self.docks.ids().any(|u| u == t) && self.docks[t].place == Place::Docked);
+                    let target = target.filter(|&t| t != head && self.dock.docks.ids().any(|u| u == t) && self.dock.docks[t].place == Place::Docked);
                     let host = target.and_then(|t| self.outside.scene.targets.iter().find(|x| x.0 == t).map(|x| x.1));
-                    let fsize = self.docks[head].float_rect.map_or(self.docks[head].create_size(), |r| r.size());
+                    let fsize = self.dock.docks[head].float_rect.map_or(self.dock.docks[head].create_size(), |r| r.size());
                     let area = self.outside.scene.area(d, host);
-                    let front = self.panes.front(self.docks.members(head));
-                    self.docks.drop_on(head, d, target, crate::docking::dock_extent(d, fsize, area));
-                    if let (Drop::Tab, Some(p), Place::Docked) = (d, front, self.docks[head].place) {
+                    let front = self.panes.front(self.dock.docks.members(head));
+                    self.dock.docks.drop_on(head, d, target, crate::docking::dock_extent(d, fsize, area));
+                    if let (Drop::Tab, Some(p), Place::Docked) = (d, front, self.dock.docks[head].place) {
                         self.dispatch(Command::ActivatePane(p));
                     }
                     ctx.request_repaint();
@@ -1072,7 +1072,7 @@ impl App {
     /// client corner (the outer corner there, the client that large), not activated; a full window (#423): its own
     /// taskbar button with the program's icon, minimise and maximise buttons.
     fn outside_builder(&self, ctx: &egui::Context, head: PaneId, title: String) -> egui::ViewportBuilder {
-        let r = self.docks[head].float_at(Self::float_origin(ctx));
+        let r = self.dock.docks[head].float_at(Self::float_origin(ctx));
         let corner = ctx.input(|i| i.viewport().inner_rect).map_or(egui::Pos2::ZERO, |c| c.min);
         let least = egui::vec2(crate::dpi::s(200.0), crate::dpi::s(150.0));
         egui::ViewportBuilder::default()
@@ -1089,7 +1089,7 @@ impl App {
     /// windows off for the run and the group floats in the window in this same pass.
     pub(super) fn outside_unit(&mut self, ctx: &egui::Context, v: DockView) {
         let head = v.unit;
-        let members: Vec<PaneId> = self.docks.members(head).collect();
+        let members: Vec<PaneId> = self.dock.docks.members(head).collect();
         let claimed: Vec<u64> = self.outside.shown.iter().filter_map(|h| self.outside.token_of(*h)).collect();
         let token = self.outside.claim(head, &members, &claimed);
         let id = viewport_id(token);
@@ -1154,7 +1154,7 @@ impl App {
             self.outside.failed = true;
             self.outside.shown.retain(|h| *h != head);
             self.outside.builders.clear();
-            self.docks[head].place = Place::Floating;
+            self.dock.docks[head].place = Place::Floating;
             self.floating_unit(ctx, v);
             return;
         }
@@ -1224,7 +1224,7 @@ impl App {
             (v.outer_rect, v.inner_rect, m.and_then(|m| m.inner_rect), m.and_then(|m| m.minimized), v.focused, v.minimized == Some(true) || v.maximized == Some(true))
         });
         if let (Some(o), Some(n), Some(m), false, false) = (outer, inner, main, main_min.unwrap_or(false), aside) {
-            self.docks[head].float_rect = Some(egui::Rect::from_min_size(o.min - m.min.to_vec2(), n.size()));
+            self.dock.docks[head].float_rect = Some(egui::Rect::from_min_size(o.min - m.min.to_vec2(), n.size()));
         }
         // A click or a key acts after the pass that drew it: one more pass shows the state it left.
         if cctx.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::PointerButton { .. } | egui::Event::Key { .. } | egui::Event::Text(_) | egui::Event::Copy | egui::Event::Paste(_)))) {
@@ -1235,11 +1235,11 @@ impl App {
         let counts = self.outside_keys(head);
         let edit = cctx.wants_keyboard_input();
         let kept = cctx.input_mut(|i| crate::winkeys::correct(&mut i.events, counts, edit));
-        if !self.modal_up && self.print.preview.is_none() {
+        if !self.slots.modal_up && self.print.preview.is_none() {
             self.handle_keys_with(cctx, kept);
             // The visor keys go to the active record's view, as if it had the focus (decision 8): not while a text
             // field or a circle / differential property grid has it.
-            if !edit && !matches!(self.copy_focus, crate::app::CopyFocus::Grid(_)) {
+            if !edit && !matches!(self.chrome.copy_focus, crate::app::CopyFocus::Grid(_)) {
                 self.outside.visor_keys.extend(crate::lanes::visor_key_presses(cctx));
             }
         }
@@ -1277,7 +1277,7 @@ impl App {
                     .collect()
             });
             if !evs.is_empty() {
-                win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.pane_menu.map(|m| m.0), self.copy_focus));
+                win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.dock.pane_menu.map(|m| m.0), self.chrome.copy_focus));
             }
         }
         self.outside.drawing = None;
@@ -1286,9 +1286,9 @@ impl App {
         (mine.head, mine.client, mine.outer) = (Some(head), inner, outer);
         // Copy's picture of a focused diagram takes its window's size as last drawn.
         for &(p, r) in &mine.canvas {
-            match self.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
+            match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
                 Some(m) => m.1 = r,
-                None => self.canvas_memo.push((p, r)),
+                None => self.geo.canvas_memo.push((p, r)),
             }
         }
         self.outside.lists.retain(|l| l.head != Some(head));
@@ -1297,9 +1297,9 @@ impl App {
 
     /// The pane menu and the diagram menu of the windows of groups `heads` close.
     fn outside_close_menus(&mut self, heads: &[PaneId]) {
-        let in_group = |app: &App, p: PaneId| app.docks.ids().any(|u| u == p) && heads.contains(&app.docks.host(p));
-        if self.pane_menu.is_some_and(|m| in_group(self, m.0)) {
-            self.pane_menu = None;
+        let in_group = |app: &App, p: PaneId| app.dock.docks.ids().any(|u| u == p) && heads.contains(&app.dock.docks.host(p));
+        if self.dock.pane_menu.is_some_and(|m| in_group(self, m.0)) {
+            self.dock.pane_menu = None;
         }
         if self.diag.menu.is_some_and(|m| in_group(self, m.pane)) {
             self.diag.menu = None;
@@ -1310,17 +1310,17 @@ impl App {
     /// its pane; elsewhere (the tab strip, a toolbar) it stays where it is, as in a floating window. A menu or a
     /// combo box's list takes none.
     fn outside_copy_focus(&mut self, cctx: &egui::Context, v: &DockView) {
-        if self.modal_up {
+        if self.slots.modal_up {
             return;
         }
         let Some(p) = cctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) else { return };
         if cctx.layer_id_at(p).is_some_and(|l| l.order >= egui::Order::Foreground) {
             return;
         }
-        if let Some(&(pane, _)) = self.pane_canvas.iter().rev().find(|(_, r)| r.contains(p)) {
-            self.copy_focus = crate::app::CopyFocus::Diagram(pane);
-        } else if self.pane_grid.iter().any(|(_, r)| r.contains(p)) {
-            self.copy_focus = crate::app::CopyFocus::Grid(v.front);
+        if let Some(&(pane, _)) = self.geo.pane_canvas.iter().rev().find(|(_, r)| r.contains(p)) {
+            self.chrome.copy_focus = crate::app::CopyFocus::Diagram(pane);
+        } else if self.geo.pane_grid.iter().any(|(_, r)| r.contains(p)) {
+            self.chrome.copy_focus = crate::app::CopyFocus::Grid(v.front);
         }
     }
 
@@ -1330,37 +1330,37 @@ impl App {
             head: None,
             client: None,
             outer: None,
-            canvas: std::mem::take(&mut self.pane_canvas),
-            grid: std::mem::take(&mut self.pane_grid),
-            drop_targets: std::mem::take(&mut self.drop_targets),
-            tabs: std::mem::take(&mut self.pane_tab_rects),
+            canvas: std::mem::take(&mut self.geo.pane_canvas),
+            grid: std::mem::take(&mut self.geo.pane_grid),
+            drop_targets: std::mem::take(&mut self.geo.drop_targets),
+            tabs: std::mem::take(&mut self.geo.pane_tab_rects),
             drag_cursor: self.drag_cursor.take(),
         }
     }
 
     fn put_lists(&mut self, l: WinLists) {
-        (self.pane_canvas, self.pane_grid, self.drop_targets, self.pane_tab_rects, self.drag_cursor) = (l.canvas, l.grid, l.drop_targets, l.tabs, l.drag_cursor);
+        (self.geo.pane_canvas, self.geo.pane_grid, self.geo.drop_targets, self.geo.pane_tab_rects, self.drag_cursor) = (l.canvas, l.grid, l.drop_targets, l.tabs, l.drag_cursor);
     }
 
     /// After the main window's copy-focus pass: the outside windows' diagram windows and grids join the main
     /// window's lists (printing reads a diagram window's live size there).
     pub fn outside_lists_join(&mut self) {
         for l in &self.outside.lists {
-            self.pane_canvas.extend(l.canvas.iter().copied());
-            self.pane_grid.extend(l.grid.iter().copied());
+            self.geo.pane_canvas.extend(l.canvas.iter().copied());
+            self.geo.pane_grid.extend(l.grid.iter().copied());
         }
     }
 
     /// The pane menu of `unit`'s group is drawn in this pass: an outside window's in its own pass, every other in
     /// the main window's.
     pub(super) fn outside_menu_here(&self, unit: PaneId) -> bool {
-        self.outside.window_of(&self.docks, unit) == self.outside.drawing
+        self.outside.window_of(&self.dock.docks, unit) == self.outside.drawing
     }
 
     /// The diagram menu (and the press that closed one) belongs to the window whose pass runs.
     pub(crate) fn outside_diag_menu_here(&self) -> bool {
         match self.diag.menu {
-            Some(m) => self.outside.window_of(&self.docks, m.pane) == self.outside.drawing,
+            Some(m) => self.outside.window_of(&self.dock.docks, m.pane) == self.outside.drawing,
             None if self.diag.menu_eat => self.outside.eat_in.filter(|h| self.outside.shown.contains(h)) == self.outside.drawing,
             None => true,
         }
@@ -1378,7 +1378,7 @@ impl App {
         }
         self.outside.groups.retain(|g| shown.contains(&g.head));
         // A window to bring forward whose group is no longer outside: nothing to do.
-        let docks = &self.docks;
+        let docks = &self.dock.docks;
         self.outside.raise.retain(|h| docks.ids().any(|u| u == *h) && docks[*h].place == Place::Outside);
         let tokens: Vec<u64> = self.outside.groups.iter().map(|g| g.token).collect();
         self.outside.builders.retain(|(t, _)| tokens.contains(t));
@@ -1396,7 +1396,7 @@ impl App {
     /// activated first when one of them has the keyboard (the dialog is in the main window). Also at the end of the
     /// frame: a system dialog asked for after the floating groups runs right after it.
     pub fn outside_sync_enabled(&mut self) {
-        let disable = self.modal_up || self.sysdlg.is_some() || win::main_disabled();
+        let disable = self.slots.modal_up || self.slots.sysdlg.is_some() || win::main_disabled();
         if raise_main(!self.outside.shown.is_empty(), false, disable && !self.outside.disabled) {
             self.outside_raise_main();
         }
@@ -2444,7 +2444,7 @@ mod tests {
         fn new(forced: bool, child: bool) -> W {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            app.docks = Docks::one_group();
+            app.dock.docks = Docks::one_group();
             app.outside.forced = forced;
             if child {
                 app.outside.child = Some(StandIn::default());
@@ -2490,7 +2490,7 @@ mod tests {
 
         /// The primary button pressed on the caption of the docked group `head` (where it is returned).
         fn press_caption(&mut self, head: PaneId) -> Pos2 {
-            let r = self.app.dock_rects.at(head).expect("docked");
+            let r = self.app.geo.dock_rects.at(head).expect("docked");
             let at = Pos2::new(r.left() + 60.0, r.top() + 8.0);
             self.run(vec![egui::Event::PointerMoved(at)]);
             self.run(vec![press(at, egui::PointerButton::Primary, true)]);
@@ -2499,7 +2499,7 @@ mod tests {
 
         /// The primary button pressed on the tab of `pane` in its group's strip.
         fn press_tab(&mut self, pane: PaneId) -> Pos2 {
-            let at = self.app.pane_tab_rects.iter().find(|(p, _)| *p == pane).map(|(_, r)| r.center()).expect("the tab");
+            let at = self.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == pane).map(|(_, r)| r.center()).expect("the tab");
             self.run(vec![egui::Event::PointerMoved(at)]);
             self.run(vec![press(at, egui::PointerButton::Primary, true)]);
             at
@@ -2520,7 +2520,7 @@ mod tests {
 
         /// A double click on the caption of the docked group `head`.
         fn double_click_caption(&mut self, head: PaneId) {
-            let r = self.app.dock_rects.at(head).expect("docked");
+            let r = self.app.geo.dock_rects.at(head).expect("docked");
             let at = Pos2::new(r.left() + 60.0, r.top() + 8.0);
             self.run(vec![egui::Event::PointerMoved(at)]);
             for _ in 0..2 {
@@ -2539,7 +2539,7 @@ mod tests {
     }
 
     fn front(app: &App, head: PaneId) -> Option<PaneId> {
-        app.panes.front(app.docks.members(head))
+        app.panes.front(app.dock.docks.members(head))
     }
 
     /// The subclass's reading of the window's messages: the title bar's double click docks back (on a maximised
@@ -2667,15 +2667,15 @@ mod tests {
     fn a_double_click_takes_a_group_out_and_its_title_bar_docks_it_back() {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
-        let spot = w.app.docks[PaneId::VECTOR].spot;
-        assert!(w.app.dock_rects.at(PaneId::VECTOR).is_none(), "no longer docked");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
+        let spot = w.app.dock.docks[PaneId::VECTOR].spot;
+        assert!(w.app.geo.dock_rects.at(PaneId::VECTOR).is_none(), "no longer docked");
         let float = w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(w.app.insts[PaneId::VECTOR].uid)));
         assert!(float.is_some(), "the embedded fallback: an in-window float");
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(2);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, spot), "back where it docked");
-        assert!(w.app.dock_rects.at(PaneId::VECTOR).is_some());
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, spot), "back where it docked");
+        assert!(w.app.geo.dock_rects.at(PaneId::VECTOR).is_some());
     }
 
     /// Decision 4, #426: the ✕ (or Alt+F4) of an outside window closes its front diagram as the diagram's ✕ does: the
@@ -2688,21 +2688,21 @@ mod tests {
         w.app.outside.push(PaneId::VECTOR, Ev::Close);
         w.idle(2);
         assert!(!w.app.panes.visible(shown), "hidden");
-        assert!(w.app.docks.ids().any(|u| u == shown), "the first of a type stays (hidden)");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the group's next tab keeps the window");
+        assert!(w.app.dock.docks.ids().any(|u| u == shown), "the first of a type stays (hidden)");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "the group's next tab keeps the window");
         assert_ne!(front(&w.app, PaneId::VECTOR), Some(shown));
         // A copy of the frequency diagram, in front of its group, outside.
         let copy = w.app.add_copy(Pane::Frequency);
         w.idle(1);
-        let head = w.app.docks.host(copy);
-        w.app.docks[head].double_click(Pos2::new(200.0, 200.0));
+        let head = w.app.dock.docks.host(copy);
+        w.app.dock.docks[head].double_click(Pos2::new(200.0, 200.0));
         w.idle(2);
-        assert_eq!((w.app.docks[head].place, front(&w.app, head)), (Place::Outside, Some(copy)));
+        assert_eq!((w.app.dock.docks[head].place, front(&w.app, head)), (Place::Outside, Some(copy)));
         w.app.outside.push(head, Ev::Close);
         w.idle(1);
         assert!(!w.app.panes.visible(copy), "hidden at once");
         w.idle(3);
-        assert!(!w.app.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone (RemoveDiagram, once the frame is over)");
+        assert!(!w.app.dock.docks.ids().any(|u| u == copy) && w.app.insts.get(copy).is_none(), "the copy is gone (RemoveDiagram, once the frame is over)");
     }
 
     /// Decision 10: while a dialog of ours is up the outside windows stay where they are (and are disabled): what
@@ -2712,18 +2712,18 @@ mod tests {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
         let shown = front(&w.app, PaneId::VECTOR).expect("a front tab");
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
-        assert!(w.app.modal_up);
+        assert!(w.app.slots.modal_up);
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.app.outside.push(PaneId::VECTOR, Ev::Close);
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
         assert!(w.app.panes.visible(shown));
-        w.app.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
-        assert!(!w.app.modal_up);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing replayed after the dialog");
+        assert!(!w.app.slots.modal_up);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "nothing replayed after the dialog");
         assert!(w.app.panes.visible(shown));
     }
 
@@ -2734,16 +2734,16 @@ mod tests {
     fn our_dialog_calls_for_attention_from_a_press_on_a_disabled_outside_window() {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
-        assert!(w.app.modal_up);
+        assert!(w.app.slots.modal_up);
         let key = crate::dialogs::attention_key();
         assert_eq!(w.ctx.data(|d| d.get_temp::<f64>(key)), None);
         w.app.outside.push(PaneId::VECTOR, Ev::Attention);
         w.idle(1);
         let since = w.ctx.data(|d| d.get_temp::<f64>(key)).expect("attention asked");
         assert!(since > 0.0 && crate::dialogs::attention_dim(w.ctx.input(|i| i.time) - since).is_some(), "under way");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "nothing else done");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "nothing else done");
     }
 
     /// Decision 19: an outside window is never stored; the workspace keeps the place it docks back to.
@@ -2751,13 +2751,13 @@ mod tests {
     fn an_outside_window_is_never_saved() {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
         let mut v = std::collections::HashMap::new();
-        w.app.docks.store_all(&mut v);
+        w.app.dock.docks.store_all(&mut v);
         assert_eq!(v.get("Workspace/Vector/Place").map(String::as_str), Some("docked"));
         let mut back = Docks::one_group();
         back.restore_all(&v);
-        assert_eq!((back[PaneId::VECTOR].place, back[PaneId::VECTOR].spot), (Place::Docked, w.app.docks[PaneId::VECTOR].spot));
+        assert_eq!((back[PaneId::VECTOR].place, back[PaneId::VECTOR].spot), (Place::Docked, w.app.dock.docks[PaneId::VECTOR].spot));
     }
 
     /// Decision 20 and the creation guard: where outside windows are not made a group floats in the main window,
@@ -2766,14 +2766,14 @@ mod tests {
     fn without_outside_windows_a_group_floats_in_the_window() {
         let mut w = W::new(false, false);
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "no outside windows: an in-window float");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "no outside windows: an in-window float");
         w.app.outside.forced = true;
         w.idle(1);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "made where they can be");
-        let rect = w.app.docks[PaneId::VECTOR].float_rect;
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "made where they can be");
+        let rect = w.app.dock.docks[PaneId::VECTOR].float_rect;
         w.app.outside.failed = true;
         w.idle(1);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].float_rect), (Place::Floating, rect));
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].float_rect), (Place::Floating, rect));
         assert!(w.ctx.memory(|m| m.area_rect(super::super::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).is_some());
     }
 
@@ -2790,7 +2790,7 @@ mod tests {
         w.idle(2);
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         w.child(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let d = w.app.active_doc_mut().unwrap();
         (d.xscale, d.first, d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, v1, v2, [true, true, false], true);
         w.idle(2);
@@ -2806,7 +2806,7 @@ mod tests {
         let mut out = outside_diagram_focused(3, 6);
         // The same with the view focused, the group outside as well (the same view's width).
         let mut view = outside_diagram_focused(3, 6);
-        view.app.copy_focus = CopyFocus::View;
+        view.app.chrome.copy_focus = CopyFocus::View;
         let raised = out.app.outside.raised;
         let at = |w: &W| (w.app.active_doc().unwrap().main_cursor, w.app.active_doc().unwrap().first);
         let mut scrolled = false;
@@ -2819,7 +2819,7 @@ mod tests {
             scrolled |= at(&out).1 != before.1;
         }
         assert!(scrolled && at(&out).1 > 0, "the view followed the visor past its edge");
-        assert_eq!(out.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the diagram keeps the focus");
+        assert_eq!(out.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the diagram keeps the focus");
         let v2 = out.app.active_doc().unwrap().aux_cursor;
         out.child(vec![arrow(egui::Key::ArrowRight, egui::Modifiers::CTRL)]);
         assert_eq!(out.app.active_doc().unwrap().aux_cursor, v2 + 1, "Ctrl+→: В2");
@@ -2852,7 +2852,7 @@ mod tests {
         (d.xscale, d.first, d.main_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, 3, [true, true, false], true);
         w.idle(2);
         let (ca, other) = (w.app.docs[a].main_cursor, (w.app.docs[o].main_cursor, w.app.docs[o].first));
-        w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+        w.app.chrome.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
         for _ in 0..5 {
             w.child(vec![arrow(egui::Key::ArrowRight, none)]);
         }
@@ -2866,19 +2866,19 @@ mod tests {
     fn a_focused_grid_outside_or_a_docked_diagram_takes_no_visor_key() {
         let none = egui::Modifiers::NONE;
         let mut w = outside_diagram_focused(3, 6);
-        w.app.copy_focus = CopyFocus::Grid(PaneId::CIRCLE);
+        w.app.chrome.copy_focus = CopyFocus::Grid(PaneId::CIRCLE);
         w.child(vec![arrow(egui::Key::ArrowRight, none)]);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a property grid's focus");
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked, drawn").1;
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked, drawn").1;
         w.run(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         w.run(vec![arrow(egui::Key::ArrowRight, none)]);
         w.idle(1);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a docked diagram's focus");
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.run(vec![arrow(egui::Key::ArrowRight, none)]);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "the view's own");
     }
@@ -2893,7 +2893,7 @@ mod tests {
         w.idle(2);
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         w.child(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         assert_eq!(w.app.clip.picture(), None);
         // (Copy is enabled with a channel selected, as the accelerator's update rule asks.)
         w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
@@ -2911,13 +2911,13 @@ mod tests {
         w.idle(2);
         let lists = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).expect("the window's lists").clone();
         let canvas = lists.canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram's window").1;
-        w.app.copy_focus = CopyFocus::Pane(PaneId::FREQUENCY);
+        w.app.chrome.copy_focus = CopyFocus::Pane(PaneId::FREQUENCY);
         w.run(click(canvas.center(), egui::PointerButton::Primary));
         w.idle(1);
-        assert_ne!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the main window");
+        assert_ne!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the main window");
         w.child(click(canvas.center(), egui::PointerButton::Primary));
         w.idle(1);
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the outside window");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the outside window");
     }
 
     /// Decision 7: a diagram's menu opened in an outside window is drawn in that window, not in the main one.
@@ -2967,7 +2967,7 @@ mod tests {
         w.idle(2);
         assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR, PaneId::FREQUENCY], "A then B, in the views' order");
         w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.app.outside.test_keys.note(PaneId::FREQUENCY, 1);
         w.child_of(PaneId::FREQUENCY, vec![egui::Event::Copy]);
         assert!(!w.app.clip.available(), "Ctrl+Insert in B: no program copy");
@@ -2992,14 +2992,14 @@ mod tests {
         for forced in [true, false] {
             let mut app = App::new();
             app.dispatch(Command::Demo);
-            app.docks = Docks::one_group();
-            app.docks.restore_all(&v);
-            assert_eq!(app.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");
+            app.dock.docks = Docks::one_group();
+            app.dock.docks.restore_all(&v);
+            assert_eq!(app.dock.docks[PaneId::VECTOR].place, Place::Floating, "restored as stored");
             app.outside.forced = forced;
             let mut w = W { ctx: egui::Context::default(), app, main: Default::default(), held: Default::default() };
             w.idle(2);
             let want = if forced { Place::Docked } else { Place::Floating };
-            assert_eq!(w.app.docks[PaneId::VECTOR].place, want, "outside windows made: {forced}");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, want, "outside windows made: {forced}");
         }
     }
 
@@ -3008,21 +3008,21 @@ mod tests {
     #[test]
     fn a_first_outside_window_opens_over_its_docked_rect() {
         let mut w = W::new(true, false);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, None);
-        let docked = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].float_rect, None);
+        let docked = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked");
         w.double_click_caption(PaneId::FREQUENCY);
         let cap = crate::docking::pane_caption_h();
-        let inset = win::frame_insets() / w.app.ppp;
-        let r = w.app.docks[PaneId::FREQUENCY].float_rect.expect("its rect");
+        let inset = win::frame_insets() / w.app.geo.ppp;
+        let r = w.app.dock.docks[PaneId::FREQUENCY].float_rect.expect("its rect");
         assert_eq!(r.min, docked.min + egui::vec2(0.0, cap) - inset, "its client where the pane was");
         assert_eq!(r.size(), docked.size() - egui::vec2(0.0, cap));
         // Back, then out again: the recent rect, as it was.
         let moved = r.translate(egui::vec2(33.0, 21.0));
-        w.app.docks[PaneId::FREQUENCY].float_rect = Some(moved);
+        w.app.dock.docks[PaneId::FREQUENCY].float_rect = Some(moved);
         w.app.outside.push(PaneId::FREQUENCY, Ev::DockBack);
         w.idle(2);
         w.double_click_caption(PaneId::FREQUENCY);
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].float_rect, Some(moved));
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].float_rect, Some(moved));
     }
 
     /// Important 4: a press and its release in one pass of an outside window (its input waits for the main
@@ -3062,12 +3062,12 @@ mod tests {
         w.child(vec![egui::Event::PointerMoved(row)]);
         w.child(both(row, egui::PointerButton::Secondary));
         w.child(vec![]);
-        assert!(w.app.pane_menu.is_some(), "the grid row's pane menu");
+        assert!(w.app.dock.pane_menu.is_some(), "the grid row's pane menu");
         w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         w.idle(1);
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
     }
 
     /// #423: a double click toggles only when both clicks land on the same tab: two quick clicks on different tabs
@@ -3078,7 +3078,7 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.idle(2);
         let tab = |w: &W, p: PaneId| w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.tabs.iter().find(|t| t.0 == p)).expect("the tab").1.center();
-        let together = |w: &W| [PaneId::CIRCLE, PaneId::DIFFERENTIAL].iter().all(|&p| w.app.docks.host(p) == PaneId::VECTOR) && w.app.docks[PaneId::VECTOR].place == Place::Outside;
+        let together = |w: &W| [PaneId::CIRCLE, PaneId::DIFFERENTIAL].iter().all(|&p| w.app.dock.docks.host(p) == PaneId::VECTOR) && w.app.dock.docks[PaneId::VECTOR].place == Place::Outside;
         assert!(together(&w));
         let (a, b) = (tab(&w, PaneId::CIRCLE), tab(&w, PaneId::DIFFERENTIAL));
         w.child(click(a, egui::PointerButton::Primary));
@@ -3092,24 +3092,24 @@ mod tests {
         w.child(click(b, egui::PointerButton::Primary));
         w.child(click(b, egui::PointerButton::Primary));
         w.idle(3);
-        assert_eq!((w.app.docks[PaneId::DIFFERENTIAL].place, w.app.docks[PaneId::VECTOR].place), (Place::Docked, Place::Outside), "the double-clicked tab docks back alone");
+        assert_eq!((w.app.dock.docks[PaneId::DIFFERENTIAL].place, w.app.dock.docks[PaneId::VECTOR].place), (Place::Docked, Place::Outside), "the double-clicked tab docks back alone");
         // The main window: two quick clicks on different tabs of a docked group float nothing.
         let mut w = W::new(true, false);
-        let tab = |w: &W, p: PaneId| w.app.pane_tab_rects.iter().find(|t| t.0 == p).expect("the tab").1.center();
+        let tab = |w: &W, p: PaneId| w.app.geo.pane_tab_rects.iter().find(|t| t.0 == p).expect("the tab").1.center();
         let (a, b) = (tab(&w, PaneId::CIRCLE), tab(&w, PaneId::VECTOR));
         w.run(click(a, egui::PointerButton::Primary));
         w.run(click(b, egui::PointerButton::Primary));
         w.idle(3);
-        assert!([PaneId::VECTOR, PaneId::CIRCLE].iter().all(|&p| w.app.docks[p].place == Place::Docked), "two clicks on different tabs float nothing");
+        assert!([PaneId::VECTOR, PaneId::CIRCLE].iter().all(|&p| w.app.dock.docks[p].place == Place::Docked), "two clicks on different tabs float nothing");
         // A click on a tab, one elsewhere, one on the tab: no double click either.
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
         w.run(click(a, egui::PointerButton::Primary));
         w.run(click(canvas, egui::PointerButton::Primary));
         w.run(click(a, egui::PointerButton::Primary));
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "a click between them");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "a click between them");
         // Another button's click between them breaks it too.
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
@@ -3117,13 +3117,13 @@ mod tests {
         w.run(click(canvas, egui::PointerButton::Middle));
         w.run(click(a, egui::PointerButton::Primary));
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Docked, "a middle click between them");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Docked, "a middle click between them");
         w.idle(12);
         let a = tab(&w, PaneId::CIRCLE);
         w.run(click(a, egui::PointerButton::Primary));
         w.run(click(a, egui::PointerButton::Primary));
         w.idle(3);
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Outside, "two on one tab take it out");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Outside, "two on one tab take it out");
     }
 
     /// #423: with an outside window shown, a click in the main window or a dialog coming up raises the main window
@@ -3137,7 +3137,7 @@ mod tests {
         assert!(!raise_main(true, false, false));
         let mut w = W::new(true, true);
         w.idle(2);
-        let at = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
+        let at = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1.center();
         w.run(click(at, egui::PointerButton::Primary));
         assert_eq!(w.app.outside.raised, 0, "no outside window: nothing raised");
         w.double_click_caption(PaneId::VECTOR);
@@ -3157,9 +3157,9 @@ mod tests {
         assert_eq!(w.app.outside.raised, r0 + 2, "a right click raises too");
         w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         w.idle(2);
-        w.app.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.modal_up);
+        assert!(w.app.slots.modal_up);
         assert_eq!(w.app.outside.raised, r0 + 3, "a dialog coming up, once");
     }
 
@@ -3188,18 +3188,18 @@ mod tests {
             (info.outer_rect, info.inner_rect) = (rect([100.0, 50.0, 616.0, 589.0]), rect([108.0, 81.0, 608.0, 581.0]));
         }
         w.idle(1);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(Pos2::new(90.0, 30.0), egui::vec2(500.0, 500.0))));
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, Some(Rect::from_min_size(Pos2::new(90.0, 30.0), egui::vec2(500.0, 500.0))));
         w.app.outside.child.as_mut().unwrap().main.minimized = Some(true);
         w.stand_in(PaneId::VECTOR).3.outer_rect = rect([-32000.0, -32000.0, -31840.0, -31972.0]);
         w.idle(1);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while minimised");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while minimised");
         w.app.outside.child.as_mut().unwrap().main.minimized = Some(false);
         // #423: the window minimised or maximised on its own keeps its restored place.
         for (min, max, outer) in [(true, false, [-32000.0, -32000.0, -31840.0, -31972.0]), (false, true, [-8.0, -8.0, 1288.0, 768.0])] {
             let info = &mut w.stand_in(PaneId::VECTOR).3;
             (info.minimized, info.maximized, info.outer_rect) = (Some(min), Some(max), rect(outer));
             w.idle(1);
-            assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while the window is minimised ({min}) or maximised ({max})");
+            assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(Pos2::new(90.0, 30.0)), "kept while the window is minimised ({min}) or maximised ({max})");
         }
         {
             let info = &mut w.stand_in(PaneId::VECTOR).3;
@@ -3234,7 +3234,7 @@ mod tests {
         assert!(w.app.diag.menu.is_some());
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(1);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
         assert!(w.app.diag.menu.is_none());
     }
 
@@ -3246,21 +3246,21 @@ mod tests {
         w.idle(1);
         // The first frequency diagram floats alone; its tabs stay docked under the first copy.
         let rect = Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(300.0, 200.0));
-        w.app.docks.float_tab(PaneId::FREQUENCY, PaneId::FREQUENCY, c1, rect);
+        w.app.dock.docks.float_tab(PaneId::FREQUENCY, PaneId::FREQUENCY, c1, rect);
         w.app.dispatch(Command::ActivatePane(c1));
         w.idle(1);
-        assert_eq!(w.app.docks.host(c2), c1);
-        w.app.docks[c1].double_click(Pos2::new(100.0, 100.0));
+        assert_eq!(w.app.dock.docks.host(c2), c1);
+        w.app.dock.docks[c1].double_click(Pos2::new(100.0, 100.0));
         w.idle(2);
-        assert_eq!(w.app.docks[c1].place, Place::Outside);
+        assert_eq!(w.app.dock.docks[c1].place, Place::Outside);
         let token = w.app.outside.token_of(c1).expect("its window");
         let (u1, u2) = (w.app.insts[c1].uid, w.app.insts[c2].uid);
         w.app.outside.push(c1, Ev::Close);
         w.idle(4);
         assert!(w.app.insts.values().all(|i| i.uid != u1), "the copy is gone");
-        assert!(!w.app.docks.ids().any(|u| u == c2), "the next one renumbered (#426)");
+        assert!(!w.app.dock.docks.ids().any(|u| u == c2), "the next one renumbered (#426)");
         assert_eq!(w.app.insts[c1].uid, u2);
-        assert_eq!(w.app.docks.host(c1), c1);
+        assert_eq!(w.app.dock.docks.host(c1), c1);
         assert_eq!(w.app.outside.token_of(c1), Some(token), "the same window");
     }
 
@@ -3271,11 +3271,11 @@ mod tests {
     fn a_new_diagram_brings_its_outside_window_forward() {
         let mut w = W::new(true, true);
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
         w.app.dispatch(Command::AddCopy(Pane::Vector));
         w.idle(2);
         assert_eq!(w.app.outside.brought, [PaneId::VECTOR], "once");
-        assert_eq!(w.app.docks.host(PaneId { kind: Pane::Vector, n: 1 }), PaneId::VECTOR);
+        assert_eq!(w.app.dock.docks.host(PaneId { kind: Pane::Vector, n: 1 }), PaneId::VECTOR);
         w.app.dispatch(Command::AddCopy(Pane::Frequency));
         assert!(w.app.outside.raise.is_empty(), "a docked group asks nothing");
         w.idle(2);
@@ -3292,19 +3292,19 @@ mod tests {
         let (c1, c2) = (w.app.add_copy(Pane::Frequency), w.app.add_copy(Pane::Frequency));
         w.idle(1);
         let (ra, rb) = (Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(300.0, 200.0)), Rect::from_min_size(Pos2::new(500.0, 150.0), egui::vec2(320.0, 220.0)));
-        w.app.docks.float_tab(c2, PaneId::FREQUENCY, c1, rb);
+        w.app.dock.docks.float_tab(c2, PaneId::FREQUENCY, c1, rb);
         w.idle(2);
-        w.app.docks.float_tab(c1, PaneId::FREQUENCY, PaneId::FREQUENCY, ra);
+        w.app.dock.docks.float_tab(c1, PaneId::FREQUENCY, PaneId::FREQUENCY, ra);
         w.idle(2);
-        assert_eq!((w.app.docks[c1].place, w.app.docks[c2].place), (Place::Outside, Place::Outside));
+        assert_eq!((w.app.dock.docks[c1].place, w.app.dock.docks[c2].place), (Place::Outside, Place::Outside));
         let (ta, tb) = (w.app.outside.token_of(c1).expect("№2's window"), w.app.outside.token_of(c2).expect("№3's window"));
         assert_ne!(ta, tb);
-        let (u3, float3) = (w.app.insts[c2].uid, w.app.docks[c2].float_rect);
+        let (u3, float3) = (w.app.insts[c2].uid, w.app.dock.docks[c2].float_rect);
         w.app.outside.push(c1, Ev::Close);
         w.idle(4);
         assert_eq!(w.app.pane_ids(Pane::Frequency), [PaneId::FREQUENCY, c1]);
         assert_eq!(w.app.insts[c1].uid, u3, "№3 is №2");
-        assert_eq!((w.app.docks[c1].place, w.app.docks[c1].float_rect), (Place::Outside, float3), "in its own place");
+        assert_eq!((w.app.dock.docks[c1].place, w.app.dock.docks[c1].float_rect), (Place::Outside, float3), "in its own place");
         assert_eq!(w.app.outside.token_of(c1), Some(tb), "in its own window");
         assert!(w.app.outside.head_of(ta).is_none(), "the closed one's window is gone");
         assert_eq!(window_title(c1), format!("{} 2", crate::i18n::tr("pane-title-frequency")));
@@ -3321,7 +3321,7 @@ mod tests {
         let mut w = W::new(false, false);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
-        let canvas = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked").1;
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
         w.run(vec![egui::Event::PointerMoved(a), press(a, sec, true)]);
         w.run(vec![press(a, sec, false)]);
@@ -3382,14 +3382,14 @@ mod tests {
         assert!(!tabs.is_empty(), "the group's tabs (as many as fit, the front one among them)");
         let right = tabs.iter().map(|(_, r)| r.right()).fold(0.0, f32::max);
         assert!(right <= 200.5, "the row fits the 200-point window: {right}");
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), Some(egui::vec2(200.0, 300.0)), "the window's size is the system's");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), Some(egui::vec2(200.0, 300.0)), "the window's size is the system's");
         // Embedded: an in-window float, its tabs at their names' widths, its size settled.
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
         w.idle(3);
-        let size = w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size());
+        let size = w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size());
         w.idle(5);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
     }
 
     /// A diagram menu open in the main window does not stop a one-pass right click in an outside window: the
@@ -3401,7 +3401,7 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
-        let main = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         let m = main.center();
         w.run(vec![egui::Event::PointerMoved(m), press(m, sec, true)]);
         w.run(vec![press(m, sec, false)]);
@@ -3519,19 +3519,19 @@ mod tests {
         let mut w = W::new(true, false);
         let at = w.press_caption(PaneId::VECTOR);
         w.move_to(at + Vec2::new(-60.0, 80.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "inside: a float in the main window");
-        let grab = w.app.dock_drag.expect("dragged").1;
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "inside: a float in the main window");
+        let grab = w.app.dock.drag.expect("dragged").1;
         let out = Pos2::new(-40.0, 300.0);
         w.move_to(out);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "left the main window: outside");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "left the main window: outside");
         assert_eq!(w.app.outside.drag_out, Some(PaneId::VECTOR));
         assert!(!w.app.outside.overlay.is_empty(), "markers recorded");
         assert_eq!(win::top_levels().len(), windows, "while they show: no window of ours made on the desktop the tests run on");
         let further = Pos2::new(-90.0, 330.0);
         w.move_to(further);
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(further - grab), "the window follows the pointer");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.min), Some(further - grab), "the window follows the pointer");
         w.release(further);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag, w.app.outside.drag_out), (Place::Outside, None, None), "the button-up ends the drag outside");
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.drag, w.app.outside.drag_out), (Place::Outside, None, None), "the button-up ends the drag outside");
         assert!(w.app.outside.overlay.is_empty());
         assert_eq!(win::top_levels().len(), windows, "no window of ours was made on the desktop the tests run on");
     }
@@ -3542,14 +3542,14 @@ mod tests {
     #[test]
     fn a_drag_inside_that_ends_on_no_marker_leaves_the_group_where_it_was() {
         let mut w = W::new(true, false);
-        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
         let at = w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         w.release(Pos2::new(600.0, 600.0));
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "back where it was, not outside");
-        let back = w.app.dock_rects.at(PaneId::VECTOR).expect("docked again");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "back where it was, not outside");
+        let back = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked again");
         assert!((back.min - docked.min).length() < 2.0 && (back.size() - docked.size()).length() < 2.0, "{docked:?} → {back:?}");
         let _ = at;
         // A tab pulled out and let go inside.
@@ -3557,27 +3557,27 @@ mod tests {
         w.idle(2);
         w.press_tab(PaneId::CIRCLE);
         w.move_to(Pos2::new(600.0, 600.0));
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Floating, "pulled out");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Floating, "pulled out");
         w.release(Pos2::new(600.0, 600.0));
-        assert_eq!((w.app.docks[PaneId::CIRCLE].place, w.app.docks.host(PaneId::CIRCLE)), (Place::Docked, w.app.docks.host(PaneId::VECTOR)), "back in its group");
+        assert_eq!((w.app.dock.docks[PaneId::CIRCLE].place, w.app.dock.docks.host(PaneId::CIRCLE)), (Place::Docked, w.app.dock.docks.host(PaneId::VECTOR)), "back in its group");
         // Ctrl held, released on the frequency group's centre marker: back where it was, not tabbed.
         w.held = egui::Modifiers::CTRL;
         w.press_caption(PaneId::VECTOR);
-        let centre = crate::docking::five_way(w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
+        let centre = crate::docking::five_way(w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
         w.move_to(centre);
         w.release(centre);
         w.held = egui::Modifiers::NONE;
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked);
-        assert_ne!(w.app.docks.host(PaneId::VECTOR), w.app.docks.host(PaneId::FREQUENCY), "Ctrl: not tabbed into the frequency group");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
+        assert_ne!(w.app.dock.docks.host(PaneId::VECTOR), w.app.dock.docks.host(PaneId::FREQUENCY), "Ctrl: not tabbed into the frequency group");
         // No outside windows: the float stays where it was let go (as before #156).
         let mut w = W::new(false, false);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
         w.release(Pos2::new(600.0, 600.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         w.press_caption(PaneId::FREQUENCY);
         w.move_to(Pos2::new(-60.0, 600.0));
-        assert_eq!(w.app.docks[PaneId::FREQUENCY].place, Place::Floating, "no outside windows: the drag cannot take it out");
+        assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating, "no outside windows: the drag cannot take it out");
         w.release(Pos2::new(-60.0, 600.0));
     }
 
@@ -3591,9 +3591,9 @@ mod tests {
         w.move_to(Pos2::new(600.0, 600.0));
         w.move_to(Pos2::new(1400.0, 500.0));
         w.release(Pos2::new(1400.0, 500.0));
-        assert_eq!(w.app.docks[PaneId::CIRCLE].place, Place::Outside);
-        assert_eq!(w.app.docks.host(PaneId::CIRCLE), PaneId::CIRCLE, "alone");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "its group stays");
+        assert_eq!(w.app.dock.docks[PaneId::CIRCLE].place, Place::Outside);
+        assert_eq!(w.app.dock.docks.host(PaneId::CIRCLE), PaneId::CIRCLE, "alone");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "its group stays");
     }
 
     /// Decision 21: from a maximised main window a drag cannot leave it — the group stays a float in it and is
@@ -3606,14 +3606,14 @@ mod tests {
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
         w.move_to(Pos2::new(600.0, 900.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating, "the pointer below the window (the taskbar): still inside");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating, "the pointer below the window (the taskbar): still inside");
         w.release(Pos2::new(600.0, 900.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Docked, "back where it was");
-        assert_eq!(w.app.docks[PaneId::VECTOR].float_rect, None, "with the floating rect it had (none): the drag's is no place it was");
-        let docked = w.app.dock_rects.at(PaneId::VECTOR).expect("docked");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "back where it was");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect, None, "with the floating rect it had (none): the drag's is no place it was");
+        let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked");
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the double click goes outside");
-        let r = w.app.docks[PaneId::VECTOR].float_rect.expect("its window's rect");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "the double click goes outside");
+        let r = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("its window's rect");
         assert!((r.min.y - docked.top()).abs() < 60.0 && (r.min.x - docked.left()).abs() < 60.0, "over its docked rect, not where the drag was let go: {r:?} {docked:?}");
     }
 
@@ -3625,13 +3625,13 @@ mod tests {
         let mut w = W::new(true, false);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(-40.0, 300.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
-        let centre = crate::docking::five_way(w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
+        let centre = crate::docking::five_way(w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked"), true)[4].0.center();
         w.move_to(centre);
         assert!(w.app.outside.overlay.iter().any(|(r, l)| *l == Look::Marker(Drop::Tab, true) && r.contains(centre)), "the hot centre in its window: {:?}", w.app.outside.overlay);
         assert_eq!(win::top_levels().len(), windows, "while they show: recorded, never made on the desktop the tests run on");
         w.release(centre);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.dock.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
         assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
         assert_eq!(win::top_levels().len(), windows, "the markers' windows were recorded, never made on the desktop the tests run on");
     }
@@ -3645,25 +3645,25 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY)));
         w.idle(2);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Tab(PaneId::FREQUENCY)));
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Tab(PaneId::FREQUENCY)));
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
         w.idle(2);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
         // The frequency group outside too: no longer a target.
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::FREQUENCY);
         w.double_click_caption(PaneId::VECTOR);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.docks[PaneId::FREQUENCY].place), (Place::Outside, Place::Outside));
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::FREQUENCY].place), (Place::Outside, Place::Outside));
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY)));
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "the target is not docked");
-        w.app.color_dialog = Some(egui::Color32::RED);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "the target is not docked");
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
         w.idle(2);
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "a dialog is up");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "a dialog is up");
     }
 
     /// Decision 9: channels dragged from the oscillogram over an outside diagram (the main window holds the
@@ -3676,7 +3676,7 @@ mod tests {
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
         let target = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.drop_targets.iter().find(|(p, _)| *p == PaneId::VECTOR)).expect("the vector diagram takes drops").1;
-        let freq = w.app.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
         // The outside window lies over the docked frequency diagram: its target's centre on that diagram's.
         let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
         w.main.inner_rect = Some(main);
@@ -3709,7 +3709,7 @@ mod tests {
         let mut w = W::new(true, true);
         w.double_click_caption(PaneId::VECTOR);
         w.idle(2);
-        let view = w.app.view_rects.expect("the view").1;
+        let view = w.app.geo.view_rects.expect("the view").1;
         let p = Pos2::new(view.center().x, view.top() + 40.0);
         let main = Rect::from_min_size(Pos2::new(10.0, 20.0), Vec2::new(1320.0, 860.0));
         w.main.inner_rect = Some(main);
@@ -3798,45 +3798,45 @@ mod tests {
         let mut w = W::new(true, false);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(-40.0, 300.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
         assert!(!w.app.outside.overlay.is_empty(), "markers shown");
         // The button let go over another program's window: Windows knows, egui does not.
         w.app.outside.input_lost = true;
         w.idle(1);
-        assert!(w.app.dock_drag.is_some(), "not at once: the release may still be on its way");
+        assert!(w.app.dock.drag.is_some(), "not at once: the release may still be on its way");
         w.idle(8);
-        assert_eq!((w.app.dock_drag, w.app.outside.drag_out), (None, None), "ended");
+        assert_eq!((w.app.dock.drag, w.app.outside.drag_out), (None, None), "ended");
         assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside, "it had left: it stays outside");
-        let rect = w.app.docks[PaneId::VECTOR].float_rect;
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "it had left: it stays outside");
+        let rect = w.app.dock.docks[PaneId::VECTOR].float_rect;
         w.app.outside.input_lost = false;
         // Back over the main window, egui still holding the button: no following, no new drag from a caption.
-        let freq = w.app.dock_rects.at(PaneId::FREQUENCY).expect("docked");
+        let freq = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked");
         w.move_to(Pos2::new(freq.left() + 60.0, freq.top() + 8.0));
         w.move_to(Pos2::new(400.0, 500.0));
-        assert_eq!((w.app.dock_drag, w.app.docks[PaneId::VECTOR].float_rect, w.app.docks[PaneId::FREQUENCY].place), (None, rect, Place::Docked), "nothing follows, nothing starts");
+        assert_eq!((w.app.dock.drag, w.app.dock.docks[PaneId::VECTOR].float_rect, w.app.dock.docks[PaneId::FREQUENCY].place), (None, rect, Place::Docked), "nothing follows, nothing starts");
         w.release(Pos2::new(400.0, 500.0));
         // The main window loses the focus during a drag still inside it: back where it was.
         let mut w = W::new(true, false);
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(600.0, 600.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Floating);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
         w.main.focused = Some(false);
         w.idle(8);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag), (Place::Docked, None), "focus lost: back where it was");
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.drag), (Place::Docked, None), "focus lost: back where it was");
         w.main.focused = Some(true);
         // Back with egui still holding the button pressed on that caption: it does not come off again.
         w.move_to(Pos2::new(620.0, 640.0));
         w.idle(2);
-        assert_eq!((w.app.docks[PaneId::VECTOR].place, w.app.dock_drag), (Place::Docked, None), "the stale button drags nothing");
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.drag), (Place::Docked, None), "the stale button drags nothing");
         w.release(Pos2::new(620.0, 640.0));
         // A dialog of ours comes up: at once.
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(-40.0, 300.0));
-        assert_eq!(w.app.docks[PaneId::VECTOR].place, Place::Outside);
-        w.app.color_dialog = Some(egui::Color32::RED);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
-        assert_eq!((w.app.dock_drag, w.app.docks[PaneId::VECTOR].place), (None, Place::Outside), "a dialog ends the drag");
+        assert_eq!((w.app.dock.drag, w.app.dock.docks[PaneId::VECTOR].place), (None, Place::Outside), "a dialog ends the drag");
     }
 }
 

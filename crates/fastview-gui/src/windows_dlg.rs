@@ -65,7 +65,7 @@ impl App {
     pub fn open_windows_dialog(&mut self) {
         let mut dlg = WindowsDlg::default();
         self.select_active_window(&mut dlg);
-        self.windows_dlg = Some(dlg);
+        self.slots.windows_dlg = Some(dlg);
     }
 
     /// Everything deselected, then the active window.
@@ -85,9 +85,9 @@ impl App {
             }
             self.save_active_at(i);
         }
-        if let Some(mut d) = self.windows_dlg.take() {
+        if let Some(mut d) = self.slots.windows_dlg.take() {
             self.select_active_window(&mut d);
-            self.windows_dlg = Some(d);
+            self.slots.windows_dlg = Some(d);
         }
         let _ = ctx;
     }
@@ -105,7 +105,7 @@ impl App {
     }
 
     pub fn windows_dialog(&mut self, ctx: &egui::Context) {
-        let Some(mut dlg) = self.windows_dlg.take() else { return };
+        let Some(mut dlg) = self.slots.windows_dlg.take() else { return };
         // A close request to each selected window, the last row
         // first; each runs its own save question, «Скасувати» keeps that one
         // and the next follows.
@@ -213,7 +213,7 @@ impl App {
             // Each one saved in turn (a Save As waits for its dialog,
             // outside the frame), then the list is refilled.
             let serials: Vec<u64> = rows.iter().filter(|(s, _)| dlg.sel.contains(s)).map(|r| r.0).collect();
-            self.windows_dlg = Some(dlg);
+            self.slots.windows_dlg = Some(dlg);
             self.save_serials_then(ctx, serials);
             return;
         }
@@ -222,7 +222,7 @@ impl App {
             dlg.refresh = true;
         }
         if open && !done {
-            self.windows_dlg = Some(dlg);
+            self.slots.windows_dlg = Some(dlg);
         }
     }
 }
@@ -248,11 +248,11 @@ mod tests {
         app.add_doc(crate::app::Doc::new(osc, "А".into()));
         app.open_windows_dialog();
         let serials: Vec<u64> = app.docs.iter().map(|d| d.serial).collect();
-        assert_eq!(app.windows_dlg.as_ref().unwrap().sel, [serials[2]].into(), "the active window");
+        assert_eq!(app.slots.windows_dlg.as_ref().unwrap().sel, [serials[2]].into(), "the active window");
         assert_eq!(app.window_rows().iter().map(|r| r.1.as_str()).collect::<Vec<_>>(), ["demo_fault", "А", "Б"]);
         app.docs[1].set.modified = true;
         {
-            let dlg = app.windows_dlg.as_mut().unwrap();
+            let dlg = app.slots.windows_dlg.as_mut().unwrap();
             dlg.closing = vec![serials[1], serials[2]];
             dlg.refresh = true;
         }
@@ -262,7 +262,7 @@ mod tests {
         app.answer_save_prompt(&ctx, Some(false));
         frame(&mut app, &ctx);
         assert_eq!(app.docs.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["demo_fault"]);
-        let dlg = app.windows_dlg.as_ref().unwrap();
+        let dlg = app.slots.windows_dlg.as_ref().unwrap();
         assert!(dlg.closing.is_empty());
         assert_eq!(dlg.sel, [serials[0]].into(), "the remaining active window");
     }

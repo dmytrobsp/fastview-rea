@@ -897,11 +897,11 @@ impl App {
     /// the sample rate and the correction choice; Esc or the
     /// close box cancel them. The code page applies at once.
     fn file_params_window(&mut self, ctx: &egui::Context) {
-        if !self.show_file_params {
+        if !self.slots.show_file_params {
             return;
         }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else {
-            self.show_file_params = false;
+            self.slots.show_file_params = false;
             return;
         };
         let utc = self.dlg.utc_2013;
@@ -1009,9 +1009,9 @@ impl App {
             }
             // «Закрити» ends in the refresh-all.
             self.refresh_blocks();
-            self.show_file_params = false;
+            self.slots.show_file_params = false;
         } else if !open || esc {
-            self.show_file_params = false;
+            self.slots.show_file_params = false;
         } else {
             self.dlg.file_params = Some(st);
         }
@@ -1056,7 +1056,7 @@ impl App {
     /// «Налаштування програми»: OK stores and persists; the
     /// encoding applies to the next file opened (nothing is re-read).
     fn settings_window(&mut self, ctx: &egui::Context) {
-        if !self.show_settings {
+        if !self.slots.show_settings {
             return;
         }
         let mut st = self.dlg.settings.take().unwrap_or_else(|| SettingsDlg {
@@ -1175,11 +1175,11 @@ impl App {
                     self.set_interface_language(&st.language);
                 }
                 self.save_program_settings();
-                self.show_settings = false;
+                self.slots.show_settings = false;
             }
-            Some(false) => self.show_settings = false,
+            Some(false) => self.slots.show_settings = false,
             None if open => self.dlg.settings = Some(st),
-            None => self.show_settings = false,
+            None => self.slots.show_settings = false,
         }
     }
 

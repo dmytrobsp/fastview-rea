@@ -248,7 +248,7 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
         for c in &mut app.docs[0].chans[..3] {
             c.on_freq = true;
         }
-        app.pane_canvas.push((PaneId::first(pane), Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0))));
+        app.geo.pane_canvas.push((PaneId::first(pane), Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 400.0))));
         let c = app.diagram_picture(PaneId::first(pane)).expect("a picture");
         crate::dpi::set(96);
         c
