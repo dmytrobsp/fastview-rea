@@ -119,10 +119,15 @@ jobs:
       # Every run restores main's cache; only main writes one (a cache saved
       # by a tag or PR run is scoped to that ref and would only crowd out
       # main's under the 10 GB limit).
+      # The key does not cover the root Cargo.toml: change `prefix-key` when its profiles change, or main keeps the old
+      # cache (a full match saves nothing) and every run rebuilds the dependencies.
       - uses: Swatinem/rust-cache@v2
         with:
+          prefix-key: v1-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
-      - run: cargo build --workspace --all-targets
+      # The program as `cargo build` makes it. Tests and examples are linted by clippy (--all-targets) and built by
+      # `cargo test`; building them here too would compile our crates twice, the test profile being another one.
+      - run: cargo build --workspace
       - run: cargo clippy --workspace --all-targets
       - run: cargo test --workspace --no-fail-fast
       # The engine again at the release's optimisation level, with this platform's own toolchain and maths library (#500).

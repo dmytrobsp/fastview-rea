@@ -232,6 +232,35 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 - **Judged on its merits**: what the issue and the maintainer's answers ask, sensible behaviour, tests that pin it;
   small deviations from a design or mock-up (a pixel, a font width) are noted, not chased.
 
+## The gates and their speed
+
+`tools/gates.sh` runs clippy, the whole test suite, the publish guard and the conflict-marker check. Since 0.10.1 the
+root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
+only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
+keep level 0 for our own crates). For variables in a debugger: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. CI's cache of
+the check job does not see the profiles: after changing one, change its `prefix-key` in `ci.yml`. The Windows-target
+clippy pass is skipped on a host whose triple is that target (it checked everything a second time); on Linux it stays
+the cross-check.
+
+Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square
+in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. A test of `fvb-core` compares with a
+sine folded at compile time (#500, fixed by #504); level 2 can be measured again after that.
+
+Measured 2026-12-24 on the Windows PC (20 cores, 28 threads), before (0.10.0) / after; cold = an empty target folder,
+warm = nothing changed:
+
+| Step | Before, cold | After, cold | Before, warm | After, warm |
+|---|---|---|---|---|
+| clippy | 78 s | 93 s | 1 s | 1 s |
+| clippy, Windows target (skipped here now) | 79 s | - | 1 s | - |
+| test build | 119 s | 159 s | 1 s | 1 s |
+| test run | 557 s | 56 s | not measured | 58 s |
+| clippy + test build + test run | 833 s | 309 s | not measured | about 60 s |
+
+The `castor` test executable went from 480 MB to 120 MB. The test list (1730 entries) and the results (1728 passed,
+2 ignored) are the same, the golden page hashes included. The publish guard, not changed by this, took 530 s once
+(other Python jobs were running): it is now the longest step here.
+
 ## Verification and honesty
 
 - Every unit says what was checked how: **UNIT** (tests), **VM** (ours in a Windows clone, with what was
