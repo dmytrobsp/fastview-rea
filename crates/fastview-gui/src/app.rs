@@ -954,9 +954,6 @@ pub struct Doc {
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
     pub comments: Vec<Comment>,
-    /// Level lines of the `.set` on a channel we do not draw them on (a
-    /// digital or a missing one): every `Level_%d` read is kept and written
-    /// back after the others, so a save loses none.
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
     pub comment_hot: Option<usize>,
