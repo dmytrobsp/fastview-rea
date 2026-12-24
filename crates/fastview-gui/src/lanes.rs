@@ -10092,3 +10092,6 @@ pub(crate) mod band_tests {
         }
     }
 }
+
+#[cfg(test)]
+mod scan_tests;
