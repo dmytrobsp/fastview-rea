@@ -235,27 +235,29 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 ## The gates and their speed
 
 `tools/gates.sh` runs clippy, the whole test suite, the publish guard and the conflict-marker check. Since 0.10.1 the
-dev / test profile (root `Cargo.toml`) builds the dependencies at `opt-level = 2` without debug info, and our own
-crates with line tables only (backtraces keep file and line). The Windows-target clippy pass is skipped on a host
-whose triple is that target (it is a separate tree and checks everything twice); on Linux it stays the cross-check.
+root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
+only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
+are unchanged). The Windows-target clippy pass is skipped on a host whose triple is that target (it checked everything
+a second time); on Linux it stays the cross-check.
 
-Measured on the Windows PC (28 cores; another build was running at the same time, so treat seconds as rough),
-before / after:
+Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square
+in 2000 (`x.powi(2)` called the library). Level 2 is not used because one test compares with a sine folded at compile
+time (#500), not because the engine's results change.
 
-| Step | Before | After |
-|---|---|---|
-| clippy, cold | 83 s | 71 s |
-| clippy, Windows target, cold (skipped here now) | 78 s | – |
-| test build, cold | 125 s | 159 s (dependencies are optimised once) |
-| test build, warm | 0 s | 0 s |
-| `castor` test executable | 479 MB | 112 MB |
-| test run, `castor` binary | 595 s | 606 s |
+Measured 2026-12-24 on the Windows PC (28 cores), before (0.10.0) / after; cold = an empty target folder, warm =
+nothing changed:
 
-The test list (`cargo test --workspace -- --list`) and the 1728 passing tests are identical. The run time did not
-move: the slow tests (printing / rasterising, over a minute each) spend their time in our own unoptimised code, not in
-the dependencies. A trial with `opt-level = 2` on our own `fastview-gui` crate (not adopted here: out of this unit's scope) took
-`printout::tests::the_miniature_is_always_the_wanted_size` from 111 s to 6 s; that is the lever, through U5's optimised
-raster crate, and nextest comes after.
+| Step | Before, cold | After, cold | Before, warm | After, warm |
+|---|---|---|---|---|
+| clippy | 78 s | 93 s | 1 s | 1 s |
+| clippy, Windows target (skipped here now) | 79 s | - | 1 s | - |
+| test build | 119 s | 159 s | 1 s | 1 s |
+| test run | 557 s | 56 s | as cold | 58 s |
+| clippy + test build + test run | 833 s | 308 s | about 560 s | about 60 s |
+
+The `castor` test executable went from 480 MB to 120 MB. The test list (1730 entries) and the results (1728 passed,
+2 ignored) are the same, the golden page hashes included. The publish guard, not changed by this, took 530 s once
+(other Python jobs were running): it is now the longest step here.
 
 ## Verification and honesty
 
