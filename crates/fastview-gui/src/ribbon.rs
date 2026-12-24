@@ -1737,7 +1737,7 @@ mod tests {
                     let copy = PaneId { kind: Pane::Vector, n };
                     assert_eq!(rig.app.pane_ids(Pane::Vector).len(), n as usize + 1, "{lang}: one more");
                     assert!(rig.app.panes.visible(copy) && rig.app.panes.active == copy, "{lang}: shown and in front");
-                    assert_eq!(rig.app.docks.host(copy), rig.app.docks.host(PaneId::VECTOR), "{lang}: a tab of the type's group");
+                    assert_eq!(rig.app.dock.docks.host(copy), rig.app.dock.docks.host(PaneId::VECTOR), "{lang}: a tab of the type's group");
                     assert_eq!(crate::views::pane_name(copy), name);
                 }
                 assert_eq!(crate::views::pane_name(PaneId::VECTOR), names[0]);
@@ -1781,25 +1781,25 @@ mod tests {
     fn the_button_works_for_an_auto_hidden_group() {
         let _g = i18n::isolate();
         let mut app = demo_app();
-        let host = app.docks.host(PaneId::VECTOR);
-        app.docks[host].pin();
-        assert!(app.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
+        let host = app.dock.docks.host(PaneId::VECTOR);
+        app.dock.docks[host].pin();
+        assert!(app.dock.docks[host].auto_hidden() && !app.pane_checked(Pane::Vector), "pinned: the look is off");
         for n in 2..=4 {
             app.dispatch(Command::DiagramButton(Pane::Vector));
             assert_eq!(app.pane_ids(Pane::Vector).len(), n, "a click adds one");
         }
-        assert!(app.docks[app.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
+        assert!(app.dock.docks[app.dock.docks.host(PaneId::VECTOR)].show_requested(), "the group slides out");
         assert_eq!(shown_of(&app, Pane::Vector), [0, 1, 2, 3]);
         // None shown: the click shows the diagram and slides the group out.
         let mut app = demo_app();
-        let host = app.docks.host(PaneId::VECTOR);
-        app.docks[host].pin();
+        let host = app.dock.docks.host(PaneId::VECTOR);
+        app.dock.docks[host].pin();
         app.dispatch(Command::HidePane(PaneId::VECTOR));
-        app.docks[host].hide();
+        app.dock.docks[host].hide();
         app.dispatch(Command::DiagramButton(Pane::Vector));
         assert_eq!(shown_of(&app, Pane::Vector), [0]);
         assert_eq!(app.pane_ids(Pane::Vector).len(), 1, "shown, not added");
-        assert!(app.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
+        assert!(app.dock.docks[host].show_requested() && app.panes.active == PaneId::VECTOR);
     }
 
     /// #426: no ▾ under the diagram buttons: the button is the whole control, a click just under it does nothing.

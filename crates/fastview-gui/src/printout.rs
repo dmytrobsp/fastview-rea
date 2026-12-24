@@ -339,7 +339,7 @@ impl App {
     fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
         // The copies shown, in their order.
-        let copies: Vec<PaneId> = self.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
+        let copies: Vec<PaneId> = self.dock.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
         Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages, &copies), plan }
     }
 
@@ -750,18 +750,18 @@ impl App {
                 return;
             }
         }
-        let own = |pane: PaneId| on_float.is_none_or(|u| self.docks.members(u).any(|m| m == pane));
+        let own = |pane: PaneId| on_float.is_none_or(|u| self.dock.docks.members(u).any(|m| m == pane));
         if let Some(&(pane, _)) = self.geo.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
             self.copy_focus = CopyFocus::Diagram(pane);
-        } else if self.geo.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
+        } else if self.geo.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.dock.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
-            let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
+            let floating = |u: PaneId| self.dock.docks[u].float_rect.filter(|_| self.dock.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
                 .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| floating(u).is_some_and(|r| r.contains(p))))
                 .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.geo.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
-            if let Some(pane) = owner.and_then(|u| self.panes.front(self.docks.members(u))) {
+            if let Some(pane) = owner.and_then(|u| self.panes.front(self.dock.docks.members(u))) {
                 self.copy_focus = CopyFocus::Grid(pane);
             }
         } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.geo.view_rects.is_some_and(|(full, _)| full.contains(p)) {
@@ -805,7 +805,7 @@ impl App {
     pub fn focus_group(&self) -> Option<PaneId> {
         match self.copy_focus {
             CopyFocus::View | CopyFocus::Other => None,
-            CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.docks.host(u)),
+            CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.dock.docks.host(u)),
         }
     }
 

@@ -14,7 +14,7 @@ pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
 mod groups;
-use groups::{FrameGeo, ViewDrags};
+use groups::{DockUi, FrameGeo, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -2055,21 +2055,8 @@ pub struct App {
     pub geo: FrameGeo,
     /// The drags and in-place edits under way in a record's view.
     pub drags: ViewDrags,
-
-    /// The diagram panes' docking: each pane's unit, a group
-    /// being dragged after it detached (with the pointer's grab offset in
-    /// its rect), and the slid-out auto-hide areas.
-    pub docks: crate::docking::Docks,
-    pub dock_drag: Option<(PaneId, egui::Vec2)>,
-    /// The pane menu open on a caption: the unit, the
-    /// pane shown in it, another shown tab of its group, the popup.
-    pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
-    /// The diagram tabs' order (a tab dragged over another swaps with it).
-    pub tab_order: Vec<PaneId>,
-    /// Keeps a smart-docking drag going without a held button (the
-    /// `window_dump` state `dockmarkers`).
-    pub dock_drag_hold: bool,
-    pub divider_drag: PaneMap<bool>,
+    /// The docking of the diagrams' panes.
+    pub dock: DockUi,
 
     // formula editor
     /// «Додати нову формулу» while open.
@@ -2390,14 +2377,7 @@ impl App {
             panes: Panes::default(),
             geo: Default::default(),
             drags: Default::default(),
-            // The group on the right edge; the frequency pane below it in the same
-            // column (the layout a user's screenshot showed).
-            docks: crate::docking::Docks::default(),
-            dock_drag: None,
-            pane_menu: None,
-            tab_order: PaneId::FIRST.to_vec(),
-            dock_drag_hold: false,
-            divider_drag: PaneMap::new(),
+            dock: Default::default(),
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
@@ -2585,7 +2565,7 @@ impl App {
     /// auto-hidden pane's never checks, slid out or not (the check asks the
     /// pane's window). Only the look: what a click does reads [`App::type_shown`].
     pub fn pane_checked(&self, kind: Pane) -> bool {
-        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
+        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.dock.docks[self.dock.docks.host(p)].auto_hidden())
     }
 
     /// Any diagram of type `kind` is shown, its group docked, floating, outside or auto-hidden (slid out or not):
@@ -2611,8 +2591,8 @@ impl App {
         if !self.panes.visible(p) {
             return;
         }
-        let host = self.docks.host(p);
-        let strip: Vec<PaneId> = self.tab_order.iter().copied().filter(|&q| self.docks.host(q) == host).collect();
+        let host = self.dock.docks.host(p);
+        let strip: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|&q| self.dock.docks.host(q) == host).collect();
         let was_front = self.panes.front(strip.iter().copied()) == Some(p);
         self.panes.set(p, false);
         if was_front {
@@ -2627,7 +2607,7 @@ impl App {
             if matches!(self.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
                 let tabbed = strip.len() > 1;
                 let next_shown = strip.iter().any(|&q| q != p && self.panes.visible(q));
-                self.copy_focus = match (tabbed, self.docks[host].auto_hidden()) {
+                self.copy_focus = match (tabbed, self.dock.docks[host].auto_hidden()) {
                     (true, false) => CopyFocus::Diagram(p),
                     (true, true) if next_shown => CopyFocus::Pane(host),
                     _ => CopyFocus::View,
@@ -2644,11 +2624,11 @@ impl App {
     /// Pane `p` shows. An auto-hidden pane (in or out, it stays in its strip): its group slides
     /// out with it in front.
     fn show_pane(&mut self, p: PaneId) {
-        let host = self.docks.host(p);
+        let host = self.dock.docks.host(p);
         self.panes.set(p, true);
-        if self.docks[host].auto_hidden() {
+        if self.dock.docks[host].auto_hidden() {
             self.dispatch(Command::ActivatePane(p));
-            self.docks[host].request_show();
+            self.dock.docks[host].request_show();
         }
     }
 
@@ -2798,12 +2778,12 @@ impl App {
             }
             Command::AddCopy(kind) => {
                 let p = self.add_copy(kind);
-                let host = self.docks.host(p);
-                if self.docks[host].auto_hidden() {
-                    self.docks[host].request_show();
+                let host = self.dock.docks.host(p);
+                if self.dock.docks[host].auto_hidden() {
+                    self.dock.docks[host].request_show();
                 }
                 // Into an outside window: it comes forward, so the new diagram is seen (#434).
-                self.outside.bring_forward(host, self.docks[host].place);
+                self.outside.bring_forward(host, self.dock.docks[host].place);
             }
             Command::RemoveDiagram(p) => self.remove_diagram(p),
             Command::ActivatePane(p) => self.panes.activate(p),
@@ -3128,8 +3108,8 @@ impl App {
     /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
     /// under its workspace name ([`PaneId::key`]; only №1 of a type is stored, #426), the active tab and the tab order.
     pub(crate) fn store_panes(&self, v: &mut HashMap<String, String>) {
-        self.docks.store_all(v);
-        for p in self.docks.ids() {
+        self.dock.docks.store_all(v);
+        for p in self.dock.docks.ids() {
             let Some(k) = p.key() else { continue };
             v.insert(format!("Workspace/{k}/IsVisible"), u8::from(self.panes.visible(p)).to_string());
             v.insert(format!("Workspace/{k}/Activated"), self.panes.stamp.at(p).unwrap_or(0).to_string());
@@ -3137,7 +3117,7 @@ impl App {
                 v.insert("Workspace/ActiveTab".into(), k.into());
             }
         }
-        let names: Vec<&str> = self.tab_order.iter().filter_map(|p| p.key()).collect();
+        let names: Vec<&str> = self.dock.tab_order.iter().filter_map(|p| p.key()).collect();
         v.insert("Workspace/TabOrder".into(), names.join(" "));
     }
 
@@ -3153,12 +3133,12 @@ impl App {
             let all = PaneId::FIRST;
             let read: Vec<PaneId> = o.split_whitespace().filter_map(PaneId::from_key).collect();
             if read.len() == 4 && all.iter().all(|p| read.contains(p)) {
-                let rest: Vec<PaneId> = self.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
-                self.tab_order = read.into_iter().chain(rest).collect();
+                let rest: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
+                self.dock.tab_order = read.into_iter().chain(rest).collect();
             }
         }
-        self.docks.restore_all(v);
-        for p in self.docks.ids().collect::<Vec<_>>() {
+        self.dock.docks.restore_all(v);
+        for p in self.dock.docks.ids().collect::<Vec<_>>() {
             let Some(k) = p.key() else { continue };
             if let Some(on) = v.get(&format!("Workspace/{k}/IsVisible")) {
                 self.panes.set(p, on == "1");
@@ -4110,7 +4090,7 @@ mod tests {
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
         let mut app = demo_app();
-        app.docks = crate::docking::Docks::one_group();
+        app.dock.docks = crate::docking::Docks::one_group();
         assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.visible(PaneId::FREQUENCY));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the vector pane is the active tab");
         app.dispatch(Command::TogglePane(Pane::Vector));

@@ -195,3 +195,36 @@ impl ViewDrags {
             || matches!(rect_zoom, RectZoom::Dragging { .. })
     }
 }
+
+/// The docking of the diagrams' panes: where each one is, and what the pointer does with it.
+pub struct DockUi {
+    /// Each pane's unit: its place, group and size.
+    pub docks: crate::docking::Docks,
+    /// The diagram tabs' order (a tab dragged over another swaps with it).
+    pub tab_order: Vec<PaneId>,
+    /// A group being dragged after it detached, with the pointer's grab offset in its rect.
+    pub drag: Option<(PaneId, egui::Vec2)>,
+    /// Keeps a smart-docking drag going without a held button (the
+    /// `window_dump` state `dockmarkers`).
+    pub drag_hold: bool,
+    /// Whether each slid-out group's divider is being dragged.
+    pub divider_drag: PaneMap<bool>,
+    /// The pane menu open on a caption: the unit, the
+    /// pane shown in it, another shown tab of its group, the popup.
+    pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
+}
+
+impl Default for DockUi {
+    fn default() -> Self {
+        DockUi {
+            // The group on the right edge; the frequency pane below it in the same
+            // column (the layout a user's screenshot showed).
+            docks: crate::docking::Docks::default(),
+            tab_order: PaneId::FIRST.to_vec(),
+            drag: None,
+            drag_hold: false,
+            divider_drag: PaneMap::new(),
+            pane_menu: None,
+        }
+    }
+}

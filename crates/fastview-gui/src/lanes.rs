@@ -2633,7 +2633,7 @@ impl App {
         let LaneFrame { doc, f, first, n, left, right: plot_right, ref vranges, .. } = *fr;
         let geo = fr.geo();
         let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
-        let popup_up = self.pane_menu.is_some() || self.diag.menu.is_some();
+        let popup_up = self.dock.pane_menu.is_some() || self.diag.menu.is_some();
         if (view_keys || !outside_keys.is_empty()) && self.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.modal_up {
             use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
             let mut keys = outside_keys;

@@ -725,7 +725,7 @@ impl App {
         // diagram's picture only, as for a press in it (Copy then holds
         // a metafile and no document).
         let focus = match self.copy_focus {
-            CopyFocus::Pane(u) => self.panes.front(self.docks.members(self.docks.host(u))).map_or(CopyFocus::View, CopyFocus::Diagram),
+            CopyFocus::Pane(u) => self.panes.front(self.dock.docks.members(self.dock.docks.host(u))).map_or(CopyFocus::View, CopyFocus::Diagram),
             f => f,
         };
         let focus = match focus {
