@@ -5306,9 +5306,9 @@ mod tests {
 
     /// Every diagram page as printed (the integer print scale `s`): its pixels' hash per (system dpi, sheet dpi,
     /// preview, page). Made on the milestone tip before the display scaling (#155): the screen arm's `ds` never reaches
-    /// a page (golden tables below; `FV_GOLDEN=1` prints them, see [`the_golden_page_parts_cover_every_row_once`]). The panes are as wide as the system dpi makes them on
-    /// screen. Since #370 a page does not depend on the system dpi: every page at 120 / 158 / 192 dpi is its 96 dpi
-    /// twin ([`assert_twins`]).
+    /// a page (golden tables below; `FV_GOLDEN=1` prints them, see [`the_golden_page_parts_cover_every_row_once`]). The
+    /// panes are as wide as the system dpi makes them on screen. Since #370 a page does not depend on the system dpi:
+    /// every page at 120 / 158 / 192 dpi is its 96 dpi twin ([`assert_twins`]).
     ///
     /// `rich`: three channels are flagged on every diagram, a Rx and a differential pair are drawn, the readout tables
     /// are on, so the loci, legends, tables, phasors, bars and swatches are all printed; the sheets give the print
@@ -5403,7 +5403,9 @@ mod tests {
     }
 
     /// The part that prints a page and holds its row. Every page and every row has one, a sheet or a page the tables
-    /// do not know too, so none is passed over. Split by what a page costs, which goes with its sheet's pixels.
+    /// do not know too, so none is passed over. Split by what a page costs, which goes with its sheet's pixels. Each
+    /// plain part keeps two system resolutions, and `RichTo300` three sheets: what one page leaves behind for the next
+    /// (a scale not put back) shows only where both are printed by one test.
     fn part_of(rich: bool, dpi: u32, sheet: u32, page: usize) -> Part {
         match (rich, dpi, sheet) {
             (false, 96 | 158, _) => Part::Plain96And158,
@@ -5428,10 +5430,11 @@ mod tests {
 
     /// A part's pages are its rows of the table.
     ///
-    /// The history of `GOLDEN_PAGES`. (The vector pages, the second, changed in 0.9.0: with no channel the values table's lone top rule is gone. The
-    /// circle and differential pages at 300 dpi changed in diff-pan by one grey level on a few dozen text pixels: the edge
-    /// labels and the scale's value are laid out to be measured before they are painted; their texts and places are
-    /// unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were re-made: each is now its 96 dpi twin.)
+    /// The history of `GOLDEN_PAGES`: the vector pages, the second, changed in 0.9.0 (with no channel the values
+    /// table's lone top rule is gone). The circle and differential pages at 300 dpi changed in diff-pan by one grey
+    /// level on a few dozen text pixels: the edge labels and the scale's value are laid out to be measured before they
+    /// are painted; their texts and places are unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were
+    /// re-made: each is now its 96 dpi twin.
     ///
     /// The pages with every diagram filled (`GOLDEN_RICH`, see `page_hashes`) were made on the milestone tip d1703e4
     /// (the circle and differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text
