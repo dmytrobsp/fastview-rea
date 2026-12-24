@@ -1,5 +1,6 @@
-//! Tests of the whole window, driven headless: here the frame driver, the demo application and [`Win`], the window most
-//! of them use; the tests by area in the files beside.
+//! Tests of the whole window, driven headless, by area in the files beside. Here is what they share on top of
+//! [`crate::testkit`]: [`Win`], the window most of them use, and, for the tests that hold the application and the context
+//! apart, `demo` (our own title bar, a list of commands) and `frames` / `frames_held`.
 
 mod arrow_keys;
 mod auto_hide;
@@ -101,7 +102,7 @@ impl Win {
     /// One more frame's painted shapes.
     fn shapes(&mut self) -> Vec<egui::epaint::ClippedShape> {
         self.frame(vec![]);
-        std::mem::take(&mut self.shapes)
+        self.shapes.clone()
     }
 
     /// One notch down at `at`; no modifier in the event, whatever is held.

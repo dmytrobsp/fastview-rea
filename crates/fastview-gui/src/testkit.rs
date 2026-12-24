@@ -84,8 +84,8 @@ pub struct Harness<F> {
     pub app: App,
     /// The window's size.
     pub size: Vec2,
-    /// The last frame's time, 0.0 before the first. The next frame comes 0.05 s after it; a test adds to it to let
-    /// time pass without a frame.
+    /// The last frame's time, 0.0 before the first. The next frame comes 0.05 s after it, or after the context's own time
+    /// where a test's own frame made that later; a test adds to it to let time pass without a frame.
     pub t: f64,
     /// The modifier keys held in [`Harness::frame`].
     pub held: Modifiers,

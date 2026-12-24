@@ -116,8 +116,6 @@ crates/
     raster.rs      the CPU rasteriser      vector.rs   the page as vector drawing calls
   fastview-gui/  egui/eframe app (the executable `castor`)
     app.rs         documents, commands, state     main.rs   frame, bars
-    window_tests/  tests of the whole window, by area
-    testkit.rs     what the tests share: the demo application, input events, the frame driver
     app/groups.rs  the state's groups: last frame, drags, docking, tabs, window chrome, open dialogs
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
@@ -131,6 +129,8 @@ crates/
     widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs
     persist.rs     settings (characteristics, View, MRU, language)
+    window_tests/  tests of the whole window, by area
+    testkit.rs     what the tests share: the demo application, input events, the frame driver
 tools/           synthetic records, publish guard, Windows clone harness, milestone helper, gates
 ```
 
