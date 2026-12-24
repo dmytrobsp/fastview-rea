@@ -16,8 +16,6 @@ use crate::lanes::{self, OscView, Row};
 use crate::oscgeom as g;
 use crate::raster::{self, Canvas, RasterParts};
 pub(crate) use crate::raster::Device;
-#[cfg(test)]
-use crate::raster::{slice_band_rows, SLICE_BAND_PX};
 use crate::scene::{self, Layer, Scene, Target};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
@@ -284,6 +282,9 @@ const MINIATURE_DPI: f32 = PREVIEW_DPI;
 const DECOR_FONT: FontId = FontId::proportional(10.0);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
+
+#[cfg(test)]
+use crate::raster::{slice_band_rows, SLICE_BAND_PX};
 
 // Preview sheets laid out on this thread (a test counts them to see that every preview takes the one path).
 #[cfg(test)]
