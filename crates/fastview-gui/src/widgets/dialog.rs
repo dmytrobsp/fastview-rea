@@ -63,7 +63,7 @@ pub fn frame_outline(p: &egui::Painter, r: Rect) {
     outline(p, r, 0.0, BORDER);
 }
 
-/// The flash of [`Forward::Flash`] and of our dialog's [`Forward::Attention`]: how many times the title bar
+/// The flash of `Forward::Flash` and of our dialog's `Forward::Attention`: how many times the title bar
 /// flashes, and how fast (ms per flash).
 pub const FLASH: (u32, u32) = (4, 70);
 
