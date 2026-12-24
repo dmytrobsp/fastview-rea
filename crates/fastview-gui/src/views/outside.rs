@@ -896,7 +896,7 @@ impl App {
         // Another record's channel numbers mean nothing here (#74).
         let mine = self.active_doc().is_some_and(|d| d.serial == drag.doc);
         self.drag_cursor = Some(if mine { crate::lanes::MOVE_DROP_CURSOR } else { egui::CursorIcon::NoDrop });
-        if !released || !mine || self.dialogs.modal_up {
+        if !released || !mine || self.slots.modal_up {
             return;
         }
         if let Some(drag) = egui::DragAndDrop::take_payload::<crate::lanes::ChanDrag>(ctx) {
@@ -933,7 +933,7 @@ impl App {
         if !self.outside.on || self.dock.drag_hold {
             return false;
         }
-        if self.dialogs.modal_up || self.dialogs.sysdlg.is_some() {
+        if self.slots.modal_up || self.slots.sysdlg.is_some() {
             return true;
         }
         let focus = ctx.input(|i| i.viewport().focused == Some(false));
@@ -1033,13 +1033,13 @@ impl App {
         let mut evs = std::mem::take(&mut self.outside.queued);
         evs.extend(win::take_events().into_iter().filter_map(|(t, ev)| self.outside.head_of(t).map(|h| (h, ev))));
         for (head, ev) in evs {
-            win::log(&format!("event {head:?} {ev:?} modal={}", self.dialogs.modal_up));
+            win::log(&format!("event {head:?} {ev:?} modal={}", self.slots.modal_up));
             // The only event meant for while a dialog is up (#433).
             if ev == Ev::Attention {
                 crate::dialogs::call_attention(ctx);
                 continue;
             }
-            if self.dialogs.modal_up || !self.dock.docks.ids().any(|u| u == head) || self.dock.docks[head].place != Place::Outside {
+            if self.slots.modal_up || !self.dock.docks.ids().any(|u| u == head) || self.dock.docks[head].place != Place::Outside {
                 continue;
             }
             match ev {
@@ -1235,7 +1235,7 @@ impl App {
         let counts = self.outside_keys(head);
         let edit = cctx.wants_keyboard_input();
         let kept = cctx.input_mut(|i| crate::winkeys::correct(&mut i.events, counts, edit));
-        if !self.dialogs.modal_up && self.print.preview.is_none() {
+        if !self.slots.modal_up && self.print.preview.is_none() {
             self.handle_keys_with(cctx, kept);
             // The visor keys go to the active record's view, as if it had the focus (decision 8): not while a text
             // field or a circle / differential property grid has it.
@@ -1310,7 +1310,7 @@ impl App {
     /// its pane; elsewhere (the tab strip, a toolbar) it stays where it is, as in a floating window. A menu or a
     /// combo box's list takes none.
     fn outside_copy_focus(&mut self, cctx: &egui::Context, v: &DockView) {
-        if self.dialogs.modal_up {
+        if self.slots.modal_up {
             return;
         }
         let Some(p) = cctx.input(|i| if i.pointer.any_pressed() { i.pointer.interact_pos() } else { None }) else { return };
@@ -1396,7 +1396,7 @@ impl App {
     /// activated first when one of them has the keyboard (the dialog is in the main window). Also at the end of the
     /// frame: a system dialog asked for after the floating groups runs right after it.
     pub fn outside_sync_enabled(&mut self) {
-        let disable = self.dialogs.modal_up || self.dialogs.sysdlg.is_some() || win::main_disabled();
+        let disable = self.slots.modal_up || self.slots.sysdlg.is_some() || win::main_disabled();
         if raise_main(!self.outside.shown.is_empty(), false, disable && !self.outside.disabled) {
             self.outside_raise_main();
         }
@@ -2712,17 +2712,17 @@ mod tests {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
         let shown = front(&w.app, PaneId::VECTOR).expect("a front tab");
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.app.outside.push(PaneId::VECTOR, Ev::Close);
         w.idle(2);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
         assert!(w.app.panes.visible(shown));
-        w.app.dialogs.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
-        assert!(!w.app.dialogs.modal_up);
+        assert!(!w.app.slots.modal_up);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "nothing replayed after the dialog");
         assert!(w.app.panes.visible(shown));
     }
@@ -2734,9 +2734,9 @@ mod tests {
     fn our_dialog_calls_for_attention_from_a_press_on_a_disabled_outside_window() {
         let mut w = W::new(true, false);
         w.double_click_caption(PaneId::VECTOR);
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         let key = crate::dialogs::attention_key();
         assert_eq!(w.ctx.data(|d| d.get_temp::<f64>(key)), None);
         w.app.outside.push(PaneId::VECTOR, Ev::Attention);
@@ -3157,9 +3157,9 @@ mod tests {
         assert_eq!(w.app.outside.raised, r0 + 2, "a right click raises too");
         w.run(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         w.idle(2);
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         assert_eq!(w.app.outside.raised, r0 + 3, "a dialog coming up, once");
     }
 
@@ -3659,7 +3659,7 @@ mod tests {
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Tab, Some(PaneId::FREQUENCY)));
         w.idle(2);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "the target is not docked");
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
         w.idle(2);
@@ -3834,7 +3834,7 @@ mod tests {
         w.press_caption(PaneId::VECTOR);
         w.move_to(Pos2::new(-40.0, 300.0));
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside);
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(2);
         assert_eq!((w.app.dock.drag, w.app.dock.docks[PaneId::VECTOR].place), (None, Place::Outside), "a dialog ends the drag");
     }

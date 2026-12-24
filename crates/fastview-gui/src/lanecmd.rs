@@ -950,11 +950,11 @@ mod tests {
     fn the_name_colour_menu_entry_recolours_the_name_and_not_the_curve() {
         let (mut app, names, curves) = two_selected();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::NameColor);
-        assert_eq!(app.dialogs.color_target, crate::app::ColorTarget::Name);
-        assert_eq!(app.dialogs.color_dialog, Some(names[0]), "the dialog starts from the first channel's name colour");
+        assert_eq!(app.slots.color_target, crate::app::ColorTarget::Name);
+        assert_eq!(app.slots.color_dialog, Some(names[0]), "the dialog starts from the first channel's name colour");
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.dialogs.color_dialog.is_none(), "Enter accepted the dialog");
+        assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
         assert_eq!(d.name_color_of(ChanKey::Analog(1)), names[0], "OK applied the dialog's colour to the second channel");
         assert_eq!(d.name_color_of(ChanKey::Analog(0)), names[0]);
@@ -973,7 +973,7 @@ mod tests {
             let both = |d: &Doc| if name { [d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Analog(1))] } else { [d.chans[0].color, d.chans[1].color] };
             let n = doc(&app).undo.len();
             app.run_menu_cmd(0, cmd());
-            app.dialogs.color_dialog = Some(new);
+            app.slots.color_dialog = Some(new);
             let ctx = egui::Context::default();
             let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
             assert_eq!(both(doc(&app)), [new, new], "applied (name {name})");
@@ -985,7 +985,7 @@ mod tests {
             // The same colour again: nothing changes, no step.
             let n = doc(&app).undo.len();
             app.run_menu_cmd(0, cmd());
-            assert_eq!(app.dialogs.color_dialog, Some(new));
+            assert_eq!(app.slots.color_dialog, Some(new));
             let ctx = egui::Context::default();
             let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
             assert_eq!(doc(&app).undo.len(), n, "no change, no step (name {name})");
@@ -996,19 +996,19 @@ mod tests {
     fn the_curve_colour_menu_entry_recolours_the_curve_and_not_the_name() {
         let (mut app, names, curves) = two_selected();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.dialogs.color_target, crate::app::ColorTarget::Curve);
-        assert_eq!(app.dialogs.color_dialog, Some(curves[0]), "the dialog starts from the first channel's curve colour");
+        assert_eq!(app.slots.color_target, crate::app::ColorTarget::Curve);
+        assert_eq!(app.slots.color_dialog, Some(curves[0]), "the dialog starts from the first channel's curve colour");
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.dialogs.color_dialog.is_none(), "Enter accepted the dialog");
+        assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         let d = doc(&app);
         assert_eq!(d.chans[1].color, curves[0], "OK applied the dialog's colour to the second channel");
         assert_eq!(d.chans[0].color, curves[0]);
         assert_eq!((d.name_color_of(ChanKey::Analog(0)), d.name_color_of(ChanKey::Analog(1))), (names[0], names[1]), "the names are untouched");
         // A name target left over does not leak into the curve entry.
-        app.dialogs.color_target = crate::app::ColorTarget::Name;
+        app.slots.color_target = crate::app::ColorTarget::Name;
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.dialogs.color_target, crate::app::ColorTarget::Curve);
+        assert_eq!(app.slots.color_target, crate::app::ColorTarget::Curve);
     }
 
     /// #409: the curve-colour dialog for a discrete channel starts from the colour its bar shows (black unless it has
@@ -1019,18 +1019,18 @@ mod tests {
         app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         assert_ne!(doc(&app).color_of(ChanKey::Digital(0)), NAME_COLOR, "the colour table's entry differs from the bar's black");
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.dialogs.color_dialog, Some(NAME_COLOR), "the dialog opens on the bar's black");
+        assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the dialog opens on the bar's black");
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.dialogs.color_dialog.is_none());
+        assert!(app.slots.color_dialog.is_none());
         assert_eq!(doc(&app).dig(0).color, None, "no colour is stored");
         assert_eq!(doc(&app).bar_color_of(ChanKey::Digital(0)), NAME_COLOR, "the bar stays black");
         // A coloured one opens on its colour.
         let red = Color32::from_rgb(200, 30, 20);
         app.active_doc_mut().unwrap().dig_mut(0).color = Some(red);
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.dialogs.color_dialog, Some(red));
-        app.dialogs.color_dialog = None;
+        assert_eq!(app.slots.color_dialog, Some(red));
+        app.slots.color_dialog = None;
         // A pasted discrete channel too.
         let d = app.active_doc_mut().unwrap();
         d.dig_mut(0).color = None;
@@ -1040,7 +1040,7 @@ mod tests {
         let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
         d.selection = [ChanKey::Computed(j)].into_iter().collect();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.dialogs.color_dialog, Some(NAME_COLOR), "the pasted one opens on black");
+        assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the pasted one opens on black");
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
         assert!(!doc(&app).computed[j].custom_color, "no colour is stored for it either");
         assert_eq!(doc(&app).bar_color_of(ChanKey::Computed(j)), NAME_COLOR);

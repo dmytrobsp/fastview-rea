@@ -787,7 +787,7 @@ impl App {
         let recursive = v.get("FileFinder/IncludeSubdirs").is_some_and(|x| x == "1");
         let station = v.get("FileFinder/StationName").cloned().unwrap_or_default();
         let block = v.get("FileFinder/StationID").cloned().unwrap_or_default();
-        self.dialogs.finder = Some(Finder::new(folder, recursive, station, block));
+        self.slots.finder = Some(Finder::new(folder, recursive, station, block));
     }
 
     /// The finder's «Видалити файли»: the shell's delete (its dialogs of its own) outside the frame; the
@@ -795,7 +795,7 @@ impl App {
     pub fn finder_delete(&mut self, paths: Vec<PathBuf>, permanent: bool) {
         self.pick(crate::sysdlg::Job::Task(Box::new(move || shell_delete(&paths, permanent))), |app, _, done| {
             if done.is_some() {
-                if let Some(f) = app.dialogs.finder.as_mut() {
+                if let Some(f) = app.slots.finder.as_mut() {
                     f.rescan();
                 }
             }
@@ -803,7 +803,7 @@ impl App {
     }
 
     fn close_finder(&mut self) {
-        if let Some(mut f) = self.dialogs.finder.take() {
+        if let Some(mut f) = self.slots.finder.take() {
             f.stop();
             let v = &mut self.store.view;
             v.insert("FileFinder/Path".into(), f.folder.to_string_lossy().into_owned());
@@ -822,7 +822,7 @@ impl App {
         // «Відкрити файли» is the default button: Enter presses it,
         // Esc cancels.
         let keys = self.dialog_keys(ctx);
-        let Some(f) = self.dialogs.finder.as_mut() else { return };
+        let Some(f) = self.slots.finder.as_mut() else { return };
         let keys = keys.filter(|_| f.confirm_delete.is_none());
         f.poll();
         if f.busy() {
@@ -1084,7 +1084,7 @@ impl App {
             });
         // Off Windows there is no shell prompt: ours stands in, a message
         // box over the finder.
-        if let Some(f) = self.dialogs.finder.as_mut() {
+        if let Some(f) = self.slots.finder.as_mut() {
             if let Some((paths, permanent)) = f.confirm_delete.clone() {
                 let text = tr_args(if permanent { "finder-confirm-permanent" } else { "finder-confirm-trash" }, &[("count", paths.len().into())]);
                 let (yes, no) = (tr("finder-yes"), tr("finder-no"));
@@ -1105,7 +1105,7 @@ impl App {
             self.finder_delete(paths, permanent);
         }
         if rescan {
-            if let Some(f) = self.dialogs.finder.as_mut() {
+            if let Some(f) = self.slots.finder.as_mut() {
                 f.rescan();
             }
         }
@@ -1317,10 +1317,10 @@ mod tests {
         let mut app = crate::app::App::new();
         app.persist = false;
         app.open_finder();
-        app.dialogs.finder.as_mut().unwrap().stop();
+        app.slots.finder.as_mut().unwrap().stop();
         app.finder_delete(vec![PathBuf::from("synthetic.cfg")], true);
         assert!(app.sysdlg_busy(), "the delete is pending");
-        assert!(!app.dialogs.finder.as_ref().unwrap().busy(), "no rescan before it finished");
+        assert!(!app.slots.finder.as_ref().unwrap().busy(), "no rescan before it finished");
         answer.send(Some((PathBuf::new(), None))).unwrap();
         for _ in 0..400 {
             app.poll_sysdlg(&ctx);
@@ -1329,7 +1329,7 @@ mod tests {
             }
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
-        assert!(app.dialogs.finder.as_ref().unwrap().busy(), "rescanning after");
-        app.dialogs.finder.as_mut().unwrap().stop();
+        assert!(app.slots.finder.as_ref().unwrap().busy(), "rescanning after");
+        app.slots.finder.as_mut().unwrap().stop();
     }
 }

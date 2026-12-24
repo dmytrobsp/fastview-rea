@@ -607,7 +607,7 @@ impl<'a> LaneInput<'a> {
         let (pressed_l, pressed_r, press_pos) = ui.input(|i| (i.pointer.primary_pressed(), i.pointer.secondary_pressed(), press_pos(i)));
         let (primary_down, released, latest) = ui.input(|i| (i.pointer.primary_down(), i.pointer.primary_released(), i.pointer.latest_pos()));
         let (now_t, dbl_delay) = (ui.input(|i| i.time), ui.ctx().options(|o| o.input_options.max_double_click_delay));
-        let grips = !menu_busy && !shift && app.drags.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.dialogs.modal_up;
+        let grips = !menu_busy && !shift && app.drags.rect_zoom == RectZoom::Off && doc.comment_mode == 0 && app.drags.vizir_drag.is_none() && app.drags.comment_drag.is_none() && app.drags.merge_drag.is_none() && !app.slots.modal_up;
         let own = app.drags.drag_doc.is_none_or(|s| s == doc.serial);
         let viz = paint.ov.viz().map(|(k, shown, ..)| (k, shown));
         LaneInput { lv, resp, hover: paint.hover, menu_busy, hot, hrows, viz, shift, ctrl, alt, pressed_l, pressed_r, press_pos, primary_down, released, latest, now_t, dbl_delay, grips, own }
@@ -2577,7 +2577,7 @@ impl App {
         // An outside diagram window over the view is one too (#156).
         let cover = self.outside_cover(ctx);
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
-        if released && !self.dialogs.modal_up {
+        if released && !self.slots.modal_up {
             if let Some(p) = now.filter(|p| inp.in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
                 // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
                 let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
@@ -2634,7 +2634,7 @@ impl App {
         let geo = fr.geo();
         let view_keys = self.chrome.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.dock.pane_menu.is_some() || self.diag.menu.is_some();
-        if (view_keys || !outside_keys.is_empty()) && self.mdi.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.dialogs.modal_up {
+        if (view_keys || !outside_keys.is_empty()) && self.mdi.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.slots.modal_up {
             use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
             let mut keys = outside_keys;
             if view_keys {
@@ -2893,7 +2893,7 @@ impl App {
 
     fn open_comment_editor(&mut self, ai: usize, idx: usize) {
         if let Some(c) = self.docs.get(ai).and_then(|d| d.comments.get(idx)) {
-            self.dialogs.comment_edit = Some(CommentEdit { idx, text: c.text.clone() });
+            self.slots.comment_edit = Some(CommentEdit { idx, text: c.text.clone() });
         }
     }
 
@@ -3160,12 +3160,12 @@ impl App {
             // Always the dialog, from the first selected
             // channel's colour or black (OK then changes nothing).
             MenuCmd::Color => {
-                self.dialogs.color_target = crate::app::ColorTarget::Curve;
-                self.dialogs.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK));
+                self.slots.color_target = crate::app::ColorTarget::Curve;
+                self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_color().unwrap_or(egui::Color32::BLACK));
             }
             MenuCmd::NameColor => {
-                self.dialogs.color_target = crate::app::ColorTarget::Name;
-                self.dialogs.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
+                self.slots.color_target = crate::app::ColorTarget::Name;
+                self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Cmd(c) => self.dispatch(c),
@@ -7233,13 +7233,13 @@ ASCII
             assert!(h.app.lane_menu.is_none(), "{label}: picked and closed");
         };
         pick(&mut h, "Колір назви…");
-        assert_eq!(h.app.dialogs.color_target, crate::app::ColorTarget::Name);
-        assert!(h.app.dialogs.color_dialog.is_some());
-        h.app.dialogs.color_dialog = None;
+        assert_eq!(h.app.slots.color_target, crate::app::ColorTarget::Name);
+        assert!(h.app.slots.color_dialog.is_some());
+        h.app.slots.color_dialog = None;
         pick(&mut h, "Колір графіка…");
-        assert_eq!(h.app.dialogs.color_target, crate::app::ColorTarget::Curve);
-        assert!(h.app.dialogs.color_dialog.is_some());
-        h.app.dialogs.color_dialog = None;
+        assert_eq!(h.app.slots.color_target, crate::app::ColorTarget::Curve);
+        assert!(h.app.slots.color_dialog.is_some());
+        h.app.slots.color_dialog = None;
         assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Off);
         pick(&mut h, "Прямокутне збільшення");
         assert_eq!(h.app.drags.rect_zoom, crate::app::RectZoom::Armed);
@@ -9643,7 +9643,7 @@ ASCII
             let d = h.doc();
             assert_eq!((d.height_factor(Lane::Analog(0)), d.height_factor(Lane::Analog(1))), (Some(1.3), Some(0.9)), "{case}: the old grip click reset nothing");
             if in_plot {
-                assert!(h.app.dialogs.comment_edit.is_some(), "{case}: the double click opened the comment's editor");
+                assert!(h.app.slots.comment_edit.is_some(), "{case}: the double click opened the comment's editor");
             }
         }
     }
@@ -9674,7 +9674,7 @@ ASCII
         h.frame(vec![]);
         let d = h.doc();
         assert_eq!((d.height_factor(Lane::Analog(0)), d.height_factor(Lane::Analog(1))), (Some(1.3), Some(0.9)), "the old grip click reset nothing");
-        assert!(h.app.dialogs.comment_edit.is_some(), "the double click opened the comment's editor");
+        assert!(h.app.slots.comment_edit.is_some(), "the double click opened the comment's editor");
     }
 
     /// The kept grip belongs to its document: a grip click in one record and a click within the double-click delay

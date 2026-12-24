@@ -887,7 +887,7 @@ impl App {
         // presses); the preview gate in `handle_keys`' caller is left alone.
         let edit = ctx.data_mut(|d| d.remove_temp::<(u8, u8)>(egui::Id::new(crate::winkeys::KEPT_FOR_EDIT))).unwrap_or_default();
         let accel = ctx.input(|i| self.accel_commands(&i.events, edit, !i.modifiers.shift && !i.modifiers.alt)).into_iter().next();
-        if let Some(c) = accel.filter(|_| !self.print_dialog_up() && !self.dialogs.modal_up) {
+        if let Some(c) = accel.filter(|_| !self.print_dialog_up() && !self.slots.modal_up) {
             let changes = matches!(c, Command::Paste | Command::Undo | Command::Redo);
             self.run_for_preview_doc(pv.job.di, |app| app.dispatch(c));
             // The document changed under the pages: lay them out again.
@@ -1617,8 +1617,8 @@ mod tests {
         app.run_posted_now();
         let ctx = egui::Context::default();
         frame(&ctx, &mut app, vec![]);
-        app.dialogs.color_dialog = Some(egui::Color32::RED);
-        app.dialogs.modal_up = true;
+        app.slots.color_dialog = Some(egui::Color32::RED);
+        app.slots.modal_up = true;
         let ctrl = egui::Modifiers { ctrl: true, command: true, ..Default::default() };
         frame(&ctx, &mut app, vec![egui::Event::Key { key: egui::Key::P, physical_key: None, pressed: true, repeat: false, modifiers: ctrl }]);
         assert!(!print_asked(&app), "no print dialog over the colour dialog");

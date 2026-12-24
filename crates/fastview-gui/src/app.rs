@@ -2132,7 +2132,7 @@ pub struct App {
     /// The main window's own parts: keytips, status bar, focus, caption, placement.
     pub chrome: Chrome,
     /// The dialogs that are open.
-    pub dialogs: DialogSlots,
+    pub slots: DialogSlots,
 
     // analysis
     pub analysis_tab: AnalysisTab,
@@ -2369,7 +2369,7 @@ impl App {
             dock: Default::default(),
             mdi: Default::default(),
             chrome: Default::default(),
-            dialogs: Default::default(),
+            slots: Default::default(),
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
             quick_shown: [false; 6],
@@ -2655,12 +2655,12 @@ impl App {
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
-            Command::FileParams => self.dialogs.show_file_params = true,
-            Command::ChannelMap => self.dialogs.show_channel_map = true,
-            Command::About => self.dialogs.show_about = true,
+            Command::FileParams => self.slots.show_file_params = true,
+            Command::ChannelMap => self.slots.show_channel_map = true,
+            Command::About => self.slots.show_about = true,
             Command::Settings => {
                 self.reload_user_languages();
-                self.dialogs.show_settings = true;
+                self.slots.show_settings = true;
             }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
@@ -4913,11 +4913,11 @@ mod tests {
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0)]);
-        app.dialogs.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let ctx = egui::Context::default();
         let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.dialogs.color_dialog.is_none(), "Enter accepted the dialog");
+        assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -4925,12 +4925,12 @@ mod tests {
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
         let mut app = demo_app();
-        app.dialogs.show_file_params = true;
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         crate::app::stale_flags::make(&mut app);
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.dialogs.show_file_params, "Enter closed the dialog");
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -4953,20 +4953,20 @@ mod tests {
         app.docs[0].set.modified = false;
         let k = 300;
         let plain = app.docs[0].computed[0].samples[k];
-        app.dialogs.show_file_params = true;
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         // The choice left as it is: nothing stored, nothing recomputed.
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.dialogs.show_file_params, "Enter closed the dialog");
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
         // The Hz channel picked (item 1 after «Не коригувати»).
-        app.dialogs.show_file_params = true;
+        app.slots.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
         let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.dialogs.show_file_params);
+        assert!(!app.slots.show_file_params);
         assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
         assert!(app.docs[0].set.modified, "the document marked modified");
         assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
@@ -5214,12 +5214,12 @@ mod tests {
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
         let mut app = demo_app();
-        app.dialogs.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let mut raw = egui::RawInput::default();
         raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
         let _ = egui::Context::default().run(raw, |ctx| app.color_window(ctx));
-        assert!(app.dialogs.color_dialog.is_none());
+        assert!(app.slots.color_dialog.is_none());
         assert!(crate::app::stale_flags::swept(&app));
     }
 

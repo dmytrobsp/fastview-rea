@@ -309,7 +309,7 @@ pub struct CommentEdit {
 impl App {
     /// «Коментарі до діаграми»: the element's text; OK sets it.
     pub fn comment_window(&mut self, ctx: &egui::Context) {
-        let Some(mut ed) = self.dialogs.comment_edit.take() else { return };
+        let Some(mut ed) = self.slots.comment_edit.take() else { return };
         let mut open = true;
         let mut done: Option<bool> = None;
         crate::dialogs::dlg(ctx, tr("comment-title"))
@@ -331,7 +331,7 @@ impl App {
                 }
             }
             Some(false) => {}
-            None if open => self.dialogs.comment_edit = Some(ed),
+            None if open => self.slots.comment_edit = Some(ed),
             None => {}
         }
     }

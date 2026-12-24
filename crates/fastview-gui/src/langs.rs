@@ -319,10 +319,10 @@ mod tests {
         std::fs::write(&de, "language-name = Deutsch\nribbon-group-file = Datei\n").unwrap();
         app.dispatch(crate::app::Command::Settings);
         assert_eq!(tr("ribbon-group-file"), "Menu", "no folders: nothing reloaded");
-        app.dialogs.show_settings = false;
+        app.slots.show_settings = false;
         app.lang_dirs = Some(vec![dir.clone()]);
         app.dispatch(crate::app::Command::Settings);
-        assert!(app.dialogs.show_settings);
+        assert!(app.slots.show_settings);
         assert_eq!((i18n::language(), tr("ribbon-group-file")), ("en".to_owned(), "Menu 2".to_owned()), "the edit shows");
         assert!(i18n::available_languages().iter().any(|(c, n)| c == "de" && n == "Deutsch"), "the new file is offered");
         assert!(app.status.is_empty(), "no problems: {}", app.status);
@@ -335,7 +335,7 @@ mod tests {
         assert_eq!(none(&app), "None");
         std::fs::remove_file(&de).unwrap();
         std::fs::write(dir.join("xx.ftl"), "language-name = { \n").unwrap();
-        app.dialogs.show_settings = false;
+        app.slots.show_settings = false;
         app.dispatch(crate::app::Command::Settings);
         assert_eq!(i18n::language(), "uk", "the deleted language falls back to the default");
         assert!(app.status.contains("xx.ftl"), "the broken file is reported: {}", app.status);

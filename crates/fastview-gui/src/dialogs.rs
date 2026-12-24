@@ -144,7 +144,7 @@ impl App {
     /// `chandlg`): pick which analog channel plays Ua/Ub/Uc and Ia/Ib/Ic
     /// for our analyses and diagrams. Pre-filled from the names.
     fn channel_map_window(&mut self, ctx: &egui::Context) {
-        if !self.dialogs.show_channel_map {
+        if !self.slots.show_channel_map {
             return;
         }
         let mut open = true;
@@ -192,7 +192,7 @@ impl App {
                     .weak(),
                 );
             });
-        self.dialogs.show_channel_map = open;
+        self.slots.show_channel_map = open;
     }
 
     /// `Command::About`, the about box:
@@ -204,7 +204,7 @@ impl App {
     /// (530,350)–(630,400) closing it; Esc / Enter close it too. The texts
     /// are this program's own.
     fn about_window(&mut self, ctx: &egui::Context) {
-        if !self.dialogs.show_about {
+        if !self.slots.show_about {
             return;
         }
         const BG: egui::Color32 = egui::Color32::from_rgb(51, 104, 154);
@@ -255,7 +255,7 @@ impl App {
                 close |= resp.clicked();
             });
         if close {
-            self.dialogs.show_about = false;
+            self.slots.show_about = false;
         }
     }
 

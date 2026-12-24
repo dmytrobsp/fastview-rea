@@ -124,9 +124,9 @@ fn settings_keep_the_position() {
         let mut h = H::new();
         h.app.persist = false;
         h.open(Command::Settings);
-        assert!(h.app.dialogs.show_settings, "the dialog is up");
+        assert!(h.app.slots.show_settings, "the dialog is up");
         h.key(key);
-        assert!(!h.app.dialogs.show_settings, "{key:?} closed it");
+        assert!(!h.app.slots.show_settings, "{key:?} closed it");
         assert!(h.kept(), "{key:?}: kept after the dialog");
     }
 }
@@ -155,8 +155,8 @@ fn comments_keep_the_position() {
 fn the_channel_roles_window_keeps_the_position() {
     let mut h = H::new();
     h.open(Command::ChannelMap);
-    assert!(h.app.dialogs.show_channel_map);
-    h.app.dialogs.show_channel_map = false;
+    assert!(h.app.slots.show_channel_map);
+    h.app.slots.show_channel_map = false;
     h.settle();
     assert!(h.kept());
 }
@@ -183,9 +183,9 @@ fn file_parameters_drop_the_position_with_a_change() {
     for key in [Key::Escape, Key::Enter] {
         let mut h = H::new();
         h.open(Command::FileParams);
-        assert!(h.app.dialogs.show_file_params, "the dialog is up");
+        assert!(h.app.slots.show_file_params, "the dialog is up");
         h.key(key);
-        assert!(!h.app.dialogs.show_file_params, "{key:?} closed it");
+        assert!(!h.app.slots.show_file_params, "{key:?} closed it");
         assert!(h.kept(), "{key:?}, nothing changed: kept");
     }
     // A new rate.
@@ -194,7 +194,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     let rate = h.doc().osc.rate_r;
     h.app.dlg.file_params.as_mut().expect("the dialog's state").rate_text = format!("{}", rate as i64 + 50);
     h.key(Key::Enter);
-    assert!(!h.app.dialogs.show_file_params && h.doc().osc.rate_r != rate, "the rate changed");
+    assert!(!h.app.slots.show_file_params && h.doc().osc.rate_r != rate, "the rate changed");
     assert!(!h.kept(), "a new rate: dropped");
     // A new correction: a record with a frequency channel.
     let cfg = crate::app::DEMO_CFG.replacen("2,Ub,B,,V,", "2,Ub,B,,Гц,", 1);
@@ -207,7 +207,7 @@ fn file_parameters_drop_the_position_with_a_change() {
     h.open(Command::FileParams);
     h.app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
     h.key(Key::Enter);
-    assert!(!h.app.dialogs.show_file_params && h.doc().osc.freq_sel == 1, "the correction changed");
+    assert!(!h.app.slots.show_file_params && h.doc().osc.freq_sel == 1, "the correction changed");
     assert!(!h.kept(), "a new correction: dropped");
 }
 

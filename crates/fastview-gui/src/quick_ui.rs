@@ -375,7 +375,7 @@ impl App {
         }
         let (mut calc, mut cancel, mut open, mut ok_now) = (false, false, true, false);
         let editing = self.formula_page.edit.is_some();
-        let enabled = self.dialogs.formula_dlg.is_none() && self.formula_page.alert.is_none();
+        let enabled = self.slots.formula_dlg.is_none() && self.formula_page.alert.is_none();
         // A 670 × 692 client whose left-top is where a sheet 144 px
         // narrower and 38 px taller would be centred (the Outlook bar is
         // added after the centring): (1016, 317).

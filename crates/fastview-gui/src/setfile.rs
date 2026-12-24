@@ -2723,8 +2723,8 @@ mod tests {
         // Another channel selected: the cell's OK leaves it.
         app.docs[di].selection = [ChanKey::Analog(0)].into_iter().collect();
         for (k, col) in [(ChanKey::Analog(1), red), (ChanKey::Digital(0), blue)] {
-            app.dialogs.color_target = crate::app::ColorTarget::CurveOf(k);
-            app.dialogs.color_dialog = Some(col);
+            app.slots.color_target = crate::app::ColorTarget::CurveOf(k);
+            app.slots.color_dialog = Some(col);
             let enter = egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() };
             let _ = egui::Context::default().run(egui::RawInput { events: vec![enter], ..Default::default() }, |ctx| app.color_window(ctx));
         }

@@ -153,7 +153,7 @@ impl App {
                 changed |= grid.text_row(ui, *ci, pi, p, text);
             }
         }
-        match grid.keys(ui, self.dialogs.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(pane).block_text }) {
+        match grid.keys(ui, self.slots.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(pane).block_text }) {
             Some(GridKey::Selected(ci)) => self.plane_mut(pane).selected_char = Some(ci),
             Some(GridKey::Typed { edit, group: ci, row, text }) => {
                 let name = groups.iter().find(|g| g.0 == ci).and_then(|g| g.2.get(row)).cloned();

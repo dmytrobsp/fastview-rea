@@ -1131,7 +1131,7 @@ impl App {
     fn resize_edges(&mut self, ctx: &egui::Context) {
         use egui::viewport::ResizeDirection as D;
         // A dialog disables the frame: no resizing from its border or its grip while one is up.
-        if self.dialogs.modal_up || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
+        if self.slots.modal_up || ctx.input(|i| i.viewport().maximized.unwrap_or(false)) {
             return;
         }
         let screen = ctx.screen_rect();
@@ -1364,12 +1364,12 @@ impl App {
         self.geo.keep_focus_rects.clear();
         self.geo.focus_other.clear();
         let panes = self.pane_keys();
-        let was_modal = std::mem::replace(&mut self.dialogs.modal_up, dialogs::window_up(ctx, &panes));
-        winframe::set_modal(self.dialogs.modal_up);
+        let was_modal = std::mem::replace(&mut self.slots.modal_up, dialogs::window_up(ctx, &panes));
+        winframe::set_modal(self.slots.modal_up);
         // A closed dialog gives the activation back to the frame, which
         // hands the focus to its view (a pane's or a window's focus is the
         // view's after the dialog; copy asks the focus window).
-        if was_modal && !self.dialogs.modal_up {
+        if was_modal && !self.slots.modal_up {
             self.chrome.copy_focus = app::CopyFocus::View;
         }
         // An MDI activation — a document picked from the ▾ list, opened or
@@ -1381,7 +1381,7 @@ impl App {
             self.chrome.copy_focus = app::CopyFocus::View;
         }
         self.chrome.focus_doc = doc;
-        if self.dialogs.modal_up {
+        if self.slots.modal_up {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
             self.chrome.keytips.exit();
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
@@ -1852,10 +1852,10 @@ mod window_tests {
             w.app.chrome.own_caption = false;
             w.idle(3);
             if dialog {
-                w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+                w.app.slots.color_dialog = Some(egui::Color32::RED);
                 w.idle(3);
             }
-            assert_eq!(w.app.dialogs.modal_up, dialog);
+            assert_eq!(w.app.slots.modal_up, dialog);
             let grip = w.app.geo.status_grip.expect("a normal window has the grip");
             let at = grip.center();
             let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
@@ -2206,7 +2206,7 @@ mod window_tests {
         assert!(!keytips::tips(keytips::Level::Tabs).iter().any(|(k, _)| k == "A"), "no «A» key tip");
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::A), vec![], vec![]]);
-        assert!(!app.dialogs.show_about);
+        assert!(!app.slots.show_about);
     }
 
     /// How a test opens a dialog on the demo record; the path is an empty folder of the test's own, for the finder.
@@ -2217,7 +2217,7 @@ mod window_tests {
         use crate::diagram::DiagCmd;
         use app::Command as C;
         let dialogs: Vec<(&str, OpenDialog)> = vec![
-            ("diagram comment", |a, _| a.dialogs.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
+            ("diagram comment", |a, _| a.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
             ("channels", |a, _| a.dispatch(C::ChannelsDialog)),
             ("header comment text", |a, _| a.dlg.hdr_edit = Some(crate::recdlg::HdrEdit { text: "x".into() })),
             ("names encoding", |a, _| {
@@ -2241,7 +2241,7 @@ mod window_tests {
             }),
             ("add formula", |a, _| a.open_formula_dlg()),
             ("windows", |a, _| a.open_windows_dialog()),
-            ("colour", |a, _| a.dialogs.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
+            ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
             ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
             ("pair", |a, _| {
                 let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
@@ -2485,7 +2485,7 @@ mod window_tests {
         let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
         let ready = window.iter().find(|(t, _)| t == "Готово").expect("«Готово» drawn");
         assert!(bar.contains_rect(ready.1) && ready.1.right() > bar.right() - 40.0, "at the right end: {:?} in {bar:?}", ready.1);
-        app.dialogs.show_about = true;
+        app.slots.show_about = true;
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let about = texts(&painted(&mut app));
         clean("about", &about.join("\n"));
@@ -2507,10 +2507,10 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
         assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
         frames(&mut app, &ctx, size, vec![key(egui::Key::X), vec![], vec![]]);
-        assert!(!app.dialogs.show_about);
+        assert!(!app.slots.show_about);
         assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
         frames(&mut app, &ctx, size, vec![key(egui::Key::B), vec![], vec![]]);
-        assert!(app.dialogs.show_about, "the About box opened");
+        assert!(app.slots.show_about, "the About box opened");
     }
 
     /// F10 → «F» → an item's Latin letter runs that item, as a click on its row does, and closes the menu: Open (the
@@ -2529,9 +2529,9 @@ mod window_tests {
             let docs = app.docs.len();
             frames(&mut app, &ctx, size, vec![key(letter), vec![]]);
             let ran = match name {
-                "Open" => app.dialogs.sysdlg.is_some(),
-                "Settings" => app.dialogs.show_settings,
-                "File parameters" => app.dialogs.show_file_params,
+                "Open" => app.slots.sysdlg.is_some(),
+                "Settings" => app.slots.show_settings,
+                "File parameters" => app.slots.show_file_params,
                 _ => app.docs.len() + 1 == docs,
             };
             assert!(ran, "{name}: its letter ran the command");
@@ -2580,7 +2580,7 @@ mod window_tests {
         let at = about + Vec2::new(20.0, 6.0);
         w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, at.y)), egui::Event::PointerMoved(at)]);
         w.press(egui::PointerButton::Primary, at, at);
-        assert!(w.app.dialogs.show_about, "the About box opened");
+        assert!(w.app.slots.show_about, "the About box opened");
     }
 
     /// No help UI (#56, the user's decision): «Параметри сторінки» shows no Help button, and the «?»
@@ -3052,7 +3052,7 @@ mod window_tests {
     fn the_view_ignores_input_while_a_dialog_is_up() {
         let at = Pos2::new(420.0, 470.0);
         let mut w = Win::new();
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         let win = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!win.contains(at));
@@ -3060,12 +3060,12 @@ mod window_tests {
         // Beside the dialog, on its colour plane, on its right margin.
         for p in [at, win.center(), Pos2::new(win.right() - 3.0, win.center().y)] {
             w.poke(p);
-            assert!(w.app.dialogs.color_dialog.is_some());
+            assert!(w.app.slots.color_dialog.is_some());
         }
         assert_eq!(w.view_state(), before, "input reached the view under the dialog");
-        assert!(w.app.dialogs.color_dialog.is_some());
+        assert!(w.app.slots.color_dialog.is_some());
         // Sanity: without the dialog the same input does reach the view.
-        w.app.dialogs.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.poke(at);
         assert_ne!(w.view_state(), before);
@@ -3088,7 +3088,7 @@ mod window_tests {
                 w.app.dispatch(c.clone());
                 w.idle(3);
             }
-            assert!(w.app.dialogs.modal_up, "{cmds:?}: a dialog is up");
+            assert!(w.app.slots.modal_up, "{cmds:?}: a dialog is up");
             let windows: Vec<Rect> = w.ctx.memory(|m| {
                 let ids = m.areas().visible_layer_ids();
                 ids.iter().filter(|l| l.order >= egui::Order::Middle).filter_map(|l| m.area_rect(l.id)).filter(|r| r.width() < 1300.0).collect()
@@ -3099,7 +3099,7 @@ mod window_tests {
                 .expect("a point of the view beside the dialogs");
             w.poke(free);
             assert_eq!(w.view_state(), before, "{cmds:?}: input reached the view");
-            assert!(w.app.dialogs.modal_up, "{cmds:?}: the dialog stays up");
+            assert!(w.app.slots.modal_up, "{cmds:?}: the dialog stays up");
         }
     }
 
@@ -3388,7 +3388,7 @@ mod window_tests {
         w.run(vec![ev(true), ev(false)]);
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
-        assert!(!w.app.dialogs.modal_up, "a floating pane is no dialog");
+        assert!(!w.app.slots.modal_up, "a floating pane is no dialog");
         let win = w.ctx.memory(|m| m.area_rect(views::floating_pane_id(w.app.insts[PaneId::VECTOR].uid))).expect("the floating window");
         // The view takes input beside the window.
         let free = [Pos2::new(700.0, 470.0), Pos2::new(700.0, 330.0), Pos2::new(420.0, 470.0), Pos2::new(560.0, 330.0), Pos2::new(250.0, 600.0)]
@@ -6243,7 +6243,7 @@ mod window_tests {
         w.app.dlg.settings = Some(recdlg::SettingsDlg { dst_folder: String::new(), utc: true, encoding: w.app.encoding, language: "en".into() });
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.dialogs.show_settings);
+        assert!(!w.app.slots.show_settings);
         assert_eq!(i18n::language(), "en", "applied at once");
         assert!(painted_texts(&mut w).iter().any(|t| t == "File"), "the ribbon in English");
         // Cancel keeps the language.
@@ -6274,12 +6274,12 @@ mod window_tests {
         w.key(if down { egui::Key::ArrowDown } else { egui::Key::ArrowUp });
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(w.app.dialogs.show_settings, "the dialog stays");
+        assert!(w.app.slots.show_settings, "the dialog stays");
         assert_eq!(w.app.dlg.settings.as_ref().map(|s| s.language.as_str()), Some(other.as_str()), "picked in the list");
         assert_eq!(i18n::language(), cur, "not applied before OK");
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.dialogs.show_settings);
+        assert!(!w.app.slots.show_settings);
         assert_eq!(i18n::language(), other, "OK applies it");
     }
 
@@ -6431,12 +6431,12 @@ mod window_tests {
         w.key(egui::Key::ArrowUp);
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(w.app.dialogs.show_file_params, "the dialog stays");
+        assert!(w.app.slots.show_file_params, "the dialog stays");
         assert_ne!(w.app.docs[w.app.active.unwrap()].codepage, before, "the item above picked");
         // Closed, Enter is the dialog's again.
         w.key(egui::Key::Enter);
         w.idle(2);
-        assert!(!w.app.dialogs.show_file_params);
+        assert!(!w.app.slots.show_file_params);
     }
 
     /// A right-click on a group's tab brings it to the front and opens the
@@ -6779,13 +6779,13 @@ mod window_tests {
         for before in [CopyFocus::Diagram(app::PaneId::VECTOR), CopyFocus::Grid(app::PaneId::CIRCLE), CopyFocus::Pane(app::PaneId::VECTOR), CopyFocus::Other] {
             let mut w = Win::new();
             w.app.chrome.copy_focus = before;
-            w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+            w.app.slots.color_dialog = Some(egui::Color32::RED);
             w.idle(3);
-            assert!(w.app.dialogs.modal_up);
+            assert!(w.app.slots.modal_up);
             assert_eq!(w.app.chrome.copy_focus, before, "{before:?}: while the dialog is up it is the dialog's, not changed");
-            w.app.dialogs.color_dialog = None;
+            w.app.slots.color_dialog = None;
             w.idle(3);
-            assert!(!w.app.dialogs.modal_up);
+            assert!(!w.app.slots.modal_up);
             assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: the dialog closed");
             let at = w.view_state();
             w.key(egui::Key::ArrowRight);
@@ -6944,10 +6944,10 @@ mod window_tests {
     fn a_big_load_in_flight_blocks_the_frames_input() {
         let mut w = Win::new();
         w.idle(3);
-        assert!(!w.app.dialogs.modal_up);
+        assert!(!w.app.slots.modal_up);
         let _tx = w.app.test_hold_loading();
         w.idle(3);
-        assert!(w.app.dialogs.modal_up, "the loading dialog is up: the frame is modal");
+        assert!(w.app.slots.modal_up, "the loading dialog is up: the frame is modal");
         let at = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), at, "the view takes no key while the load runs");
@@ -7070,7 +7070,7 @@ mod window_tests {
             panic!("{kind:?} not reached by Tab");
         };
         let mut w = Win::new();
-        w.app.dialogs.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         to(&mut w, &crate::i18n::tr("settings-title"), GroupKind::Radio);
         let utc = focus(&w);
@@ -8471,7 +8471,7 @@ mod window_tests {
         // («Видалити» is disabled with no row selected.)
         // The program's settings: the folder link and «...».
         let mut w = Win::new();
-        w.app.dialogs.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         // (No folder set: no link, «...» alone; with a folder the link joins it.)
         has(&w, &crate::i18n::tr("settings-title"), &[Push, Push]);
@@ -8534,7 +8534,7 @@ mod window_tests {
         w.idle(4);
         check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
         let mut w = Win::new();
-        w.app.dialogs.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
+        w.app.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
         w.idle(4);
         check(&w, &crate::i18n::tr("comment-title"), &["OPP"]);
         // The finder, the settings (no folder: no link), the pair dialog.
@@ -8543,7 +8543,7 @@ mod window_tests {
         w.idle(4);
         check(&w, "fv_finder", &["PPPOOOO", "POC"]);
         let mut w = Win::new();
-        w.app.dialogs.show_settings = true;
+        w.app.slots.show_settings = true;
         w.idle(4);
         check(&w, &crate::i18n::tr("settings-title"), &["PP", "P", "RR", "RRRR"]);
         let mut w = Win::new();
@@ -8685,9 +8685,9 @@ mod window_tests {
         let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(5);
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "the pane is still out under the dialog");
         let area = w.app.geo.dock_areas.at(PaneId::VECTOR).expect("slid out");
         let close = Pos2::new(area.right() - dpi::s(11.0), area.top() + dpi::s(10.0));
@@ -8716,7 +8716,7 @@ mod window_tests {
         w.idle(3);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].slide_extent, extent, "a drag of the divider does nothing");
         // The dialog gone, the same press closes the pane.
-        w.app.dialogs.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.press(Primary, close, close);
         w.idle(30);
@@ -8747,9 +8747,9 @@ mod window_tests {
         let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
         w.app.chrome.copy_focus = CopyFocus::View;
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         let dialog = w.ctx.memory(|m| m.area_rect(egui::Id::new(crate::i18n::tr("color-title")))).expect("the colour dialog");
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
         let (rect, front) = (win(&w), w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)));
@@ -8768,7 +8768,7 @@ mod window_tests {
         let top = w.ctx.memory(|m| m.areas().top_layer_id(egui::Order::Middle));
         assert_eq!(top.map(|l| l.id), Some(egui::Id::new(crate::i18n::tr("color-title"))), "the dialog stays above the floating window");
         // The dialog gone, the same press is the pane's again.
-        w.app.dialogs.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(3);
         w.press(Primary, caption, caption);
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
@@ -9340,11 +9340,11 @@ mod window_tests {
         w.idle(4);
         assert!(winframe::max_button().is_some(), "the pane moved away");
         // A modal dialog disables the frame's buttons.
-        w.app.dialogs.color_dialog = Some(egui::Color32::RED);
+        w.app.slots.color_dialog = Some(egui::Color32::RED);
         w.idle(4);
-        assert!(w.app.dialogs.modal_up);
+        assert!(w.app.slots.modal_up);
         assert_eq!(winframe::max_button(), None, "a modal dialog is up");
-        w.app.dialogs.color_dialog = None;
+        w.app.slots.color_dialog = None;
         w.idle(4);
         assert!(winframe::max_button().is_some(), "the dialog closed");
     }
@@ -9680,7 +9680,7 @@ mod window_tests {
         }
         // `colordlg`: the colour dialog on the first channel's colour.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
-            app.dialogs.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
+            app.slots.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
         }
         // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
         // or `FV_WINDOW_MENU_PANE=circle|diff`.
@@ -9772,7 +9772,7 @@ mod window_tests {
                     }
                     None
                 }
-                if let (Some(path), Some(st)) = (find(fvb_core::addformula::TREE, &mut Vec::new(), d), app.dialogs.formula_dlg.as_mut()) {
+                if let (Some(path), Some(st)) = (find(fvb_core::addformula::TREE, &mut Vec::new(), d), app.slots.formula_dlg.as_mut()) {
                     st.select(path, Some(d));
                 }
             }
@@ -9797,7 +9797,7 @@ mod window_tests {
         }
         // `FV_WINDOW_STATE=about`: «Про програму».
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
-            app.dialogs.show_about = true;
+            app.slots.show_about = true;
         }
         // `FV_WINDOW_STATE=freqdlg`: the frequency diagram's settings.
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
@@ -9833,7 +9833,7 @@ mod window_tests {
                 d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Digital(0), value: 0.3, from: 20, to: 120 }));
             }
             if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
-                app.dialogs.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
+                app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
 вторая строка".into() });
             }
         }

@@ -146,11 +146,11 @@ impl App {
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
-        self.dialogs.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
+        self.slots.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
     }
 
     pub fn formula_dlg_window(&mut self, ctx: &egui::Context) {
-        let Some(mut st) = self.dialogs.formula_dlg.take() else { return };
+        let Some(mut st) = self.slots.formula_dlg.take() else { return };
         let mut done: Option<bool> = None;
         let mut open = true;
         let modal = st.alerts.is_empty();
@@ -269,10 +269,10 @@ impl App {
                     self.fp_add_row(name, formula);
                     return;
                 }
-                self.dialogs.formula_dlg = Some(st);
+                self.slots.formula_dlg = Some(st);
             }
             Some(false) => {}
-            None => self.dialogs.formula_dlg = Some(st),
+            None => self.slots.formula_dlg = Some(st),
         }
     }
 }
@@ -692,7 +692,7 @@ mod tests {
         }
 
         fn dlg(&self) -> &AddFormulaDlg {
-            self.app.dialogs.formula_dlg.as_ref().expect("dialog open")
+            self.app.slots.formula_dlg.as_ref().expect("dialog open")
         }
 
         fn item(&self, path: &[&str]) -> Pos2 {
@@ -723,9 +723,9 @@ mod tests {
         let p = h.item(&["ftree-currents", "ftree-current-3io"]);
         h.click(p);
         assert_eq!(h.dlg().form, Some(402));
-        h.app.dialogs.formula_dlg.as_mut().unwrap().name = "I0x3".into();
+        h.app.slots.formula_dlg.as_mut().unwrap().name = "I0x3".into();
         h.ok();
-        assert!(h.app.dialogs.formula_dlg.is_none(), "closed");
+        assert!(h.app.slots.formula_dlg.is_none(), "closed");
         let p = &h.app.formula_page;
         assert_eq!(p.rows.last().map(|r| (r.0.as_str(), r.1.as_str())), Some(("I0x3", "3I0: (Ia, Ib, Ic)")));
         assert_eq!(p.selected, Some(p.rows.len() - 1), "the new row is selected");
@@ -737,14 +737,14 @@ mod tests {
     #[test]
     fn a_rows_name_is_taken() {
         let mut h = Harness::new();
-        h.app.dialogs.formula_dlg.as_mut().unwrap().name = "X1".into();
+        h.app.slots.formula_dlg.as_mut().unwrap().name = "X1".into();
         h.ok();
-        assert!(h.app.dialogs.formula_dlg.is_none());
+        assert!(h.app.slots.formula_dlg.is_none());
         h.app.open_formula_dlg();
         for _ in 0..3 {
             h.frame(vec![]);
         }
-        h.app.dialogs.formula_dlg.as_mut().unwrap().name = "X1".into();
+        h.app.slots.formula_dlg.as_mut().unwrap().name = "X1".into();
         h.ok();
         assert_eq!(h.dlg().alerts, vec![(af::MSG_NAME_TAKEN, MsgIcon::Error)]);
         assert_eq!(h.app.formula_page.rows.iter().filter(|r| r.0 == "X1").count(), 1);
@@ -758,7 +758,7 @@ mod tests {
         h.click(p);
         assert_eq!(h.dlg().form, None);
         h.ok();
-        assert!(h.app.dialogs.formula_dlg.is_some());
+        assert!(h.app.slots.formula_dlg.is_some());
         assert!(h.app.active_doc().unwrap().computed.is_empty());
     }
 
@@ -771,7 +771,7 @@ mod tests {
         let (bad, taken) = ((af::MSG_BAD_NAME, MsgIcon::Exclamation), (af::MSG_NAME_TAKEN, MsgIcon::Error));
         let mut h = Harness::new();
         for (name, msgs) in [("", vec![bad, bad]), ("2x", vec![bad, bad]), ("Ua", vec![taken]), ("", vec![bad, taken])] {
-            h.app.dialogs.formula_dlg.as_mut().unwrap().name = name.into();
+            h.app.slots.formula_dlg.as_mut().unwrap().name = name.into();
             h.ok();
             assert_eq!(h.dlg().alerts, msgs, "{name:?}");
             for _ in &msgs {
@@ -800,7 +800,7 @@ mod tests {
     #[test]
     fn enter_in_the_form_always_closes() {
         let mut h = Harness::new();
-        let d = h.app.dialogs.formula_dlg.as_mut().unwrap();
+        let d = h.app.slots.formula_dlg.as_mut().unwrap();
         d.name = "Ua".into();
         let (name, formula) = d.accept_from_form();
         assert_eq!((name.as_str(), formula.as_str()), ("Ua", ""));

@@ -463,7 +463,7 @@ impl App {
         // SetFocus on the pane or its one child window; a right press: on
         // the pane).
         // (Not in a floating window under a modal dialog: it is disabled.)
-        if act.pressed && !(place.floats() && self.dialogs.modal_up) {
+        if act.pressed && !(place.floats() && self.slots.modal_up) {
             self.chrome.copy_focus = crate::app::CopyFocus::Pane(v.unit);
         }
         let ctx = ui.ctx().clone();
@@ -747,7 +747,7 @@ impl App {
         let resp = egui::Window::new(pane_name(v.front))
             .id(floating_pane_id(self.insts[unit].uid))
             .title_bar(false)
-            .interactable(!self.dialogs.modal_up)
+            .interactable(!self.slots.modal_up)
             .resizable(false)
             .collapsible(false)
             .pivot(pivot)
@@ -756,7 +756,7 @@ impl App {
             .show(ctx, |ui| {
                 ui.set_min_size(ui.available_size());
                 self.unit_body(ui, v);
-                if !self.dialogs.modal_up {
+                if !self.slots.modal_up {
                     resized = float_edges(ui, unit, r, min_outer);
                 }
                 // The floating windows are disabled while a modal dialog is
@@ -764,7 +764,7 @@ impl App {
                 // disabled): a widget over the whole window, the last
                 // of its layer, takes every click and drag (an egui
                 // disabled window would fade).
-                if self.dialogs.modal_up {
+                if self.slots.modal_up {
                     ui.interact(ui.max_rect(), ui.id().with("fv_float_disabled"), egui::Sense::click_and_drag());
                 }
             });
@@ -1215,7 +1215,7 @@ impl App {
         // where no panel clips them.
         if self.chrome.own_caption && (self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0) {
             let row = self.caption_buttons_row(ctx);
-            let modal = self.dialogs.modal_up;
+            let modal = self.slots.modal_up;
             let area = egui::Area::new(egui::Id::new("fv_caption_buttons")).order(egui::Order::Foreground).fixed_pos(row.min).constrain(false).fade_in(false).show(ctx, |ui| {
                 ui.allocate_ui_with_layout(row.size(), egui::Layout::right_to_left(egui::Align::Center), |ui| ui.add_enabled_ui(!modal, crate::ribbon::caption_buttons));
             });
@@ -1236,7 +1236,7 @@ impl App {
     fn slide_area(&mut self, ctx: &egui::Context, id: egui::Id, rect: egui::Rect, body: impl FnOnce(&mut App, &mut egui::Ui)) {
         // `rect` on a pixel (as egui places an area); no fade-in (the pane
         // only slides).
-        let modal = self.dialogs.modal_up;
+        let modal = self.slots.modal_up;
         egui::Area::new(id).order(slid_order(modal)).fixed_pos(rect.min).constrain(false).default_size(rect.size()).fade_in(false).show(ctx, |ui| {
             // The area claims its rect for clicks before its content runs,
             // with the last frame's size: sliding in, a size that still
@@ -1265,7 +1265,7 @@ impl App {
     /// along the strip's axis across it.
     fn slide_divider(&mut self, ctx: &egui::Context, id: egui::Id, rect: egui::Rect, vertical: bool) -> egui::Response {
         let brush = crate::theme::SPLITTER;
-        let modal = self.dialogs.modal_up;
+        let modal = self.slots.modal_up;
         egui::Area::new(id)
             .order(slid_order(modal))
             .fixed_pos(rect.min)
