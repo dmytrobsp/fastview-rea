@@ -14,7 +14,7 @@ pub use crate::paneid::{Pane, PaneId, PaneMap};
 pub(crate) use crate::oscgeom::TimeUnit;
 
 mod groups;
-use groups::{DockUi, FrameGeo, MdiUi, ViewDrags};
+use groups::{Chrome, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -2059,6 +2059,8 @@ pub struct App {
     pub dock: DockUi,
     /// The document tabs and their groups.
     pub mdi: MdiUi,
+    /// The main window's own parts: keytips, status bar, focus, caption, placement.
+    pub chrome: Chrome,
 
     // formula editor
     /// «Додати нову формулу» while open.
@@ -2082,12 +2084,6 @@ pub struct App {
 
     // dialogs / panels
     pub show_about: bool,
-    /// Ribbon keytips and, per frame, the elements they sit on.
-    pub keytips: crate::keytips::Keytips,
-    /// The application menu's bar id and button, to open / close it from
-    /// the keyboard.
-    pub kt_bar: Option<(egui::Id, egui::Rect, egui::Id)>,
-    pub kt_open_menu: bool,
     pub show_file_params: bool,
     pub show_channel_map: bool,
     pub show_settings: bool,
@@ -2107,13 +2103,6 @@ pub struct App {
     pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
-    /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
-    pub key_owner: Option<egui::Id>,
-    /// The foreground layers of the last frame (`keep_key_focus`).
-    pub fg_prev: Vec<egui::LayerId>,
-    /// The active document (its serial) the copy focus was last settled
-    /// for: a change is an MDI activation, which focuses its view.
-    pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
     /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
@@ -2125,8 +2114,6 @@ pub struct App {
     pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
-    /// Where the keyboard focus is, as far as copy cares.
-    pub copy_focus: CopyFocus,
     /// The merge bar (shown after a paste).
     pub merge: Option<crate::merge_ui::MergeBar>,
     /// «Останні документи»: up to 10 files, most recent first.
@@ -2135,13 +2122,6 @@ pub struct App {
     pub loading: Vec<Loading>,
     /// «Провідник», the modal finder.
     pub finder: Option<crate::finder::Finder>,
-    /// The window title last sent to the viewport.
-    pub window_title: String,
-    /// The scale the minimum window size was last sent for.
-    pub min_size_ppp: f32,
-    /// The saved window placement (device pixels) to send again in the
-    /// first frame (`device_pixels`).
-    pub placement_px: Option<egui::Rect>,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2162,27 +2142,8 @@ pub struct App {
     /// A dialog window was up last frame: the dialogs are all modal, so the
     /// main window takes no pointer or key input.
     pub modal_up: bool,
-    /// The frame's last restored (not maximised) rect this session, saved
-    /// as the normal placement when the frame closes maximised (GDI's
-    /// `rcNormalPosition`).
-    pub frame_normal: Option<egui::Rect>,
     /// An `Event::Paste` came since Ctrl+V was last let go.
     pub paste_announced: bool,
-    /// The window has no system decorations and draws its own caption row
-    /// (the ribbon's); off in tests and with `FV_SYSTEM_TITLEBAR`.
-    pub own_caption: bool,
-    /// The start-up splash: shown until this time (s).
-    pub splash_until: Option<f64>,
-    /// The status bar's fields as last written: none until a document is
-    /// active, then whatever the last one showed.
-    pub status_fields: Vec<crate::statusbar::StatusField>,
-    /// The language `status_fields` were made in.
-    pub status_lang: String,
-    /// The kinds of status field hidden from the bar's configuration menu
-    /// (`statusbar::FieldKind::index`).
-    pub status_hidden: [bool; 7],
-    /// That menu, open at a point since a pass.
-    pub status_menu: Option<(egui::Pos2, u64)>,
     /// Commands from a menu that open a system file dialog, run in a
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
@@ -2196,8 +2157,6 @@ pub struct App {
     pub dlg: crate::recdlg::DialogState,
 
     pub status: String,
-    /// The last `status` shown as a toast and when it appeared (ctx time).
-    pub toast: (String, f64),
     /// The single-instance listener (files handed over by later starts).
     pub instance: Option<crate::instance::Server>,
     /// Printing: page setup, the dialogs and the preview.
@@ -2362,6 +2321,7 @@ impl App {
             drags: Default::default(),
             dock: Default::default(),
             mdi: Default::default(),
+            chrome: Default::default(),
             formula_dlg: None,
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
@@ -2372,9 +2332,6 @@ impl App {
             store: Default::default(),
             persist: false,
             show_about: false,
-            keytips: Default::default(),
-            kt_bar: None,
-            kt_open_menu: false,
             show_file_params: false,
             show_channel_map: false,
             show_settings: false,
@@ -2385,17 +2342,10 @@ impl App {
             clip: Default::default(),
             area_zoom: 1.0,
             xscale_pref: None,
-            key_owner: None,
-            fg_prev: Vec::new(),
-            focus_doc: None,
             view_pointer: None,
             drag_cursor: None,
             windows_dlg: None,
             next_serial: 1,
-            copy_focus: CopyFocus::View,
-            window_title: String::new(),
-            min_size_ppp: 0.0,
-            placement_px: None,
             finder: None,
             loading: Vec::new(),
             mru: Vec::new(),
@@ -2408,20 +2358,12 @@ impl App {
             color_target: ColorTarget::Curve,
             screen: crate::eyedrop::system(),
             modal_up: false,
-            frame_normal: None,
             paste_announced: false,
-            own_caption: false,
-            splash_until: None,
-            status_hidden: [false; 7],
-            status_menu: None,
             deferred: Vec::new(),
             pane_renumbers: Vec::new(),
             sysdlg: None,
-            status_fields: Vec::new(),
-            status_lang: String::new(),
             dlg: Default::default(),
             status: String::new(),
-            toast: (String::new(), f64::NEG_INFINITY),
             instance: None,
             print: Default::default(),
             outside: Default::default(),
@@ -2580,10 +2522,10 @@ impl App {
             // that closes it, #143) stays out with the next tab in
             // front, and the focus the press gave is on the group's window
             // showing that tab; with no tab left the group hides: the view.
-            if matches!(self.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
+            if matches!(self.chrome.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
                 let tabbed = strip.len() > 1;
                 let next_shown = strip.iter().any(|&q| q != p && self.panes.visible(q));
-                self.copy_focus = match (tabbed, self.dock.docks[host].auto_hidden()) {
+                self.chrome.copy_focus = match (tabbed, self.dock.docks[host].auto_hidden()) {
                     (true, false) => CopyFocus::Diagram(p),
                     (true, true) if next_shown => CopyFocus::Pane(host),
                     _ => CopyFocus::View,
@@ -3064,13 +3006,13 @@ impl App {
         // The removed parameters bar's visibility (#319): dropped from files that still carry it.
         v.remove("Workspace/ParamBar/IsVisible");
         // The status bar's hidden kinds of field (the older key of the command ids is dropped).
-        crate::statusbar::write_hidden(&mut v, &self.status_hidden);
+        crate::statusbar::write_hidden(&mut v, &self.chrome.status_hidden);
         // Maximised, the normal rect stays the one saved before (GDI's
         // `rcNormalPosition`; egui reports only the maximised one).
         if let Some((r, max)) = placement {
             let fmt = |r: egui::Rect| format!("{} {} {} {}", r.left(), r.top(), r.right(), r.bottom());
             let saved = v.get("Workspace/WindowPlacement").and_then(|s| s.rsplit_once(' ')).map(|(r, _)| r.to_string());
-            let rect = match (self.frame_normal, saved) {
+            let rect = match (self.chrome.frame_normal, saved) {
                 (Some(n), _) if max => fmt(n),
                 (None, Some(n)) if max => n,
                 _ => fmt(r),
@@ -3102,7 +3044,7 @@ impl App {
         let v = &self.store.view;
         // The new key, else the older one of the command ids.
         if let Some(h) = crate::statusbar::read_hidden(v) {
-            self.status_hidden = h;
+            self.chrome.status_hidden = h;
         }
         // The first diagrams' order, kept when it names all four once; the others after them.
         if let Some(o) = v.get("Workspace/TabOrder") {

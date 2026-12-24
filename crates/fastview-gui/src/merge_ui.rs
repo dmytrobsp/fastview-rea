@@ -724,7 +724,7 @@ impl App {
         // A pane window focused (its caption or strip button pressed): its
         // diagram's picture only, as for a press in it (Copy then holds
         // a metafile and no document).
-        let focus = match self.copy_focus {
+        let focus = match self.chrome.copy_focus {
             CopyFocus::Pane(u) => self.panes.front(self.dock.docks.members(self.dock.docks.host(u))).map_or(CopyFocus::View, CopyFocus::Diagram),
             f => f,
         };

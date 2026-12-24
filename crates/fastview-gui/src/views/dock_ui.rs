@@ -358,7 +358,7 @@ impl App {
                     // gives the group's pane the focus (the tab control focuses
                     // the pane it shows).
                     if r.hovered() && ui.input(|i| i.pointer.primary_pressed() || i.pointer.secondary_pressed()) {
-                        self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
+                        self.chrome.copy_focus = crate::app::CopyFocus::Pane(v.unit);
                     }
                     let pnt = ui.painter();
                     if on {
@@ -434,7 +434,7 @@ impl App {
                 self.dock.docks.float_tab(p, v.unit, next, rect);
                 // The keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.
-                self.copy_focus = crate::app::CopyFocus::Pane(p);
+                self.chrome.copy_focus = crate::app::CopyFocus::Pane(p);
             } else if self.dock.docks[v.unit].place.floats() && self.dock.drag.is_none() {
                 // In a floating group the same double-click docks that pane
                 // alone where the group was last docked (#162).
@@ -442,7 +442,7 @@ impl App {
                 self.dock.docks.dock_tab_back(p, v.unit, next);
                 // The keyboard focus is the docked pane's own
                 // window.
-                self.copy_focus = crate::app::CopyFocus::Pane(p);
+                self.chrome.copy_focus = crate::app::CopyFocus::Pane(p);
             }
         }
         egui::CentralPanel::default().frame(egui::Frame::none()).show_inside(ui, |ui| {
@@ -464,7 +464,7 @@ impl App {
         // the pane).
         // (Not in a floating window under a modal dialog: it is disabled.)
         if act.pressed && !(place.floats() && self.modal_up) {
-            self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
+            self.chrome.copy_focus = crate::app::CopyFocus::Pane(v.unit);
         }
         let ctx = ui.ctx().clone();
         if let Some(at) = act.menu {
@@ -1064,7 +1064,7 @@ impl App {
             let tabbed = self.dock.docks.members(g).count() > 1;
             let hidden = !views.iter().any(|v| v.unit == g);
             if (hidden && !tabbed) || (d.place == Place::AutoHide && !d.out && d.slide == 0.0) {
-                self.copy_focus = crate::app::CopyFocus::View;
+                self.chrome.copy_focus = crate::app::CopyFocus::View;
             }
         }
         for v in pinned {
@@ -1076,7 +1076,7 @@ impl App {
             // left press: SetFocus on the button's pane; clicked out, it stays
             // out with the pointer over the view).
             if hit.pressed {
-                self.copy_focus = crate::app::CopyFocus::Pane(v.unit);
+                self.chrome.copy_focus = crate::app::CopyFocus::Pane(v.unit);
             }
             // The hide check tests the cursor against the pane's rect
             // joined with its divider's and its button's by position
@@ -1213,7 +1213,7 @@ impl App {
         // The window's own buttons stay at the window's edge beside a
         // right strip and on the caption row under a top strip: drawn here,
         // where no panel clips them.
-        if self.own_caption && (self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0) {
+        if self.chrome.own_caption && (self.geo.strip_inset[1] > 0.0 || self.geo.strip_inset[2] > 0.0) {
             let row = self.caption_buttons_row(ctx);
             let modal = self.modal_up;
             let area = egui::Area::new(egui::Id::new("fv_caption_buttons")).order(egui::Order::Foreground).fixed_pos(row.min).constrain(false).fade_in(false).show(ctx, |ui| {

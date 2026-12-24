@@ -586,9 +586,9 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     if let Some(m) = lang_report {
         app.status = m;
     }
-    app.own_caption = own_caption;
-    app.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
-    app.splash_until = Some(2.0);
+    app.chrome.own_caption = own_caption;
+    app.chrome.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
+    app.chrome.splash_until = Some(2.0);
     app.print.fonts = fonts;
     let c = ctx.clone();
     app.instance = inst_dir.and_then(|d| instance::serve(d, move || c.request_repaint()));
@@ -999,17 +999,17 @@ impl App {
         // No document: the bar keeps the fields it last showed.
         let lang = i18n::language();
         if let Some(s) = self.cursor_status() {
-            self.status_fields = s;
-            self.status_lang = lang.clone();
-        } else if self.status_lang != lang {
+            self.chrome.status_fields = s;
+            self.chrome.status_lang = lang.clone();
+        } else if self.chrome.status_lang != lang {
             // The language changed with no record to remake the fields from: the labels follow, the old values go.
-            for f in &mut self.status_fields {
+            for f in &mut self.chrome.status_fields {
                 f.label = f.kind.label(false);
                 f.value.clear();
             }
-            self.status_lang = lang;
+            self.chrome.status_lang = lang;
         }
-        let fields = self.status_fields.clone();
+        let fields = self.chrome.status_fields.clone();
         let r = ui.max_rect();
         let painter = ui.painter();
         // Flat: the window colour under a 1 pt `line` on top.
@@ -1020,7 +1020,7 @@ impl App {
         let maximised = ui.ctx().input(|i| i.viewport().maximized.unwrap_or(false));
         let room = status_room(r.right(), maximised);
         // A field per shown visor; a kind switched off in the configuration menu leaves no gap.
-        let shown: Vec<&crate::statusbar::StatusField> = fields.iter().filter(|f| !self.status_hidden[f.kind.index()]).collect();
+        let shown: Vec<&crate::statusbar::StatusField> = fields.iter().filter(|f| !self.chrome.status_hidden[f.kind.index()]).collect();
         let measure = |t: &str, f: &egui::FontId| if t.is_empty() { 0.0 } else { ui.fonts(|fo| fo.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x) };
         let space = measure(" ", &label_font);
         let widths: Vec<f32> = shown.iter().map(|f| measure(&f.label, &label_font) + if f.value.is_empty() { 0.0 } else { space + measure(&f.value, &value_font) }).collect();
@@ -1060,7 +1060,7 @@ impl App {
         let bar = ui.allocate_rect(r, egui::Sense::click());
         if bar.secondary_clicked() {
             if let Some(at) = bar.interact_pointer_pos() {
-                self.status_menu = Some((at, ui.ctx().cumulative_pass_nr()));
+                self.chrome.status_menu = Some((at, ui.ctx().cumulative_pass_nr()));
             }
         }
         self.status_config_menu(ui.ctx(), &fields);
@@ -1073,7 +1073,7 @@ impl App {
     /// toggles it and the menu stays; Esc or a press outside closes it. Opened upward from the point when it would run
     /// past the bottom.
     fn status_config_menu(&mut self, ctx: &egui::Context, fields: &[crate::statusbar::StatusField]) {
-        let Some((at, opened)) = self.status_menu else { return };
+        let Some((at, opened)) = self.chrome.status_menu else { return };
         let id = egui::Id::new("fv_status_menu");
         let pos = crate::popmenu::menu_pos(ctx, id, at, None);
         let mut toggle = None;
@@ -1084,7 +1084,7 @@ impl App {
                     for kind in crate::statusbar::FieldKind::ALL {
                         let label = kind.label(true);
                         let value = fields.iter().find(|f| f.kind == kind).map(|f| f.value.as_str()).filter(|v| !v.is_empty());
-                        let shown = !self.status_hidden[kind.index()];
+                        let shown = !self.chrome.status_hidden[kind.index()];
                         if crate::popmenu::mark_item_keys(ui, &label, value, true, shown.then_some("✓"), false).clicked() {
                             toggle = Some(kind.index());
                         }
@@ -1093,12 +1093,12 @@ impl App {
             })
         });
         if let Some(i) = toggle {
-            self.status_hidden[i] = !self.status_hidden[i];
+            self.chrome.status_hidden[i] = !self.chrome.status_hidden[i];
         }
         let fresh = ctx.cumulative_pass_nr() == opened;
         let away = ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|q| !area.response.rect.contains(q)));
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) || (away && !fresh) {
-            self.status_menu = None;
+            self.chrome.status_menu = None;
         }
     }
 
@@ -1112,7 +1112,7 @@ impl App {
         let Some(native) = ctx.input(|i| i.viewport().native_pixels_per_point) else { return };
         follow_monitor(DEVICE_PIXELS, ctx, native);
         if DEVICE_PIXELS {
-            if let Some(r) = self.placement_px.take() {
+            if let Some(r) = self.chrome.placement_px.take() {
                 let ppp = ctx.pixels_per_point();
                 // Moved first: a move onto a monitor of another dpi resizes
                 // the window by Windows' suggestion.
@@ -1120,8 +1120,8 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(r.size() / ppp));
             }
         }
-        if self.min_size_ppp != native {
-            self.min_size_ppp = native;
+        if self.chrome.min_size_ppp != native {
+            self.chrome.min_size_ppp = native;
             ctx.send_viewport_cmd(egui::ViewportCommand::MinInnerSize(egui::Vec2::from(min_visible_at(dpi::dpi())) / ctx.pixels_per_point()));
         }
     }
@@ -1136,7 +1136,7 @@ impl App {
         }
         let screen = ctx.screen_rect();
         let Some(p) = ctx.input(|i| i.pointer.hover_pos()) else { return };
-        let dir = resize_dir_at(self.own_caption, self.geo.status_grip, screen, p);
+        let dir = resize_dir_at(self.chrome.own_caption, self.geo.status_grip, screen, p);
         let Some(dir) = dir else { return };
         ctx.set_cursor_icon(match dir {
             D::North | D::South => egui::CursorIcon::ResizeVertical,
@@ -1154,11 +1154,11 @@ impl App {
     fn status_toast(&mut self, ctx: &egui::Context) {
         const SHOW_S: f64 = 4.0;
         let now = ctx.input(|i| i.time);
-        if self.toast.0 != self.status {
-            self.toast = (self.status.clone(), now);
+        if self.chrome.toast.0 != self.status {
+            self.chrome.toast = (self.status.clone(), now);
         }
-        let age = now - self.toast.1;
-        if self.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
+        let age = now - self.chrome.toast.1;
+        if self.chrome.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
             return;
         }
         let screen = ctx.screen_rect();
@@ -1169,7 +1169,7 @@ impl App {
             .fixed_pos(screen.right_bottom() - egui::vec2(12.0, 34.0))
             .show(ctx, |ui| {
                 egui::Frame::popup(ui.style()).show(ui, |ui| {
-                    ui.label(egui::RichText::new(&self.toast.0).small());
+                    ui.label(egui::RichText::new(&self.chrome.toast.0).small());
                 });
             });
         ctx.request_repaint_after(std::time::Duration::from_secs_f64(SHOW_S - age));
@@ -1207,7 +1207,7 @@ fn startup_args(args: impl Iterator<Item = String>) -> StartupArgs {
 impl eframe::App for App {
     fn raw_input_hook(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
         device_screen(ctx, raw);
-        if self.own_caption {
+        if self.chrome.own_caption {
             winframe::inset_screen(raw, ctx.zoom_factor());
         }
         winkeys::filter(ctx, raw);
@@ -1228,7 +1228,7 @@ impl eframe::App for App {
         #[cfg(windows)]
         {
             minsize::install_on(_frame);
-            if self.own_caption {
+            if self.chrome.own_caption {
                 winframe::install_on(_frame, ctx);
             }
             printq::set_app(self);
@@ -1252,9 +1252,9 @@ impl App {
     /// at (965, 496) on a 2560 × 1440 screen with a 48 px taskbar),
     /// destroyed by its timer after 2000 ms. Its picture is drawn.
     fn splash(&mut self, ctx: &egui::Context) {
-        let Some(until) = self.splash_until else { return };
+        let Some(until) = self.chrome.splash_until else { return };
         if ctx.input(|i| i.time) > until {
-            self.splash_until = None;
+            self.chrome.splash_until = None;
             return;
         }
         // The picture is static: one wake, at the end, destroys it (the 2 s timer). A
@@ -1315,7 +1315,7 @@ impl App {
         self.device_pixels(ctx);
         // The title row (`ribbon::caption_h`) is ours only with our own caption: set first so nothing in the frame
         // sees the previous frame's kind.
-        ribbon::set_title_row(self.own_caption);
+        ribbon::set_title_row(self.chrome.own_caption);
         sysdlg::set_wake(ctx);
         self.poll_sysdlg(ctx);
         self.open_requested_folder();
@@ -1333,9 +1333,9 @@ impl App {
             Some(d) => format!("{} - {}", app::APP_TITLE, d.title()),
             None => app::APP_TITLE.to_string(),
         };
-        if self.window_title != title {
+        if self.chrome.window_title != title {
             ctx.send_viewport_cmd(egui::ViewportCommand::Title(title.clone()));
-            self.window_title = title;
+            self.chrome.window_title = title;
         }
         let dropped: Vec<std::path::PathBuf> = ctx.input(|i| i.raw.dropped_files.iter().filter_map(|f| f.path.clone()).collect());
         for f in dropped {
@@ -1360,7 +1360,7 @@ impl App {
         // list's ▾): a press on the ribbon or the status bar leaves it there (#186). Only a control of the frame itself
         // (the background layer): a dialog's control that lies over such a control (a scrolled dialog over the ▾) is no
         // frame control, and would lose the focus to the modal rule below (#460).
-        self.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.geo.focus_other.iter().any(|q| q.contains(r.rect.center()))));
+        self.chrome.key_owner = ctx.memory(|m| m.focused()).filter(|f| ctx.read_response(*f).is_some_and(|r| r.layer_id.order == egui::Order::Background && self.geo.focus_other.iter().any(|q| q.contains(r.rect.center()))));
         self.geo.keep_focus_rects.clear();
         self.geo.focus_other.clear();
         let panes = self.pane_keys();
@@ -1370,20 +1370,20 @@ impl App {
         // hands the focus to its view (a pane's or a window's focus is the
         // view's after the dialog; copy asks the focus window).
         if was_modal && !self.modal_up {
-            self.copy_focus = app::CopyFocus::View;
+            self.chrome.copy_focus = app::CopyFocus::View;
         }
         // An MDI activation — a document picked from the ▾ list, opened or
         // closed — focuses the activated child's view (a document's tab, the
         // list's pick, an Open). A system file dialog closed unanswered
         // leaves the focus where it was (Ctrl+O, Esc).
         let doc = self.active_doc().map(|d| d.serial);
-        if doc != self.focus_doc {
-            self.copy_focus = app::CopyFocus::View;
+        if doc != self.chrome.focus_doc {
+            self.chrome.copy_focus = app::CopyFocus::View;
         }
-        self.focus_doc = doc;
+        self.chrome.focus_doc = doc;
         if self.modal_up {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
-            self.keytips.exit();
+            self.chrome.keytips.exit();
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
             // Print preview swaps the main accelerators for its own.
             self.handle_keys(ctx);
@@ -1710,7 +1710,7 @@ mod window_tests {
     fn demo(cmds: &[app::Command]) -> App {
         let mut app = App::new();
         // Our own title bar, as the program runs (`FV_SYSTEM_TITLEBAR=1`: the system's, no row of ours).
-        app.own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
+        app.chrome.own_caption = std::env::var_os("FV_SYSTEM_TITLEBAR").is_none();
         app.dispatch(app::Command::Demo);
         for c in cmds {
             app.dispatch(c.clone());
@@ -1849,7 +1849,7 @@ mod window_tests {
     fn the_size_grip_resizes_only_while_no_dialog_is_up() {
         let resizes = |dialog: bool| {
             let mut w = Win::new();
-            w.app.own_caption = false;
+            w.app.chrome.own_caption = false;
             w.idle(3);
             if dialog {
                 w.app.color_dialog = Some(egui::Color32::RED);
@@ -2040,7 +2040,7 @@ mod window_tests {
         let ctx = egui::Context::default();
         device_options(&ctx, Some(1.25));
         let mut app = App::new();
-        app.placement_px = Some(Rect::from_min_size(Pos2::new(2600.0, 40.0), Vec2::new(1906.0, 1016.0)));
+        app.chrome.placement_px = Some(Rect::from_min_size(Pos2::new(2600.0, 40.0), Vec2::new(1906.0, 1016.0)));
         let ppp = device_zoom(1.25) * 1.5;
         let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1906.0, 1016.0) / ppp)), ..Default::default() };
         raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
@@ -2049,7 +2049,7 @@ mod window_tests {
         let size = cmds.iter().find_map(|c| if let egui::ViewportCommand::InnerSize(s) = c { Some(*s * ppp) } else { None }).expect("the size sent");
         let at = cmds.iter().find_map(|c| if let egui::ViewportCommand::OuterPosition(p) = c { Some(p.to_vec2() * ppp) } else { None }).expect("the position sent");
         assert!((size - Vec2::new(1906.0, 1016.0)).length() < 0.01 && (at - Vec2::new(2600.0, 40.0)).length() < 0.01, "{size:?} at {at:?}");
-        assert!(app.placement_px.is_none(), "once");
+        assert!(app.chrome.placement_px.is_none(), "once");
     }
 
     /// The saved placement is kept for the first frame only where device
@@ -2177,23 +2177,23 @@ mod window_tests {
         let size = Vec2::new(1320.0, 860.0);
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         let menu_open = |app: &App, ctx: &egui::Context| {
-            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let (bar, ..) = app.chrome.kt_bar.expect("the application button was drawn");
             let state = egui::menu::BarState::load(ctx, bar);
             let root: &Option<egui::menu::MenuRoot> = &state;
             root.is_some()
         };
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::Tabs));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::Tabs));
         assert!(app.geo.kt_rects.iter().any(|(t, r, _)| *t == keytips::Target::AppButton && r.width() > 0.0));
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
         assert!(menu_open(&app, &ctx), "«F» opens the application menu");
         assert!(app.geo.kt_rects.iter().any(|(t, ..)| *t == keytips::Target::PrintMain), "its rows carry keytips: {:?}", app.geo.kt_rects);
         frames(&mut app, &ctx, size, vec![key(egui::Key::Escape), vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::Tabs));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::Tabs));
         assert!(!menu_open(&app, &ctx), "Esc closes it");
         frames(&mut app, &ctx, size, vec![key(egui::Key::Escape), vec![]]);
-        assert!(!app.keytips.shown());
+        assert!(!app.chrome.keytips.shown());
     }
 
     /// #318: the «?» button is gone; the key tip «A» it had no longer exists, and pressing «A» after F10 opens nothing.
@@ -2480,7 +2480,7 @@ mod window_tests {
         frames(&mut app, &ctx, size, vec![vec![]; 3]);
         let window = painted(&mut app);
         clean("window", &texts(&window).join("\n"));
-        assert_eq!(app.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
+        assert_eq!(app.chrome.window_title, format!("CASTOR - {}", app.active_doc().unwrap().title()));
         // The status bar draws the message («Готово») at its right end, in the bar and not in a pane of its own.
         let bar = egui::containers::panel::PanelState::load(&ctx, egui::Id::new("status")).expect("the status bar").rect;
         let ready = window.iter().find(|(t, _)| t == "Готово").expect("«Готово» drawn");
@@ -2505,10 +2505,10 @@ mod window_tests {
         let key = |key| vec![egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }];
         frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
         frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu));
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu));
         frames(&mut app, &ctx, size, vec![key(egui::Key::X), vec![], vec![]]);
         assert!(!app.show_about);
-        assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
+        assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu), "«X» shows the page and stays in the menu's level");
         frames(&mut app, &ctx, size, vec![key(egui::Key::B), vec![], vec![]]);
         assert!(app.show_about, "the About box opened");
     }
@@ -2525,7 +2525,7 @@ mod window_tests {
             let ctx = egui::Context::default();
             frames(&mut app, &ctx, size, vec![vec![], key(egui::Key::F10), vec![]]);
             frames(&mut app, &ctx, size, vec![key(egui::Key::F), vec![], vec![]]);
-            assert_eq!(app.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
+            assert_eq!(app.chrome.keytips.level, Some(keytips::Level::AppMenu), "{name}: the menu level");
             let docs = app.docs.len();
             frames(&mut app, &ctx, size, vec![key(letter), vec![]]);
             let ran = match name {
@@ -2535,11 +2535,11 @@ mod window_tests {
                 _ => app.docs.len() + 1 == docs,
             };
             assert!(ran, "{name}: its letter ran the command");
-            let (bar, ..) = app.kt_bar.expect("the application button was drawn");
+            let (bar, ..) = app.chrome.kt_bar.expect("the application button was drawn");
             let state = egui::menu::BarState::load(&ctx, bar);
             let root: &Option<egui::menu::MenuRoot> = &state;
             assert!(root.is_none(), "{name}: the menu closed");
-            assert!(!app.keytips.shown(), "{name}: the keytips are gone");
+            assert!(!app.chrome.keytips.shown(), "{name}: the keytips are gone");
         }
     }
 
@@ -3231,7 +3231,7 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let [w, h] = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             assert_eq!(app.geo.mdi_area.width(), want, "dpi {dpi}: {:?}", app.geo.mdi_area);
@@ -3250,7 +3250,7 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let [w, h] = first_run_client([1000.0, 566.0], dpi);
             frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
             let got = (app.geo.mdi_area.width(), app.geo.mdi_area.height());
@@ -3271,7 +3271,7 @@ mod window_tests {
             dpi::set(dpi);
             let ctx = egui::Context::default();
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let first = first_run_client(work, dpi);
             frames(&mut app, &ctx, Vec2::new(first[0], first[1]), vec![vec![]; 4]);
             for _ in 0..4 {
@@ -3404,16 +3404,16 @@ mod window_tests {
         let toolbar = Pos2::new(win.right() - 12.0, win.center().y);
         let caption = Pos2::new(win.left() + 60.0, win.top() + 10.0);
         w.press(egui::PointerButton::Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
         for (what, p) in [("tab strip", tab), ("toolbar", toolbar)] {
             w.press(egui::PointerButton::Primary, p, p);
-            assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "{what}: the press leaves the focus on the pane");
+            assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "{what}: the press leaves the focus on the pane");
         }
         // The same from the view's focus: the window's caption takes it.
         w.press(egui::PointerButton::Primary, free, free);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.press(egui::PointerButton::Primary, caption, caption);
-        assert_ne!(w.app.copy_focus, app::CopyFocus::View);
+        assert_ne!(w.app.chrome.copy_focus, app::CopyFocus::View);
     }
 
     /// A docked pane's caption drag floats it once the pointer is past the
@@ -3818,12 +3818,12 @@ mod window_tests {
             w.run(vec![ev(false)]);
         };
         press(&mut w, canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(90);
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "the focus in the pane keeps it out");
         press(&mut w, away);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.idle(30);
         assert!(!w.app.dock.docks[PaneId::VECTOR].out && w.app.dock.docks[PaneId::VECTOR].slide == 0.0, "the focus gone, it slid back");
     }
@@ -3852,7 +3852,7 @@ mod window_tests {
         w.idle(2);
         w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(2);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "the focus left the hidden pane");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "the focus left the hidden pane");
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "the hover slid it out");
@@ -4021,7 +4021,7 @@ mod window_tests {
         let screen = Vec2::new(1320.0, 860.0);
         for edge in [Edge::Right, Edge::Top] {
             let mut w = Win::new();
-            w.app.own_caption = true;
+            w.app.chrome.own_caption = true;
             w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
             w.app.dock.docks[PaneId::VECTOR].pin();
             w.idle(3);
@@ -4049,7 +4049,7 @@ mod window_tests {
         use docking::{Edge, Spot};
         let screen = Vec2::new(1320.0, 860.0);
         let mut w = Win::new();
-        w.app.own_caption = true;
+        w.app.chrome.own_caption = true;
         w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge: Edge::Right, outer: true };
         w.app.dock.docks[PaneId::VECTOR].pin();
         w.idle(3);
@@ -4082,7 +4082,7 @@ mod window_tests {
         for d in [96u32, 158] {
             dpi::set(d);
             let mut w = Win::new();
-            w.app.own_caption = true;
+            w.app.chrome.own_caption = true;
             w.idle(3);
             let cap = ribbon::caption_h();
             let cmds = |w: &mut Win, frames: Vec<Vec<egui::Event>>| {
@@ -4315,7 +4315,7 @@ mod window_tests {
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "out on the press");
         w.run(vec![ev(false)]);
         w.idle(14);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR));
         let before = b1(&w);
         w.key(egui::Key::ArrowRight);
         assert_eq!(b1(&w), before, "the pane has the keys");
@@ -4333,11 +4333,11 @@ mod window_tests {
         let mut w = Win::new();
         let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram");
         w.press(egui::PointerButton::Primary, freq.center(), freq.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY));
         w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Tab(PaneId::VECTOR);
         w.idle(3);
         assert_eq!(w.app.dock.docks.host(PaneId::FREQUENCY), PaneId::VECTOR);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY), "still shown: the focus stays");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::FREQUENCY), "still shown: the focus stays");
     }
 
     /// Two slid-out groups over one another: a press goes to the one on
@@ -4366,7 +4366,7 @@ mod window_tests {
         let over = canvas(&w, app::PaneId::VECTOR).expect("the vector diagram").intersect(canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram"));
         assert!(over.is_positive(), "they overlap");
         w.press(egui::PointerButton::Primary, over.center(), over.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "the one on top");
     }
 
     /// Presses inside a slid-out pane stay in it: its property grid holds it
@@ -4390,7 +4390,7 @@ mod window_tests {
         assert!(g1 > g0, "its grid drawn");
         let grid = w.app.geo.pane_grid[g0].1;
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Grid(app::PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Grid(app::PaneId::CIRCLE));
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(60);
         assert!(w.app.dock.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
@@ -4411,7 +4411,7 @@ mod window_tests {
             .find(|&q| area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
             .expect("a point of the pane, off its diagram, over the frequency diagram");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
         // Over the view: the frequency diagram on the left edge, the pane over the view.
         let mut w = Win::new();
         w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
@@ -4425,13 +4425,13 @@ mod window_tests {
         let view = w.app.geo.view_rects.expect("the view").0;
         let canvas = own.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector diagram");
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         let off = (0..200)
             .flat_map(|i| (0..200).map(move |j| Pos2::new(area.left() + area.width() * i as f32 / 200.0, area.top() + area.height() * j as f32 / 200.0)))
             .find(|&q| view.contains(q) && area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
             .expect("a point of the pane, off its diagram, over the view");
         w.press(egui::PointerButton::Primary, off, off);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
     }
 
     /// The focus leaves a standalone pane that closes (#77; the frequency diagram's
@@ -4446,20 +4446,20 @@ mod window_tests {
         let mut w = Win::new();
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
         // A focused property grid, in a pane of its own.
         let mut w = Win::new();
         w.app.dock.docks = docking::Docks::default();
         w.idle(3);
         let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
         w.app.dispatch(Command::TogglePane(Pane::Differential));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the grid's pane closed");
         // The view's keys work again without a press in it.
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
@@ -4484,7 +4484,7 @@ mod window_tests {
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
         assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE), "the next tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the hidden pane keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the hidden pane keeps the focus");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), before, "the view's keys stay dead");
@@ -4496,10 +4496,10 @@ mod window_tests {
         let mut w = Win::new();
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Vector));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
         // A property grid, the whole group hidden: the grid's window keeps it and copy takes the document alone.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
@@ -4507,19 +4507,19 @@ mod window_tests {
         w.idle(3);
         let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
         for p in [Pane::Circle, Pane::Vector, Pane::Differential] {
             w.app.dispatch(Command::TogglePane(p));
         }
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the group is gone, the grid's window keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the group is gone, the grid's window keeps the focus");
         w.app.dispatch(Command::Copy);
         assert_eq!(w.app.clip.picture(), None);
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // Shown again, the same window: the focus is still on it.
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
     }
 
     /// The same through the pane's caption «×» (#77): the press on the
@@ -4537,11 +4537,11 @@ mod window_tests {
         let mut w = Win::new();
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
         w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
         let at = close_button(&w, PaneId::FREQUENCY, canvas.top());
         w.press(egui::PointerButton::Primary, at, at);
         assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the caption button closed the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the diagram's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4551,11 +4551,11 @@ mod window_tests {
         w.idle(3);
         let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
         w.press(egui::PointerButton::Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::DIFFERENTIAL));
         let at = close_button(&w, PaneId::DIFFERENTIAL, grid.top());
         w.press(egui::PointerButton::Primary, at, at);
         assert!(!w.app.panes.visible(PaneId::DIFFERENTIAL), "the caption button closed the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the grid's pane closed");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the grid's pane closed");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4577,14 +4577,14 @@ mod window_tests {
         let at = caption(&w);
         w.press(Secondary, at, at);
         assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY), "the right-click gave the pane the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY), "the right-click gave the pane the focus");
         for _ in 0..5 {
             w.key(egui::Key::ArrowDown);
         }
         w.key(egui::Key::Enter);
         w.idle(3);
         assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the menu hid the pane");
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the menu's «Сховати»");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the menu's «Сховати»");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4592,10 +4592,10 @@ mod window_tests {
         let mut w = Win::new();
         let at = caption(&w);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::FREQUENCY));
         w.app.dispatch(Command::TogglePane(Pane::Frequency));
         w.idle(3);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the ribbon toggle");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the ribbon toggle");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_ne!(w.view_state(), before, "the arrow key reaches the view");
@@ -4624,7 +4624,7 @@ mod window_tests {
             // the focus the press gave sits on the group's window.
             assert!(w.app.dock.docks[PaneId::VECTOR].out, "{edge:?}: the group stays slid out");
             assert!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)).is_some_and(|p| p != PaneId::VECTOR), "{edge:?}: another tab in front");
-            assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "{edge:?}");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "{edge:?}");
         }
     }
 
@@ -4707,7 +4707,7 @@ mod window_tests {
             for close in [false, true] {
                 let case = format!("{edge:?} close={close}");
                 let mut w = Win::new();
-                w.app.own_caption = true;
+                w.app.chrome.own_caption = true;
                 w.app.dock.docks[PaneId::VECTOR].spot = Spot::Edge { edge, outer: true };
                 w.app.dock.docks[PaneId::VECTOR].pin();
                 w.idle(3);
@@ -4801,11 +4801,11 @@ mod window_tests {
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
         w.press(egui::PointerButton::Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR));
         w.app.dispatch(Command::TogglePane(Pane::Circle));
         w.idle(3);
         assert!(!w.app.panes.visible(PaneId::CIRCLE));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane keeps the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane keeps the focus");
     }
 
     /// A press on a menu or other popup over a pane gives that pane no
@@ -4829,7 +4829,7 @@ mod window_tests {
                 app.frame_ui(ctx);
             });
         }
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View, "the popup took the press");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "the popup took the press");
     }
 
     /// The focus belongs to the window pressed — the slid-out pane over a
@@ -4859,13 +4859,13 @@ mod window_tests {
         let at = over.center();
         // Pressed there while out: the vector diagram's.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::VECTOR), Some(PaneId::VECTOR)));
+        assert_eq!((w.app.chrome.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::VECTOR), Some(PaneId::VECTOR)));
         press(&mut w, away);
         w.idle(30);
         assert!(!w.app.dock.docks[PaneId::VECTOR].out, "the focus in the view: back");
         // Pressed there while in: the frequency diagram's; out again, away, it slides back.
         press(&mut w, at);
-        assert_eq!((w.app.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.dock.docks.host(PaneId::FREQUENCY))));
+        assert_eq!((w.app.chrome.copy_focus, w.app.focus_group()), (app::CopyFocus::Diagram(app::PaneId::FREQUENCY), Some(w.app.dock.docks.host(PaneId::FREQUENCY))));
         w.run(vec![egui::Event::PointerMoved(on)]);
         w.idle(30);
         assert!(w.app.dock.docks[PaneId::VECTOR].out && w.app.geo.dock_areas.at(PaneId::VECTOR).is_some_and(|a| a.contains(at)));
@@ -5264,9 +5264,9 @@ mod window_tests {
                 w.app.dispatch(app::Command::HidePane(p));
             }
         }
-        w.app.copy_focus = CopyFocus::Pane(PaneId::VECTOR);
+        w.app.chrome.copy_focus = CopyFocus::Pane(PaneId::VECTOR);
         w.app.close_pane(PaneId::VECTOR);
-        assert_eq!(w.app.copy_focus, CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View);
     }
 
     /// #124: a double-click on a tab of a docked group's strip floats that
@@ -5294,7 +5294,7 @@ mod window_tests {
         w.run(vec![ev(at, true), ev(at, false)]);
         w.idle(3);
         assert_eq!((w.app.dock.docks[PaneId::CIRCLE].place, w.app.dock.docks[PaneId::VECTOR].place), (Place::Floating, Place::Docked), "the double-clicked tab floats alone");
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the floated pane's window");
         // On the front tab: the group's own pane floats, the next tab takes the group.
         let mut w = Win::new();
         w.idle(2);
@@ -5463,7 +5463,7 @@ mod window_tests {
         assert!((rc.width() - 437.0).abs() < 8.0, "docked at the group's width: {rc:?}");
         assert!(rc.left() >= rd.right() - 1.0, "outside the differential diagram's block: {rc:?} {rd:?}");
         assert_eq!(c.spot, Spot::Edge { edge: docking::Edge::Right, outer: true });
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::CIRCLE), "the focus is the docked pane's window");
         // The floating rest's caption double-click joins the docked pane as a tab.
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].spot, Spot::Tab(PaneId::CIRCLE));
         let win = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("floating");
@@ -6133,12 +6133,12 @@ mod window_tests {
         let d = w.app.active_doc_mut().unwrap();
         d.v_shown = [true, false, false];
         w.idle(3);
-        assert!(w.app.status_fields.iter().any(|f| f.label.starts_with("Верт. візор 1")), "{:?}", w.app.status_fields);
+        assert!(w.app.chrome.status_fields.iter().any(|f| f.label.starts_with("Верт. візор 1")), "{:?}", w.app.chrome.status_fields);
         w.app.docs.clear();
         w.app.active = None;
         i18n::set_language("en");
         w.idle(3);
-        let f = &w.app.status_fields;
+        let f = &w.app.chrome.status_fields;
         assert!(!f.is_empty() && f.iter().all(|f| f.value.is_empty()), "values dropped");
         assert!(f.iter().any(|f| f.label.starts_with("Vert. visor 1")), "{f:?}");
     }
@@ -6163,7 +6163,7 @@ mod window_tests {
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.press(egui::PointerButton::Secondary, at, at);
         w.idle(2);
-        assert!(w.app.status_menu.is_some());
+        assert!(w.app.chrome.status_menu.is_some());
         let none_of = |w: &Win| w.app.plane(PaneId::CIRCLE).library.blocks[0].name.clone();
         for lang in ["uk", "en", "uk", "en"] {
             assert!(w.app.set_interface_language(lang));
@@ -6177,14 +6177,14 @@ mod window_tests {
                 assert!(texts.contains(&text), "{lang}: {what} {text:?} in {texts:?}");
             }
             let label = i18n::tr_args("status-v-visor", &[("n", 1.into())]);
-            assert!(w.app.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.status_fields);
+            assert!(w.app.chrome.status_fields.iter().any(|f| f.label == label), "{lang}: the status label {label:?} in {:?}", w.app.chrome.status_fields);
             assert_eq!(none_of(&w), i18n::tr("block-none"), "{lang}: the block list's first entry");
             assert_eq!(w.app.plane(PaneId::CIRCLE).library.blocks[1].name, crate::app::bundled_library(lang).for_dimension(fvb_core::Dimension::Ohm).blocks[0].name, "{lang}: the first block");
         }
         // The texts of the other language are gone: no Ukrainian ribbon label under English.
         assert!(!painted_texts(&mut w).iter().any(|t| *t == "Файл"));
         // A dialog's title follows the switch too: the Settings dialog, open across uk -> en -> uk.
-        w.app.status_menu = None;
+        w.app.chrome.status_menu = None;
         w.app.dispatch(app::Command::Settings);
         w.idle(3);
         for lang in ["uk", "en", "uk"] {
@@ -6342,7 +6342,7 @@ mod window_tests {
         assert!((first.1 - 18.0).abs() <= 1.5, "the first label 18 in (the glyph's own bearing): {}", first.1);
         // Hiding the vertical interval closes its gap.
         let before = texts[at("Г. візор 1:")].1;
-        w.app.status_hidden[crate::statusbar::FieldKind::VInterval.index()] = true;
+        w.app.chrome.status_hidden[crate::statusbar::FieldKind::VInterval.index()] = true;
         let (_, texts) = paint(&mut w);
         let after = texts.iter().find(|t| t.0.starts_with("Г. візор 1:")).unwrap().1;
         assert!(after < before - 50.0, "{before} -> {after}");
@@ -6362,25 +6362,25 @@ mod window_tests {
         let at = Pos2::new(300.0, 860.0 - 8.0);
         w.press(Secondary, at, at);
         w.idle(2);
-        assert!(w.app.status_menu.is_some());
+        assert!(w.app.chrome.status_menu.is_some());
         let menu = w.ctx.memory(|m| m.area_rect(egui::Id::new("fv_status_menu"))).expect("the menu shown");
         assert!((menu.bottom() - at.y).abs() <= 0.5, "opened upward from the point");
         // The title band, then seven 22-high rows: the fourth is the vertical interval.
         let row = Pos2::new(menu.center().x, menu.top() + 3.0 + 19.0 + 3.0 * 22.0 + 11.0);
         w.press(Primary, row, row);
-        assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
-        assert!(w.app.status_menu.is_some(), "the menu stays");
+        assert_eq!(w.app.chrome.status_hidden, [false, false, false, true, false, false, false]);
+        assert!(w.app.chrome.status_menu.is_some(), "the menu stays");
         w.key(egui::Key::Escape);
-        assert!(w.app.status_menu.is_none());
+        assert!(w.app.chrome.status_menu.is_none());
         // Restored from the new key (its writing is `statusbar`'s test); the older key still reads.
-        w.app.status_hidden = [false; 7];
+        w.app.chrome.status_hidden = [false; 7];
         w.app.store.view.insert("Workspace/StatusBar/HiddenFields".into(), "vi".into());
         w.app.restore_workspace();
-        assert_eq!(w.app.status_hidden, [false, false, false, true, false, false, false]);
+        assert_eq!(w.app.chrome.status_hidden, [false, false, false, true, false, false, false]);
         w.app.store.view.remove("Workspace/StatusBar/HiddenFields");
         w.app.store.view.insert("Workspace/StatusBar/Hidden".into(), "32838".into());
         w.app.restore_workspace();
-        assert_eq!(w.app.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
+        assert_eq!(w.app.chrome.status_hidden, [true; 7], "an old file: the six panes hidden hides every field");
     }
 
     /// Opening «Швидкий аналіз» and leaving it with Esc does not mark
@@ -6707,13 +6707,13 @@ mod window_tests {
         // Focus the vector diagram.
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).expect("the vector pane").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR));
         w.app.dispatch(app::Command::Copy);
         assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)));
         assert_eq!(w.app.clip.get(), None, "a diagram copy leaves no document");
         // Back to the view.
         w.press(Primary, stats, stats);
-        assert_eq!(w.app.copy_focus, app::CopyFocus::View);
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View);
         w.app.dispatch(app::Command::Copy);
         assert!(w.app.clip.get().is_some());
         // The circle diagram's property grid: the document, no picture.
@@ -6722,14 +6722,14 @@ mod window_tests {
         let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         let at = grid.center();
         w.press(Primary, at, at);
-        assert!(matches!(w.app.copy_focus, app::CopyFocus::Grid(_)), "{:?}", w.app.copy_focus);
+        assert!(matches!(w.app.chrome.copy_focus, app::CopyFocus::Grid(_)), "{:?}", w.app.chrome.copy_focus);
         w.app.dispatch(app::Command::Copy);
         assert_eq!(w.app.clip.picture(), None, "no picture with the grid focused");
         assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
         // A press in the diagram below the grid gives the pane the focus.
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));
     }
 
     /// A press on a pane's tab — the front one's too, with either button —
@@ -6746,27 +6746,27 @@ mod window_tests {
         w.idle(3);
         let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
         w.press(Primary, grid.center(), grid.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE));
         let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
         assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::VECTOR), "the tab came to the front");
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane holds the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the shown pane holds the focus");
         // Copy now takes the shown pane's diagram, not the hidden grid's document.
         w.app.dispatch(Command::Copy);
         assert!(w.app.clip.picture().is_some() && w.app.clip.get().is_none(), "the vector diagram's picture alone");
         // The front tab, pressed while a diagram of the group holds the focus.
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let at = tab(&w, PaneId::VECTOR);
         w.press(Primary, at, at);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the front tab too");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the front tab too");
         // A right press activates the tab and gives the pane the focus.
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         let at = tab(&w, PaneId::CIRCLE);
         w.press(Secondary, at, at);
         assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), Some(PaneId::CIRCLE));
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the right press");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the right press");
     }
 
     /// Every dialog is modal, and the frame it gives the activation back to
@@ -6778,15 +6778,15 @@ mod window_tests {
         use app::CopyFocus;
         for before in [CopyFocus::Diagram(app::PaneId::VECTOR), CopyFocus::Grid(app::PaneId::CIRCLE), CopyFocus::Pane(app::PaneId::VECTOR), CopyFocus::Other] {
             let mut w = Win::new();
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.color_dialog = Some(egui::Color32::RED);
             w.idle(3);
             assert!(w.app.modal_up);
-            assert_eq!(w.app.copy_focus, before, "{before:?}: while the dialog is up it is the dialog's, not changed");
+            assert_eq!(w.app.chrome.copy_focus, before, "{before:?}: while the dialog is up it is the dialog's, not changed");
             w.app.color_dialog = None;
             w.idle(3);
             assert!(!w.app.modal_up);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: the dialog closed");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: the dialog closed");
             let at = w.view_state();
             w.key(egui::Key::ArrowRight);
             assert_ne!(w.view_state(), at, "{before:?}: the view's keys work again");
@@ -6806,14 +6806,14 @@ mod window_tests {
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         let focus_diagram = |w: &mut Win| {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         };
         // The tab list's button at the strip's right end.
         let strip = w.app.geo.mdi_strips[0];
         let list = Pos2::new(strip.right() - 10.0, strip.center().y);
         focus_diagram(&mut w);
         w.press(Primary, list, list);
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the tab list's button");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the tab list's button");
         // Copy asks that window: no diagram, the view's picture and the document.
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         w.app.dispatch(app::Command::Copy);
@@ -6826,7 +6826,7 @@ mod window_tests {
         let tab = w.app.geo.doc_tab_rects[0].center();
         focus_diagram(&mut w);
         w.press(Primary, tab, tab);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the document's tab");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the document's tab");
         // The merge bar after a paste: the combo box and the two buttons that are enabled.
         let mut w = Win::new();
         w.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
@@ -6838,9 +6838,9 @@ mod window_tests {
         assert_eq!(controls.len(), 4, "the method combo, «Синхронізація», «Об’єднати», the tab list's button: {controls:?}");
         // (The last one is the tab list's; «Об’єднати» takes the bar away.)
         for r in controls.into_iter().take(3) {
-            w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+            w.app.chrome.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
             w.press(Primary, r.center(), r.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Other, "{r:?}");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "{r:?}");
         }
     }
 
@@ -7500,7 +7500,7 @@ mod window_tests {
         w.press(Primary, list, list);
         w.idle(3);
         assert_eq!(w.app.active, active, "the press activates nothing");
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the button holds the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the button holds the focus");
         assert!(w.app.mdi.doc_list_open, "its list is open");
     }
 
@@ -8681,7 +8681,7 @@ mod window_tests {
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| *r).expect("the slid-out diagram");
         // A press in its diagram: it holds the focus, so it stays out.
         w.press(Primary, canvas.center(), canvas.center());
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let away = w.app.geo.view_rects.expect("the view").0.left_top() + Vec2::new(40.0, 40.0);
         w.run(vec![egui::Event::PointerMoved(away)]);
         w.idle(5);
@@ -8746,7 +8746,7 @@ mod window_tests {
         let win = |w: &Win| w.ctx.memory(|m| m.area_rect(id)).expect("the floating window");
         let (caption, tab) = (Pos2::new(win(&w).left() + 60.0, win(&w).top() + 10.0), w.app.geo.pane_tab_rects.iter().find(|(p, _)| *p == PaneId::CIRCLE).map(|(_, r)| r.center()).expect("the circle tab"));
         let shown = win(&w);
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.app.color_dialog = Some(egui::Color32::RED);
         w.idle(3);
         assert!(w.app.modal_up);
@@ -8754,7 +8754,7 @@ mod window_tests {
         assert!(!dialog.contains(caption) && !dialog.contains(tab), "the dialog stays clear of the window's caption and tab");
         let (rect, front) = (win(&w), w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)));
         w.press(Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, CopyFocus::View, "the caption's press");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the caption's press");
         w.press(Primary, tab, tab);
         assert_eq!(w.app.panes.front(w.app.dock.docks.members(PaneId::VECTOR)), front, "the tab's press");
         w.run(vec![egui::Event::PointerMoved(caption)]);
@@ -8771,7 +8771,7 @@ mod window_tests {
         w.app.color_dialog = None;
         w.idle(3);
         w.press(Primary, caption, caption);
-        assert_eq!(w.app.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Pane(PaneId::VECTOR), "the dialog gone");
         assert_eq!(win(&w).size(), shown.size(), "the window keeps its size");
     }
 
@@ -9020,7 +9020,7 @@ mod window_tests {
         let mut seen = 0;
         for edit in ["fv_rename", "fv_level_edit"] {
             w.press(Primary, canvas.center(), canvas.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
             if edit == "fv_rename" {
                 w.app.drags.rename_edit = Some((0, "Ia".into()));
             } else {
@@ -9031,7 +9031,7 @@ mod window_tests {
             let Some(r) = w.ctx.memory(|m| m.area_rect(egui::Id::new(edit).with(0usize))) else { continue };
             seen += 1;
             w.press(Primary, r.center(), r.center());
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{edit}: the press in the editor");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{edit}: the press in the editor");
             w.app.drags.rename_edit = None;
             w.app.drags.level_edit = None;
         }
@@ -9042,7 +9042,7 @@ mod window_tests {
         let at = full.min + Vec2::new(180.0, 200.0);
         let cover = Rect::from_center_size(at, Vec2::splat(60.0));
         for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR)] {
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             for pressed in [None, Some(true), Some(false), None] {
                 let events = match pressed {
                     None => vec![egui::Event::PointerMoved(at)],
@@ -9058,7 +9058,7 @@ mod window_tests {
                     app.frame_ui(ctx);
                 });
             }
-            assert_eq!(w.app.copy_focus, before, "a popup over the view took the press");
+            assert_eq!(w.app.chrome.copy_focus, before, "a popup over the view took the press");
         }
     }
 
@@ -9079,7 +9079,7 @@ mod window_tests {
         w.press(Primary, join.center(), join.center());
         w.idle(3);
         assert!(w.app.merge.is_none(), "the bar is gone");
-        assert_eq!(w.app.copy_focus, CopyFocus::Other, "the hidden button holds the focus");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Other, "the hidden button holds the focus");
         let before = w.view_state();
         w.key(egui::Key::ArrowRight);
         assert_eq!(w.view_state(), before, "the view's keys are dead");
@@ -9196,26 +9196,26 @@ mod window_tests {
         for before in [CopyFocus::Other, CopyFocus::Diagram(PaneId::VECTOR), CopyFocus::Pane(PaneId::VECTOR), CopyFocus::Grid(PaneId::CIRCLE)] {
             // The tab list's pick: the other document.
             let other = 1 - w.app.active.unwrap();
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::ActivateDoc(other));
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: activated");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: activated");
             // Closing the active one.
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::CloseDoc(w.app.active.unwrap()));
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: closed");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: closed");
             // Opening one.
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.app.dispatch(Command::Demo);
             w.idle(2);
-            assert_eq!(w.app.copy_focus, CopyFocus::View, "{before:?}: opened");
+            assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "{before:?}: opened");
             // Nothing else does it. (A system file dialog closed
             // unanswered leaves the focus where it was; it cannot be
             // driven headless, so the rule is not tested here.)
-            w.app.copy_focus = before;
+            w.app.chrome.copy_focus = before;
             w.idle(3);
-            assert_eq!(w.app.copy_focus, before, "{before:?}: left alone");
+            assert_eq!(w.app.chrome.copy_focus, before, "{before:?}: left alone");
         }
     }
 
@@ -9273,18 +9273,18 @@ mod window_tests {
         let size = Vec2::new(1320.0, 860.0);
         let mut app = App::new();
         app.dispatch(app::Command::Demo);
-        app.splash_until = Some(2.0);
+        app.chrome.splash_until = Some(2.0);
         let ctx = egui::Context::default();
         let d = idle_delays(&mut app, &ctx, size, 8);
         let t = ctx.input(|i| i.time);
         assert!(t < 2.0, "still in the splash: {t}");
         assert!(d[4..].iter().all(|x| x.as_secs_f64() > 1.0 && x.as_secs_f64() < 2.0 - t + 1.0), "the splash's single wake at its end: {d:?}");
         idle_delays(&mut app, &ctx, size, 20);
-        assert!(app.splash_until.is_none());
+        assert!(app.chrome.splash_until.is_none());
         let rest = idle_delays(&mut app, &ctx, size, 6);
         assert!(rest.iter().all(|x| *x == std::time::Duration::MAX), "no pointer: {rest:?}");
         for own_caption in [false, true] {
-            app.own_caption = own_caption;
+            app.chrome.own_caption = own_caption;
             for y in [10.0, 45.0, 90.0, 200.0, 420.0, 700.0, 850.0] {
                 for x in [10.0, 150.0, 400.0, 700.0, 1000.0, 1300.0] {
                     let t = ctx.input(|i| i.time) + 0.075;
@@ -9309,7 +9309,7 @@ mod window_tests {
             dpi::set(d);
             let w = ribbon::caption_button_w() as i32;
             let mut app = demo(&[]);
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let ctx = egui::Context::default();
             idle_delays(&mut app, &ctx, size, 3);
             let r = winframe::max_button().expect("the caption's maximise button is published");
@@ -9326,7 +9326,7 @@ mod window_tests {
         use app::Command;
         use docking::Place;
         let mut w = Win::new();
-        w.app.own_caption = true;
+        w.app.chrome.own_caption = true;
         w.idle(3);
         let r = winframe::max_button().expect("published");
         // A floating pane over the top-right corner takes the clicks there.

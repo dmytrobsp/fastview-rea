@@ -630,8 +630,8 @@ impl App {
         self.dock.docks.remove(p);
         self.panes.forget(p);
         self.insts.remove(p);
-        if matches!(self.copy_focus, crate::app::CopyFocus::Diagram(q) | crate::app::CopyFocus::Grid(q) | crate::app::CopyFocus::Pane(q) if q == p) {
-            self.copy_focus = crate::app::CopyFocus::View;
+        if matches!(self.chrome.copy_focus, crate::app::CopyFocus::Diagram(q) | crate::app::CopyFocus::Grid(q) | crate::app::CopyFocus::Pane(q) if q == p) {
+            self.chrome.copy_focus = crate::app::CopyFocus::View;
         }
         if self.dock.pane_menu.is_some_and(|m| m.0 == p || m.1 == p || m.2 == Some(p)) {
             self.dock.pane_menu = None;
@@ -747,7 +747,7 @@ impl App {
             Some(n) => Some(f(n)?),
             None => None,
         }, m)));
-        self.copy_focus = match self.copy_focus {
+        self.chrome.copy_focus = match self.chrome.copy_focus {
             crate::app::CopyFocus::Diagram(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Diagram),
             crate::app::CopyFocus::Grid(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Grid),
             crate::app::CopyFocus::Pane(p) => f(p).map_or(crate::app::CopyFocus::View, crate::app::CopyFocus::Pane),
@@ -1183,7 +1183,7 @@ mod tests {
         app.diag_cmd(c3, DiagCmd::CreatePairs, Pos2::ZERO);
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c3));
         app.dock.pane_menu = Some((app.dock.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
-        app.copy_focus = crate::app::CopyFocus::Diagram(c3);
+        app.chrome.copy_focus = crate::app::CopyFocus::Diagram(c3);
         app.dispatch(Command::ActivatePane(c3));
         app.docs[0].set.modified = false;
         let flags = app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>();
@@ -1198,7 +1198,7 @@ mod tests {
         assert_eq!(order(&app), [before[0], before[2]], "the tab order");
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c2), "its dialog");
         assert!(app.dock.pane_menu.is_some_and(|m| m.1 == c2 && m.0 == app.dock.docks.host(c2)), "its pane menu");
-        assert_eq!(app.copy_focus, crate::app::CopyFocus::Diagram(c2));
+        assert_eq!(app.chrome.copy_focus, crate::app::CopyFocus::Diagram(c2));
         assert_eq!(app.panes.active, c2);
         assert!(!app.docs[0].set.modified && app.docs[0].chans.iter().map(|c| c.on_circle).collect::<Vec<_>>() == flags, "the record untouched");
         frames(&mut app, &ctx, 2);

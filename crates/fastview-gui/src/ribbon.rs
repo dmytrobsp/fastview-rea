@@ -496,7 +496,7 @@ impl App {
         ui.painter().rect_filled(egui::Rect::from_min_size(full.min, egui::vec2(full.width(), total_h())), 0.0, p.window);
         ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
         let width = full.width();
-        if self.own_caption {
+        if self.chrome.own_caption {
             self.title_bar(ui, width);
             let (r, _) = ui.allocate_exact_size(egui::vec2(width, s(1.0)), egui::Sense::hover());
             ui.painter().rect_filled(r, 0.0, p.line);
@@ -552,7 +552,7 @@ impl App {
     /// A menu opened from the ribbon is open: the scale menu (either place), the File menu, or a collapsed group's popup.
     fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
         let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
-        let file = self.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
+        let file = self.chrome.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
         scale || file || ctx.memory(|m| m.any_popup_open())
     }
 
@@ -573,7 +573,7 @@ impl App {
         if !plan.scrolls {
             // The stored offset does not outlive the scrolling: a later narrowing starts from the left.
             ctx.data_mut(|d| d.remove::<f32>(scroll_id));
-        } else if self.keytips.shown() || self.kt_open_menu {
+        } else if self.chrome.keytips.shown() || self.chrome.kt_open_menu {
             // The keytips (F10) and the File menu opened from the keyboard point at the File button: show it.
             offset = 0.0;
         } else if ui.rect_contains_pointer(row) && !self.ribbon_menu_open(&ctx) {
@@ -800,36 +800,36 @@ impl App {
     /// shown — Esc, Space and typed letters or digits. True when the keytips took the keyboard (no shortcuts then).
     pub fn keytips_input(&mut self, ctx: &egui::Context) -> bool {
         use crate::keytips::{Level, Outcome, Target};
-        let was = self.keytips.shown();
+        let was = self.chrome.keytips.shown();
         let (mods, keys, pressed) = ctx.input(|i| {
             let keys: Vec<egui::Key> = i.events.iter().filter_map(|e| if let egui::Event::Key { key, pressed: true, .. } = e { Some(*key) } else { None }).collect();
             (i.modifiers, keys, i.pointer.any_pressed())
         });
         let f10 = keys.contains(&egui::Key::F10) && !mods.shift && !mods.ctrl;
         if f10 {
-            self.keytips.f10();
+            self.chrome.keytips.f10();
             // The print preview has only its own ribbon: its keytips show at once.
-            if self.print.preview.is_some() && self.keytips.level == Some(Level::Tabs) {
-                self.keytips.level = Some(Level::Preview);
+            if self.print.preview.is_some() && self.chrome.keytips.level == Some(Level::Tabs) {
+                self.chrome.keytips.level = Some(Level::Preview);
             }
         }
         // Losing the focus (a click anywhere) removes them.
         if pressed {
-            self.keytips.exit();
+            self.chrome.keytips.exit();
         }
         // A letter with Alt held is a system key: it goes on to the window and never fires a keytip.
-        if was && self.keytips.shown() && !f10 && !mods.alt {
+        if was && self.chrome.keytips.shown() && !f10 && !mods.alt {
             for key in keys {
                 let out = match key {
-                    egui::Key::Escape => self.keytips.escape(),
+                    egui::Key::Escape => self.chrome.keytips.escape(),
                     egui::Key::Space => {
-                        self.keytips.exit();
+                        self.chrome.keytips.exit();
                         Outcome::Exit
                     }
                     k => match k.name().chars().next().filter(|c| k.name().len() == 1 && c.is_ascii_alphanumeric()) {
                         Some(c) => {
                             let rects = &self.geo.kt_rects;
-                            self.keytips.key(c, |t| rects.iter().find(|(x, ..)| *x == t).map(|r| r.2))
+                            self.chrome.keytips.key(c, |t| rects.iter().find(|(x, ..)| *x == t).map(|r| r.2))
                         }
                         None => Outcome::None,
                     },
@@ -838,7 +838,7 @@ impl App {
                     Outcome::Back => self.kt_menu(ctx, false),
                     Outcome::Activate(t) => {
                         match t {
-                            Target::AppButton => self.kt_open_menu = true,
+                            Target::AppButton => self.chrome.kt_open_menu = true,
                             Target::PrintMain => {
                                 self.kt_menu(ctx, false);
                                 self.dispatch(Command::Print);
@@ -881,13 +881,13 @@ impl App {
                 }
             }
         }
-        was || self.keytips.shown()
+        was || self.chrome.keytips.shown()
     }
 
     /// Open or close the application menu (its egui bar state).
     pub(crate) fn kt_menu(&mut self, ctx: &egui::Context, open: bool) {
         // A root shows for the button whose response id it carries (last frame's, stable while the layout is).
-        let Some((bar, button, id)) = self.kt_bar else { return };
+        let Some((bar, button, id)) = self.chrome.kt_bar else { return };
         let mut state = egui::menu::BarState::load(ctx, bar);
         let root: &mut Option<egui::menu::MenuRoot> = &mut state;
         *root = open.then(|| egui::menu::MenuRoot::new(button.left_bottom(), id));
@@ -898,7 +898,7 @@ impl App {
     /// and «O» plus 10 × 2, placed per element (`keytips::tip_origin`) and kept on the screen; flat in
     /// the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
-        let Some(level) = self.keytips.level else { return };
+        let Some(level) = self.chrome.keytips.level else { return };
         let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_keytips")));
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
@@ -973,7 +973,7 @@ mod tests {
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
             let mut r = Rig { ctx, app, size: egui::vec2(w, 700.0), t: 0.0 };
-            r.app.own_caption = true;
+            r.app.chrome.own_caption = true;
             r.frames(vec![vec![], vec![]]);
             r
         }
@@ -1321,7 +1321,7 @@ mod tests {
         // The same through the paint: the face's fill in a rendered frame is `checked` exactly while it is on.
         for on in [false, true] {
             let mut app = demo_app();
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             if on {
                 app.dispatch(Command::ToggleVizir(0));
             }
@@ -1545,7 +1545,7 @@ mod tests {
         assert!(rig.rect(1).left() < x0, "scrolled away from File");
         let f10 = |pressed| egui::Event::Key { key: egui::Key::F10, physical_key: None, pressed, repeat: false, modifiers: Default::default() };
         rig.frames(vec![vec![f10(true), f10(false)], vec![], vec![]]);
-        assert!(rig.app.keytips.shown());
+        assert!(rig.app.chrome.keytips.shown());
         assert_eq!(rig.rect(1).left(), x0, "F10 shows the File button");
         crate::dpi::set(96);
     }
@@ -1588,7 +1588,7 @@ mod tests {
         let _g = i18n::isolate();
         for own in [true, false] {
             let mut app = demo_app();
-            app.own_caption = own;
+            app.chrome.own_caption = own;
             let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
             // The separator under the title: a row of `line` pixels under the caption, none there without it.
             let line = [crate::theme::LINE.r(), crate::theme::LINE.g(), crate::theme::LINE.b()];
@@ -1619,7 +1619,7 @@ mod tests {
             assert_eq!(caption_button_w(), (caption_h() * 1.5).round());
             // The window's three buttons and the drag area share the row.
             let mut app = demo_app();
-            app.own_caption = true;
+            app.chrome.own_caption = true;
             let c = crate::raster::render_input(egui::vec2(1000.0, 300.0), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
             assert!(c.w > 0);
             let r = crate::winframe::max_button().expect("published");

@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, PaneId, PaneMap, RectZoom, TabAuto};
+use super::{ChanKey, CopyFocus, PaneId, PaneMap, RectZoom, TabAuto};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -263,6 +263,87 @@ impl Default for MdiUi {
             tab_auto: TabAuto::default(),
             doc_list_open: false,
             view_in_front: true,
+        }
+    }
+}
+
+/// The main window round the document area: the ribbon's keytips, the status bar, the toast and the splash, the
+/// keyboard focus, the caption and the window's placement.
+pub struct Chrome {
+    // keytips
+    /// Ribbon keytips.
+    pub keytips: crate::keytips::Keytips,
+    /// The application menu's bar id and button, to open / close it from
+    /// the keyboard.
+    pub kt_bar: Option<(egui::Id, egui::Rect, egui::Id)>,
+    /// The keyboard asked for the application menu: it opens where it is drawn next.
+    pub kt_open_menu: bool,
+
+    // the status bar, the toast, the splash
+    /// The status bar's fields as last written: none until a document is
+    /// active, then whatever the last one showed.
+    pub status_fields: Vec<crate::statusbar::StatusField>,
+    /// The language `status_fields` were made in.
+    pub status_lang: String,
+    /// The kinds of status field hidden from the bar's configuration menu
+    /// (`statusbar::FieldKind::index`).
+    pub status_hidden: [bool; 7],
+    /// That menu, open at a point since a pass.
+    pub status_menu: Option<(egui::Pos2, u64)>,
+    /// The last `status` shown as a toast and when it appeared (ctx time).
+    pub toast: (String, f64),
+    /// The start-up splash: shown until this time (s).
+    pub splash_until: Option<f64>,
+
+    // the focus
+    /// Where the keyboard focus is, as far as copy cares.
+    pub copy_focus: CopyFocus,
+    /// The active document (its serial) the copy focus was last settled
+    /// for: a change is an MDI activation, which focuses its view.
+    pub focus_doc: Option<u64>,
+    /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
+    pub key_owner: Option<egui::Id>,
+    /// The foreground layers of the last frame (`keep_key_focus`).
+    pub fg_prev: Vec<egui::LayerId>,
+
+    // the window
+    /// The window has no system decorations and draws its own caption row
+    /// (the ribbon's); off in tests and with `FV_SYSTEM_TITLEBAR`.
+    pub own_caption: bool,
+    /// The window title last sent to the viewport.
+    pub window_title: String,
+    /// The scale the minimum window size was last sent for.
+    pub min_size_ppp: f32,
+    /// The saved window placement (device pixels) to send again in the
+    /// first frame (`device_pixels`).
+    pub placement_px: Option<egui::Rect>,
+    /// The frame's last restored (not maximised) rect this session, saved
+    /// as the normal placement when the frame closes maximised (GDI's
+    /// `rcNormalPosition`).
+    pub frame_normal: Option<egui::Rect>,
+}
+
+impl Default for Chrome {
+    fn default() -> Self {
+        Chrome {
+            keytips: Default::default(),
+            kt_bar: None,
+            kt_open_menu: false,
+            status_fields: Vec::new(),
+            status_lang: String::new(),
+            status_hidden: [false; 7],
+            status_menu: None,
+            toast: (String::new(), f64::NEG_INFINITY),
+            splash_until: None,
+            copy_focus: CopyFocus::View,
+            focus_doc: None,
+            key_owner: None,
+            fg_prev: Vec::new(),
+            own_caption: false,
+            window_title: String::new(),
+            min_size_ppp: 0.0,
+            placement_px: None,
+            frame_normal: None,
         }
     }
 }

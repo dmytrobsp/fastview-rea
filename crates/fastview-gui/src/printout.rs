@@ -742,17 +742,17 @@ impl App {
         // view's.
         if slid.is_none() && !popup && on_float.is_none() {
             if self.geo.focus_other.iter().any(|r| r.contains(p)) {
-                self.copy_focus = CopyFocus::Other;
+                self.chrome.copy_focus = CopyFocus::Other;
                 return;
             }
             if self.geo.doc_tab_rects.iter().any(|r| r.contains(p)) {
-                self.copy_focus = CopyFocus::View;
+                self.chrome.copy_focus = CopyFocus::View;
                 return;
             }
         }
         let own = |pane: PaneId| on_float.is_none_or(|u| self.dock.docks.members(u).any(|m| m == pane));
         if let Some(&(pane, _)) = self.geo.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
-            self.copy_focus = CopyFocus::Diagram(pane);
+            self.chrome.copy_focus = CopyFocus::Diagram(pane);
         } else if self.geo.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.dock.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
@@ -762,13 +762,13 @@ impl App {
                 .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.geo.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
             if let Some(pane) = owner.and_then(|u| self.panes.front(self.dock.docks.members(u))) {
-                self.copy_focus = CopyFocus::Grid(pane);
+                self.chrome.copy_focus = CopyFocus::Grid(pane);
             }
         } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.geo.view_rects.is_some_and(|(full, _)| full.contains(p)) {
             // A menu or a combo box's list takes no focus (the window that
             // has it keeps it); the lane's rename box and the level editor
             // are windows of the view.
-            self.copy_focus = CopyFocus::View;
+            self.chrome.copy_focus = CopyFocus::View;
         }
     }
 
@@ -782,9 +782,9 @@ impl App {
         let panes = self.pane_keys();
         let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect());
         // (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
-        let appeared = now.iter().any(|l| !self.fg_prev.contains(l));
-        self.fg_prev = now;
-        let Some(owner) = self.key_owner else { return };
+        let appeared = now.iter().any(|l| !self.chrome.fg_prev.contains(l));
+        self.chrome.fg_prev = now;
+        let Some(owner) = self.chrome.key_owner else { return };
         // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (the
         // view gets it back on close): the frame control behind it lets go of it, whatever opened the
         // dialog.
@@ -803,7 +803,7 @@ impl App {
     /// The group holding the keyboard focus, if a pane's window or one in
     /// it has it.
     pub fn focus_group(&self) -> Option<PaneId> {
-        match self.copy_focus {
+        match self.chrome.copy_focus {
             CopyFocus::View | CopyFocus::Other => None,
             CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.dock.docks.host(u)),
         }

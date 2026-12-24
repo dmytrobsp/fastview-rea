@@ -1538,7 +1538,7 @@ impl App {
             let inner = v.inner_rect.filter(|_| restored)?;
             Some(egui::Rect::from_min_size(v.outer_rect.map_or(inner.min, |o| o.min), inner.size()))
         }) {
-            self.frame_normal = Some(r);
+            self.chrome.frame_normal = Some(r);
         }
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;

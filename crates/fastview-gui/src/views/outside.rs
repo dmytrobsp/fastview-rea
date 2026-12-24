@@ -787,7 +787,7 @@ impl App {
     /// USER / GDI objects and private bytes are logged before and after.
     fn outside_stress(&mut self, ctx: &egui::Context) {
         let Some(n) = win::stress() else { return };
-        if self.splash_until.is_some() {
+        if self.chrome.splash_until.is_some() {
             return;
         }
         win::set_ctx(ctx);
@@ -1239,7 +1239,7 @@ impl App {
             self.handle_keys_with(cctx, kept);
             // The visor keys go to the active record's view, as if it had the focus (decision 8): not while a text
             // field or a circle / differential property grid has it.
-            if !edit && !matches!(self.copy_focus, crate::app::CopyFocus::Grid(_)) {
+            if !edit && !matches!(self.chrome.copy_focus, crate::app::CopyFocus::Grid(_)) {
                 self.outside.visor_keys.extend(crate::lanes::visor_key_presses(cctx));
             }
         }
@@ -1277,7 +1277,7 @@ impl App {
                     .collect()
             });
             if !evs.is_empty() {
-                win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.dock.pane_menu.map(|m| m.0), self.copy_focus));
+                win::log(&format!("pass {head:?}: {evs:?} focused={focused:?} menu={:?} pane_menu={:?} focus={:?}", self.diag.menu.map(|m| m.pane), self.dock.pane_menu.map(|m| m.0), self.chrome.copy_focus));
             }
         }
         self.outside.drawing = None;
@@ -1318,9 +1318,9 @@ impl App {
             return;
         }
         if let Some(&(pane, _)) = self.geo.pane_canvas.iter().rev().find(|(_, r)| r.contains(p)) {
-            self.copy_focus = crate::app::CopyFocus::Diagram(pane);
+            self.chrome.copy_focus = crate::app::CopyFocus::Diagram(pane);
         } else if self.geo.pane_grid.iter().any(|(_, r)| r.contains(p)) {
-            self.copy_focus = crate::app::CopyFocus::Grid(v.front);
+            self.chrome.copy_focus = crate::app::CopyFocus::Grid(v.front);
         }
     }
 
@@ -2790,7 +2790,7 @@ mod tests {
         w.idle(2);
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         w.child(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         let d = w.app.active_doc_mut().unwrap();
         (d.xscale, d.first, d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, v1, v2, [true, true, false], true);
         w.idle(2);
@@ -2806,7 +2806,7 @@ mod tests {
         let mut out = outside_diagram_focused(3, 6);
         // The same with the view focused, the group outside as well (the same view's width).
         let mut view = outside_diagram_focused(3, 6);
-        view.app.copy_focus = CopyFocus::View;
+        view.app.chrome.copy_focus = CopyFocus::View;
         let raised = out.app.outside.raised;
         let at = |w: &W| (w.app.active_doc().unwrap().main_cursor, w.app.active_doc().unwrap().first);
         let mut scrolled = false;
@@ -2819,7 +2819,7 @@ mod tests {
             scrolled |= at(&out).1 != before.1;
         }
         assert!(scrolled && at(&out).1 > 0, "the view followed the visor past its edge");
-        assert_eq!(out.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the diagram keeps the focus");
+        assert_eq!(out.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the diagram keeps the focus");
         let v2 = out.app.active_doc().unwrap().aux_cursor;
         out.child(vec![arrow(egui::Key::ArrowRight, egui::Modifiers::CTRL)]);
         assert_eq!(out.app.active_doc().unwrap().aux_cursor, v2 + 1, "Ctrl+→: В2");
@@ -2852,7 +2852,7 @@ mod tests {
         (d.xscale, d.first, d.main_cursor, d.v_shown, d.v1_placed) = (Some(1.0), 0, 3, [true, true, false], true);
         w.idle(2);
         let (ca, other) = (w.app.docs[a].main_cursor, (w.app.docs[o].main_cursor, w.app.docs[o].first));
-        w.app.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
+        w.app.chrome.copy_focus = CopyFocus::Diagram(PaneId::VECTOR);
         for _ in 0..5 {
             w.child(vec![arrow(egui::Key::ArrowRight, none)]);
         }
@@ -2866,7 +2866,7 @@ mod tests {
     fn a_focused_grid_outside_or_a_docked_diagram_takes_no_visor_key() {
         let none = egui::Modifiers::NONE;
         let mut w = outside_diagram_focused(3, 6);
-        w.app.copy_focus = CopyFocus::Grid(PaneId::CIRCLE);
+        w.app.chrome.copy_focus = CopyFocus::Grid(PaneId::CIRCLE);
         w.child(vec![arrow(egui::Key::ArrowRight, none)]);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a property grid's focus");
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
@@ -2874,11 +2874,11 @@ mod tests {
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
         let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked, drawn").1;
         w.run(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         w.run(vec![arrow(egui::Key::ArrowRight, none)]);
         w.idle(1);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 3, "a docked diagram's focus");
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.run(vec![arrow(egui::Key::ArrowRight, none)]);
         assert_eq!(w.app.active_doc().unwrap().main_cursor, 4, "the view's own");
     }
@@ -2893,7 +2893,7 @@ mod tests {
         w.idle(2);
         let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
         w.child(click(canvas.center(), egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR));
         assert_eq!(w.app.clip.picture(), None);
         // (Copy is enabled with a channel selected, as the accelerator's update rule asks.)
         w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
@@ -2911,13 +2911,13 @@ mod tests {
         w.idle(2);
         let lists = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).expect("the window's lists").clone();
         let canvas = lists.canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram's window").1;
-        w.app.copy_focus = CopyFocus::Pane(PaneId::FREQUENCY);
+        w.app.chrome.copy_focus = CopyFocus::Pane(PaneId::FREQUENCY);
         w.run(click(canvas.center(), egui::PointerButton::Primary));
         w.idle(1);
-        assert_ne!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the main window");
+        assert_ne!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the main window");
         w.child(click(canvas.center(), egui::PointerButton::Primary));
         w.idle(1);
-        assert_eq!(w.app.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the outside window");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the outside window");
     }
 
     /// Decision 7: a diagram's menu opened in an outside window is drawn in that window, not in the main one.
@@ -2967,7 +2967,7 @@ mod tests {
         w.idle(2);
         assert_eq!(w.app.outside.shown, vec![PaneId::VECTOR, PaneId::FREQUENCY], "A then B, in the views' order");
         w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.app.outside.test_keys.note(PaneId::FREQUENCY, 1);
         w.child_of(PaneId::FREQUENCY, vec![egui::Event::Copy]);
         assert!(!w.app.clip.available(), "Ctrl+Insert in B: no program copy");
@@ -3065,9 +3065,9 @@ mod tests {
         assert!(w.app.dock.pane_menu.is_some(), "the grid row's pane menu");
         w.child(vec![egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]);
         w.idle(1);
-        w.app.copy_focus = CopyFocus::View;
+        w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
-        assert_eq!(w.app.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
+        assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
     }
 
     /// #423: a double click toggles only when both clicks land on the same tab: two quick clicks on different tabs

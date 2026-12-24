@@ -2632,7 +2632,7 @@ impl App {
         let LaneView { ref fr, client, visible, hmax, .. } = *lv;
         let LaneFrame { doc, f, first, n, left, right: plot_right, ref vranges, .. } = *fr;
         let geo = fr.geo();
-        let view_keys = self.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
+        let view_keys = self.chrome.copy_focus == crate::app::CopyFocus::View && !ui.ctx().wants_keyboard_input();
         let popup_up = self.dock.pane_menu.is_some() || self.diag.menu.is_some();
         if (view_keys || !outside_keys.is_empty()) && self.mdi.view_in_front && !menu_busy && !popup_up && self.drags.rename_edit.is_none() && !self.modal_up {
             use egui::Key::{ArrowDown, ArrowLeft, ArrowRight};
@@ -7052,12 +7052,12 @@ mod menu_tests {
         assert!(h.doc().v_shown[0] && h.doc().main_cursor == v1, "shown, moved back");
         assert!(h.doc().v1_placed, "the key places В1 too");
         // With a diagram focused the keys are the pane's.
-        h.app.copy_focus = crate::app::CopyFocus::Diagram(crate::app::PaneId::VECTOR);
+        h.app.chrome.copy_focus = crate::app::CopyFocus::Diagram(crate::app::PaneId::VECTOR);
         h.frame_mod(vec![key(egui::Key::ArrowRight, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         assert_eq!(h.doc().main_cursor, v1, "not the view's key");
         // ↑ on a ГВ never placed puts it at the view's top (−1,
         // clamped to 0): on the top lane, shown.
-        h.app.copy_focus = crate::app::CopyFocus::View;
+        h.app.chrome.copy_focus = crate::app::CopyFocus::View;
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir::default();
         h.frame_mod(vec![key(egui::Key::ArrowUp, egui::Modifiers::NONE)], egui::Modifiers::NONE);
         let hv = h.doc().hviz[0];
