@@ -15,7 +15,7 @@ use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 pub(crate) use crate::widgets::input::{press_pos, wheel_deltas};
 pub(crate) use crate::widgets::text::{bold_font, bold_text, gradient};
-pub(crate) use crate::widgets::scrollbar::{paint_hot_arrows, repeats_due, scroll_menu, scroll_menu_names, scrollbar, SCROLL_REPEAT_FIRST};
+pub(crate) use crate::widgets::scrollbar::{repeats_due, scroll_menu, scroll_menu_names, scrollbar, SCROLL_REPEAT_FIRST};
 #[cfg(test)]
 use crate::widgets::scrollbar::{SCROLL_REPEAT_EVERY, SCROLL_REPEAT_MAX};
 

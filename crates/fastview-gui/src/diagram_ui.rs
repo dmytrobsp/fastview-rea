@@ -11,6 +11,7 @@ use crate::i18n::{tr, tr_args};
 use crate::diagram::{self as dg, ChanPair, DiagCmd, MenuChan, PlaneView, WheelAct};
 use crate::popmenu::{self, Entry, Mark, PopMenu};
 use crate::oscgeom::PixelLines;
+use crate::widgets::scrollbar::{paint_scroll_bar, thumb_thickness, BarPaint};
 use eframe::egui::{self, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 use fvb_core::geom::Shape;
 use num_complex::Complex64;
@@ -2758,19 +2759,13 @@ fn readout_table(p: &egui::Painter, ui: &egui::Ui, rect: Rect, text_h: f32, loci
 
 /// A plane scroll bar (range 0..10000, page `round(10000/z)`): a click on
 /// the track steps ±100, the thumb drags, and under the pointer the bar shows
-/// its arrows (the lanes' bar, `lanes::scrollbar`) and a right-click opens the
+/// its arrows (painted as the lanes' bar, [`paint_scroll_bar`]) and a right-click opens the
 /// system's scroll-bar menu: «Scroll Here» (the thumb centred on the click),
 /// the ends (SB_TOP / SB_BOTTOM are taken with their nPos,
 /// 0, both ways: both go to 0), the pages and lines (±100 as a click on
 /// the track). Returns a new position.
 fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i32, m: i32, id: impl std::hash::Hash) -> Option<i32> {
     let resp = ui.interact(track, egui::Id::new(id), egui::Sense::click_and_drag());
-    let p = ui.painter();
-    // Windows 11's bar as the view's (#187): a (240) track whose arrows
-    // are hidden until the pointer is over it (their room kept at both ends),
-    // the thumb a 2 px (133) line along the middle, 6 px and rounded under the
-    // pointer.
-    p.rect_filled(track, 0.0, crate::theme::SCROLL_TRACK);
     let full = if horizontal { track.width() } else { track.height() };
     let thick = if horizontal { track.height() } else { track.width() };
     let arrow = thick.min(full / 2.0);
@@ -2784,10 +2779,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     // above: 534, 537 ...).
     let start = lo + (free * pos.min(m.max(0)) as f32 / m.max(1) as f32).floor();
     let hot = resp.hovered() || resp.dragged();
-    if hot {
-        crate::lanes::paint_hot_arrows(p, track, horizontal, true, 0.0);
-    }
-    let w = if hot { 6.0 } else { 2.0 };
+    let w = thumb_thickness(hot);
     let mid = (thick - w) / 2.0;
     // The thumb is the whole part of its exact length, from the whole pixel of its place, the first and the last of
     // its rows the rounded ends (#312: rows 534 to 594, 61 of them, where an earlier version drew 535 to 594.9); an
@@ -2798,20 +2790,9 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     } else {
         Rect::from_min_size(Pos2::new(track.left() + mid.floor(), track.top() + start), Vec2::new(w, shown))
     };
-    if hot {
-        p.rect_filled(thumb, 3.0, crate::theme::SCROLL_THUMB);
-    } else {
-        let (end_a, end_b) = if horizontal {
-            (Rect::from_min_size(thumb.min, Vec2::new(1.0, w)), Rect::from_min_size(Pos2::new(thumb.right() - 1.0, thumb.top()), Vec2::new(1.0, w)))
-        } else {
-            (Rect::from_min_size(thumb.min, Vec2::new(w, 1.0)), Rect::from_min_size(Pos2::new(thumb.left(), thumb.bottom() - 1.0), Vec2::new(w, 1.0)))
-        };
-        let body = if horizontal { thumb.shrink2(Vec2::new(1.0, 0.0)) } else { thumb.shrink2(Vec2::new(0.0, 1.0)) };
-        p.rect_filled(body, 0.0, crate::theme::SCROLL_THUMB);
-        for end in [end_a, end_b] {
-            p.rect_filled(end, 0.0, crate::theme::SCROLL_THUMB_END);
-        }
-    }
+    // Windows 11's bar as the view's (#187), whose arrows are hidden until the pointer is over it (their room kept at
+    // both ends).
+    paint_scroll_bar(ui.painter(), track, &BarPaint { horizontal, hot, enabled: true, hidden_end: 0.0, thumb: Some(thumb), body_under_ends: false });
     let (thumb_len, start) = (thumb_len, start - lo);
     let at = |q: Pos2| if horizontal { q.x - track.left() - lo } else { q.y - track.top() - lo };
     let names = if horizontal { crate::lanes::scroll_menu_names(true) } else { crate::lanes::scroll_menu_names(false) };
