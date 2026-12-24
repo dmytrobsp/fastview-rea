@@ -1274,14 +1274,13 @@ pub mod printmath {
 mod tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::demo_app;
 
     /// The miniature is exactly the wanted size, also when the sample is larger than the 110-dpi sheet (a small paper),
     /// and carries the page's ink.
     #[test]
     fn the_miniature_is_always_the_wanted_size() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let serial = app.docs[0].serial;
         let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
         let a4 = crate::spool::Paper::whole("A4", A4_MM);
@@ -1301,9 +1300,7 @@ mod tests {
     /// only there). The preview is anti-aliased: the curves' edges have in-between greys.
     #[test]
     fn the_three_previews_take_the_one_path() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let serial = app.docs[0].serial;
         let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
@@ -1386,9 +1383,7 @@ mod tests {
     /// the print page is the vector scene, one white sheet with nothing ticked.
     #[test]
     fn the_print_windows_job_preview_and_page() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let serial = app.docs[0].serial;
         app.docs[0].print_ticks = [false; 5];
         // A4 landscape as Print to PDF describes it, 600 dpi.
@@ -1449,8 +1444,7 @@ mod tests {
     /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
     #[test]
     fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [false, false, false, true, false];
         app.geo.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
         let fonts = egui::FontDefinitions::default();
@@ -1614,8 +1608,7 @@ mod tests {
     /// when it fits (centred in R) the start is R's.
     #[test]
     fn the_vector_legend_that_does_not_fit_starts_at_the_pages_origin_in_a_print() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         {
             let d = &mut app.docs[0];
             for (i, c) in d.osc.analog.iter_mut().enumerate() {
@@ -1656,8 +1649,7 @@ mod tests {
     /// fit, is R's left + m on paper too (the painter adds the rect's left).
     #[test]
     fn nothing_clips_the_vector_page_to_r_on_a_real_print() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         {
             let d = &mut app.docs[0];
             for (i, c) in d.osc.analog.iter_mut().enumerate() {
@@ -1697,8 +1689,7 @@ mod tests {
     #[test]
     fn the_printed_header_is_the_screens_without_buttons_or_selection() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].chans[0].invert = true;
         app.docs[0].chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
         // Names in several formats (#453): the picture shows them on paper.
@@ -1744,8 +1735,7 @@ mod tests {
     #[test]
     fn a_discrete_bar_is_printed_in_its_curve_colour() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let blue = Color32::from_rgb(10, 60, 200);
         app.docs[0].selection = [crate::app::ChanKey::Digital(0)].into_iter().collect();
         app.docs[0].set_color_selected(blue);
@@ -1765,8 +1755,7 @@ mod tests {
 
     #[test]
     fn renders_an_oscillogram_page_with_frame_and_header() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 48.0);
         let job = app.print_job(0, dev, setup);
@@ -1796,7 +1785,7 @@ mod tests {
 #[cfg(test)]
 mod hviz_tests {
     use super::*;
-    use crate::app::Command;
+    use crate::testkit::demo_app;
 
     /// A shown ГВ prints on its lane (the screen's drawing runs in print too).
     /// #304: the printed slice starts at the view's first sample as it is; no clamp to the last screenful the print
@@ -1804,8 +1793,7 @@ mod hviz_tests {
     #[test]
     fn the_printed_slice_starts_at_the_views_first_sample_unclamped() {
         let page = |from_end: usize| {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.geo.view_width = 400.0;
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 100.0);
@@ -1829,8 +1817,7 @@ mod hviz_tests {
             let near = |p: [u8; 3]| i32::from(p[0]) > i32::from(p[1]) + 40 && i32::from(p[0]) > i32::from(p[2]) + 40 && (i32::from(p[1]) - i32::from(p[2])).abs() < 30;
             (0..c.h).map(|y| (0..c.w).filter(|&x| near(c.get(x, y))).count()).max().unwrap_or(0)
         };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let without = reddest_row(&mut app);
         let d = &mut app.docs[0];
         let (lo, hi) = crate::lanes::chan_range(d, 0);
@@ -1850,8 +1837,7 @@ mod hviz_tests {
             let near = |p: [u8; 3]| i32::from(p[0]) > i32::from(p[1]) + 40 && i32::from(p[0]) > i32::from(p[2]) + 40 && (i32::from(p[1]) - i32::from(p[2])).abs() < 30;
             (0..c.h).map(|y| (0..c.w).filter(|&x| near(c.get(x, y))).count()).max().unwrap_or(0)
         };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
         let without = reddest_row(&mut app);
         let d = &mut app.docs[0];
@@ -1866,6 +1852,7 @@ mod hviz_tests {
 mod dump {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::demo_app;
 
     #[test]
     fn header_name_cuts_four_characters() {
@@ -1894,8 +1881,7 @@ mod dump {
         // The oscillogram pages under the margins that leave 27 px or nothing (110 dpi: the preview's sheet): the plan
         // is huge but the raster is bounded. The empty rectangle renders at once and is the sheet; the 27 px wide one
         // (which hits the cap, ~16 Mpx and most of 10 s to rasterise) is checked through the plan's arithmetic.
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true, at_100: false };
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
@@ -1919,8 +1905,7 @@ mod dump {
     fn a_printed_page_does_not_depend_on_the_display_scale() {
         let page = |dpi: u32| {
             crate::dpi::set(dpi);
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 96.0);
             let job = app.print_job(0, dev, setup);
@@ -1953,8 +1938,7 @@ mod dump {
     #[test]
     fn a_printed_record_has_its_own_documents_lane_height_unit_and_grid() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         app.docs[1].set_y_analog(300.0);
         app.docs[1].set_ruler(crate::app::TimeUnit::Samples, false);
@@ -1983,8 +1967,7 @@ mod dump {
         crate::dpi::set(96);
         // A wide view, and a narrow one whose panel the 40 % cap narrows on paper as on the screen.
         for width in [None, Some(500.0f32)] {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.active_doc_mut().unwrap().show_grid = true;
             if let Some(w) = width {
                 app.geo.view_width = w;
@@ -2018,8 +2001,7 @@ mod dump {
     fn the_panel_width_and_a_drag_in_progress_do_not_change_a_page_printed_at_100() {
         crate::dpi::set(96);
         let page = |drag: bool| {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             if drag {
                 app.docs[0].panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
                 app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
@@ -2041,8 +2023,7 @@ mod dump {
     /// which leaves out the vertical scroll bar, not by the whole view's width.
     #[test]
     fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 110.0);
         app.geo.view_width = 1234.0;
@@ -2085,8 +2066,7 @@ mod dump {
     /// The bands of a slice join to the image the whole slice gives: a thin line crossing a band's edge stays whole.
     #[test]
     fn a_slice_drawn_in_bands_equals_the_slice_drawn_whole() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 60.0), setup);
@@ -2138,8 +2118,7 @@ mod dump {
     #[test]
     fn print_dump() {
         let Ok(path) = std::env::var("FV_PRINT_DUMP") else { return };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
@@ -2294,8 +2273,7 @@ mod dump {
 
     /// A synthetic job: the Demo record, every tick, a view `client_w` points wide.
     fn scene_app(client_w: f32) -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true; 5];
         app.geo.view_width = client_w;
         app.geo.view_rects = None;
@@ -2894,8 +2872,7 @@ mod dump {
         // On paper the border lies between pixel rows at most zooms (a blend, not one colour): the paint order is
         // checked instead — every border after every grid line; the divider in the border's colour (both passes).
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().show_grid = true;
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
