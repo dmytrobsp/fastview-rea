@@ -2150,11 +2150,10 @@ impl App {
         }
     }
 
-    // ---- vector diagram ----
+    // ---- vector and frequency diagrams ----
 
-    /// Vector diagram: no zoom, pan or wheel; options from the
-    /// toolbar and the context menu.
-    pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+    /// Opens the vector or the frequency diagram `pane` for a paint: its place, the white under it and its menu.
+    fn open_sheet(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Sheet {
         let avail = ui.available_rect_before_wrap();
         // A real print: the canvas is the sheet, R inside it, nothing clipped.
         let print_r = PRINT_R.with(std::cell::Cell::get);
@@ -2163,203 +2162,43 @@ impl App {
         let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
         painter.rect_filled(full, 0.0, Color32::WHITE);
         self.window_menu_click(&resp, pane);
+        Sheet { avail, full, painter }
+    }
+
+    /// Vector diagram: no zoom, pan or wheel; options from the
+    /// toolbar and the context menu.
+    pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let Sheet { avail, full, painter } = self.open_sheet(ui, pane);
         let o = self.opts(pane);
         let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
         let angle_ref = o.vec_angle_ref.clone();
         let _ = self.choice_mut(pane);
         let Some(sh) = self.shown(pane) else { return };
-        let d = sh.d;
-        let k = sh.k.0;
+        let phasors: Vec<Phasor> = doc_chans(sh.d)
+            .into_iter()
+            .filter(|c| shown_flag(&sh, c))
+            .map(|c| {
+                let z = fvb_core::views::finite_or_zero(phasor_of(sh.d, sh.k.0, &c.name).unwrap_or_default());
+                Phasor { name: c.name, unit: c.unit, z, color: c.color, shown: c.shown }
+            })
+            .collect();
+        let reference = angle_ref.as_deref().and_then(|name| phasor_of(sh.d, sh.k.0, name)).map(fvb_core::views::finite_or_zero);
+        let group_max = |current: bool| phasors.iter().filter(|p| p.is_current() == current).map(|p| p.z.norm()).fold(0.0, f64::max);
+        let (i_scale, u_scale) = (fvb_core::views::nice_scale(group_max(true)), fvb_core::views::nice_scale(group_max(false)));
+        let s = print_s().unwrap_or(1.0);
+        let m = ds(6.0);
+        let cy = painter.layout_no_wrap("Ay".to_string(), font(), VECTOR_INK).size().y;
+        let h = (3.0 * cy * s / 2.0).floor() / s;
+        let rect = (full.left(), full.top(), full.right(), full.bottom());
+        let off = vector_header_off(&painter, full, [u_scale, i_scale]);
+        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, phasors.len(), show_values);
+        let diagram = VectorPaint { p: &painter, full, phasors, reference, angle_ref, radians, dir_only, u_scale, i_scale, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
         // The table's value cells stay empty until В1 has been placed (so
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the В1 toggle or the keys
         // place it and the values stay when it is hidden again).
-        let values = sh.placed;
-        let phasor_of = |name: &str| -> Option<Complex64> {
-            if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
-                return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
-            }
-            d.computed.iter().enumerate().find(|(_, c)| c.name == name).map(|(j, c)| {
-                // A pasted channel: its own cache by own time,
-                // 0 for a digital one.
-                if let Some((t, _)) = d.pasted_times(j) {
-                    return t.phasor_at(k, &c.pending_phasors);
-                }
-                match &c.phasors {
-                    Some(p) => p.get(k).copied().unwrap_or_default(),
-                    None => fvb_core::freqcorr::phasor_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, &c.samples, k, d.computed_period(j)),
-                }
-            })
-        };
-        let shown: Vec<(String, String, Complex64, Color32, fvb_core::units::Shown)> = doc_chans(d)
-            .into_iter()
-            .filter(|c| shown_flag(&sh, c))
-            .map(|c| {
-                let z = fvb_core::views::finite_or_zero(phasor_of(&c.name).unwrap_or_default());
-                (c.name, c.unit, z, c.color, c.shown)
-            })
-            .collect();
-        let reference = angle_ref.as_deref().and_then(phasor_of).map(fvb_core::views::finite_or_zero);
-        let is_current = |unit: &str| unit == "A";
-        let group_max = |current: bool| shown.iter().filter(|s| is_current(&s.1) == current).map(|s| s.2.norm()).fold(0.0, f64::max);
-        let (i_scale, u_scale) = (fvb_core::views::nice_scale(group_max(true)), fvb_core::views::nice_scale(group_max(false)));
-        // Paint order: the bottom band, the header, circles,
-        // radials and angle labels, then each phasor with its table row.
-        let s = print_s().unwrap_or(1.0);
-        let ps = print_look();
-        let ink = Color32::from_rgb(20, 20, 20);
-        let measure = |t: &str| painter.layout_no_wrap(t.to_string(), font(), ink).size();
-        let m = ds(6.0);
-        let cy = measure("Ay").y;
-        let h = (3.0 * cy * s / 2.0).floor() / s;
-        let sq = (4.0 * cy * s / 5.0).floor() / s;
-        let rect = (full.left(), full.top(), full.right(), full.bottom());
-        let off = vector_header_off(&painter, full, [u_scale, i_scale]);
-        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, shown.len(), show_values);
-        let black = dev_pen(s, Color32::BLACK);
-        let swatch = |r: Rect, col: Color32| {
-            painter.rect_filled(r, 0.0, col);
-            painter.px_rect_stroke(r, 0.0, black);
-        };
-        let grid = match ps {
-            Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
-            None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
-        };
-        // The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
-        // the window's room (the window less a margin each side) gives its value columns up to what the values need,
-        // then cuts the names (#445), so the columns follow the window continuously.
-        let name_w = shown.iter().map(|c| measure(&c.0).x).fold(0.0, f32::max) + sq + 5.0 * m;
-        let val_w = measure("-0.0000000").x + 4.0 * m;
-        // The value cells (magnitude, angle) of the rows.
-        let cells: Vec<[String; 2]> = if lay.table && values {
-            shown
-                .iter()
-                .map(|(name, _, z, _, unit_text)| {
-                    let ang = if angle_ref.as_deref() == Some(name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
-                    [fvb_core::views::vector_value_text(z.norm(), unit_text, &crate::i18n::tr), fvb_core::views::angle_text(ang, radians)]
-                })
-                .collect()
-        } else {
-            Vec::new()
-        };
-        let pad = ds(3.0);
-        let lead = cy + (cy / 2.0).floor();
-        let need = cells.iter().flatten().map(|t| measure(t.trim()).x).chain([measure("-000.00º").x]).fold(0.0, f32::max) + 2.0 * pad;
-        let (name_w, val_w) = dg::narrow_table_cols(full.width() - 2.0 * m, name_w, val_w, lead + 3.0 * cy, need);
-        let tw = name_w + 2.0 * val_w;
-        let xoff = ((full.width() - tw) / 2.0).floor();
-        // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
-        if lay.table && !shown.is_empty() {
-            let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
-            let y1 = lay.b + shown.len() as f32 * h;
-            painter.px_hline(x0..=x1, lay.b, grid);
-            let names: Vec<String> = shown.iter().map(|c| c.0.clone()).collect();
-            let (names, name_size) = fit_column(&painter, &names, name_w - lead - pad);
-            let mag_col = fit_column(&painter, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
-            let ang_col = fit_column(&painter, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
-            for (row, c) in shown.iter().enumerate() {
-                let y = lay.b + row as f32 * h;
-                painter.px_hline(x0..=x1, y + h, grid);
-                let third = (cy / 3.0).floor();
-                swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.3);
-                painter.text(Pos2::new(x0 + lead, y + cy / 4.0 + level_drop(name_size, cy)), egui::Align2::LEFT_TOP, &names[row], FontId::new(name_size, font().family), ink);
-                if lay.table && values {
-                    for ((texts, size), left) in [(&mag_col, x0 + name_w), (&ang_col, x1 - val_w)] {
-                        painter.text(Pos2::new(left + val_w / 2.0, y + cy / 4.0 + level_drop(*size, cy)), egui::Align2::CENTER_TOP, &texts[row], FontId::new(*size, font().family), ink);
-                    }
-                }
-            }
-            for x in [x0, x0 + name_w, x1 - val_w, x1] {
-                painter.px_vline(x, lay.b..=y1, grid);
-            }
-        } else {
-            // The legend: one centred row (from x = m when it does not fit).
-            let total: f32 = shown.iter().map(|c| measure(&c.0).x + 2.0 * m + sq).sum();
-            // (On a real print the origin is the page's: the DC's.)
-            let real_print = PRINT_PAGE.with(std::cell::Cell::get).is_some();
-            let origin = if real_print { avail.left() } else { full.left() };
-            let mut x = dg::vector_legend_x(full.left(), origin, full.width(), total, m);
-            for c in &shown {
-                let sw = Rect::from_min_size(Pos2::new(x, lay.b + dpx(2.0)), Vec2::splat(sq));
-                painter.rect_filled(sw, 0.0, c.3);
-                painter.px_rect_stroke(sw, 0.0, black);
-                painter.text(Pos2::new(x + sq + m, lay.b), egui::Align2::LEFT_TOP, &c.0, font(), ink);
-                x += measure(&c.0).x + 2.0 * m + sq;
-            }
-        }
-        vector_header(&painter, full, [u_scale, i_scale]);
-        if lay.r <= 0.0 {
-            return;
-        }
-        let (r, c) = (lay.r, Pos2::new(lay.cx, lay.cy));
-        // Circles k·R/n from the outer one in; printed pens are solid
-        // (100,100,100) and (50,50,50), ⌊s/3⌋ wide; the count takes R in
-        // device pixels.
-        let nc = dg::vector_circles(r * s / dk());
-        let inner = |a: Pos2, b: Pos2| match ps {
-            Some(s) => {
-                painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
-            }
-            // GDI's dotted pen (one pixel column, 3 on, 3 off).
-            None if crate::scene::vector() => dots_line(&painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
-            None => gdi_dots(&painter, &span_line(a, b), FRAME),
-        };
-        for j in (1..=nc).rev() {
-            let rr = ((r * s) as usize * j / nc) as f32 / s;
-            if let Some(s) = ps {
-                let col = if j == nc { Color32::from_rgb(50, 50, 50) } else { Color32::from_rgb(100, 100, 100) };
-                painter.circle_stroke(c, rr, dev_pen(s / 3.0, col));
-            } else if crate::scene::vector() {
-                circle_line(&painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
-            } else if j == nc {
-                // Ellipse's box (2070…2523 about 2297 for a 227 px ring).
-                gdi_pixels(&painter, &span_circle(c, rr), AXES, false);
-            } else {
-                gdi_dots(&painter, &span_circle(c, rr), FRAME);
-            }
-        }
-        let rhu = |v: f32| crate::oscgeom::round_half_up(f64::from(v)) as f32;
-        for j in 0..12 {
-            let a = j as f32 * std::f32::consts::PI / 6.0;
-            inner(c, Pos2::new(rhu(c.x + r * a.cos()), rhu(c.y + r * a.sin())));
-        }
-        // 0° up, 180° down, 90° left, −90° right — inside the circle (the
-        // offsets in device pixels on paper too).
-        let lbl = |deg: &str, rad: &str| if radians { rad.to_string() } else { deg.to_string() };
-        painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), ink);
-        painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), ink);
-        painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), ink);
-        painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), ink);
-        for (name, unit, z, color, _) in &shown {
-            let is_ref = angle_ref.as_deref() == Some(name.as_str());
-            let ang = if is_ref { 0.0 } else { fvb_core::views::vector_angle(*z, reference) };
-            let scale = if is_current(unit) { i_scale } else { u_scale };
-            let len = if scale <= 0.0 {
-                0.0
-            } else if dir_only {
-                r
-            } else {
-                rhu((f64::from(r) * z.norm() / scale) as f32)
-            };
-            // The arrow in the up-pointing frame, turned by θ = −angle.
-            let hl = ds(18.0f32).min((len * s / 2.0).floor() / s);
-            let w = ((hl * s) as i32 / 5) as f32 / s;
-            let (sin, cos) = ((-ang) as f32).sin_cos();
-            let rot = |x: f32, y: f32| Pos2::new(rhu(x * cos - y * sin + c.x), rhu(x * sin + y * cos + c.y));
-            let (p0, p1, p2, p3) = (rot(0.0, 0.0), rot(0.0, -len), rot(w, hl - len), rot(-w, hl - len));
-            // A pen s wide: solid for V, PS_DOT otherwise — which GDI draws
-            // solid once wider than 1, i.e. on paper.
-            let pen = dev_pen(s, *color);
-            if unit == "V" || s > 1.0 {
-                painter.line_segment([p0, p1], pen);
-            } else {
-                painter.extend(egui::Shape::dashed_line(&[p0, p1], pen, ds(3.0), ds(2.0)));
-            }
-            painter.add(egui::Shape::convex_polygon(vec![p1, p2, p3], *color, pen));
-        }
+        diagram.paint(avail, sh.placed);
     }
-
-    // ---- frequency diagram ----
 
     /// Frequency diagram: one panel per
     /// frequency-flagged channel side by side, K + 1 bar slots each; bars
@@ -2367,180 +2206,30 @@ impl App {
     /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
     /// or pan. Geometry in device pixels at the print scale `s`.
     pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let avail = ui.available_rect_before_wrap();
-        let print_r = PRINT_R.with(std::cell::Cell::get);
-        let full = print_r.unwrap_or(avail);
-        let resp = ui.allocate_rect(avail, egui::Sense::click());
-        let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
-        painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, pane);
+        let Sheet { full, painter, .. } = self.open_sheet(ui, pane);
         let o = self.opts(pane);
         let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
         let _ = self.choice_mut(pane);
         let Some(sh) = self.shown(pane) else { return };
         let d = sh.d;
-        let n = d.osc.samples_per_cycle().max(2);
-        let pos = sh.k.0;
         // NumHarmonics is capped at the Nyquist bin of the window.
-        let k_max = harmonics.min(n * periods / 2);
-        let f = d.osc.line_freq;
-        // Only the diagram's own flag counts, not the lane's
-        // visibility on the oscillogram.
-        // Formula channels too, after the file's, in vector order
-        // (the whole vector is walked by bit 1).
-        struct FreqChan<'a> {
-            name: &'a str,
-            color: Color32,
-            samples: &'a [f64],
-            /// The channel (its frequency correction and k).
-            file: Option<ChanKey>,
-            /// Its own rate: the window and the correction's rate.
-            own_rate: f64,
-            /// A pasted lane (its computed index): own samples and correction.
-            pend: Option<usize>,
-        }
-        let chans: Vec<FreqChan> = (0..d.osc.analog.len())
-            .filter(|i| sh.analog(*i))
-            .map(|i| FreqChan { name: &d.osc.analog[i].id, color: d.chans[i].color, samples: d.shown_samples(i), file: Some(ChanKey::Analog(i)), own_rate: d.osc.analog[i].own_rate, pend: None })
-            .chain(d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
-                // A pasted analog lane too (only bit 1 is tested;
-                // #133): the spectrum at the record's cursor index over the
-                // lane's own samples, its own rate's period.
-                Some(p) => FreqChan { name: &c.name, color: c.color, samples: &c.pending_own, file: None, own_rate: p.pasted.rate, pend: Some(j) },
-                // A formula channel: the record's frequency correction too (#42).
-                None => FreqChan { name: &c.name, color: c.color, samples: &c.samples, file: Some(ChanKey::Computed(j)), own_rate: c.own_rate, pend: None },
-            }))
-            .collect();
+        let k_max = harmonics.min(d.osc.samples_per_cycle().max(2) * periods / 2);
+        let chans = freq_chans(&sh);
         let s = print_s().unwrap_or(1.0);
         let si = s as i32;
-        let ink = Color32::from_gray(20);
-        let h = (painter.layout_no_wrap("A".into(), font(), ink).size().y * s).round() as i32;
+        let h = (painter.layout_no_wrap("A".into(), font(), FREQ_INK).size().y * s).round() as i32;
         let dev = |v: f32| (v * s).round() as i32;
-        let pt = |x: i32, y: i32| Pos2::new(x as f32 / s, y as f32 / s);
         let rect = (dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom()));
         let on_paper = print_s().is_some();
         let Some(g) = (if on_paper { dg::freq_geom(rect, si, chans.len(), k_max, h) } else { dg::freq_geom_screen(rect, chans.len(), k_max, h) }) else { return };
-        let width = |t: &str, fid: FontId| (painter.layout_no_wrap(t.into(), fid, ink).size().x * s).round() as i32;
-        // The rotated label's font: the same face.
-        let rot_font = font();
-        let corr = fvb_core::freqcorr::of(&d.osc);
         // In print the panels tile the page by the screen pane's aspect.
         let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
         let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
-        // Pass 1: swatch and name under each panel's row; the x labels
-        // (with several rows their rects are inverted: none).
-        for (pi, ch) in chans.iter().enumerate() {
-            let (c, r) = tl.cell(pi);
-            let yb = tl.row_bottom(&g, r);
-            let name = format!("{}{}", ch.name, if percent { ", %" } else { "" });
-            let x0 = tl.swatch_x(&g, c, width(&name, font()));
-            let sw = Rect::from_min_max(pt(x0, yb + g.dev(3)), pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
-            painter.rect_filled(sw, 0.0, ch.color);
-            painter.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
-            painter.text(pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), ink);
-            if tl.rows > 1 {
-                continue;
-            }
-            for k in 0..=k_max {
-                let t = dg::freq_x_label(k as f64 * f / periods as f64);
-                if width(&t, font()) <= tl.slot1 {
-                    let l = g.left + tl.label_left(&g, c, k);
-                    painter.text(pt(l, g.b - g.px(18)) + Vec2::new(tl.slot1 as f32 / s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), ink);
-                }
-            }
-        }
-        // Pass 2: the bars and their value labels.
-        for (pi, ch) in chans.iter().enumerate() {
-            let (c, r) = tl.cell(pi);
-            let (row_top, yb) = (g.top + r * tl.row_h, tl.row_bottom(&g, r));
-            let samples = ch.samples;
-            let n = d.osc.period_of(ch.own_rate).max(2);
-            // The spectrum and the norm sum the samples as the channel math reads them (times k, each one).
-            let sp: Vec<f64> = match ch.pend {
-                Some(j) => pending_bins(d, j, pos, periods, k_max.max(periods)),
-                None => freq_bins(d, samples, ch.file, ch.own_rate, pos, periods, k_max.max(periods)),
-            };
-            let max = sp[..=k_max].iter().copied().fold(0.0, f64::max);
-            let max = if max == 0.0 { 1.0 } else { max };
-            let norm = if use_rms {
-                match (ch.pend, ch.file) {
-                    (Some(j), _) => fvb_core::freqcorr::rms_at(pending_corr(d, j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
-                    (None, Some(ChanKey::Computed(j))) => fvb_core::freqcorr::rms_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
-                    (None, Some(ChanKey::Analog(i))) => fvb_core::freqcorr::rms_at(corr.map(|c| c.at_rate(ch.own_rate)), i, samples, pos, n, periods),
-                    _ => fvb_core::freqcorr::rms_at(None, 0, samples, pos, n, periods),
-                }
-            } else {
-                sp.get(periods).copied().unwrap_or(0.0)
-            };
-            let magnitude = freq_magnitude(samples, pos, n, periods);
-            let color = ch.color;
-            if g.plot_h() - g.px(30) - g.h <= 0 {
-                continue;
-            }
-            for (k, &v) in sp[..=k_max].iter().enumerate() {
-                let t = tl.bar_offset(&g, v, max);
-                let sl = g.left + tl.slot_left(&g, c, k);
-                let bl = sl + tl.inset;
-                if v != 0.0 {
-                    let (top_dev, bottom_dev) = (row_top + g.px(12) + g.h + t, yb - g.px(18));
-                    let bar = Rect::from_min_max(pt(bl, top_dev), pt(bl + tl.bar, bottom_dev));
-                    // A bar with no height: GDI's Rectangle draws nothing under a
-                    // 1-pixel pen and, under a wider one, a single line of the pen's
-                    // width centred on the edge (the baseline then covers its middle) (#158).
-                    // A box one row tall is the same line: the path runs to `bottom - 1`, on the top row (#238). Under
-                    // the 1-pixel pen (s = 1) it is still a box: GradientFill fills its row and the pen draws it.
-                    if dg::is_flat_bar(si, bottom_dev - top_dev) {
-                        if let Some(w) = dg::flat_bar_pen(si, bottom_dev - top_dev) {
-                            let edge = if bottom_dev - top_dev == 1 { top_dev } else { bottom_dev };
-                            let y = pt(0, edge - w / 2).y;
-                            // A stroke, so the preview's one-pixel minimum applies (the line is under a preview pixel).
-                            painter.hline(bar.left()..=bar.right(), y + w as f32 / s / 2.0, stroke(w as f32 / s, color));
-                        }
-                    } else {
-                    // GradientFill (channel colour at the top to white), then
-                    // the outline in the channel colour.
-                    let mut mesh = egui::Mesh::default();
-                    for (p, col) in [(bar.left_top(), color), (bar.right_top(), color), (bar.right_bottom(), Color32::WHITE), (bar.left_bottom(), Color32::WHITE)] {
-                        mesh.colored_vertex(p, col);
-                    }
-                    mesh.add_triangle(0, 1, 2);
-                    mesh.add_triangle(0, 2, 3);
-                    painter.add(egui::Shape::mesh(mesh));
-                    painter.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
-                    }
-                }
-                // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
-                let val = if percent { fvb_core::views::percent_bar_value(v, norm, k == periods && !use_rms, magnitude) } else { v };
-                let label = fvb_core::views::freq_label(val).trim().to_string();
-                // Measured in the diagrams' own font.
-                let w = width(&label, font());
-                if 6 * w / 5 <= tl.slot {
-                    let at = pt(sl, row_top + t + g.px(6)) + Vec2::new(tl.slot as f32 / s / 2.0, 0.0);
-                    painter.text(at, egui::Align2::CENTER_TOP, label, font(), ink);
-                } else {
-                    let wr = width(&label, rot_font.clone());
-                    let at = pt(bl, row_top + g.px(6) + (t + g.h).max(wr)) - Vec2::new(dpx(2.0), 0.0);
-                    let gal = painter.layout_no_wrap(label, rot_font.clone(), ink);
-                    painter.add(egui::epaint::TextShape::new(at, gal, ink).with_angle(-std::f32::consts::FRAC_PI_2));
-                }
-            }
-        }
-        // The axis pen: n separators down the whole height (in print past
-        // the columns, too) and one baseline per row, `rem` below the bars
-        // when the rows do not divide H.
-        let axis = match print_look() {
-            Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
-            None => stroke(dline(1.0), AXES),
-        };
-        for c in 0..chans.len() as i32 {
-            let x = g.left + g.px(9) + c * tl.panel_w;
-            painter.px_segment([pt(x, g.top + g.px(12) + g.h), pt(x, g.bottom - g.px(6) - 1)], axis);
-        }
-        for idx in 0..tl.rows {
-            let y = g.b - 1 - g.px(18) - idx * tl.row_h;
-            painter.px_segment([pt(g.left + g.px(6), y), pt(g.right - g.px(6), y)], axis);
-        }
+        let diagram = FreqPaint { p: &painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
+        diagram.names();
+        diagram.bars();
+        diagram.axes();
     }
 
     // ---- dialogs ----
@@ -3057,6 +2746,471 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
         }
     }
     None
+}
+
+/// The place a vector or frequency diagram paints in ([`App::open_sheet`]).
+struct Sheet {
+    /// The pane's, or on a real print the whole sheet's.
+    avail: Rect,
+    /// The diagram's own rectangle in it.
+    full: Rect,
+    painter: egui::Painter,
+}
+
+/// The ink of the vector and of the frequency diagram's texts.
+const VECTOR_INK: Color32 = Color32::from_rgb(20, 20, 20);
+const FREQ_INK: Color32 = Color32::from_gray(20);
+
+/// A phasor of the vector diagram: its channel, its value at cursor 1.
+struct Phasor {
+    name: String,
+    unit: String,
+    z: Complex64,
+    color: Color32,
+    /// The unit as the values table shows it.
+    shown: fvb_core::units::Shown,
+}
+
+impl Phasor {
+    /// Drawn on the currents' scale, not the voltages'.
+    fn is_current(&self) -> bool {
+        self.unit == "A"
+    }
+}
+
+/// The phasor of channel `name` at sample `k`.
+fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
+    if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
+        return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
+    }
+    d.computed.iter().enumerate().find(|(_, c)| c.name == name).map(|(j, c)| {
+        // A pasted channel: its own cache by own time,
+        // 0 for a digital one.
+        if let Some((t, _)) = d.pasted_times(j) {
+            return t.phasor_at(k, &c.pending_phasors);
+        }
+        match &c.phasors {
+            Some(p) => p.get(k).copied().unwrap_or_default(),
+            None => fvb_core::freqcorr::phasor_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, &c.samples, k, d.computed_period(j)),
+        }
+    })
+}
+
+/// One paint of the vector diagram: what it shows and the measures its parts share.
+struct VectorPaint<'a> {
+    p: &'a egui::Painter,
+    full: Rect,
+    phasors: Vec<Phasor>,
+    /// The angle reference channel (none: absolute angles) and its phasor.
+    angle_ref: Option<String>,
+    reference: Option<Complex64>,
+    radians: bool,
+    dir_only: bool,
+    /// The circle's outer radius for the voltages and for the currents.
+    u_scale: f64,
+    i_scale: f64,
+    /// The print scale (1 on screen).
+    s: f32,
+    /// The margin, the font's "Ay" height, the table's row height and the swatch's side.
+    m: f32,
+    cy: f32,
+    h: f32,
+    sq: f32,
+    lay: dg::VectorLayout,
+}
+
+/// The values table's columns ([`VectorPaint::columns`]).
+struct VectorColumns {
+    /// The value cells (magnitude, angle) of the rows; none while the table or its values do not show.
+    cells: Vec<[String; 2]>,
+    name_w: f32,
+    val_w: f32,
+    /// The swatch and its gap before a name, and the padding of a cell.
+    lead: f32,
+    pad: f32,
+}
+
+impl VectorPaint<'_> {
+    fn measure(&self, t: &str) -> Vec2 {
+        self.p.layout_no_wrap(t.to_string(), font(), VECTOR_INK).size()
+    }
+
+    /// A phasor's angle, from the reference when there is one.
+    fn angle(&self, c: &Phasor) -> f64 {
+        if self.angle_ref.as_deref() == Some(c.name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(c.z, self.reference) }
+    }
+
+    /// Paint order: the bottom band (the values table, `values` in its cells, or the legend), the header, circles,
+    /// radials and angle labels, then each phasor.
+    fn paint(&self, avail: Rect, values: bool) {
+        let cols = self.columns(values);
+        // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
+        if self.lay.table && !self.phasors.is_empty() {
+            self.table(&cols, values);
+        } else {
+            self.legend(avail);
+        }
+        vector_header(self.p, self.full, [self.u_scale, self.i_scale]);
+        if self.lay.r <= 0.0 {
+            return;
+        }
+        self.circles();
+        self.arrows();
+    }
+
+    /// The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
+    /// the window's room (the window less a margin each side) gives its value columns up to what the values need,
+    /// then cuts the names (#445), so the columns follow the window continuously.
+    fn columns(&self, values: bool) -> VectorColumns {
+        let (m, cy) = (self.m, self.cy);
+        let name_w = self.phasors.iter().map(|c| self.measure(&c.name).x).fold(0.0, f32::max) + self.sq + 5.0 * m;
+        let val_w = self.measure("-0.0000000").x + 4.0 * m;
+        let cells: Vec<[String; 2]> = if self.lay.table && values {
+            self.phasors
+                .iter()
+                .map(|c| [fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr), fvb_core::views::angle_text(self.angle(c), self.radians)])
+                .collect()
+        } else {
+            Vec::new()
+        };
+        let pad = ds(3.0);
+        let lead = cy + (cy / 2.0).floor();
+        let need = cells.iter().flatten().map(|t| self.measure(t.trim()).x).chain([self.measure("-000.00º").x]).fold(0.0, f32::max) + 2.0 * pad;
+        let (name_w, val_w) = dg::narrow_table_cols(self.full.width() - 2.0 * m, name_w, val_w, lead + 3.0 * cy, need);
+        VectorColumns { cells, name_w, val_w, lead, pad }
+    }
+
+    /// The values table below the circle.
+    fn table(&self, cols: &VectorColumns, values: bool) {
+        let VectorColumns { ref cells, name_w, val_w, lead, pad } = *cols;
+        let (p, full, cy, h, b) = (self.p, self.full, self.cy, self.h, self.lay.b);
+        let grid = match print_look() {
+            Some(s) => dev_pen(s / 2.0, Color32::from_rgb(100, 100, 100)),
+            None => stroke(dline(1.0), Color32::from_rgb(150, 150, 150)),
+        };
+        let tw = name_w + 2.0 * val_w;
+        let xoff = ((full.width() - tw) / 2.0).floor();
+        let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
+        let y1 = b + self.phasors.len() as f32 * h;
+        p.px_hline(x0..=x1, b, grid);
+        let names: Vec<String> = self.phasors.iter().map(|c| c.name.clone()).collect();
+        let (names, name_size) = fit_column(p, &names, name_w - lead - pad);
+        let mag_col = fit_column(p, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
+        let ang_col = fit_column(p, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
+        for (row, c) in self.phasors.iter().enumerate() {
+            let y = b + row as f32 * h;
+            p.px_hline(x0..=x1, y + h, grid);
+            let third = (cy / 3.0).floor();
+            self.swatch(Rect::from_min_max(Pos2::new(x0 + third, y + third), Pos2::new(x0 + third + cy - ds(1.0), y + h - third)), c.color);
+            p.text(Pos2::new(x0 + lead, y + cy / 4.0 + level_drop(name_size, cy)), egui::Align2::LEFT_TOP, &names[row], FontId::new(name_size, font().family), VECTOR_INK);
+            if values {
+                for ((texts, size), left) in [(&mag_col, x0 + name_w), (&ang_col, x1 - val_w)] {
+                    p.text(Pos2::new(left + val_w / 2.0, y + cy / 4.0 + level_drop(*size, cy)), egui::Align2::CENTER_TOP, &texts[row], FontId::new(*size, font().family), VECTOR_INK);
+                }
+            }
+        }
+        for x in [x0, x0 + name_w, x1 - val_w, x1] {
+            p.px_vline(x, b..=y1, grid);
+        }
+    }
+
+    fn swatch(&self, r: Rect, color: Color32) {
+        self.p.rect_filled(r, 0.0, color);
+        self.p.px_rect_stroke(r, 0.0, dev_pen(self.s, Color32::BLACK));
+    }
+
+    /// The legend: one centred row (from x = m when it does not fit).
+    fn legend(&self, avail: Rect) {
+        let (full, m, sq, b) = (self.full, self.m, self.sq, self.lay.b);
+        let total: f32 = self.phasors.iter().map(|c| self.measure(&c.name).x + 2.0 * m + sq).sum();
+        // (On a real print the origin is the page's: the DC's.)
+        let real_print = PRINT_PAGE.with(std::cell::Cell::get).is_some();
+        let origin = if real_print { avail.left() } else { full.left() };
+        let mut x = dg::vector_legend_x(full.left(), origin, full.width(), total, m);
+        for c in &self.phasors {
+            self.swatch(Rect::from_min_size(Pos2::new(x, b + dpx(2.0)), Vec2::splat(sq)), c.color);
+            self.p.text(Pos2::new(x + sq + m, b), egui::Align2::LEFT_TOP, &c.name, font(), VECTOR_INK);
+            x += self.measure(&c.name).x + 2.0 * m + sq;
+        }
+    }
+
+    /// The circles, the radials and their angle labels.
+    fn circles(&self) {
+        let (painter, s, ps) = (self.p, self.s, print_look());
+        let (r, c) = (self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
+        // Circles k·R/n from the outer one in; printed pens are solid
+        // (100,100,100) and (50,50,50), ⌊s/3⌋ wide; the count takes R in
+        // device pixels.
+        let nc = dg::vector_circles(r * s / dk());
+        let inner = |a: Pos2, b: Pos2| match ps {
+            Some(s) => {
+                painter.line_segment([a, b], dev_pen(s / 3.0, Color32::from_rgb(100, 100, 100)));
+            }
+            // GDI's dotted pen (one pixel column, 3 on, 3 off).
+            None if crate::scene::vector() => dots_line(painter, (a.x as i32, a.y as i32), (b.x as i32, b.y as i32), FRAME),
+            None => gdi_dots(painter, &span_line(a, b), FRAME),
+        };
+        for j in (1..=nc).rev() {
+            let rr = ((r * s) as usize * j / nc) as f32 / s;
+            if let Some(s) = ps {
+                let col = if j == nc { Color32::from_rgb(50, 50, 50) } else { Color32::from_rgb(100, 100, 100) };
+                painter.circle_stroke(c, rr, dev_pen(s / 3.0, col));
+            } else if crate::scene::vector() {
+                circle_line(painter, (c.x as i32, c.y as i32), rr as i32, if j == nc { AXES } else { FRAME }, j != nc);
+            } else if j == nc {
+                // Ellipse's box (2070…2523 about 2297 for a 227 px ring).
+                gdi_pixels(painter, &span_circle(c, rr), AXES, false);
+            } else {
+                gdi_dots(painter, &span_circle(c, rr), FRAME);
+            }
+        }
+        for j in 0..12 {
+            let a = j as f32 * std::f32::consts::PI / 6.0;
+            inner(c, Pos2::new(round_half_up(c.x + r * a.cos()), round_half_up(c.y + r * a.sin())));
+        }
+        // 0° up, 180° down, 90° left, −90° right — inside the circle (the
+        // offsets in device pixels on paper too).
+        let lbl = |deg: &str, rad: &str| if self.radians { rad.to_string() } else { deg.to_string() };
+        painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), VECTOR_INK);
+        painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), VECTOR_INK);
+        painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), VECTOR_INK);
+        painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), VECTOR_INK);
+    }
+
+    /// The phasors' arrows.
+    fn arrows(&self) {
+        let (s, r, c) = (self.s, self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
+        for v in &self.phasors {
+            let ang = self.angle(v);
+            let scale = if v.is_current() { self.i_scale } else { self.u_scale };
+            let len = if scale <= 0.0 {
+                0.0
+            } else if self.dir_only {
+                r
+            } else {
+                round_half_up((f64::from(r) * v.z.norm() / scale) as f32)
+            };
+            // The arrow in the up-pointing frame, turned by θ = −angle.
+            let hl = ds(18.0f32).min((len * s / 2.0).floor() / s);
+            let w = ((hl * s) as i32 / 5) as f32 / s;
+            let (sin, cos) = ((-ang) as f32).sin_cos();
+            let rot = |x: f32, y: f32| Pos2::new(round_half_up(x * cos - y * sin + c.x), round_half_up(x * sin + y * cos + c.y));
+            let (p0, p1, p2, p3) = (rot(0.0, 0.0), rot(0.0, -len), rot(w, hl - len), rot(-w, hl - len));
+            // A pen s wide: solid for V, PS_DOT otherwise — which GDI draws
+            // solid once wider than 1, i.e. on paper.
+            let pen = dev_pen(s, v.color);
+            if v.unit == "V" || s > 1.0 {
+                self.p.line_segment([p0, p1], pen);
+            } else {
+                self.p.extend(egui::Shape::dashed_line(&[p0, p1], pen, ds(3.0), ds(2.0)));
+            }
+            self.p.add(egui::Shape::convex_polygon(vec![p1, p2, p3], v.color, pen));
+        }
+    }
+}
+
+fn round_half_up(v: f32) -> f32 {
+    crate::oscgeom::round_half_up(f64::from(v)) as f32
+}
+
+/// A channel on the frequency diagram.
+struct FreqChan<'a> {
+    name: &'a str,
+    color: Color32,
+    samples: &'a [f64],
+    /// The channel (its frequency correction and k).
+    file: Option<ChanKey>,
+    /// Its own rate: the window and the correction's rate.
+    own_rate: f64,
+    /// A pasted lane (its computed index): own samples and correction.
+    pend: Option<usize>,
+}
+
+/// The channels the frequency diagram `sh` shows. Only the diagram's own flag counts, not the lane's
+/// visibility on the oscillogram. Formula channels too, after the file's, in vector order
+/// (the whole vector is walked by bit 1).
+fn freq_chans<'a>(sh: &Shown<'a>) -> Vec<FreqChan<'a>> {
+    let d = sh.d;
+    (0..d.osc.analog.len())
+        .filter(|i| sh.analog(*i))
+        .map(|i| FreqChan { name: &d.osc.analog[i].id, color: d.chans[i].color, samples: d.shown_samples(i), file: Some(ChanKey::Analog(i)), own_rate: d.osc.analog[i].own_rate, pend: None })
+        .chain(d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && !d.pending_digital(*j)).map(|(j, c)| match d.pending_of(j) {
+            // A pasted analog lane too (only bit 1 is tested;
+            // #133): the spectrum at the record's cursor index over the
+            // lane's own samples, its own rate's period.
+            Some(p) => FreqChan { name: &c.name, color: c.color, samples: &c.pending_own, file: None, own_rate: p.pasted.rate, pend: Some(j) },
+            // A formula channel: the record's frequency correction too (#42).
+            None => FreqChan { name: &c.name, color: c.color, samples: &c.samples, file: Some(ChanKey::Computed(j)), own_rate: c.own_rate, pend: None },
+        }))
+        .collect()
+}
+
+/// One paint of the frequency diagram: what it shows and its geometry, in device pixels at the print scale `s`.
+struct FreqPaint<'a> {
+    p: &'a egui::Painter,
+    d: &'a Doc,
+    chans: Vec<FreqChan<'a>>,
+    /// Cursor 1's sample.
+    pos: usize,
+    periods: usize,
+    k_max: usize,
+    percent: bool,
+    use_rms: bool,
+    s: f32,
+    g: dg::FreqGeom,
+    tl: dg::FreqTiling,
+}
+
+impl FreqPaint<'_> {
+    /// A point given in device pixels.
+    fn pt(&self, x: i32, y: i32) -> Pos2 {
+        Pos2::new(x as f32 / self.s, y as f32 / self.s)
+    }
+
+    /// A text's width in device pixels.
+    fn width(&self, t: &str) -> i32 {
+        (self.p.layout_no_wrap(t.into(), font(), FREQ_INK).size().x * self.s).round() as i32
+    }
+
+    /// Pass 1: swatch and name under each panel's row; the x labels
+    /// (with several rows their rects are inverted: none).
+    fn names(&self) {
+        let (p, g, tl) = (self.p, &self.g, &self.tl);
+        for (pi, ch) in self.chans.iter().enumerate() {
+            let (c, r) = tl.cell(pi);
+            let yb = tl.row_bottom(g, r);
+            let name = format!("{}{}", ch.name, if self.percent { ", %" } else { "" });
+            let x0 = tl.swatch_x(g, c, self.width(&name));
+            let sw = Rect::from_min_max(self.pt(x0, yb + g.dev(3)), self.pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
+            p.rect_filled(sw, 0.0, ch.color);
+            p.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
+            p.text(self.pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), FREQ_INK);
+            if tl.rows > 1 {
+                continue;
+            }
+            for k in 0..=self.k_max {
+                let t = dg::freq_x_label(k as f64 * self.d.osc.line_freq / self.periods as f64);
+                if self.width(&t) <= tl.slot1 {
+                    let l = g.left + tl.label_left(g, c, k);
+                    p.text(self.pt(l, g.b - g.px(18)) + Vec2::new(tl.slot1 as f32 / self.s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), FREQ_INK);
+                }
+            }
+        }
+    }
+
+    /// A channel's bins and the norm its percents are of. The spectrum and the norm sum the samples as the channel math
+    /// reads them (times k, each one).
+    fn spectrum(&self, ch: &FreqChan) -> (Vec<f64>, f64) {
+        let (d, pos, periods, samples) = (self.d, self.pos, self.periods, ch.samples);
+        let bins = self.k_max.max(periods);
+        let n = d.osc.period_of(ch.own_rate).max(2);
+        let sp: Vec<f64> = match ch.pend {
+            Some(j) => pending_bins(d, j, pos, periods, bins),
+            None => freq_bins(d, samples, ch.file, ch.own_rate, pos, periods, bins),
+        };
+        let norm = if self.use_rms {
+            match (ch.pend, ch.file) {
+                (Some(j), _) => fvb_core::freqcorr::rms_at(pending_corr(d, j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
+                (None, Some(ChanKey::Computed(j))) => fvb_core::freqcorr::rms_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
+                (None, Some(ChanKey::Analog(i))) => fvb_core::freqcorr::rms_at(fvb_core::freqcorr::of(&d.osc).map(|c| c.at_rate(ch.own_rate)), i, samples, pos, n, periods),
+                _ => fvb_core::freqcorr::rms_at(None, 0, samples, pos, n, periods),
+            }
+        } else {
+            sp.get(periods).copied().unwrap_or(0.0)
+        };
+        (sp, norm)
+    }
+
+    /// Pass 2: the bars and their value labels.
+    fn bars(&self) {
+        let (g, tl) = (&self.g, &self.tl);
+        if g.plot_h() - g.px(30) - g.h <= 0 {
+            return;
+        }
+        for (pi, ch) in self.chans.iter().enumerate() {
+            let (c, r) = tl.cell(pi);
+            let (row_top, yb) = (g.top + r * tl.row_h, tl.row_bottom(g, r));
+            let (sp, norm) = self.spectrum(ch);
+            let max = sp[..=self.k_max].iter().copied().fold(0.0, f64::max);
+            let max = if max == 0.0 { 1.0 } else { max };
+            let magnitude = freq_magnitude(ch.samples, self.pos, self.d.osc.period_of(ch.own_rate).max(2), self.periods);
+            for (k, &v) in sp[..=self.k_max].iter().enumerate() {
+                let t = tl.bar_offset(g, v, max);
+                let sl = g.left + tl.slot_left(g, c, k);
+                let bl = sl + tl.inset;
+                if v != 0.0 {
+                    self.bar(bl, row_top + g.px(12) + g.h + t, yb - g.px(18), ch.color);
+                }
+                // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
+                let val = if self.percent { fvb_core::views::percent_bar_value(v, norm, k == self.periods && !self.use_rms, magnitude) } else { v };
+                self.bar_label(fvb_core::views::freq_label(val).trim().to_string(), (sl, bl), row_top, t);
+            }
+        }
+    }
+
+    /// One bar from its left edge `bl`, `top_dev` to `bottom_dev`.
+    fn bar(&self, bl: i32, top_dev: i32, bottom_dev: i32, color: Color32) {
+        let si = self.g.s;
+        let bar = Rect::from_min_max(self.pt(bl, top_dev), self.pt(bl + self.tl.bar, bottom_dev));
+        // A bar with no height: GDI's Rectangle draws nothing under a
+        // 1-pixel pen and, under a wider one, a single line of the pen's
+        // width centred on the edge (the baseline then covers its middle) (#158).
+        // A box one row tall is the same line: the path runs to `bottom - 1`, on the top row (#238). Under
+        // the 1-pixel pen (s = 1) it is still a box: GradientFill fills its row and the pen draws it.
+        if dg::is_flat_bar(si, bottom_dev - top_dev) {
+            if let Some(w) = dg::flat_bar_pen(si, bottom_dev - top_dev) {
+                let edge = if bottom_dev - top_dev == 1 { top_dev } else { bottom_dev };
+                let y = self.pt(0, edge - w / 2).y;
+                // A stroke, so the preview's one-pixel minimum applies (the line is under a preview pixel).
+                self.p.hline(bar.left()..=bar.right(), y + w as f32 / self.s / 2.0, stroke(w as f32 / self.s, color));
+            }
+            return;
+        }
+        // GradientFill (channel colour at the top to white), then
+        // the outline in the channel colour.
+        let mut mesh = egui::Mesh::default();
+        for (p, col) in [(bar.left_top(), color), (bar.right_top(), color), (bar.right_bottom(), Color32::WHITE), (bar.left_bottom(), Color32::WHITE)] {
+            mesh.colored_vertex(p, col);
+        }
+        mesh.add_triangle(0, 1, 2);
+        mesh.add_triangle(0, 2, 3);
+        self.p.add(egui::Shape::mesh(mesh));
+        self.p.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
+    }
+
+    /// A bar's value above it, centred in its slot (from `sl`), or turned along the bar (from `bl`) when the slot is
+    /// too narrow; `t` the bar's top offset in its cell. Measured in the diagrams' own font.
+    fn bar_label(&self, label: String, (sl, bl): (i32, i32), row_top: i32, t: i32) {
+        let (g, tl) = (&self.g, &self.tl);
+        let w = self.width(&label);
+        if 6 * w / 5 <= tl.slot {
+            let at = self.pt(sl, row_top + t + g.px(6)) + Vec2::new(tl.slot as f32 / self.s / 2.0, 0.0);
+            self.p.text(at, egui::Align2::CENTER_TOP, label, font(), FREQ_INK);
+        } else {
+            let at = self.pt(bl, row_top + g.px(6) + (t + g.h).max(w)) - Vec2::new(dpx(2.0), 0.0);
+            let gal = self.p.layout_no_wrap(label, font(), FREQ_INK);
+            self.p.add(egui::epaint::TextShape::new(at, gal, FREQ_INK).with_angle(-std::f32::consts::FRAC_PI_2));
+        }
+    }
+
+    /// The axis pen: n separators down the whole height (in print past
+    /// the columns, too) and one baseline per row, `rem` below the bars
+    /// when the rows do not divide H.
+    fn axes(&self) {
+        let (g, tl) = (&self.g, &self.tl);
+        let axis = match print_look() {
+            Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
+            None => stroke(dline(1.0), AXES),
+        };
+        for c in 0..self.chans.len() as i32 {
+            let x = g.left + g.px(9) + c * tl.panel_w;
+            self.p.px_segment([self.pt(x, g.top + g.px(12) + g.h), self.pt(x, g.bottom - g.px(6) - 1)], axis);
+        }
+        for idx in 0..tl.rows {
+            let y = g.b - 1 - g.px(18) - idx * tl.row_h;
+            self.p.px_segment([self.pt(g.left + g.px(6), y), self.pt(g.right - g.px(6), y)], axis);
+        }
+    }
 }
 
 fn header_texts([u, i]: [f64; 2]) -> (String, String) {
