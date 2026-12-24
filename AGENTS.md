@@ -16,6 +16,7 @@ records are kept.
 | Path | What |
 |---|---|
 | `crates/fvb-core` | the engine: readers / writers (COMTRADE, `.cff`), formulas, signal maths, `.fvb` characteristics |
+| `crates/castor-raster` | the printed page as egui shapes (`scene`), its CPU rasteriser (`raster`) and the vector walker (`vector`); over egui and a font parser, it knows nothing of the program; its test handles are behind the feature `test-support` |
 | `crates/fastview-gui` | the egui application (`castor`; the crate keeps its early name until the repository is renamed): views, ribbon, panes, dialogs, printing, the software runner |
 | [docs/PROGRESS.md](docs/PROGRESS.md) | where the project stands now: latest release, the milestone in flight, next topics |
 | [docs/KNOWN-LIMITS.md](docs/KNOWN-LIMITS.md) | what CASTOR does not do, or does only in part, and why |
@@ -32,7 +33,7 @@ The work queue is [GitHub Issues](https://github.com/dmytrobsp/fastview-rea/issu
 ```sh
 cargo build                                             # target/debug/castor
 cargo test --workspace                                  # the whole suite, before every Rust commit
-tools/gates.sh                                          # clippy, all tests, engine tests --release, publish guard: GATES-OK
+tools/gates.sh                                          # clippy, check as shipped, all tests, engine tests --release, publish guard: GATES-OK
 cargo build -p fastview-gui --release --target x86_64-pc-windows-gnu   # ours for a Windows clone
 python3 -I -m unittest discover -s tools/milestone -p 'test_*.py'      # the milestone helper's tests
 ```

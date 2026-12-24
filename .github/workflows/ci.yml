@@ -123,7 +123,7 @@ jobs:
       # cache (a full match saves nothing) and every run rebuilds the dependencies.
       - uses: Swatinem/rust-cache@v2
         with:
-          prefix-key: v1-rust
+          prefix-key: v2-rust
           save-if: ${{ github.ref == 'refs/heads/main' }}
       # The program as `cargo build` makes it. Tests and examples are linted by clippy (--all-targets) and built by
       # `cargo test`; building them here too would compile our crates twice, the test profile being another one.

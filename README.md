@@ -111,6 +111,9 @@ crates/
     signal.rs channels.rs analysis.rs quick.rs   channel math, quick analysis
     merge.rs       oscillogram synchronisation and resampling
     views.rs       diagram/readout helpers (scales, SI units, formats)
+  castor-raster/  painting and printing over egui and a font parser
+    scene.rs       a printed page as layers of egui shapes
+    raster.rs      the CPU rasteriser      vector.rs   the page as vector drawing calls
   fastview-gui/  egui/eframe app (the executable `castor`)
     app.rs         documents, commands, state     main.rs   frame, bars
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs

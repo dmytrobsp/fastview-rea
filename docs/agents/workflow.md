@@ -234,7 +234,8 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 
 ## The gates and their speed
 
-`tools/gates.sh` runs clippy, the whole test suite, the engine's tests again with `--release` (one to two minutes cold,
+`tools/gates.sh` runs clippy, `cargo check` of the program as it ships (without the dev-dependencies, so without the
+test handles of `castor-raster`), the whole test suite, the engine's tests again with `--release` (one to two minutes cold,
 a few seconds warm; CI does the same on every platform), the publish guard and the conflict-marker check. Since 0.10.1 the
 root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
 only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
@@ -248,6 +249,12 @@ Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differ
 in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a
 test of `fvb-core` that compared with a sine folded at compile time; that test is fixed (#500), so level 2 can be
 measured again. In such a test, pass literals through `std::hint::black_box`.
+
+`castor-raster` (the page description, the rasteriser and the vector walker, #489) is the one exception: it is built at
+`opt-level = 3` in debug and test builds. It was split out for the boundary (it cannot name the program). The level
+gives the test run nothing measurable (2026-12-24, the Windows PC, the `castor` tests three times each, alternating:
+46-52 s before the split, 47-48 s after it at level 1, 47-50 s at level 3); incremental test builds did not change
+measurably either.
 
 Measured 2026-12-24 on the Windows PC (20 cores, 28 threads), before (0.10.0) / after; cold = an empty target folder,
 warm = nothing changed:

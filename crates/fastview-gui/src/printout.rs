@@ -95,20 +95,14 @@ impl PageSetup {
     }
 }
 
-/// The print target's methods that take a page setup (the target itself, [`Device`], is the rasteriser's).
-impl Device {
-    /// The whole sheet as the printable area (PDF, the CUPS spooler and the
-    /// preview).
-    pub fn sheet(setup: &PageSetup, dpi: f32) -> Device {
-        Device::paper(setup.sheet_mm(), dpi)
+/// The page setup as the print target ([`Device`], the rasteriser's) reads it: `Device::sheet` and `margin_rect`.
+impl raster::PaperSetup for PageSetup {
+    fn sheet_mm(&self) -> (f32, f32) {
+        PageSetup::sheet_mm(self)
     }
 
-    /// The margin rectangle R in device pixels (margins in
-    /// 0.01 mm inside the printable area).
-    pub fn margin_rect(&self, s: &PageSetup) -> Rect {
-        let px = |hmm: i32| hmm as f32 / 100.0 / 25.4 * self.dpi;
-        let [l, t, r, b] = s.margins.map(px);
-        Rect::from_min_max(Pos2::new(l.round(), t.round()), Pos2::new((self.w as f32 - r).round(), (self.h as f32 - b).round()))
+    fn margins(&self) -> [i32; 4] {
+        self.margins
     }
 }
 

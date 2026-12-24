@@ -4,7 +4,7 @@
 //! triangle meshes are rasterised on the CPU (premultiplied colours blended
 //! in gamma space, as egui's GPU back ends do; bilinear texture sampling).
 
-use eframe::egui::{self, epaint, Color32, Pos2, Rect, Vec2};
+use egui::{self, epaint, Color32, Pos2, Rect, Vec2};
 use crate::scene::{Layer, Poly, Scene};
 use std::collections::HashMap;
 
@@ -92,13 +92,13 @@ impl Canvas {
         out
     }
 
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn get(&self, x: usize, y: usize) -> [u8; 3] {
         self.px[y * self.w + x]
     }
 
     /// Copy `src` with its top-left corner at (x, y), clipped.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn blit(&mut self, src: &Canvas, x: i64, y: i64) {
         for sy in 0..src.h {
             let ty = y + sy as i64;
@@ -249,7 +249,7 @@ pub fn render_input(size: Vec2, ppp: f32, fonts: Option<&egui::FontDefinitions>,
 /// then the app left it at, through the app's raw input `hook`; the last
 /// pass rasterised at its own pixels per
 /// point onto `px`.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn render_native(px: Vec2, native: f32, setup: impl FnOnce(&egui::Context), hook: impl Fn(&egui::Context, &mut egui::RawInput), fonts: Option<&egui::FontDefinitions>, passes: Vec<Vec<egui::Event>>, paint: impl FnMut(&egui::Context)) -> Canvas {
     render_natives(setup, hook, fonts, passes.into_iter().map(|events| (native, px, events)).collect(), paint)
 }
@@ -259,7 +259,7 @@ pub fn render_native(px: Vec2, native: f32, setup: impl FnOnce(&egui::Context), 
 /// monitor, or the scale changed live, between two passes (the screen of
 /// a pass follows the zoom the app left); the last pass's size is the
 /// canvas's.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 pub fn render_natives(setup: impl FnOnce(&egui::Context), hook: impl Fn(&egui::Context, &mut egui::RawInput), fonts: Option<&egui::FontDefinitions>, passes: Vec<(f32, Vec2, Vec<egui::Event>)>, mut paint: impl FnMut(&egui::Context)) -> Canvas {
     let ctx = egui::Context::default();
     if let Some(f) = fonts {
@@ -332,7 +332,7 @@ impl RasterParts {
     }
 
     fn build_flat() -> RasterParts {
-        #[cfg(test)]
+        #[cfg(any(test, feature = "test-support"))]
         FLAT_BUILDS.with(|c| c.set(c.get() + 1));
         let ctx = egui::Context::default();
         ctx.set_pixels_per_point(1.0);
@@ -424,7 +424,7 @@ fn px_round(v: f32) -> usize {
 }
 
 // Counted by the tests: flat contexts built and accumulator pixels copied from the page, on this thread.
-#[cfg(test)]
+#[cfg(any(test, feature = "test-support"))]
 thread_local! {
     pub static FLAT_BUILDS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
     pub static BLEND_PIXELS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
@@ -479,7 +479,7 @@ impl Layer {
         let ppp = self.density();
         let prims = parts.ctx.tessellate(self.shapes.clone(), ppp);
         if !self.replaces() {
-            #[cfg(test)]
+            #[cfg(any(test, feature = "test-support"))]
             BLEND_PIXELS.with(|c| c.set(c.get() + rw * rh));
             let mut acc: Vec<[f32; 3]> = Vec::with_capacity(rw * rh);
             for y in r[1]..r[3] {
@@ -615,14 +615,14 @@ impl Scene {
     }
 
     /// The page's picture: the layers drawn bottom first onto a white canvas of the page's size.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rasterise(&self) -> Canvas {
         self.rasterise_banded(SLICE_BAND_PX)
     }
 
     /// [`Scene::rasterise`] with the bound of one band of an oversampled layer's raster given (tests draw a layer in
     /// narrow bands).
-    #[cfg(test)]
+    #[cfg(any(test, feature = "test-support"))]
     pub fn rasterise_banded(&self, band_px: f32) -> Canvas {
         let mut page = Canvas::white(self.size.0.max(1), self.size.1.max(1));
         for l in &self.layers {
@@ -632,8 +632,8 @@ impl Scene {
     }
 }
 
-/// egui's output rasterised frame after frame (the software runner,
-/// `crate::softrun`): the textures kept between frames.
+/// egui's output rasterised frame after frame (the program's software
+/// runner, `softrun`): the textures kept between frames.
 #[cfg_attr(not(windows), allow(dead_code))]
 #[derive(Default)]
 pub struct Painter {
@@ -761,12 +761,20 @@ pub fn region_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
 /// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
 /// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
 /// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
-pub(crate) const SLICE_BAND_PX: f32 = 16_000_000.0;
+pub const SLICE_BAND_PX: f32 = 16_000_000.0;
 
 /// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
 /// `band_px` (one row at least).
-pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
+pub fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
     ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
+}
+
+/// What a [`Device`] reads of a page setup (the program's `PageSetup`).
+pub trait PaperSetup {
+    /// The paper in mm, oriented.
+    fn sheet_mm(&self) -> (f32, f32);
+    /// Left, top, right and bottom, 0.01 mm inside the printable area.
+    fn margins(&self) -> [i32; 4];
 }
 
 /// A print target: the printable area in device pixels, its resolution and
@@ -781,6 +789,20 @@ pub struct Device {
 }
 
 impl Device {
+    /// The whole sheet as the printable area (PDF, the CUPS spooler and the
+    /// preview).
+    pub fn sheet(setup: &impl PaperSetup, dpi: f32) -> Device {
+        Device::paper(setup.sheet_mm(), dpi)
+    }
+
+    /// The margin rectangle R in device pixels (margins in
+    /// 0.01 mm inside the printable area).
+    pub fn margin_rect(&self, s: &impl PaperSetup) -> Rect {
+        let px = |hmm: i32| hmm as f32 / 100.0 / 25.4 * self.dpi;
+        let [l, t, r, b] = s.margins().map(px);
+        Rect::from_min_max(Pos2::new(l.round(), t.round()), Pos2::new((self.w as f32 - r).round(), (self.h as f32 - b).round()))
+    }
+
     /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
     pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
         Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }

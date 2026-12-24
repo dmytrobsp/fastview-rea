@@ -6,9 +6,10 @@ throwaway Windows clones ([`vm/`](vm/README.md)).
 
 ## Gates and the publish guard
 
-`tools/gates.sh` runs clippy (the host, and the Windows gnu target when the host is another one; no warnings), the
-whole test suite, the engine's tests again with `--release`, and the publish guard. It prints GATES-OK only when
-everything passed (logs in `target/gates/`). Run it as its own command.
+`tools/gates.sh` runs clippy (the host, and the Windows gnu target when the host is another one; no warnings),
+`cargo check` of the program as it ships (no dev-dependencies, so no test handles), the whole test suite, the engine's
+tests again with `--release`, and the publish guard. It prints GATES-OK only when everything passed (logs in
+`target/gates/`). Run it as its own command.
 
 `python3 -I tools/publish_guard.py --staged | --range A..B | --all` keeps out of the history what must never be
 published: third-party binaries and local analysis output (by path), files over the size limit, lines that look like
