@@ -197,6 +197,155 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
     rows
 }
 
+/// The height of the bottom band: the time ruler and, when it is on, the difference band above it.
+pub fn band_h(doc: &crate::app::Doc) -> f32 {
+    g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 }
+}
+
+/// Where the lanes are put: what the screen and the print work out each in its own way before they share one
+/// [`LaneFrame`].
+pub struct LanePlace {
+    /// The first drawn sample.
+    pub first: usize,
+    /// The view's left edge, the plot's left edge (the stats panel's right one) and the plot's right edge.
+    pub x0: f32,
+    pub left: f32,
+    pub right: f32,
+    /// The top of the view and the time ruler's bottom.
+    pub top: f32,
+    pub ruler_bottom: f32,
+}
+
+/// The lanes laid out for one paint: where each lies and the ranges it is drawn on. The screen ([`LaneView`]) and the
+/// printout (`printout`) build the same frame; what differs between them comes in through [`LanePlace`], the rows and
+/// their tops.
+pub struct LaneFrame<'a> {
+    pub doc: &'a crate::app::Doc,
+    /// Horizontal scale, first drawn sample, sample count.
+    pub f: f64,
+    pub first: usize,
+    pub n: usize,
+    /// The view's left edge, the plot's left and right edge.
+    pub x0: f32,
+    pub left: f32,
+    pub right: f32,
+    /// The top of the view, the plot's bottom (the band's top line), the vertical visors' bottom, the ruler's top (the
+    /// grid's bottom) and the ruler's bottom.
+    pub top: f32,
+    pub plot_bottom: f32,
+    pub v_bottom: f32,
+    pub ruler_top: f32,
+    pub ruler_bottom: f32,
+    pub rows: Vec<Row>,
+    pub tops: Vec<f32>,
+    pub ranges: Vec<(f64, f64)>,
+    /// The window the horizontal visors read their value from: the lane's min / max as the loop left
+    /// them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
+    pub vranges: Vec<(f64, f64)>,
+}
+
+impl<'a> LaneFrame<'a> {
+    pub fn new(doc: &'a crate::app::Doc, rows: Vec<Row>, tops: Vec<f32>, at: LanePlace) -> LaneFrame<'a> {
+        let LanePlace { first, x0, left, right, top, ruler_bottom } = at;
+        let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
+        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
+        let ruler_top = ruler_bottom - g::ruler_h();
+        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
+        let (f, n) = (doc.xscale.unwrap_or(1.0), doc.osc.sample_count());
+        LaneFrame { doc, f, first, n, x0, left, right, top, plot_bottom: ruler_bottom - band_h(doc), v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges }
+    }
+
+    /// The painter of the lanes, the ruler, the band and the vertical visors on this frame.
+    pub fn osc_view(&self, print: bool, hover: Option<Pos2>) -> OscView<'a> {
+        OscView { doc: self.doc, unit: self.doc.time_unit, f: self.f, first: self.first, n: self.n, left: self.left, right: self.right, x0: self.x0, print, hover }
+    }
+
+    /// The row of horizontal visor `j`; none without a channel of a lane laid out, or before its first show gave it a
+    /// value.
+    pub fn hviz_row(&self, j: usize) -> Option<f32> {
+        let (hv, rows, tops, vranges) = (&self.doc.hviz[j], &self.rows, &self.tops, &self.vranges);
+        hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| hviz_y(hv.value, tops[li], rows[li].h, vranges[li].0, vranges[li].1))
+    }
+
+    /// A level line uses its channel's current
+    /// range — a digital channel its raw 0 / 1 window, the line snapped —
+    /// outside it the line is neither drawn nor hit.
+    pub fn level_y(&self, k: ChanKey, v: f64) -> Option<g::LevelY> {
+        level_place(self.doc, (&self.rows, &self.tops, &self.ranges), k, v)
+    }
+
+    /// `f` with what the comments need of the frame. `x_of` is the caller's: the screen takes [`g::x_at`], the print
+    /// [`g::x_of`], and the two multiply in a different order (they can differ in the last bit before the rounding).
+    pub fn with_comment_geo<R>(&self, x_of: &dyn Fn(f64) -> f32, f: impl FnOnce(&crate::comments::Geo) -> R) -> R {
+        let (doc, rows, tops) = (self.doc, &self.rows, &self.tops);
+        let lane_of = |k: ChanKey| {
+            rows.iter().position(|r| r.has(k)).map(|li| (tops[li], rows[li].h))
+        };
+        let level_y = |k: ChanKey, v: f64| self.level_y(k, v);
+        let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
+        let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
+        let us_at = |k: usize| g::micros(time_at(k));
+        let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
+        f(&crate::comments::Geo { x_of, lane: &lane_of, value_y: &level_y, top: self.top, v_bottom: self.v_bottom, us: &us_at, abs: &abs_at })
+    }
+}
+
+/// The screen's layout of one frame: the lanes' frame and what only the view has, its window scroll bars and offsets.
+struct LaneView<'a> {
+    fr: LaneFrame<'a>,
+    /// The view's whole rectangle, and without the horizontal bar.
+    full: Rect,
+    client: Rect,
+    hbar_on: bool,
+    vbar: bool,
+    left_w: f32,
+    /// The bottom band's height and the lanes' together.
+    band: f32,
+    content_h: f32,
+    /// The vertical offset and the lowest it goes.
+    vscroll: f32,
+    vmin: f32,
+    /// The samples shown and the largest first one.
+    visible: usize,
+    hmax: usize,
+}
+
+impl<'a> LaneView<'a> {
+    fn new(doc: &'a crate::app::Doc, full: Rect) -> LaneView<'a> {
+        let n = doc.osc.sample_count();
+        let f = doc.xscale.unwrap_or(1.0);
+        let band = band_h(doc);
+        let rows = lane_layout(doc);
+        let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
+        let content_h: f32 = rows.iter().map(|r| r.h).sum();
+        // Each window scroll bar only while there is something to scroll
+        // (with the whole record and every lane in view
+        // neither is shown); each takes room from the other's test.
+        // Without the H bar: if the record fits, that layout stands.
+        let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
+        let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
+        let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
+        let left = client.left() + left_w;
+        // The offset down to −(Σ lanes + band − client − 2).
+        let vmin = -(content_h + band - 2.0 - client.height()).max(0.0);
+        let vscroll = doc.vscroll.clamp(vmin, 0.0);
+        // The ruler sits directly under the last lane, pinned to the bottom of the view when the lanes fill it
+        // (design §3.4).
+        let ruler_bottom = (client.top() + vscroll + content_h + band).min(client.bottom());
+        let visible = g::visible_count(plot_right - client.left(), left_w, f);
+        let hmax = g::max_first(n, visible);
+        let first = doc.first.min(hmax);
+        let mut tops = Vec::with_capacity(rows.len());
+        let mut y = client.top() + vscroll;
+        for r in &rows {
+            tops.push(y);
+            y += r.h;
+        }
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0: client.left(), left, right: plot_right, top: client.top(), ruler_bottom });
+        LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax }
+    }
+}
+
 /// The geometry and settings one paint of the oscillogram view needs; the
 /// screen (`lanes_ui`) and the printout (`printout`) paint through it.
 pub struct OscView<'a> {
@@ -649,7 +798,7 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
 /// The window a horizontal visor's value is read from: the lane's range, except for a
 /// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
 /// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, #244).
-pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
+fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
     let finite = |k: &ChanKey| match k {
         Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
         Lane::Computed(j) if doc.pending_of(*j).is_none() => doc.computed[*j].shown_series().iter().any(|v| v.is_finite()),
@@ -665,7 +814,7 @@ pub(crate) fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) ->
 /// A horizontal visor's row: the lane's, from its value. An infinite value (read off a lane without a finite sample)
 /// is placed as a float-to-int conversion's indefinite integer would put it, a row far above the view: `y <= top`, so
 /// the label is at the top and the line out of sight (#244).
-pub(crate) fn hviz_y(v: f64, top: f32, h: f32, lo: f64, hi: f64) -> f32 {
+fn hviz_y(v: f64, top: f32, h: f32, lo: f64, hi: f64) -> f32 {
     if v.is_finite() {
         g::value_y(v, top, h, lo, hi)
     } else {
@@ -1050,7 +1199,7 @@ pub struct RowGeo<'a> {
 /// their ranges), and a line is put and grabbed by the pointer on that scale
 /// too: a member's own narrower range would leave the line out of range, drawn
 /// nowhere and never hit (#405).
-pub fn level_place(doc: &crate::app::Doc, (rows, tops, ranges): (&[Row], &[f32], &[(f64, f64)]), k: Lane, v: f64) -> Option<g::LevelY> {
+fn level_place(doc: &crate::app::Doc, (rows, tops, ranges): (&[Row], &[f32], &[(f64, f64)]), k: Lane, v: f64) -> Option<g::LevelY> {
     let li = rows.iter().position(|r| r.has(k))?;
     let ((lo, hi), digital) = match k {
         Lane::Digital(j) => (g::digital_window(&doc.osc.digital.get(j)?.samples), true),
@@ -1314,7 +1463,7 @@ impl App {
                 // `view_width_at_creation`), not at its final size.
                 let area = self.mdi_area;
                 let d = &self.docs[ai];
-                let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
+                let band = band_h(d);
                 let lanes_h: f32 = lane_layout(d).iter().map(|r| r.h).sum::<f32>();
                 let w = if area.width() > 0.0 { g::view_width_at_creation(area.width(), area.height(), lanes_h, band, g::WinMetrics::at(crate::dpi::dpi())) } else { full.width() };
                 let n = d.osc.sample_count();
@@ -1326,47 +1475,16 @@ impl App {
         let serial = self.docs[ai].serial;
         self.settle_orphan_edits(ui.ctx(), serial);
         let doc = &self.docs[ai];
-        let n = doc.osc.sample_count();
-        let f = doc.xscale.unwrap_or(1.0);
 
         // ---- layout ----
-        let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
-        let rows = lane_layout(doc);
-        let left_w = crate::laneheader::panel_width_set(doc, full.width(), doc.panel_w);
+        let LaneView { fr, full, client, hbar_on, vbar, left_w, band, content_h, vscroll, vmin, visible, hmax } = LaneView::new(doc, full);
+        let LaneFrame { doc, f, first, n, left, right: plot_right, plot_bottom, v_bottom, ruler_top, ruler_bottom, rows, tops, ranges, vranges, .. } = fr;
         self.view_left = left_w;
-        let content_h: f32 = rows.iter().map(|r| r.h).sum();
-        // Each window scroll bar only while there is something to scroll
-        // (with the whole record and every lane in view
-        // neither is shown); each takes room from the other's test.
-        // Without the H bar: if the record fits, that layout stands.
-        let (hbar_on, vbar) = view_bars(full, content_h, band, n, left_w, f);
-        let client = Rect::from_min_max(full.min, Pos2::new(full.right(), full.bottom() - if hbar_on { scroll_h() } else { 0.0 }));
-        let plot_right = client.right() - if vbar { scroll_w() } else { 0.0 };
         self.view_rects = Some((full, Rect::from_min_max(client.min, Pos2::new(plot_right, client.bottom()))));
-        let left = client.left() + left_w;
-        // The offset down to −(Σ lanes + band − client − 2).
-        let vmin = -(content_h + band - 2.0 - client.height()).max(0.0);
-        let vscroll = doc.vscroll.clamp(vmin, 0.0);
-        // The ruler sits directly under the last lane, pinned to the bottom of the view when the lanes fill it
-        // (design §3.4).
-        let ruler_bottom = (client.top() + vscroll + content_h + band).min(client.bottom());
-        let plot_bottom = ruler_bottom - band;
-        let visible = g::visible_count(plot_right - client.left(), left_w, f);
-        let first = doc.first.min(g::max_first(n, visible));
         let ppf = g::px_per_sample() * f;
         let x_of = |k: f64| g::x_at(k, first, ppf, left);
         let sample_at = |x: f32| g::sample_at(x, first, f, left).clamp(0, n.max(1) as i64 - 1) as usize;
-        let mut tops = Vec::with_capacity(rows.len());
-        let mut y = client.top() + vscroll;
-        for r in &rows {
-            tops.push(y);
-            y += r.h;
-        }
-        let ranges: Vec<(f64, f64)> = rows.iter().map(|r| row_range(doc, r)).collect();
-        // The window the horizontal visors read their value from: the lane's min / max as the loop left
-        // them, which for a lane without a finite sample is (DBL_MAX, -DBL_MAX) (#244).
-        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| visor_window(doc, r, rg)).collect();
-        let grid_bottom = ruler_bottom - g::ruler_h();
+        let grid_bottom = ruler_top;
         let lanes_clip = Rect::from_min_max(client.min, Pos2::new(plot_right, plot_bottom));
         let painter = ui.painter_at(client);
         let lp = painter.with_clip_rect(lanes_clip);
@@ -1447,7 +1565,6 @@ impl App {
         }
 
         // ---- time ruler and difference band ----
-        let ruler_top = ruler_bottom - g::ruler_h();
         ov.ruler(&painter, ruler_bottom, plot_right, band);
         let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
         let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
@@ -1464,7 +1581,6 @@ impl App {
         painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
 
         // ---- visors: no shading between В1 and В2 ----
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         let mut level_rect: Option<Rect> = None;
         ov.vizirs(&painter, client.top(), v_bottom, true);
         let mut hrows: [Option<(f32, usize)>; 2] = [None, None];
@@ -1550,7 +1666,6 @@ impl App {
         // Window scroll bars: H along the whole bottom, V down the whole
         // right side, the corner between them blank — each only while there
         // is something to scroll.
-        let hmax = g::max_first(n, visible);
         if hbar_on {
             let hbar = Rect::from_min_max(Pos2::new(full.left(), client.bottom()), Pos2::new(plot_right, full.bottom()));
             // Keyed by the record, not the group's view: the bar's menu state is per document (#401).
