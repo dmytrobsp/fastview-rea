@@ -2,7 +2,6 @@
 
 use super::{comtrade_rate, AnalogChannel, ComtradeError, DigitalChannel, Oscillogram, Rules, Stamps};
 
-/// Parse from in-memory cfg text + dat bytes (used by tests and the `.cff` path).
 /// The tokenizer's integer: blanks skipped, then decimal
 /// digits into a wrapping 32-bit int, every '-' among them flipping the
 /// sign; any other character ('+' and '.' too) ends the number.

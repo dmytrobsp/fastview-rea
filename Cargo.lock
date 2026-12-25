@@ -612,7 +612,7 @@ dependencies = [
 
 [[package]]
 name = "castor-raster"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "egui",
  "ttf-parser",
@@ -1166,7 +1166,7 @@ checksum = "da7c62ceae207dd37ea5b845da6a0696c799f85e97da1ab5b7910be3c1c80223"
 
 [[package]]
 name = "fastview-gui"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "arboard",
  "castor-raster",
@@ -1400,7 +1400,7 @@ dependencies = [
 
 [[package]]
 name = "fvb-core"
-version = "0.10.0"
+version = "0.10.1"
 dependencies = [
  "approx",
  "i_overlay",

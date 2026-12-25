@@ -1306,7 +1306,7 @@ pub(crate) enum Tool {
     Right,
 }
 
-pub(crate) fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
+fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
     let r = r.shrink(4.0);
     let s = stroke(1.4, c);
     let pt = |x: f32, y: f32| Pos2::new(r.left() + x * r.width(), r.top() + y * r.height());
