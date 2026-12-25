@@ -466,6 +466,7 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
     Ok(rec)
 }
 
+/// A record from the text of its `.cfg` and the bytes of its `.dat`, both in memory.
 pub fn parse(cfg_text: &str, dat: &[u8]) -> Result<Oscillogram, ComtradeError> {
     parse_progress(cfg_text, dat, None)
 }

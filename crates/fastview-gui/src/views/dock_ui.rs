@@ -1709,10 +1709,6 @@ pub(crate) fn pane_title(p: Pane) -> String {
     })
 }
 
-/// What a caption did this frame.
-/// A docking container: the panes sit 2 px inside it, against the
-/// splitters (the docking bars), not egui's 8 px panel margin; a group
-/// beside another inside the container adds none.
 /// A diagram window's border: 1 px of `line` on the sides asked for — top, left, right, bottom.
 pub(super) fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bottom]: [bool; 4]) {
     let st = egui::Stroke::new(1.0f32, crate::theme::LINE);
@@ -1731,9 +1727,6 @@ pub(super) fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bot
     }
 }
 
-/// A docked container: 4 px of the frame's splitter brush on the side
-/// facing the document area (Office 2007 Blue: (191, 219, 255) between
-/// the document's border and the pane), nothing on the others.
 /// A docked panel's size: as last dragged by its [`grip`], else `default`.
 fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(id.with("size"))).unwrap_or(default).clamp(*range.start(), *range.end())
@@ -1800,6 +1793,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
     p.add(egui::Shape::convex_polygon(tri.to_vec(), ink, egui::Stroke::NONE));
 }
 
+/// A docked container on `edge`: a `strip`-coloured divider on its side facing the document area, nothing on the others.
 fn dock_frame(strip: egui::Color32, edge: crate::docking::Edge) -> egui::Frame {
     use crate::docking::Edge;
     let m = |e: Edge| if e == edge { crate::dpi::s(crate::docking::DIVIDER_PX) } else { 0.0 };
@@ -1829,6 +1823,7 @@ fn double_on<T: Copy + PartialEq + Send + Sync + 'static>(ui: &egui::Ui, key: eg
     double
 }
 
+/// What a caption did this frame.
 #[derive(Debug, Clone, Copy, Default)]
 struct CaptionAct {
     close: bool,
