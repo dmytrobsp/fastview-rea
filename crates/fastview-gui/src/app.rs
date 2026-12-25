@@ -1070,9 +1070,9 @@ pub struct Doc {
     /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
     /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark (#519).
     pub hdr_saved: Option<Vec<u8>>,
-    /// The last summary of a paste a save wrote to a `.hdr` file: the only text a save may take back from the disk
-    /// (#519), never a comment the record came with.
-    pub hdr_summary: Option<Vec<u8>>,
+    /// The summaries of pastes the saves wrote to `.hdr` files, each once: the only texts a save may take back from the
+    /// disk (#519), never a comment the record came with.
+    pub hdr_summaries: Vec<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1196,7 +1196,7 @@ impl Doc {
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
             hdr_saved: None,
-            hdr_summary: None,
+            hdr_summaries: Vec::new(),
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -1943,7 +1943,7 @@ impl DocSnapshot {
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _, hdr_summary: _,
+            hdr_saved: _, hdr_summaries: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
@@ -5963,6 +5963,24 @@ mod undo_gap_tests {
         assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
         app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
         assert!(!dir.path().join("other.hdr").exists(), "a save in between forgets nothing");
+
+        // Two pastes, each summary saved under its own name.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        app.save_doc_to(0, &dir.path().join("one.cfg")).unwrap();
+        paste(&mut app, A0, A1);
+        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
+        let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+        assert_ne!(read("one.hdr"), read("two.hdr"));
+        while !doc(&app).undo.is_empty() {
+            app.undo();
+        }
+        for n in ["two", "one"] {
+            app.save_doc_to(0, &dir.path().join(n).with_extension("cfg")).unwrap();
+            assert!(!dir.path().join(n).with_extension("hdr").exists(), "{n}");
+        }
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), None);
