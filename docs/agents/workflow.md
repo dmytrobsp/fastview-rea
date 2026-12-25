@@ -269,7 +269,8 @@ warm = nothing changed:
 
 The `castor` test executable went from 480 MB to 120 MB. The test list (1730 entries) and the results (1728 passed,
 2 ignored) are the same, the golden page hashes included. The publish guard over the whole history takes about
-6 s (#485; 384 s before).
+6 s (#485; 384 s before). The table is from before #514: with the printed diagram pages' test split into parts, the test run
+on a quiet PC went from 34.9 to 17.9 s.
 
 Tried and left out (#487, 2026-12-24, the same PC with no other build running; every run passed all its tests):
 

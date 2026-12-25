@@ -16,8 +16,6 @@ pub(crate) use crate::oscgeom::TimeUnit;
 mod computed;
 mod groups;
 pub use computed::ComputedChans;
-#[cfg(test)]
-pub use computed::SeriesRange;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
@@ -3677,6 +3675,9 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+pub use computed::SeriesRange;
 
 /// Test support for the commands that end in the diagrams' refresh-all (#23): a flag the sweeps would clear.
 #[cfg(test)]
