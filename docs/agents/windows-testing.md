@@ -175,7 +175,8 @@ ru-RU system locale, a fresh registry each time, user `tbuser`.
 ## The Windows test executable
 
 `cargo test --no-run --target x86_64-pc-windows-gnu` builds the test executables; push them and run each in the
-clone with stdin closed. CI builds Windows but doesn't run its tests, so the milestone's end runs them in a clone.
+clone with stdin closed. CI also runs the tests on Windows (`Check (windows-latest)`, with the MSVC toolchain); the
+milestone's end runs them in a clone too.
 
 ## Rules
 

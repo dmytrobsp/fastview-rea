@@ -232,6 +232,66 @@ repository. Only the controller runs it. Pushes run from the main checkout, whic
 - **Judged on its merits**: what the issue and the maintainer's answers ask, sensible behaviour, tests that pin it;
   small deviations from a design or mock-up (a pixel, a font width) are noted, not chased.
 
+## The gates and their speed
+
+`tools/gates.sh` runs clippy, `cargo check` of the program as it ships (without the dev-dependencies, so without the
+test handles of `castor-raster`), the whole test suite, the engine's tests again with `--release` (one to two minutes cold,
+a few seconds warm; CI does the same on every platform), the publish guard and the conflict-marker check. Since 0.10.1 the
+root `Cargo.toml` builds the dependencies at `opt-level = 2` without debug info and our own crates with line tables
+only (backtraces keep file and line); test builds compile our own crates at `opt-level = 1` (`cargo build` / `run`
+keep level 0 for our own crates). For variables in a debugger: `CARGO_PROFILE_DEV_DEBUG=2 cargo build`. CI's cache of
+the check job does not see the profiles: after changing one, change its `prefix-key` in `ci.yml` (the build job's cache
+does not see `[profile.release]` either: give it a `prefix-key` when that changes). The Windows-target
+clippy pass and check are skipped on a host whose triple is that target (they would do everything a second time); on
+Linux they stay the cross-check.
+
+Measured with the Windows GNU toolchain, levels 1, 2 and 3 agree; level 0 differed in the last bit of about one square
+in 2000 (`x.powi(2)` called the library). Level 1 is what we measured and use. Level 2 used to fail a
+test of `fvb-core` that compared with a sine folded at compile time; that test is fixed (#500), so level 2 can be
+measured again. In such a test, pass literals through `std::hint::black_box`.
+
+`castor-raster` (the page description, the rasteriser and the vector walker, #489) is the one exception: it is built at
+`opt-level = 3` in debug and test builds. It was split out for the boundary (it cannot name the program). The level
+gives the test run nothing measurable (2026-12-24, the Windows PC, the `castor` tests three times each, alternating:
+46-52 s before the split, 47-48 s after it at level 1, 47-50 s at level 3); incremental test builds did not change
+measurably either.
+
+Measured 2026-12-24 on the Windows PC (20 cores, 28 threads), before (0.10.0) / after; cold = an empty target folder,
+warm = nothing changed:
+
+| Step | Before, cold | After, cold | Before, warm | After, warm |
+|---|---|---|---|---|
+| clippy | 78 s | 93 s | 1 s | 1 s |
+| clippy, Windows target (skipped here now) | 79 s | - | 1 s | - |
+| test build | 119 s | 159 s | 1 s | 1 s |
+| test run | 557 s | 56 s | not measured | 58 s |
+| clippy + test build + test run | 833 s | 309 s | not measured | about 60 s |
+
+The `castor` test executable went from 480 MB to 120 MB. The test list (1730 entries) and the results (1728 passed,
+2 ignored) are the same, the golden page hashes included. The publish guard over the whole history takes about
+6 s (#485; 384 s before). The table is from before #514: with the printed diagram pages' test split into parts, the test run
+on a quiet PC went from 34.9 to 17.9 s.
+
+Tried and left out (#487, 2026-12-24, the same PC with no other build running; every run passed all its tests):
+
+| What | Today | With it |
+|---|---|---|
+| cargo-nextest 0.9.154: the test run on a warm tree, median of 3 | 48 s | 45 s |
+| sccache 0.23.0: two new worktrees at once, until both gates end | 496 s (one run) | 396 and 401 s |
+| sccache: the same two after an edit of the engine | 187 s (one run) | 187 and 189 s |
+
+(Both worktrees ran the gates as they were before #489: no `cargo check` step, and here without the publish guard.
+sccache's cache had been filled by an earlier build of the same commit; an empty cache was not timed. The run with
+separate targets came first. This table and the one above are from different sittings: compare within a row only.)
+
+- **cargo-nextest**: one test (`the_printed_diagram_pages_with_content_are_unchanged`, split into parts that run side
+  by side since, #514) took 41 s of the 45 s run, with the others beside it, so another runner could not shorten the run
+  much. Not worth a second way to run the tests.
+- **sccache** saves about 100 s when two new worktrees build for the first time, and nothing after that. Not worth a
+  compiler wrapper on every machine.
+- **One `CARGO_TARGET_DIR` for several worktrees can give wrong results: never set it.** Two checkouts write artifacts
+  of the same names, and cargo goes by their times: a build in one worktree silently ran the other's code.
+
 ## Verification and honesty
 
 - Every unit says what was checked how: **UNIT** (tests), **VM** (ours in a Windows clone, with what was

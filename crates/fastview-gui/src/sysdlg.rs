@@ -238,7 +238,7 @@ impl App {
     /// (`None`: cancelled). One dialog at a time: a second request while one
     /// is up is dropped (the first holds the window's input).
     pub fn pick(&mut self, job: Job, then: impl FnOnce(&mut App, &egui::Context, Picked) + 'static) {
-        if self.sysdlg.is_some() {
+        if self.slots.sysdlg.is_some() {
             return;
         }
         // The print window and the page setup reach the program through a pointer: never from inside a frame.
@@ -252,23 +252,23 @@ impl App {
         };
         #[cfg(not(test))]
         let runner: Box<dyn FnOnce() -> Picked + Send> = Box::new(move || run(job));
-        self.sysdlg = Some(Pending { rx: start(runner, in_frame_ok), then: Box::new(then) });
+        self.slots.sysdlg = Some(Pending { rx: start(runner, in_frame_ok), then: Box::new(then) });
     }
 
     /// A system dialog is up (its worker has not answered yet).
     #[cfg_attr(not(test), allow(dead_code))]
     pub fn sysdlg_busy(&self) -> bool {
-        self.sysdlg.is_some()
+        self.slots.sysdlg.is_some()
     }
 
     /// Called every frame: runs the continuation of a dialog that ended.
     pub fn poll_sysdlg(&mut self, ctx: &egui::Context) {
-        let Some(p) = self.sysdlg.take() else { return };
+        let Some(p) = self.slots.sysdlg.take() else { return };
         match p.rx.try_recv() {
             Ok(r) => (p.then)(self, ctx, r),
             // The worker died without an answer: as a cancel.
             Err(std::sync::mpsc::TryRecvError::Disconnected) => (p.then)(self, ctx, None),
-            Err(std::sync::mpsc::TryRecvError::Empty) => self.sysdlg = Some(p),
+            Err(std::sync::mpsc::TryRecvError::Empty) => self.slots.sysdlg = Some(p),
         }
     }
 }
@@ -277,6 +277,7 @@ impl App {
 mod tests {
     use super::*;
     use crate::app::{Command, Doc};
+    use crate::testkit::demo_app;
 
     fn poll_until(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) -> bool) {
         for _ in 0..400 {
@@ -338,9 +339,7 @@ mod tests {
     fn a_cancelled_file_dialog_does_nothing() {
         let (_guard, answer) = testing::gate();
         let ctx = egui::Context::default();
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let n = app.docs.len();
         app.dispatch(Command::ExportCsv);
         assert!(app.sysdlg_busy());
@@ -358,9 +357,7 @@ mod tests {
     fn closing_after_a_save_as_waits_for_the_dialog() {
         let ctx = egui::Context::default();
         let dir = temp_dir("close");
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "synthetic".into()));
         let i = app.docs.len() - 1;
@@ -389,9 +386,7 @@ mod tests {
     fn closing_windows_waits_for_a_save_as_and_closes_the_right_ones() {
         let ctx = egui::Context::default();
         let dir = temp_dir("windows");
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let osc = fvb_core::comtrade::parse(crate::app::DEMO_CFG, crate::app::DEMO_DAT).unwrap();
         for n in ["a", "b", "c"] {
             app.add_doc(Doc::new(osc.clone(), n.into()));
@@ -401,7 +396,7 @@ mod tests {
         app.docs.iter_mut().find(|d| d.serial == b).unwrap().set.modified = true;
         app.open_windows_dialog();
         {
-            let dlg = app.windows_dlg.as_mut().unwrap();
+            let dlg = app.slots.windows_dlg.as_mut().unwrap();
             dlg.closing = vec![b, a];
             dlg.refresh = true;
         }

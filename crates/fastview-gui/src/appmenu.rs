@@ -163,10 +163,10 @@ impl App {
         ui.allocate_new_ui(egui::UiBuilder::new().max_rect(rect), |ui| {
             // Keytip «F» opens the menu from the keyboard.
             let bar_id = ui.id();
-            if let Some(b) = &mut self.kt_bar {
+            if let Some(b) = &mut self.chrome.kt_bar {
                 b.0 = bar_id;
             }
-            if std::mem::take(&mut self.kt_open_menu) {
+            if std::mem::take(&mut self.chrome.kt_open_menu) {
                 self.kt_menu(ui.ctx(), true);
             }
             let anchor = egui::Button::new("").frame(false).min_size(rect.size());
@@ -307,7 +307,7 @@ impl App {
             out = Some((app_button.response, open, bar_id));
         });
         let (resp, open, bar_id) = out.expect("the menu anchor is drawn");
-        self.kt_bar = Some((bar_id, resp.rect, resp.id));
+        self.chrome.kt_bar = Some((bar_id, resp.rect, resp.id));
         (resp, open, menu_rects)
     }
 }

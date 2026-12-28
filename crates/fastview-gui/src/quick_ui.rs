@@ -375,7 +375,7 @@ impl App {
         }
         let (mut calc, mut cancel, mut open, mut ok_now) = (false, false, true, false);
         let editing = self.formula_page.edit.is_some();
-        let enabled = self.formula_dlg.is_none() && self.formula_page.alert.is_none();
+        let enabled = self.slots.formula_dlg.is_none() && self.formula_page.alert.is_none();
         // A 670 × 692 client whose left-top is where a sheet 144 px
         // narrower and 38 px taller would be centred (the Outlook bar is
         // added after the centring): (1016, 317).
@@ -1442,6 +1442,7 @@ fn bar_title(fonts: &egui::epaint::Fonts, title: &str, ink: egui::Color32, width
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::demo_app;
 
     /// The zero-sequence voltage's third radio has its own word (feminine in Ukrainian, as «Розрахована»), and the
     /// English relay terms are the usual ones: the accuracy current is not "Iop", the designations Uни / Uик are kept
@@ -1529,8 +1530,7 @@ mod tests {
     /// «SymmetricItemsPage» too (the sheet's first page is created).
     #[test]
     fn closing_the_sheet_creates_its_first_page() {
-        let mut app = App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         app.dispatch(crate::app::Command::QuickAnalysis);
         let d = app.active_doc().unwrap();
         assert!(d.set.tree.section(PAGE_KEYS[0]).is_none());

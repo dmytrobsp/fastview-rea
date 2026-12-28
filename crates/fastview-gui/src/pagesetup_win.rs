@@ -347,17 +347,11 @@ unsafe fn paint(ctx: &mut Ctx, hwnd: HWND, hdc: HDC) -> bool {
 mod tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::demo_app;
     use windows_sys::Win32::Graphics::Gdi::{CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, GetPixel, GetDC, ReleaseDC};
 
     /// The outcome the next `open` finds as if its dialog had ended with it (a test's dialog never runs).
     pub static OUTCOME: Mutex<Option<Outcome>> = Mutex::new(None);
-
-    fn demo() -> App {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
-        app
-    }
 
     fn poll_until_idle(app: &mut App) {
         let ctx = eframe::egui::Context::default();
@@ -374,7 +368,7 @@ mod tests {
     /// OK stores the margins and the orientation (the `Print Parameters` keys), as the egui page setup did.
     #[test]
     fn ok_stores_the_margins_and_the_orientation() {
-        let mut app = demo();
+        let mut app = demo_app();
         apply(&mut app, Outcome::Ok { margins: [1234, 2345, 987, 1111], orientation: Some(2), paper: (210.0, 297.0) });
         assert_eq!(app.print.setup, PageSetup { margins: [1234, 2345, 987, 1111], portrait: false, at_100: false });
         assert_eq!(app.store.view["Print Parameters/Left Margin"], "1234");
@@ -386,7 +380,7 @@ mod tests {
     /// Cancel and the no-printer outcome leave the page setup as it was; margins off the paper keep the old ones.
     #[test]
     fn cancel_and_no_printer_leave_the_setup_alone() {
-        let mut app = demo();
+        let mut app = demo_app();
         let before = app.print.setup;
         apply(&mut app, Outcome::Cancel);
         apply(&mut app, Outcome::NoPrinter);
@@ -411,7 +405,7 @@ mod tests {
     #[test]
     fn the_command_stores_what_the_dialog_returned() {
         let (_guard, answer) = crate::sysdlg::testing::gate();
-        let mut app = demo();
+        let mut app = demo_app();
         *OUTCOME.lock().unwrap() = Some(Outcome::Ok { margins: [1500, 1600, 1700, 1800], orientation: Some(2), paper: (210.0, 297.0) });
         app.dispatch(Command::PageSetup);
         assert!(app.page_setup_is_up(), "the dialog is up");
@@ -432,7 +426,7 @@ mod tests {
     /// lays nothing out again.
     #[test]
     fn the_hook_records_the_rectangles_and_paints_the_page() {
-        let mut app = demo();
+        let mut app = demo_app();
         let serial = app.docs[0].serial;
         let mut ctx = Ctx { app: AppPtr(&mut app as *mut App), serial: Some(serial), paper: spool::Paper::whole("A4", (210.0, 297.0)), full: None, margin: None, cache: None };
         let full = [20, 10, 20 + 182, 10 + 260];

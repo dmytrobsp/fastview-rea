@@ -10,7 +10,13 @@ use fvb_core::model::Dimension;
 use num_complex::Complex64;
 use fvb_core::Library;
 use std::collections::{BTreeSet, HashMap};
-pub use crate::paneid::{PaneId, PaneMap};
+pub use crate::paneid::{Pane, PaneId, PaneMap};
+pub(crate) use crate::oscgeom::TimeUnit;
+
+mod computed;
+mod groups;
+pub use computed::ComputedChans;
+use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
 /// translated; every block and characteristic keeps its stable `id` (its first, Russian name), which the settings
@@ -109,20 +115,6 @@ pub fn demo_doc(lang: &str) -> Result<Doc, fvb_core::comtrade::ComtradeError> {
 pub enum View {
     /// The oscillogram — the stacked per-channel lanes (the main document view).
     Oscillogram,
-}
-
-/// A diagram type: its panes are docking panes beside the
-/// oscillogram, not views replacing it; one pane is a [`PaneId`].
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub enum Pane {
-    /// The vector diagram.
-    Vector,
-    /// The circle diagram — tabbed with the vector pane.
-    Circle,
-    /// The differential diagram.
-    Differential,
-    /// The frequency diagram — docked below the tab group.
-    Frequency,
 }
 
 /// The application title: the caption of the main window and of every message box.
@@ -305,17 +297,6 @@ pub enum ValueMode {
     Rms,
     /// First harmonic — fundamental DFT magnitude at the cursor.
     FirstHarmonic,
-}
-
-/// Time-axis unit (the time ruler's context menu).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum TimeUnit {
-    Micro,
-    Milli,
-    Sec,
-    /// Time of day from the record's start stamp.
-    Absolute,
-    Samples,
 }
 
 /// Per-channel display state for a document.
@@ -661,8 +642,9 @@ pub use crate::comments::{Comment, CommentEdit};
 pub use crate::merge_ui::ClipChan;
 
 /// State of the rectangle vertical zoom.
-#[derive(Debug, Clone, Copy, PartialEq)]
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
 pub enum RectZoom {
+    #[default]
     Off,
     /// Armed: the next press on an analog lane starts the rectangle.
     Armed,
@@ -961,7 +943,7 @@ pub struct Doc {
     /// Horizontal visors ГВ1 / ГВ2, each on one analog channel's scale.
     pub hviz: [HVizir; 2],
     pub chans: Vec<ChanView>,
-    pub computed: Vec<Computed>,
+    pub computed: ComputedChans,
     /// Text sections (HDR/INF/SET) of a record opened from a `.cff`, written
     /// back when it is saved as `.cff`.
     pub cff: fvb_core::comtrade::CffSections,
@@ -970,9 +952,6 @@ pub struct Doc {
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
     pub comments: Vec<Comment>,
-    /// Level lines of the `.set` on a channel we do not draw them on (a
-    /// digital or a missing one): every `Level_%d` read is kept and written
-    /// back after the others, so a save loses none.
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
     pub comment_hot: Option<usize>,
@@ -1082,11 +1061,18 @@ pub struct Doc {
     /// The station's, the recorder's and each channel's name as read (see
     /// [`RawName`]), in step with the channels (`Doc::ensure_name_raw`).
     pub name_raw: Vec<RawName>,
-    /// The record comment (`.hdr` text, `Command::HdrComment`) and its code page.
+    /// The record comment (`.hdr` text) and its code page. After the open only a paste writes them; the comment the user
+    /// types (`Command::HdrComment`) is `Comments/UserData` of the settings, read here at the next open.
     pub hdr: Option<String>,
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
     pub hdr_pasted: bool,
+    /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
+    /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark (#519).
+    pub hdr_saved: Option<Vec<u8>>,
+    /// The summaries of pastes the saves wrote to `.hdr` files, each once: the only texts a save may take back from the
+    /// disk (#519), never a comment the record came with.
+    pub hdr_summaries: Vec<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1169,7 +1155,7 @@ impl Doc {
             v1_placed: false,
             hviz: [HVizir::default(); 2],
             chans,
-            computed: Vec::new(),
+            computed: Default::default(),
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
@@ -1209,6 +1195,8 @@ impl Doc {
             hdr: None,
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
+            hdr_saved: None,
+            hdr_summaries: Vec::new(),
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -1897,15 +1885,15 @@ impl UndoStep {
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header. The lanes' heights and places are the lane steps' ([`UndoStep::View`]) and a settings load's
-/// ([`UndoStep::Settings`]); visors, comments, the merge
-/// offset and the modified flag live outside it and are never restored, but a level / area comment that the
-/// restore of another step dropped with its channel comes back with this one (#414).
+/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights and places are the lane
+/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
+/// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
+/// dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
     pub chans: Vec<ChanView>,
-    pub computed: Vec<Computed>,
+    pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
     pub selection: BTreeSet<ChanKey>,
     pub digital_visible: Vec<bool>,
@@ -1913,12 +1901,121 @@ pub struct DocSnapshot {
     /// The names' bytes go with the channels (the snapshot holds the channel
     /// list with its raw names); the code page stays.
     pub name_raw: Vec<RawName>,
+    /// The file channels' names in the file (`DocSet::keys`), in step with the channels: the groups' members and the
+    /// settings' sections are found by them.
+    pub keys: Vec<String>,
+    /// The members' names of the groups the channels are in (#517).
+    pub group_names: std::collections::BTreeMap<u32, Vec<Vec<u8>>>,
+    /// The record comment, its code page, whether a paste made it, and the settings' `Comments/Codepage`, which a save
+    /// of a pasted one rewrites (#519).
+    pub hdr: Option<String>,
+    pub hdr_cp: Encoding,
+    pub hdr_pasted: bool,
+    pub hdr_code: Option<String>,
     /// The formula editor's definitions without a channel and the list's row order (#31).
     pub loose_defs: Vec<(String, String)>,
     pub def_order: Vec<String>,
     /// The level / area comments dropped when the record left this state (their channels went), put back when it
     /// returns to it.
     pub dropped: Vec<crate::setfile::DroppedComment>,
+}
+
+impl DocSnapshot {
+    /// A copy of the record's fields of `d`. Every field of [`Doc`] is named here, without `..`: a new one is either
+    /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
+    fn of(d: &Doc) -> DocSnapshot {
+        let Doc {
+            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            group_names, hdr, hdr_cp, hdr_pasted,
+            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's.
+            set,
+            // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
+            // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
+            panel_w: _, y_analog: _,
+            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
+            // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
+            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
+            hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
+            // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
+            analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
+            // Only counts up, so that no number is given twice.
+            next_group: _,
+            // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
+            merge_offset: _,
+            // What the open or the last save left on the disk, which an undo does not change.
+            hdr_saved: _, hdr_summaries: _,
+            // The document's identity: its file as opened or saved, its tab.
+            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            serial: _, mdi_group: _, front_stamp: _, tab_color: _,
+            // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
+            // what the hide buttons hid, the print ticks.
+            v_shown: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
+            hide_memo: _, print_ticks: _,
+            // Flags and messages of a recompute or an open under way, and a box that shows once per record.
+            batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
+            // The history itself.
+            undo: _, redo: _,
+            #[cfg(test)]
+            open_recomputes: _,
+            #[cfg(test)]
+            bar_trace: _,
+        } = d;
+        DocSnapshot {
+            osc: osc.clone(),
+            chans: chans.clone(),
+            computed: computed.clone(),
+            pending: pending.clone(),
+            selection: selection.clone(),
+            digital_visible: digital_visible.clone(),
+            dig_flags: dig_flags.clone(),
+            name_raw: name_raw.clone(),
+            keys: set.keys.clone(),
+            group_names: group_names.clone(),
+            hdr: hdr.clone(),
+            hdr_cp: *hdr_cp,
+            hdr_pasted: *hdr_pasted,
+            hdr_code: set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned(),
+            loose_defs: loose_defs.clone(),
+            def_order: def_order.clone(),
+            dropped: Vec::new(),
+        }
+    }
+
+    /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
+    /// taken `dropped` out before.
+    fn put(self, d: &mut Doc) {
+        let DocSnapshot {
+            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _,
+        } = self;
+        d.osc = osc;
+        d.chans = chans;
+        d.computed = computed;
+        d.pending = pending;
+        d.selection = selection;
+        d.digital_visible = digital_visible;
+        d.dig_flags = dig_flags;
+        d.name_raw = name_raw;
+        d.loose_defs = loose_defs;
+        d.def_order = def_order;
+        d.set.keys = keys;
+        d.group_names = group_names;
+        // Only across a paste: when a save between other steps wrote a pasted comment's code page into the settings,
+        // their undo leaves it there.
+        if d.hdr_pasted != hdr_pasted {
+            match hdr_code {
+                Some(v) => d.set.tree.section_mut("Comments").set_str("Codepage", &v),
+                None => {
+                    if let Some(c) = d.set.tree.sections.get_mut("Comments") {
+                        c.attrs.remove("Codepage");
+                    }
+                }
+            }
+        }
+        d.hdr = hdr;
+        d.hdr_cp = hdr_cp;
+        d.hdr_pasted = hdr_pasted;
+    }
 }
 
 /// An entry of the definition list: a formula channel, or a row without a channel yet.
@@ -2069,38 +2166,20 @@ pub struct App {
     // ribbon / view
     pub view: View,
     pub panes: Panes,
-    /// The diagram panes' docking: each pane's unit, a group
-    /// being dragged after it detached (with the pointer's grab offset in
-    /// its rect), and the slid-out auto-hide areas.
-    pub docks: crate::docking::Docks,
-    pub dock_drag: Option<(PaneId, egui::Vec2)>,
-    /// The pane menu open on a caption: the unit, the
-    /// pane shown in it, another shown tab of its group, the popup.
-    pub pane_menu: Option<(PaneId, PaneId, Option<PaneId>, crate::popmenu::PopMenu)>,
-    /// The frame client (the edge markers' rect) and each docked group's
-    /// pane rect this frame (by the group's own unit).
-    pub dock_client: egui::Rect,
-    pub dock_rects: PaneMap<egui::Rect>,
-    /// The diagram tabs' order (a tab dragged over another swaps with it).
-    pub tab_order: Vec<PaneId>,
-    /// Keeps a smart-docking drag going without a held button (the
-    /// `window_dump` state `dockmarkers`).
-    pub dock_drag_hold: bool,
-    pub dock_areas: PaneMap<egui::Rect>,
-    pub dock_strips: PaneMap<egui::Rect>,
-    /// What each pinned group's strip buttons saw this frame.
-    pub strip_hits: PaneMap<crate::views::StripHit>,
-    /// The width / height of the strips on the left, right, top and bottom
-    /// edges this frame (0: none): the ribbon, bars and status row make
-    /// room for them.
-    pub strip_inset: [f32; 4],
-    /// Each slid-out group's divider rect, and whether it is being dragged.
-    pub dock_dividers: PaneMap<egui::Rect>,
-    pub divider_drag: PaneMap<bool>,
 
-    // formula editor
-    /// «Додати нову формулу» while open.
-    pub formula_dlg: Option<crate::formula_dlg::AddFormulaDlg>,
+    // the groups (`app/groups.rs`)
+    /// What the last frame drew and where.
+    pub geo: FrameGeo,
+    /// The drags and in-place edits under way in a record's view.
+    pub drags: ViewDrags,
+    /// The docking of the diagrams' panes.
+    pub dock: DockUi,
+    /// The document tabs and their groups.
+    pub mdi: MdiUi,
+    /// The main window's own parts: keytips, status bar, focus, caption, placement.
+    pub chrome: Chrome,
+    /// The dialogs that are open.
+    pub slots: DialogSlots,
 
     // analysis
     pub analysis_tab: AnalysisTab,
@@ -2118,21 +2197,9 @@ pub struct App {
     pub store: crate::persist::Store,
     pub persist: bool,
 
-    // dialogs / panels
-    pub show_about: bool,
-    /// Ribbon keytips and, per frame, the elements they sit on.
-    pub keytips: crate::keytips::Keytips,
-    pub kt_rects: Vec<(crate::keytips::Target, egui::Rect, bool)>,
-    /// The application menu's bar id and button, to open / close it from
-    /// the keyboard.
-    pub kt_bar: Option<(egui::Id, egui::Rect, egui::Id)>,
-    pub kt_open_menu: bool,
-    pub show_file_params: bool,
-    pub show_channel_map: bool,
-    pub show_settings: bool,
+    // files
     pub encoding: Encoding,
     pub explorer_dir: std::path::PathBuf,
-    pub comment_edit: Option<CommentEdit>,
     /// Pending image-export target (filled once the screenshot arrives).
     pub want_screenshot: Option<std::path::PathBuf>,
 
@@ -2140,150 +2207,27 @@ pub struct App {
     /// The clipboard of «CASTOR Clipboard Data».
     pub clip: crate::sysclip::SysClip,
 
-    // undo / redo of per-document view edits
-
-    /// «Прямокутне збільшення»: armed, or a rectangle being dragged
-    /// on an analog lane.
-    pub rect_zoom: RectZoom,
-    /// The comment being created or dragged and its part.
-    pub comment_drag: Option<(usize, crate::comments::Part)>,
-    /// «Змінити рівень»: the level line being edited in place.
-    pub level_edit: Option<(usize, String)>,
-    /// The visor being dragged.
-    pub vizir_drag: Option<crate::lanes::VizDrag>,
-    /// A lane-height drag and a panel-width drag under way (`lanesize`).
-    pub lane_resize: Option<crate::lanesize::LaneResize>,
-    pub panel_resize: Option<crate::lanesize::PanelResize>,
-    /// The last grip click, for the double click after it.
-    pub last_grip: Option<crate::lanesize::LastGrip>,
-    /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
-    /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
-    /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
-    pub drag_doc: Option<u64>,
     /// The channel-area scale (ribbon item 35) as a factor, 1.0 = 100 %: the source of truth, mirrored into
     /// `dpi::zoom` by [`App::set_area_zoom`] at start-up and on every change (tests use `dpi::with_zoom` and never
     /// read this).
     pub area_zoom: f32,
     /// Last horizontal scale set by a zoom, `View/XScale` (persisted).
     pub xscale_pref: Option<f64>,
-    /// Inline rename of an analog channel (double-click on its name badge).
-    pub rename_edit: Option<(usize, String)>,
-    /// The serial of the document whose view opened `rename_edit` (only that view shows and commits it); `None` for an
-    /// edit not opened by a view, which belongs to the active document's.
-    pub rename_doc: Option<u64>,
-    /// The same for `level_edit`.
-    pub level_doc: Option<u64>,
-    /// The egui frame in which the owner's view last ran the rename / level edit (see `settle_orphan_edits`).
-    pub rename_seen: u64,
-    pub level_seen: u64,
-    /// A stats-panel drag waiting to start (on a move past the slack, or once
-    /// the button is held past the drag delay): where the pointer was, when,
-    /// and the channels.
-    pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
-    /// A channel drag in the view's 11 px scroll inset: its scroll code
-    /// (vertical part high, horizontal low) and when the delay last
-    /// restarted or it last scrolled.
-    pub drag_scroll: Option<(u16, f64)>,
-    /// Width of the oscillogram view at the last layout (for the whole-record fit).
-    pub view_width: f32,
-    /// Stats-panel width at the last layout (fitted to the text).
-    pub view_left: f32,
-    /// The oscillogram view's rect and its client part (without the scroll
-    /// bars) as last drawn — the size of copy's picture.
-    pub view_rects: Option<(egui::Rect, egui::Rect)>,
-    /// The diagram windows (the canvas, without toolbar or property grid)
-    /// as last drawn.
-    pub pane_canvas: Vec<(PaneId, egui::Rect)>,
-    /// The diagram windows that take a channel drop (the circle's: its grid
-    /// and diagram, not its toolbar), as last drawn.
-    pub drop_targets: Vec<(PaneId, egui::Rect)>,
-    /// Each diagram window's rect as it was last drawn, kept while its pane
-    /// is hidden (a hidden window keeps its size; copy of a focused hidden
-    /// diagram takes its picture).
-    pub canvas_memo: Vec<(PaneId, egui::Rect)>,
-    /// The diagram tab strips' tabs this frame.
-    pub pane_tab_rects: Vec<(PaneId, egui::Rect)>,
-    /// The document tabs this frame, in strip order.
-    pub doc_tab_rects: Vec<egui::Rect>,
-    /// The frame's own windows that take the copy focus when pressed (the
-    /// enabled combo boxes and buttons of the merge bar, the document
-    /// tabs' ▾ button) this frame: `CopyFocus::Other`.
-    pub focus_other: Vec<egui::Rect>,
-    /// The ribbon and the status bar as last drawn (the status bar last): a press on
-    /// them leaves the keyboard focus where it was.
-    pub keep_focus_rects: Vec<egui::Rect>,
-    /// The frame control (merge bar, ▾) holding egui's keyboard focus at the start of the frame.
-    pub key_owner: Option<egui::Id>,
-    /// The foreground layers of the last frame (`keep_key_focus`).
-    pub fg_prev: Vec<egui::LayerId>,
-    /// A document group's ▾ list was open at the last frame.
-    pub doc_list_open: bool,
-    /// Each document group's ▾ button as last drawn.
-    pub list_buttons: Vec<egui::Rect>,
-    /// The active document (its serial) the copy focus was last settled
-    /// for: a change is an MDI activation, which focuses its view.
-    pub focus_doc: Option<u64>,
     /// The pointer over the view's client area at the last frame it was
     /// there: a change counts as a mouse move.
     pub view_pointer: Option<egui::Pos2>,
-    /// The tabs' auto-colour state, one for the whole program.
-    pub tab_auto: TabAuto,
-    /// The MDI tab groups' widths left to right, the 4 px splitters
-    /// between them not counted (`crate::mdi`); fewer than two: one group.
-    pub mdi_widths: Vec<f32>,
-    /// The length along the groups' axis `mdi_widths` were fitted to.
-    pub mdi_len: f32,
-    /// The groups side by side (else stacked); with one group the next
-    /// split may go either way.
-    pub mdi_vertical: bool,
-    /// The area the groups were last laid out in.
-    pub mdi_area: egui::Rect,
-    /// Each group's window (with its edge) as last laid out.
-    pub mdi_wins: Vec<egui::Rect>,
-    /// What each group's documents get (its window less its edge) as last
-    /// laid out; the press that activates a group is tested against them
-    /// before anything is drawn.
-    pub mdi_rects: Vec<egui::Rect>,
-    /// Each group's tab strip as last drawn.
-    pub mdi_strips: Vec<egui::Rect>,
-    /// A document tab let go off its strip (its document's serial, where).
-    pub mdi_drop: Option<(u64, egui::Pos2)>,
     /// The cursor a channel drag shows over a drop target this frame (the
     /// view, the frequency / vector / circle diagram); [`App::finish_drag_cursor`]
     /// applies it, "no-drop" where nothing set it (#73).
     pub drag_cursor: Option<egui::CursorIcon>,
-    /// The counter behind `Doc::front_stamp`.
-    pub front_counter: u64,
-    /// The «Вікна» dialog (the list of open documents), when open.
-    pub windows_dlg: Option<crate::windows_dlg::WindowsDlg>,
     /// The serial of the next document.
     pub next_serial: u64,
-    /// The circle / differential property grids as last drawn, by pane.
-    pub pane_grid: Vec<(PaneId, egui::Rect)>,
-    /// Where the keyboard focus is, as far as copy cares.
-    pub copy_focus: CopyFocus,
-    /// Each slid-out group's diagram windows and grids in `pane_canvas` /
-    /// `pane_grid`: [canvas from, to, grid from, to] (drawn last).
-    pub slid_ranges: PaneMap<[usize; 4]>,
-    /// Screen pixels per point, for pictures at the screen's resolution.
-    pub ppp: f32,
     /// The merge bar (shown after a paste).
     pub merge: Option<crate::merge_ui::MergeBar>,
-    /// A pending lane being dragged in time: start x and start offset.
-    pub merge_drag: Option<(f32, f64)>,
     /// «Останні документи»: up to 10 files, most recent first.
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
-    /// «Провідник», the modal finder.
-    pub finder: Option<crate::finder::Finder>,
-    /// The window title last sent to the viewport.
-    pub window_title: String,
-    /// The scale the minimum window size was last sent for.
-    pub min_size_ppp: f32,
-    /// The saved window placement (device pixels) to send again in the
-    /// first frame (`device_pixels`).
-    pub placement_px: Option<egui::Rect>,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2294,42 +2238,8 @@ pub struct App {
     pub lane_menu_serial: u64,
     /// A press that dismissed the menu is swallowed until the button is up.
     pub lane_menu_eat: bool,
-    /// The channel colour dialog, initialised from the first
-    /// selected channel and applied to every selected channel on OK.
-    pub color_dialog: Option<egui::Color32>,
-    /// What the open colour dialog colours: the curve or the name's text (design §3.1).
-    pub color_target: ColorTarget,
-    /// The screen and the mouse capture behind that dialog's «Вибір...» (a test feeds its own).
-    pub screen: Box<dyn crate::eyedrop::ScreenSource>,
-    /// A dialog window was up last frame: the dialogs are all modal, so the
-    /// main window takes no pointer or key input.
-    pub modal_up: bool,
-    /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
-    /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
-    pub view_in_front: bool,
-    /// The frame's last restored (not maximised) rect this session, saved
-    /// as the normal placement when the frame closes maximised (GDI's
-    /// `rcNormalPosition`).
-    pub frame_normal: Option<egui::Rect>,
     /// An `Event::Paste` came since Ctrl+V was last let go.
     pub paste_announced: bool,
-    /// The window has no system decorations and draws its own caption row
-    /// (the ribbon's); off in tests and with `FV_SYSTEM_TITLEBAR`.
-    pub own_caption: bool,
-    /// The start-up splash: shown until this time (s).
-    pub splash_until: Option<f64>,
-    /// The status bar's fields as last written: none until a document is
-    /// active, then whatever the last one showed.
-    pub status_fields: Vec<crate::statusbar::StatusField>,
-    /// The language `status_fields` were made in.
-    pub status_lang: String,
-    /// The kinds of status field hidden from the bar's configuration menu
-    /// (`statusbar::FieldKind::index`).
-    pub status_hidden: [bool; 7],
-    /// That menu, open at a point since a pass.
-    pub status_menu: Option<(egui::Pos2, u64)>,
-    /// The size grip's box while a normal window draws it (a press there resizes: south-east).
-    pub status_grip: Option<egui::Rect>,
     /// Commands from a menu that open a system file dialog, run in a
     /// later pass once the closed menu has been painted (the dialog blocks
     /// the frame loop).
@@ -2337,14 +2247,10 @@ pub struct App {
     /// Diagrams gone and not yet followed by the egui state (#426), each with the panes as they were: the state of
     /// their groups follows the renumbered panes in `run_deferred`, right after the removal ([`App::renumber_ui`]).
     pub pane_renumbers: Vec<(Vec<PaneId>, PaneId)>,
-    /// The system dialog in progress (#190): [`crate::sysdlg`].
-    pub sysdlg: Option<crate::sysdlg::Pending>,
     /// Dialogs and bars of `chandlg` / `recdlg`.
     pub dlg: crate::recdlg::DialogState,
 
     pub status: String,
-    /// The last `status` shown as a toast and when it appeared (ctx time).
-    pub toast: (String, f64),
     /// The single-instance listener (files handed over by later starts).
     pub instance: Option<crate::instance::Server>,
     /// Printing: page setup, the dialogs and the preview.
@@ -2431,7 +2337,7 @@ impl App {
     /// (`GetClientRect`): the plot's width. The horizontal zoom's
     /// fit scale and the visor toggles read it.
     pub fn client_width(&self) -> f32 {
-        self.view_rects.map_or(self.view_width, |(_, plot)| plot.width())
+        self.geo.view_rects.map_or(self.geo.view_width, |(_, plot)| plot.width())
     }
 
     /// Set the channel-area scale (a factor, 1.0 = 100 %) and mirror it into the thread's `dpi::zoom` that `dpi::zs`
@@ -2468,15 +2374,15 @@ impl App {
             d.vscroll = (d.vscroll * ratio).round().min(0.0);
             d.vbar_pos = None;
         }
-        self.rename_edit = None;
-        self.level_edit = None;
-        self.comment_drag = None;
-        self.vizir_drag = None;
-        self.stats_drag_arm = None;
-        self.drag_scroll = None;
-        self.merge_drag = None;
-        if matches!(self.rect_zoom, RectZoom::Dragging { .. }) {
-            self.rect_zoom = RectZoom::Armed;
+        self.drags.rename_edit = None;
+        self.drags.level_edit = None;
+        self.drags.comment_drag = None;
+        self.drags.vizir_drag = None;
+        self.drags.stats_drag_arm = None;
+        self.drags.drag_scroll = None;
+        self.drags.merge_drag = None;
+        if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
+            self.drags.rect_zoom = RectZoom::Armed;
         }
         self.store.view.insert("View/AreaScale".into(), percent.to_string());
         if self.persist {
@@ -2505,22 +2411,12 @@ impl App {
             active: None,
             view: View::Oscillogram,
             panes: Panes::default(),
-            // The group on the right edge; the frequency pane below it in the same
-            // column (the layout a user's screenshot showed).
-            docks: crate::docking::Docks::default(),
-            dock_drag: None,
-            pane_menu: None,
-            dock_client: egui::Rect::NOTHING,
-            dock_rects: PaneMap::new(),
-            tab_order: PaneId::FIRST.to_vec(),
-            dock_drag_hold: false,
-            dock_areas: PaneMap::new(),
-            dock_strips: PaneMap::new(),
-            strip_hits: PaneMap::new(),
-            strip_inset: [0.0; 4],
-            dock_dividers: PaneMap::new(),
-            divider_drag: PaneMap::new(),
-            formula_dlg: None,
+            geo: Default::default(),
+            drags: Default::default(),
+            dock: Default::default(),
+            mdi: Default::default(),
+            chrome: Default::default(),
+            slots: Default::default(),
             analysis_tab: AnalysisTab::Formula,
             quick_open: false,
             quick_shown: [false; 6],
@@ -2529,101 +2425,27 @@ impl App {
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
-            show_about: false,
-            keytips: Default::default(),
-            kt_rects: Vec::new(),
-            kt_bar: None,
-            kt_open_menu: false,
-            show_file_params: false,
-            show_channel_map: false,
-            show_settings: false,
             encoding: Encoding::Cp1251,
             explorer_dir: std::env::current_dir().unwrap_or_else(|_| std::path::PathBuf::from(".")),
-            comment_edit: None,
             want_screenshot: None,
             clip: Default::default(),
-            rect_zoom: RectZoom::Off,
-            comment_drag: None,
-            level_edit: None,
-            vizir_drag: None,
-            lane_resize: None,
-            panel_resize: None,
-            last_grip: None,
-            drag_doc: None,
             area_zoom: 1.0,
             xscale_pref: None,
-            rename_edit: None,
-            rename_doc: None,
-            level_doc: None,
-            rename_seen: 0,
-            level_seen: 0,
-            stats_drag_arm: None,
-            drag_scroll: None,
-            view_width: 1000.0,
-            view_left: crate::lanes::LEFT_W_DEFAULT,
-            view_rects: None,
-            pane_canvas: Vec::new(),
-            drop_targets: Vec::new(),
-            canvas_memo: Vec::new(),
-            pane_tab_rects: Vec::new(),
-            doc_tab_rects: Vec::new(),
-            focus_other: Vec::new(),
-            keep_focus_rects: Vec::new(),
-            key_owner: None,
-            fg_prev: Vec::new(),
-            doc_list_open: false,
-            list_buttons: Vec::new(),
-            focus_doc: None,
-            pane_grid: Vec::new(),
             view_pointer: None,
-            tab_auto: TabAuto::default(),
-            mdi_widths: Vec::new(),
-            mdi_len: 0.0,
-            mdi_vertical: true,
-            mdi_area: egui::Rect::NOTHING,
-            mdi_wins: Vec::new(),
-            mdi_rects: Vec::new(),
-            mdi_strips: Vec::new(),
-            mdi_drop: None,
             drag_cursor: None,
-            front_counter: 0,
-            windows_dlg: None,
             next_serial: 1,
-            copy_focus: CopyFocus::View,
-            slid_ranges: PaneMap::new(),
-            ppp: 1.0,
-            window_title: String::new(),
-            min_size_ppp: 0.0,
-            placement_px: None,
-            finder: None,
             loading: Vec::new(),
             mru: Vec::new(),
             merge: None,
-            merge_drag: None,
             dst_file: None,
             lane_menu: None,
             lane_menu_serial: 0,
             lane_menu_eat: false,
-            color_dialog: None,
-            color_target: ColorTarget::Curve,
-            screen: crate::eyedrop::system(),
-            modal_up: false,
-            view_in_front: true,
-            frame_normal: None,
             paste_announced: false,
-            own_caption: false,
-            splash_until: None,
-            status_hidden: [false; 7],
-            status_menu: None,
-            status_grip: None,
             deferred: Vec::new(),
             pane_renumbers: Vec::new(),
-            sysdlg: None,
-            status_fields: Vec::new(),
-            status_lang: String::new(),
             dlg: Default::default(),
             status: String::new(),
-            toast: (String::new(), f64::NEG_INFINITY),
             instance: None,
             print: Default::default(),
             outside: Default::default(),
@@ -2743,7 +2565,7 @@ impl App {
     /// auto-hidden pane's never checks, slid out or not (the check asks the
     /// pane's window). Only the look: what a click does reads [`App::type_shown`].
     pub fn pane_checked(&self, kind: Pane) -> bool {
-        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.docks[self.docks.host(p)].auto_hidden())
+        self.pane_ids(kind).into_iter().any(|p| self.panes.visible(p) && !self.dock.docks[self.dock.docks.host(p)].auto_hidden())
     }
 
     /// Any diagram of type `kind` is shown, its group docked, floating, outside or auto-hidden (slid out or not):
@@ -2769,8 +2591,8 @@ impl App {
         if !self.panes.visible(p) {
             return;
         }
-        let host = self.docks.host(p);
-        let strip: Vec<PaneId> = self.tab_order.iter().copied().filter(|&q| self.docks.host(q) == host).collect();
+        let host = self.dock.docks.host(p);
+        let strip: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|&q| self.dock.docks.host(q) == host).collect();
         let was_front = self.panes.front(strip.iter().copied()) == Some(p);
         self.panes.set(p, false);
         if was_front {
@@ -2782,10 +2604,10 @@ impl App {
             // that closes it, #143) stays out with the next tab in
             // front, and the focus the press gave is on the group's window
             // showing that tab; with no tab left the group hides: the view.
-            if matches!(self.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
+            if matches!(self.chrome.copy_focus, CopyFocus::Pane(u) if u == host || u == p) {
                 let tabbed = strip.len() > 1;
                 let next_shown = strip.iter().any(|&q| q != p && self.panes.visible(q));
-                self.copy_focus = match (tabbed, self.docks[host].auto_hidden()) {
+                self.chrome.copy_focus = match (tabbed, self.dock.docks[host].auto_hidden()) {
                     (true, false) => CopyFocus::Diagram(p),
                     (true, true) if next_shown => CopyFocus::Pane(host),
                     _ => CopyFocus::View,
@@ -2802,11 +2624,11 @@ impl App {
     /// Pane `p` shows. An auto-hidden pane (in or out, it stays in its strip): its group slides
     /// out with it in front.
     fn show_pane(&mut self, p: PaneId) {
-        let host = self.docks.host(p);
+        let host = self.dock.docks.host(p);
         self.panes.set(p, true);
-        if self.docks[host].auto_hidden() {
+        if self.dock.docks[host].auto_hidden() {
             self.dispatch(Command::ActivatePane(p));
-            self.docks[host].request_show();
+            self.dock.docks[host].request_show();
         }
     }
 
@@ -2880,12 +2702,12 @@ impl App {
             },
             Command::ExportCsv => self.export_csv(),
             Command::OpenFvb => self.open_fvb(),
-            Command::FileParams => self.show_file_params = true,
-            Command::ChannelMap => self.show_channel_map = true,
-            Command::About => self.show_about = true,
+            Command::FileParams => self.slots.show_file_params = true,
+            Command::ChannelMap => self.slots.show_channel_map = true,
+            Command::About => self.slots.show_about = true,
             Command::Settings => {
                 self.reload_user_languages();
-                self.show_settings = true;
+                self.slots.show_settings = true;
             }
             Command::LangTemplate => self.write_language_template(),
             Command::Archive => self.archive_record(),
@@ -2956,12 +2778,12 @@ impl App {
             }
             Command::AddCopy(kind) => {
                 let p = self.add_copy(kind);
-                let host = self.docks.host(p);
-                if self.docks[host].auto_hidden() {
-                    self.docks[host].request_show();
+                let host = self.dock.docks.host(p);
+                if self.dock.docks[host].auto_hidden() {
+                    self.dock.docks[host].request_show();
                 }
                 // Into an outside window: it comes forward, so the new diagram is seen (#434).
-                self.outside.bring_forward(host, self.docks[host].place);
+                self.outside.bring_forward(host, self.dock.docks[host].place);
             }
             Command::RemoveDiagram(p) => self.remove_diagram(p),
             Command::ActivatePane(p) => self.panes.activate(p),
@@ -2983,7 +2805,7 @@ impl App {
             }
             Command::ToggleVizir(k) => {
                 let w = self.client_width();
-                let left = self.view_left;
+                let left = self.geo.view_left;
                 if let Some(d) = self.active_doc_mut() {
                     d.toggle_vizir(k, w, left);
                 }
@@ -2992,8 +2814,8 @@ impl App {
                 if let Some(d) = self.active_doc_mut() {
                     d.comment_mode = 0;
                 }
-                if self.rect_zoom == RectZoom::Off && self.active.is_some() {
-                    self.rect_zoom = RectZoom::Armed;
+                if self.drags.rect_zoom == RectZoom::Off && self.active.is_some() {
+                    self.drags.rect_zoom = RectZoom::Armed;
                 }
             }
             Command::ResetZoom => {
@@ -3003,7 +2825,7 @@ impl App {
                 }
             }
             Command::CommentMode(k) => {
-                self.rect_zoom = RectZoom::Off;
+                self.drags.rect_zoom = RectZoom::Off;
                 if let Some(d) = self.active_doc_mut() {
                     if d.comments_allowed() {
                         d.comment_mode = if d.comment_mode == k { 0 } else { k };
@@ -3028,7 +2850,7 @@ impl App {
                 self.run_definition_batch();
             }
             Command::ZoomX(zin) => {
-                let (w, left) = (self.client_width(), self.view_left);
+                let (w, left) = (self.client_width(), self.geo.view_left);
                 if let Some(d) = self.active_doc_mut() {
                     d.zoom_x(zin, w, left);
                 }
@@ -3266,13 +3088,13 @@ impl App {
         // The removed parameters bar's visibility (#319): dropped from files that still carry it.
         v.remove("Workspace/ParamBar/IsVisible");
         // The status bar's hidden kinds of field (the older key of the command ids is dropped).
-        crate::statusbar::write_hidden(&mut v, &self.status_hidden);
+        crate::statusbar::write_hidden(&mut v, &self.chrome.status_hidden);
         // Maximised, the normal rect stays the one saved before (GDI's
         // `rcNormalPosition`; egui reports only the maximised one).
         if let Some((r, max)) = placement {
             let fmt = |r: egui::Rect| format!("{} {} {} {}", r.left(), r.top(), r.right(), r.bottom());
             let saved = v.get("Workspace/WindowPlacement").and_then(|s| s.rsplit_once(' ')).map(|(r, _)| r.to_string());
-            let rect = match (self.frame_normal, saved) {
+            let rect = match (self.chrome.frame_normal, saved) {
                 (Some(n), _) if max => fmt(n),
                 (None, Some(n)) if max => n,
                 _ => fmt(r),
@@ -3286,8 +3108,8 @@ impl App {
     /// The panes' part of the workspace into `v`: each pane's place, its visibility and when it was last activated,
     /// under its workspace name ([`PaneId::key`]; only №1 of a type is stored, #426), the active tab and the tab order.
     pub(crate) fn store_panes(&self, v: &mut HashMap<String, String>) {
-        self.docks.store_all(v);
-        for p in self.docks.ids() {
+        self.dock.docks.store_all(v);
+        for p in self.dock.docks.ids() {
             let Some(k) = p.key() else { continue };
             v.insert(format!("Workspace/{k}/IsVisible"), u8::from(self.panes.visible(p)).to_string());
             v.insert(format!("Workspace/{k}/Activated"), self.panes.stamp.at(p).unwrap_or(0).to_string());
@@ -3295,7 +3117,7 @@ impl App {
                 v.insert("Workspace/ActiveTab".into(), k.into());
             }
         }
-        let names: Vec<&str> = self.tab_order.iter().filter_map(|p| p.key()).collect();
+        let names: Vec<&str> = self.dock.tab_order.iter().filter_map(|p| p.key()).collect();
         v.insert("Workspace/TabOrder".into(), names.join(" "));
     }
 
@@ -3304,19 +3126,19 @@ impl App {
         let v = &self.store.view;
         // The new key, else the older one of the command ids.
         if let Some(h) = crate::statusbar::read_hidden(v) {
-            self.status_hidden = h;
+            self.chrome.status_hidden = h;
         }
         // The first diagrams' order, kept when it names all four once; the others after them.
         if let Some(o) = v.get("Workspace/TabOrder") {
             let all = PaneId::FIRST;
             let read: Vec<PaneId> = o.split_whitespace().filter_map(PaneId::from_key).collect();
             if read.len() == 4 && all.iter().all(|p| read.contains(p)) {
-                let rest: Vec<PaneId> = self.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
-                self.tab_order = read.into_iter().chain(rest).collect();
+                let rest: Vec<PaneId> = self.dock.tab_order.iter().copied().filter(|p| !read.contains(p)).collect();
+                self.dock.tab_order = read.into_iter().chain(rest).collect();
             }
         }
-        self.docks.restore_all(v);
-        for p in self.docks.ids().collect::<Vec<_>>() {
+        self.dock.docks.restore_all(v);
+        for p in self.dock.docks.ids().collect::<Vec<_>>() {
             let Some(k) = p.key() else { continue };
             if let Some(on) = v.get(&format!("Workspace/{k}/IsVisible")) {
                 self.panes.set(p, on == "1");
@@ -3625,19 +3447,7 @@ impl App {
 
     // ---- undo / redo ----
     pub fn snapshot_of_doc(d: &Doc) -> DocSnapshot {
-        DocSnapshot {
-            osc: d.osc.clone(),
-            chans: d.chans.clone(),
-            computed: d.computed.clone(),
-            pending: d.pending.clone(),
-            selection: d.selection.clone(),
-            digital_visible: d.digital_visible.clone(),
-            dig_flags: d.dig_flags.clone(),
-            name_raw: d.name_raw.clone(),
-            loose_defs: d.loose_defs.clone(),
-            def_order: d.def_order.clone(),
-            dropped: Vec::new(),
-        }
+        DocSnapshot::of(d)
     }
 
     /// Assign a snapshot over the live record. The derived caches (flagged
@@ -3665,16 +3475,7 @@ impl App {
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
-        d.osc = s.osc;
-        d.chans = s.chans;
-        d.computed = s.computed;
-        d.pending = s.pending;
-        d.selection = s.selection;
-        d.digital_visible = s.digital_visible;
-        d.dig_flags = s.dig_flags;
-        d.name_raw = s.name_raw;
-        d.loose_defs = s.loose_defs;
-        d.def_order = s.def_order;
+        s.put(d);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
@@ -3736,7 +3537,8 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No modified mark or recompute of formulas.
+    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
+    /// last saved (a paste saved and undone, #519), which the change watch does not see.
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
@@ -3756,7 +3558,7 @@ impl App {
     /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
     /// press to the release, which a step put in between would join.
     fn step_history(&mut self, back: bool) {
-        if self.lane_resize.is_some() || self.panel_resize.is_some() {
+        if self.drags.lane_resize.is_some() || self.drags.panel_resize.is_some() {
             return;
         }
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
@@ -3769,6 +3571,8 @@ impl App {
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
+                let d = &mut self.docs[ai];
+                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved;
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(v) => {
@@ -3872,6 +3676,9 @@ impl App {
     }
 }
 
+#[cfg(test)]
+pub use computed::SeriesRange;
+
 /// Test support for the commands that end in the diagrams' refresh-all (#23): a flag the sweeps would clear.
 #[cfg(test)]
 pub(crate) mod stale_flags {
@@ -3898,6 +3705,7 @@ pub(crate) mod stale_flags {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::{demo_record_app, event, key_input};
 
     /// #465: a record of digital channels only exports its time column (no analog channel to read).
     #[test]
@@ -4005,7 +3813,7 @@ mod tests {
     /// sentinels were one number and every such read lost it (#42).
     #[test]
     fn a_formula_frequency_channel_does_not_disable_the_correction_of_others() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua".into()), ("Y".into(), "Ub".into())]).is_some());
         let d = &mut app.docs[0];
         d.computed[0].unit = "Гц".into();
@@ -4112,13 +3920,6 @@ mod tests {
         assert_eq!(t.assign(16, None), 0);
     }
 
-    fn demo_app() -> App {
-        let mut app = App::new();
-        let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
-        app.add_doc(Doc::new(osc, "demo".into()));
-        app
-    }
-
     #[test]
     fn keymap_is_the_frames_accelerator_table() {
         // The accelerator table: exactly these 7.
@@ -4145,7 +3946,7 @@ mod tests {
 
     #[test]
     fn quick_analysis_opens_the_sheet_on_the_formula_editor() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.analysis_tab = AnalysisTab::Zero;
         app.dispatch(Command::QuickAnalysis);
         assert!(app.quick_open);
@@ -4267,8 +4068,8 @@ mod tests {
 
     #[test]
     fn diagram_panes_start_visible_and_toggle_beside_the_oscillogram() {
-        let mut app = demo_app();
-        app.docks = crate::docking::Docks::one_group();
+        let mut app = demo_record_app();
+        app.dock.docks = crate::docking::Docks::one_group();
         assert!(Panes::GROUP.iter().all(|&p| app.panes.visible(p)) && app.panes.visible(PaneId::FREQUENCY));
         assert_eq!(app.panes.shown_tab(), Some(PaneId::VECTOR), "the vector pane is the active tab");
         app.dispatch(Command::TogglePane(Pane::Vector));
@@ -4290,7 +4091,7 @@ mod tests {
     #[test]
     fn invert_and_dc_reach_every_consumer_and_are_not_undoable() {
         use crate::chansel::ChanFlag;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let (i, k) = (0usize, 300usize);
         let name = app.active_doc().unwrap().osc.analog[i].id.clone();
         assert!(app.append_computed(&[("x2".into(), format!("2*\"{name}\""))]).is_some());
@@ -4316,7 +4117,7 @@ mod tests {
     /// goes; names compare case-sensitively.
     #[test]
     fn stale_pairs_are_purged() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.rx_pairs = vec![crate::diagram::ChanPair::new("Ua", "Ia"), crate::diagram::ChanPair::new("Ua", "нет")];
         d.dif_pairs = vec![crate::diagram::ChanPair::new("ia", "Ib")];
@@ -4331,7 +4132,7 @@ mod tests {
     #[test]
     fn quick_analysis_pages_start_from_defaults() {
         use fvb_core::addformula::Sentinel;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::QuickAnalysis);
         let f = &app.quick[0];
         assert_eq!((f.ia.as_str(), f.k0.as_str()), ("Ia", "0."));
@@ -4349,7 +4150,7 @@ mod tests {
     /// RMS is 0.
     #[test]
     fn formulas_read_digital_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc().unwrap();
         let name = d.osc.digital[0].id.clone();
         let raw: Vec<f64> = d.osc.digital[0].samples.iter().map(|&b| f64::from(u8::from(b))).collect();
@@ -4367,7 +4168,7 @@ mod tests {
     /// (x·k − dc·k), not as `(x − dc)·k`, which differs in the last bits.
     #[test]
     fn a_formula_input_follows_the_accessors_remove_dc_order() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 7.0, false);
         d.chans[0].primary = true;
@@ -4391,7 +4192,7 @@ mod tests {
     /// the accessor returns it, not times the display factor («Ia» lane −1878, formula lane −1878).
     #[test]
     fn a_formula_reads_an_adc_channel_as_the_accessor_does() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         (d.osc.analog[0].primary, d.osc.analog[0].secondary, d.osc.analog[0].is_primary) = (1234.0, 5.0, true);
         d.chans[0].adc_counts = true;
@@ -4415,7 +4216,7 @@ mod tests {
     #[test]
     fn computed_channels_carry_the_value_flags() {
         use crate::chansel::ChanFlag;
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let k = 300usize;
         let name = app.active_doc().unwrap().osc.analog[0].id.clone();
         assert!(app.append_computed(&[("x2".into(), format!("2*\"{name}\""))]).is_some());
@@ -4453,7 +4254,7 @@ mod tests {
 
     #[test]
     fn discrete_show_hide_and_hide_unchanged() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let n = app.active_doc().unwrap().osc.digital.len();
         assert!(n > 0, "the demo record has discrete channels");
         app.dispatch(Command::SetHidden(crate::lanecmd::HideKind::Digital, true));
@@ -4470,7 +4271,7 @@ mod tests {
 
     #[test]
     fn copy_paste_merges_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::Copy);
         assert!(!app.clip.available(), "nothing selected, nothing copied");
         app.active_doc_mut().unwrap().selection.extend([ChanKey::Analog(0), ChanKey::Analog(1)]);
@@ -4489,7 +4290,7 @@ mod tests {
     /// «Об’єднати» (it is kept, the record at the higher rate).
     #[test]
     fn a_channel_pasted_at_another_rate_survives_the_merge() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let mut osc = app.active_doc().unwrap().osc.clone();
         osc.sample_rate *= 2.0;
         osc.time.iter_mut().for_each(|t| *t /= 2.0);
@@ -4519,7 +4320,7 @@ mod tests {
     /// formula ([`crate::lanes::MSG_COMBINE_RATES`], #57).
     #[test]
     fn a_merge_gives_the_channels_an_own_rate_the_rate_dialog_leaves_alone() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let r = app.docs[0].osc.rate_r;
         assert!(app.docs[0].osc.analog.iter().all(|c| c.own_rate == 0.0), "a file's channels have none");
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
@@ -4561,7 +4362,7 @@ mod tests {
     /// channels' own rate.
     #[test]
     fn a_merge_after_a_rate_change_takes_the_records_integer_rate_then_the_own_rates() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
@@ -4587,7 +4388,7 @@ mod tests {
     /// digital lane's base bar by the same — #100.
     #[test]
     fn a_merged_lane_is_painted_by_the_records_rate_over_its_own() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4609,7 +4410,7 @@ mod tests {
     /// periods, «від 1 до 24» harmonics) — #104.
     #[test]
     fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4628,7 +4429,7 @@ mod tests {
     /// formula channel's phasors, statistics and correction (#71).
     #[test]
     fn the_readers_take_a_channels_own_rate() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = &mut app.docs[0];
         // The plain windows (the correction has its own: `FreqCorr::at_rate`).
         d.osc.freq_sel = 0;
@@ -4671,7 +4472,7 @@ mod tests {
     /// 17.3493 (RMS / A1).
     #[test]
     fn a_merged_channel_keeps_its_window_after_a_rate_change() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4694,7 +4495,7 @@ mod tests {
     /// new 1250 Hz / 50) — reads 45.6 / 100 / 31.8 / 20.0 / 14.9 / 12.1 / 10.3 / 9.1 / 8.3 / 7.7 / 7.4 %.
     #[test]
     fn the_frequency_diagram_keeps_a_merged_channels_window() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4716,7 +4517,7 @@ mod tests {
     /// lane's RMS / A1 read it; a refused combine dissolves no group (#57).
     #[test]
     fn a_formula_present_at_the_merge_keeps_its_own_window() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua".into())]).is_some());
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4768,7 +4569,7 @@ mod tests {
     /// merged channels (the record's rate equals R).
     #[test]
     fn a_later_formula_groups_while_the_rates_agree() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
@@ -4787,8 +4588,8 @@ mod tests {
         let empty = App::new();
         assert_eq!(empty.zoom_enabled(), [false; 4], "no document: zoom greyed");
         assert!(!empty.can_save());
-        let mut app = demo_app();
-        app.view_width = 1000.0;
+        let mut app = demo_record_app();
+        app.geo.view_width = 1000.0;
         app.active_doc_mut().unwrap().y_analog = 500.0;
         let d = app.active_doc_mut().unwrap();
         d.xscale = Some(1.0);
@@ -4798,9 +4599,9 @@ mod tests {
         app.active_doc_mut().unwrap().xscale = Some(fit);
         assert_eq!(app.zoom_enabled(), [true, false, true, false], "70 px and the fit scale");
         // #464: the states follow the active document's own height, not another open document's.
-        let mut two = demo_app();
+        let mut two = demo_record_app();
         two.dispatch(Command::Demo);
-        two.view_width = 1000.0;
+        two.geo.view_width = 1000.0;
         two.docs[0].y_analog = 500.0;
         two.docs[1].y_analog = 70.0;
         for (i, want) in [(0, [false, true]), (1, [true, false])] {
@@ -4827,7 +4628,7 @@ mod tests {
     /// displayed state; the merge bakes it and keeps the flag.
     #[test]
     fn digital_channels_carry_the_value_flags() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         let raw: Vec<bool> = d.osc.digital[0].samples.clone();
         d.selection.insert(ChanKey::Digital(0));
@@ -4854,7 +4655,7 @@ mod tests {
 
     #[test]
     fn value_mode_command_sets_mode_of_selected_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(1));
         app.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
         let d = app.active_doc().unwrap();
@@ -4883,7 +4684,7 @@ mod tests {
     /// The block state lives in the document's `.set` tree: saved on an edit, picked and loaded on a refresh.
     #[test]
     fn block_state_is_the_documents() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert_eq!(app.plane(PaneId::CIRCLE).library.blocks[app.plane(PaneId::CIRCLE).block_idx].id, NO_BLOCK, "no section: «Нет»");
         app.plane_mut(PaneId::CIRCLE).block_idx = 1;
         app.ensure_block_state(PaneId::CIRCLE);
@@ -4925,7 +4726,7 @@ mod tests {
     /// of the codes from the unscaled code.
     #[test]
     fn display_factor_both_ways_and_adc_dc() {
-        let app = demo_app();
+        let app = demo_record_app();
         let d = app.active_doc().unwrap();
         let mut ch = d.osc.analog[0].clone();
         let view = d.chans[0].clone();
@@ -4954,7 +4755,7 @@ mod tests {
     /// updates in place and inserts new names first, Cancel undoes nothing.
     #[test]
     fn formula_page_edits_the_record_list() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]);
         let names = |app: &App| app.active_doc().unwrap().computed.iter().map(|c| c.name.clone()).collect::<Vec<_>>();
         app.dispatch(Command::QuickAnalysis);
@@ -4984,7 +4785,7 @@ mod tests {
 
     #[test]
     fn quick_zero_tab_generates_flagged_channels() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.analysis_tab = AnalysisTab::Zero;
         let q = &mut app.quick[crate::quick_ui::page_index(AnalysisTab::Zero).unwrap()];
         q.ia = "Ia".into();
@@ -5010,7 +4811,7 @@ mod tests {
 
     #[test]
     fn each_diagram_shows_only_its_plane() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         for (pane, dim) in [(PaneId::CIRCLE, Dimension::Ohm), (PaneId::DIFFERENTIAL, Dimension::Dif)] {
             app.dispatch(Command::ActivatePane(pane));
             assert_eq!((app.last_plane(), app.plane(pane).dim), (pane, dim));
@@ -5106,7 +4907,7 @@ mod tests {
     #[test]
     fn a_failing_old_formula_aborts_quick_analysis() {
         let _lang = crate::i18n::isolate();
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.active_doc_mut().unwrap().computed[0].formula = "Нет*2".into();
         assert!(app.append_computed(&[("Y".into(), "Ub*2".into())]).is_none());
@@ -5116,7 +4917,7 @@ mod tests {
 
     #[test]
     fn bad_setting_reports_the_formula_and_keeps_old_geometry() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         app.plane_mut(PaneId::CIRCLE).block_idx = 1;
         app.ensure_block_state(PaneId::CIRCLE);
@@ -5131,22 +4932,16 @@ mod tests {
 
     #[test]
     fn circle_view_selects_an_ohm_block() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         assert_eq!((app.last_plane(), app.plane(PaneId::CIRCLE).dim), (PaneId::CIRCLE, Dimension::Ohm));
-    }
-
-    fn enter_key() -> egui::RawInput {
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
-        raw
     }
 
     /// #23: the quick analysis (`Command::QuickAnalysis`) ends in the diagrams' refresh-all, which clears a circle /
     /// vector flag the unit no longer allows.
     #[test]
     fn quick_analysis_ends_in_the_refresh_all() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.dispatch(Command::QuickAnalysis);
         crate::app::stale_flags::make(&mut app);
         assert!(crate::app::stale_flags::is_stale(&app));
@@ -5157,26 +4952,26 @@ mod tests {
     /// The channel colour dialog: the accepted dialog ends in the refresh-all.
     #[test]
     fn the_channel_colour_dialog_ends_in_the_refresh_all() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().selection = std::collections::BTreeSet::from([ChanKey::Analog(0)]);
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
         let ctx = egui::Context::default();
-        let _ = ctx.run(enter_key(), |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none(), "Enter accepted the dialog");
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
+        assert!(app.slots.color_dialog.is_none(), "Enter accepted the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
     /// The file-info dialog's «Закрити» ends in the refresh-all.
     #[test]
     fn the_file_info_ok_ends_in_the_refresh_all() {
-        let mut app = demo_app();
-        app.show_file_params = true;
+        let mut app = demo_record_app();
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         crate::app::stale_flags::make(&mut app);
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -5199,20 +4994,20 @@ mod tests {
         app.docs[0].set.modified = false;
         let k = 300;
         let plain = app.docs[0].computed[0].samples[k];
-        app.show_file_params = true;
+        app.slots.show_file_params = true;
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         // The choice left as it is: nothing stored, nothing recomputed.
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params, "Enter closed the dialog");
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
+        assert!(!app.slots.show_file_params, "Enter closed the dialog");
         assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].set.modified), (0, false));
         assert_eq!(app.docs[0].computed[0].samples[k], plain);
         // The Hz channel picked (item 1 after «Не коригувати»).
-        app.show_file_params = true;
+        app.slots.show_file_params = true;
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.record_dialogs_ui(ctx));
         app.dlg.file_params.as_mut().expect("the dialog's state").correction = 1;
-        let _ = ctx.run(enter_key(), |ctx| app.record_dialogs_ui(ctx));
-        assert!(!app.show_file_params);
+        let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.record_dialogs_ui(ctx));
+        assert!(!app.slots.show_file_params);
         assert_eq!(app.docs[0].osc.freq_sel, 1, "the choice stored");
         assert!(app.docs[0].set.modified, "the document marked modified");
         assert_ne!(app.docs[0].computed[0].samples[k], plain, "the formula channel recomputed with the correction");
@@ -5224,7 +5019,7 @@ mod tests {
     /// evaluates it.
     #[test]
     fn leaving_the_formula_editor_writes_the_definitions() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let values = app.active_doc().unwrap().computed[0].samples.clone();
         app.dispatch(Command::QuickAnalysis);
@@ -5258,7 +5053,7 @@ mod tests {
     /// review list: an element naming a missing channel goes, the hot element is reset.
     #[test]
     fn a_failed_quick_analysis_sweeps_the_review_list() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let kept = fvb_core::recset::CommentRec {
@@ -5277,7 +5072,7 @@ mod tests {
         assert!(d.comments.is_empty(), "swept");
         assert_eq!(d.comment_hot, None);
         // Nothing added, nothing deleted: no sweep.
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
         d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false }];
         d.comment_hot = Some(0);
@@ -5291,7 +5086,7 @@ mod tests {
     #[test]
     fn a_reference_after_an_analysis_function_reads_the_late_value() {
         for (show_primary, remove_dc, invert) in [(false, false, false), (true, false, false), (false, true, true), (true, true, false)] {
-            let mut app = demo_app();
+            let mut app = demo_record_app();
             let d = app.active_doc_mut().unwrap();
             let (p, s) = (1234.0, 5.5);
             d.osc.analog[0].is_primary = true;
@@ -5326,7 +5121,7 @@ mod tests {
     /// later row fails with "<row>: '<name>' -  не визначено", whether or not a channel of that name exists.
     #[test]
     fn the_formula_page_refuses_a_row_naming_itself_or_a_later_one() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.rows[0].1 = "y + 1".into();
@@ -5350,7 +5145,7 @@ mod tests {
     /// kill-active), not the channels'.
     #[test]
     fn the_definition_order_is_the_pages() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.selected = Some(1);
@@ -5371,7 +5166,7 @@ mod tests {
     /// #31: undo and redo restore the definitions without a channel and the list's order with the channels.
     #[test]
     fn undo_and_redo_carry_the_definitions() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         d.loose_defs = vec![("Z1".into(), "Ub".into())];
@@ -5393,7 +5188,7 @@ mod tests {
     /// in that order: with Y moved above X, X may name y; with X above Y it may not.
     #[test]
     fn definitions_are_evaluated_in_the_lists_order() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.formula_page.selected = Some(1);
@@ -5418,7 +5213,7 @@ mod tests {
         assert_eq!(app.dlg.alert(), Some("X: 'y' -  не визначено"));
         // A row without a channel above a channel naming it works too.
         app.dlg.alerts.clear();
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.fp_add_row("L1".into(), "Ub*2".into());
@@ -5438,7 +5233,7 @@ mod tests {
     /// up front, so a formula of the batch that names it names the renamed one, not the row.
     #[test]
     fn generated_names_avoid_the_loose_rows() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         app.active_doc_mut().unwrap().loose_defs = vec![("3I0".into(), "Ia*1".into())];
         app.analysis_tab = AnalysisTab::Zero;
         let q = &mut app.quick[crate::quick_ui::page_index(AnalysisTab::Zero).unwrap()];
@@ -5459,13 +5254,12 @@ mod tests {
     /// The channel colour command refreshes whatever the colour dialog returned: also on Esc.
     #[test]
     fn the_colour_dialog_refreshes_on_cancel_too() {
-        let mut app = demo_app();
-        app.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
+        let mut app = demo_record_app();
+        app.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30));
         crate::app::stale_flags::make(&mut app);
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Escape);
         let _ = egui::Context::default().run(raw, |ctx| app.color_window(ctx));
-        assert!(app.color_dialog.is_none());
+        assert!(app.slots.color_dialog.is_none());
         assert!(crate::app::stale_flags::swept(&app));
     }
 
@@ -5473,7 +5267,7 @@ mod tests {
     /// kept without a channel (the formula page's kill-active), for the
     /// definition batch's tests (#31).
     fn kept_row_app() -> App {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.dispatch(Command::QuickAnalysis);
         app.fp_add_row("L1".into(), "Ub*2".into());
@@ -5525,7 +5319,7 @@ mod tests {
     /// extra lines `_2`.
     #[test]
     fn two_stored_methods_name_every_added_channel() {
-        let mut app = demo_app();
+        let mut app = demo_record_app();
         let mut sec = fvb_core::recset::SetNode::default();
         let opt = sec.child_mut("legOption");
         opt.set_int("byPowerState", 1);
@@ -5611,8 +5405,7 @@ mod tests {
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);
         assert!(app.dlg.coef.is_some());
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Enter);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
@@ -5624,8 +5417,7 @@ mod tests {
         app.docs[ai].set.modified = false;
         app.dispatch(Command::Coefficients);
         app.dlg.coef.as_mut().unwrap().dirty = true;
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Enter, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Enter);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
@@ -5656,7 +5448,7 @@ mod tests {
         let r = ctx.memory(|m| m.area_rect(egui::Id::new("Коефіцієнти трансформації"))).expect("dialog drawn");
         // The close box: the caption's right end.
         let at = egui::pos2(r.right() - 20.0, r.top() + 10.0);
-        let ev = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        let ev = |pressed| event::primary(at, pressed);
         frame(&mut app, vec![egui::Event::PointerMoved(at)]);
         frame(&mut app, vec![ev(true)]);
         frame(&mut app, vec![ev(false)]);
@@ -5693,8 +5485,7 @@ mod tests {
         let mut app = setup();
         app.dispatch(Command::Coefficients);
         assert!(app.dlg.coef.is_some());
-        let mut raw = egui::RawInput::default();
-        raw.events.push(egui::Event::Key { key: egui::Key::Escape, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
+        let raw = key_input(egui::Key::Escape);
         let ctx = egui::Context::default();
         let _ = ctx.run(egui::RawInput::default(), |ctx| app.coef_window(ctx));
         let _ = ctx.run(raw, |ctx| app.coef_window(ctx));
@@ -5705,5 +5496,538 @@ mod tests {
         let ai = app.active.unwrap();
         app.docs[ai].recompute(false);
         assert_eq!(names(&app), ["X"]);
+    }
+}
+
+/// What the undo of a record step has to give back beside the channels: their groups' member names (#517), the record
+/// comment a paste rewrites (#519).
+#[cfg(test)]
+mod undo_gap_tests {
+    use super::*;
+    use std::path::Path;
+
+    /// The demo record opened from a file in `dir`, with the record comment `hdr` beside it (its bytes).
+    fn opened(dir: &Path, hdr: Option<&[u8]>) -> App {
+        let cfg = dir.join("rec.cfg");
+        std::fs::write(&cfg, DEMO_CFG).unwrap();
+        std::fs::write(dir.join("rec.dat"), DEMO_DAT).unwrap();
+        if let Some(b) = hdr {
+            std::fs::write(dir.join("rec.hdr"), b).unwrap();
+        }
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &cfg);
+        app
+    }
+
+    fn open(app: &mut App, path: &Path) {
+        app.load_comtrade_path(path);
+        for _ in 0..1000 {
+            app.poll_loading();
+            if app.loading.is_empty() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(2));
+        }
+        assert!(app.active.is_some(), "opened");
+        app.track_settings();
+    }
+
+    fn doc(app: &App) -> &Doc {
+        app.active_doc().unwrap()
+    }
+
+    /// Combines the channels `keys` («Сумістити канали») into one group.
+    fn combine(app: &mut App, keys: &[ChanKey]) {
+        let d = app.active_doc_mut().unwrap();
+        d.selection = keys.iter().copied().collect();
+        assert!(d.can_combine() && d.combine_selected());
+    }
+
+    /// A change that is one undo step: the name of channel `k` bold, or not.
+    fn bold(app: &mut App, k: ChanKey) {
+        let steps = doc(app).undo.len();
+        let ai = app.active.unwrap();
+        app.docs[ai].selection = [k].into();
+        app.toggle_name_part(ai, NamePart::Bold);
+        assert_eq!(doc(app).undo.len(), steps + 1);
+    }
+
+    /// The formula channel X in the first channel's unit.
+    fn with_formula(app: &mut App) -> ChanKey {
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        d.computed[0].unit = d.osc.analog[0].unit.clone();
+        ChanKey::Computed(0)
+    }
+
+    /// X deleted on the formula page, and the definitions evaluated.
+    fn delete_formula(app: &mut App) {
+        app.dispatch(Command::QuickAnalysis);
+        app.formula_page.selected = Some(0);
+        app.fp_delete();
+        app.fp_apply();
+        app.quick_open = false;
+        assert!(doc(app).computed.is_empty());
+    }
+
+    /// Whether «Роз’єднати канали» is enabled for channel `k`.
+    fn can_split(app: &mut App, k: ChanKey) -> bool {
+        let d = app.active_doc_mut().unwrap();
+        d.selection = [k].into();
+        d.can_split()
+    }
+
+    const A0: ChanKey = ChanKey::Analog(0);
+    const A1: ChanKey = ChanKey::Analog(1);
+    const A2: ChanKey = ChanKey::Analog(2);
+
+    /// #517: a split undone brings the group back with its members' names: the group goes once a member is deleted.
+    #[test]
+    fn a_split_undone_leaves_a_group_a_deletion_dissolves() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let names = doc(&app).group_names.clone();
+        bold(&mut app, A0);
+        assert!(can_split(&mut app, A0));
+        app.active_doc_mut().unwrap().split_selected();
+        app.undo();
+        assert!(doc(&app).group_of(A0).is_some() && doc(&app).group_of(A0) == doc(&app).group_of(x));
+        assert_eq!(doc(&app).group_names, names);
+        app.redo();
+        assert_eq!((doc(&app).group_of(A0), doc(&app).group_names.len()), (None, 0), "the redo has it split");
+        app.undo();
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0), "alone in no group");
+    }
+
+    /// #517: a group combined again with one more channel, undone: the group of two with its two names, and the new
+    /// group's names gone.
+    #[test]
+    fn a_larger_combine_undone_leaves_the_smaller_group_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let (g, names) = (doc(&app).group_of(A0), doc(&app).group_names.clone());
+        bold(&mut app, A0);
+        combine(&mut app, &[A0, x, A1]);
+        let larger = doc(&app).group_names.clone();
+        assert_eq!((larger.len(), larger.values().next().unwrap().len()), (1, 3));
+        app.undo();
+        let d = doc(&app);
+        assert_eq!((d.group_of(A0), d.group_of(x), d.group_of(A1)), (g, g, None));
+        assert_eq!(d.group_names, names);
+        app.redo();
+        assert_eq!(doc(&app).group_names, larger);
+        assert!(doc(&app).group_of(A1).is_some());
+        app.undo();
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+    }
+
+    /// #517: a member deleted (its group goes with it) and the deletion's step undone: the group is whole again.
+    #[test]
+    fn a_member_deleted_and_brought_back_is_in_its_group() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        bold(&mut app, A0);
+        delete_formula(&mut app);
+        assert!(doc(&app).group_of(A0).is_none() && doc(&app).group_names.is_empty());
+        app.undo();
+        let d = doc(&app);
+        assert!(d.group_of(A0).is_some() && d.group_of(A0) == d.group_of(x));
+        assert_eq!(d.group_names.len(), 1);
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+    }
+
+    /// #517: the names are the file's, which a rename leaves: a renamed member and the undo across the rename keep the
+    /// group through the next evaluation.
+    #[test]
+    fn a_renamed_member_stays_in_its_group_across_the_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        combine(&mut app, &[A0, A1]);
+        let names = doc(&app).group_names.clone();
+        bold(&mut app, A0);
+        let d = app.active_doc_mut().unwrap();
+        crate::chandlg::rename(d, A0, "Phase A").unwrap();
+        d.prune_groups();
+        assert!(d.group_of(A0).is_some(), "a rename leaves the file's name");
+        d.selection = [A0].into();
+        d.split_selected();
+        app.undo();
+        assert_ne!(doc(&app).osc.analog[0].id, "Phase A", "the undo takes the rename back");
+        assert_eq!(doc(&app).group_names, names);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, A0) && can_split(&mut app, A1), "still combined");
+        app.redo();
+        assert_eq!((doc(&app).osc.analog[0].id.as_str(), doc(&app).group_of(A0)), ("Phase A", None));
+    }
+
+    /// #517: a settings load deletes the formula channels, and with one the group; its undo brings both back, whole.
+    #[test]
+    fn a_settings_load_undone_brings_the_group_back_whole() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let ai = app.active.unwrap();
+        let set = dir.path().join("other.set");
+        let mut t = doc(&app).set.tree.clone();
+        doc(&app).store_settings(&mut t, false);
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        let x = with_formula(&mut app);
+        combine(&mut app, &[A0, x]);
+        let names = doc(&app).group_names.clone();
+        app.load_settings_from(ai, &set);
+        assert!(app.dlg.alert().is_none() && doc(&app).computed.is_empty());
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(doc(&app).group_of(A0).is_none());
+        app.undo();
+        assert!(doc(&app).group_of(A0).is_some() && doc(&app).group_of(A0) == doc(&app).group_of(x));
+        assert_eq!(doc(&app).group_names, names);
+        delete_formula(&mut app);
+        assert!(!can_split(&mut app, A0));
+    }
+
+    /// Copies channel `from` and pastes it in front of `at`.
+    fn paste(app: &mut App, from: ChanKey, at: ChanKey) {
+        app.active_doc_mut().unwrap().selection = [from].into();
+        app.copy_channels_for_merge();
+        app.active_doc_mut().unwrap().selection = [at].into();
+        app.paste_channels_for_merge();
+        assert!(!doc(app).pending.is_empty());
+    }
+
+    /// #517: a paste merged into the record in front of a group's member and undone: the file names the groups (and the
+    /// settings' sections) go by are back in step with the channels, so the group stays and every channel, the digital
+    /// ones too, is saved under its own name; the redo has the merged record's.
+    #[test]
+    fn a_merge_undone_keeps_the_groups_and_the_file_names() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        combine(&mut app, &[A0, A2]);
+        let keys = doc(&app).set.keys.clone();
+        let names = doc(&app).group_names.clone();
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        let merged = doc(&app).set.keys.clone();
+        assert_eq!(merged.len(), keys.len() + 1);
+        assert_eq!(doc(&app).group_of(ChanKey::Analog(3)), doc(&app).group_of(A0), "the member moved by one");
+        app.undo();
+        assert_eq!(doc(&app).set.keys, merged, "the merge's own undo point keeps the merged channels");
+        app.undo();
+        assert_eq!(doc(&app).set.keys, keys);
+        assert_eq!(doc(&app).group_names, names);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, A0) && can_split(&mut app, A2), "still combined");
+        app.redo();
+        app.redo();
+        assert_eq!(doc(&app).set.keys, merged);
+        app.active_doc_mut().unwrap().prune_groups();
+        assert!(can_split(&mut app, ChanKey::Analog(3)));
+    }
+
+    /// The record comment as the document holds it.
+    fn comment(app: &App) -> (Option<String>, Encoding, bool) {
+        let d = doc(app);
+        (d.hdr.clone(), d.hdr_cp, d.hdr_pasted)
+    }
+
+    /// The files a save writes for the record comment: the `.hdr`, the `.set`'s `Comments/Codepage`.
+    fn saved(app: &mut App, dir: &Path) -> (Option<Vec<u8>>, Option<String>) {
+        assert!(app.save_active() && app.dlg.alert().is_none());
+        let mut t = fvb_core::recset::SetTree::default();
+        assert!(t.load_path(&dir.join("rec.set")));
+        (std::fs::read(dir.join("rec.hdr")).ok(), t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()))
+    }
+
+    /// A record comment in code page 866 (synthetic; the reader guesses the page from the letters).
+    fn oem_comment() -> Vec<u8> {
+        fvb_core::comtrade::encode_text("Коментар до запису: проба\r\nдругий рядок\r\n", Encoding::Cp866)
+    }
+
+    /// A record comment of every kind (synthetic): none, an empty file, plain letters, each code page, UTF-8 with a BOM.
+    fn comments() -> Vec<(&'static str, Option<Vec<u8>>)> {
+        let text = "Коментар до запису: проба\r\n";
+        vec![
+            ("none", None),
+            ("empty", Some(Vec::new())),
+            ("ASCII", Some(b"plain\r\n".to_vec())),
+            ("1251", Some(fvb_core::comtrade::encode_text(text, Encoding::Cp1251))),
+            ("866", Some(oem_comment())),
+            ("UTF-8", Some([b"\xEF\xBB\xBF", text.as_bytes()].concat())),
+        ]
+    }
+
+    /// Whether closing the record would ask to save it, after the change watch of a frame.
+    fn close_asks(app: &mut App) -> bool {
+        app.track_settings();
+        crate::setfile::needs_save_prompt(doc(app))
+    }
+
+    /// #519: a paste undone gives the record comment back with its code page and mark, the redo brings the summary; a
+    /// save after the undo writes what a save without the paste writes. For a record with a comment and without one.
+    #[test]
+    fn a_paste_undone_gives_the_record_comment_back() {
+        for (tag, own) in [("own", Some(oem_comment())), ("none", None)] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            let before = comment(&app);
+            assert_eq!((before.0.is_some(), before.2), (own.is_some(), false), "{tag}");
+            if own.is_some() {
+                assert_eq!(before.1, Encoding::Cp866, "the reader's guess");
+            }
+            let unpasted = saved(&mut app, dir.path());
+            assert_eq!(unpasted.0, own, "{tag}");
+            paste(&mut app, A0, A1);
+            let summary = comment(&app);
+            assert!(summary.2 && summary.0 != before.0);
+            app.undo();
+            assert_eq!(comment(&app), before, "{tag}: undone");
+            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
+            app.redo();
+            assert_eq!(comment(&app), summary, "{tag}: redone");
+            let again = saved(&mut app, dir.path());
+            assert_eq!(again.1.as_deref(), Some("1"), "{tag}");
+            assert_eq!(again.0, doc(&app).hdr_file_bytes(), "{tag}: the summary's file");
+        }
+    }
+
+    /// #519: a save between the paste and its undo wrote the summary and its code page; after the undo the next save
+    /// writes the record's own again, and a record that had no comment has no `.hdr` left with the summary.
+    #[test]
+    fn a_paste_saved_and_undone_leaves_no_summary_behind() {
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            let before = comment(&app);
+            let unpasted = saved(&mut app, dir.path());
+            paste(&mut app, A0, A1);
+            let pasted = saved(&mut app, dir.path());
+            assert!(pasted.0.is_some() && pasted.0 != own && pasted.1.as_deref() == Some("1"), "{tag}");
+            let print = doc(&app).settings_print();
+            app.undo();
+            assert_eq!(comment(&app), before, "{tag}");
+            app.redo();
+            assert_eq!(doc(&app).settings_print(), print, "{tag}: the redo is the saved state");
+            app.undo();
+            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
+        }
+    }
+
+    /// #519: the save removes only the summary it wrote itself: a `.hdr` changed since then stays.
+    #[test]
+    fn a_comment_file_changed_by_another_hand_is_not_removed() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, dir.path());
+        std::fs::write(dir.path().join("rec.hdr"), "a note of the user's").unwrap();
+        app.undo();
+        assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(b"a note of the user's".as_slice()));
+    }
+
+    /// #519: two pastes, each merged: the merge's own undo point keeps the comment of its paste, each paste's undo gives
+    /// back the comment from before it, and the redos bring the summaries in order.
+    #[test]
+    fn two_pastes_undone_give_back_each_comment() {
+        for own in [Some(oem_comment()), None] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            let before = comment(&app);
+            paste(&mut app, A0, A1);
+            let first = comment(&app);
+            app.merge_records();
+            assert_eq!(comment(&app), first, "the merge leaves the comment");
+            paste(&mut app, A2, A1);
+            let second = comment(&app);
+            assert_ne!(second.0, first.0, "a summary of the summary");
+            app.undo();
+            assert_eq!(comment(&app), first, "the second paste undone");
+            app.undo();
+            assert_eq!(comment(&app), first, "the merge undone: the pasted channels are still there");
+            app.undo();
+            assert_eq!(comment(&app), before, "the first paste undone");
+            app.redo();
+            assert_eq!(comment(&app), first);
+            app.redo();
+            app.redo();
+            assert_eq!(comment(&app), second);
+        }
+    }
+
+    /// #519: the comment the user types («Коментарі») is the settings' `Comments/UserData`, not the text a paste
+    /// rewrites: typed after the paste it stays when the paste, or another step, is undone, and is what a save keeps.
+    #[test]
+    fn a_comment_typed_after_the_paste_survives_its_undo() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), Some(&oem_comment()));
+        let before = comment(&app);
+        paste(&mut app, A0, A1);
+        app.open_hdr_comment();
+        let mut st = app.dlg.hdr_edit.take().expect("the comment dialog");
+        st.text = "typed".into();
+        app.active_doc_mut().unwrap().set.tree.section_mut("Comments").set_str("UserData", &st.text);
+        bold(&mut app, A0);
+        app.undo();
+        assert!(doc(&app).hdr_pasted, "the other step's undo leaves the summary");
+        app.undo();
+        let typed = |app: &App| doc(app).set.tree.section("Comments").unwrap().get_str("UserData", "");
+        assert_eq!((comment(&app), typed(&app).as_str()), (before, "typed"));
+        saved(&mut app, dir.path());
+        app.close_doc_now(0);
+        open(&mut app, &dir.path().join("rec.cfg"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
+    }
+
+    /// #519: a paste saved and undone leaves the summary in the file, so closing asks, whatever the record's own comment
+    /// is; the save clears the mark. A paste undone without a save changed nothing: closing does not ask.
+    #[test]
+    fn closing_asks_after_a_saved_paste_is_undone() {
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            assert!(!close_asks(&mut app), "{tag}: opened");
+            paste(&mut app, A0, A1);
+            assert!(!close_asks(&mut app), "{tag}: a paste not merged");
+            app.undo();
+            assert!(!close_asks(&mut app), "{tag}: undone without a save");
+            paste(&mut app, A0, A1);
+            saved(&mut app, dir.path());
+            assert!(!close_asks(&mut app), "{tag}: saved");
+            app.undo();
+            assert!(close_asks(&mut app), "{tag}: the file holds the summary, the record does not");
+            app.request_close(0);
+            assert!(app.setfile.prompt.is_some() && app.docs.len() == 1, "{tag}: the question");
+            app.setfile.prompt = None;
+            saved(&mut app, dir.path());
+            assert!(!close_asks(&mut app), "{tag}: saved without the paste");
+        }
+    }
+
+    /// #519: the second of two pastes undone after a save: the file holds its summary, the record the first one's.
+    #[test]
+    fn closing_asks_after_the_second_paste_is_undone() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        let first = doc(&app).hdr_file_bytes();
+        paste(&mut app, A2, A1);
+        assert_ne!(saved(&mut app, dir.path()).0, first);
+        assert!(!close_asks(&mut app));
+        app.undo();
+        assert!(close_asks(&mut app));
+        assert_eq!(saved(&mut app, dir.path()).0, first);
+        assert!(!close_asks(&mut app));
+    }
+
+    /// #519: the same for a record saved as `.cff`, whose comment is a section of the file.
+    #[test]
+    fn a_paste_saved_as_cff_and_undone_is_asked_about() {
+        for (tag, own) in comments() {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), own.as_deref());
+            app.active_doc_mut().unwrap().osc.rev_year = 2013;
+            let text = doc(&app).hdr_text();
+            let cff = dir.path().join("rec.cff");
+            paste(&mut app, A0, A1);
+            app.save_doc_to(0, &cff).unwrap();
+            assert!(!close_asks(&mut app), "{tag}: saved");
+            app.undo();
+            assert!(close_asks(&mut app), "{tag}: undone");
+            app.save_doc_to(0, &cff).unwrap();
+            assert!(!close_asks(&mut app), "{tag}: saved again");
+            app.close_doc_now(0);
+            open(&mut app, &cff);
+            assert_eq!(doc(&app).hdr_text(), text, "{tag}: opened again");
+        }
+    }
+
+    /// #519: the summary goes by its bytes, not by how the file was named: saved elsewhere and back, and (where the
+    /// file system ignores case) under another spelling.
+    #[test]
+    fn the_summary_goes_however_the_file_is_named() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, dir.path());
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        app.undo();
+        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
+        assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        assert!(!dir.path().join("other.hdr").exists(), "a save in between forgets nothing");
+
+        // Two pastes, each summary saved under its own name.
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        app.save_doc_to(0, &dir.path().join("one.cfg")).unwrap();
+        paste(&mut app, A0, A1);
+        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
+        let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
+        assert_ne!(read("one.hdr"), read("two.hdr"));
+        while !doc(&app).undo.is_empty() {
+            app.undo();
+        }
+        for n in ["two", "one"] {
+            app.save_doc_to(0, &dir.path().join(n).with_extension("cfg")).unwrap();
+            assert!(!dir.path().join(n).with_extension("hdr").exists(), "{n}");
+        }
+
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        paste(&mut app, A0, A1);
+        saved(&mut app, dir.path());
+        app.undo();
+        let one_file = dir.path().join("REC.HDR").exists();
+        app.save_doc_to(0, &dir.path().join("REC.cfg")).unwrap();
+        assert_eq!(dir.path().join("rec.hdr").exists(), !one_file, "another spelling of the same file");
+    }
+
+    /// #519: a save takes back only a summary it wrote. The comment the record came with stays on the disk, whatever
+    /// would empty the document's.
+    #[test]
+    fn a_save_never_removes_a_comment_the_record_came_with() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), Some(b"Feeder trip"));
+        saved(&mut app, dir.path());
+        app.docs[0].hdr = None;
+        saved(&mut app, dir.path());
+        assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"Feeder trip");
+    }
+
+    /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.
+    #[test]
+    fn a_merge_undone_saves_each_channels_settings_under_its_name() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let d = app.active_doc_mut().unwrap();
+        for (i, a) in d.osc.analog.iter_mut().enumerate() {
+            a.primary = 100.0 + i as f64;
+        }
+        d.dig_mut(0).invert = true;
+        let keys = d.set.keys.clone();
+        // Each channel's section in the saved `.set`.
+        let sections = |app: &mut App| {
+            saved(app, dir.path());
+            let mut t = fvb_core::recset::SetTree::default();
+            assert!(t.load_path(&dir.path().join("rec.set")));
+            keys.iter().map(|k| t.section(k).cloned().expect("the channel's section")).collect::<Vec<_>>()
+        };
+        let before = sections(&mut app);
+        assert_eq!((before[1].get_dbl("PrimaryMul", 0.0), before[2].get_dbl("PrimaryMul", 0.0)), (101.0, 102.0));
+        paste(&mut app, A0, A1);
+        app.merge_records();
+        app.undo();
+        app.undo();
+        assert_eq!(sections(&mut app), before);
     }
 }

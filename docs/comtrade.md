@@ -2,9 +2,11 @@
 
 How CASTOR reads and writes COMTRADE records, revision by revision. The rules follow IEEE C37.111-1999 and
 IEEE C37.111-2013 / IEC 60255-24:2013; where a revision has no such rule (1991), CASTOR keeps its earlier reading.
-The code is `crates/fvb-core/src/comtrade.rs`. `Rules::of(rev_year)` holds one switch per rule, so moving a rule to
-another revision changes one line. The tests are `crates/fvb-core/tests/comtrade_2013_rules.rs` (one synthetic
-record per rule), `comtrade_2013.rs`, `formats.rs` and `record_header.rs`.
+The code is `crates/fvb-core/src/comtrade.rs` (the record, its rules, time stamps and rates) and the files of
+`src/comtrade/`: `cfg.rs` and `dat.rs` read, `write.rs` writes, `cff.rs` is the single-file container, `encoding.rs`
+the text encodings. `Rules::of(rev_year)` holds one switch per rule, so moving a rule to another revision changes one
+line. The tests are `crates/fvb-core/tests/comtrade_2013_rules.rs` (one synthetic record per rule), `comtrade_2013.rs`,
+`formats.rs` and `record_header.rs`.
 
 ## The revision
 

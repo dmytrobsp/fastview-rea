@@ -7,7 +7,7 @@
 //! tessellated with): a `Scene` is `Send`.
 
 use crate::raster::RasterParts;
-use eframe::egui::{self, epaint::ClippedShape, Color32, FontDefinitions, Pos2, Rect, Vec2};
+use egui::{self, epaint::ClippedShape, Color32, FontDefinitions, Pos2, Rect, Vec2};
 use std::collections::{BTreeMap, HashMap};
 use std::sync::Arc;
 

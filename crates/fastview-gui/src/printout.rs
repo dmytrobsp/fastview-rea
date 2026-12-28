@@ -12,9 +12,10 @@
 
 use crate::app::{App, CopyFocus, Pane, PaneId};
 use crate::i18n::{tr, tr_args};
-use crate::lanes::{self, OscView, Row};
+use crate::lanes::{self, LaneFrame, LanePlace, OscView, Row};
 use crate::oscgeom as g;
 use crate::raster::{self, Canvas, RasterParts};
+pub(crate) use crate::raster::Device;
 use crate::scene::{self, Layer, Scene, Target};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Stroke, Vec2};
 
@@ -94,58 +95,14 @@ impl PageSetup {
     }
 }
 
-/// A print target: the printable area in device pixels, its resolution and
-/// where it sits on the sheet (PDF placement).
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Device {
-    pub w: usize,
-    pub h: usize,
-    pub dpi: f32,
-    pub sheet_mm: (f32, f32),
-    pub offset: (usize, usize),
-}
-
-impl Device {
-    /// The whole sheet as the printable area (PDF, the CUPS spooler and the
-    /// preview).
-    pub fn sheet(setup: &PageSetup, dpi: f32) -> Device {
-        Device::paper(setup.sheet_mm(), dpi)
+/// The page setup as the print target ([`Device`], the rasteriser's) reads it: `Device::sheet` and `margin_rect`.
+impl raster::PaperSetup for PageSetup {
+    fn sheet_mm(&self) -> (f32, f32) {
+        PageSetup::sheet_mm(self)
     }
 
-    /// A whole sheet of `(w, h)` mm, already oriented, as the printable area.
-    pub fn paper((w, h): (f32, f32), dpi: f32) -> Device {
-        Device { w: (w / 25.4 * dpi).round() as usize, h: (h / 25.4 * dpi).round() as usize, dpi, sheet_mm: (w, h), offset: (0, 0) }
-    }
-
-    /// A sheet of `sheet` mm (oriented) whose printable area is inside the
-    /// hardware margins `m` (l, t, r, b mm, oriented): the page is laid out
-    /// on that area (the printer DC's origin, GDI's HORZRES / VERTRES).
-    pub fn printable(sheet: (f32, f32), m: [f32; 4], dpi: f32) -> Device {
-        let px = |mm: f32| (mm / 25.4 * dpi).round() as usize;
-        let (l, t) = (px(m[0]), px(m[1]));
-        let (w, h) = (px(sheet.0).saturating_sub(l + px(m[2])).max(1), px(sheet.1).saturating_sub(t + px(m[3])).max(1));
-        Device { w, h, dpi, sheet_mm: sheet, offset: (l, t) }
-    }
-
-    /// The margin rectangle R in device pixels (margins in
-    /// 0.01 mm inside the printable area).
-    pub fn margin_rect(&self, s: &PageSetup) -> Rect {
-        let px = |hmm: i32| hmm as f32 / 100.0 / 25.4 * self.dpi;
-        let [l, t, r, b] = s.margins.map(px);
-        Rect::from_min_max(Pos2::new(l.round(), t.round()), Pos2::new((self.w as f32 - r).round(), (self.h as f32 - b).round()))
-    }
-
-    /// Printer pixels per layout pixel: a page is laid out at 100 % (96 dpi), whatever the screen's display scale,
-    /// so the same page prints the same at 100 % and 165 %.
-    pub fn k(&self) -> f32 {
-        self.dpi / 96.0
-    }
-
-    /// The same printable area on the same sheet at another resolution.
-    pub fn at_dpi(&self, dpi: f32) -> Device {
-        let k = dpi / self.dpi;
-        let px = |v: usize| (v as f32 * k).round() as usize;
-        Device { w: px(self.w).max(1), h: px(self.h).max(1), dpi, sheet_mm: self.sheet_mm, offset: (px(self.offset.0), px(self.offset.1)) }
+    fn margins(&self) -> [i32; 4] {
+        self.margins
     }
 }
 
@@ -288,11 +245,6 @@ pub(crate) fn report_line() -> String {
     tr("print-footer")
 }
 
-/// The most pixels one band of the supersampled slice raster may have (a few times the A4 page at the slice's
-/// resolution): the rasteriser's accumulator costs 12 bytes a pixel, so this is about 200 MB. A slice taller than that
-/// is drawn and shrunk in bands of whole output rows ([`slice_band_rows`] of [`SLICE_BAND_PX`]), so its memory stays bounded however tall.
-pub(crate) const SLICE_BAND_PX: f32 = 16_000_000.0;
-
 /// The most pixels the supersampled raster of a whole slice more than four times taller than wide may have, over all
 /// its bands (time, not memory: about eight bands). A margin rectangle a few pixels wide plans a slice thousands of
 /// times taller than the page; past this the supersampling gives way below a pixel a point.
@@ -312,12 +264,6 @@ fn slice_oversample(size: Vec2, k: f32) -> f32 {
     ss.min((SLICE_RASTER_MAX_PX / area).sqrt().floor().max(1.0))
 }
 
-/// How many output rows one band of a slice `w_ras` px wide, supersampled by `ss`, takes: its raster stays within
-/// `band_px` (one row at least).
-pub(crate) fn slice_band_rows(w_ras: usize, ss: f32, band_px: f32) -> usize {
-    ((band_px / (w_ras.max(1) as f32 * ss)).floor() as usize).max(1)
-}
-
 /// The resolution of the previews (ours, the print window's and the page setup's sample): a page is laid out on its
 /// sheet at this many pixels an inch, then shrunk to the pixels shown (`preview_pixels`).
 pub const PREVIEW_DPI: f32 = 110.0;
@@ -330,6 +276,9 @@ const MINIATURE_DPI: f32 = PREVIEW_DPI;
 const DECOR_FONT: FontId = FontId::proportional(10.0);
 /// The header/footer line pitch `T` (≈ the cell height of that font).
 const T: f32 = 12.0;
+
+#[cfg(test)]
+use crate::raster::{slice_band_rows, SLICE_BAND_PX};
 
 // Preview sheets laid out on this thread (a test counts them to see that every preview takes the one path).
 #[cfg(test)]
@@ -356,13 +305,13 @@ impl App {
         let d = &self.docs[di];
         let rmar = dev.margin_rect(setup);
         let k = dev.k();
-        let band = g::ruler_h() + if d.diff_band { g::diff_band_h() } else { 0.0 };
+        let band = lanes::band_h(d);
         let mut rows = lanes::lane_layout_with(d, scale.lane_factors);
         // The view's client width, the vertical bar left out (`GetClientRect`, as #47 / #250 on screen): the bar the view
         // would have at 100 %. The whole layout of the screen (both bars, the panel, the visible samples) is asked again
         // here at display scale 100 % (`with_dpi_zoom`) from the view's full rectangle alone, so neither bar the screen shows, at its display
         // and channel-area scale, changes the printed page.
-        let from_view = self.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
+        let from_view = self.geo.view_rects.filter(|(full, _)| full.width() > 1.0).map(|(full, _)| {
             let content: f32 = rows.iter().map(|r| r.h).sum();
             let left_w = crate::laneheader::panel_width_set(d, full.width(), scale.panel_w);
             let (_, vbar) = lanes::view_bars(full, content, band, d.osc.sample_count(), left_w, d.xscale.unwrap_or(1.0));
@@ -390,7 +339,7 @@ impl App {
     fn print_job_ticked(&self, di: usize, dev: Device, setup: PageSetup, ticks: [bool; 5]) -> Job {
         let plan = self.osc_plan(di, &dev, &setup);
         // The copies shown, in their order.
-        let copies: Vec<PaneId> = self.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
+        let copies: Vec<PaneId> = self.dock.docks.ids().filter(|&p| p.n != 0 && self.panes.visible(p)).collect();
         Job { di, dev, attrib_dpi: dev.dpi, setup, pages: page_queue(ticks, plan.pages, &copies), plan }
     }
 
@@ -484,22 +433,25 @@ impl App {
         let mut rows: Vec<Row> = lanes::lane_layout_with(doc, plan.lane_factors);
         let left_w = crate::laneheader::panel_width_set(doc, plan.client_w, plan.panel_w);
         let n = doc.osc.sample_count();
-        let f = doc.xscale.unwrap_or(1.0);
         let (x0, right) = (0.0, plan.client_w);
         let left = x0 + left_w;
         // The first sample as the view holds it, no clamp of its own (the bar keeps it in range on screen). It can lie
         // past the print width's last screenful when the print's client width differs.
         let first = doc.first.min(n.saturating_sub(1));
-        let band = g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 };
+        let band = lanes::band_h(doc);
         cap_lanes(&mut rows, band, plan.page_h);
         let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
         let paged = paged_tops(&heights, band, plan.page_h);
+        let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
+        let fr = LaneFrame::new(doc, rows, tops, LanePlace { first, x0, left, right, top: dy, ruler_bottom: dy + total });
+        let LaneFrame { rows, tops, ranges, v_bottom, ruler_top, .. } = &fr;
+        let (v_bottom, ruler_top) = (*v_bottom, *ruler_top);
         let image = Rect::from_min_max(Pos2::new(x0, dy), Pos2::new(right, dy + total));
         let lp = painter.with_clip_rect(image);
         let pp = painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, dy), Pos2::new(right, dy + total)));
         painter.rect_filled(image, 0.0, Color32::WHITE);
         // Flat white like the screen: no alternating background, no selected highlight.
-        let grid_bottom = dy + total - g::ruler_h();
+        let grid_bottom = ruler_top;
         if doc.show_grid {
             // On the labelled major ticks, as on the screen.
             for x in g::grid_xs(left, right) {
@@ -512,56 +464,34 @@ impl App {
         // A lane that ends right at a ruler's / the band's top line leaves that line as the one rule under it, `lw` thick.
         let lw = g::line_w();
         let mut rules: Vec<f32> = paged.ruler_before.iter().flatten().map(|b| g::px_at(dy + b - g::ruler_h(), lw)).collect();
-        rules.push(g::px_at(dy + total - band, lw));
+        rules.push(g::px_at(fr.plot_bottom, lw));
         for (li, r) in rows.iter().enumerate() {
-            let y = dy + paged.tops[li] + r.h - 1.0;
+            let y = tops[li] + r.h - 1.0;
             if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw, 1.0)) {
                 lp.hline(x0..=right, y, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
             }
         }
-        let ov = OscView { doc, unit: doc.time_unit, f, first, n, left, right, x0, print: true, hover: None };
+        let ov = fr.osc_view(true, None);
         for (li, r) in rows.iter().enumerate() {
             if let Some(bottom) = paged.ruler_before[li] {
                 ov.ruler(&painter, dy + bottom, right, g::ruler_h());
             }
-            let range = lanes::row_range(doc, r);
-            ov.row(&lp, &pp, r, dy + paged.tops[li], range);
+            ov.row(&lp, &pp, r, tops[li], ranges[li]);
         }
-        ov.ruler(&painter, dy + total, right, g::ruler_h() + if doc.diff_band { g::diff_band_h() } else { 0.0 });
-        let ruler_top = dy + total - g::ruler_h();
+        ov.ruler(&painter, fr.ruler_bottom, right, band);
         if doc.diff_band {
             ov.band(&painter, ruler_top, right, doc.show_grid);
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
-        let v_bottom = if doc.diff_band { ruler_top - crate::dpi::zs(25.0) } else { ruler_top };
         ov.vizirs(&painter, dy, v_bottom, true);
-        let tops: Vec<f32> = paged.tops.iter().map(|t| t + dy).collect();
-        let ranges: Vec<(f64, f64)> = rows.iter().map(|r| lanes::row_range(doc, r)).collect();
-        let vranges: Vec<(f64, f64)> = rows.iter().zip(&ranges).map(|(r, &rg)| lanes::visor_window(doc, r, rg)).collect();
         // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels).
-        let ys = [0, 1].map(|j| {
-            let hv = &doc.hviz[j];
-            let y = hv.chan.filter(|_| !hv.value.is_nan()).and_then(|ch| rows.iter().position(|r| r.has(ch))).map(|li| lanes::hviz_y(doc.hviz[j].value, tops[li], rows[li].h, vranges[li].0, vranges[li].1));
-            (hv.shown, y)
-        });
+        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
+        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
+        let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
         lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
         // Comments over the whole image's plot area.
-        let x_of = |k: f64| ov.x_of(k);
-        let lane_of = |k: crate::app::ChanKey| {
-            rows.iter()
-                .position(|r| r.has(k))
-                .map(|li| (tops[li], rows[li].h))
-        };
-        // As on screen: the line's own channel range, nothing outside it.
-        let level_y = |k: crate::app::ChanKey, v: f64| lanes::level_place(doc, (&rows, &tops, &ranges), k, v);
-        let t0 = doc.osc.time.first().copied().unwrap_or(0.0);
-        let time_at = |k: usize| doc.osc.time.get(k).copied().unwrap_or(0.0) - t0;
-        let us_at = |k: usize| crate::oscgeom::micros(time_at(k));
-        let abs_at = |dt: i64| fvb_core::comtrade::moment_time_text(&doc.osc.stamps, doc.osc.rev_year, dt);
-        let cgeo = crate::comments::Geo { x_of: &x_of, lane: &lane_of, value_y: &level_y, top: dy, v_bottom, us: &us_at, abs: &abs_at };
         // The element under the pointer prints selected (the same Draw).
-        crate::comments::paint(&pp, &doc.comments, doc.comment_hot, &cgeo);
+        fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
     }
 
     /// The header and footer of page `idx` of the
@@ -685,7 +615,7 @@ impl App {
                 // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
                 // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
-                let panes_100: Vec<(PaneId, Rect)> = self.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
+                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
@@ -754,15 +684,15 @@ impl App {
     /// painter over the view's client rect (no scroll bars, no popups) at
     /// the screen's resolution — what Copy blits into its EMF.
     pub fn view_picture(&mut self) -> Option<Canvas> {
-        let (full, client) = self.view_rects?;
+        let (full, client) = self.geo.view_rects?;
         let fonts = self.print.fonts.clone();
-        let saved = (self.lane_menu.take(), self.rename_edit.take(), self.level_edit.take());
-        let ppp = self.ppp;
+        let saved = (self.lane_menu.take(), self.drags.rename_edit.take(), self.drags.level_edit.take());
+        let ppp = self.geo.ppp;
         let img = raster::render(full.size(), ppp, Some(&fonts), |ctx| {
             egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| self.lanes_ui(ui));
         });
-        (self.lane_menu, self.rename_edit, self.level_edit) = saved;
-        self.view_rects = Some((full, client));
+        (self.lane_menu, self.drags.rename_edit, self.drags.level_edit) = saved;
+        self.geo.view_rects = Some((full, client));
         Some(crop(&img, (client.width() * ppp).round() as usize, (client.height() * ppp).round() as usize))
     }
 
@@ -770,8 +700,8 @@ impl App {
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
-        let rect = self.pane_canvas.iter().chain(&self.canvas_memo).find(|(p, _)| *p == pane)?.1;
-        let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.ppp);
+        let rect = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.geo.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
     }
 
@@ -780,7 +710,7 @@ impl App {
     /// press in the oscillogram view takes it back (copy follows the
     /// focus).
     pub fn track_copy_focus(&mut self, ctx: &egui::Context) {
-        if self.modal_up {
+        if self.slots.modal_up {
             return;
         }
         let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { crate::lanes::press_pos(i) } else { None }) else { return };
@@ -794,12 +724,12 @@ impl App {
         let popup = slid.is_none() && top.is_some_and(|l| l.order >= egui::Order::Foreground);
         let editor = top.is_some_and(|l| {
             let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
-            self.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
+            self.drags.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.drags.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
         });
         let [c0, c1, g0, g1] = match slid {
-            Some(u) => self.slid_ranges.at(u).unwrap_or([0; 4]),
+            Some(u) => self.geo.slid_ranges.at(u).unwrap_or([0; 4]),
             None if popup => [0; 4],
-            None => [0, self.pane_canvas.len(), 0, self.pane_grid.len()],
+            None => [0, self.geo.pane_canvas.len(), 0, self.geo.pane_grid.len()],
         };
         // A floating pane's window on top there: its own diagram or grid,
         // else (caption, tab strip, toolbar) the press keeps the focus
@@ -811,34 +741,34 @@ impl App {
         // the view's picture and the document); on a document's tab, the
         // view's.
         if slid.is_none() && !popup && on_float.is_none() {
-            if self.focus_other.iter().any(|r| r.contains(p)) {
-                self.copy_focus = CopyFocus::Other;
+            if self.geo.focus_other.iter().any(|r| r.contains(p)) {
+                self.chrome.copy_focus = CopyFocus::Other;
                 return;
             }
-            if self.doc_tab_rects.iter().any(|r| r.contains(p)) {
-                self.copy_focus = CopyFocus::View;
+            if self.geo.doc_tab_rects.iter().any(|r| r.contains(p)) {
+                self.chrome.copy_focus = CopyFocus::View;
                 return;
             }
         }
-        let own = |pane: PaneId| on_float.is_none_or(|u| self.docks.members(u).any(|m| m == pane));
-        if let Some(&(pane, _)) = self.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
-            self.copy_focus = CopyFocus::Diagram(pane);
-        } else if self.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
+        let own = |pane: PaneId| on_float.is_none_or(|u| self.dock.docks.members(u).any(|m| m == pane));
+        if let Some(&(pane, _)) = self.geo.pane_canvas[c0..c1].iter().rev().find(|(q, r)| own(*q) && r.contains(p)) {
+            self.chrome.copy_focus = CopyFocus::Diagram(pane);
+        } else if self.geo.pane_grid[g0..g1].iter().map(|(_, r)| r).any(|r| r.contains(p) && on_float.is_none_or(|u| self.dock.docks[u].float_rect.is_some_and(|f| f.contains_rect(*r)))) {
             // The grid's group: the slid-out one, else the floating window
             // or docked group it lies in (floating ones over the docked).
-            let floating = |u: PaneId| self.docks[u].float_rect.filter(|_| self.docks[u].place == crate::docking::Place::Floating);
+            let floating = |u: PaneId| self.dock.docks[u].float_rect.filter(|_| self.dock.docks[u].place == crate::docking::Place::Floating);
             let owner = slid
                 .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| floating(u).is_some_and(|r| r.contains(p))))
-                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.dock_rects.at(u).is_some_and(|r| r.contains(p))));
+                .or_else(|| panes.iter().map(|&(u, _)| u).find(|&u| self.geo.dock_rects.at(u).is_some_and(|r| r.contains(p))));
             // The grid is its group's front pane's (circle or differential).
-            if let Some(pane) = owner.and_then(|u| self.panes.front(self.docks.members(u))) {
-                self.copy_focus = CopyFocus::Grid(pane);
+            if let Some(pane) = owner.and_then(|u| self.panes.front(self.dock.docks.members(u))) {
+                self.chrome.copy_focus = CopyFocus::Grid(pane);
             }
-        } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.view_rects.is_some_and(|(full, _)| full.contains(p)) {
+        } else if slid.is_none() && on_float.is_none() && (!popup || editor) && self.geo.view_rects.is_some_and(|(full, _)| full.contains(p)) {
             // A menu or a combo box's list takes no focus (the window that
             // has it keeps it); the lane's rename box and the level editor
             // are windows of the view.
-            self.copy_focus = CopyFocus::View;
+            self.chrome.copy_focus = CopyFocus::View;
         }
     }
 
@@ -852,20 +782,20 @@ impl App {
         let panes = self.pane_keys();
         let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect());
         // (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
-        let appeared = now.iter().any(|l| !self.fg_prev.contains(l));
-        self.fg_prev = now;
-        let Some(owner) = self.key_owner else { return };
+        let appeared = now.iter().any(|l| !self.chrome.fg_prev.contains(l));
+        self.chrome.fg_prev = now;
+        let Some(owner) = self.chrome.key_owner else { return };
         // Called after the dialogs of this frame are drawn. A modal dialog takes the keyboard (the
         // view gets it back on close): the frame control behind it lets go of it, whatever opened the
         // dialog.
         // The frame control's own list (the merge combos', the ▾'s) is not a menu of the ribbon's.
-        let own_list = self.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
-        if self.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
+        let own_list = self.mdi.doc_list_open || ["merge_method", "merge_ch1", "merge_ch2"].iter().any(|n| ctx.data(|d| d.get_temp::<bool>(egui::Id::new(*n).with("open"))).unwrap_or(false));
+        if self.slots.modal_up || crate::dialogs::window_up(ctx, &panes) || (appeared && !own_list) {
             ctx.memory_mut(|m| m.surrender_focus(owner));
             return;
         }
         let Some(p) = ctx.input(|i| if i.pointer.any_pressed() { crate::lanes::press_pos(i) } else { None }) else { return };
-        if self.keep_focus_rects.iter().any(|r| r.contains(p)) && ctx.memory(|m| m.focused()) != Some(owner) {
+        if self.geo.keep_focus_rects.iter().any(|r| r.contains(p)) && ctx.memory(|m| m.focused()) != Some(owner) {
             ctx.memory_mut(|m| m.request_focus(owner));
         }
     }
@@ -873,9 +803,9 @@ impl App {
     /// The group holding the keyboard focus, if a pane's window or one in
     /// it has it.
     pub fn focus_group(&self) -> Option<PaneId> {
-        match self.copy_focus {
+        match self.chrome.copy_focus {
             CopyFocus::View | CopyFocus::Other => None,
-            CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.docks.host(u)),
+            CopyFocus::Diagram(u) | CopyFocus::Grid(u) | CopyFocus::Pane(u) => Some(self.dock.docks.host(u)),
         }
     }
 
@@ -1344,14 +1274,13 @@ pub mod printmath {
 mod tests {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::demo_app;
 
     /// The miniature is exactly the wanted size, also when the sample is larger than the 110-dpi sheet (a small paper),
     /// and carries the page's ink.
     #[test]
     fn the_miniature_is_always_the_wanted_size() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let serial = app.docs[0].serial;
         let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
         let a4 = crate::spool::Paper::whole("A4", A4_MM);
@@ -1371,9 +1300,7 @@ mod tests {
     /// only there). The preview is anti-aliased: the curves' edges have in-between greys.
     #[test]
     fn the_three_previews_take_the_one_path() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let serial = app.docs[0].serial;
         let setup = PageSetup { margins: [1234, 987, 1111, 1500], portrait: true, at_100: false };
@@ -1456,9 +1383,7 @@ mod tests {
     /// the print page is the vector scene, one white sheet with nothing ticked.
     #[test]
     fn the_print_windows_job_preview_and_page() {
-        let mut app = App::new();
-        app.persist = false;
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let serial = app.docs[0].serial;
         app.docs[0].print_ticks = [false; 5];
         // A4 landscape as Print to PDF describes it, 600 dpi.
@@ -1519,10 +1444,9 @@ mod tests {
     /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
     #[test]
     fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [false, false, false, true, false];
-        app.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        app.geo.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
         let fonts = egui::FontDefinitions::default();
         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
         for (dpi, strip) in [(150.0, true), (300.0, false)] {
@@ -1545,7 +1469,7 @@ mod tests {
     fn tiny_harmonics_page_in(dpi: f32, pane: Option<(f32, f32)>) -> (Canvas, [u8; 3], usize) {
         let mut app = App::new();
         if let Some((w, h)) = pane {
-            app.pane_canvas.push((crate::app::PaneId::FREQUENCY, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
+            app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, egui::Rect::from_min_size(egui::Pos2::ZERO, egui::Vec2::new(w, h))));
         }
         app.dispatch(Command::Demo);
         {
@@ -1684,8 +1608,7 @@ mod tests {
     /// when it fits (centred in R) the start is R's.
     #[test]
     fn the_vector_legend_that_does_not_fit_starts_at_the_pages_origin_in_a_print() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         {
             let d = &mut app.docs[0];
             for (i, c) in d.osc.analog.iter_mut().enumerate() {
@@ -1726,8 +1649,7 @@ mod tests {
     /// fit, is R's left + m on paper too (the painter adds the rect's left).
     #[test]
     fn nothing_clips_the_vector_page_to_r_on_a_real_print() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         {
             let d = &mut app.docs[0];
             for (i, c) in d.osc.analog.iter_mut().enumerate() {
@@ -1767,8 +1689,7 @@ mod tests {
     #[test]
     fn the_printed_header_is_the_screens_without_buttons_or_selection() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].chans[0].invert = true;
         app.docs[0].chans[0].name_color = Some(Color32::from_rgb(9, 8, 7));
         // Names in several formats (#453): the picture shows them on paper.
@@ -1814,8 +1735,7 @@ mod tests {
     #[test]
     fn a_discrete_bar_is_printed_in_its_curve_colour() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let blue = Color32::from_rgb(10, 60, 200);
         app.docs[0].selection = [crate::app::ChanKey::Digital(0)].into_iter().collect();
         app.docs[0].set_color_selected(blue);
@@ -1835,8 +1755,7 @@ mod tests {
 
     #[test]
     fn renders_an_oscillogram_page_with_frame_and_header() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 48.0);
         let job = app.print_job(0, dev, setup);
@@ -1866,7 +1785,7 @@ mod tests {
 #[cfg(test)]
 mod hviz_tests {
     use super::*;
-    use crate::app::Command;
+    use crate::testkit::demo_app;
 
     /// A shown ГВ prints on its lane (the screen's drawing runs in print too).
     /// #304: the printed slice starts at the view's first sample as it is; no clamp to the last screenful the print
@@ -1874,9 +1793,8 @@ mod hviz_tests {
     #[test]
     fn the_printed_slice_starts_at_the_views_first_sample_unclamped() {
         let page = |from_end: usize| {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
-            app.view_width = 400.0;
+            let mut app = demo_app();
+            app.geo.view_width = 400.0;
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 100.0);
             let n = app.docs[0].osc.sample_count();
@@ -1899,8 +1817,7 @@ mod hviz_tests {
             let near = |p: [u8; 3]| i32::from(p[0]) > i32::from(p[1]) + 40 && i32::from(p[0]) > i32::from(p[2]) + 40 && (i32::from(p[1]) - i32::from(p[2])).abs() < 30;
             (0..c.h).map(|y| (0..c.w).filter(|&x| near(c.get(x, y))).count()).max().unwrap_or(0)
         };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let without = reddest_row(&mut app);
         let d = &mut app.docs[0];
         let (lo, hi) = crate::lanes::chan_range(d, 0);
@@ -1920,8 +1837,7 @@ mod hviz_tests {
             let near = |p: [u8; 3]| i32::from(p[0]) > i32::from(p[1]) + 40 && i32::from(p[0]) > i32::from(p[2]) + 40 && (i32::from(p[1]) - i32::from(p[2])).abs() < 30;
             (0..c.h).map(|y| (0..c.w).filter(|&x| near(c.get(x, y))).count()).max().unwrap_or(0)
         };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
         let without = reddest_row(&mut app);
         let d = &mut app.docs[0];
@@ -1936,6 +1852,7 @@ mod hviz_tests {
 mod dump {
     use super::*;
     use crate::app::Command;
+    use crate::testkit::demo_app;
 
     #[test]
     fn header_name_cuts_four_characters() {
@@ -1964,8 +1881,7 @@ mod dump {
         // The oscillogram pages under the margins that leave 27 px or nothing (110 dpi: the preview's sheet): the plan
         // is huge but the raster is bounded. The empty rectangle renders at once and is the sheet; the 27 px wide one
         // (which hits the cap, ~16 Mpx and most of 10 s to rasterise) is checked through the plan's arithmetic.
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let setup = PageSetup { margins: [21000, 2000, 0, 0], portrait: true, at_100: false };
         let job = app.print_job(0, Device::sheet(&setup, 110.0), setup);
@@ -1989,8 +1905,7 @@ mod dump {
     fn a_printed_page_does_not_depend_on_the_display_scale() {
         let page = |dpi: u32| {
             crate::dpi::set(dpi);
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             let setup = PageSetup::default();
             let dev = Device::sheet(&setup, 96.0);
             let job = app.print_job(0, dev, setup);
@@ -2023,8 +1938,7 @@ mod dump {
     #[test]
     fn a_printed_record_has_its_own_documents_lane_height_unit_and_grid() {
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.dispatch(Command::Demo);
         app.docs[1].set_y_analog(300.0);
         app.docs[1].set_ruler(crate::app::TimeUnit::Samples, false);
@@ -2053,13 +1967,12 @@ mod dump {
         crate::dpi::set(96);
         // A wide view, and a narrow one whose panel the 40 % cap narrows on paper as on the screen.
         for width in [None, Some(500.0f32)] {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             app.active_doc_mut().unwrap().show_grid = true;
             if let Some(w) = width {
-                app.view_width = w;
+                app.geo.view_width = w;
                 // The demo's lanes are taller than the view: the view shows its vertical bar.
-                app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w + 17.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
+                app.geo.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(w + 17.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(w, 500.0))));
             }
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -2088,12 +2001,11 @@ mod dump {
     fn the_panel_width_and_a_drag_in_progress_do_not_change_a_page_printed_at_100() {
         crate::dpi::set(96);
         let page = |drag: bool| {
-            let mut app = App::new();
-            app.dispatch(Command::Demo);
+            let mut app = demo_app();
             if drag {
                 app.docs[0].panel_w = Some(crate::lanesize::PANEL_DRAG_MIN);
-                app.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
-                app.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: app.docs[0].lane_view_state() });
+                app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 10.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: None });
+                app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![vec![crate::app::ChanKey::Analog(0)]], start_y: 5.0, start_h: 90.0, min_h: 58.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: 1, before: app.docs[0].lane_view_state() });
             }
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -2111,12 +2023,11 @@ mod dump {
     /// which leaves out the vertical scroll bar, not by the whole view's width.
     #[test]
     fn the_print_plan_reads_the_client_width_without_the_vertical_bar() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         let setup = PageSetup::default();
         let dev = Device::sheet(&setup, 110.0);
-        app.view_width = 1234.0;
-        app.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
+        app.geo.view_width = 1234.0;
+        app.geo.view_rects = Some((Rect::from_min_size(Pos2::ZERO, Vec2::new(1234.0, 500.0)), Rect::from_min_size(Pos2::ZERO, Vec2::new(1217.0, 500.0))));
         let plan = app.osc_plan(0, &dev, &setup);
         assert_eq!(plan.client_w, 1217.0, "the plot's width, the bar left out");
         // The page's height in client px follows the same ratio R = printable width / client width.
@@ -2124,7 +2035,7 @@ mod dump {
         let r = (rmar.width() / dev.k()).floor() / 1217.0;
         assert_eq!(plan.page_h, ((rmar.height() / dev.k()).floor() / r).floor());
         // No view drawn yet: the width that was set.
-        app.view_rects = None;
+        app.geo.view_rects = None;
         assert_eq!(app.osc_plan(0, &dev, &setup).client_w, 1234.0);
     }
 
@@ -2155,8 +2066,7 @@ mod dump {
     /// The bands of a slice join to the image the whole slice gives: a thin line crossing a band's edge stays whole.
     #[test]
     fn a_slice_drawn_in_bands_equals_the_slice_drawn_whole() {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, false, false, false, false];
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 60.0), setup);
@@ -2208,12 +2118,11 @@ mod dump {
     #[test]
     fn print_dump() {
         let Ok(path) = std::env::var("FV_PRINT_DUMP") else { return };
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
-        app.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
@@ -2351,7 +2260,7 @@ mod dump {
                     // PatBlt at the DC's (0, 0), as wide as the live window
                     // (a solid brush: `theme::SPLITTER`).
                     if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                        let live = self.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
+                        let live = self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
                         let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
                         let w = ((live / to_printer) as usize).clamp(1, canvas.w.max(1));
                         canvas.blit(&Canvas { w, h: 5, px: vec![[r, g, b]; w * 5] }, 0, 0);
@@ -2364,13 +2273,12 @@ mod dump {
 
     /// A synthetic job: the Demo record, every tick, a view `client_w` points wide.
     fn scene_app(client_w: f32) -> App {
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.docs[0].print_ticks = [true; 5];
-        app.view_width = client_w;
-        app.view_rects = None;
+        app.geo.view_width = client_w;
+        app.geo.view_rects = None;
         // A live circle window narrower than the sheet's 5 px strip's cap, for the s = 1 splitter strip.
-        app.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
+        app.geo.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
         app
     }
 
@@ -2799,7 +2707,7 @@ mod dump {
             let app = drawn_at(dpi, zoom, screen, pin);
             let setup = PageSetup { at_100: true, ..PageSetup::default() };
             let dev = Device::sheet(&setup, 110.0);
-            let bar = app.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
+            let bar = app.geo.view_rects.is_some_and(|(full, plot)| plot.right() < full.right());
             let plan = app.osc_plan(0, &dev, &setup);
             let ctx = egui::Context::default();
             ctx.set_fonts(crate::app_fonts());
@@ -2884,7 +2792,7 @@ mod dump {
             };
             let plan = |dpi: u32, zoom: f32| {
                 let app = drawn_at(dpi, zoom, screen, Some(1.0));
-                let (full, plot) = app.view_rects.expect("drawn");
+                let (full, plot) = app.geo.view_rects.expect("drawn");
                 let hbar = plot.bottom() < full.bottom();
                 let setup = PageSetup { at_100: true, ..PageSetup::default() };
                 let dev = Device::sheet(&setup, 110.0);
@@ -2964,8 +2872,7 @@ mod dump {
         // On paper the border lies between pixel rows at most zooms (a blend, not one colour): the paint order is
         // checked instead — every border after every grid line; the divider in the border's colour (both passes).
         crate::dpi::set(96);
-        let mut app = App::new();
-        app.dispatch(Command::Demo);
+        let mut app = demo_app();
         app.active_doc_mut().unwrap().show_grid = true;
         let setup = PageSetup::default();
         let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
@@ -3037,6 +2944,35 @@ mod dump {
             }
         }
         app.set_area_zoom(1.0);
+    }
+
+    /// #510: on a printed page the difference band's arrow and number lie in the band, clear of its top line and of the
+    /// marks' labels, at every channel-area scale and under «Print at 100 %», whatever the screen's display scale.
+    #[test]
+    fn a_printed_band_holds_its_arrow_and_number() {
+        use crate::lanes::band_tests::{app_with_visors, read_band};
+        let mut app = app_with_visors();
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        for (dpi, percent, at_100) in App::AREA_SCALES.iter().flat_map(|&p| [(96, p, false), (158, p, false), (158, p, true)]) {
+            crate::dpi::set(dpi);
+            app.set_area_zoom(f32::from(percent) / 100.0);
+            let setup = PageSetup { at_100, ..PageSetup::default() };
+            // A page wide enough for the visors at every scale: only the band's rows are looked at.
+            let plan = OscPlan { client_w: 4000.0, ..app.print_job(0, Device::sheet(&setup, 96.0), setup).plan };
+            let slice = plan.pages - 1;
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+            let band = crate::dpi::with_dpi_zoom(96, plan.zoom, || {
+                let left = crate::laneheader::panel_width_set(&app.docs[0], plan.client_w, plan.panel_w);
+                let ruler_top = plan.page_h - g::ruler_h();
+                Rect::from_min_max(Pos2::new(left, ruler_top - g::diff_band_h()), Pos2::new(plan.client_w, ruler_top))
+            });
+            if let Err(e) = read_band(&out.shapes, 1.0, band).check(&format!("{dpi} dpi, area {percent} %, print at 100 % {at_100}"), 1.0) {
+                panic!("{e}");
+            }
+        }
+        app.set_area_zoom(1.0);
+        crate::dpi::set(96);
     }
 
     /// The number of pages `setup` prints the channel area on.
@@ -3272,7 +3208,7 @@ mod dump {
             // The panes as the screen lays them out: 100 % lengths at the display scale.
             let k = dpi as f32 / 96.0;
             for pane in [PaneId::FREQUENCY, PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
-                app.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0) * k)));
+                app.geo.pane_canvas.push((pane, Rect::from_min_size(Pos2::ZERO, Vec2::new(600.0, 400.0) * k)));
             }
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, printer), setup);
@@ -3303,7 +3239,7 @@ mod dump {
         };
         let plan = |dpi: u32| {
             let app = drawn_at(dpi, 2.0, screen, Some(1.0));
-            let (full, plot) = app.view_rects.expect("drawn");
+            let (full, plot) = app.geo.view_rects.expect("drawn");
             let hbar = plot.bottom() < full.bottom();
             let setup = PageSetup::default();
             let plan = app.osc_plan(0, &Device::sheet(&setup, 110.0), &setup);

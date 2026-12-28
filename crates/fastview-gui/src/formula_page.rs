@@ -290,7 +290,7 @@ impl App {
         // The list draws its selection only with the focus (no
         // LVS_SHOWSELALWAYS): not under «Додати нову формулу» or a
         // message box (e.g. «X1» unmarked behind the name-taken box).
-        let list_focus = self.formula_dlg.is_none() && !crate::dialogs::under_message(ui.ctx());
+        let list_focus = self.slots.formula_dlg.is_none() && !crate::dialogs::under_message(ui.ctx());
         // A click below the rows clears the selection (as a ListView's does).
         let blank = ui.interact(rows_rect, ui.id().with("fp_blank"), egui::Sense::click());
         if blank.clicked() {

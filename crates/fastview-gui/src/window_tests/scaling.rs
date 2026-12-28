@@ -1,0 +1,357 @@
+//! The window on displays of every scale: device pixels, the chrome at the system's DPI, the saved placement, the size
+//! grip.
+
+use super::*;
+
+/// #5, #6: on a monitor at 125 % or 150 % the window paints in device
+/// pixels — pixel for pixel
+/// the picture at 100 %: text rasterised at its pixel size on whole
+/// pixels, 1 px lines one pixel wide, waveforms without gaps. Both from
+/// the start (`make_app`'s zoom) and after the window's monitor changes
+/// scale (the next frame on). The chrome stays at a 96 dpi system here
+/// (`dpi`): its growth with the system DPI is
+/// `the_chrome_grows_with_the_system_dpi`.
+#[test]
+fn fractional_display_scales_paint_device_pixels() {
+    let px = Vec2::new(1100.0, 700.0);
+    let fonts = app_fonts();
+    let shot = |native: f32, setup: &dyn Fn(&egui::Context)| {
+        let mut app = demo(&[]);
+        let mut ppp = 0.0;
+        let c = raster::render_native(px, native, setup, device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
+            app.frame_ui(ctx);
+            ppp = ctx.pixels_per_point();
+        });
+        (c, ppp)
+    };
+    let (base, _) = shot(1.0, &|ctx| device_options(ctx, Some(1.0)));
+    let differ = |c: &raster::Canvas| c.px.iter().zip(&base.px).filter(|(a, b)| a != b).count();
+    for native in [1.25, 1.5, 154.0 / 96.0, 145.0 / 96.0] {
+        let (c, ppp) = shot(native, &|ctx| device_options(ctx, Some(native)));
+        assert!((1.0..1.000001).contains(&ppp), "{native}: {ppp}");
+        if native * 96.0 == 145.0 {
+            // A custom 151 %: pixels per point 1.0000001 (no exact
+            // zoom), a few edge pixels off by a shade (< 0.2 %).
+            assert!(differ(&c) < c.px.len() / 500, "{native}: {} pixels differ from 100 %", differ(&c));
+        } else {
+            assert!(c.px == base.px, "{native}: {} pixels differ from 100 %", differ(&c));
+        }
+        // Started at another scale: the layout kept from the first
+        // frame (as after a resize), the pixels per point 1 again.
+        let (_, ppp) = shot(native, &|ctx| device_options(ctx, Some(1.0)));
+        assert!((1.0..1.000001).contains(&ppp), "{native} after a change: {ppp}");
+    }
+}
+
+/// #12: started at 125 % / 150 % (the system DPI), the chrome grows with it — the status bar 23 / 27 px (18 at
+/// 100 %, design 3.5) and the pane captions 29 / 33 (20); the ribbon's own sizes are `ribbon::tests`'.
+#[test]
+fn the_chrome_grows_with_the_system_dpi() {
+    let px = Vec2::new(1280.0, 722.0);
+    let fonts = app_fonts();
+    let rgb = |c: egui::Color32| [c.r(), c.g(), c.b()];
+    let (status, caption) = (rgb(theme::LINE), rgb(theme::SUNKEN));
+    for (native, bar, cap) in [(1.0, 18, 20), (1.25, 23, 29), (1.5, 27, 33)] {
+        chrome_dpi(Some(native));
+        let mut app = demo(&[]);
+        let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+        let at = |x: usize, y: usize| c.px[y * c.w + x];
+        let near = |p: [u8; 3], k: [u8; 3]| p.iter().zip(k).all(|(a, b)| a.abs_diff(b) <= 2);
+        assert_eq!((0..c.h).rev().find(|&y| near(at(2, y), status)).map(|y| c.h - y), Some(bar), "{native}: the status bar");
+        // A pane caption: its top line, then its face.
+        // (Below the ribbon: its big buttons at a narrow window have sunken faces too.)
+        let top = ((ribbon::total_h().ceil() as usize + 1)..c.h).find(|&y| at(1100, y) == caption).expect("a pane caption");
+        let face = (top..c.h).take_while(|&y| at(1100, y) == caption).count();
+        assert_eq!(face + 1, cap, "{native}: a pane caption");
+    }
+    dpi::set(96);
+}
+
+/// #138 (a drag from the grip's top dot resizes the window): a press on the grip's box
+/// resizes south-east, whatever the window's frame; a maximised window has no grip box.
+#[test]
+fn a_press_on_the_size_grip_resizes_south_east() {
+    use egui::viewport::ResizeDirection as D;
+    let screen = egui::Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 600.0));
+    let grip = Some(egui::Rect::from_min_max(Pos2::new(989.0, 577.0), Pos2::new(1000.0, 588.0)));
+    assert_eq!(resize_dir_at(false, grip, screen, Pos2::new(992.0, 580.0)), Some(D::SouthEast), "the top dot's corner, 8 px from both edges");
+    assert_eq!(resize_dir_at(false, grip, screen, Pos2::new(900.0, 580.0)), None);
+    assert_eq!(resize_dir_at(false, None, screen, Pos2::new(992.0, 580.0)), None);
+    assert_eq!(resize_dir_at(true, None, screen, Pos2::new(0.0, 300.0)), Some(D::West));
+    let mut app = demo(&[]);
+    let fonts = app_fonts();
+    for (maximised, some) in [(false, true), (true, false)] {
+        let hook = move |ctx: &egui::Context, raw: &mut egui::RawInput| {
+            device_screen(ctx, raw);
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
+        };
+        raster::render_native(Vec2::new(1280.0, 722.0), 1.0, |ctx| device_options(ctx, Some(1.0)), hook, Some(&fonts), vec![vec![]; 3], |ctx| app.frame_ui(ctx));
+        assert_eq!(app.geo.status_grip.is_some(), some, "maximised {maximised}");
+    }
+    assert!(app.geo.status_grip.is_none());
+}
+
+/// #138: a normal window's status bar draws the size grip, a triangle of six 2 px dots at its bottom-right
+/// corner on a 4 px pitch (the lowest row longest); a maximised window draws none. Drawn at 125 / 150 % through the whole frame.
+#[test]
+fn a_normal_window_draws_the_size_grip_and_a_maximised_one_does_not() {
+    let shapes = status_grip_shapes(100.0, 50.0);
+    assert_eq!(shapes.len(), 6);
+    // The lowest row's rightmost and leftmost dots, the second row's rightmost, the top one.
+    assert_eq!((shapes[0].min, shapes[2].min, shapes[3].min, shapes[5].min), (egui::pos2(97.0, 47.0), egui::pos2(89.0, 47.0), egui::pos2(97.0, 43.0), egui::pos2(97.0, 39.0)));
+    let dark = [theme::MUTED.r() as i32, theme::MUTED.g() as i32, theme::MUTED.b() as i32];
+    // A dot's edge pixel may come out one level off where the bar's face under it is not the pane's band.
+    let near = |px: [u8; 3]| px.iter().zip(dark).all(|(&a, b)| (i32::from(a) - b).abs() <= 1);
+    let fonts = app_fonts();
+    for (native, maximised) in [(1.25, false), (1.5, false), (1.5, true), (1.0, false)] {
+        dpi::set(96);
+        chrome_dpi(Some(native));
+        let mut app = demo(&[]);
+        let hook = move |ctx: &egui::Context, raw: &mut egui::RawInput| {
+            device_screen(ctx, raw);
+            raw.viewports.entry(egui::ViewportId::ROOT).or_default().maximized = Some(maximised);
+        };
+        let px = Vec2::new(1280.0, 722.0);
+        let c = raster::render_native(px, native, |ctx| device_options(ctx, Some(native)), hook, Some(&fonts), vec![vec![]; 5], |ctx| app.frame_ui(ctx));
+        let found: Vec<(usize, usize)> = (c.h - 60..c.h).flat_map(|y| (c.w - 14..c.w).map(move |x| (x, y))).filter(|&(x, y)| near(c.px[y * c.w + x])).collect();
+        if maximised {
+            assert!(found.is_empty(), "{native}: a maximised window has no grip");
+            continue;
+        }
+        assert_eq!(found.len(), 24, "{native}: six 2 × 2 dots");
+        let (right, bottom) = (found.iter().map(|p| p.0).max().unwrap() + 2, found.iter().map(|p| p.1).max().unwrap() + 2);
+        assert_eq!(right, c.w, "{native}: the dots end at the client's right edge");
+        for rect in status_grip_shapes(right as f32, bottom as f32).iter() {
+            assert!(found.contains(&(rect.min.x as usize, rect.min.y as usize)), "{native}: a dot at {rect:?}");
+        }
+    }
+    dpi::set(96);
+}
+
+/// #138 / the final review: a press on a normal (decorated) window's size grip begins a south-east resize;
+/// while a dialog is up the frame is disabled and the press does nothing.
+#[test]
+fn the_size_grip_resizes_only_while_no_dialog_is_up() {
+    let resizes = |dialog: bool| {
+        let mut w = Win::new();
+        w.app.chrome.own_caption = false;
+        w.idle(3);
+        if dialog {
+            w.app.slots.color_dialog = Some(egui::Color32::RED);
+            w.idle(3);
+        }
+        assert_eq!(w.app.slots.modal_up, dialog);
+        let grip = w.app.geo.status_grip.expect("a normal window has the grip");
+        let at = grip.center();
+        let ev = |pressed| event::primary(at, pressed);
+        let mut begun = false;
+        for events in [vec![egui::Event::PointerMoved(at)], vec![ev(true)], vec![ev(false)]] {
+            let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), events);
+            let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+            begun |= out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.iter().any(|c| matches!(c, egui::ViewportCommand::BeginResize(egui::viewport::ResizeDirection::SouthEast))));
+        }
+        begun
+    };
+    assert!(resizes(false), "the grip resizes a normal window");
+    assert!(!resizes(true), "a dialog disables the frame");
+}
+
+/// #12 on a monitor at another scale than the system's: the content
+/// 1:1 there (`device_window`), the chrome at the system DPI — the
+/// ribbon's bottom line on the row the chrome's own scale gives (`ribbon::total_h`), for a 150 % system on a
+/// 100 % monitor as for a 100 % one on a 150 % monitor.
+#[test]
+fn the_chrome_keeps_the_system_dpi_on_another_monitor() {
+    let px = Vec2::new(1280.0, 722.0);
+    let fonts = app_fonts();
+    let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
+    for (system, monitor) in [(1.5, 1.0), (1.0, 1.5), (1.25, 1.5)] {
+        dpi::set(96);
+        chrome_dpi(Some(system));
+        let mut app = demo(&[]);
+        let mut ppp = 0.0;
+        let setup = |ctx: &egui::Context| {
+            device_options(ctx, Some(system));
+            device_window(ctx, monitor);
+        };
+        let c = raster::render_native(px, monitor, setup, device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
+            app.frame_ui(ctx);
+            ppp = ctx.pixels_per_point();
+        });
+        assert_eq!(ppp, 1.0, "system {system}, monitor {monitor}");
+        let body = ribbon::total_h() as usize - 1;
+        let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + 1270] == line);
+        assert_eq!(row, Some(body), "system {system}, monitor {monitor}: the ribbon's bottom line");
+    }
+    dpi::set(96);
+}
+
+/// #80: off Windows (`DEVICE_PIXELS` false: a Mac's Retina 2×, a Linux
+/// HiDPI screen) egui keeps its native scale and the chrome its 100 %
+/// sizes: no device zoom, the screen not rounded, no chrome dpi, the
+/// window's monitor changing nothing. On Windows (true) the same calls
+/// give one pixel per point. `DEVICE_PIXELS` is true in the test build,
+/// so the other branch is reached through the `_on` functions.
+#[test]
+fn off_windows_egui_keeps_its_native_scale() {
+    let px = Vec2::new(1100.0, 700.0);
+    for native in [1.25, 2.0] {
+        dpi::set(96);
+        let ctx = egui::Context::default();
+        start_scaling(false, &ctx, Some(native), Some(native));
+        assert_eq!((ctx.zoom_factor(), dpi::dpi()), (1.0, 96), "{native}: nothing started");
+        device_window_on(false, &ctx, native);
+        follow_monitor(false, &ctx, native);
+        assert_eq!(ctx.zoom_factor(), 1.0, "{native}: nothing followed");
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(549.7, 350.3))), ..Default::default() };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(native);
+        device_screen_on(false, &ctx, &mut raw);
+        assert_eq!(raw.screen_rect, Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(549.7, 350.3))), "{native}: the screen as given");
+        // A frame: egui's own pixels per point.
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, px / native)), ..Default::default() };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(native);
+        let ppp = ctx.run(raw, |_| {}).pixels_per_point;
+        assert_eq!(ppp, native, "{native}: egui's scale");
+        // The same calls on Windows: one pixel per point, the chrome grown.
+        start_scaling(true, &ctx, Some(native), Some(native));
+        assert_eq!(ctx.zoom_factor(), device_zoom(native), "{native}: device pixels");
+        assert_eq!(dpi::dpi(), (native * 96.0).round() as u32);
+    }
+    dpi::set(96);
+}
+
+/// #80: `make_app`'s scaling — device pixels at the window's monitor's
+/// scale, the chrome at GetDpiForSystem's (the system's, whichever
+/// monitor the window opens on), the monitor's own when the call is
+/// missing (Windows 10 before 1607) and 100 % when both are.
+#[test]
+fn make_app_takes_the_chrome_dpi_from_the_system() {
+    for (monitor, system, dpi_want, zoom_of) in [
+        (Some(1.0), Some(1.5), 144, 1.0),
+        (Some(1.75), Some(1.25), 120, 1.75),
+        (Some(1.25), None, 120, 1.25),
+        (None, Some(1.5), 144, 0.0),
+        (None, None, 96, 0.0),
+    ] {
+        dpi::set(96);
+        let ctx = egui::Context::default();
+        start_scaling(true, &ctx, monitor, system);
+        assert_eq!(dpi::dpi(), dpi_want, "monitor {monitor:?}, system {system:?}");
+        let zoom = if zoom_of == 0.0 { 1.0 } else { device_zoom(zoom_of) };
+        assert_eq!(ctx.zoom_factor(), zoom, "monitor {monitor:?}, system {system:?}: the zoom follows the monitor");
+    }
+    dpi::set(96);
+}
+
+/// #80: a live change — the window dragged to a monitor at another
+/// scale (or the scale changed), the runner reporting the new native
+/// scale and Windows resizing the window to keep its size in points —
+/// settles within a frame to device pixels again (one pixel per
+/// point), the chrome staying at the system DPI (fixed for the
+/// process: the ribbon's bottom line, a normal window's, on row 145 / 180 / 212), and
+/// stays there: a further frame paints the same picture. Headless this
+/// is the egui side only: the resize Windows makes on the change and a
+/// monitor's own rendering need hardware.
+#[test]
+fn a_live_monitor_change_settles_to_device_pixels_and_the_system_chrome() {
+    let px = Vec2::new(1100.0, 700.0);
+    let fonts = app_fonts();
+    let line = [theme::LINE.r(), theme::LINE.g(), theme::LINE.b()];
+    for (system, from, to) in [(1.0, 1.0, 1.5), (1.25, 1.25, 1.75), (1.5, 1.5, 1.0), (1.0, 1.5, 1.25)] {
+        dpi::set(96);
+        chrome_dpi(Some(system));
+        let after = (px * (to / from)).round();
+        let shot = |frames_after: usize| {
+            let setup = |ctx: &egui::Context| {
+                device_options(ctx, Some(system));
+                device_window(ctx, from);
+            };
+            let passes: Vec<(f32, Vec2, Vec<egui::Event>)> = [(from, px), (from, px)].into_iter().chain(std::iter::repeat_n((to, after), frames_after)).map(|(n, p)| (n, p, vec![])).collect();
+            let (mut ppp, mut app) = (0.0, demo(&[]));
+            let c = raster::render_natives(setup, device_screen, Some(&fonts), passes, |ctx| {
+                app.frame_ui(ctx);
+                ppp = ctx.pixels_per_point();
+            });
+            (c, ppp)
+        };
+        let (c, ppp) = shot(3);
+        assert_eq!(ppp, 1.0, "{from} -> {to}: device pixels again");
+        assert_eq!((c.w, c.h), (after.x as usize, after.y as usize));
+        let body = ribbon::total_h() as usize - 1;
+        let row = (0..c.h.min(body + 3)).rev().find(|&y| c.px[y * c.w + c.w - 10] == line);
+        assert_eq!(row, Some(body), "system {system}, {from} -> {to}: the ribbon's bottom line");
+        let (later, _) = shot(6);
+        assert!(later.px == c.px, "system {system}, {from} -> {to}: the picture moves after it settled");
+    }
+    dpi::set(96);
+}
+
+/// A window
+/// on a monitor whose scale is not the system's (the primary one at
+/// sign-in) paints 1:1 in that monitor's device pixels from its first
+/// frame, so Windows never bitmap-stretches it by the ratio of the two
+/// scales (it would for a system-DPI-aware window).
+#[test]
+fn a_monitor_at_another_scale_than_the_systems_paints_one_to_one() {
+    let px = Vec2::new(1100.0, 700.0);
+    let fonts = app_fonts();
+    let shot = |system: f32, monitor: f32| {
+        let mut app = demo(&[]);
+        let mut ppp = 0.0;
+        // As the runners start: the system scale, then the window's.
+        let setup = |ctx: &egui::Context| {
+            device_options(ctx, Some(system));
+            device_window(ctx, monitor);
+        };
+        let c = raster::render_native(px, monitor, setup, device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
+            app.frame_ui(ctx);
+            ppp = ctx.pixels_per_point();
+        });
+        (c, ppp)
+    };
+    let (base, _) = shot(1.0, 1.0);
+    for (system, monitor) in [(1.0, 1.5), (1.5, 1.0), (1.25, 1.75)] {
+        let (c, ppp) = shot(system, monitor);
+        assert_eq!(ppp, 1.0, "system {system}, monitor {monitor}");
+        assert!(c.px == base.px, "system {system}, monitor {monitor}: {} pixels differ", c.px.iter().zip(&base.px).filter(|(a, b)| a != b).count());
+    }
+}
+
+/// The saved placement (device pixels) sent again in the first frame's
+/// points: the runner applied it at the scale of the monitor the window
+/// landed on (here 1.5, the window sized for a primary one at 1.25).
+#[test]
+fn saved_placement_lands_in_device_pixels_on_another_monitor() {
+    let ctx = egui::Context::default();
+    device_options(&ctx, Some(1.25));
+    let mut app = App::new();
+    app.chrome.placement_px = Some(Rect::from_min_size(Pos2::new(2600.0, 40.0), Vec2::new(1906.0, 1016.0)));
+    let ppp = device_zoom(1.25) * 1.5;
+    let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1906.0, 1016.0) / ppp)), ..Default::default() };
+    raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.5);
+    let out = ctx.run(raw, |ctx| app.frame_ui(ctx));
+    let cmds = &out.viewport_output[&egui::ViewportId::ROOT].commands;
+    let size = cmds.iter().find_map(|c| if let egui::ViewportCommand::InnerSize(s) = c { Some(*s * ppp) } else { None }).expect("the size sent");
+    let at = cmds.iter().find_map(|c| if let egui::ViewportCommand::OuterPosition(p) = c { Some(p.to_vec2() * ppp) } else { None }).expect("the position sent");
+    assert!((size - Vec2::new(1906.0, 1016.0)).length() < 0.01 && (at - Vec2::new(2600.0, 40.0)).length() < 0.01, "{size:?} at {at:?}");
+    assert!(app.chrome.placement_px.is_none(), "once");
+}
+
+/// The saved placement is kept for the first frame only where device
+/// pixels are used; elsewhere nothing reads it (#83).
+#[test]
+fn the_saved_placement_is_kept_only_where_it_is_read() {
+    let r = Rect::from_min_size(Pos2::new(40.0, 30.0), Vec2::new(900.0, 700.0));
+    assert_eq!(placement_to_resend(Some(r), true), Some(r));
+    assert_eq!(placement_to_resend(Some(r), false), None);
+    assert_eq!(placement_to_resend(None, true), None);
+}
+
+/// `make_app` takes the chrome's dpi from GetDpiForSystem
+/// (`system_dpi_scale`) before the monitor's scale; its source line is
+/// the call pinned here.
+#[test]
+fn make_app_passes_the_system_dpi_to_the_chrome() {
+    let src = include_str!("../main.rs");
+    assert!(src.contains(concat!("start_scaling(DEVICE_PIXELS, ctx, scale, ", "system_dpi_scale());")));
+}

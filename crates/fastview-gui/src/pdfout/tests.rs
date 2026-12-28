@@ -2,9 +2,9 @@
 //! operators, the fonts' ToUnicode maps), so the claims are about the file and not about a viewer.
 
 use super::*;
-use crate::app::{App, Command};
 use crate::printout::PageSetup;
 use crate::scene::Target;
+use crate::testkit::demo_app;
 use std::collections::BTreeMap;
 
 // ---- A small PDF reader ---------------------------------------------------------------------------------------------
@@ -383,8 +383,7 @@ fn run(scene: &Scene, text: &str, angle: f32, stand_for: &[(char, char)]) -> Gly
 #[test]
 fn a_two_page_job_is_vector_pages_whose_text_extracts() {
     let defs = crate::app_fonts();
-    let mut app = App::new();
-    app.dispatch(Command::Demo);
+    let mut app = demo_app();
     app.docs[0].print_ticks = [true, false, false, true, false];
     let setup = PageSetup::default();
     let dev = Device::sheet(&setup, 300.0);

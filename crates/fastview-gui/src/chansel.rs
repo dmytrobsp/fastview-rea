@@ -619,6 +619,7 @@ impl Doc {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::testkit::demo_app;
     use crate::app::ChanKey::{Analog, Digital};
 
     const ROWS: [ChanKey; 4] = [Analog(0), Analog(1), Analog(2), Digital(0)];
@@ -669,8 +670,7 @@ mod tests {
     /// is enabled and unchecked, and a click changes nothing.
     #[test]
     fn the_adc_item_with_only_formula_channels() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.computed.push(crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()], eframe::egui::Color32::RED));
         let j = d.computed.len() - 1;
@@ -684,8 +684,7 @@ mod tests {
 
     #[test]
     fn formula_channels_join_groups() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let unit = d.osc.analog[0].unit.clone();
         let mut c = crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()], eframe::egui::Color32::RED);
@@ -723,8 +722,7 @@ mod tests {
     /// The plot-colour dialog sets custom colours on every selected record, digital too.
     #[test]
     fn colours_follow_the_place_until_set() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.time.len();
         for name in ["P", "Q"] {
@@ -751,8 +749,7 @@ mod tests {
     /// sweep keeps only Ohm / VA channels: a W one ticked leaves at once.
     #[test]
     fn the_circle_flag_is_swept_by_the_refresh() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         for (unit, kept) in [("W", false), ("Ohm", true)] {
             let d = app.active_doc_mut().unwrap();
             d.osc.analog[0].unit = unit.into();
@@ -774,8 +771,7 @@ mod tests {
     /// unit disables the diagram flag.
     #[test]
     fn diagram_flags_follow_the_unit_rules() {
-        let mut app = crate::app::App::new();
-        app.dispatch(crate::app::Command::Demo);
+        let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         d.selection = BTreeSet::from([Analog(0)]);
         for (unit, vector, circle) in [("A", true, false), ("Hz", false, false), ("Ohm", false, true), ("var", false, true), ("", true, false)] {

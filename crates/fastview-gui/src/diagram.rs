@@ -7,6 +7,7 @@
 
 use crate::i18n::tr;
 use crate::popmenu::{Entry, Mark, MenuImage};
+pub(crate) use crate::raster::{region_runs, scanline_spans};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
 /// (scale 1), the system DPI's (#35): 19 px at 96 dpi, 24 at 120, 28 at 144.
@@ -515,50 +516,6 @@ pub fn scroll_step(pos: i32, forward: bool, m: i32) -> i32 {
 }
 
 // ---- even-odd scanline fill ----------------------------------------------
-
-/// Horizontal spans `(y, x0, x1)` covering the even-odd interior of `rings`
-/// (screen coordinates) on the pixel rows `y0..y1`, sampled at row centres —
-/// the fill of a GDI region clipped to itself.
-pub fn scanline_spans(rings: &[Vec<[f32; 2]>], y0: i32, y1: i32) -> Vec<(i32, f32, f32)> {
-    let mut out = Vec::new();
-    let mut xs: Vec<f32> = Vec::new();
-    for y in y0..y1 {
-        let yc = y as f32 + 0.5;
-        xs.clear();
-        for ring in rings {
-            let n = ring.len();
-            if n < 3 {
-                continue;
-            }
-            for k in 0..n {
-                let [ax, ay] = ring[k];
-                let [bx, by] = ring[(k + 1) % n];
-                if (ay <= yc) != (by <= yc) {
-                    xs.push(ax + (yc - ay) / (by - ay) * (bx - ax));
-                }
-            }
-        }
-        xs.sort_by(|a, b| a.total_cmp(b));
-        for p in xs.as_chunks::<2>().0 {
-            if p[1] > p[0] {
-                out.push((y, p[0], p[1]));
-            }
-        }
-    }
-    out
-}
-
-/// The pixels of a region from `spans` (scanline_spans' rows) as (row,
-/// first, end) runs: a pixel in when its centre is.
-pub fn region_runs(spans: &[(i32, f32, f32)]) -> Vec<(i32, i32, i32)> {
-    spans
-        .iter()
-        .filter_map(|&(y, x0, x1)| {
-            let (a, b) = ((x0 - 0.5).ceil() as i32, (x1 - 0.5).ceil() as i32);
-            (b > a).then_some((y, a, b))
-        })
-        .collect()
-}
 
 /// `FrameRgn(…, 1, 1)` over the region of `spans` (scanline_spans'
 /// rows): the region's pixels (`region_runs`) with any

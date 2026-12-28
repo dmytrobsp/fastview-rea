@@ -55,9 +55,9 @@ impl App {
     /// Stamp the active document as its group's front one.
     pub fn touch_front(&mut self) {
         if let Some(d) = self.active.and_then(|a| self.docs.get_mut(a)) {
-            if d.front_stamp != self.front_counter || d.front_stamp == 0 {
-                self.front_counter += 1;
-                d.front_stamp = self.front_counter;
+            if d.front_stamp != self.mdi.front_counter || d.front_stamp == 0 {
+                self.mdi.front_counter += 1;
+                d.front_stamp = self.mdi.front_counter;
             }
         }
     }
@@ -92,32 +92,32 @@ impl App {
     /// the far half of its child area — the window less its edge and 4 px
     /// of borders (a 1552 px area gives 774) —; then the frame's re-layout.
     pub fn new_group_after(&mut self, i: usize, g: usize, vertical: bool) {
-        if self.mdi_widths.is_empty() {
-            self.mdi_len = if vertical { self.mdi_area.width() } else { self.mdi_area.height() };
-            self.mdi_widths.push(self.mdi_len);
+        if self.mdi.widths.is_empty() {
+            self.mdi.len = if vertical { self.geo.mdi_area.width() } else { self.geo.mdi_area.height() };
+            self.mdi.widths.push(self.mdi.len);
         }
-        self.mdi_vertical = vertical;
-        let w = self.mdi_widths[g];
-        let edge = if g + 1 < self.mdi_widths.len() { split() } else { 0.0 };
+        self.mdi.vertical = vertical;
+        let w = self.mdi.widths[g];
+        let edge = if g + 1 < self.mdi.widths.len() { split() } else { 0.0 };
         let half = ((w - edge - crate::dpi::s(4.0)) / 2.0).floor();
-        self.mdi_widths[g] = w - half;
-        self.mdi_widths.insert(g + 1, half);
+        self.mdi.widths[g] = w - half;
+        self.mdi.widths.insert(g + 1, half);
         for d in self.docs.iter_mut().filter(|d| d.mdi_group > g) {
             d.mdi_group += 1;
         }
         self.move_to_group(i, g + 1);
-        self.relayout_groups(self.mdi_len);
+        self.relayout_groups(self.mdi.len);
     }
 
     /// Drop the groups left without a document: the room goes to the group
     /// before (the first's to the next); one group left, no orientation.
     pub fn prune_groups(&mut self) {
-        let n = self.mdi_widths.len().max(self.group_count());
+        let n = self.mdi.widths.len().max(self.group_count());
         let used: Vec<bool> = (0..n).map(|g| self.docs.iter().any(|d| d.mdi_group == g)).collect();
-        if self.mdi_widths.len() == n {
+        if self.mdi.widths.len() == n {
             let mut widths: Vec<f32> = Vec::new();
             let mut carry = 0.0;
-            for (g, &w) in self.mdi_widths.iter().enumerate() {
+            for (g, &w) in self.mdi.widths.iter().enumerate() {
                 if used[g] {
                     widths.push(w + carry);
                     carry = 0.0;
@@ -127,7 +127,7 @@ impl App {
                     carry += w;
                 }
             }
-            self.mdi_widths = widths;
+            self.mdi.widths = widths;
         }
         let map: Vec<usize> = used
             .iter()
@@ -141,8 +141,8 @@ impl App {
             d.mdi_group = map[d.mdi_group];
         }
         if self.group_count() < 2 {
-            self.mdi_widths.clear();
-            self.mdi_vertical = true;
+            self.mdi.widths.clear();
+            self.mdi.vertical = true;
         }
     }
 
@@ -153,16 +153,16 @@ impl App {
     /// least 40 px. Nothing else is kept, so a share creeps up to a whole
     /// percent.
     pub fn relayout_groups(&mut self, len: f32) {
-        let n = self.mdi_widths.len();
+        let n = self.mdi.widths.len();
         if n < 2 {
             return;
         }
-        let total: f32 = self.mdi_widths.iter().sum();
+        let total: f32 = self.mdi.widths.iter().sum();
         let mut at = 0.0;
         for g in 0..n {
-            let w = if g + 1 == n { len - at } else { (len * (100.0 * self.mdi_widths[g] / total.max(1.0)).ceil() / 100.0).floor() };
-            self.mdi_widths[g] = w.max(zone());
-            at += self.mdi_widths[g];
+            let w = if g + 1 == n { len - at } else { (len * (100.0 * self.mdi.widths[g] / total.max(1.0)).ceil() / 100.0).floor() };
+            self.mdi.widths[g] = w.max(zone());
+            at += self.mdi.widths[g];
         }
     }
 
@@ -170,25 +170,25 @@ impl App {
     /// its edge inside), also kept for the next frame.
     pub fn layout_groups(&mut self, area: Rect) {
         let n = self.group_count();
-        self.mdi_area = area;
-        let len = if self.mdi_vertical { area.width() } else { area.height() };
+        self.geo.mdi_area = area;
+        let len = if self.mdi.vertical { area.width() } else { area.height() };
         if n < 2 {
-            self.mdi_widths.clear();
-            self.mdi_len = len;
-            self.mdi_wins = vec![area];
-            self.mdi_rects = vec![area];
+            self.mdi.widths.clear();
+            self.mdi.len = len;
+            self.geo.mdi_wins = vec![area];
+            self.geo.mdi_rects = vec![area];
             return;
         }
-        if self.mdi_widths.len() != n {
-            self.mdi_widths = vec![(len / n as f32).floor(); n];
+        if self.mdi.widths.len() != n {
+            self.mdi.widths = vec![(len / n as f32).floor(); n];
         }
         self.relayout_groups(len);
-        self.mdi_len = len;
+        self.mdi.len = len;
         let mut at = 0.0;
-        self.mdi_wins.clear();
+        self.geo.mdi_wins.clear();
         for g in 0..n {
-            let w = if g + 1 == n { len - at } else { self.mdi_widths[g] };
-            self.mdi_wins.push(if self.mdi_vertical {
+            let w = if g + 1 == n { len - at } else { self.mdi.widths[g] };
+            self.geo.mdi_wins.push(if self.mdi.vertical {
                 Rect::from_min_max(Pos2::new(area.left() + at, area.top()), Pos2::new(area.left() + at + w, area.bottom()))
             } else {
                 Rect::from_min_max(Pos2::new(area.left(), area.top() + at), Pos2::new(area.right(), area.top() + at + w))
@@ -198,18 +198,18 @@ impl App {
         // The group's own part stops 2 px short of its window, and the edge
         // lies over its far border and its child's frame (the view's
         // sunken edge ends 6 px in, then the edge's line).
-        let v = self.mdi_vertical;
-        self.mdi_rects = self.mdi_wins.iter().enumerate().map(|(g, &w)| if g + 1 == n { w } else if v { w.with_max_x(w.right() - short()) } else { w.with_max_y(w.bottom() - short()) }).collect();
+        let v = self.mdi.vertical;
+        self.geo.mdi_rects = self.geo.mdi_wins.iter().enumerate().map(|(g, &w)| if g + 1 == n { w } else if v { w.with_max_x(w.right() - short()) } else { w.with_max_y(w.bottom() - short()) }).collect();
     }
 
     /// The edge after group `g` let go `d` px along the axis: only the two
     /// neighbours change, each keeping 40 px.
     pub fn drag_split(&mut self, g: usize, d: f32) {
-        if g + 1 < self.mdi_widths.len() {
-            let total = self.mdi_widths[g] + self.mdi_widths[g + 1];
-            let a = (self.mdi_widths[g] + d).round().clamp(zone(), (total - zone()).max(zone()));
-            self.mdi_widths[g] = a;
-            self.mdi_widths[g + 1] = total - a;
+        if g + 1 < self.mdi.widths.len() {
+            let total = self.mdi.widths[g] + self.mdi.widths[g + 1];
+            let a = (self.mdi.widths[g] + d).round().clamp(zone(), (total - zone()).max(zone()));
+            self.mdi.widths[g] = a;
+            self.mdi.widths[g + 1] = total - a;
         }
     }
 
@@ -223,9 +223,9 @@ impl App {
         if self.group_count() == 1 && self.group_len(src) == 1 {
             return None;
         }
-        let h = self.mdi_wins.iter().position(|r| r.contains(at))?;
-        let win = self.mdi_wins[h];
-        let vertical = if self.group_count() > 1 { self.mdi_vertical } else { win.right() - at.x < win.bottom() - at.y };
+        let h = self.geo.mdi_wins.iter().position(|r| r.contains(at))?;
+        let win = self.geo.mdi_wins[h];
+        let vertical = if self.group_count() > 1 { self.mdi.vertical } else { win.right() - at.x < win.bottom() - at.y };
         let zone = zone();
         let hot = if vertical { at.x >= win.right() - zone } else { at.y >= win.bottom() - zone };
         if hot && !(h == src && self.group_len(src) == 1) {
@@ -236,7 +236,7 @@ impl App {
             };
             return Some((Drop::Split { g: h, vertical }, half));
         }
-        if h != src && self.mdi_strips.get(h).is_some_and(|s| s.contains(at)) {
+        if h != src && self.geo.mdi_strips.get(h).is_some_and(|s| s.contains(at)) {
             return Some((Drop::Join(h), win));
         }
         None
@@ -248,11 +248,11 @@ impl App {
         let drop = match self.drop_preview(i, at) {
             Some((d, _)) => d,
             None => {
-                let Some(h) = self.mdi_wins.iter().position(|r| r.contains(at)) else { return };
+                let Some(h) = self.geo.mdi_wins.iter().position(|r| r.contains(at)) else { return };
                 if h != src {
                     Drop::Join(h)
                 } else if self.group_len(src) > 1 {
-                    Drop::Split { g: h, vertical: self.group_count() < 2 || self.mdi_vertical }
+                    Drop::Split { g: h, vertical: self.group_count() < 2 || self.mdi.vertical }
                 } else {
                     return;
                 }
@@ -275,7 +275,7 @@ mod tests {
         for _ in 0..3 {
             app.dispatch(Command::Demo);
         }
-        app.mdi_vertical = true;
+        app.mdi.vertical = true;
         app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
         app
     }
@@ -302,23 +302,23 @@ mod tests {
         assert_eq!(app.active, Some(at(&app, 3)));
         assert_eq!(app.docs[at(&app, 3)].tab_color, None, "a new tab, a new colour");
         app.layout_groups(area);
-        assert_eq!(app.mdi_widths, [791.0, 761.0]);
-        assert_eq!((app.mdi_wins[0].right(), app.mdi_wins[1].left()), (791.0, 791.0), "the first group's edge inside its window");
+        assert_eq!(app.mdi.widths, [791.0, 761.0]);
+        assert_eq!((app.geo.mdi_wins[0].right(), app.geo.mdi_wins[1].left()), (791.0, 791.0), "the first group's edge inside its window");
         let mut b = App::new();
         for _ in 0..3 {
             b.dispatch(Command::Demo);
         }
-        (b.mdi_vertical, b.mdi_len) = (true, 1552.0);
+        (b.mdi.vertical, b.mdi.len) = (true, 1552.0);
         for (d, e) in b.docs.iter_mut().zip(&app.docs) {
             d.mdi_group = e.mdi_group;
         }
-        b.mdi_widths.clone_from(&app.mdi_widths);
+        b.mdi.widths.clone_from(&app.mdi.widths);
         b.layout_groups(area);
         // Over its own group's view: a group between.
         b.drop_doc_tab(at(&b, 2), pos2(300.0, 700.0));
         assert_eq!(groups(&b), [(1, 0), (3, 2), (2, 1)]);
         b.layout_groups(area);
-        assert_eq!(b.mdi_widths, [403.0, 403.0, 746.0]);
+        assert_eq!(b.mdi.widths, [403.0, 403.0, 746.0]);
         // Over the other group's view: it joins it, last.
         app.drop_doc_tab(at(&app, 2), pos2(1200.0, 700.0));
         assert_eq!(app.docs.iter().filter(|d| d.mdi_group == 1).map(|d| d.serial).collect::<Vec<_>>(), [3, 2]);
@@ -326,7 +326,7 @@ mod tests {
         app.layout_groups(area);
         app.drop_doc_tab(at(&app, 1), pos2(1200.0, 700.0));
         assert_eq!(app.group_count(), 1);
-        assert!(app.mdi_widths.is_empty());
+        assert!(app.mdi.widths.is_empty());
     }
 
     /// The hot zone: within 40 px of the right edge the far half is
@@ -342,9 +342,9 @@ mod tests {
         assert_eq!((r, half.top()), (Drop::Split { g: 0, vertical: false }, 500.0));
         assert_eq!(app.drop_preview(2, pos2(700.0, 500.0)), None, "the middle: no outline");
         app.drop_doc_tab(2, pos2(700.0, 980.0));
-        assert!(!app.mdi_vertical);
+        assert!(!app.mdi.vertical);
         app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
-        assert!(app.mdi_rects[1].top() > 400.0 && app.mdi_rects[1].left() == 0.0);
+        assert!(app.geo.mdi_rects[1].top() > 400.0 && app.geo.mdi_rects[1].left() == 0.0);
     }
 
     /// A group with one tab does not split; the front follows the active
@@ -359,7 +359,7 @@ mod tests {
         app.drop_doc_tab(lone, pos2(1200.0, 700.0));
         assert_eq!(app.group_count(), 2, "its only tab: no new group");
         app.drag_split(0, -5000.0);
-        assert_eq!(app.mdi_widths, [40.0, 1512.0]);
+        assert_eq!(app.mdi.widths, [40.0, 1512.0]);
         app.dispatch(Command::ActivateDoc(0));
         app.touch_front();
         assert_eq!((app.group_front(0), app.group_front(1)), (Some(0), Some(lone)));
@@ -388,10 +388,10 @@ mod tests {
             app.drop_doc_tab(2, pos2(700.0, 700.0));
             app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
             app.drag_split(0, -5000.0);
-            assert_eq!(app.mdi_widths, [zone, 1552.0 - zone], "{dpi}");
+            assert_eq!(app.mdi.widths, [zone, 1552.0 - zone], "{dpi}");
             // The window's own part stops `short` short of it.
             app.layout_groups(Rect::from_min_size(pos2(0.0, 0.0), vec2(1552.0, 1000.0)));
-            assert_eq!(app.mdi_wins[0].right() - app.mdi_rects[0].right(), short, "{dpi}");
+            assert_eq!(app.geo.mdi_wins[0].right() - app.geo.mdi_rects[0].right(), short, "{dpi}");
         }
         crate::dpi::set(96);
     }

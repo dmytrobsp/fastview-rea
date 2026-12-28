@@ -1,0 +1,13 @@
+//! The widget toolkit the views, panes and dialogs are built from. Leaf code: its own code never names `app`, `lanes`,
+//! `views` or the other upper modules (`layering` tests that). One upward edge is known (#501): `scrollbar`'s menu is
+//! `popmenu`, which names `lanes` and `views`.
+
+pub(crate) mod controls;
+pub(crate) mod dialog;
+#[cfg(test)]
+mod dialog_tests;
+pub(crate) mod input;
+pub(crate) mod property_grid;
+pub(crate) mod scrollbar;
+pub(crate) mod text;
+pub(crate) mod tree;
