@@ -53,8 +53,8 @@ Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
   2026-12-24: the faster publish guard and test profile, the layer of shared widgets, and the splits of the lane
   view, the diagrams, the property grid and the merge. The rasteriser is its own
   crate. The window tests are split by area, the lane view no longer rescans computed channels in every frame, and two
-  bugs of the undo are fixed (#517, #519). All units are in. Left: the whole-milestone review, the version, a check in
-  a Windows clone.
+  bugs of the undo are fixed (#517, #519). All units are in and the whole milestone is
+  reviewed (5ef3e73b). Waiting for the maintainer's word on the merge and the release.
 
 ## Next topics
 
