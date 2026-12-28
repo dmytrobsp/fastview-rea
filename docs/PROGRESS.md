@@ -3,36 +3,22 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
+Last rewritten: 2026-12-28 (CASTOR 0.10.1 released).
 
 ## Latest release
 
-- **v0.10.0**, 2026-12-23: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.0). Linux
-  x86-64, Windows x86-64 and macOS universal archives. CI skips a macOS leg that GitHub gives no runner, and releases
-  without it (#444).
-  - **CASTOR stands alone** (#446): the documents, the code, the tests and the tools describe CASTOR only. Old
-    releases carry neutral notes and `castor-*` archives.
-  - **Channel names** (#453, #469): bold, italic and underline, with a name colour. The format is plain by default,
-    saved in `.set` and printed. «Канали» has name-colour and curve-colour columns and a «Форматування» toggle that
-    remembers its state.
-  - **Lane lines** (#454): the lane borders, the panel divider and the other full-width horizontal separators are
-    black; the grid stays grey and the zero lines are unchanged.
-  - **Each tab group keeps its own** lane height, ruler unit and grid (#464); a panel-width drag in the other group
-    no longer changes the active document (#456).
-  - **Undo** for lane heights, lane order, the panel width and the document-wide vertical zoom (#394), for a comment
-    dropped with its channel (#414), and for «Налаштування з файлу…» as one step; a file with no settings changes
-    nothing (#478).
-  - **COMTRADE 1999 / 2013** (#465): FLOAT32 and every data-file type in any case, the standard's time axis, missing
-    samples held at the previous value, a day-first 1999 date, `.cff` fixes, digital-only records. The rules are in
-    [comtrade.md](comtrade.md).
-  - **Diagrams**: values tables fit a narrow window (#445); a power-only circle plane zooms (#431); the printout does
-    not depend on the display scale (#370); whole-pixel lines off Windows (#383).
-  - **Outside diagram windows**: no snap preview at a screen edge (#432); a click on a disabled window brings the
-    dialog forward (#433); menus keep to their monitor (#436).
-  - **Dialogs** fit a 768-px screen and Tab scrolls to the focused control (#460); language files may reorder the
-    parts of a message and reload without a restart (#375, #387).
-  - **Tooltips** fit their frame (#473). Small fixes: #386, #396, #401, #420, #438.
-  - **Safety**: no test can open a folder, a URL or a process, or write the user's settings folder.
+- **v0.10.1**, 2026-12-28: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.1). Linux
+  x86-64 and Windows x86-64 archives; GitHub gave no macOS runner (#444). The code in order ([ledger](milestones/0.10.1.md)):
+  - **Structure**: shared controls and leaf modules point down only, held by a test (#488); the rasteriser and the vector
+    walker are the crate `castor-raster` (#489); most of `App`'s fields are in six groups, and the undo names every field
+    of a record (#490); the lane view, the planes, the property grid, the merge and the COMTRADE reader are split
+    (#492–#495); the window tests stand by area over one test kit (#491). Functions over 200 lines: 6 (13 before).
+  - **Checks**: the full gates take about 5 minutes (#485, #486, #514); nextest and sccache were measured and left out
+    (#487).
+  - **Long records** draw faster: computed channels are not scanned again in every frame (#496).
+  - **Undo** gives back a group's members, the channels' file names and the record comment (#517, #519).
+  - **The difference band's** arrow and number fit at every scale (#510).
+- v0.10.0, 2026-12-23: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.0).
 - v0.9.0, 2026-12-18: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.9.0).
 - v0.8.0, 2026-12-14: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.8.0).
 
@@ -48,23 +34,24 @@ Last rewritten: 2026-12-24 (CASTOR 0.10.0 released; milestone 0.10.1 in work).
 
 ## In flight
 
-- **Milestone 0.10.1 is open** ([ledger](milestones/0.10.1.md), issues #485–#496): code order, which means
-  refactoring with no behaviour change, plus faster gates, from the architecture review at the end of 0.10.0. In by
-  2026-12-24: the faster publish guard and test profile, the layer of shared widgets, and the splits of the lane
-  view, the diagrams, the property grid and the merge. The rasteriser is its own
-  crate. The window tests are split by area, the lane view no longer rescans computed channels in every frame, and two
-  bugs of the undo are fixed (#517, #519). All units are in and the whole milestone is
-  reviewed (5ef3e73b). Waiting for the maintainer's word on the merge and the release.
+- No milestone is open. The next one is proposed to the maintainer first.
 
 ## Next topics
 
 In the maintainer's order: bugs, then improvements of existing functions, then new features.
 
 - **Bugs:**
+  - a merge of a very slow record with a fast one can run out of memory and end the program (#527);
+  - a comment typed after loading settings is lost by undoing the load (#521);
+  - two small paste cases (#522), and a spike of an absurd size on the lanes (#526);
+  - a printed horizontal visor can run into the difference band (#509, needs the maintainer);
   - the finder's and add-formula's tree keeps its own focus, so Tab does not scroll it (#472);
   - a vector diagram's legend is cut off in a narrow pane (#482; the maintainer redesigns the diagram layouts);
   - the deferred minor review findings of 0.10.0 (#481).
 - **Improvements of existing functions:**
+  - the whole of a very long record in view is still slow to draw (#525);
+  - left over from the code order: `popmenu` (#501), the quick-analysis fields (#516), two source checks (#502), gaps of the
+    publish guard (#503);
   - apply the analog channels' skew (#467);
   - show the 2013 time quality and the leap-second indicator (#468);
   - soft 1-point chrome lines off Windows at a fractional scale (#474);
