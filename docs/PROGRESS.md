@@ -8,7 +8,7 @@ Last rewritten: 2026-12-28 (CASTOR 0.10.1 released).
 ## Latest release
 
 - **v0.10.1**, 2026-12-28: [release page](https://github.com/dmytrobsp/fastview-rea/releases/tag/v0.10.1). Linux
-  x86-64 and Windows x86-64 archives; GitHub gave no macOS runner (#444). The code in order ([ledger](milestones/0.10.1.md)):
+  x86-64, Windows x86-64 and macOS universal archives. The code in order ([ledger](milestones/0.10.1.md)):
   - **Structure**: shared controls and leaf modules point down only, held by a test (#488); the rasteriser and the vector
     walker are the crate `castor-raster` (#489); most of `App`'s fields are in six groups, and the undo names every field
     of a record (#490); the lane view, the planes, the property grid, the merge and the COMTRADE reader are split
