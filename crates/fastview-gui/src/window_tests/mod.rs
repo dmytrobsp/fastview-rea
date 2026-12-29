@@ -19,6 +19,7 @@ mod pane_grid;
 mod plane_bars;
 mod record_tabs;
 mod scaling;
+mod select_keys;
 mod tab_groups;
 mod tree_focus;
 
