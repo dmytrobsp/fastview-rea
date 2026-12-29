@@ -926,8 +926,8 @@ pub struct Doc {
     pub path: Option<std::path::PathBuf>,
     /// The path the record was opened from: the save's
     /// same-file test compares with it, case-sensitively. A save elsewhere
-    /// does not update it; `None` once a save has written the record over that
-    /// file, which is then a file as any other.
+    /// does not update it; `None` once a save has written a merged record over
+    /// that file, which is then a file as any other (#537).
     pub rec_path: Option<std::path::PathBuf>,
     /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
     pub rec_changed: bool,
@@ -3547,9 +3547,9 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
-    /// last saved (a paste saved and undone, #519), which the change watch does not see. A merge goes and comes with its
-    /// paste's comment, so its undo and redo are marked too (#537).
+    /// is restored. No recompute of formulas, and no modified mark but two, for what the change watch does not see: when
+    /// the record comment is then not the one last saved (a paste saved and undone, #519), and when the step undid or
+    /// redid a merge (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
@@ -3580,6 +3580,7 @@ impl App {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
                 let before = d.chan_names();
+                d.set.modified |= d.rec_changed != snap.rec_changed;
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);

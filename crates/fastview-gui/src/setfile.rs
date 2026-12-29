@@ -1311,8 +1311,9 @@ impl App {
                     _ => {}
                 }
             }
-            // The file the record was opened from does not hold that record from here on.
-            if d.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) {
+            // With a merged record in it the file is the original no more, and Save goes there from here on: the user chose
+            // so. Without a merge it still holds the record it was opened with.
+            if d.rec_changed && d.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) {
                 self.docs[di].rec_path = None;
             }
             for (f, bytes) in files {
@@ -1442,13 +1443,18 @@ impl App {
                 _ => path,
             };
             // The dialog asks before an existing file is written over, but it saw the name as typed: without its
-            // extension, or with the other type's, it names no file there. So that question is ours; No goes back to
-            // the dialog.
-            if !path.exists() || crate::app::same_file(&asked, &path) {
+            // extension, or with the other type's, it names no file there. Nor does it know of the files beside a new
+            // record. So that question is ours; No goes back to the dialog.
+            let replaced = match path.exists() {
+                true if crate::app::same_file(&asked, &path) => Vec::new(),
+                true => vec![path.clone()],
+                false => app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_beside(&path)).unwrap_or_default(),
+            };
+            if replaced.is_empty() {
                 return app.save_picked(ctx, serial, &path, then);
             }
-            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
-            let text = crate::i18n::tr_args("prompt-replace-file", &[("name", name.into())]);
+            let names: Vec<String> = replaced.iter().filter_map(|p| p.file_name()).map(|n| n.to_string_lossy().into_owned()).collect();
+            let text = crate::i18n::tr_args("prompt-replace-file", &[("count", names.len().into()), ("name", names.join(", ").into())]);
             let owner = crate::sysdlg::owner();
             app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, ctx, yes| {
                 match app.doc_by_serial(serial) {
@@ -1780,7 +1786,31 @@ impl Doc {
 
     /// A merge changed the record, and the document's file is still the one it was opened from (#537).
     fn unsaved_merge(&self) -> bool {
-        self.rec_changed && self.rec_path.is_some() && self.path == self.rec_path
+        // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in.
+        self.rec_changed && matches!((&self.path, &self.rec_path), (Some(a), Some(b)) if crate::app::same_file(a, b))
+    }
+
+    /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
+    /// record's `.dat`, a `.hdr` with another comment (not a summary this document wrote), a `.set` that is not this
+    /// document's own.
+    fn replaced_beside(&self, target: &std::path::Path) -> Vec<std::path::PathBuf> {
+        let mut out = Vec::new();
+        if save_kind(target) == Some(".cfg") {
+            let (dat, hdr) = (target.with_extension("dat"), target.with_extension("hdr"));
+            if dat.exists() {
+                out.push(dat);
+            }
+            let kept = |b: Vec<u8>| std::fs::read(&hdr).is_ok_and(|f| f == b);
+            if hdr.exists() && self.hdr_file_bytes().is_some_and(|b| !kept(b)) && !self.wrote_summary(&hdr) {
+                out.push(hdr);
+            }
+        }
+        let set = recset::set_path(target);
+        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::set_path(p), &set));
+        if set.exists() && !own {
+            out.push(set);
+        }
+        out
     }
 
     /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary

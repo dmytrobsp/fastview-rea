@@ -429,6 +429,118 @@ fn the_originals_name_in_another_case_is_the_original() {
     assert_eq!(channels(&rec).len(), own_count());
 }
 
+/// Saved over the original before any merge (its own name accepted in the dialog, which on Windows comes out in another
+/// spelling), the file still is the original: the merge after it asks as ever.
+#[test]
+fn a_plain_save_over_the_original_does_not_give_it_up() {
+    for kind in KINDS {
+        for spelling in ["REC", "rec"] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = new_app();
+            open(&mut app, &write_record(dir.path(), "REC", kind));
+            let again = dir.path().join(format!("{spelling}.{kind}"));
+            if !again.exists() {
+                continue;
+            }
+            app.save_doc_to(0, &again).unwrap();
+            merge(&mut app);
+            let before = record_bytes(dir.path(), "REC", kind);
+            let (_guard, tx) = testing::gate();
+            app.dispatch(Command::Save);
+            assert!(app.sysdlg_busy(), "{kind} {spelling}: asks");
+            answer(&mut app, &ctx(), &tx, None);
+            assert!(is_modified(&mut app));
+            assert_eq!(record_bytes(dir.path(), "REC", kind), before, "{kind} {spelling}");
+            assert_eq!(channels(&again).len(), own_count());
+        }
+    }
+}
+
+/// Runs a Save As of the merged record `app` to `target`, a file that is not there: whether a question followed the
+/// dialog. It is answered «Ні», and the dialog after it cancelled.
+fn asks_about_companions(app: &mut App, target: PathBuf) -> bool {
+    let ctx = ctx();
+    assert!(!target.exists());
+    let (_guard, tx) = testing::gate();
+    app.dispatch(Command::SaveAs);
+    let chosen = usize::from(target.extension().unwrap() == "cff");
+    // The question and the dialog after it find no answer waiting: «Ні», then a cancel.
+    answer(app, &ctx, &tx, Some((target.clone(), Some(chosen))));
+    !target.exists()
+}
+
+/// A new record file whose name is taken by files the save writes beside it, a user's note, another record's data or
+/// settings: asked about before they are replaced. A file the document wrote or read itself, or one the save leaves
+/// alone, is not.
+#[test]
+fn the_files_beside_a_new_record_are_asked_about() {
+    for (kind, ext, asks) in [("cfg", "dat", true), ("cfg", "hdr", true), ("cfg", "set", true), ("cff", "set", true), ("cff", "dat", false), ("cff", "hdr", false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = merged(dir.path(), "cff");
+        let file = dir.path().join(format!("new.{ext}"));
+        std::fs::write(&file, "another's").unwrap();
+        assert_eq!(asks_about_companions(&mut app, dir.path().join(format!("new.{kind}"))), asks, "{kind} {ext}");
+        if asks {
+            assert_eq!(std::fs::read(&file).unwrap(), b"another's", "{kind} {ext}: as it was");
+            assert!(is_modified(&mut app));
+        }
+    }
+}
+
+/// The record's own `.set`, and a summary the document itself wrote, are no reason to ask.
+#[test]
+fn the_documents_own_files_are_not_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = write_record(dir.path(), "rec", "cff");
+    std::fs::write(dir.path().join("rec.set"), "").unwrap();
+    let mut app = new_app();
+    open(&mut app, &rec);
+    merge(&mut app);
+    assert!(!asks_about_companions(&mut app, dir.path().join("rec.cfg")), "its own .set");
+    for ext in ["cfg", "dat"] {
+        std::fs::remove_file(dir.path().join(format!("rec.{ext}"))).unwrap();
+    }
+    assert!(!asks_about_companions(&mut app, dir.path().join("rec.cfg")), "the summary it wrote");
+}
+
+/// The case of the review (#537): a `.cff` with a comment section of its own, a note of the user's as the `.hdr` beside
+/// it, the merged record saved as `.cfg` under that name.
+#[test]
+fn a_users_note_beside_the_original_is_not_replaced_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
+    (osc.rev_year, osc.rev_text) = (2013, "2013".into());
+    let rec = dir.path().join("rec.cff");
+    let sections = CffSections { hdr: Some("of the section".into()), ..Default::default() };
+    std::fs::write(&rec, comtrade::write_cff(&osc, &sections, Encoding::Cp1251).unwrap()).unwrap();
+    std::fs::write(dir.path().join("rec.hdr"), "a note").unwrap();
+    let mut app = new_app();
+    open(&mut app, &rec);
+    merge(&mut app);
+    assert!(asks_about_companions(&mut app, dir.path().join("rec.cfg")));
+    assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"a note");
+}
+
+/// The redo of a merge marks the document by itself, with a step between the paste and the merge too: the record comment
+/// is then the saved one on both sides of the merge.
+#[test]
+fn a_merge_redone_after_a_save_marks_the_document() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    open(&mut app, &write_record(dir.path(), "rec", "cfg"));
+    paste(&mut app);
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.toggle_name_part(0, crate::app::NamePart::Bold);
+    app.merge_records();
+    app.undo();
+    app.undo();
+    assert!(!app.docs[0].rec_changed && !app.docs[0].pending.is_empty(), "before the merge, still pasted");
+    assert!(app.save_active());
+    assert!(!app.docs[0].set.modified);
+    app.redo();
+    assert!(app.docs[0].rec_changed && app.docs[0].set.modified, "no frame in between");
+}
+
 /// With the merge undone the record is the file's again: the plain save, which leaves the record's file alone. The first
 /// undo after a merge takes back the sample rate only, the channels are still merged: the save asks.
 #[test]

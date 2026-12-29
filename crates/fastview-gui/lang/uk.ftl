@@ -1217,8 +1217,12 @@ error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
 
-# Save As: the name typed without its extension is that of an existing file.
-prompt-replace-file = Файл { $name } уже існує. Замінити його?
+# Save As: files the save would replace and the file dialog has not asked about; $name lists them.
+prompt-replace-file =
+    { $count ->
+        [one] Файл { $name } уже існує. Замінити його?
+       *[other] Файли { $name } уже існують. Замінити їх?
+    }
 
 # The context menu of a docking pane caption.
 pane-menu-floating = &Плаваюче
