@@ -515,6 +515,120 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
     out
 }
 
+/// The most memory a merge may take ([`MergeSize::bytes`]): 4 GiB. A fixed number, not the machine's free memory, so
+/// a merge is refused or done the same everywhere; it is far above ordinary records (32 analog and 128 discrete channels:
+/// a million samples, 9 minutes at 2 kHz; 8 and 16: four and a half million, 37 minutes).
+pub const MERGE_LIMIT_BYTES: f64 = 4.0 * 1024.0 * 1024.0 * 1024.0;
+
+// Memory per merged sample, measured (bytes allocated by a merge followed by its undo and redo, over a million and
+// three million samples): the merged record, its copy in the undo history, the values and phasors computed from it, and
+// the resampling's own buffers. Rounded up.
+/// An analog, formula or pasted analog channel.
+const ANALOG_SAMPLE_BYTES: f64 = 100.0;
+/// A discrete channel.
+const DIGITAL_SAMPLE_BYTES: f64 = 6.0;
+/// The times and the frequency track, whatever the channels.
+const TIME_SAMPLE_BYTES: f64 = 64.0;
+
+/// How big a merge would be, worked out without allocating anything of it.
+#[derive(Debug, Clone, Copy)]
+pub struct MergeSize {
+    /// The highest sampling rate of the document's channels, Hz.
+    pub base_rate: f64,
+    /// The highest sampling rate of the pasted channels, Hz.
+    pub pasted_rate: f64,
+    /// The merged rate, Hz.
+    pub rate: f64,
+    /// The merged record's duration, s.
+    pub seconds: f64,
+    /// Samples of each channel: the merged grid, or the longest padded channel of the resampling. Infinite when a
+    /// damaged rate or time gives no finite length.
+    pub samples: f64,
+    /// The memory one sample of every channel takes.
+    pub sample_bytes: f64,
+}
+
+impl MergeSize {
+    /// The memory the merge takes.
+    pub fn bytes(&self) -> f64 {
+        self.samples * self.sample_bytes
+    }
+
+    /// The most samples these channels may have.
+    pub fn max_samples(&self) -> f64 {
+        (MERGE_LIMIT_BYTES / self.sample_bytes).floor()
+    }
+
+    /// Within [`MERGE_LIMIT_BYTES`].
+    pub fn fits(&self) -> bool {
+        self.bytes() <= MERGE_LIMIT_BYTES
+    }
+}
+
+/// The size of [`merge_with`] on the same arguments (`formula_rates` as there). It follows its arithmetic in floating
+/// point, so that no rate or time, however damaged, overflows.
+pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a Pasted>, offset: f64, formula_rates: &[f64]) -> MergeSize {
+    let rec_rate = base.int_rate_hz();
+    let own = |rate: f64| if rate > 0.0 { rate } else { rec_rate };
+    let t0 = base.time.first().copied().unwrap_or(0.0);
+    let base_end = base.time.last().map_or(0.0, |t| t - t0);
+    // Each resampled channel: its rate, samples, last time, and whether it is on the later side.
+    let base_lane = |rate: f64, len: usize| (own(rate), len, base_end, offset < 0.0);
+    let mut lanes: Vec<(f64, usize, f64, bool)> = base.analog.iter().map(|c| base_lane(c.own_rate, c.samples.len())).collect();
+    lanes.extend(base.digital.iter().map(|c| base_lane(c.own_rate, c.samples.len())));
+    let n_base = lanes.len();
+    let mut pasted_analog = 0;
+    let mut pasted_digital = 0;
+    // The pasted rates as named to the user: a slow record's clipboard rate is 0, its times give it.
+    let mut named_rate = 0.0_f64;
+    for p in pasted {
+        let len = match &p.channel {
+            Ok(a) => {
+                pasted_analog += 1;
+                a.samples.len()
+            }
+            Err(d) => {
+                pasted_digital += 1;
+                d.samples.len()
+            }
+        };
+        let end = p.times.last().copied().unwrap_or(0.0) - p.times.first().copied().unwrap_or(0.0);
+        lanes.push((own(p.rate), len, end, offset > 0.0));
+        named_rate = named_rate.max(if p.rate == 0.0 && len > 1 && end > 0.0 { (len - 1) as f64 / end } else { own(p.rate) });
+    }
+    let highest = |l: &[(f64, usize, f64, bool)]| l.iter().map(|l| l.0).fold(0.0, f64::max);
+    let base_rate = if n_base > 0 { highest(&lanes[..n_base]) } else { rec_rate };
+    let mut rates: Vec<f64> = lanes.iter().map(|l| l.0).chain(formula_rates.iter().map(|&r| own(r))).collect();
+    if rates.is_empty() {
+        rates.push(rec_rate);
+    }
+    let rate = merged_rate(&rates, base.line_freq);
+    // Front pads and the padded spans, then the back pads up to the longest span ([`merge_with`]).
+    let front = |l: &(f64, usize, f64, bool)| if l.3 { (l.0 * offset.abs()).ceil() } else { 0.0 };
+    let span = |l: &(f64, usize, f64, bool)| if front(l) > 0.0 { l.2 + front(l) / l.0 } else { l.2 };
+    let maxdur = lanes.iter().map(span).fold(0.0, f64::max);
+    let count = ((rate * maxdur).round() - 4.0).max(0.0);
+    let longest = lanes
+        .iter()
+        .map(|l| {
+            // A NaN pads nothing, as `as usize` reads it.
+            let back = ((maxdur - span(l)) * l.0).abs().ceil().max(0.0);
+            l.1 as f64 + front(l).max(0.0) + back
+        })
+        .fold(count, f64::max);
+    let finite = rate.is_finite() && maxdur.is_finite();
+    let analog = base.analog.len() + formula_rates.len() + pasted_analog;
+    let digital = base.digital.len() + pasted_digital;
+    MergeSize {
+        base_rate,
+        pasted_rate: named_rate,
+        rate,
+        seconds: maxdur,
+        samples: if finite { longest } else { f64::INFINITY },
+        sample_bytes: TIME_SAMPLE_BYTES + ANALOG_SAMPLE_BYTES * analog as f64 + DIGITAL_SAMPLE_BYTES * digital as f64,
+    }
+}
+
 /// What one merge resamples: [`merge_with`]'s arguments, collected before the document changes.
 #[derive(Debug, Clone)]
 pub struct MergeInput {
@@ -654,6 +768,67 @@ mod tests {
         // The shift moves the search, not the measure.
         let sh = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
         assert!(pick_at(&sh, &d, 1.0, 0.5, 10), "j = 2 (1.5 ≥ 1.0) is 1.0 away: sample 3");
+    }
+
+    /// A record of 100 samples at 1 kHz and one analog channel, and the channel pasted from it with 100 samples at
+    /// `rate`, its last one `end` seconds after the first.
+    fn size_pair(rate: f64, end: f64) -> (Oscillogram, [Pasted; 1]) {
+        let mut cfg = String::from("S,D,1999\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1000,100\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+        cfg.push('\n');
+        let dat: String = (0..100).map(|k| format!("{},{},{k}\n", k + 1, k * 1000)).collect();
+        let base = crate::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+        let times = (0..100).map(|k| end * f64::from(k) / 99.0).collect();
+        let pasted = [Pasted { channel: Ok(base.analog[0].clone()), times, rate, pad: 0.0 }];
+        (base, pasted)
+    }
+
+    /// #527: the length the size works out is the merge's own.
+    #[test]
+    fn merge_size_follows_the_merge() {
+        for (rate, offset) in [(1000.0, 0.0), (1000.0, 0.0025), (2000.0, -0.0125), (10.0, 0.5), (0.0, 0.05)] {
+            let end = 99.0 / if rate > 0.0 { rate } else { 1000.0 };
+            let (base, pasted) = size_pair(rate, end);
+            let size = merge_size(&base, &pasted, offset, &[]);
+            let m = merge(&base, &pasted, offset, &[0.0], &[]);
+            assert_eq!(size.rate, m.sample_rate, "{rate} {offset}");
+            let n = m.time.len() as f64;
+            assert!(size.samples >= n && size.samples <= n + 8.0, "{rate} {offset}: {} for {n}", size.samples);
+        }
+    }
+
+    /// #527: just under and just over the limit, nothing of the merge allocated.
+    #[test]
+    fn merge_size_at_the_limit() {
+        let (base, pasted) = size_pair(1.0, 99.0);
+        let max = merge_size(&base, &pasted, 0.0, &[]).max_samples();
+        assert_eq!(max, (MERGE_LIMIT_BYTES / 264.0).floor(), "two analog channels: 64 + 2 × 100 bytes a sample");
+        // The longest channel: the record's own, padded to the pasted one's end at 1 kHz.
+        let at = |samples: f64| {
+            let (base, pasted) = size_pair(1.0, 0.099 + (samples - 100.0) / 1000.0 - 1e-7);
+            merge_size(&base, &pasted, 0.0, &[])
+        };
+        assert_eq!(at(max).samples, max);
+        assert!(at(max).fits());
+        assert_eq!(at(max + 1.0).samples, max + 1.0);
+        assert!(!at(max + 1.0).fits());
+        // Formula channels and discrete ones count too.
+        let (base, pasted) = size_pair(1000.0, 0.099);
+        assert_eq!(merge_size(&base, &pasted, 0.0, &[0.0]).sample_bytes, 364.0);
+    }
+
+    /// #527: a damaged rate or time gives a refusal, not an overflow.
+    #[test]
+    fn merge_size_of_a_damaged_rate() {
+        for (rate, end) in [(f64::INFINITY, 99.0), (1e12, 99.0), (1e300, 1e300), (1000.0, 1e300), (1e-9, 99e9)] {
+            let (base, pasted) = size_pair(rate, end);
+            for offset in [0.0, 1.0, -1.0] {
+                let size = merge_size(&base, &pasted, offset, &[]);
+                assert!(!size.fits(), "{rate} {end} {offset}: {size:?}");
+            }
+        }
+        let (mut base, pasted) = size_pair(1000.0, 0.099);
+        base.analog[0].own_rate = f64::INFINITY;
+        assert_eq!(merge_size(&base, &pasted, 0.0, &[]).samples, f64::INFINITY);
     }
 
     /// The later record padded at its front at its

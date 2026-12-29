@@ -905,7 +905,7 @@ impl OscView<'_> {
         let Ok(a) = &p.pasted.channel else { return };
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.analog_end(n, k, self.f, self.right - self.left);
         if end <= k {
             return;
@@ -933,7 +933,7 @@ impl OscView<'_> {
         let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let fill = self.bar_color(self.doc.bar_color_of(ChanKey::Computed(j)), selected);
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.digital_end(n, self.first, k, self.f, self.right - self.left);
         let xs = t.xs(k, end, self.first, self.f);
         let own = &self.doc.computed[j].pending_own;
