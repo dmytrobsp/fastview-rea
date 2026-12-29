@@ -557,8 +557,7 @@ pub fn read_plane_chart(sec: Option<&SetNode>, diff: bool) -> PlaneChart {
 
 /// The toggles' setters (the plane's and the
 /// differential's): each writes only
-/// its own key, so after a block save has emptied the section the
-/// untouched ones stay absent.
+/// its own key; the untouched ones stay absent, or as they were read.
 pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
     if c.sights_only != old.sights_only {
         sec.set_bool("SightsOnly", c.sights_only);
@@ -575,14 +574,12 @@ pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
 pub type SavedChar = (String, bool, Vec<(String, String)>);
 
 /// The block state of a plane, as it is saved into `Circle Chart` /
-/// `Diff Chart`: the section emptied first (its keys and subtrees — so
-/// SightsOnly, ShowOffCharacteristics and ViewChannelType go too until
-/// their toggles write them again), then `SelectedBlock` = the block's
-/// name and, under `Selected Block`, one child per characteristic with
+/// `Diff Chart`: the subtrees of the block before it go, the section's own
+/// keys — the plane's options ([`write_plane_chart`]) — stay; then
+/// `SelectedBlock` = the block's name and, under `Selected Block`, one child per characteristic with
 /// `visible` (`%i`) and one child per parameter with `value` (the grid's
 /// text). Only the current block is written.
 pub fn write_block(sec: &mut SetNode, name: &str, chars: &[SavedChar]) {
-    sec.attrs.clear();
     sec.children.clear();
     sec.set_str("SelectedBlock", name);
     let sel = sec.child_mut("Selected Block");
@@ -766,6 +763,21 @@ mod tests {
         assert_eq!(&b[..4], &[0xFF, 0xFE, b'<', 0]);
         let back = crate::decode_fvb(&b);
         assert!(back.contains("text=\"a\r\nb\""));
+    }
+
+    /// An edit of a characteristic writes the block; the plane's own options, in the same section, stay (they were lost
+    /// with every such edit). The block before it goes whole.
+    #[test]
+    fn a_block_save_keeps_the_planes_options() {
+        let mut sec = SetNode::default();
+        let old = read_plane_chart(None, false);
+        let set = PlaneChart { sights_only: false, show_off: false, view_type: 2, ..old.clone() };
+        write_plane_chart(&mut sec, &old, &set);
+        write_block(&mut sec, "one", &[("a".into(), true, vec![("p".into(), "1".into())])]);
+        assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "one".into(), ..set.clone() });
+        write_block(&mut sec, "two", &[("b".into(), false, vec![])]);
+        assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "two".into(), ..set });
+        assert!(saved_char(Some(&sec), "a").is_none() && saved_char(Some(&sec), "b").is_some(), "only the current block");
     }
 
     /// `NetFreq`: `%g` joined by ","; read back

@@ -4695,12 +4695,13 @@ mod tests {
         st.settings.insert(p.clone(), "1+1".into());
         st.visible = false;
         app.active_doc_mut().unwrap().set.modified = false;
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_bool("SightsOnly", false);
         app.save_block(PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
-        assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
+        assert!(!sec.get_bool("SightsOnly", true), "the plane's options stay");
         // A second document with no section: «Немає»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));
