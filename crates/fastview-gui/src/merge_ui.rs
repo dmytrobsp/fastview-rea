@@ -1373,6 +1373,12 @@ mod tests {
             assert_eq!(d.pending[0].pasted.times.last(), Some(&end), "{minutes} min: the pasted lane's end");
             let lane = d.computed.iter().find(|c| c.formula == PENDING).unwrap();
             assert_eq!(lane.samples.last(), Some(&d.osc.analog[0].samples[n - 1]), "{minutes} min: the lane's last value");
+            // Drawn: the pasted samples at the record's end stand one sample apart, from the view's left edge.
+            let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
+            let (drawn, _) = d.pasted_times(j).unwrap();
+            assert_eq!(drawn.first(n - 3), n - 3, "{minutes} min");
+            let pps = crate::oscgeom::px_per_sample() as f32;
+            assert_eq!(drawn.xs(n - 3, n, n - 3, 1.0), [0.0, pps, 2.0 * pps], "{minutes} min");
             app.merge_records();
             let d = app.active_doc().unwrap();
             let m = d.osc.time.len();
@@ -1384,6 +1390,10 @@ mod tests {
                     assert!((c.samples[i] - want).abs() < 1e-6, "{minutes} min, {}: sample {i} is {}, not {want}", c.id, c.samples[i]);
                 }
             }
+            // Saved as a new record and opened again, it ends at the same time.
+            let (cfg, dat) = fvb_core::comtrade::write(&d.osc, fvb_core::comtrade::Encoding::Cp1251);
+            let back = fvb_core::comtrade::parse(&String::from_utf8_lossy(&cfg), &dat).unwrap();
+            assert_eq!((back.time.len(), back.time.last()), (m, d.osc.time.last()), "{minutes} min");
         }
     }
 
