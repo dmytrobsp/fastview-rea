@@ -604,6 +604,14 @@ status-demo-error = Демо: { $error }
 
 error-read-file = Помилка читання файлу { $path }
 
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    Файл { $name } дуже великий.
+    Відліків на канал: { $samples }; каналів: аналогових { $analog }, дискретних { $digital }.
+    Щоб відкрити його, потрібно приблизно { $memory } ГБ пам’яті.
+    Якщо пам’яті не вистачить, програма завершиться і незбережені зміни буде втрачено.
+    Відкрити файл?
+
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Осцилограми (*.cfg, *.cff, *.sto)
 

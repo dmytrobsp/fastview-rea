@@ -41,6 +41,10 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         }),
         ("add formula", |a, _| a.open_formula_dlg()),
         ("windows", |a, _| a.open_windows_dialog()),
+        ("large record", |a, _| {
+            let size = fvb_core::comtrade::RecordSize { samples: 3_000_000, analog: 96, digital: 64 };
+            a.large.asking.push_back((std::path::PathBuf::from("a-long-enough-record-name.cfg"), size));
+        }),
         ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
         ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
         ("pair", |a, _| {
