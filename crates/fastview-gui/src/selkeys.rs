@@ -22,11 +22,16 @@ struct Read {
     periods: Vec<(usize, usize)>,
 }
 
+/// Samples of a series that [`Read`] hashes, the last one aside.
+const PROBES: usize = 1008;
+
 impl Read {
     fn of(x: &[f64], periods: Vec<(usize, usize)>) -> Read {
-        // 1009 samples spread over the record, the last one among them.
-        let step = x.len().div_ceil(1008).max(1);
-        let probes = x.iter().step_by(step).chain(x.last()).fold(0u64, |h, v| (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x517c_c1b7_2722_0a95));
+        // All of a short series, else 1008 samples and the last one, at uneven places (the multiples of the golden
+        // ratio): a regular step could be a whole number of periods, and so see one phase of them only.
+        let n = x.len();
+        let place = |k: usize| if n <= PROBES { k } else { ((u128::from((k as u64).wrapping_mul(0x9E37_79B9_7F4A_7C15)) * n as u128) >> 64) as usize };
+        let probes = (0..n.min(PROBES)).map(place).filter_map(|i| x.get(i)).chain(x.last()).fold(0u64, |h, v| (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x517c_c1b7_2722_0a95));
         Read { at: x.as_ptr() as usize, len: x.len(), probes, periods }
     }
 }
@@ -82,13 +87,10 @@ impl Doc {
             _ => kinds.contains(&true),
         };
         let chosen: Vec<&Vec<ChanKey>> = if alike && !discrete {
-            // A selected lane is selected whole, so all its channels are looked for.
-            let selected: Vec<ChanKey> = self.selection.iter().copied().filter(|&k| !self.discrete(k)).collect();
-            if selected.is_empty() {
-                return;
-            }
+            // A selected lane is selected whole, so all the channels it shows are looked for.
+            let selected: Vec<ChanKey> = lanes.iter().filter(|l| l.iter().any(|k| self.selection.contains(k))).flatten().copied().filter(|&k| !self.discrete(k)).collect();
             let mut wanted: Vec<(Quantity, Sort)> = Vec::new();
-            for k in self.with_groups(&selected) {
+            for k in selected {
                 if let Some(of) = self.likeness(k) {
                     if !wanted.contains(&of) {
                         wanted.push(of);
@@ -111,11 +113,10 @@ impl Doc {
         if keys.is_empty() {
             return;
         }
-        // A later Shift+click ranges from the anchor, which is a lane's first channel: the last one clicked while it
-        // is selected, else the first lane selected.
-        if !self.sel_anchor.is_some_and(|a| keys.contains(&a)) {
-            self.sel_anchor = chosen.first().and_then(|l| l.first().copied());
-        }
+        // A later Shift+click ranges from the anchor, which it looks for among the lanes' first channels: the lane of
+        // the last one clicked while that is selected, else the first lane selected.
+        let lane = self.sel_anchor.and_then(|a| chosen.iter().find(|l| l.contains(&a))).or(chosen.first());
+        self.sel_anchor = lane.and_then(|l| l.first().copied());
         self.selection = keys;
     }
 
@@ -133,6 +134,7 @@ impl App {
             && !ctx.wants_keyboard_input()
             && !self.ribbon_menu_open(ctx)
             && self.lane_menu.is_none()
+            && self.chrome.status_menu.is_none()
             && self.dock.pane_menu.is_none()
             && self.diag.menu.is_none()
             && self.drags.rename_edit.is_none();

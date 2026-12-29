@@ -167,6 +167,47 @@ fn the_anchor_is_left_for_a_shift_click() {
 }
 
 #[test]
+fn a_shift_click_ranges_from_the_anchor_after_ctrl_a_over_a_combined_lane() {
+    let mut w = win();
+    doc(&mut w).selection = set(&[UA, UB]);
+    assert!(doc(&mut w).combine_selected());
+    w.idle(2);
+    // Ua clicked, then Ub with Ctrl, before they were combined.
+    doc(&mut w).sel_anchor = Some(UB);
+    ctrl_a(&mut w, &[UA]);
+    assert_eq!(doc(&mut w).sel_anchor, Some(UA), "the lane's first channel");
+    let d = doc(&mut w);
+    let order: Vec<ChanKey> = crate::lanes::lane_layout(d).iter().map(|r| r.key).collect();
+    let (mut sel, mut anchor) = (d.selection.clone(), d.sel_anchor);
+    crate::chansel::select_click(&mut sel, &mut anchor, &order, IB, crate::chansel::SelClick::Shift);
+    assert!(sel.contains(&UA) && sel.contains(&IB), "{sel:?}");
+}
+
+#[test]
+fn a_hidden_member_of_a_combined_lane_is_not_looked_for() {
+    let mut w = win();
+    doc(&mut w).selection = set(&[UB, URMS]);
+    assert!(doc(&mut w).combine_selected());
+    doc(&mut w).chans[1].visible = false;
+    w.idle(2);
+    assert_eq!(ctrl_shift_a(&mut w, &[URMS]), set(&[URMS, F_RMS]));
+}
+
+#[test]
+fn a_series_refilled_in_its_place_is_read_again() {
+    let mut w = win();
+    let d = doc(&mut w);
+    // A sine of 200 samples a period and its square, both zero at every 200th sample, the last one too.
+    d.osc.analog[4].own_rate = 10_000.0;
+    d.osc.analog[4].samples = (0..201_401).map(|k| (std::f64::consts::TAU * (k % 200) as f64 / 200.0).sin()).collect();
+    let was = d.sort_of(URMS);
+    let at = d.osc.analog[4].samples.as_ptr();
+    d.osc.analog[4].samples.iter_mut().for_each(|v| *v *= *v);
+    assert_eq!(at, d.osc.analog[4].samples.as_ptr(), "the same place");
+    assert_eq!((was, d.sort_of(URMS)), (Some(fvb_core::wave::Sort::Wave), Some(fvb_core::wave::Sort::Value)));
+}
+
+#[test]
 fn elsewhere_the_keys_keep_their_meaning() {
     let mut w = win();
     let untouched = |w: &mut Win, what: &str| {
@@ -200,6 +241,12 @@ fn elsewhere_the_keys_keep_their_meaning() {
     untouched(&mut w, "the File menu");
     w.app.kt_menu(&ctx, false);
     w.idle(3);
+    w.app.chrome.status_menu = Some((Pos2::new(600.0, 840.0), w.ctx.cumulative_pass_nr()));
+    w.idle(2);
+    assert!(w.app.chrome.status_menu.is_some(), "the status bar's menu is up");
+    untouched(&mut w, "the status bar's menu");
+    w.app.chrome.status_menu = None;
+    w.idle(2);
     // With Alt, AltGr's Ctrl+Alt: not these keys.
     doc(&mut w).selection = set(&[IA]);
     let m = Modifiers { alt: true, ..Modifiers::COMMAND };
