@@ -982,6 +982,9 @@ pub struct Doc {
     /// The added time axes (`crate::timeaxis`), and the id the next one gets.
     pub axes: Vec<crate::timeaxis::TimeAxis>,
     pub next_axis: u32,
+    /// Where each vertical visor was when it was last hidden, for the axes that count from it (`None`: this document has no
+    /// place for it yet). The settings give it when they are read; no undo takes it back, as it is the visor's.
+    pub visor_last: [Option<usize>; 3],
     pub comments: Vec<Comment>,
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
@@ -1193,6 +1196,7 @@ impl Doc {
             rx_pairs: Vec::new(),
             axes: Vec::new(),
             next_axis: 1,
+            visor_last: [None; 3],
             comments: Vec::new(),
             comment_hot: None,
             tab_color: None,
@@ -1736,7 +1740,7 @@ impl Doc {
                 *s = crate::oscgeom::sample_at(x, self.first, f, left).clamp(0, n as i64 - 1) as usize;
             }
             if self.v_shown[k] {
-                self.keep_axes_at_visor(k);
+                self.keep_visor_place(k);
             }
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
@@ -1994,7 +1998,7 @@ impl DocSnapshot {
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
-            v_shown: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
+            v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
             hide_memo: _, print_ticks: _,
             // Flags and messages of a recompute or an open under way, and a box that shows once per record.
             batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
@@ -2032,14 +2036,8 @@ impl DocSnapshot {
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, mut axes,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes,
         } = self;
-        // The visors are no part of a step: an axis stays where its visor was left.
-        for a in &mut axes {
-            if let Some(now) = d.axis(a.id).filter(|now| now.zero == a.zero) {
-                a.at = now.at;
-            }
-        }
         d.axes = axes;
         d.osc = osc;
         d.chans = chans;

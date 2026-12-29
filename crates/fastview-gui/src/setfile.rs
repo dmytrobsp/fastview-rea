@@ -238,8 +238,8 @@ fn write_axes(view: &mut SetNode, d: &Doc, print: bool) {
 }
 
 /// The axes [`write_axes`] wrote, without ids (`next` gives them), for a record of `digital` discrete channels. A value
-/// that is missing or damaged is the default one; a node without a name is no axis.
-fn read_axes(view: &SetNode, digital: usize, mut next: impl FnMut() -> u32) -> Vec<TimeAxis> {
+/// that is missing or damaged is the default one; a node without a name is no axis. With each its `Sample`.
+fn read_axes(view: &SetNode, digital: usize, mut next: impl FnMut() -> u32) -> Vec<(TimeAxis, usize)> {
     let mut nodes: Vec<(i32, &SetNode)> = view.child(KEY_AXES).map(|n| n.children.iter().filter_map(|(k, c)| Some((k.parse().ok()?, c))).collect()).unwrap_or_default();
     nodes.sort_by_key(|n| n.0);
     let place = |n: &SetNode| match usize::try_from(n.get_int("Before", -1)) {
@@ -250,15 +250,16 @@ fn read_axes(view: &SetNode, digital: usize, mut next: impl FnMut() -> u32) -> V
         .into_iter()
         .filter_map(|(_, n)| {
             let name = n.get_str("Name", "");
-            (!name.trim().is_empty()).then(|| TimeAxis {
+            let sample = usize::try_from(n.get_int("Sample", 0)).unwrap_or(0);
+            let axis = (!name.trim().is_empty()).then(|| TimeAxis {
                 id: next(),
                 name,
                 unit: u8::try_from(n.get_int("Units", 1)).ok().and_then(crate::persist::time_unit).unwrap_or(TimeUnit::Milli),
                 zero: AxisZero::of_code(n.get_int("Zero", 0)).unwrap_or(AxisZero::Start),
-                at: usize::try_from(n.get_int("Sample", 0)).unwrap_or(0),
                 place: place(n),
                 visible: n.get_bool("Visible", true),
-            })
+            });
+            axis.map(|a| (a, sample))
         })
         .collect()
 }
@@ -1178,13 +1179,18 @@ impl Doc {
         d.y_analog = view.y_analog as f32;
         // The axes are the file's too: new ones, with ids of their own.
         d.selection.retain(|k| k.is_channel());
-        d.axes = d.set.tree.section("View").map(|v| {
+        let axes = d.set.tree.section("View").map(|v| {
             let next = &mut d.next_axis;
             read_axes(v, d.osc.digital.len(), || {
                 *next += 1;
                 *next - 1
             })
         }).unwrap_or_default();
+        d.axes.clear();
+        for (a, sample) in axes {
+            d.visor_place_read(a.zero, sample);
+            d.axes.push(a);
+        }
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
         SettingsPass { comment_recs, calc, swept }
@@ -3221,7 +3227,7 @@ mod tests {
         assert_eq!(order(&back, bi), shown);
         let state = |d: &Doc| d.axes.iter().map(|a| (a.name.clone(), a.unit, a.zero, d.axis_at(a), a.place, a.visible)).collect::<Vec<_>>();
         assert_eq!(state(&back.docs[bi]), state(&app.docs[di]));
-        assert_eq!((back.docs[bi].axes[0].at, back.docs[bi].v_shown), (5, [false; 3]), "the visor's place, the visor not shown");
+        assert_eq!((back.docs[bi].axis_at(&back.docs[bi].axes[0]), back.docs[bi].v_shown), (5, [false; 3]), "the visor's place, the visor not shown");
         assert!(!back.docs[bi].set.modified);
         // The keys are the older ones and the axes' node: a version that does not know it reads the rest.
         let (mut old, mut new) = (SetTree::default(), SetTree::default());
@@ -3275,6 +3281,32 @@ mod tests {
         assert_eq!(app.docs[di].axes, own);
         app.redo();
         assert_eq!(app.docs[di].axes, loaded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The undo of a settings load brings back an axis that counts from a visor where that visor was last shown; the
+    /// samples in the loaded file do not move the visor's place this document has.
+    #[test]
+    fn an_undone_settings_load_leaves_an_axis_at_its_visors_last_place() {
+        let dir = temp_dir("time_axes_visor");
+        let mut app = App::new();
+        let di = open(&mut app, &write_record(&dir));
+        let d = &mut app.docs[di];
+        (d.aux_cursor, d.v_shown[1]) = (10, true);
+        let id = d.add_axis("own", TimeUnit::Milli, AxisZero::Visor(1), false);
+        d.aux_cursor = 50;
+        let p = dir.join("loaded.set");
+        let xml = "<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"theirs\" Zero=\"3\" Sample=\"7\"/></category></category></settings>";
+        std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        for shown in [true, false] {
+            app.load_settings_from(di, &p);
+            if shown {
+                app.docs[di].toggle_vizir(1, 1000.0, 100.0);
+            }
+            app.undo();
+            let d = &app.docs[di];
+            assert_eq!(d.axis_origin(d.axis(id).unwrap()).map(|o| o.sample), Some(50.0), "visor shown at the load: {shown}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 

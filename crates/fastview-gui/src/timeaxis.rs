@@ -77,8 +77,6 @@ pub struct TimeAxis {
     pub name: String,
     pub unit: TimeUnit,
     pub zero: AxisZero,
-    /// The sample a visor's axis counts from while that visor is not shown: where the visor was last.
-    pub at: usize,
     pub place: AxisPlace,
     pub visible: bool,
 }
@@ -202,7 +200,7 @@ impl Doc {
                 Some(Origin { sample: k as f64 + part, us })
             }
             AxisZero::Visor(k) => {
-                let k = self.visor_or(k, a.at).min(self.osc.sample_count().saturating_sub(1));
+                let k = self.visor_place(k).min(self.osc.sample_count().saturating_sub(1));
                 Some(Origin { sample: k as f64, us: self.sample_us(k) })
             }
         }
@@ -225,35 +223,46 @@ impl Doc {
         }
     }
 
-    /// Visor `k`'s sample while it is shown, else `last`.
-    fn visor_or(&self, k: usize, last: usize) -> usize {
-        if self.v_shown[k] { [self.main_cursor, self.aux_cursor, self.v3_cursor][k] } else { last }
+    fn cursor(&self, k: usize) -> usize {
+        [self.main_cursor, self.aux_cursor, self.v3_cursor][k]
     }
 
-    /// Visor `k` is about to be hidden: the axes that count from it stay where it is.
-    pub(crate) fn keep_axes_at_visor(&mut self, k: usize) {
-        let at = [self.main_cursor, self.aux_cursor, self.v3_cursor][k];
-        for a in self.axes.iter_mut().filter(|a| a.zero == AxisZero::Visor(k)) {
-            a.at = at;
+    /// Where visor `k` is, or while it is not shown, was last ([`Doc::visor_last`]): what an axis with that zero counts from.
+    fn visor_place(&self, k: usize) -> usize {
+        if self.v_shown[k] { self.cursor(k) } else { self.visor_last[k].unwrap_or(self.cursor(k)) }
+    }
+
+    /// Visor `k` is about to be hidden: its place is kept for the axes that count from it.
+    pub(crate) fn keep_visor_place(&mut self, k: usize) {
+        self.visor_last[k] = Some(self.cursor(k));
+    }
+
+    /// The place of a visor of zero `zero` as the settings have it: taken when this document has none for that visor.
+    pub(crate) fn visor_place_read(&mut self, zero: AxisZero, sample: usize) {
+        if let AxisZero::Visor(k) = zero {
+            if !self.v_shown[k] {
+                self.visor_last[k].get_or_insert(sample);
+            }
         }
     }
 
-    /// The sample axis `a` is saved with: its visor's place now.
+    /// The sample axis `a` is saved with: its visor's place now, 0 for another zero.
     pub(crate) fn axis_at(&self, a: &TimeAxis) -> usize {
         match a.zero {
-            AxisZero::Visor(k) => self.visor_or(k, a.at),
-            _ => a.at,
+            AxisZero::Visor(k) => self.visor_place(k),
+            _ => 0,
         }
     }
 
     /// Axis `id` counts from `zero`.
     pub fn set_axis_zero(&mut self, id: u32, zero: AxisZero) {
-        let cursors = [self.main_cursor, self.aux_cursor, self.v3_cursor];
-        if let Some(a) = self.axis_mut(id).filter(|a| a.zero != zero) {
+        if let Some(a) = self.axis_mut(id) {
             a.zero = zero;
-            if let AxisZero::Visor(k) = zero {
-                a.at = cursors[k];
-            }
+        }
+        // From now on this visor has a place of its own here, whatever settings are loaded.
+        if let AxisZero::Visor(k) = zero {
+            let at = self.visor_place(k);
+            self.visor_last[k].get_or_insert(at);
         }
     }
 
@@ -266,7 +275,7 @@ impl Doc {
         let nd = self.osc.digital.len();
         let last = self.axes.iter().filter_map(|a| if let AxisPlace::Discrete { order, .. } = a.place { Some(order) } else { None }).max().map_or(0, |o| o + 1);
         let place = if nd == 0 { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
-        self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, at: 0, place, visible: true });
+        self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, place, visible: true });
         self.set_axis_zero(id, zero);
         if let Some(slot) = slot {
             self.move_lanes(&[ChanKey::Axis(id)], slot);
@@ -563,6 +572,30 @@ mod tests {
         d.toggle_vizir(1, 1000.0, 100.0);
         app.undo();
         assert_eq!((zero(doc(&app)), doc(&app).axes.len()), (60.0, 1));
+    }
+
+    /// An undo brings back an axis that counts from a visor where the visor was last shown, not where it was when the step
+    /// was made: the zero changed, the axis deleted, and the visor moved once more after that.
+    #[test]
+    fn an_undone_axis_counts_from_where_its_visor_was_last_shown() {
+        let steps: [fn(&mut Doc, u32); 2] = [|d, id| d.set_axis_zero(id, AxisZero::Start), |d, id| d.delete_axis(id)];
+        for step in steps {
+            for last in [50, 70] {
+                let mut app = app();
+                let d = app.active_doc_mut().unwrap();
+                (d.aux_cursor, d.v_shown[1]) = (10, true);
+                let id = d.add_axis("t", TimeUnit::Milli, AxisZero::Visor(1), false);
+                d.aux_cursor = 50;
+                app.axis_step(0, |d| step(d, id));
+                let d = app.active_doc_mut().unwrap();
+                d.aux_cursor = last;
+                d.toggle_vizir(1, 1000.0, 100.0);
+                assert!(!d.v_shown[1]);
+                app.undo();
+                let d = doc(&app);
+                assert_eq!(d.axis_origin(d.axis(id).unwrap()).map(|o| o.sample), Some(last as f64));
+            }
+        }
     }
 
     #[test]
