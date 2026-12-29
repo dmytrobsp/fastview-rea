@@ -464,7 +464,7 @@ fn window_dump() {
     // `axis`: added time axes below the second analog lane (from the record's start) and among the discrete rows (from
     // visor 1, on sample 40), with `FV_WINDOW_AXIS_ZERO=0..4` the zero of the first one (`AxisZero::code`), the trigger 25.5 ms
     // after the start; `axismenu`: the first one's menu at (`FV_WINDOW_MENU=x,y`); `axisrename`: its rename dialog;
-    // `axispage`: the page that adds one.
+    // `axispage`: the page that adds one; `axischannels`: the «Канали» window.
     if let Some(axis) = std::env::var("FV_WINDOW_STATE").ok().filter(|s| s.starts_with("axis")) {
         use crate::app::{ChanKey, TimeUnit};
         use crate::timeaxis::AxisZero;
@@ -501,6 +501,7 @@ fn window_dump() {
                 app.lane_menu_serial += 1;
                 app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Axis(id) });
             }
+            "axischannels" => app.dispatch(C::ChannelsDialog),
             "axisrename" => app.dlg.axis_name = Some(crate::axis_page::AxisNameDlg { doc, id, text: i18n::tr("axis-default-name"), fresh: true }),
             "axispage" => {
                 app.dispatch(C::QuickAnalysis);

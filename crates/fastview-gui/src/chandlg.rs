@@ -2121,6 +2121,34 @@ mod ui_tests {
         assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
     }
 
+    /// #357: an added time axis has a row of its own after the channels, with its name; a click on its box in the
+    /// oscillogram's column hides it and shows it again, an undo step each; the other columns, the column's header and a
+    /// click on its name change nothing.
+    #[test]
+    fn an_added_time_axis_is_listed_with_its_visibility_box() {
+        use crate::timeaxis::AxisZero;
+        let mut h = Harness::new();
+        let id = h.app.docs[0].add_axis("Axis", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = dlg_rows(&h.app.docs[0]).len() - 1;
+        assert_eq!(dlg_rows(&h.app.docs[0])[row], DlgRow::Axis(id));
+        assert!(!rows(&h.app.docs[0]).contains(&ChanKey::Axis(id)), "it is no channel");
+        for (on, steps) in [(false, 1), (true, 2)] {
+            h.click(ch_cell(h.ch_origin(), Some(row), 1));
+            assert_eq!((h.app.docs[0].axes[0].visible, h.app.docs[0].undo.len()), (on, steps));
+        }
+        for c in [0, 2, 5, 6, CURVE_COLOR_COL, NAME_COLOR_COL] {
+            h.click(ch_cell(h.ch_origin(), Some(row), c));
+        }
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        let d = &h.app.docs[0];
+        assert!(d.axes[0].visible && d.undo.len() == 2 && h.app.slots.color_dialog.is_none() && h.app.dlg.alerts.is_empty());
+        assert!(h.app.dlg.channels.as_ref().is_some_and(|c| c.rename.is_none()));
+    }
+
     /// Round 2 (the maintainer): the name-colour column (9) shows each channel's name colour; a click opens the colour
     /// dialog on that channel's colour, and its OK recolours that one name only (whatever is selected), one undo
     /// step; a header click opens nothing.
