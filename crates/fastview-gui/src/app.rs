@@ -3547,9 +3547,9 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No recompute of formulas, and no modified mark but two, for what the change watch does not see: when
-    /// the record comment is then not the one last saved (a paste saved and undone, #519), and when the step undid or
-    /// redid a merge (#537).
+    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
+    /// last saved (a paste saved and undone, #519), which the change watch does not see. A merge goes and comes with its
+    /// paste's comment, so its undo and redo are marked too (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
@@ -3580,7 +3580,6 @@ impl App {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
                 let before = d.chan_names();
-                d.set.modified |= d.rec_changed != snap.rec_changed;
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
