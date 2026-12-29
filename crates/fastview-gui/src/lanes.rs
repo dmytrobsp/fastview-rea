@@ -3906,7 +3906,7 @@ mod menu_tests {
     #[test]
     fn left_press_places_v1_and_grabbing_it_drags_without_panning() {
         let mut h = Harness::new();
-        assert!(!h.doc().v_shown[0], "a new document shows no визир");
+        assert!(!h.doc().v_shown[0], "a new document shows no візир");
         let y = h.row(0).y;
         h.button(Pos2::new(500.0, y), egui::PointerButton::Primary);
         assert!(h.doc().v_shown[0] && h.doc().v1_placed, "placed");
@@ -5949,7 +5949,7 @@ mod menu_tests {
         let before = h.doc().comments[0].kind.clone();
         drag(&mut h, at(600.0), at(500.0));
         assert_eq!(h.doc().comments[0].kind, before, "a locked line stays");
-        assert!(!h.doc().v_shown[0], "no визир under a selected element");
+        assert!(!h.doc().v_shown[0], "no візир under a selected element");
         // Unlocked with its text hidden: the end still drags.
         let d = h.app.active_doc_mut().unwrap();
         d.comments[0].locked = false;
@@ -8776,7 +8776,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(0.0, 20.0));
         release(&mut h, from + Vec2::new(0.0, 20.0));
         assert_eq!(heights(&h)[1], before[1] + 20.0);
-        assert!(!h.doc().v_shown[0], "no визир was placed by the press");
+        assert!(!h.doc().v_shown[0], "no візир was placed by the press");
     }
 
     #[test]

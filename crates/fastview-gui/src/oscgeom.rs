@@ -676,7 +676,7 @@ mod tests {
         assert_eq!(zoom_out(0.5, 0.0625, 200, Some(300)), (0.25, 100));
         assert_eq!(zoom_in(1.0, 100, Some(300)), (1.0, 100), "never above 25 px/sample");
         assert_eq!(zoom_out(0.0625, 0.0625, 100, Some(300)), (0.0625, 100), "never below fit");
-        assert_eq!(zoom_in(0.25, 100, None), (0.5, 100), "no визир: left edge stays");
+        assert_eq!(zoom_in(0.25, 100, None), (0.5, 100), "no візир: left edge stays");
     }
 
     #[test]

@@ -274,8 +274,8 @@ fn window_dump() {
         }
         app.dispatch(app::Command::HdrComment);
         if let Some(e) = app.dlg.hdr_edit.as_mut() {
-            e.text = "Строка первая
-строка вторая".into();
+            e.text = "Перший рядок
+другий рядок".into();
         }
     }
     // `commentdlg`: the same, with the first element's text dialog open.
@@ -292,7 +292,7 @@ fn window_dump() {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
             app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
-вторая строка".into() });
+другий рядок".into() });
         }
     }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
