@@ -1579,6 +1579,8 @@ record-local-time = Місцевий час
 # File errors.
 error-bad-file-format = Неправильний формат файлу
 error-cff-revision = У форматі .cff можна зберігати лише осцилограми стандарту COMTRADE'13 і новіші
+# A failed save: $error is the system's reason; the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept = { $error } Файл { $name } не вдалося повернути. Його попередні відліки збережено поруч, у файлі { $kept }
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

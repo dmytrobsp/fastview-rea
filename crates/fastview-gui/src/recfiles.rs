@@ -1,13 +1,21 @@
 //! Writing the files of a record (`.cfg` with its `.dat`, `.cff`) so that a failure leaves the ones there as they were
 //! (#537).
 
-use std::io::{ErrorKind, Result, Write};
+use std::io::{Error, ErrorKind, Result, Write};
 use std::path::{Path, PathBuf};
+use std::time::{Duration, Instant};
+use tempfile::TempPath;
+
+/// How long another program (a virus scanner, an indexer) that holds a file is waited for: at the replacement, and
+/// longer when an old file has to go back.
+const REPLACE: Duration = Duration::from_millis(500);
+const PUT_BACK: Duration = Duration::from_millis(2000);
 
 /// Writes `files`, all of them or none. Each is written whole to a temporary file in its folder first; then they take
 /// the places in the order given, the files there before set aside until the last one is in, and put back when one
 /// cannot be placed. So the disk has to hold the old and the new ones together, and the folder to take a new file.
-/// A `.dat` goes before its `.cfg`: a `.cfg` is never there without samples.
+/// A `.dat` goes before its `.cfg`: a `.cfg` is never there without samples. An old file that cannot go back stays
+/// beside the record, and the error names it.
 ///
 /// A file replaced is a new one: it keeps its Unix permissions, not its owner, creation time, Windows attributes or an
 /// access list of its own (it gets the folder's), and another hard link to it stays the old file. A symbolic link stays,
@@ -15,14 +23,14 @@ use std::path::{Path, PathBuf};
 pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
     let mut new = Vec::new();
     for (file, bytes) in files {
-        let file = std::fs::canonicalize(file).unwrap_or_else(|_| file.clone());
+        let file = full(file);
         // A rename asks for no right to write the file it replaces, a read-only one on Unix for instance.
         let old = match std::fs::OpenOptions::new().write(true).open(&file) {
             Ok(f) => Some(f.metadata()?.permissions()),
             Err(e) if e.kind() == ErrorKind::NotFound => None,
             Err(e) => return Err(e),
         };
-        let mut t = beside(&file)?;
+        let mut t = beside(&file, ".castor-")?;
         t.write_all(bytes)?;
         t.as_file().sync_all()?;
         #[cfg(unix)]
@@ -33,47 +41,94 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
         new.push((t.into_temp_path(), file, old.is_some()));
     }
     let mut placed = Vec::new();
-    let done = place(new, &mut placed);
-    if done.is_err() {
-        for (file, old) in placed.into_iter().rev() {
-            match old {
-                Some(old) if std::fs::rename(&old, &file).is_ok() => {}
-                // It cannot go back: kept under its temporary name.
-                Some(old) => drop(old.keep()),
-                None => drop(std::fs::remove_file(&file)),
+    match place(new, &mut placed) {
+        Ok(()) => {
+            for old in placed.iter().filter_map(|(_, old)| old.as_ref()) {
+                let _ = patiently(REPLACE, || std::fs::remove_file(old));
             }
+            Ok(())
         }
+        Err(e) => Err(placed.into_iter().rev().fold(e, |e, (file, old)| match old {
+            Some(old) => match patiently(PUT_BACK, || std::fs::rename(&old, &file)) {
+                Ok(()) => e,
+                Err(_) => {
+                    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                    let args = [("error", e.to_string().into()), ("name", name(&file).into()), ("kept", name(&old).into())];
+                    Error::new(e.kind(), crate::i18n::tr_args("error-old-file-kept", &args))
+                }
+            },
+            None => {
+                let _ = patiently(PUT_BACK, || std::fs::remove_file(&file));
+                e
+            }
+        })),
     }
-    done
 }
 
-/// Moves the new files to their places; `placed` gets each place begun, with the file that was there.
-fn place(new: Vec<(tempfile::TempPath, PathBuf, bool)>, placed: &mut Vec<(PathBuf, Option<tempfile::TempPath>)>) -> Result<()> {
+/// Moves the new files to their places; `placed` gets each place begun, with where the file that was there is now: only
+/// [`write_all`] deletes that one.
+fn place(new: Vec<(TempPath, PathBuf, bool)>, placed: &mut Vec<(PathBuf, Option<PathBuf>)>) -> Result<()> {
     let last = new.len().saturating_sub(1);
     for (i, (t, file, there)) in new.into_iter().enumerate() {
+        let set_aside = there && i < last;
         // The last one replaces the file there in one step: nothing after it can fail.
-        if i < last {
-            let old = match there {
-                true => {
-                    let old = beside(&file)?.into_temp_path();
-                    std::fs::rename(&file, &old)?;
-                    Some(old)
-                }
-                false => None,
-            };
-            placed.push((file.clone(), old));
+        if set_aside {
+            let mut old = beside(&file, &old_prefix(&file))?.into_temp_path();
+            patiently(REPLACE, || std::fs::rename(&file, &old))?;
+            old.disable_cleanup(true);
+            placed.push((file.clone(), Some(old.to_path_buf())));
         }
-        t.persist(&file).map_err(|e| e.error)?;
+        // Not `persist`: it refuses to replace a file another program has open, however that one shares it. `keep` takes
+        // the mark of a temporary file off.
+        let t = t.keep().map_err(|e| e.error)?;
+        if let Err(e) = patiently(REPLACE, || std::fs::rename(&t, &file)) {
+            let _ = std::fs::remove_file(&t);
+            return Err(e);
+        }
+        if !there {
+            placed.push((file, None));
+        }
     }
     Ok(())
 }
 
+/// Runs `f` until it succeeds, for `time` at most; elsewhere than on Windows once, as a file in use is no hindrance.
+fn patiently(time: Duration, mut f: impl FnMut() -> Result<()>) -> Result<()> {
+    let start = Instant::now();
+    loop {
+        match f() {
+            Err(_) if cfg!(windows) && start.elapsed() < time => std::thread::sleep(Duration::from_millis(20)),
+            r => return r,
+        }
+    }
+}
+
+/// `file` with its links followed, in the form that Windows takes at any length; one not there yet by its folder.
+fn full(file: &Path) -> PathBuf {
+    std::fs::canonicalize(file).unwrap_or_else(|_| match file.file_name() {
+        Some(name) => std::fs::canonicalize(folder(file)).map_or_else(|_| file.to_path_buf(), |d| d.join(name)),
+        None => file.to_path_buf(),
+    })
+}
+
+fn folder(file: &Path) -> &Path {
+    file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new("."))
+}
+
+/// What the name of `file` set aside begins with (`rec.dat.castor-old-`): it says what the file is should it stay there
+/// after a crash. A name near the 255 bytes a file system takes is cut.
+fn old_prefix(file: &Path) -> String {
+    let name = file.file_name().unwrap_or_default().to_string_lossy();
+    let end = (0..=name.len().min(200)).rev().find(|&i| name.is_char_boundary(i)).unwrap_or(0);
+    format!("{}.castor-old-", &name[..end])
+}
+
 /// A new temporary file in the folder of `file`, deleted when dropped.
-fn beside(file: &Path) -> Result<tempfile::NamedTempFile> {
+fn beside(file: &Path, prefix: &str) -> Result<tempfile::NamedTempFile> {
     let mut b = tempfile::Builder::new();
     #[cfg(unix)]
     b.permissions(std::os::unix::fs::PermissionsExt::from_mode(0o666)); // less the umask, as any new file
-    b.prefix(".castor-").tempfile_in(file.parent().filter(|p| !p.as_os_str().is_empty()).unwrap_or(Path::new(".")))
+    b.prefix(prefix).tempfile_in(folder(file))
 }
 
 #[cfg(test)]
@@ -139,6 +194,113 @@ mod tests {
             assert_eq!(std::fs::read(&files[1].0).unwrap(), b"old cfg");
             assert_eq!(std::fs::read(&files[0].0).ok().as_deref(), old.then_some(&b"old dat"[..]));
             assert_eq!(names(dir.path()).len(), 1 + usize::from(old), "{:?}", names(dir.path()));
+        }
+    }
+
+    /// Opens `file` for reading as a scanner may: shared for reading and writing, not for deleting.
+    #[cfg(windows)]
+    fn hold(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(3).open(file).unwrap()
+    }
+
+    /// Holds `file` from the moment it has the new samples, for `ms` milliseconds or until told to stop.
+    #[cfg(windows)]
+    fn hold_once_new(file: &Path, ms: u64, stop: std::sync::mpsc::Receiver<()>) -> std::thread::JoinHandle<()> {
+        let file = file.to_path_buf();
+        std::thread::spawn(move || {
+            for _ in 0..5000 {
+                if std::fs::read(&file).is_ok_and(|b| b == b"new dat") {
+                    let _held = hold(&file);
+                    let _ = stop.recv_timeout(Duration::from_millis(ms));
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            panic!("the new samples were never there");
+        })
+    }
+
+    /// The `.cfg` cannot be replaced, and another program opened the new `.dat` meanwhile, so that the old one cannot go
+    /// back at once: it goes back when that program is done, and otherwise it is kept, and the error names it.
+    #[cfg(windows)]
+    #[test]
+    fn the_old_samples_are_put_back_or_named() {
+        for (ms, back) in [(700, true), (60_000, false)] {
+            let dir = tempfile::tempdir().unwrap();
+            let files = pair(dir.path());
+            std::fs::write(&files[0].0, "old dat").unwrap();
+            std::fs::write(&files[1].0, "old cfg").unwrap();
+            let held = hold(&files[1].0);
+            let (stop, stopped) = std::sync::mpsc::channel();
+            let scanner = hold_once_new(&files[0].0, ms, stopped);
+            let error = write_all(&files).unwrap_err().to_string();
+            assert_eq!(std::fs::read(&files[1].0).unwrap(), b"old cfg");
+            let kept: Vec<String> = names(dir.path()).into_iter().filter(|n| n != "r.dat" && n != "r.cfg").collect();
+            if back {
+                assert_eq!(std::fs::read(&files[0].0).unwrap(), b"old dat", "{error}");
+                assert!(kept.is_empty(), "{kept:?}");
+            } else {
+                assert_eq!(kept.len(), 1, "{kept:?}");
+                assert!(kept[0].starts_with("r.dat.castor-old-"), "{kept:?}");
+                assert_eq!(std::fs::read(dir.path().join(&kept[0])).unwrap(), b"old dat");
+                assert!(error.contains(&kept[0]) && error.contains("r.dat"), "{error}");
+            }
+            let _ = stop.send(());
+            scanner.join().unwrap();
+            drop(held);
+        }
+    }
+
+    /// A program that has the files open and shares them for everything does not stop the save.
+    #[test]
+    fn files_open_elsewhere_and_shared_are_replaced() {
+        let dir = tempfile::tempdir().unwrap();
+        let files = pair(dir.path());
+        for (f, _) in &files {
+            std::fs::write(f, "old").unwrap();
+        }
+        let _open: Vec<_> = files.iter().map(|(f, _)| std::fs::File::open(f).unwrap()).collect();
+        write_all(&files).unwrap();
+        for (f, b) in &files {
+            assert_eq!(&std::fs::read(f).unwrap(), b);
+        }
+    }
+
+    /// Paths longer than Windows' 260 characters, of Latin and other letters: new files, then over them. The temporary
+    /// names are longer than the record's, so the lengths just below count too; and a file name near its own limit.
+    #[test]
+    fn long_paths_are_written() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = std::fs::canonicalize(dir.path()).unwrap();
+        let len = |p: &Path| p.to_str().unwrap().trim_start_matches(r"\\?\").chars().count();
+        for letter in ["a", "ї"] {
+            for n in [245, 250, 258, 262, 300] {
+                // Folders of up to 60 letters that leave the place for a short file name.
+                let mut at = root.join(format!("{n}"));
+                while n - len(&at) - "/r.cfg".len() > 0 {
+                    // Never a rest of one: a folder takes a separator and a letter at least.
+                    let rest = n - len(&at) - "/r.cfg".len() - 1;
+                    at.push(letter.repeat(if rest == 61 { 59 } else { rest.min(60) }));
+                }
+                std::fs::create_dir_all(&at).unwrap();
+                // As the program has them: without the prefix `canonicalize` gives on Windows.
+                let at = PathBuf::from(at.to_str().unwrap().trim_start_matches(r"\\?\"));
+                let files = pair(&at);
+                assert_eq!(len(&files[1].0), n);
+                for round in ["new", "over"] {
+                    write_all(&files).unwrap_or_else(|e| panic!("{letter} {n} {round}: {e}"));
+                    for (f, b) in &files {
+                        assert_eq!(&std::fs::read(f).unwrap(), b);
+                    }
+                    assert_eq!(names(&at).len(), 2);
+                }
+            }
+        }
+        // 245 bytes of name: the old file's temporary name has to be cut.
+        let files = ["dat", "cfg"].map(|e| (dir.path().join(format!("{}.{e}", "a".repeat(241))), e.as_bytes().to_vec()));
+        for _ in 0..2 {
+            write_all(&files).unwrap();
         }
     }
 
