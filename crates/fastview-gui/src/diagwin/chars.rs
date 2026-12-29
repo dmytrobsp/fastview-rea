@@ -3,8 +3,8 @@
 //! kept in the program's settings, so that the panes keep their widths when the records are switched.
 //!
 //! In a window of its own the panel always stands in the side panel. A docked pane shows it with the toggle at the right
-//! end of the toolbar ([`super::Act::Characteristics`]), [`docking::CHARS_W`] wide; at the left and right edges the pane grows by
-//! as much ([`docking::Growth`], `App::dock_container`).
+//! end of the toolbar ([`super::Act::Characteristics`]), [`crate::docking::CHARS_W`] wide; at the left and right edges the pane grows by
+//! as much ([`crate::docking::Growth`], `App::dock_container`).
 
 use super::droplist::{self, List, Mark, Row};
 use super::{icons, Look, Sample};

@@ -224,7 +224,7 @@ fn it_leaves_the_documents_their_least_width() {
         assert!((rect(&w, C).width() - (grown - 120.0)).abs() <= 1.0, "{own}: it stays");
     }
     // A small window: no 420 in what the documents leave.
-    let mut w = alone(Edge::Right, 300.0);
+    let mut w = alone(Edge::Right, 320.0);
     w.size = Vec2::new(600.0, 700.0);
     w.idle(3);
     let before = rect(&w, C);
@@ -234,13 +234,13 @@ fn it_leaves_the_documents_their_least_width() {
     w.size = Vec2::new(1320.0, 860.0);
     w.idle(3);
     toggle(&mut w, C);
-    assert_eq!(rect(&w, C).width(), 600.0);
+    assert_eq!(rect(&w, C).width(), 620.0);
     w.size = Vec2::new(600.0, 700.0);
     w.idle(3);
-    assert_eq!((rect(&w, C).width(), grid(&w, C), w.app.dock.docks[C].extent), (300.0, None, Some(300.0)));
+    assert_eq!((rect(&w, C).width(), grid(&w, C), w.app.dock.docks[C].extent), (320.0, None, Some(320.0)));
     w.size = Vec2::new(1320.0, 860.0);
     w.idle(3);
-    assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (600.0, Some(300.0)));
+    assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (620.0, Some(320.0)));
 }
 
 /// Two planes at both sides: each grows, the documents keep their least width.
