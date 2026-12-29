@@ -758,7 +758,7 @@ impl App {
     /// (`merge-pasted-name`) and, while that is taken, "(2)",
     /// "(3)"… without a space,
     /// rewrite the record comment as the merged-record summary and show the
-    /// merge bar.
+    /// merge bar. A clipboard document without channels does nothing (#522).
     pub fn paste_channels_for_merge(&mut self) {
         let Some(ai) = self.active else { return };
         if has_pending_paste(&self.docs[ai]) {
@@ -766,6 +766,9 @@ impl App {
         }
         let Some(text) = self.clip.get() else { return };
         let rec = ClipRecord::parse(&text).unwrap_or_default();
+        if rec.channels.is_empty() {
+            return;
+        }
         self.snapshot_undo();
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
@@ -1387,6 +1390,33 @@ mod tests {
         assert_eq!(d.chans.len(), d.osc.analog.len());
         assert!(d.osc.analog.iter().all(|c| c.samples.len() == d.osc.time.len()));
         assert!(app.merge.is_none(), "the bar is hidden");
+    }
+
+    /// #522: a clipboard document that holds no channels (none in it, or a text that is no document) is not pasted:
+    /// the record with its comment, selection and modified mark, both histories and the merge bar stay as they were.
+    #[test]
+    fn a_clipboard_without_channels_pastes_nothing() {
+        let empty = ClipRecord { title: "other.cfg".into(), hdr_file: "a comment".into(), valid: true, ..Default::default() }.to_text();
+        assert!(ClipRecord::parse(&empty).is_some_and(|r| r.channels.is_empty()));
+        for text in [empty.as_str(), "not a document"] {
+            let mut app = demo_app();
+            let d = app.active_doc_mut().unwrap();
+            d.hdr = Some("own".into());
+            d.selection = [ChanKey::Analog(1)].into();
+            // A step to redo, which a new step would clear.
+            app.snapshot_undo();
+            app.undo();
+            let seen = |app: &App| {
+                let d = app.active_doc().unwrap();
+                (d.hdr.clone(), d.hdr_pasted, d.selection.clone(), d.set.modified, d.computed.len(), d.undo.len(), d.redo.len())
+            };
+            let before = seen(&app);
+            assert_eq!((before.5, before.6), (0, 1));
+            assert!(app.clip.put(Some(text), None) && app.clip.available());
+            app.dispatch(Command::Paste);
+            assert_eq!(seen(&app), before, "{text}");
+            assert!(app.merge.is_none(), "{text}: no merge bar");
+        }
     }
 
     /// A pasted lane dropped on the frequency and the vector pane keeps
