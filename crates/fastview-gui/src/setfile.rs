@@ -1645,7 +1645,7 @@ impl App {
 
 /// The document's settings as one side of a settings load (#478, [`crate::app::UndoStep::Settings`]): the settings
 /// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the review
-/// elements the load dropped with its formula channels), the lanes' heights and places, the panel width, the view's
+/// elements the load dropped with its formula channels), the lanes' heights, places and limits, the panel width, the view's
 /// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
 /// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
 /// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.

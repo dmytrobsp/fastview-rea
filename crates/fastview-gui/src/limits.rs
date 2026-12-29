@@ -414,4 +414,39 @@ mod tests {
         assert_eq!(lane(d), (1.0, 2.0), "the limits are the lane's");
         assert!(d.limits_selected(), "a member of the selected channel's lane has them");
     }
+
+    /// Undoing something else leaves the limits: a record step, a lane-height step, and a step on another lane, each
+    /// with limits set or dropped outside the history since. A formula channel's go with their own step.
+    #[test]
+    fn undoing_something_else_leaves_the_limits() {
+        let mut app = demo_app();
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let (a, b, x) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0));
+        let serial = app.active_doc().unwrap().serial;
+        let now = |app: &App| [a, b, x].map(|k| app.active_doc().unwrap().shown_window(k));
+        let (l, m) = (Some((-10.0, 30.0)), Some((1.0, 2.0)));
+        // A lane height, then limits outside the history; then a record step over them.
+        app.lane_step(serial, |d| d.set_lane_heights(&[vec![a], vec![x]], 150.0));
+        app.active_doc_mut().unwrap().set_shown_window(a, -10.0, 30.0);
+        app.active_doc_mut().unwrap().set_shown_window(x, 1.0, 2.0);
+        app.snapshot_undo();
+        app.active_doc_mut().unwrap().set_shown_window(b, 1.0, 2.0);
+        app.dispatch(Command::Undo);
+        assert_eq!(now(&app), [l, m, m], "a record step undone");
+        app.dispatch(Command::Undo);
+        assert_eq!(now(&app), [l, m, m], "the lane heights undone");
+        assert!(app.active_doc().unwrap().chans[0].height.is_none());
+        app.dispatch(Command::Redo);
+        app.dispatch(Command::Redo);
+        assert_eq!(now(&app), [l, m, m], "both redone");
+        app.lane_step(serial, |d| {
+            d.set_shown_window(x, 5.0, 6.0);
+        });
+        app.dispatch(Command::SetPrimaryValues(true));
+        app.dispatch(Command::SetPrimaryValues(false));
+        app.dispatch(Command::Undo);
+        assert_eq!(now(&app), [l, m, m], "the formula channel's limits undone");
+        app.dispatch(Command::Redo);
+        assert_eq!(now(&app), [l, m, Some((5.0, 6.0))], "and redone");
+    }
 }

@@ -2102,7 +2102,8 @@ impl App {
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
             Act::WindowZoom(chan, a, b) => {
-                d.apply_window_zoom(chan, a, b);
+                let serial = d.serial;
+                self.lane_step(serial, |d| d.apply_window_zoom(chan, a, b));
                 self.drags.rect_zoom = RectZoom::Off;
             }
             Act::MoveComment(i, part, k, under) => {
@@ -6982,6 +6983,13 @@ mod menu_tests {
         let span = full.1 - full.0;
         assert!((w.hi - (full.1 - 0.25 * span)).abs() < 1e-6 * span.abs().max(1.0));
         assert!((w.lo - (full.0 + 0.5 * span)).abs() < 1e-6 * span.abs().max(1.0));
+        // The zoom is an undo step of its own.
+        let ranges = |h: &Harness| h.doc().chans.iter().map(|c| c.window).collect::<Vec<_>>();
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.dispatch(Command::Undo);
+        assert!(ranges(&h).iter().all(Option::is_none), "undone");
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].window, Some(w), "redone");
         h.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         h.app.dispatch(Command::ResetZoom);
         assert!(h.doc().chans[0].window.is_none());

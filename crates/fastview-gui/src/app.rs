@@ -1875,7 +1875,7 @@ pub struct DigFlags {
 pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
-    /// A change of the lanes' heights or places, of the document's lane height or of the panel's width (#394).
+    /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394).
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
@@ -1894,7 +1894,7 @@ impl UndoStep {
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights and places are the lane
+/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights, places and limits are the lane
 /// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
 /// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
 /// dropped with its channel comes back with this one (#414).
@@ -2829,7 +2829,7 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {
                     self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
@@ -3479,7 +3479,7 @@ impl App {
             None => BTreeSet::new(),
         };
         let kept_go = sweep == Some(true) && !formulas.is_empty();
-        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        // The lanes' heights, places and limits change by lane steps only: a record step does not take them back.
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
@@ -3528,8 +3528,8 @@ impl App {
         }
     }
 
-    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
-    /// place (#394).
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height,
+    /// place or display limits (#394, #533).
     pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
         let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
         let before = d.lane_view_state();
@@ -3553,7 +3553,7 @@ impl App {
     /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
-    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
+    /// A lane step gives its lanes their heights, places and limits from before it, a panel step the panel its width, a height
     /// step the document its lane height (#394).
     pub fn undo(&mut self) {
         self.step_history(true);
