@@ -558,6 +558,15 @@ fn the_sliders_move_a_zoomed_plane() {
     r.frame(vec![event::primary(from + vec2(0.0, 900.0), false)]);
     let v = r.view();
     assert!(v.oy < -10 && oy == 2 && v.thumb[1] == Some(m), "{v:?}");
+    // The right button's drag from a slider onto the plane draws no zoom rectangle; one from the plane's margin does.
+    for (from, zooms) in [(pos2(frame.right() + 8.0, frame.top() + 40.0), false), (pos2(frame.right() + 2.0, frame.top() + 40.0), true)] {
+        let (before, to) = (r.view(), frame.center());
+        r.frame(vec![Event::PointerMoved(from)]);
+        r.frame(vec![event::button(from, PointerButton::Secondary, true)]);
+        r.frame(vec![Event::PointerMoved(to)]);
+        r.frame(vec![event::button(to, PointerButton::Secondary, false)]);
+        assert_eq!(r.view() != before, zooms, "from {from:?}");
+    }
 }
 
 /// Without a record the channels, the visors, the values, «Між візирами» and «Назви» are disabled; the plane shows its
