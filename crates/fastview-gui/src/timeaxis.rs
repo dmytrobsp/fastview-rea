@@ -292,8 +292,7 @@ impl Doc {
     /// Takes the axis `id` away.
     pub fn delete_axis(&mut self, id: u32) {
         self.axes.retain(|a| a.id != id);
-        self.selection.remove(&ChanKey::Axis(id));
-        self.sel_anchor = self.sel_anchor.filter(|k| *k != ChanKey::Axis(id));
+        self.deselect(ChanKey::Axis(id));
     }
 
     /// Axis `id` shown or not; a hidden one leaves the selection.
@@ -302,7 +301,7 @@ impl Doc {
             a.visible = on;
         }
         if !on {
-            self.selection.remove(&ChanKey::Axis(id));
+            self.deselect(ChanKey::Axis(id));
         }
     }
 
@@ -371,9 +370,10 @@ impl App {
 
 /// [`App::axis_step`] on the document itself.
 pub(crate) fn axis_step(d: &mut Doc, change: impl FnOnce(&mut Doc)) {
-    let (before, axes) = (App::snapshot_of_doc(d), d.axes.clone());
+    let (mut before, axes, order) = (App::snapshot_of_doc(d), d.axes.clone(), d.lane_orders());
     change(d);
     if d.axes != axes {
+        before.places = d.lane_orders() != order;
         App::push_undo(d, before);
     }
 }
@@ -762,6 +762,48 @@ mod tests {
         let n = doc(&app).undo.len();
         app.axis_step(0, |d| d.show_axis(id, false));
         assert_eq!(doc(&app).undo.len(), n);
+    }
+
+    /// An axis added below an analog lane gives every lane a place number; the undo takes them back with it, so that nothing
+    /// of a change taken back is saved, and the redo gives them again.
+    #[test]
+    fn undoing_an_added_axis_takes_the_places_it_gave_the_lanes() {
+        let mut app = app();
+        app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        let order = |app: &App| {
+            let d = doc(app);
+            d.chans.iter().map(|c| c.order).chain(d.computed.iter().map(|c| c.order)).collect::<Vec<_>>()
+        };
+        let none = order(&app);
+        assert!(none.iter().all(Option::is_none));
+        app.axis_step(0, |d| {
+            d.add_axis("x", TimeUnit::Milli, AxisZero::Start, true);
+        });
+        let (given, rows) = (order(&app), keys(&app));
+        assert!(given.iter().all(Option::is_some));
+        for _ in 0..2 {
+            app.undo();
+            assert_eq!(order(&app), none);
+            app.redo();
+            assert_eq!((order(&app), keys(&app)), (given.clone(), rows.clone()));
+        }
+    }
+
+    /// A row that is hidden is no start of a range either: Shift+click after it does not look for it.
+    #[test]
+    fn a_hidden_row_is_no_anchor_of_a_range() {
+        let mut app = app();
+        let d = app.active_doc_mut().unwrap();
+        let id = d.add_axis("x", TimeUnit::Milli, AxisZero::Start, false);
+        d.sel_anchor = Some(ChanKey::Axis(id));
+        d.show_axis(id, false);
+        assert_eq!(d.sel_anchor, None);
+        d.sel_anchor = Some(ChanKey::Digital(0));
+        d.hide_set(crate::lanecmd::HideKind::Analog, true);
+        assert_eq!(d.sel_anchor, Some(ChanKey::Digital(0)), "another row's stays");
+        d.hide_set(crate::lanecmd::HideKind::Digital, true);
+        assert_eq!(d.sel_anchor, None);
     }
 
     /// A move stays when a record step made before or after it is undone, as a lane's.

@@ -95,6 +95,12 @@ impl Doc {
         self.selection.iter().any(|k| k.is_channel())
     }
 
+    /// Row `k` leaves the selection, as it is hidden or gone; a range starts from it no more either.
+    pub(crate) fn deselect(&mut self, k: ChanKey) {
+        self.selection.remove(&k);
+        self.sel_anchor = self.sel_anchor.filter(|a| *a != k);
+    }
+
     /// Selected analog channels, in index order.
     pub fn selected_analog(&self) -> Vec<usize> {
         self.selection
@@ -378,7 +384,7 @@ impl Doc {
                 ChanKey::Computed(j) => self.computed[j].visible = false,
                 ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
-            self.selection.remove(&k);
+            self.deselect(k);
         }
     }
 

@@ -97,7 +97,7 @@ impl Doc {
             ChanKey::Axis(_) => return,
         }
         if !on {
-            self.selection.remove(&k);
+            self.deselect(k);
         }
     }
 

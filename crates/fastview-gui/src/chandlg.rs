@@ -286,14 +286,14 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                     ChanKey::Computed(j) => doc.computed[j].visible = false,
                     ChanKey::Digital(_) | ChanKey::Axis(_) => {}
                 }
-                doc.selection.remove(&m);
+                doc.deselect(m);
             }
         }
         (ChanKey::Analog(i), 1) => doc.chans[i].visible = true,
         (ChanKey::Computed(j), 1) => {
             doc.computed[j].visible = v;
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Digital(k), 1) => {
@@ -301,7 +301,7 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                 *f = v;
             }
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Analog(i), 2) => doc.chans[i].on_freq = v,
@@ -381,7 +381,7 @@ pub fn toggle_column(doc: &mut Doc, col: usize) {
                     ChanKey::Axis(_) => {}
                 }
                 if !v {
-                    doc.selection.remove(&k);
+                    doc.deselect(k);
                 }
             }
         }

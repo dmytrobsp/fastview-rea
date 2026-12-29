@@ -224,6 +224,17 @@ pub struct LaneViewState {
     digital: Vec<String>,
 }
 
+impl LaneViewState {
+    /// The state without the places, for a record step that gave them itself: they stay the step's own.
+    pub(crate) fn without_places(mut self) -> LaneViewState {
+        for v in self.chans.iter_mut().flatten().chain(self.computed.iter_mut().map(|c| &mut c.1)) {
+            v.order = None;
+        }
+        self.axes.clear();
+        self
+    }
+}
+
 /// A finished change of the view that is one undo step (#394): a lane-height drag or reset (every lane it acted on
 /// together), a lane move, a vertical zoom step on the selected lanes, a change of the display limits (#533); a vertical zoom step with no lane selected; a
 /// panel-width drag or reset. It holds only what the change touched, as it was before and after, so undoing it leaves
@@ -295,6 +306,11 @@ impl Doc {
         for m in lanes.iter().flatten() {
             self.set_height_factor(*m, None);
         }
+    }
+
+    /// Every channel's place number: whether a change gave them any.
+    pub(crate) fn lane_orders(&self) -> Vec<Option<i32>> {
+        self.chans.iter().map(|c| c.order).chain(self.computed.iter().map(|c| c.order)).collect()
     }
 
     fn lane_order_of(&self, k: ChanKey) -> Option<i32> {

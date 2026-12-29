@@ -1966,6 +1966,9 @@ pub struct DocSnapshot {
     pub dropped: Vec<crate::setfile::DroppedComment>,
     /// The added time axes; their places are the lane steps' (put in with the lanes').
     pub axes: Vec<crate::timeaxis::TimeAxis>,
+    /// The step gave the lanes place numbers itself (a time axis added below an analog lane): its undo and redo put them
+    /// back too, which are the lane steps' otherwise.
+    pub places: bool,
 }
 
 impl DocSnapshot {
@@ -2028,6 +2031,7 @@ impl DocSnapshot {
             def_order: def_order.clone(),
             dropped: Vec::new(),
             axes: axes.clone(),
+            places: false,
         }
     }
 
@@ -2036,7 +2040,7 @@ impl DocSnapshot {
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
@@ -3543,6 +3547,7 @@ impl App {
         // The lanes' heights, places and limits change by lane steps only: a record step does not take them back.
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
+        let view = if s.places { view.without_places() } else { view };
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
@@ -3639,6 +3644,7 @@ impl App {
         let other = match step {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
+                cur.places = snap.places;
                 let before = d.chan_names();
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
