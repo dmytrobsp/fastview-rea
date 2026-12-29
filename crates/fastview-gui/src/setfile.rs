@@ -18,6 +18,7 @@
 
 use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, ValueMode};
 use crate::comments::{Comment, CommentKind};
+use crate::oscgeom::Window;
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::{self, flag, ChannelRec, CommentKindRec, CommentRec, PairRec, SetNode, SetTree};
@@ -176,6 +177,28 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
         }
         b => sec.set_int(KEY_NAME_FORMAT, b),
     }
+}
+
+/// A channel's display limits (`DisplayLimits`, #533): the lower and the upper end in the units of its stored samples (a
+/// formula channel's in the values it has from the stored ones, no ratio applied) and the display mode they were set in (0 instantaneous, 1 RMS, 2 first harmonic), apart by blanks. The numbers are written
+/// so that they read back to the last bit; absent = the channel's own range.
+const KEY_LIMITS: &str = "DisplayLimits";
+
+fn write_limits(sec: &mut SetNode, w: Option<Window>) {
+    match w {
+        Some(Window { lo, hi, kind }) => sec.set_str(KEY_LIMITS, &format!("{lo:?} {hi:?} {kind}")),
+        None => {
+            sec.attrs.remove(KEY_LIMITS);
+        }
+    }
+}
+
+/// The limits [`write_limits`] wrote; `None` for anything else (a hand-edited or damaged file).
+fn read_limits(sec: &SetNode) -> Option<Window> {
+    let parts: Vec<&str> = sec.attrs.get(KEY_LIMITS)?.split_whitespace().collect();
+    let &[lo, hi, kind] = parts.as_slice() else { return None };
+    let w = Window { lo: lo.parse().ok()?, hi: hi.parse().ok()?, kind: kind.parse().ok()? };
+    (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi && w.kind <= 2).then_some(w)
 }
 
 /// The view keys of a channel's section: (height factor, name colour, name format, lane order).
@@ -779,6 +802,7 @@ impl Doc {
             };
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), self.chans[i].height, self.chans[i].name_color, self.chans[i].name_style, self.chans[i].order);
+            write_limits(t.section_mut(&key), self.chans[i].window);
             if print {
                 recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
             } else {
@@ -848,6 +872,7 @@ impl Doc {
             };
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
+            write_limits(t.section_mut(&key), c.window);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -1051,6 +1076,7 @@ impl Doc {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
                 (d.chans[i].height, d.chans[i].name_color, d.chans[i].name_style, d.chans[i].order) = read_view_extras(&sec);
+                d.chans[i].window = read_limits(&sec);
             } else {
                 let k = i - na;
                 let cur = ChannelRec {
@@ -1138,6 +1164,7 @@ impl Doc {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
             (c.height, c.name_color, c.name_style, c.order) = read_view_extras(&sec);
+            c.window = read_limits(&sec);
             // A non-empty AliasName becomes the shown name (the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key. Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -1149,6 +1176,7 @@ impl Doc {
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
+        d.settle_formula_limits(&[]);
         d.set.print = d.settings_print();
         alerts
     }
@@ -1652,7 +1680,7 @@ impl App {
 
 /// The document's settings as one side of a settings load (#478, [`crate::app::UndoStep::Settings`]): the settings
 /// tree, and everything the load reads from it — the record's data model ([`crate::app::DocSnapshot`], with the review
-/// elements the load dropped with its formula channels), the lanes' heights and places, the panel width, the view's
+/// elements the load dropped with its formula channels), the lanes' heights, places and limits, the panel width, the view's
 /// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
 /// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
 /// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.
@@ -2902,6 +2930,85 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// #533: the display limits are saved per channel, to the last bit, in the units of its stored samples with the
+    /// display mode they were set in: a reopened record draws every curve where it was, also in another display than
+    /// the one the limits were set in; a formula channel's come back with primary values shown too. Without limits
+    /// nothing is written, and a file without the key, or with a damaged one, opens without limits.
+    #[test]
+    fn display_limits_survive_save_and_reopen_and_older_files_open_as_before() {
+        use crate::app::ValueMode;
+        let dir = temp_dir("limits");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
+        app.track_settings();
+        assert!(app.save_active());
+        let text = |dir: &Path| fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        assert!(!text(&dir).contains("DisplayLimits"));
+        app.track_settings();
+        assert!(!app.docs[di].set.modified);
+        let keys = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0)];
+        let d = &mut app.docs[di];
+        (d.osc.analog[0].primary, d.osc.analog[0].secondary) = (6000.0, 7.0);
+        d.recompute_signals();
+        app.dispatch(Command::SetPrimaryValues(true));
+        let d = &mut app.docs[di];
+        d.chans[1].mode = ValueMode::Rms;
+        for (k, (lo, hi)) in keys.into_iter().zip([(-10.0 / 3.0, 1e5 / 7.0), (0.1, 57.7 / 3.0), (-1.0 / 3.0, 200.0 / 7.0)]) {
+            assert!(d.set_shown_window(k, lo, hi));
+        }
+        d.chans[1].mode = ValueMode::Instant;
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "limits mark the document");
+        assert!(app.save_active());
+        assert_eq!(text(&dir).matches("DisplayLimits=").count(), 3, "{}", text(&dir));
+        // Every record opens with secondary values.
+        app.dispatch(Command::SetPrimaryValues(false));
+        let bits = |d: &Doc| keys.map(|k| d.shown_window(k).map(|(a, b)| (a.to_bits(), b.to_bits())));
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert!(bits(&app.docs[di]).iter().all(Option::is_some));
+        assert_eq!(bits(&back.docs[bi]), bits(&app.docs[di]), "the same numbers");
+        for i in 0..2 {
+            assert_eq!(back.docs[bi].shown_samples(i), app.docs[di].shown_samples(i), "the same curve");
+        }
+        for app in [&mut app, &mut back] {
+            app.dispatch(Command::SetPrimaryValues(true));
+        }
+        assert_eq!(bits(&back.docs[bi]), bits(&app.docs[di]), "also in primary values");
+        let x = back.docs[bi].shown_window(keys[2]).unwrap();
+        assert!((x.0 + 1.0 / 3.0).abs() < 1e-12 && (x.1 - 200.0 / 7.0).abs() < 1e-12, "the formula channel's as they were set: {x:?}");
+        // Loaded over a record that shows primary values, the file's limits are the same ones.
+        back.load_settings_from(bi, &dir.join("rec.set"));
+        let y = back.docs[bi].shown_window(keys[2]).unwrap();
+        assert!((y.0 - x.0).abs() < 1e-12 && (y.1 - x.1).abs() < 1e-12, "{y:?}");
+        // A formula made while primary values are shown, saved so: the same after a reopen.
+        app.append_computed(&[("Y".into(), "Ua*2".into())]).unwrap();
+        let j = app.docs[di].computed.len() - 1;
+        assert!(app.docs[di].set_shown_window(ChanKey::Computed(j), -6000.0, 12000.0));
+        assert!(app.save_active());
+        let mut third = App::new();
+        let ti = open(&mut third, &cfg);
+        let y = third.docs[ti].shown_window(ChanKey::Computed(j)).unwrap();
+        assert!((y.0 + 7.0).abs() < 1e-9 && (y.1 - 14.0).abs() < 1e-9, "{y:?}");
+        // Dropped: the keys go. A damaged key is none.
+        let d = &mut back.docs[bi];
+        d.selection = keys.into();
+        d.reset_limits_selected();
+        assert!(back.save_active());
+        assert!(!text(&dir).contains("DisplayLimits"));
+        for (text, want) in [("1 2 0", Some((1.0, 2.0))), ("", None), ("1 2", None), ("2 1 0", None), ("1 1 0", None), ("1 2 3", None), ("1 inf 0", None), ("NaN 2 0", None), ("1 2 0 4", None), ("a b c", None), ("1,5 2 0", None)] {
+            let set = dir.join("other.set");
+            let xml = format!("<settings><category name=\"Ua\" DisplayLimits=\"{text}\"/></settings>");
+            std::fs::write(&set, fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+            back.dispatch(Command::SetPrimaryValues(false));
+            back.load_settings_from(bi, &set);
+            assert_eq!(back.docs[bi].shown_window(keys[0]), want, "{text:?}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// #453: a name's format is saved per channel in the `.set` as `NameFormat` (bits: 1 bold, 2 italic, 4 underline),
     /// beside `NameColor`, only while the name is not plain; a reopen restores it on analog, discrete and formula
     /// channels; a file without the key (an older one) opens plain; a plain name drops the key again.
@@ -3381,6 +3488,7 @@ mod tests {
         panel: Option<f32>,
         ruler: (TimeUnit, bool),
         heights: Vec<Option<f32>>,
+        limits: Vec<Option<(f64, f64)>>,
         colours: Vec<(egui::Color32, egui::Color32, egui::Color32)>,
         styles: Vec<NameStyle>,
         names: Vec<String>,
@@ -3400,6 +3508,7 @@ mod tests {
             panel: d.panel_w,
             ruler: (d.time_unit, d.show_grid),
             heights: d.chans.iter().map(|c| c.height).collect(),
+            limits: (0..d.chans.len()).map(|i| d.shown_window(ChanKey::Analog(i))).collect(),
             colours: d.colour_state(),
             styles: rows.iter().map(|&k| d.name_style_of(k)).collect(),
             names: d.osc.analog.iter().map(|c| c.id.clone()).collect(),
@@ -3413,12 +3522,12 @@ mod tests {
     }
 
     /// A synthetic `.set` (#478): the document's height 200, the panel 250 wide, channel Ua renamed, coloured, bold
-    /// and italic and twice as high, one formula channel, the code page 65001 (ANSI, the value kept), the time scale 0.25.
+    /// and italic, twice as high and drawn between -10 and 30, one formula channel, the code page 65001 (ANSI, the value kept), the time scale 0.25.
     fn write_loaded_set(dir: &Path) -> PathBuf {
         let p = dir.join("loaded.set");
         let xml = "<settings><category name=\"Oscillogram\" Codepage=\"65001\"/>\
             <category name=\"View\" YAnalogSize=\"200\" PanelWidth=\"250\" XScale=\"0.250000\"/>\
-            <category name=\"Ua\" AliasName=\"Phase A\" CustomColorSet=\"1\" colorCustom=\"255\" NameFormat=\"3\" LaneHeight=\"2\"/>\
+            <category name=\"Ua\" AliasName=\"Phase A\" CustomColorSet=\"1\" colorCustom=\"255\" NameFormat=\"3\" LaneHeight=\"2\" DisplayLimits=\"-10 30 0\"/>\
             <category name=\"CalculatedChannels\" Channel0=\"I0,Ia+Ib+Ic\"/></settings>";
         std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
         p
@@ -3449,6 +3558,7 @@ mod tests {
         let serial = app.docs[di].serial;
         app.lane_step(serial, |d| d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 150.0));
         app.dispatch(Command::Undo);
+        assert!(app.docs[di].set_shown_window(ChanKey::Analog(0), 1.0, 2.0));
         let (undo, redo) = history(&app, di);
         assert_eq!(redo, 1);
         let pre = seen(&app, di);
@@ -3459,6 +3569,7 @@ mod tests {
         assert_eq!((loaded.codepage, loaded.xscale), ((Encoding::Cp1251, Some(65001)), Some(0.25)), "65001: ANSI, the value kept");
         assert!(pre.codepage != loaded.codepage && pre.xscale != loaded.xscale);
         assert_eq!((loaded.names[0].as_str(), loaded.heights[0], loaded.formulas.clone()), ("Phase A", Some(2.0), vec!["I0".to_string()]));
+        assert_eq!((pre.limits[0], loaded.limits[0]), (Some((1.0, 2.0)), Some((-10.0, 30.0))));
         assert_ne!(loaded.colours, pre.colours);
         assert_ne!(loaded.styles, pre.styles);
         assert_eq!(history(&app, di), (undo + 1, 0), "one step; the redo history goes");

@@ -430,6 +430,37 @@ fn window_dump() {
             }
         }
     }
+    // `limits`: display limits (#533) on the first lane, on the next two combined, on the fourth with every marker on
+    // (too long for its room), on a formula lane; `limitsmenu`: the channel menu on the first one at
+    // (`FV_WINDOW_MENU=x,y`), with «Скинути…» (`lanemenu` is without); `limitsone` / `limitstwo`: the window for the
+    // voltages, and for the voltages and currents.
+    let limits = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
+    if limits.starts_with("limits") {
+        use app::ChanKey;
+        let _ = app.append_computed(&[("Ua2".into(), "Ua*2 [V]".into())]);
+        if let Some(d) = app.active_doc_mut() {
+            d.set_shown_window(ChanKey::Analog(0), -20.0, 60.0);
+            d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
+            assert!(d.combine_selected());
+            d.apply_window_zoom(1, 0.1, 0.6);
+            (d.chans[3].remove_dc, d.chans[3].invert, d.chans[3].mode) = (true, true, app::ValueMode::Rms);
+            d.recompute_signals();
+            d.set_shown_window(ChanKey::Analog(3), 0.123456, 12_345.6);
+            d.set_shown_window(ChanKey::Computed(0), -120.0, 75_000.0);
+            d.selection = match limits.as_str() {
+                "limitsone" => (0..3).map(ChanKey::Analog).collect(),
+                "limitstwo" => (0..6).map(ChanKey::Analog).collect(),
+                _ => [ChanKey::Analog(0)].into(),
+            };
+        }
+        if limits == "limitsmenu" {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 200.0));
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc: app.active_doc().unwrap().serial, pos: at, kind: lanes::LaneMenuKind::Channels });
+        } else if limits != "limits" {
+            app.dlg.limits = app.active_doc().and_then(limits_dlg::LimitsDlg::of);
+        }
+    }
     // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).
     if let Some(f) = std::env::var("FV_WINDOW_XSCALE").ok().and_then(|s| s.parse().ok()) {
         if let Some(d) = app.active_doc_mut() {

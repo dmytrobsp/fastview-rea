@@ -255,7 +255,7 @@ fn width(k: DataFormat) -> usize {
 }
 
 /// A binary data file's record: its size in bytes and the type its values really have ([`Rules::record_size`]).
-fn binary_record(rec: &Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8]) -> Result<(usize, DataFormat), ComtradeError> {
+pub(super) fn binary_record(rec: &Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8]) -> Result<(usize, DataFormat), ComtradeError> {
     let na = rec.analog.len();
     let nd = rec.digital.len();
     // record = 4 (sample#) + 4 (timestamp) + na·width + the digital words.
