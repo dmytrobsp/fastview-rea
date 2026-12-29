@@ -24,6 +24,11 @@ const RADIO: &str = "a dialog, the text of a radio button";
 const LABEL: &str = "a dialog, a static text (its room runs up to the next control on the line)";
 const CHECK: &str = "a dialog, the text of a check box";
 
+/// A quantity's heading in the display limits' window.
+const fn heading(key: &'static str) -> Slot {
+    Slot { face: Face::Bold, size: 12.0, ..row(key, "heading", "the display limits' window, a quantity's heading", 328.0) }
+}
+
 /// The dialogs' registered slots (see [`super::fit::all_slots`]).
 pub const DIALOG_SLOTS: &[Slot] = &[
     row("btn-ok", "button", BUTTON, 65.0),
@@ -94,5 +99,13 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("fileparams-duration", "label", LABEL, 144.0),
     row("fileparams-sample-rate", "label", LABEL, 144.0),
     row("fileparams-encoding", "label", LABEL, 144.0),
+    heading("quantity-voltage"),
+    heading("quantity-current"),
+    heading("quantity-none"),
+    heading("quantity-adc"),
+    row("limits-upper", "label", LABEL, 166.0),
+    row("limits-lower", "label", LABEL, 166.0),
+    Slot { args: &[("count", 888.0)], ..row("limits-channels", "label", LABEL, 328.0) },
+    Slot { args: &[("count", 888.0)], ..row("limits-channels-widest", "label", LABEL, 328.0) },
     row("settings-dst-folder", "label", LABEL, 607.5),
 ];

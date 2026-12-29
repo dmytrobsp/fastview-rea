@@ -1859,6 +1859,9 @@ pub(crate) enum MenuCmd {
     Hide,
     Mode(ValueMode),
     ResetZoom,
+    /// «Змінити границі відображення…» and «Скинути границі відображення» (#533).
+    Limits,
+    ResetLimits,
     CopyMerge,
     PasteMerge,
     Combine,
@@ -3187,6 +3190,7 @@ impl App {
                 self.slots.color_target = crate::app::ColorTarget::Name;
                 self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
+            MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
@@ -3214,6 +3218,10 @@ impl App {
                     MenuCmd::ResetZoom => {
                         let serial = d.serial;
                         self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
+                    MenuCmd::ResetLimits => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_limits_selected());
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
@@ -3371,6 +3379,12 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     }
     if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
         pick(MenuCmd::Cmd(Command::RectZoom));
+    }
+    if menu_item(ui, &tr("cmenu-limits"), !doc.limit_targets().is_empty()) {
+        pick(MenuCmd::Limits);
+    }
+    if doc.limits_selected() && menu_item(ui, &tr("cmenu-limits-reset"), true) {
+        pick(MenuCmd::ResetLimits);
     }
     if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) {
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
@@ -7187,6 +7201,57 @@ ASCII
         assert!(h.app.lane_menu.is_none(), "picked and closed");
         assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Отображать на частотной диаграмме»");
         assert_eq!(h.doc().main_cursor, v1);
+    }
+
+    /// #533: the channel menu's two items of the display limits, after «Прямокутне збільшення»: «Змінити…» opens the window
+    /// and is grey without an analog channel selected; «Скинути…» is there only while a selected channel has limits, and
+    /// drops them (the lane's height stays) as one undo step.
+    #[test]
+    fn the_channel_menu_changes_and_resets_the_display_limits() {
+        let mut h = Harness::new();
+        let rows_of = |h: &Harness| -> Vec<(String, Pos2, Color32)> {
+            h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None }).collect()
+        };
+        let open = |h: &mut Harness| {
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            assert!(h.app.lane_menu.is_some());
+            rows_of(h)
+        };
+        let (zoom, change, reset) = (tr("cmenu-rect-zoom"), tr("cmenu-limits"), tr("cmenu-limits-reset"));
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == zoom).expect("the rectangle zoom's row");
+        assert_eq!(texts[at + 1].0, change, "right after it");
+        assert!(!texts.iter().any(|t| t.0 == reset), "no limits to reset");
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert!(h.app.lane_menu.is_none() && h.app.dlg.limits.take().is_some(), "the window opens");
+        let d = h.app.active_doc_mut().unwrap();
+        d.set_shown_window(ChanKey::Analog(0), 1.0, 2.0);
+        d.chans[0].height = Some(1.2);
+        h.frame(vec![]);
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == change).unwrap();
+        assert_eq!(texts[at + 1].0, reset);
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().chans[0].height), (None, Some(1.2)));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().undo.len()), (Some((1.0, 2.0)), 0), "one step");
+        // Limits on a channel that is not selected offer nothing.
+        h.app.active_doc_mut().unwrap().set_window_of(ChanKey::Analog(0), None);
+        h.app.active_doc_mut().unwrap().set_shown_window(ChanKey::Analog(1), 1.0, 2.0);
+        h.frame(vec![]);
+        assert!(!open(&mut h).iter().any(|t| t.0 == reset));
+        h.frame(vec![event::key(egui::Key::Escape)]);
+        h.frame(vec![]);
+        // Only a discrete channel selected: grey, and a click does nothing.
+        let ink = |texts: &[(String, Pos2, Color32)]| texts.iter().find(|t| t.0 == change).map(|t| (t.1, t.2)).unwrap();
+        let enabled = ink(&open(&mut h)).1;
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into();
+        h.frame(vec![]);
+        let (pos, off) = ink(&rows_of(&h));
+        assert_ne!(off, enabled, "grey");
+        h.button(pos, egui::PointerButton::Primary);
+        assert!(h.app.dlg.limits.is_none());
     }
 
     /// The label of each new channel-menu entry runs its own command (through the real menu: a right click, a click on

@@ -224,9 +224,23 @@ fn tabbed_in(ui: &egui::Ui, r: &egui::Response) -> bool {
 /// has the focus), radius 4; the selection in the `selection` tint, the text `text`, from 6 px in. `focus` focuses it with its text selected
 /// (as a dialog's first edit opens, or after a refused value's message).
 pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
+    let inner = Rect::from_min_max(r.min + Vec2::new(5.0, 2.0), r.max - Vec2::new(2.0, 2.0));
+    edit_line(ui, (r, inner), id, text, focus, (dlg_font(), egui::Align::LEFT))
+}
+
+/// A [`win_edit`] for a number: Roboto Mono, at the right, in the middle of a field of any height.
+pub fn win_edit_number(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
+    let font = egui::FontId::monospace(crate::dpi::dlg_font(12.0));
+    let h = ui.fonts(|f| f.row_height(&font)) + 2.0;
+    let side = crate::dpi::dlg_x(8.0);
+    let inner = Rect::from_min_max(Pos2::new(r.left() + side, (r.center().y - h / 2.0).round()), Pos2::new(r.right() - side, r.bottom()));
+    edit_line(ui, (r, inner), id, text, focus, (font, egui::Align::RIGHT))
+}
+
+/// A single-line edit framed at `r`, its text in `inner`.
+fn edit_line(ui: &mut egui::Ui, (r, inner): (Rect, Rect), id: egui::Id, text: &mut String, focus: bool, (font, align): (egui::FontId, egui::Align)) -> egui::Response {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
-    let inner = Rect::from_min_max(r.min + Vec2::new(5.0, 2.0), r.max - Vec2::new(2.0, 2.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.visuals_mut().selection.bg_fill = crate::theme::SELECTION;
     child.visuals_mut().selection.stroke = Stroke::new(1.0f32, ACCENT);
@@ -234,7 +248,7 @@ pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, foc
     if inactive {
         hide_focus(child.visuals_mut());
     }
-    let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
+    let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(font).horizontal_align(align).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
     tab_stop(ui, out.response.id, StopKind::Edit);
     // Focused by the dialog, or reached with Tab (the dialog manager's
     // EM_SETSEL for DLGC_HASSETSEL; e.g. Tab into «Кількість гармонік» then a

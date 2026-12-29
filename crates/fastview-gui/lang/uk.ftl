@@ -815,6 +815,26 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = Вибрані канали мають різну частоту
 
+# The display limits' window: its title, the line under it (how many channels are selected; with several the fields
+# start from the widest range), a quantity's heading (another one's is its unit) and the two fields under it.
+limits-title = Границі відображення
+
+limits-channels = Канали: { $count }
+
+limits-channels-widest = Канали: { $count } · показано найширші границі
+
+quantity-voltage = Напруга
+
+quantity-current = Струм
+
+quantity-none = Без одиниці виміру
+
+quantity-adc = Відліки АЦП
+
+limits-upper = Верхня границя
+
+limits-lower = Нижня границя
+
 # The channel context menu.
 cmenu-on-freq = Відображати на частотній діаграмі
 
@@ -839,6 +859,10 @@ cmenu-remove-dc = Видалити постійну складову
 cmenu-reset-zoom = Повернути до початкового розміру
 
 cmenu-rect-zoom = Прямокутне збільшення
+
+cmenu-limits = Змінити границі відображення…
+
+cmenu-limits-reset = Скинути границі відображення
 
 cmenu-level-line = Лінія рівня
 

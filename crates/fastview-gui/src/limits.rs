@@ -11,6 +11,17 @@ use crate::app::{display_k, ChanKey, Doc, ValueMode};
 use crate::oscgeom::Window;
 use fvb_core::units::Shown;
 
+/// What a channel measures: channels of one quantity share a pair of limits, whatever their SI prefixes are.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum Quantity {
+    /// The canonical unit, or the record's own text when it is not known, and «/с» after it.
+    Unit { canon: String, per_second: bool },
+    /// No unit.
+    None,
+    /// ADC counts, whatever the channel's unit is.
+    Adc,
+}
+
 /// The kind a [`Window`] keeps of the display mode it was set in.
 fn kind_of(m: ValueMode) -> u8 {
     match m {
@@ -157,8 +168,42 @@ impl Doc {
         true
     }
 
+    /// The quantity channel `k` shows; `None` for a discrete channel.
+    pub fn quantity_of(&self, k: ChanKey) -> Option<Quantity> {
+        let of = |unit: &str, per_second| match unit.trim() {
+            u if u.is_empty() || u.eq_ignore_ascii_case("none") => Quantity::None,
+            u => Quantity::Unit { canon: u.to_owned(), per_second },
+        };
+        match k {
+            ChanKey::Analog(i) if self.chans.get(i)?.adc_counts => Some(Quantity::Adc),
+            ChanKey::Analog(i) => self.osc.analog.get(i).map(|a| of(&a.unit, a.per_second)),
+            ChanKey::Computed(j) if self.pending_digital(j) => None,
+            ChanKey::Computed(j) if self.computed.get(j)?.adc_counts => Some(Quantity::Adc),
+            ChanKey::Computed(j) => {
+                let u = fvb_core::units::normalize(self.computed[j].unit.trim());
+                Some(of(&u.unit, u.per_second))
+            }
+            ChanKey::Digital(_) => None,
+        }
+    }
+
+    /// How many of the quantity's own unit one unit of channel `k`'s values is: a file channel's values are in that unit,
+    /// a formula's in the unit it names (1000 for one in kilovolts).
+    pub fn quantity_scale(&self, k: ChanKey) -> f64 {
+        match k {
+            ChanKey::Computed(j) if !self.computed[j].adc_counts => fvb_core::units::normalize(self.computed[j].unit.trim()).mult,
+            _ => 1.0,
+        }
+    }
+
+    /// The range channel `k` is drawn in now: its lane's, so in a combined lane the one all its channels share.
+    pub fn range_in_effect(&self, k: ChanKey) -> (f64, f64) {
+        let rows = crate::lanes::lane_layout(self);
+        rows.iter().find(|r| r.has(k)).map_or_else(|| crate::lanes::member_range(self, k), |r| crate::lanes::row_range(self, r))
+    }
+
     /// The selected analog and formula channels that can have limits: not a discrete one, not a pasted lane.
-    fn limit_targets(&self) -> Vec<ChanKey> {
+    pub fn limit_targets(&self) -> Vec<ChanKey> {
         self.selection.iter().copied().filter(|&k| self.scale_of(k).is_some()).collect()
     }
 

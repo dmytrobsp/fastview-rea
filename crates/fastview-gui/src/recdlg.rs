@@ -21,6 +21,8 @@ pub struct DialogState {
     pub hdr_edit: Option<HdrEdit>,
     pub channels: Option<crate::chandlg::ChannelsDlg>,
     pub coef: Option<crate::chandlg::CoefDlg>,
+    /// «Границі відображення» (#533).
+    pub limits: Option<crate::limits_dlg::LimitsDlg>,
     /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
@@ -81,6 +83,7 @@ impl Default for DialogState {
             hdr_edit: None,
             channels: None,
             coef: None,
+            limits: None,
             alerts: Default::default(),
             alert_frames: 0,
             names_offers: Default::default(),
@@ -867,6 +870,7 @@ impl App {
         self.hdr_comment_window(ctx);
         self.channels_window(ctx);
         self.coef_window(ctx);
+        self.limits_window(ctx);
         self.alert_window(ctx);
         self.names_offer_window(ctx);
     }

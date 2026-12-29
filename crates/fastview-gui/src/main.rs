@@ -38,6 +38,7 @@ mod lanesize;
 mod laneheader;
 mod lanes;
 mod limits;
+mod limits_dlg;
 #[cfg(test)]
 mod layering;
 mod mdi;
