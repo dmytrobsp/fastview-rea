@@ -193,6 +193,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Rect;
 
     #[test]
     fn descriptions_wrap_by_words() {
