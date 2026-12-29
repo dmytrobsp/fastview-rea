@@ -238,6 +238,26 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
     [".cfg", ".cff"].into_iter().find(|e| s.ends_with(e))
 }
 
+/// The file name (without extension) proposed for the record `stem` in `dir` once a merge changed it (#537):
+/// `rec_merged`, then `rec_merged_2`…, the first that no file of a record has there, whichever extension: a save writes
+/// the files beside the chosen one with no question. A name that has such an ending already gets no second one.
+fn merged_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
+    const END: &str = "_merged"; // not translated: a file name
+    let base = match stem.rsplit_once('_') {
+        Some((s, n)) if s.ends_with(END) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => s,
+        _ => stem,
+    };
+    let base = base.strip_suffix(END).unwrap_or(base);
+    let taken = |s: &str| ["cfg", "cff", "dat", "hdr", "inf", "set"].iter().any(|e| dir.unwrap_or(std::path::Path::new("")).join(format!("{s}.{e}")).exists());
+    let mut name = format!("{base}{END}");
+    let mut n = 2;
+    while taken(&name) {
+        name = format!("{base}{END}_{n}");
+        n += 1;
+    }
+    name
+}
+
 /// Save As's filters: `.cfg` and `.cff` for every record (`.osc` and `.zip`
 /// records are not opened, #59).
 pub fn save_filters() -> [(String, &'static str); 2] {
@@ -1256,16 +1276,17 @@ impl App {
     }
 
     /// Save document `di` to `target`: write the record when the target is not
-    /// the document's own file, then its `.set`; clear the modified flag.
+    /// the file it was opened from, or when it is but a merge changed the record since
+    /// (#537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        // The record path (never updated, case-sensitive
+        // The record path (case-sensitive
         // `wcscmp`) — the same file names the record's files are not
         // rewritten; the `.hdr` is written either way.
-        let same = d.rec_path.as_ref().is_some_and(|p| p.to_string_lossy() == target.to_string_lossy());
+        let same = d.rec_path.as_ref().is_some_and(|p| p.to_string_lossy() == target.to_string_lossy()) && !d.rec_changed;
         if !same {
-            match kind {
+            let files = match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
                     let mut sections = d.cff_sections();
@@ -1275,15 +1296,27 @@ impl App {
                     if sections.hdr.is_none() && d.wrote_summary(&target.with_extension("hdr")) {
                         sections.hdr = Some(String::new());
                     }
-                    let bytes = comtrade::write_cff_numbered(&rec, &sections, d.codepage, &no).map_err(cff_refusal)?;
-                    std::fs::write(target, bytes).map_err(|e| e.to_string())?;
+                    vec![(target.to_path_buf(), comtrade::write_cff_numbered(&rec, &sections, d.codepage, &no).map_err(cff_refusal)?)]
                 }
                 _ => {
                     let (rec, no) = d.file_record();
                     let (cfg, dat) = comtrade::write_numbered(&rec, d.codepage, &no);
-                    std::fs::write(target, cfg).map_err(|e| e.to_string())?;
-                    std::fs::write(target.with_extension("dat"), dat).map_err(|e| e.to_string())?;
+                    vec![(target.to_path_buf(), cfg), (target.with_extension("dat"), dat)]
                 }
+            };
+            // A file that cannot be written is found before any of them is: the record there stays whole.
+            for (f, _) in &files {
+                match std::fs::OpenOptions::new().write(true).open(f) {
+                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
+                    _ => {}
+                }
+            }
+            // The file the record was opened from does not hold that record from here on.
+            if d.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) {
+                self.docs[di].rec_path = None;
+            }
+            for (f, bytes) in files {
+                std::fs::write(f, bytes).map_err(|e| e.to_string())?;
             }
         }
         if kind == ".cfg" {
@@ -1313,9 +1346,11 @@ impl App {
     }
 
     /// The file `Command::Save` writes onto: the document's own when it has one the
-    /// save dispatcher knows.
+    /// save dispatcher knows. Every save but Save As asks here, and without one asks the user for a file. So a record
+    /// that a merge changed has none while its file is the one it was opened from, which no save rewrites unasked (#537).
     pub fn save_path_of(&self, ai: usize) -> Option<std::path::PathBuf> {
-        self.docs.get(ai)?.path.clone().filter(|p| save_kind(p).is_some())
+        let d = self.docs.get(ai)?;
+        d.path.clone().filter(|p| save_kind(p).is_some() && !d.unsaved_merge())
     }
 
     /// `Command::Save` onto the document's own file; false
@@ -1365,7 +1400,9 @@ impl App {
         self.ask_save_as(ai, |_, _, _| {});
     }
 
-    /// The Save As dialog of document `ai`; `then` gets whether the record was saved.
+    /// The Save As dialog of document `ai`; `then` gets whether the record was saved. A record a merge changed is
+    /// proposed under a new name ([`merged_stem`]), in the format it was opened in — but one no `.cff` can be written of
+    /// (of an older revision) as `.cfg`.
     pub fn ask_save_as(&mut self, ai: usize, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(d) = self.docs.get(ai) else { return };
         let serial = d.serial;
@@ -1376,9 +1413,16 @@ impl App {
         // Windows' case-blind names, so only there (elsewhere the lowered
         // folder may not exist).
         let lower = |s: String| if cfg!(windows) { s.to_lowercase() } else { s };
-        let stem = lower(d.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned()));
+        let mut stem = lower(d.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned()));
+        let (mut name, mut filter) = (stem.clone(), 0);
+        if d.unsaved_merge() {
+            stem = merged_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
+            let kind = d.path.as_ref().and_then(|p| save_kind(p)).filter(|k| *k != ".cff" || d.osc.rev_year >= 2013).unwrap_or(".cfg");
+            name = format!("{stem}{kind}");
+            filter = filters.iter().position(|f| kind[1..] == *f.1).unwrap_or(0);
+        }
         let dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
-        let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), dir, name: stem.clone(), owner: crate::sysdlg::owner() };
+        let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter, dir, name, owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, chosen)) = picked else { return then(app, ctx, false) };
             let Some(ai) = app.doc_by_serial(serial) else { return then(app, ctx, false) };
@@ -1710,6 +1754,11 @@ impl Doc {
         self.set.modified = true;
     }
 
+    /// A merge changed the record, and the document's file is still the one it was opened from (#537).
+    fn unsaved_merge(&self) -> bool {
+        self.rec_changed && self.rec_path.is_some() && self.path == self.rec_path
+    }
+
     /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary
     /// found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since, #519), else the next open would read it
     /// as the record's comment; a file with anything else in it stays.
@@ -1789,6 +1838,9 @@ pub struct DroppedComment {
     comment: Comment,
     names: [Option<String>; 2],
 }
+
+#[cfg(test)]
+mod merged_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1969,7 +2021,7 @@ mod tests {
     }
 
     /// The same-file test uses the path the record
-    /// was opened from, which a Save As never updates — saving onto the
+    /// was opened from, which a Save As elsewhere never updates — saving onto the
     /// opened file writes only its `.set`, but after a Save As every save
     /// to the new name writes the record again.
     #[test]

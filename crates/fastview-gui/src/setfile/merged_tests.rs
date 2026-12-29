@@ -1,0 +1,452 @@
+//! Saving a record that a merge changed (#537): the file it was opened from is evidence, which «Зберегти» never
+//! rewrites, so the save asks for a new file, and the document stays modified until the record is written there.
+
+use crate::app::{App, ChanKey, Command, Doc, DEMO_CFG, DEMO_DAT};
+use crate::sysdlg::{testing, Picked};
+use eframe::egui;
+use fvb_core::comtrade::{self, CffSections, Encoding};
+use std::path::{Path, PathBuf};
+use std::sync::mpsc::Sender;
+
+/// The formats a record is opened from and saved in.
+const KINDS: [&str; 2] = ["cfg", "cff"];
+
+fn ctx() -> egui::Context {
+    egui::Context::default()
+}
+
+/// Writes the demo record as `<stem>.<kind>` in `dir`.
+fn write_record(dir: &Path, stem: &str, kind: &str) -> PathBuf {
+    let path = dir.join(format!("{stem}.{kind}"));
+    if kind == "cff" {
+        let mut osc = comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
+        (osc.rev_year, osc.rev_text) = (2013, "2013".into());
+        std::fs::write(&path, comtrade::write_cff(&osc, &CffSections::default(), Encoding::Cp1251).unwrap()).unwrap();
+    } else {
+        std::fs::write(&path, DEMO_CFG).unwrap();
+        std::fs::write(path.with_extension("dat"), DEMO_DAT).unwrap();
+    }
+    path
+}
+
+fn new_app() -> App {
+    let mut app = App::new();
+    app.persist = false;
+    app
+}
+
+fn open(app: &mut App, path: &Path) {
+    app.load_comtrade_path(path);
+    let n = app.docs.len() + 1;
+    for _ in 0..2000 {
+        app.poll_loading();
+        if app.docs.len() == n {
+            app.track_settings();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("{} did not open", path.display());
+}
+
+fn paste(app: &mut App) {
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1)].into();
+    app.paste_channels_for_merge();
+    assert!(!app.active_doc().unwrap().pending.is_empty());
+}
+
+fn merge(app: &mut App) {
+    let n = app.active_doc().unwrap().osc.analog.len();
+    paste(app);
+    app.merge_records();
+    assert_eq!(app.active_doc().unwrap().osc.analog.len(), n + 1);
+    app.track_settings();
+}
+
+/// A record `rec.<kind>` opened from `dir`, a channel pasted and merged into it.
+fn merged(dir: &Path, kind: &str) -> App {
+    let mut app = new_app();
+    open(&mut app, &write_record(dir, "rec", kind));
+    merge(&mut app);
+    app
+}
+
+/// The bytes of the record's files in `dir` (the `.dat` for a `.cfg`).
+fn record_bytes(dir: &Path, stem: &str, kind: &str) -> Vec<Option<Vec<u8>>> {
+    [kind, "dat"].iter().map(|e| std::fs::read(dir.join(format!("{stem}.{e}"))).ok()).collect()
+}
+
+/// The names and the samples of the channels in the file `path`, read afresh.
+fn channels(path: &Path) -> Vec<(String, Vec<f64>)> {
+    let osc = match path.extension().unwrap().to_str().unwrap() {
+        "cff" => comtrade::parse_cff(&std::fs::read(path).unwrap(), Encoding::Cp1251).unwrap().0,
+        _ => comtrade::load(path).unwrap(),
+    };
+    osc.analog.into_iter().map(|a| (a.id, a.samples)).collect()
+}
+
+/// The file `path` holds the record as document `d` has it: every channel, by name, with its samples (rounded to the
+/// file's whole numbers).
+fn assert_holds(path: &Path, d: &Doc) {
+    let file = channels(path);
+    assert_eq!(file.len(), d.osc.analog.len(), "{}", path.display());
+    for (i, ((_, s), a)) in file.iter().zip(&d.osc.analog).enumerate() {
+        assert_eq!(s.len(), a.samples.len());
+        let off = s.iter().zip(&a.samples).map(|(x, y)| (x - y).abs()).fold(0.0, f64::max);
+        assert!(off <= 0.5 * a.a * a.unit_mult + 1e-9, "{}: channel {i}: {off}", path.display());
+    }
+}
+
+/// Answers the dialog that is up and runs the frames until what follows it is done.
+fn answer(app: &mut App, ctx: &egui::Context, tx: &Sender<Picked>, with: Picked) {
+    assert!(app.sysdlg_busy(), "a dialog is up");
+    tx.send(with).unwrap();
+    settle(app, ctx);
+}
+
+fn settle(app: &mut App, ctx: &egui::Context) {
+    for _ in 0..2000 {
+        app.poll_sysdlg(ctx);
+        if !app.sysdlg_busy() {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the dialog did not answer");
+}
+
+/// The file the save dialog proposed, and the answer that takes it as it is.
+fn proposed() -> (PathBuf, Picked) {
+    let (dir, name, kind) = testing::PROPOSED.take().expect("a save dialog was asked for");
+    let path = Path::new(&dir.expect("the record's folder")).join(name);
+    assert_eq!(path.extension().unwrap().to_str(), Some(kind.as_str()), "the dialog's file type is the name's");
+    let picked = Some((path.clone(), if cfg!(windows) { Some(usize::from(kind == "cff")) } else { None }));
+    (path, picked)
+}
+
+fn is_modified(app: &mut App) -> bool {
+    app.track_settings();
+    app.active_doc().unwrap().set.modified
+}
+
+/// «Зберегти» after a merge leaves the file the record came from as it is and asks for another, a cancel keeps the mark,
+/// the proposed name writes the whole record, and from then on the save goes to the new file with no question.
+#[test]
+fn a_save_after_a_merge_writes_a_new_file() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        let mut app = merged(dir.path(), kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let (_guard, tx) = testing::gate();
+        app.dispatch(Command::Save);
+        assert!(app.sysdlg_busy(), "{kind}: Save asks where to");
+        answer(&mut app, &ctx, &tx, None);
+        assert!(is_modified(&mut app), "{kind}: cancelled: still modified");
+        assert_eq!(app.active_doc().unwrap().path, Some(dir.path().join(format!("rec.{kind}"))));
+        assert!(!dir.path().join("rec.set").exists(), "{kind}: cancelled: nothing written");
+
+        let tx = testing::next();
+        app.dispatch(Command::Save);
+        let (path, take) = proposed();
+        assert_eq!(path.file_name().unwrap().to_str(), Some(format!("rec_merged.{kind}").as_str()));
+        assert!(crate::app::same_file(path.parent().unwrap(), dir.path()), "{kind}: the record's own folder");
+        answer(&mut app, &ctx, &tx, take);
+        assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{kind}: saved");
+        assert_holds(&path, app.active_doc().unwrap());
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the original as it was");
+
+        std::fs::remove_file(&path).unwrap();
+        assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: Save writes the new file");
+        assert_holds(&path, app.active_doc().unwrap());
+        merge(&mut app);
+        assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: and after another merge");
+        assert_holds(&path, app.active_doc().unwrap());
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the original still");
+    }
+}
+
+/// «Так» to the question on closing a tab goes the same way: a cancelled dialog keeps the document open and modified.
+#[test]
+fn closing_a_merged_record_saves_it_to_a_new_file() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        let mut app = merged(dir.path(), kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let (_guard, tx) = testing::gate();
+        app.request_close(0);
+        app.answer_save_prompt(&ctx, Some(true));
+        answer(&mut app, &ctx, &tx, None);
+        assert!(app.docs.len() == 1 && is_modified(&mut app), "{kind}: cancelled");
+
+        let tx = testing::next();
+        app.request_close(0);
+        app.answer_save_prompt(&ctx, Some(true));
+        let (path, take) = proposed();
+        answer(&mut app, &ctx, &tx, take);
+        assert!(app.docs.is_empty(), "{kind}: closed once saved");
+        assert_eq!(channels(&path).len(), own_count() + 1, "{kind}");
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}");
+    }
+}
+
+/// The analog channels of the demo record.
+fn own_count() -> usize {
+    comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap().analog.len()
+}
+
+/// A frame with the window's close button pressed; whether the program goes on to close.
+fn quit(app: &mut App, ctx: &egui::Context) -> bool {
+    let mut raw = egui::RawInput::default();
+    raw.viewports.entry(egui::ViewportId::ROOT).or_default().events.push(egui::ViewportEvent::Close);
+    let _ = ctx.run(raw, |ctx| app.handle_exit_request(ctx));
+    app.setfile.exit_ok
+}
+
+/// Quitting with several modified documents asks about each in turn; each merged one gets its own new file, and a
+/// cancelled dialog keeps the program open with the rest still modified.
+#[test]
+fn quitting_saves_each_merged_record_to_its_own_new_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx();
+    let mut app = new_app();
+    for (stem, kind) in [("one", "cfg"), ("two", "cff"), ("three", "cfg")] {
+        open(&mut app, &write_record(dir.path(), stem, kind));
+        merge(&mut app);
+    }
+    let before = |stem: &str, kind: &str| record_bytes(dir.path(), stem, kind);
+    let files = [before("one", "cfg"), before("two", "cff"), before("three", "cfg")];
+    let (_guard, mut tx) = testing::gate();
+    assert!(!quit(&mut app, &ctx));
+    app.answer_save_prompt(&ctx, Some(true));
+    let (one, take) = proposed();
+    answer(&mut app, &ctx, &tx, take);
+    // The second: cancelled.
+    tx = testing::next();
+    app.answer_save_prompt(&ctx, Some(true));
+    answer(&mut app, &ctx, &tx, None);
+    assert!(app.setfile.prompt.is_none() && app.setfile.exit_queue.is_none() && !app.setfile.exit_ok, "still open");
+    assert_eq!(app.docs.iter().map(|d| d.set.modified).collect::<Vec<_>>(), [false, true, true]);
+    // Again: the two left.
+    assert!(!quit(&mut app, &ctx));
+    let mut new = vec![one];
+    for _ in 0..2 {
+        tx = testing::next();
+        app.answer_save_prompt(&ctx, Some(true));
+        let (path, take) = proposed();
+        answer(&mut app, &ctx, &tx, take);
+        new.push(path);
+    }
+    assert!(app.setfile.exit_ok, "every one saved: the program closes");
+    let names: Vec<_> = new.iter().map(|p| p.file_name().unwrap().to_str().unwrap()).collect();
+    assert_eq!(names, ["one_merged.cfg", "two_merged.cff", "three_merged.cfg"]);
+    for (path, d) in new.iter().zip(&app.docs) {
+        assert_holds(path, d);
+    }
+    assert_eq!([before("one", "cfg"), before("two", "cff"), before("three", "cfg")], files, "the originals");
+}
+
+/// The proposed name is no existing file's, nor one whose `.dat`, `.hdr` or `.set` the save would write over.
+#[test]
+fn the_proposed_name_is_free() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = merged(dir.path(), kind);
+        let ctx = ctx();
+        let (_guard, _) = testing::gate();
+        let next = |app: &mut App| {
+            let tx = testing::next();
+            app.dispatch(Command::Save);
+            answer(app, &ctx, &tx, None);
+            proposed().0.file_name().unwrap().to_str().unwrap().to_string()
+        };
+        assert_eq!(next(&mut app), format!("rec_merged.{kind}"));
+        for (n, taken) in ["rec_merged.cfg", "rec_merged_2.cff", "rec_merged_3.set", "rec_merged_4.hdr", "rec_merged_5.dat"].iter().enumerate() {
+            std::fs::write(dir.path().join(taken), "").unwrap();
+            assert_eq!(next(&mut app), format!("rec_merged_{}.{kind}", n + 2));
+        }
+        // A merged record opened again and merged once more: no second ending.
+        for stem in ["rec_merged", "rec_merged_7"] {
+            let mut app = new_app();
+            open(&mut app, &write_record(dir.path(), stem, kind));
+            merge(&mut app);
+            assert_eq!(next(&mut app), format!("rec_merged_6.{kind}"), "{stem}");
+        }
+    }
+}
+
+/// A `.cff` of a revision that no `.cff` can be written of is proposed as `.cfg`.
+#[test]
+fn an_older_cff_is_proposed_as_cfg() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx();
+    let rec = write_record(dir.path(), "rec", "cff");
+    let bytes = std::fs::read(&rec).unwrap();
+    let at = bytes.windows(5).position(|w| w == b",2013").unwrap();
+    std::fs::write(&rec, [&bytes[..at], b",1999", &bytes[at + 5..]].concat()).unwrap();
+    let mut app = new_app();
+    open(&mut app, &rec);
+    merge(&mut app);
+    let (_guard, tx) = testing::gate();
+    app.dispatch(Command::Save);
+    let (path, take) = proposed();
+    assert_eq!(path.file_name().unwrap().to_str(), Some("rec_merged.cfg"));
+    answer(&mut app, &ctx, &tx, take);
+    assert_holds(&path, app.active_doc().unwrap());
+}
+
+/// The original's own name picked in the dialog is the user's word: the record is written there, and is the document's
+/// file from then on (a save after the undo of the merge writes the record without it).
+#[test]
+fn the_originals_name_picked_is_written() {
+    for kind in KINDS {
+        for elsewhere in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let ctx = ctx();
+            let mut app = merged(dir.path(), kind);
+            let rec = dir.path().join(format!("rec.{kind}"));
+            if elsewhere {
+                app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+            }
+            let (_guard, tx) = testing::gate();
+            app.dispatch(Command::SaveAs);
+            answer(&mut app, &ctx, &tx, Some((rec.clone(), Some(usize::from(kind == "cff")))));
+            assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{kind}");
+            assert_eq!(app.active_doc().unwrap().path.as_ref(), Some(&rec), "{kind}");
+            assert_holds(&rec, app.active_doc().unwrap());
+            assert_eq!(channels(&rec).len(), own_count() + 1);
+            assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: its own file now");
+            app.undo();
+            app.undo();
+            assert!(is_modified(&mut app));
+            assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: the merge undone");
+            assert_eq!(channels(&rec).len(), own_count(), "{kind}: {elsewhere}");
+        }
+    }
+}
+
+/// The original written over under another spelling of its name (where the file system ignores case): it holds the merged
+/// record, so a save under the first spelling, the merge undone, writes it again.
+#[test]
+fn the_originals_name_in_another_case_is_the_original() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = merged(dir.path(), "cfg");
+    let other = dir.path().join("REC.cfg");
+    if !other.exists() {
+        return;
+    }
+    app.save_doc_to(0, &other).unwrap();
+    let rec = dir.path().join("rec.cfg");
+    assert_eq!(channels(&rec).len(), own_count() + 1);
+    app.undo();
+    app.undo();
+    app.save_doc_to(0, &rec).unwrap();
+    assert_eq!(channels(&rec).len(), own_count());
+}
+
+/// With the merge undone the record is the file's again: the plain save, which leaves the record's file alone. The first
+/// undo after a merge takes back the sample rate only, the channels are still merged: the save asks.
+#[test]
+fn the_save_follows_the_undo_and_redo_of_a_merge() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        let mut app = merged(dir.path(), kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let (_guard, _) = testing::gate();
+        let asks = |app: &mut App| {
+            let tx = testing::next();
+            app.dispatch(Command::Save);
+            let asked = app.sysdlg_busy();
+            if asked {
+                answer(app, &ctx, &tx, None);
+            }
+            asked
+        };
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().osc.analog.len(), own_count() + 1);
+        assert!(asks(&mut app), "{kind}: the channels are still there");
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().osc.analog.len(), own_count());
+        assert!(!asks(&mut app), "{kind}: undone");
+        assert!(!is_modified(&mut app) && dir.path().join("rec.set").exists(), "{kind}: saved as ever");
+        app.redo();
+        // Without a frame in between: the step itself marks the document.
+        assert!(app.active_doc().unwrap().set.modified, "{kind}: redone, not saved");
+        assert!(asks(&mut app), "{kind}: redone");
+        assert!(is_modified(&mut app));
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}");
+    }
+}
+
+/// «Об’єднати» with nothing pasted builds the record's time grid anew: the file's record is another one, so the save
+/// asks too.
+#[test]
+fn a_merge_with_nothing_pasted_is_saved_to_a_new_file_too() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx();
+    let mut app = new_app();
+    open(&mut app, &write_record(dir.path(), "rec", "cfg"));
+    app.merge_records();
+    let (_guard, tx) = testing::gate();
+    app.dispatch(Command::Save);
+    assert!(app.sysdlg_busy());
+    let (path, take) = proposed();
+    answer(&mut app, &ctx, &tx, take);
+    assert_holds(&path, app.active_doc().unwrap());
+}
+
+/// A paste not merged yet changes no record: the save is the plain one, as before.
+#[test]
+fn a_paste_not_merged_is_saved_as_before() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    open(&mut app, &write_record(dir.path(), "rec", "cfg"));
+    let before = record_bytes(dir.path(), "rec", "cfg");
+    paste(&mut app);
+    assert!(app.save_active() && !app.sysdlg_busy());
+    assert_eq!(record_bytes(dir.path(), "rec", "cfg"), before);
+    assert_eq!(app.active_doc().unwrap().pending.len(), 1, "still pasted");
+}
+
+/// A record whose folder or files cannot be written (a read-only folder, a file unpacked from an archive): the failed
+/// save says so, keeps the document open and modified, and the original as it was; the next save asks again.
+#[test]
+fn a_failed_save_of_a_merged_record_keeps_everything() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        let mut app = merged(dir.path(), kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let rec = dir.path().join(format!("rec.{kind}"));
+        // The file that cannot be written: the last the save writes.
+        let locked = if kind == "cfg" { rec.with_extension("dat") } else { rec.clone() };
+        let read_only = |on: bool| {
+            let mut p = std::fs::metadata(&locked).unwrap().permissions();
+            #[allow(clippy::permissions_set_readonly_false)]
+            p.set_readonly(on);
+            std::fs::set_permissions(&locked, p).unwrap();
+        };
+        read_only(true);
+        let (_guard, _) = testing::gate();
+        for target in [dir.path().join("no such folder").join(format!("x.{kind}")), rec.clone()] {
+            let tx = testing::next();
+            app.request_close(0);
+            app.answer_save_prompt(&ctx, Some(true));
+            answer(&mut app, &ctx, &tx, Some((target.clone(), Some(usize::from(kind == "cff")))));
+            assert!(app.dlg.alert().is_some(), "{kind}: {} refused", target.display());
+            app.dlg.alerts.clear();
+            assert!(app.docs.len() == 1 && is_modified(&mut app), "{kind}: open and modified");
+            assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: untouched");
+        }
+        let tx = testing::next();
+        app.dispatch(Command::Save);
+        let (path, take) = proposed();
+        answer(&mut app, &ctx, &tx, take);
+        assert_holds(&path, app.active_doc().unwrap());
+        read_only(false);
+    }
+}
