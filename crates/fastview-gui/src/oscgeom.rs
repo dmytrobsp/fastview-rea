@@ -1403,13 +1403,14 @@ impl PastedTimes<'_> {
     }
 
     /// The first drawn sample: d = offset − (T(s) − T(0)); when
-    /// d < 0 the first one whose own time reaches −d, else 0.
-    pub fn first(&self, s: usize) -> usize {
+    /// d < 0 the first one whose own time reaches −d, else 0; `n` (the channel's count) when none of its samples
+    /// does: past them a damaged rate's steps are next to nothing, and the search would not end (#527).
+    pub fn first(&self, s: usize, n: usize) -> usize {
         let d = self.offset * 1e6 - time_us(self.rec, self.rec_rate, s);
         if d >= 0.0 {
             return 0;
         }
-        (0..).find(|&i| self.ct(i) >= -d).unwrap_or(0)
+        (0..n).find(|&i| self.ct(i) >= -d).unwrap_or(n)
     }
 
     /// The x offsets from the plot left of samples `from..to`:
@@ -1437,20 +1438,22 @@ impl PastedTimes<'_> {
 
     /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
+        let c = ((f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize).saturating_add(k);
         c.min(n)
     }
 
     /// Samples visited by the digital painter: count = min(⌈W/(25f·R/r)⌉ +
     /// 5, N − s) — the record index taken from the channel's count, an
-    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋.
+    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋, at most
+    /// 2N + 16: past the channel's samples everything is off, and a damaged
+    /// rate's count would not fit into memory (#527).
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
+        let c = ((f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize).saturating_add(5);
         let c = match n.checked_sub(s) {
             Some(m) => c.min(m),
             None => c,
         };
-        k + 11 * c / 10
+        k.saturating_add(c.saturating_mul(11) / 10).min(2 * n + 16)
     }
 }
 
@@ -1537,9 +1540,9 @@ mod draw_tests {
         assert_eq!(time_us(&rec, 1000.0, 11), 11000.0, "extrapolated");
         let p = PastedTimes { own: &own, own_rate: 2000.0, rec: &rec, rec_rate: 1000.0, offset: 0.0025 };
         assert_eq!(p.ratio(), 0.5);
-        assert_eq!(p.first(0), 0, "the paste starts after the view's left edge");
+        assert_eq!(p.first(0, 8), 0, "the paste starts after the view's left edge");
         // View from sample 4 (4 ms): the first pasted sample at ≥ 1.5 ms own.
-        assert_eq!(p.first(4), 3);
+        assert_eq!(p.first(4, 8), 3);
         // f = 1: 25 px per record sample. Own 0 → 2.5 ms → 62.5 px → 63.
         assert_eq!(p.xs(0, 3, 0, 1.0), [63.0, 75.0, 88.0]);
         assert_eq!(p.xs(3, 4, 4, 1.0), [0.0]);
@@ -1547,6 +1550,20 @@ mod draw_tests {
         assert_eq!(p.analog_end(8, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 0, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 10, 0, 1.0, 100.0), 14, "N < s: no clamp");
+    }
+
+    /// #527: a pasted channel at a damaged rate, the view past its samples: what the painters visit stays within its
+    /// own samples' length, so a frame's points neither fill the memory nor take for ever.
+    #[test]
+    fn a_damaged_pasted_rate_visits_no_more_than_the_channel() {
+        let rec: Vec<f64> = (0..10_000).map(|i| f64::from(i) / 1000.0).collect();
+        let own = vec![0.0; 100];
+        let p = PastedTimes { own: &own, own_rate: 1e12, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+        // The view at record sample 5000, past the channel's 100.
+        let k = 100;
+        assert!(p.digital_end(100, 5000, k, 1.0, 1000.0) <= 216);
+        assert!(p.analog_end(100, k, 1.0, 1000.0) <= 100);
+        assert_eq!(p.first(5000, 100), 100, "the view past the channel: no sample of it, and the search ends");
     }
 
     #[test]
