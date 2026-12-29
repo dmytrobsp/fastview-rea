@@ -501,7 +501,7 @@ impl App {
     }
 
     /// A menu opened from the ribbon is open: the scale menu (either place), the File menu, or a collapsed group's popup.
-    fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
+    pub(crate) fn ribbon_menu_open(&self, ctx: &egui::Context) -> bool {
         let scale = [false, true].into_iter().any(|popup| ctx.data(|d| d.get_temp::<crate::popmenu::PopMenu>(egui::Id::new(("fv_scale_menu", popup)))).is_some());
         let file = self.chrome.kt_bar.is_some_and(|(bar, ..)| egui::menu::BarState::load(ctx, bar).is_some());
         scale || file || ctx.memory(|m| m.any_popup_open())

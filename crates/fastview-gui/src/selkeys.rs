@@ -1,0 +1,158 @@
+//! Ctrl+A and Ctrl+Shift+A (#534): every visible channel of the kind selected now (analog, the formula channels with
+//! them, or discrete), and the visible channels of the same quantity and the same sort, waves or values, as the
+//! selected ones. A combined lane is selected whole.
+
+use crate::app::{App, ChanKey, CopyFocus, Doc, ValueMode};
+use crate::limits::Quantity;
+use eframe::egui;
+use fvb_core::wave::{self, Sort};
+use std::collections::{BTreeSet, HashMap};
+
+/// The sorts told from the channels' samples, each kept while its samples stay ([`Read`]).
+#[derive(Debug, Default)]
+pub struct Sorts(HashMap<ChanKey, (Read, Sort)>);
+
+/// What a sort was read from: the samples' place and length, a hash of some of them (another series may take a freed
+/// one's place), and the periods.
+#[derive(Debug, PartialEq)]
+struct Read {
+    at: usize,
+    len: usize,
+    probes: u64,
+    periods: Vec<(usize, usize)>,
+}
+
+impl Read {
+    fn of(x: &[f64], periods: Vec<(usize, usize)>) -> Read {
+        // 1009 samples spread over the record, the last one among them.
+        let step = x.len().div_ceil(1008).max(1);
+        let probes = x.iter().step_by(step).chain(x.last()).fold(0u64, |h, v| (h.rotate_left(5) ^ v.to_bits()).wrapping_mul(0x517c_c1b7_2722_0a95));
+        Read { at: x.as_ptr() as usize, len: x.len(), probes, periods }
+    }
+}
+
+impl Doc {
+    /// Whether channel `k` is one of the discrete ones.
+    fn discrete(&self, k: ChanKey) -> bool {
+        match k {
+            ChanKey::Digital(_) => true,
+            ChanKey::Computed(j) => self.pending_digital(j),
+            ChanKey::Analog(_) => false,
+        }
+    }
+
+    /// Whether channel `k` is a wave or a value: one shown as RMS or as the first harmonic is a value, so is a formula
+    /// that says so ([`fvb_core::expr::says_value`]); the others' samples are asked, as they are stored. `None` for
+    /// a discrete channel.
+    pub fn sort_of(&mut self, k: ChanKey) -> Option<Sort> {
+        if self.discrete(k) {
+            return None;
+        }
+        let (mode, x, own_rate) = match k {
+            ChanKey::Analog(i) => (self.chans.get(i)?.mode, &self.osc.analog.get(i)?.samples, self.osc.analog[i].own_rate),
+            ChanKey::Computed(j) => {
+                let c = self.computed.get(j)?;
+                if fvb_core::expr::says_value(&c.formula) {
+                    return Some(Sort::Value);
+                }
+                (c.mode, &c.raw, c.own_rate)
+            }
+            ChanKey::Digital(_) => return None,
+        };
+        if mode != ValueMode::Instant {
+            return Some(Sort::Value);
+        }
+        let read = Read::of(x, wave::periods(&self.osc, own_rate));
+        if let Some((_, sort)) = self.sorts.0.get(&k).filter(|(was, _)| *was == read) {
+            return Some(*sort);
+        }
+        let sort = wave::of_samples(x, &read.periods);
+        self.sorts.0.insert(k, (read, sort));
+        Some(sort)
+    }
+
+    /// Ctrl+A, or with `alike` Ctrl+Shift+A.
+    pub fn select_like(&mut self, alike: bool) {
+        // The visible channels, lane by lane.
+        let lanes: Vec<Vec<ChanKey>> = crate::lanes::lane_layout(self).into_iter().map(|r| if r.members.is_empty() { vec![r.key] } else { r.members }).collect();
+        // The kind selected; of two, the anchor's.
+        let kinds: BTreeSet<bool> = self.selection.iter().map(|&k| self.discrete(k)).collect();
+        let discrete = match kinds.len() {
+            2 => self.sel_anchor.is_some_and(|a| self.discrete(a)),
+            _ => kinds.contains(&true),
+        };
+        let chosen: Vec<&Vec<ChanKey>> = if alike && !discrete {
+            // A selected lane is selected whole, so all its channels are looked for.
+            let selected: Vec<ChanKey> = self.selection.iter().copied().filter(|&k| !self.discrete(k)).collect();
+            if selected.is_empty() {
+                return;
+            }
+            let mut wanted: Vec<(Quantity, Sort)> = Vec::new();
+            for k in self.with_groups(&selected) {
+                if let Some(of) = self.likeness(k) {
+                    if !wanted.contains(&of) {
+                        wanted.push(of);
+                    }
+                }
+            }
+            lanes
+                .iter()
+                .filter(|lane| {
+                    lane.iter().any(|&k| {
+                        // The quantity first: the samples are asked of those only that may be chosen.
+                        !self.discrete(k) && self.measured_of(k).is_some_and(|q| wanted.iter().any(|w| w.0 == q)) && self.likeness(k).is_some_and(|of| wanted.contains(&of))
+                    })
+                })
+                .collect()
+        } else {
+            lanes.iter().filter(|lane| lane.iter().all(|&k| self.discrete(k) == discrete)).collect()
+        };
+        let keys: BTreeSet<ChanKey> = chosen.iter().flat_map(|l| l.iter().copied()).collect();
+        if keys.is_empty() {
+            return;
+        }
+        // A later Shift+click ranges from the anchor, which is a lane's first channel: the last one clicked while it
+        // is selected, else the first lane selected.
+        if !self.sel_anchor.is_some_and(|a| keys.contains(&a)) {
+            self.sel_anchor = chosen.first().and_then(|l| l.first().copied());
+        }
+        self.selection = keys;
+    }
+
+    fn likeness(&mut self, k: ChanKey) -> Option<(Quantity, Sort)> {
+        Some((self.measured_of(k)?, self.sort_of(k)?))
+    }
+}
+
+impl App {
+    /// Ctrl+A and Ctrl+Shift+A, while the oscillogram's view has the keyboard: in a text field, a list, a menu or a
+    /// diagram they keep their meaning there. (A dialog and the print preview are the caller's to leave out.)
+    pub fn select_keys(&mut self, ctx: &egui::Context) {
+        let free = self.chrome.copy_focus == CopyFocus::View
+            && self.mdi.view_in_front
+            && !ctx.wants_keyboard_input()
+            && !self.ribbon_menu_open(ctx)
+            && self.lane_menu.is_none()
+            && self.dock.pane_menu.is_none()
+            && self.diag.menu.is_none()
+            && self.drags.rename_edit.is_none();
+        if !free {
+            return;
+        }
+        // By the modifiers the key came with, as the other shortcuts.
+        let presses: Vec<bool> = ctx.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::Key { key: egui::Key::A, pressed: true, modifiers: m, .. } if (m.command || m.ctrl) && !m.alt => Some(m.shift),
+                    _ => None,
+                })
+                .collect()
+        });
+        for alike in presses {
+            if let Some(d) = self.active_doc_mut() {
+                d.select_like(alike);
+            }
+        }
+    }
+}
