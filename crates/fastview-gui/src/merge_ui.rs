@@ -1428,7 +1428,7 @@ mod tests {
             // Drawn: the pasted samples at the record's end stand one sample apart, from the view's left edge.
             let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
             let (drawn, _) = d.pasted_times(j).unwrap();
-            assert_eq!(drawn.first(n - 3), n - 3, "{minutes} min");
+            assert_eq!(drawn.first(n - 3, n), n - 3, "{minutes} min");
             let pps = crate::oscgeom::px_per_sample() as f32;
             assert_eq!(drawn.xs(n - 3, n, n - 3, 1.0), [0.0, pps, 2.0 * pps], "{minutes} min");
             app.merge_records();
