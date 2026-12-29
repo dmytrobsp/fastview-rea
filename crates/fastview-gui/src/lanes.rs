@@ -9177,6 +9177,27 @@ ASCII
         assert_eq!((h.doc().panel_w, h.doc().chans[1].height), (None, one));
     }
 
+    /// #481: a pressed grip makes Undo / Redo wait in its own document only: another document's history is no part of the
+    /// drag's step.
+    #[test]
+    fn a_grip_of_another_document_does_not_hold_undo_and_redo() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
+        let one = h.doc().chans[1].height;
+        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: h.doc().lane_view_state() };
+        let panel = |doc| crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: None };
+        let grips = [(Some(lane(serial + 1)), None), (None, Some(panel(serial + 1)))];
+        for (lane_resize, panel_resize) in grips {
+            (h.app.drags.lane_resize, h.app.drags.panel_resize) = (lane_resize, panel_resize);
+            h.app.undo();
+            assert_eq!(h.doc().chans[1].height, None, "undone while another document's grip is held");
+            h.app.redo();
+            assert_eq!(h.doc().chans[1].height, one, "redone while another document's grip is held");
+        }
+    }
+
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
     /// the undo that takes the name back and the redo that gives it again (was: "never placed").
     #[test]
