@@ -319,7 +319,7 @@ impl QuickForms {
                 };
                 quick::differential(self.dif_phases, &arms, &group, &braking, taken, &crate::i18n::tr_with)
             }
-            AnalysisTab::Formula => quick::Generated::default(),
+            AnalysisTab::Formula | AnalysisTab::TimeAxis => quick::Generated::default(),
         }
     }
 }
@@ -360,11 +360,12 @@ impl App {
     }
 
     /// «Швидкий аналіз» (a property sheet with an Outlook-style page bar,
-    /// 150 px): modal, caption `quick-title`, the six pages in a left-hand
+    /// 150 px): modal, caption `quick-title`, the seven pages in a left-hand
     /// bar (drawn glyphs, [`page_glyph`]), opened on «Редактор формул»; only
     /// «Розрахувати» (OK, `quick-calc`) and «Скасувати» (`quick-cancel`).
     /// «Розрахувати» generates from the active page alone; «Скасувати» generates
-    /// nothing.
+    /// nothing. On the page «Вісь часу» (#357) the button is «Додати» and adds the axis; a record without analog channels
+    /// has that page alone.
     pub fn quick_sheet_window(&mut self, ctx: &egui::Context) {
         if !self.quick_open {
             return;
@@ -376,6 +377,7 @@ impl App {
         let (mut calc, mut cancel, mut open, mut ok_now) = (false, false, true, false);
         let editing = self.formula_page.edit.is_some();
         let enabled = self.slots.formula_dlg.is_none() && self.formula_page.alert.is_none();
+        let calculates = self.active_doc().is_some_and(|d| !d.osc.analog.is_empty());
         // A 670 × 692 client whose left-top is where a sheet 144 px
         // narrower and 38 px taller would be centred (the Outlook bar is
         // added after the centring): (1016, 317).
@@ -412,13 +414,15 @@ impl App {
                     let mut y = inner.top();
                     for (tab, key) in PAGES {
                         let (title, glyph) = (tr(key), page_glyph(tab));
+                        let open = calculates || tab == AnalysisTab::TimeAxis;
+                        let ink = if open { ink } else { crate::widgets::dialog::off_ink() };
                         let g = ui.fonts(|f| f.layout_job(bar_title(f, &title, ink, inner.width())));
                         let lines = g.rows.len().max(1) as f32;
                         // (the line pitch 13 px, 19 / 23 at 125 / 150 %;
                         // the items 88 px apart at 150 %)
                         let item = egui::Rect::from_min_size(egui::pos2(inner.left(), y), egui::vec2(inner.width(), 42.0 + crate::dpi::measured(13.0, 19.0, 23.0) * lines));
                         let icon = egui::Rect::from_center_size(egui::pos2(inner.center().x, y + 7.0 + 13.0), egui::vec2(26.0, 26.0));
-                        if ui.rect_contains_pointer(item) {
+                        if open && ui.rect_contains_pointer(item) {
                             // The hot face under the pointer: 5 px round the image, `checked` with an `accent` outline.
                             let b = icon.expand(5.0);
                             p.rect_filled(b, crate::dpi::s(crate::theme::RADIUS), crate::theme::CHECKED);
@@ -427,14 +431,20 @@ impl App {
                         let selected = self.analysis_tab == tab;
                         p.rect_filled(icon, 4.0, crate::theme::WINDOW);
                         p.rect_stroke(icon.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
-                        p.text(icon.center(), egui::Align2::CENTER_CENTER, &glyph, egui::FontId::proportional(9.0), if selected { crate::theme::ACCENT } else { ink });
+                        let mark = if selected { crate::theme::ACCENT } else { ink };
+                        if tab == AnalysisTab::TimeAxis {
+                            crate::axis_page::paint_glyph(&p, icon.center(), mark);
+                        } else {
+                            p.text(icon.center(), egui::Align2::CENTER_CENTER, &glyph, egui::FontId::proportional(9.0), mark);
+                        }
                         // Cut at the bar's edges (a long word at 150 %).
                         p.with_clip_rect(p.clip_rect().intersect(inner)).galley(egui::pos2(inner.center().x, icon.bottom() + 8.0), g, ink);
-                        if ui.interact(item, ui.id().with(("fv_quick_page", key)), egui::Sense::click()).clicked() && self.analysis_tab != tab {
+                        if ui.interact(item, ui.id().with(("fv_quick_page", key)), egui::Sense::click()).clicked() && open && self.analysis_tab != tab {
                             if self.analysis_tab == AnalysisTab::Formula {
                                 self.fp_kill_active();
                             }
                             self.analysis_tab = tab;
+                            self.axis_page.focus = tab == AnalysisTab::TimeAxis;
                             self.quick_show_page();
                         }
                         y = item.bottom();
@@ -449,6 +459,8 @@ impl App {
                     let origin = client.min + egui::vec2(150.0 + dx(4.0), -1.0);
                     if self.analysis_tab == AnalysisTab::Formula {
                         self.formula_page_ui(ui, origin);
+                    } else if self.analysis_tab == AnalysisTab::TimeAxis {
+                        self.axis_page_ui(ui, page);
                     } else {
                         self.quick_tab_ui(ui, origin);
                     }
@@ -473,9 +485,8 @@ impl App {
                             egui::Key::ArrowRight => 1,
                             _ => continue,
                         };
-                        const PAGES: [AnalysisTab; 6] = [AnalysisTab::Symmetric, AnalysisTab::Zero, AnalysisTab::PhasePhase, AnalysisTab::Phase, AnalysisTab::Differential, AnalysisTab::Formula];
-                        let at = PAGES.iter().position(|t| *t == self.analysis_tab).unwrap_or(0) as i32;
-                        if let Some(&tab) = PAGES.get((at + step).max(-1) as usize) {
+                        let at = PAGES.iter().position(|t| t.0 == self.analysis_tab).unwrap_or(0) as i32;
+                        if let Some(&(tab, _)) = PAGES.get((at + step).max(-1) as usize).filter(|_| calculates) {
                             if self.analysis_tab == AnalysisTab::Formula {
                                 self.fp_kill_active();
                             }
@@ -483,12 +494,13 @@ impl App {
                             self.quick_show_page();
                         }
                     }
-                    let ok = page_index(self.analysis_tab).is_none_or(|i| self.quick[i].ok_enabled(self.analysis_tab));
+                    let axis = self.analysis_tab == AnalysisTab::TimeAxis;
+                    let ok = if axis { self.axis_page.valid() } else { page_index(self.analysis_tab).is_none_or(|i| self.quick[i].ok_enabled(self.analysis_tab)) };
                     ok_now = ok;
                     let (bw, bh, by) = (dx(75.0), dy(23.0), page_h + dy(6.0));
                     // The sheet's own buttons are another dialog's span than the page's.
                     crate::dialogs::group_start(ui);
-                    calc = crate::dialogs::win_button_en(ui, at(client.width() - dx(161.0), by, bw, bh), &tr("quick-calc"), true, ok).clicked();
+                    calc = crate::dialogs::win_button_en(ui, at(client.width() - dx(161.0), by, bw, bh), &tr(if axis { "axis-add" } else { "quick-calc" }), true, ok).clicked();
                     cancel = crate::dialogs::win_button(ui, at(client.width() - dx(80.0), by, bw, bh), &tr("quick-cancel"), false).clicked();
                 });
             });
@@ -526,7 +538,11 @@ impl App {
     /// A page shown for the first time is created: its `.set` category is
     /// got-or-created and loaded into it.
     pub fn quick_show_page(&mut self) {
-        let k = page_index(self.analysis_tab).unwrap_or(5);
+        // The page of the time axis keeps nothing in the `.set`.
+        let k = match self.analysis_tab {
+            AnalysisTab::TimeAxis => return,
+            tab => page_index(tab).unwrap_or(5),
+        };
         if self.quick_shown[k] {
             return;
         }
@@ -544,6 +560,10 @@ impl App {
     /// then whatever was shown (the `.set` gets «SymmetricItemsPage»,
     /// after the pages used, with the sheet never on it).
     fn quick_save_pages(&mut self) {
+        // A record without analog channels had the page of the time axis alone.
+        if self.active_doc().is_none_or(|d| d.osc.analog.is_empty()) {
+            return;
+        }
         if !self.quick_shown[0] {
             let tab = self.analysis_tab;
             self.analysis_tab = AnalysisTab::Symmetric;
@@ -564,6 +584,8 @@ impl App {
             let taken: Vec<String> = self.active_doc().map(|d| fvb_core::quick::taken_names(&d.osc, d.computed.iter().map(|c| c.name.as_str()).chain(d.loose_defs.iter().map(|l| l.0.as_str())))).unwrap_or_default();
             let g = self.quick[i].generate(self.analysis_tab, &taken);
             self.apply_quick(&g);
+        } else if self.analysis_tab == AnalysisTab::TimeAxis {
+            self.add_axis_of_page();
         } else {
             self.fp_kill_active();
             self.fp_apply();
@@ -593,7 +615,7 @@ impl App {
             AnalysisTab::Zero => zero_page(ui, &pg, f, &names),
             AnalysisTab::Phase => phase_page(ui, &pg, f, &names),
             AnalysisTab::Differential => differential_page(ui, &pg, f, &names),
-            AnalysisTab::Formula => {}
+            AnalysisTab::Formula | AnalysisTab::TimeAxis => {}
         }
     }
 }
@@ -1388,18 +1410,19 @@ pub fn page_index(tab: AnalysisTab) -> Option<usize> {
         AnalysisTab::PhasePhase => Some(2),
         AnalysisTab::Phase => Some(3),
         AnalysisTab::Differential => Some(4),
-        AnalysisTab::Formula => None,
+        AnalysisTab::Formula | AnalysisTab::TimeAxis => None,
     }
 }
 
-/// The sheet's pages in their order (AddPage ×6): the tab and the key of the page's title.
-const PAGES: [(AnalysisTab, &str); 6] = [
+/// The sheet's pages in their order: the tab and the key of the page's title.
+const PAGES: [(AnalysisTab, &str); 7] = [
     (AnalysisTab::Symmetric, "quick-page-symmetric"),
     (AnalysisTab::Zero, "quick-page-zero"),
     (AnalysisTab::PhasePhase, "quick-page-phase-phase"),
     (AnalysisTab::Phase, "quick-page-phase"),
     (AnalysisTab::Differential, "quick-page-differential"),
     (AnalysisTab::Formula, "quick-page-formula"),
+    (AnalysisTab::TimeAxis, "quick-page-time-axis"),
 ];
 
 /// A page's glyph on its Outlook-bar icon (drawn as text; no bitmap).
@@ -1411,6 +1434,8 @@ fn page_glyph(tab: AnalysisTab) -> String {
         AnalysisTab::Phase => "Za".into(),
         AnalysisTab::Differential => tr("quick-glyph-differential"),
         AnalysisTab::Formula => "f(x)".into(),
+        // Drawn (`axis_page::paint_glyph`).
+        AnalysisTab::TimeAxis => String::new(),
     }
 }
 

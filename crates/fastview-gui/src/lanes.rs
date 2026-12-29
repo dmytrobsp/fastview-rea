@@ -59,6 +59,8 @@ pub enum LaneMenuKind {
     TimeAxis,
     /// Stats panel: `channel_menu`, acting on the selected channels.
     Channels,
+    /// The row of an added time axis, over its whole width: `axis_menu`.
+    Axis(u32),
     /// A comment under the pointer in the plot: `comment_menu`.
     Comment(usize),
 }
@@ -144,7 +146,7 @@ pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w:
 /// Lane order and heights: visible analog channels
 /// (a group's members pulled together at its first member), computed
 /// channels, then digital channels; pending pasted lanes sit at their
-/// insertion point (`Computed::before`). Analog lanes the document's `YAnalogSize` high (a
+/// insertion point (`Computed::before`), added time axes where they were put (`timeaxis::AxisPlace`). Analog lanes the document's `YAnalogSize` high (a
 /// group at least its members' header rows), discrete rows `lanecmd::digital_row_h`. No stretch.
 pub fn lane_layout(doc: &crate::app::Doc) -> Vec<Row> {
     lane_layout_with(doc, true)
@@ -173,11 +175,17 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
             push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
         }
     };
-    for k in doc.apply_lane_order(doc.kind0_order()) {
+    // An added time axis' row (`timeaxis`), when it shows.
+    let axis_row = |id: u32| doc.axis(id).filter(|a| a.visible).map(|a| Row { key: Lane::Axis(a.id), members: Vec::new(), h: crate::timeaxis::axis_row_h() });
+    for k in doc.analog_part() {
         let visible = match k {
             Lane::Analog(i) => doc.chans[i].visible,
             Lane::Computed(j) => doc.computed[j].visible,
             Lane::Digital(_) => false,
+            Lane::Axis(id) => {
+                rows.extend(axis_row(id));
+                false
+            }
         };
         if visible {
             // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
@@ -185,13 +193,14 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
         }
     }
     for i in 0..=doc.osc.digital.len() {
+        rows.extend(doc.axes_before(i).into_iter().filter_map(axis_row));
         pending_at(Some(Lane::Digital(i)), &mut rows, &mut groups);
         if i < doc.osc.digital.len() && doc.digital_visible.get(i).copied().unwrap_or(true) {
             rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
         }
     }
     // need = 8 + 20 × the text rows + the toggle row (design §3.1, scaled): a group lane stacks its members' lines.
-    for r in rows.iter_mut().filter(|r| !matches!(r.key, Lane::Digital(_)) && !matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))) {
+    for r in rows.iter_mut().filter(|r| has_curves(doc, r)) {
         r.h = r.h.max(crate::laneheader::lane_need(doc, r));
     }
     rows
@@ -492,17 +501,17 @@ impl<'a> LanePaint<'a> {
             let lane = &r.key;
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
-            let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
+            let unit_w = || *unit_w.get_or_init(|| if !has_curves(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
             // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
             let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
             if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ctx, doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
+                if crate::laneheader::shown_name(ctx, doc, *lane, !has_curves(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
                     cut_hover = Some(name);
                 }
             }
-            if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
+            if let Some(p) = hover.filter(|p| !menu_busy && has_curves(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
                 if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ctx, p.y - top, left_w, unit_w()) {
                     cut_hover = Some(full);
                 }
@@ -513,7 +522,7 @@ impl<'a> LanePaint<'a> {
                     cut_hover = Some(full);
                 }
             }
-            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
+            if let Some(t) = hover.filter(|_| !menu_busy && has_curves(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
             // Only a name wholly in the view takes a rename (a double click, or the field that follows its lane).
@@ -566,7 +575,7 @@ impl<'a> LanePaint<'a> {
         let LaneFrame { doc, right: plot_right, ref rows, ref tops, .. } = *fr;
         let lw = g::line_w();
         if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
-            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, rows, tops, p.y)) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p.y)) {
                 let y = crate::lanesize::insertion_y(rows, tops, slot);
                 self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
             }
@@ -643,11 +652,17 @@ impl<'a> LaneInput<'a> {
         })
     }
 
+    /// The added time axis whose row `y` is on.
+    fn axis_at(&self, y: f32) -> Option<u32> {
+        let LaneFrame { ref rows, ref tops, .. } = self.lv.fr;
+        rows.iter().zip(tops).find(|(r, &t)| y >= t && y < t + r.h).and_then(|(r, _)| if let Lane::Axis(id) = r.key { Some(id) } else { None })
+    }
+
     /// A press on one of an analog lane's toggles: the lane's channels and the toggle.
     fn marker_hit(&self, pos: Pos2) -> Option<(Vec<ChanKey>, crate::laneheader::Marker)> {
         let LaneView { ref fr, client, left_w, .. } = *self.lv;
         let LaneFrame { doc, ref rows, ref tops, .. } = *fr;
-        rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
+        rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && has_curves(doc, r)).find_map(|(r, &t)| {
             crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
         })
     }
@@ -811,8 +826,7 @@ impl OscView<'_> {
         // The header (design §3.1 / §3.2): the name and value rows, the toggles and chips; a discrete row's name,
         // «−» and its 0 / 1 at visor 1.
         let hp = crate::laneheader::Paint { doc, x0: self.x0, panel_w: left - self.x0, k_main, print: self.print, hover: self.hover };
-        let digital_row = matches!(lane, Lane::Digital(_)) || matches!(lane, Lane::Computed(j) if doc.pending_digital(*j));
-        let name_rect = if digital_row {
+        let name_rect = if !has_curves(doc, r) {
             hp.discrete(lp, *lane, top, h, &lane_stats(doc, lane, k_main).0, matches!(lane, Lane::Digital(_)))
         } else {
             hp.analog(lp, r, top, h)
@@ -842,6 +856,7 @@ impl OscView<'_> {
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
+            Lane::Axis(id) => self.axis_row(pp, *id, top),
             _ => {
                 // A lane in limits is drawn through a clip region of
                 // its own, (0, top + 5)–(W, top + h): values outside the limits are cut, never
@@ -887,7 +902,7 @@ impl OscView<'_> {
                             let c = &doc.computed[j];
                             draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
-                        Lane::Digital(_) => {}
+                        Lane::Digital(_) | Lane::Axis(_) => {}
                     }
                 }
             }
@@ -1158,6 +1173,12 @@ pub(crate) fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
     matches!(r.key, Lane::Digital(_)) || matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))
 }
 
+/// Whether a lane draws curves: an analog-kind one, not a discrete row nor an added time axis. Only such a lane has values,
+/// a range, toggles and a height of its own.
+pub(crate) fn has_curves(doc: &crate::app::Doc, r: &Row) -> bool {
+    r.key.is_channel() && !is_discrete(doc, r)
+}
+
 /// The ruler's, the difference band's and the visor badges' font: Roboto Mono 10.
 pub(crate) fn ruler_font() -> FontId {
     FontId::new(crate::dpi::zfont(10.0), egui::FontFamily::Monospace)
@@ -1248,7 +1269,7 @@ pub(crate) fn stat_rows(doc: &crate::app::Doc, key: &ChanKey) -> Option<crate::a
     match key {
         Lane::Analog(i) => Some(doc.chans[*i].stats),
         Lane::Computed(i) => Some(doc.computed[*i].stats),
-        Lane::Digital(_) => None,
+        Lane::Digital(_) | Lane::Axis(_) => None,
     }
 }
 
@@ -1425,7 +1446,7 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
             // out of it and a lane of none has the flat range (#243).
             None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed.shown_range(i).finite),
         },
-        Lane::Digital(_) => return (0.0, 1.0),
+        Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
     }
     if lo > hi {
         (0.0, 0.0)
@@ -1442,7 +1463,7 @@ fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64,
         ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
         ChanKey::Computed(j) if j >= doc.computed.len() => None,
         ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         _ => lane_layout(doc).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
@@ -1460,7 +1481,7 @@ pub(crate) fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
                 (lo, hi)
             }
         }
-        Lane::Digital(_) => (0.0, 1.0),
+        Lane::Digital(_) | Lane::Axis(_) => (0.0, 1.0),
     }
 }
 
@@ -1650,7 +1671,7 @@ fn analog_kind(doc: &crate::app::Doc, k: Lane) -> bool {
     match k {
         Lane::Analog(_) => true,
         Lane::Computed(j) => !doc.pending_digital(j),
-        Lane::Digital(_) => false,
+        Lane::Digital(_) | Lane::Axis(_) => false,
     }
 }
 
@@ -1670,7 +1691,7 @@ fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -
     let ok = match r.key {
         Lane::Analog(_) => true,
         Lane::Computed(j) => doc.pending_of(j).is_none(),
-        Lane::Digital(_) => false,
+        Lane::Digital(_) | Lane::Axis(_) => false,
     };
     let (lo, hi) = ranges[li];
     ok.then(|| (r.key, g::y_value(y, geo.tops[li], r.h, lo, hi)))
@@ -1765,6 +1786,8 @@ pub struct ChanDrag {
     /// The formula channels among them, pasted (pending) lanes too
     /// (analog-kind records of the same list, the drop walks them all).
     pub computed: Vec<usize>,
+    /// The added time axes among the dragged rows: they are moved, no diagram takes them and nothing is combined with them.
+    pub axes: Vec<u32>,
     /// The record the drag started in (its serial): the payload carries
     /// channel numbers only, so a drop on another record's view or pane
     /// must not apply them there (#74).
@@ -1774,7 +1797,21 @@ pub struct ChanDrag {
 impl ChanDrag {
     fn of(keys: Vec<ChanKey>, doc: u64) -> ChanDrag {
         let pick = |f: fn(&ChanKey) -> Option<usize>| keys.iter().filter_map(f).collect::<Vec<_>>();
-        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), doc }
+        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), doc }
+    }
+
+    pub fn has_channels(&self) -> bool {
+        !self.chans.is_empty() || !self.computed.is_empty()
+    }
+
+    /// The dragged rows as keys, the axes too: what a drop between lanes moves.
+    fn row_keys(&self) -> Vec<ChanKey> {
+        self.keys().into_iter().chain(self.axes.iter().map(|&id| ChanKey::Axis(id))).collect()
+    }
+
+    /// Where the drag would land at height `y` (`lanesize`).
+    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], y: f32) -> Option<crate::lanesize::DropZone> {
+        if self.has_channels() { crate::lanesize::drop_zone(doc, rows, tops, y) } else { crate::lanesize::axis_drop_zone(rows, tops, y) }
     }
 
     /// The dragged channels as keys.
@@ -1881,6 +1918,18 @@ pub(crate) enum MenuCmd {
     DeleteComment(usize),
     HideComment(usize),
     EditLevel(usize),
+    /// A command on an added time axis, by its id.
+    Axis(u32, AxisCmd),
+}
+
+/// A command of an added time axis' menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AxisCmd {
+    Unit(TimeUnit),
+    Zero(crate::timeaxis::AxisZero),
+    Rename,
+    Hide,
+    Delete,
 }
 
 /// Does the pointer `p` hover a lane's name row? On the name's own text; and, when the name was cut to nothing (its
@@ -2355,7 +2404,11 @@ impl App {
                     }
                     Hit::Plot => {
                         let k = lv.sample_at(pos.x);
-                        if pressed_l && inp.v_hit(pos.x).is_some() {
+                        if let Some(id) = inp.axis_at(pos.y).filter(|_| pressed_r) {
+                            // An added time axis' menu opens over its whole row: the press selects it, as in the stats
+                            // panel, and moves no visor.
+                            actions.push(Act::Select(ChanKey::Axis(id), SelClick::Right));
+                        } else if pressed_l && inp.v_hit(pos.x).is_some() {
                             actions.push(Act::Drag(VizDrag::V(inp.v_hit(pos.x).unwrap())));
                         } else if pressed_l && inp.h_hit(pos.y).is_some() {
                             actions.push(Act::Drag(VizDrag::H(inp.h_hit(pos.y).unwrap())));
@@ -2385,7 +2438,7 @@ impl App {
                                     }
                                 }
                                 _ => {
-                                    if let Some(li) = lane {
+                                    if let Some(li) = lane.filter(|&li| rows[li].key.is_channel()) {
                                         let key = rows[li].key;
                                         actions.push(Act::PlaceComment(Comment::new(CommentKind::Area { chan_from: key, chan_to: key, from: k, to: k }), true));
                                     }
@@ -2448,7 +2501,7 @@ impl App {
         if let (Some((ci, part)), Some(pos), true) = (self.drags.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
-                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
+                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h && r.key.is_channel()).map(|li| {
                     let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
                     (rows[li].key, v)
                 });
@@ -2513,6 +2566,7 @@ impl App {
                 match hit_test(pos, &geo) {
                     Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
                     Hit::Below => {}
+                    Hit::Stats(_) | Hit::Plot if inp.axis_at(pos.y).is_some() => actions.extend(inp.axis_at(pos.y).map(|id| Act::OpenMenu(pos, LaneMenuKind::Axis(id)))),
                     Hit::Stats(_) => actions.push(Act::OpenMenu(pos, LaneMenuKind::Channels)),
                     Hit::Plot => {
                         if let Some(idx) = hot {
@@ -2566,12 +2620,13 @@ impl App {
         } else if moved && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
             let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
-                // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
+                // Every selected analog-kind record goes, pasted analog lanes too, and the added time axes; digital ones never.
                 let sel: Vec<ChanKey> = doc
                     .selected_analog()
                     .into_iter()
                     .map(ChanKey::Analog)
                     .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
+                    .chain(doc.selection.iter().copied().filter(|k| !k.is_channel()))
                     .collect();
                 if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
                     *arm = Some((p, t, sel));
@@ -2602,21 +2657,21 @@ impl App {
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
         if released && !self.slots.modal_up {
             if let Some(p) = now.filter(|p| inp.in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
-                // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
-                let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
-                let lane = match zone {
-                    Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
-                    _ => None,
-                };
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
+                        // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
+                        let zone = drag.zone(doc, rows, tops, p.y);
+                        let lane = match zone {
+                            Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
+                            _ => None,
+                        };
                         if let (Some(crate::lanesize::DropZone::Between(slot)), true) = (zone, drag.doc == serial) {
-                            actions.push(Act::MoveLanes(drag.keys(), slot));
+                            actions.push(Act::MoveLanes(drag.row_keys(), slot));
                         }
                         // Another record's view: nothing (#74); the payload
                         // holds channel numbers of the record it began in.
                         let target = lane.filter(|_| drag.doc == serial).filter(|k| match k {
-                            Lane::Digital(_) => false,
+                            Lane::Digital(_) | Lane::Axis(_) => false,
                             Lane::Computed(j) if doc.pending_digital(*j) => false,
                             _ => !drag.keys().contains(k),
                         });
@@ -3014,6 +3069,10 @@ impl App {
                 return;
             }
         }
+        if matches!(menu.kind, LaneMenuKind::Axis(id) if doc.axis(id).is_none()) {
+            self.lane_menu = None;
+            return;
+        }
         // Paste: the clipboard format and no pending channel.
         let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (doc.time_unit, doc.show_grid, doc.diff_band);
@@ -3042,6 +3101,7 @@ impl App {
                         match menu.kind {
                             LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &diags, &mut pick),
                             LaneMenuKind::TimeAxis => time_axis_menu(ui, time_unit, grid, band, &mut pick),
+                            LaneMenuKind::Axis(id) => axis_menu(ui, doc, id, &mut |c| pick(MenuCmd::Axis(id, c))),
                             LaneMenuKind::Comment(i) => comment_menu(ui, &doc.comments[i], i, &mut pick),
                         }
                     });
@@ -3190,6 +3250,21 @@ impl App {
                 self.slots.color_target = crate::app::ColorTarget::Name;
                 self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
+            MenuCmd::Axis(id, AxisCmd::Rename) => {
+                self.dlg.axis_name = self.docs.get(ai).and_then(|d| Some(crate::axis_page::AxisNameDlg { doc: d.serial, id, text: d.axis(id)?.name.clone(), fresh: true }));
+            }
+            // Each is one undo step; the unit or the zero it has already is none.
+            MenuCmd::Axis(id, c) => self.axis_step(ai, |d| match c {
+                AxisCmd::Unit(u) => {
+                    if let Some(a) = d.axis_mut(id) {
+                        a.unit = u;
+                    }
+                }
+                AxisCmd::Zero(z) => d.set_axis_zero(id, z),
+                AxisCmd::Hide => d.show_axis(id, false),
+                AxisCmd::Delete => d.delete_axis(id),
+                AxisCmd::Rename => {}
+            }),
             MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Cmd(c) => self.dispatch(c),
@@ -3408,7 +3483,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     // The name's format: three toggles over the selected channels (#453), beside its colour.
     let parts = crate::app::NamePart::ALL;
     let rows: Vec<(String, ItemState)> = parts.iter().map(|&p| (tr(name_part_key(p)), doc.name_part_state(p))).collect();
-    submenu(ui, &tr("cmenu-name"), NAME_SUBMENU, !doc.selection.is_empty(), &rows, &mut |row| pick(MenuCmd::NameFormat(parts[row])));
+    submenu(ui, &tr("cmenu-name"), NAME_SUBMENU, doc.channel_selected(), &rows, &mut |row| pick(MenuCmd::NameFormat(parts[row])));
     if menu_item(ui, &tr("cmenu-name-color"), true) {
         pick(MenuCmd::NameColor);
     }
@@ -3446,6 +3521,9 @@ pub(crate) fn menu_rect_id() -> egui::Id {
 
 /// The channel menu's submenu «Назва» among its submenus (0–2 are the diagram types').
 const NAME_SUBMENU: usize = 3;
+
+/// The submenu of an added time axis' menu, the choice of its zero.
+const ZERO_SUBMENU: usize = 4;
 
 /// A toggle's text in «Назва».
 pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
@@ -3518,22 +3596,37 @@ fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[
     });
 }
 
+/// The units of a time axis, the one it has marked.
+fn unit_radios(ui: &mut egui::Ui, unit: TimeUnit, pick: &mut dyn FnMut(TimeUnit)) {
+    for (u, key) in crate::timeaxis::UNITS {
+        if menu_radio(ui, &tr(key), ItemState { enabled: true, checked: unit == u }) {
+            pick(u);
+        }
+    }
+}
+
+/// The menu of the added time axis `id`: its unit, its zero (a submenu, off with absolute time, which has none), and what
+/// is done with the axis.
+fn axis_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, id: u32, pick: &mut dyn FnMut(AxisCmd)) {
+    use crate::timeaxis::AxisZero;
+    let Some(a) = doc.axis(id) else { return };
+    unit_radios(ui, a.unit, &mut |u| pick(AxisCmd::Unit(u)));
+    crate::popmenu::separator(ui);
+    let rows: Vec<(String, ItemState)> = AxisZero::ALL.iter().map(|&z| (z.name(), ItemState { enabled: doc.zero_known(z), checked: a.zero == z })).collect();
+    submenu(ui, &tr("axis-zero"), ZERO_SUBMENU, a.unit != TimeUnit::Absolute, &rows, &mut |row| pick(AxisCmd::Zero(AxisZero::ALL[row])));
+    crate::popmenu::separator(ui);
+    for (key, c) in [("axis-rename", AxisCmd::Rename), ("cmenu-hide", AxisCmd::Hide), ("axis-delete", AxisCmd::Delete)] {
+        if menu_item(ui, &tr(key), true) {
+            pick(c);
+        }
+    }
+}
+
 /// The time-axis band's menu: the RulerState radios, «Сітка» and
 /// «Різниця між візирами» (checked while the band is shown);
 /// all always enabled.
 fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pick: &mut dyn FnMut(MenuCmd)) {
-    let on = |u: TimeUnit| ItemState { enabled: true, checked: unit == u };
-    for (label, u) in [
-        (tr("rmenu-microseconds"), TimeUnit::Micro),
-        (tr("rmenu-milliseconds"), TimeUnit::Milli),
-        (tr("rmenu-seconds"), TimeUnit::Sec),
-        (tr("rmenu-absolute"), TimeUnit::Absolute),
-        (tr("rmenu-samples"), TimeUnit::Samples),
-    ] {
-        if menu_radio(ui, &label, on(u)) {
-            pick(MenuCmd::TimeUnit(u));
-        }
-    }
+    unit_radios(ui, unit, &mut |u| pick(MenuCmd::TimeUnit(u)));
     crate::popmenu::separator(ui);
     if menu_check(ui, &tr("rmenu-grid"), ItemState { enabled: true, checked: grid }) {
         pick(MenuCmd::Grid);
@@ -3701,6 +3794,7 @@ pub(crate) fn lane_stats(
             let color = doc.color_of(*lane);
             (d.id.clone(), Default::default(), color, 1.0, 0.0, 0.0, 0.0, val)
         }
+        Lane::Axis(id) => (doc.axis(*id).map_or_else(String::new, |a| a.name.clone()), Default::default(), crate::app::NAME_COLOR, 1.0, 0.0, 0.0, 0.0, 0.0),
     }
 }
 
@@ -9453,6 +9547,149 @@ ASCII
         let mut want: Vec<ChanKey> = before.iter().copied().filter(|k| *k != before[0] && *k != before[2]).collect();
         want.extend([before[0], before[2]]);
         assert_eq!(got, want, "the selected lanes moved together, in their own order");
+    }
+
+    /// The demo with three discrete channels and an added time axis below the first lane.
+    fn with_axis() -> (Harness, ChanKey) {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        while d.osc.digital.len() < 3 {
+            let mut c = d.osc.digital[0].clone();
+            c.id = format!("D{}", d.osc.digital.len() + 1);
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        d.selection = [ChanKey::Analog(0)].into();
+        let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        d.selection.clear();
+        h.idle(2);
+        (h, ChanKey::Axis(id))
+    }
+
+    /// An added time axis (#357) dragged by its header: to the nearest border, also among the discrete rows and from the
+    /// middle of a lane, where a channel would be combined; one step each.
+    #[test]
+    fn an_added_axis_is_dragged_among_the_discrete_rows_too() {
+        let (mut h, x) = with_axis();
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let before = keys(&h);
+        assert_eq!(before[1], x);
+        let at = |h: &Harness, k: ChanKey| keys(h).iter().position(|&r| r == k).unwrap();
+        let drop = |h: &mut Harness, to: ChanKey, low: bool| {
+            let (from, li) = (at(h, x), at(h, to));
+            let row = lane_layout(h.doc())[li].h;
+            let y = border_y(h, li) - row * if low { 0.25 } else { 0.75 };
+            drag_row_to(h, from, Pos2::new(60.0, y));
+            let line = h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT)));
+            assert!(line, "the insertion line");
+            h.frame(vec![event::primary(Pos2::new(60.0, y), false)]);
+            h.frame(vec![]);
+        };
+        drop(&mut h, ChanKey::Digital(1), true);
+        assert_eq!(at(&h, x), at(&h, ChanKey::Digital(1)) + 1);
+        drop(&mut h, ChanKey::Digital(0), false);
+        assert_eq!(at(&h, x) + 1, at(&h, ChanKey::Digital(0)));
+        drop(&mut h, ChanKey::Analog(2), true);
+        assert_eq!(at(&h, x), at(&h, ChanKey::Analog(2)) + 1);
+        assert!(h.doc().chans.iter().all(|c| c.group.is_none()) && h.app.dlg.alerts.is_empty(), "nothing was combined");
+        assert_eq!(h.doc().undo.len(), 3);
+        (0..3).for_each(|_| h.app.undo());
+        assert_eq!(keys(&h), before);
+        // A channel dropped on the axis' middle is not combined with it.
+        let to = Pos2::new(60.0, border_y(&h, 1) - 32.0);
+        drag_row_to(&mut h, 3, to);
+        h.frame(vec![event::primary(to, false)]);
+        h.frame(vec![]);
+        assert_eq!(keys(&h), before);
+        assert!(h.app.dlg.alerts.is_empty() && h.doc().chans.iter().all(|c| c.group.is_none()));
+    }
+
+    /// A right click on an added time axis, in the panel or in the plot, selects it and opens its menu; no visor moves.
+    #[test]
+    fn a_right_click_on_an_added_axis_opens_its_menu_and_moves_no_visor() {
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let y = border_y(&h, 1) - 30.0;
+        for px in [60.0, 700.0] {
+            h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1)].into();
+            h.button(Pos2::new(px, y), egui::PointerButton::Secondary);
+            assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Axis(id)), "at {px}");
+            assert_eq!(h.doc().selection, [x].into());
+            assert_eq!((h.doc().v_shown, h.doc().aux_cursor), ([false; 3], 0));
+            h.frame(vec![event::key(egui::Key::Escape)]);
+            h.idle(2);
+            assert!(h.app.lane_menu.is_none());
+        }
+        // The next lane's plot takes the press as before; so does the left button over the axis.
+        h.button(Pos2::new(700.0, border_y(&h, 2) - 30.0), egui::PointerButton::Secondary);
+        assert!(h.app.lane_menu.is_none() && h.doc().v_shown == [false, true, false]);
+        h.button(Pos2::new(600.0, y), egui::PointerButton::Primary);
+        assert_eq!(h.doc().v_shown, [true, true, false]);
+    }
+
+    /// The menu's commands, each one undo step; the unit and the zero it has already are none.
+    #[test]
+    fn the_added_axis_menu_sets_its_unit_and_zero_and_renames_hides_and_deletes_it() {
+        use crate::timeaxis::AxisZero;
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let run = |h: &mut Harness, c: AxisCmd| h.app.run_menu_cmd(0, MenuCmd::Axis(id, c));
+        run(&mut h, AxisCmd::Unit(TimeUnit::Milli));
+        run(&mut h, AxisCmd::Zero(AxisZero::Start));
+        assert!(h.doc().undo.is_empty());
+        run(&mut h, AxisCmd::Unit(TimeUnit::Sec));
+        run(&mut h, AxisCmd::Zero(AxisZero::Visor(2)));
+        let a = h.doc().axis(id).unwrap();
+        assert_eq!((a.unit, a.zero), (TimeUnit::Sec, AxisZero::Visor(2)));
+        run(&mut h, AxisCmd::Rename);
+        let mut st = h.app.dlg.axis_name.take().expect("the dialog");
+        assert_eq!((st.id, st.text.as_str()), (id, "Axis"));
+        // A blank name is refused; Enter then renames.
+        for (text, open) in [("  ", true), (" Second ", false)] {
+            st.text = text.into();
+            h.app.dlg.axis_name = Some(st.clone());
+            let (ctx, raw) = (h.ctx.clone(), egui::RawInput { events: vec![event::key(egui::Key::Enter)], ..Default::default() });
+            let _ = ctx.run(raw, |ctx| h.app.axis_name_window(ctx));
+            assert_eq!(h.app.dlg.axis_name.is_some(), open, "{text:?}");
+        }
+        assert_eq!(h.doc().axis(id).unwrap().name, "Second");
+        run(&mut h, AxisCmd::Hide);
+        assert!(!lane_layout(h.doc()).iter().any(|r| r.key == x));
+        run(&mut h, AxisCmd::Delete);
+        assert!(h.doc().axes.is_empty());
+        assert_eq!(h.doc().undo.len(), 5);
+        // The menu of an axis that has gone closes.
+        let doc = h.doc().serial;
+        h.app.lane_menu = Some(LaneMenu { serial: 99, doc, pos: Pos2::new(300.0, 300.0), kind: LaneMenuKind::Axis(id) });
+        h.idle(1);
+        assert!(h.app.lane_menu.is_none());
+    }
+
+    /// No comment, level line or horizontal visor stands on an added time axis.
+    #[test]
+    fn an_added_axis_takes_no_comment_level_or_horizontal_visor() {
+        let (mut h, _) = with_axis();
+        h.app.active_doc_mut().unwrap().path = None;
+        let y = border_y(&h, 1) - 30.0;
+        for mode in [2, 3] {
+            h.app.active_doc_mut().unwrap().comment_mode = mode;
+            h.button(Pos2::new(700.0, y), egui::PointerButton::Primary);
+            assert!(h.doc().comments.is_empty(), "tool {mode}");
+        }
+        // An area drawn from the next lane over the axis stays on the channels.
+        h.app.active_doc_mut().unwrap().comment_mode = 3;
+        let from = Pos2::new(700.0, border_y(&h, 2) - 30.0);
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(800.0, y))]);
+        h.frame(vec![event::primary(Pos2::new(800.0, y), false)]);
+        h.idle(1);
+        let areas: Vec<_> = h.doc().comments.iter().filter_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None }).collect();
+        assert_eq!(areas, [(ChanKey::Analog(1), ChanKey::Analog(1))]);
+        h.app.active_doc_mut().unwrap().comment_mode = 0;
+        h.held = egui::Modifiers::SHIFT;
+        h.button(Pos2::new(900.0, y), egui::PointerButton::Primary);
+        assert!(h.doc().hviz.iter().all(|v| !v.shown && v.chan.is_none()));
     }
 
     #[test]

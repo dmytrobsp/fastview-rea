@@ -137,7 +137,7 @@ impl Doc {
                 let c = self.computed.get(j).filter(|c| crate::setfile::is_formula(c))?;
                 Some(Scale { mode: c.mode, mul: c.raw_k.unwrap_or(1.0), div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
             }
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -146,7 +146,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans.get(i)?.window,
             ChanKey::Computed(j) => self.computed.get(j)?.window,
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -154,7 +154,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans[i].window = w,
             ChanKey::Computed(j) => self.computed[j].window = w,
-            ChanKey::Digital(_) => {}
+            ChanKey::Digital(_) | ChanKey::Axis(_) => {}
         }
     }
 
@@ -199,7 +199,7 @@ impl Doc {
                 let u = fvb_core::units::normalize(self.computed[j].unit.trim());
                 Some(of(&u.unit, u.per_second))
             }
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 

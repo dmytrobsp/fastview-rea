@@ -368,6 +368,14 @@ impl Doc {
         self.chans[at_a..].rotate_right(ka);
         self.osc.digital[at_d..].rotate_right(kd);
         self.digital_visible[at_d..].rotate_right(kd);
+        // An added time axis at the point itself stays above the channels that come in there, as it is above their lanes.
+        for a in &mut self.axes {
+            if let crate::timeaxis::AxisPlace::Discrete { before, .. } = &mut a.place {
+                if *before > at_d {
+                    *before += kd;
+                }
+            }
+        }
         self.dig_flags.resize(self.osc.digital.len(), Default::default());
         self.dig_flags[at_d..].rotate_right(kd);
         let key = |k: ChanKey| match k {
@@ -941,6 +949,8 @@ impl App {
                 let (x1, corr1) = match c1 {
                     ChanKey::Computed(j) => (&d.computed[j].samples[..], d.computed_corr(j).map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, ..c })),
                     ChanKey::Analog(i) | ChanKey::Digital(i) => (d.shown_samples(i), corr.and_then(|c| c.for_chan(i))),
+                    // «Канал 1» lists channels only (`base_channels`).
+                    ChanKey::Axis(_) => return,
                 };
                 let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1 };
                 let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, fs: if p.pasted.rate > 0.0 { p.pasted.rate } else { c.fs }, ..c });
@@ -1963,6 +1973,59 @@ mod tests {
         // The merged channel took index 1; its anchor is now channel 2.
         let k = keys(&app);
         assert_eq!(at(&k, ChanKey::Analog(1)) + 1, at(&k, ChanKey::Analog(2)), "the merged channel stays before the anchor: {k:?}");
+    }
+
+    /// #357: a merge puts channels before others: an added time axis among the discrete rows stays between the channels it
+    /// was between, above the ones that come in at its own place; one among the analog lanes keeps its place too; undo and
+    /// redo of the merge leave both where they are, also when the axis is moved after it.
+    #[test]
+    fn added_time_axes_keep_their_places_over_a_merge_and_its_undo() {
+        use crate::timeaxis::AxisZero;
+        let mut app = demo_app();
+        let d = app.active_doc_mut().unwrap();
+        while d.osc.digital.len() < 3 {
+            let mut c = d.osc.digital[0].clone();
+            c.id = format!("D{}", d.osc.digital.len() + 1);
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        d.selection.clear();
+        let ids = [0, 1].map(|_| ChanKey::Axis(d.add_axis("x", crate::app::TimeUnit::Milli, AxisZero::Start, false)));
+        let na = d.osc.analog.len();
+        // One below the second analog lane, one between the second and the third discrete row.
+        assert!(d.move_lanes(&[ids[0]], 2));
+        assert!(d.move_lanes(&[ids[1]], na + 1 + 2));
+        let names = |app: &App| {
+            let d = app.active_doc().unwrap();
+            crate::lanes::lane_layout(d).iter().map(|r| if r.key.is_channel() { crate::chandlg::row_name(d, r.key) } else { format!("{:?}", r.key) }).collect::<Vec<_>>()
+        };
+        let own = names(&app);
+        let pasted = |app: &App| names(app).into_iter().filter(|n| own.contains(n)).collect::<Vec<_>>();
+        // Pasted before the first discrete channel.
+        app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1), ChanKey::Digital(0)].into();
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        assert_eq!(pasted(&app), own);
+        app.active_doc_mut().unwrap().main_cursor = 5;
+        app.merge_records();
+        assert_eq!(names(&app).len(), own.len() + 2);
+        assert_eq!(pasted(&app), own, "after the merge");
+        while app.active_doc().unwrap().osc.digital.len() > 3 {
+            app.undo();
+        }
+        assert_eq!(pasted(&app), own, "undone");
+        while !app.active_doc().unwrap().redo.is_empty() {
+            app.redo();
+        }
+        assert_eq!((pasted(&app), names(&app).len()), (own.clone(), own.len() + 2), "redone");
+        // Moved to the end after the merge.
+        let n = names(&app).len();
+        let d = app.active_doc_mut().unwrap();
+        assert!(d.move_lanes(&[ids[1]], n));
+        while app.active_doc().unwrap().osc.digital.len() > 3 {
+            app.undo();
+        }
+        assert_eq!(names(&app).last(), Some(&format!("{:?}", ids[1])), "the end stays the end");
     }
 
     /// An undo or redo of a merge changes the channel list: the lanes' heights and places go back by the channels'

@@ -71,6 +71,7 @@ impl Doc {
             ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
             ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
             ChanKey::Digital(i) => self.digital_visible.get(i).copied().unwrap_or(true),
+            ChanKey::Axis(id) => self.axis(id).is_some_and(|a| a.visible),
         }
     }
 
@@ -92,6 +93,8 @@ impl Doc {
                     *v = on;
                 }
             }
+            // The buttons' lanes are channels.
+            ChanKey::Axis(_) => return,
         }
         if !on {
             self.selection.remove(&k);
@@ -203,6 +206,7 @@ impl Doc {
                     let s = &self.osc.digital[i].samples;
                     s.iter().all(|&v| v == s.first().copied().unwrap_or(false))
                 }
+                ChanKey::Axis(_) => false,
             }
         };
         let visible: Vec<ChanKey> = self.lanes_of(HideKind::Unchanged).into_iter().filter(|&k| self.lane_visible(k)).collect();
@@ -245,7 +249,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans.get(i)?.height,
             ChanKey::Computed(j) => self.computed.get(j)?.height,
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -261,7 +265,7 @@ impl Doc {
                     c.height = f;
                 }
             }
-            ChanKey::Digital(_) => {}
+            ChanKey::Digital(_) | ChanKey::Axis(_) => {}
         }
     }
 
@@ -318,7 +322,7 @@ impl Doc {
 
     /// «Повернути до початкового розміру»'s share: the selected lanes (and their groups) follow the document's height (`YAnalogSize`) again.
     pub fn clear_selected_heights(&mut self) {
-        let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| !matches!(k, ChanKey::Digital(_))).collect();
+        let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| matches!(k, ChanKey::Analog(_) | ChanKey::Computed(_))).collect();
         for k in self.with_groups(&sel) {
             self.set_height_factor(k, None);
         }
@@ -332,6 +336,7 @@ impl Doc {
             ChanKey::Analog(i) => self.chans.get(i).and_then(|c| c.name_color),
             ChanKey::Computed(j) => self.computed.get(j).and_then(|c| c.name_color),
             ChanKey::Digital(i) => self.dig(i).name_color,
+            ChanKey::Axis(_) => None,
         };
         own.unwrap_or(NAME_COLOR)
     }
@@ -342,7 +347,7 @@ impl Doc {
         match k {
             ChanKey::Digital(i) => self.dig(i).color,
             ChanKey::Computed(j) => self.computed.get(j).filter(|c| c.custom_color).map(|c| c.color),
-            ChanKey::Analog(_) => None,
+            ChanKey::Analog(_) | ChanKey::Axis(_) => None,
         }
         .unwrap_or(NAME_COLOR)
     }
@@ -381,6 +386,7 @@ impl Doc {
                     self.dig_mut(i).name_color = Some(col);
                 }
             }
+            ChanKey::Axis(_) => {}
         }
     }
 
@@ -401,6 +407,8 @@ impl Doc {
             ChanKey::Analog(i) => self.chans.get(i).map(|c| c.name_style),
             ChanKey::Computed(j) => self.computed.get(j).map(|c| c.name_style),
             ChanKey::Digital(i) => (i < self.osc.digital.len()).then(|| self.dig(i).name_style),
+            // An axis' name is always bold.
+            ChanKey::Axis(_) => Some(NameStyle { bold: true, ..NameStyle::default() }),
         }
         .unwrap_or_default()
     }
@@ -411,6 +419,7 @@ impl Doc {
             ChanKey::Analog(i) => self.chans.get_mut(i).map(|c| &mut c.name_style),
             ChanKey::Computed(j) => self.computed.get_mut(j).map(|c| &mut c.name_style),
             ChanKey::Digital(i) => (i < self.osc.digital.len()).then(|| &mut self.dig_mut(i).name_style),
+            ChanKey::Axis(_) => None,
         };
         match style {
             Some(s) if s.get(part) != on => {
@@ -424,8 +433,8 @@ impl Doc {
     /// A toggle of the «Назва» submenu over the selection: enabled with a channel selected, checked when every
     /// selected channel's name has the part.
     pub fn name_part_state(&self, part: NamePart) -> ItemState {
-        let n = self.selection.len();
-        ItemState { enabled: n > 0, checked: n > 0 && self.selection.iter().all(|&k| self.name_style_of(k).get(part)) }
+        let any = self.channel_selected();
+        ItemState { enabled: any, checked: any && self.selection.iter().filter(|k| k.is_channel()).all(|&k| self.name_style_of(k).get(part)) }
     }
 
     /// The toggle's click: the part goes off on every selected channel when all of them have it, else on on all of
@@ -496,7 +505,8 @@ impl App {
             }
             Command::TogglePane(p) | Command::DiagramButton(p) => ItemState { enabled: true, checked: self.pane_checked(*p) },
             Command::SetPrimaryValues(p) => ItemState { enabled: !d.osc.analog.is_empty(), checked: d.primary_shown() == Some(*p) },
-            Command::QuickAnalysis => ItemState { enabled: !d.osc.analog.is_empty(), checked: false },
+            // Without analog channels the sheet still adds a time axis (#357).
+            Command::QuickAnalysis => ItemState { enabled: !d.osc.analog.is_empty() || !d.osc.digital.is_empty(), checked: false },
             Command::Copy => ItemState { enabled: d.can_copy(), checked: false },
             Command::Paste => ItemState { enabled: self.clip.available() && !crate::merge_ui::has_pending_paste(d), checked: false },
             Command::Undo => ItemState { enabled: !d.undo.is_empty(), checked: false },

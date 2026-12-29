@@ -2977,6 +2977,37 @@ mod dump {
         crate::dpi::set(96);
     }
 
+    /// #357: an added time axis is printed as it is drawn; with the page break at it, its whole row goes to the next page.
+    #[test]
+    fn an_added_time_axis_at_a_page_break_goes_whole_to_the_next_page() {
+        use crate::app::{ChanKey, TimeUnit};
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [ChanKey::Analog(1)].into();
+        let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        let setup = PageSetup::default();
+        let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+        let at = rows.iter().position(|r| r.key == ChanKey::Axis(id)).unwrap();
+        assert_eq!((at, rows[at].h), (2, 64.0));
+        let above: f32 = rows[..at].iter().map(|r| r.h).sum();
+        // Half the row would fit over the page's ruler.
+        plan.page_h = above + 32.0 + lanes::band_h(&app.docs[0]);
+        plan.pages = osc_page_count(&rows.iter().map(|r| r.h).collect::<Vec<_>>(), lanes::band_h(&app.docs[0]), plan.page_h);
+        let ctx = egui::Context::default();
+        let texts = |slice: usize| -> Vec<(String, f32)> {
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos.y)) } else { None }).collect()
+        };
+        let y = |slice: usize| texts(slice).into_iter().find(|t| t.0 == "Axis").expect("the name is drawn").1;
+        assert!(y(0) > plan.page_h, "not on the first page");
+        assert!((0.0..64.0).contains(&y(1)), "at the top of the second: {}", y(1));
+        // Its values are there, over the page's own ruler.
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        assert!(texts(1).iter().any(|t| t.0 == zero && (30.0..64.0).contains(&t.1)));
+    }
+
     /// The number of pages `setup` prints the channel area on.
     fn app_pages(app: &App, setup: PageSetup) -> usize {
         app.print_job(0, Device::sheet(&setup, 96.0), setup).plan.pages

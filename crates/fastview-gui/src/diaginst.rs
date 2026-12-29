@@ -549,7 +549,7 @@ impl App {
                 let name = match k {
                     crate::app::ChanKey::Analog(i) => d.osc.analog[i].id.clone(),
                     crate::app::ChanKey::Computed(j) => d.computed[j].name.clone(),
-                    crate::app::ChanKey::Digital(_) => return None,
+                    crate::app::ChanKey::Digital(_) | crate::app::ChanKey::Axis(_) => return None,
                 };
                 Some((name, crate::chandlg::refresh_keeps(d, k)))
             })

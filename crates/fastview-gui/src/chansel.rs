@@ -90,6 +90,11 @@ pub enum ChanFlag {
 }
 
 impl Doc {
+    /// Whether any channel is selected (an added time axis is none).
+    pub fn channel_selected(&self) -> bool {
+        self.selection.iter().any(|k| k.is_channel())
+    }
+
     /// Selected analog channels, in index order.
     pub fn selected_analog(&self) -> Vec<usize> {
         self.selection
@@ -128,7 +133,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans.get(i)?.group,
             ChanKey::Computed(j) => self.computed.get(j)?.group,
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -136,7 +141,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans[i].group = g,
             ChanKey::Computed(j) => self.computed[j].group = g,
-            ChanKey::Digital(_) => {}
+            ChanKey::Digital(_) | ChanKey::Axis(_) => {}
         }
     }
 
@@ -341,7 +346,7 @@ impl Doc {
             .chain(self.selected_computed().into_iter().map(|j| self.computed[j].mode == m))
             .chain(self.selected_digital().into_iter().map(|i| self.dig(i).mode == m));
         let st = state_of(modes);
-        ItemState { enabled: !self.selection.is_empty(), checked: st.checked }
+        ItemState { enabled: self.channel_selected(), checked: st.checked }
     }
 
     pub fn set_mode_selected(&mut self, m: ValueMode) {
@@ -353,7 +358,7 @@ impl Doc {
                     self.computed[j].mode = m;
                     self.reflag_computed(j);
                 }
-                ChanKey::Digital(_) => {}
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
         }
         for i in self.selected_digital() {
@@ -371,7 +376,7 @@ impl Doc {
             match k {
                 ChanKey::Analog(i) => self.chans[i].visible = false,
                 ChanKey::Computed(j) => self.computed[j].visible = false,
-                ChanKey::Digital(_) => {}
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
             self.selection.remove(&k);
         }
@@ -412,7 +417,7 @@ impl Doc {
             .filter(|&k| match k {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
-                ChanKey::Digital(_) => false,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => false,
             })
             .collect()
     }
@@ -421,7 +426,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.osc.analog[i].unit.trim(),
             ChanKey::Computed(j) => self.computed[j].unit.trim(),
-            ChanKey::Digital(_) => "",
+            ChanKey::Digital(_) | ChanKey::Axis(_) => "",
         }
     }
 
@@ -436,6 +441,8 @@ impl Doc {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
                 ChanKey::Digital(d) => self.digital_visible.get(d).copied().unwrap_or(true),
+                // A selected time axis takes no part.
+                ChanKey::Axis(_) => false,
             };
             if !visible {
                 continue;
@@ -459,7 +466,7 @@ impl Doc {
         let own = match k {
             ChanKey::Analog(i) => self.osc.analog[i].own_rate,
             ChanKey::Computed(j) => self.computed[j].own_rate,
-            ChanKey::Digital(_) => 0.0,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => 0.0,
         };
         if own != 0.0 {
             own
@@ -476,6 +483,7 @@ impl Doc {
             ChanKey::Analog(i) => self.osc.analog.get(i).map_or(0.0, |c| c.own_rate),
             ChanKey::Computed(j) => self.computed.get(j).map_or(0.0, |c| c.own_rate),
             ChanKey::Digital(i) => self.osc.digital.get(i).map_or(0.0, |c| c.own_rate),
+            ChanKey::Axis(_) => 0.0,
         };
         crate::oscgeom::lane_ratio(self.osc.int_rate_hz(), own)
     }
@@ -556,6 +564,7 @@ impl Doc {
             ChanKey::Analog(i) => i < self.chans.len(),
             ChanKey::Computed(j) => j < self.computed.len(),
             ChanKey::Digital(i) => i < self.osc.digital.len(),
+            ChanKey::Axis(_) => false,
         };
         if !exists || self.curve_color_of(k) == col {
             return;
@@ -564,6 +573,7 @@ impl Doc {
             ChanKey::Analog(i) => (self.chans[i].color, self.chans[i].custom_color) = (col, true),
             ChanKey::Computed(j) => (self.computed[j].color, self.computed[j].custom_color) = (col, true),
             ChanKey::Digital(i) => self.dig_mut(i).color = Some(col),
+            ChanKey::Axis(_) => {}
         }
     }
 
@@ -576,6 +586,7 @@ impl Doc {
                 let place = crate::chandlg::rows(self).iter().position(|&r| r == k);
                 place.map_or(eframe::egui::Color32::BLACK, crate::app::table_color)
             }),
+            ChanKey::Axis(_) => crate::app::NAME_COLOR,
         }
     }
 

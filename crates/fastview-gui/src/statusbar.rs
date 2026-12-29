@@ -167,7 +167,7 @@ impl App {
         let unit = |ch: ChanKey| match ch {
             ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
             ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         };
         let hval = |j: usize| -> Option<(ChanKey, f64)> {
             let h = &d.hviz[j];

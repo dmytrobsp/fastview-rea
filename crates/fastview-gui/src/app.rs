@@ -282,6 +282,8 @@ pub enum AnalysisTab {
     Phase,
     Differential,
     Formula,
+    /// The page that adds a time axis (#357); it makes no channel.
+    TimeAxis,
 }
 
 /// (channel, mode) → (generation, [finite min, finite max, min, max]).
@@ -891,6 +893,15 @@ pub enum ChanKey {
     Analog(usize),
     Computed(usize),
     Digital(usize),
+    /// An added time axis by its id (`crate::timeaxis`): a row that is no channel.
+    Axis(u32),
+}
+
+impl ChanKey {
+    /// Whether the row is a channel's: an added time axis is none, so the commands over channels pass it by.
+    pub fn is_channel(self) -> bool {
+        !matches!(self, ChanKey::Axis(_))
+    }
 }
 
 /// A document with a change counter: every mutable access (`DerefMut`, so every `&mut Doc` taken from the list,
@@ -968,6 +979,9 @@ pub struct Doc {
     pub dif_pairs: Vec<crate::diagram::ChanPair>,
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
+    /// The added time axes (`crate::timeaxis`), and the id the next one gets.
+    pub axes: Vec<crate::timeaxis::TimeAxis>,
+    pub next_axis: u32,
     pub comments: Vec<Comment>,
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
@@ -1177,6 +1191,8 @@ impl Doc {
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
+            axes: Vec::new(),
+            next_axis: 1,
             comments: Vec::new(),
             comment_hot: None,
             tab_color: None,
@@ -1719,6 +1735,9 @@ impl Doc {
                 let n = self.osc.sample_count().max(1);
                 *s = crate::oscgeom::sample_at(x, self.first, f, left).clamp(0, n as i64 - 1) as usize;
             }
+            if self.v_shown[k] {
+                self.keep_axes_at_visor(k);
+            }
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
         } else if k < 5 {
@@ -1780,6 +1799,7 @@ impl Doc {
             ChanKey::Computed(j) => self.computed.get(*j).is_some_and(|c| c.formula == crate::merge_ui::PENDING),
             ChanKey::Digital(_) => true,
             ChanKey::Analog(_) => true,
+            ChanKey::Axis(_) => false,
         })
     }
 
@@ -1940,6 +1960,8 @@ pub struct DocSnapshot {
     /// The level / area comments dropped when the record left this state (their channels went), put back when it
     /// returns to it.
     pub dropped: Vec<crate::setfile::DroppedComment>,
+    /// The added time axes; their places are the lane steps' (put in with the lanes').
+    pub axes: Vec<crate::timeaxis::TimeAxis>,
 }
 
 impl DocSnapshot {
@@ -1948,7 +1970,7 @@ impl DocSnapshot {
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            group_names, hdr, hdr_cp, hdr_pasted,
+            group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
             set,
@@ -1962,7 +1984,7 @@ impl DocSnapshot {
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
-            next_group: _,
+            next_group: _, next_axis: _,
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
@@ -2001,6 +2023,7 @@ impl DocSnapshot {
             loose_defs: loose_defs.clone(),
             def_order: def_order.clone(),
             dropped: Vec::new(),
+            axes: axes.clone(),
         }
     }
 
@@ -2009,8 +2032,15 @@ impl DocSnapshot {
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, mut axes,
         } = self;
+        // The visors are no part of a step: an axis stays where its visor was left.
+        for a in &mut axes {
+            if let Some(now) = d.axis(a.id).filter(|now| now.zero == a.zero) {
+                a.at = now.at;
+            }
+        }
+        d.axes = axes;
         d.osc = osc;
         d.chans = chans;
         d.computed = computed;
@@ -2214,6 +2244,8 @@ pub struct App {
     pub formula_page: crate::formula_page::FormulaPage,
     /// Quick-analysis forms (one per tab).
     pub quick: [crate::quick_ui::QuickForms; 5],
+    /// The sheet's page that adds a time axis.
+    pub axis_page: crate::axis_page::AxisPage,
     /// The settings-file prompts and sync (`setfile`).
     pub setfile: crate::setfile::SetUi,
     /// Persisted characteristic settings (only when enabled by `main`).
@@ -2447,6 +2479,7 @@ impl App {
             quick_shown: [false; 6],
             formula_page: Default::default(),
             quick: Default::default(),
+            axis_page: Default::default(),
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
@@ -2757,8 +2790,12 @@ impl App {
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
             Command::QuickAnalysis => {
-                if self.active_doc().is_some_and(|d| !d.osc.analog.is_empty()) {
-                    self.analysis_tab = AnalysisTab::Formula;
+                // A record of discrete channels only has nothing to calculate: the sheet opens on the page that adds a time
+                // axis (#357).
+                let kinds = self.active_doc().map(|d| (d.osc.analog.is_empty(), d.osc.digital.is_empty(), crate::axis_page::AxisPage::of(d)));
+                if let Some((no_analog, _, page)) = kinds.filter(|k| !(k.0 && k.1)) {
+                    self.analysis_tab = if no_analog { AnalysisTab::TimeAxis } else { AnalysisTab::Formula };
+                    self.axis_page = crate::axis_page::AxisPage { focus: no_analog, ..page };
                     self.quick_open = true;
                     self.quick_shown = [false; 6];
                     // New pages at every opening: defaults, then the `.set`.
