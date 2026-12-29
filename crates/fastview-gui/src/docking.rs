@@ -186,9 +186,8 @@ pub struct LastDocked {
     pub extent: f32,
 }
 
-/// The size a drop of a group that has been in an outside window is worked out with ([`dock_extent`]): its window's
-/// `size`, but as deep as it was last docked (`last`), a drop on the same axis given. Its window is much larger than it
-/// was docked.
+/// The size a group's drop is worked out with ([`dock_extent`]): its window's `size`, but as deep as it was last docked
+/// (`last`), when that was on the drop's axis. (An outside window is much larger than its pane was.)
 pub fn drop_size(drop: Drop, size: Vec2, last: Option<LastDocked>) -> Vec2 {
     let (Drop::Edge(e, _) | Drop::Beside(e)) = drop else { return size };
     match last {

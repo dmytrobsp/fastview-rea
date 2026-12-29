@@ -74,23 +74,33 @@ impl App {
         }
     }
 
-    /// Every docked group's depth, for each of its panes (`Dockable::last_docked`): a group on an edge its extent, one
-    /// beside another its share, the gap included (as [`crate::docking::Docks::leave_sized`] counts it).
+    /// Every docked group's depth, for each of its panes (`Dockable::last_docked`): a group alone across its edge has its
+    /// block's extent; one that shares the block on that axis, the block's head too, its own share, the gap included (as
+    /// [`crate::docking::Docks::leave_sized`] counts it).
     fn note_docked(&mut self, views: &[DockView]) {
         use crate::docking::{LastDocked, Place, Spot};
+        let shown = self.groups_shown();
+        // Each group that splits another's slot: whose, and whether across the width.
+        let beside: Vec<(PaneId, PaneId, bool)> = views
+            .iter()
+            .filter_map(|v| match self.dock.docks[v.unit].spot {
+                Spot::Beside(_, side) => Some((v.unit, self.dock.docks.parent(v.unit, |u| shown.contains(&u))?, side.vertical())),
+                _ => None,
+            })
+            .collect();
         for v in views {
             let d = self.dock.docks[v.unit];
             if d.place != Place::Docked {
                 continue;
             }
-            let last = match d.spot {
-                Spot::Edge { edge, .. } => d.extent.map(|extent| LastDocked { width: edge.vertical(), extent }),
-                Spot::Beside(_, side) => self.geo.dock_rects.at(v.unit).map(|r| {
-                    let width = side.vertical();
-                    LastDocked { width, extent: if width { r.width() } else { r.height() } + crate::dpi::s(crate::docking::SLOT_GAP_PX) }
-                }),
-                Spot::Tab(_) => None,
+            let own = beside.iter().find(|b| b.0 == v.unit).map(|b| b.2);
+            let width = own.unwrap_or_else(|| self.dock.docks.edge(v.unit).vertical());
+            let last = if own.is_some() || beside.iter().any(|b| b.1 == v.unit && b.2 == width) {
+                self.geo.dock_rects.at(v.unit).map(|r| if width { r.width() } else { r.height() } + crate::dpi::s(crate::docking::SLOT_GAP_PX))
+            } else {
+                d.extent
             };
+            let last = last.map(|extent| LastDocked { width, extent });
             for m in self.dock.docks.members(v.unit).collect::<Vec<_>>() {
                 self.dock.docks[m].last_docked = last;
             }

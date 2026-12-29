@@ -191,9 +191,8 @@ impl DropScene {
         }
     }
 
-    /// The drop preview (where the group would dock) of `d` for a group of floating size `fsize`: along a
-    /// frame edge (outer) or the document area (inner) as thick as the floating window, beside a pane min(that,
-    /// half the pane), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
+    /// The drop preview (where the group would dock) of `d` for a group of size `fsize`: along a frame edge (outer),
+    /// the document area (inner) or beside a pane as thick as the drop makes it ([`crate::docking::dock_extent`]), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
     pub fn preview(&self, d: Drop, host: Option<egui::Rect>, fsize: egui::Vec2) -> Vec<egui::Rect> {
         use crate::docking::Edge;
         let along = |r: egui::Rect, e: Edge, x: f32| match e {
@@ -203,7 +202,10 @@ impl DropScene {
             Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
         };
         match (d, host) {
-            (Drop::Edge(e, outer), _) => vec![along(if outer { self.client } else { self.docs }, e, if e.vertical() { fsize.x } else { fsize.y })],
+            (Drop::Edge(e, _), _) => {
+                let area = self.area(d, host);
+                vec![along(area, e, crate::docking::dock_extent(d, fsize, area))]
+            }
             (Drop::Beside(e), Some(h)) => vec![along(h, e, crate::docking::dock_extent(d, fsize, h))],
             (Drop::Tab, Some(h)) => {
                 let strip = crate::dpi::measured(20.0, 26.0, 30.0);
@@ -1033,13 +1035,11 @@ impl App {
         }
     }
 
-    /// The size a drop of group `unit` docks it at ([`crate::docking::dock_extent`]): its floating window's; for one that
-    /// is outside, or was before this drag, as deep as it was last docked ([`crate::docking::drop_size`]).
+    /// The size a drop of group `unit` docks it at ([`crate::docking::dock_extent`]): its floating window's, but as deep as
+    /// it was last docked ([`crate::docking::drop_size`]).
     pub(super) fn outside_drop_size(&self, unit: PaneId, drop: Drop) -> egui::Vec2 {
         let d = &self.dock.docks[unit];
-        let size = d.float_rect.map_or(d.create_size(), |r| r.size());
-        let been_out = d.place == Place::Outside || self.outside.on && self.outside.drag_from.is_some_and(|(u, before)| u == unit && before.is_some());
-        if been_out { crate::docking::drop_size(drop, size, d.last_docked) } else { size }
+        crate::docking::drop_size(drop, d.float_rect.map_or(d.create_size(), |r| r.size()), d.last_docked)
     }
 
     /// The markers of a drag that took its group outside, over the main window, in windows of their own above the
@@ -3681,7 +3681,7 @@ mod tests {
     }
 
     /// A diagram docked back by a marker after it was outside is as deep as it was last docked, not half the main window
-    /// (its window is 1080 wide): by its title bar's move loop, and by a drag inside the main window later. One never
+    /// (its window is 1080 wide): by its title bar's move loop, and by a drag inside the main window. One never
     /// docked takes its window's size.
     #[test]
     fn a_diagram_docked_back_is_as_deep_as_it_was() {
@@ -3716,6 +3716,63 @@ mod tests {
         w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
         w.idle(2);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].extent, Some(scene.client.width() / 2.0));
+    }
+
+    /// #530, review: two groups side by side in one block, each pulled out and docked at the left edge: each is as wide as
+    /// it was itself, not as the block (its head's extent is the whole block's).
+    #[test]
+    fn a_group_of_a_split_block_docks_back_at_its_own_width() {
+        use crate::docking::{Edge, Spot};
+        for unit in [PaneId::VECTOR, PaneId::FREQUENCY] {
+            let mut w = W::new(true, true);
+            for (u, spot, extent) in [(PaneId::VECTOR, Spot::Edge { edge: Edge::Right, outer: true }, 620.0), (PaneId::FREQUENCY, Spot::Beside(PaneId::VECTOR, Edge::Right), 300.0)] {
+                let d = &mut w.app.dock.docks[u];
+                (d.spot, d.extent, d.gen) = (spot, Some(extent), d.gen + 1);
+            }
+            w.idle(3);
+            let own = w.app.geo.dock_rects.at(unit).expect("docked").width();
+            assert!((250.0..330.0).contains(&own), "{unit:?} is {own} wide in the block");
+            w.double_click_caption(unit);
+            w.app.outside.push(unit, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+            w.idle(3);
+            let back = w.app.geo.dock_rects.at(unit).expect("docked back").width();
+            assert!((back - own).abs() <= crate::docking::SLOT_GAP_PX, "{unit:?}: {own} wide, back {back}");
+        }
+    }
+
+    /// The last docked extent counts for the first drag of a pane too, with outside windows and without them.
+    #[test]
+    fn a_first_drag_inside_keeps_the_docked_width() {
+        use crate::docking::{Edge, Spot};
+        for outside in [true, false] {
+            let mut w = W::new(outside, false);
+            let d = &mut w.app.dock.docks[PaneId::VECTOR];
+            (d.extent, d.gen) = (Some(360.0), d.gen + 1);
+            w.idle(3);
+            w.press_caption(PaneId::VECTOR);
+            w.move_to(Pos2::new(700.0, 500.0));
+            let left = crate::docking::edge_markers(w.ctx.screen_rect().expand(8.0))[0].0.center();
+            w.move_to(left);
+            w.release(left);
+            assert_eq!((w.app.dock.docks[PaneId::VECTOR].spot, w.app.dock.docks[PaneId::VECTOR].extent), (Spot::Edge { edge: Edge::Left, outer: true }, Some(360.0)), "outside windows: {outside}");
+        }
+    }
+
+    /// The preview is as deep as the drop will be: half the area at most, on an edge as beside a pane.
+    #[test]
+    fn the_preview_is_as_deep_as_the_drop() {
+        use crate::docking::{dock_extent, Edge};
+        let s = scene();
+        let host = Some(s.targets[0].1);
+        for size in [Vec2::new(300.0, 200.0), Vec2::new(1080.0, 720.0)] {
+            for e in Edge::ALL {
+                for d in [Drop::Edge(e, true), Drop::Edge(e, false), Drop::Beside(e)] {
+                    let r = s.preview(d, host, size)[0];
+                    let deep = if e.vertical() { r.width() } else { r.height() };
+                    assert_eq!(deep, dock_extent(d, size, s.area(d, host)), "{d:?} {size:?}");
+                }
+            }
+        }
     }
 
     /// The dock a move loop asks for: into a docked group, on a frame edge; a target no longer docked leaves the
