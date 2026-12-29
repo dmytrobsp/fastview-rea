@@ -990,6 +990,8 @@ pub struct Doc {
     pub selection: BTreeSet<ChanKey>,
     /// Anchor of a Shift+click range selection.
     pub sel_anchor: Option<ChanKey>,
+    /// Waves and values as told from the channels' samples ([`crate::selkeys`]).
+    pub sorts: crate::selkeys::Sorts,
     /// Next free channel-group id («Сумістити канали»).
     pub next_group: u32,
     /// Each group's members as the document keeps them: their
@@ -1189,6 +1191,7 @@ impl Doc {
             front_stamp: 0,
             selection: BTreeSet::new(),
             sel_anchor: None,
+            sorts: Default::default(),
             next_group: 1,
             group_names: Default::default(),
             comment_mode: 0,
@@ -1969,6 +1972,8 @@ impl DocSnapshot {
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _,
+            // Kept by the samples they were read from.
+            sorts: _,
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.

@@ -1059,6 +1059,94 @@ fn eval_node(n: &Node, env: Env) -> Result<Vec<Value>, ExprError> {
     })
 }
 
+/// Whether the channel formula `src` by itself says that its samples are values, not a wave (#534, see
+/// [`crate::wave`]): the RMS values, harmonics, mean values, magnitudes, angles, powers and impedances the program
+/// computes, and those of them combined with each other and with numbers. Any other formula says nothing, and its
+/// samples are asked.
+pub fn says_value(src: &str) -> bool {
+    Expr::parse_channels(src, &AnyName).is_ok_and(|e| e.root.as_ref().is_ok_and(|n| says(n) == Says::Value))
+}
+
+/// Every identifier is a channel: only the formula's shape is read.
+struct AnyName;
+
+impl Channels for AnyName {
+    fn resolve(&self, _: &str) -> Option<usize> {
+        Some(0)
+    }
+    fn sample(&self, _: usize, _: usize) -> f64 {
+        0.0
+    }
+    fn phasor(&self, _: usize, _: usize) -> Complex64 {
+        Complex64::default()
+    }
+    fn rms(&self, _: usize, _: usize) -> f64 {
+        0.0
+    }
+    fn a0(&self, _: usize, _: usize) -> f64 {
+        0.0
+    }
+    fn fourie(&self, _: usize, _: i32, _: usize) -> f64 {
+        0.0
+    }
+    fn fault(&self, _: usize, _: usize) -> f64 {
+        0.0
+    }
+    fn frequency(&self, _: usize) -> f64 {
+        0.0
+    }
+    fn warmup(&self) -> usize {
+        0
+    }
+}
+
+/// What a part of a formula says of its values.
+#[derive(Clone, Copy, PartialEq)]
+enum Says {
+    /// A number: it goes with whatever it is combined with.
+    Number,
+    Value,
+    Nothing,
+}
+
+fn says(n: &Node) -> Says {
+    match n {
+        Node::Num(_) | Node::Pi | Node::Null => Says::Number,
+        Node::Var(_) | Node::Chan(_) | Node::ChanLate(_) => Says::Nothing,
+        Node::Neg(a) => says(a),
+        Node::List(items) => items.first().map_or(Says::Nothing, says),
+        Node::Bin(_, a, b) => match (says(a), says(b)) {
+            (Says::Number, x) | (x, Says::Number) => x,
+            (Says::Value, Says::Value) => Says::Value,
+            _ => Says::Nothing,
+        },
+        Node::Call(f, name, _, args) => match f {
+            Func::Sin | Func::Cos | Func::Tg | Func::Ctg | Func::Sqrt | Func::Exp => args.first().map_or(Says::Nothing, says),
+            Func::Mod | Func::Arg | Func::Cosui | Func::Absig => Says::Value,
+            // A channel's phasor turns, so its parts and the cosine of its angle (`pk:`) are waves; a power's and an
+            // impedance's stand.
+            Func::Re | Func::Im if args.first().is_some_and(stands) => Says::Value,
+            Func::Channel("pk:") if args.first().is_some_and(stands) => Says::Value,
+            Func::Re | Func::Im => Says::Nothing,
+            Func::Channel(_) if stands(n) => Says::Value,
+            Func::Channel(_) => match *name {
+                "rms:" | "fourie:" | "a0:" | "frequency:" | "3i0:" | "3u0:" | "i1:" | "i2:" | "u1f:" | "u2f:" | "u1l:" | "u2l:" | "uncn:" | "tormsumcur:" | "tormsubcur:" | "tormmaxcur:" => Says::Value,
+                _ => Says::Nothing,
+            },
+        },
+    }
+}
+
+/// Whether `n` is a power or an impedance: a complex number that does not turn with time.
+fn stands(n: &Node) -> bool {
+    match n {
+        Node::Neg(a) => stands(a),
+        Node::List(items) => items.first().is_some_and(stands),
+        Node::Call(_, name, _, _) => matches!(*name, "pf:" | "pf3wm:" | "pf2wm:" | "zf:" | "zk:" | "zl:"),
+        _ => false,
+    }
+}
+
 /// Binary operator handlers: flags = lhs & rhs, the
 /// channel pointer is cleared.
 fn binary(op: u8, x: Value, y: Value) -> Result<Value, ExprError> {
@@ -1446,5 +1534,39 @@ mod complex_div_tests {
         let (re, im) = complex_div(3.0, 3.0, 2.0, -2.0);
         assert_eq!(re.to_bits(), (-0.0f64).to_bits(), "{re:?}");
         assert_eq!(im, 1.5);
+    }
+}
+
+#[cfg(test)]
+mod says_value_tests {
+    use super::says_value;
+
+    #[test]
+    fn a_formula_that_gives_a_value_says_so() {
+        for f in [
+            "Rms: (Ia)", "Fourie: (Ia, 2)", "A0: (Ia)", "Arg: (Ia)", "CosUI: (Ua, Ia)", "ABSig: (Ua, Ub)", "Pk: (Pf: (Ia, Ua))", "Frequency: ()",
+            "Mod: (Ia)", "3I0: (Ia, Ib, Ic)", "3U0: (Ua, Ub, Uc)", "I1: (Ia, Ib, Ic)", "I2: (Ia, Ib, Ic)", "U1f: (Ua, Ub, Uc)", "U2l: (Uab, Ubc)",
+            "Re: (Pf: (Ia, Ua))[W]", "Mod:(Pf: (Ia, Ua))[VA]", "Im: (Pf3WM: (Ua, Ia, Ub, Ib, Uc, Ic))[var]", "Re: (Zl: (Ua, Ia, Ib, 0.1))",
+            "Mod:(GrsSumCur: (Ia, Ib, Ic, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))", "TormSubCur: (Ia, Ib, 0.5)",
+            // Values combined with values and numbers.
+            "Rms: (Ua) / Rms: (Ia)", "Rms: (Ua) * sqrt: (3) - 100", "-Rms: (Ia)", "2 * Mod: (Ia)", "sqrt: (Rms: (Ia))", "rms: (\"I a\") + pi",
+        ] {
+            assert!(says_value(f), "{f}");
+        }
+    }
+
+    #[test]
+    fn a_formula_over_instantaneous_values_leaves_it_to_the_samples() {
+        for f in [
+            "Ia", "Ia + Ib + Ic", "-Ia", "2 * Ia", "Ulf: (Ua, Ub)", "Ib: (Ia, Ic, I0)", "Fault: (Ia)", "Chan: (Ia)",
+            // The real and imaginary part of a channel's phasor turn with it.
+            "Re: (Ia)", "Im: (Ia)", "Pk: (Ia)", "Re: (I1: (Ia, Ib, Ic))", "Re: (Rms: (Ia))",
+            // A value and a wave together say nothing.
+            "Ia - Rms: (Ia)", "Ia / Mod: (Ia)", "sqrt: (Ia * Ia)",
+            // Nothing to say: a number, no formula at all.
+            "5", "", "(((", "\u{1}merge-pending",
+        ] {
+            assert!(!says_value(f), "{f}");
+        }
     }
 }
