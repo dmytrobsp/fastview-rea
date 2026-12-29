@@ -21,8 +21,11 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   in [docs/comtrade.md](comtrade.md).
 - **Records up to 100 million analog values** (samples × analog channels). That is the size CASTOR is built and checked
   for, for now (the maintainer's decision of 2026-12-29): about 4 to 5 GB of memory, a BINARY file of 200 to 300 MB; with
-  8 analog channels 12.5 million samples, with 32 about 3 million. A larger file can be opened when the memory suffices
-  ([#553](https://github.com/dmytrobsp/fastview-rea/issues/553) will ask first).
+  8 analog channels 12.5 million samples, with 32 about 3 million. Before a larger one is opened the program says how much
+  memory it needs and asks; if the memory does not suffice after a "yes", the program ends and unsaved work is lost. For a
+  large ASCII record the size is an estimate ([#563](https://github.com/dmytrobsp/fastview-rea/issues/563)).
+- **A merge of more than about 4 GiB is refused**, whatever the computer has: about four and a half million samples with 8
+  analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)).
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
   ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
   other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
