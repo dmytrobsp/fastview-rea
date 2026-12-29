@@ -152,6 +152,8 @@ pub(crate) struct Table {
     pub scale: String,
     pub cols: Vec<Col>,
     pub rows: Vec<Row>,
+    /// The rows' names are numbers: never cut, the columns give way to them.
+    pub numbered: bool,
 }
 
 /// A row's columns: where the names end, and each number's (right edge, room).
@@ -230,7 +232,8 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
     let widths: Vec<f32> = t.cols.iter().map(|c| font_w(ctx, &c.widest, &mono).max(font_w(ctx, &c.head, &head)).ceil()).collect();
     let gap = s(COL_GAP);
     let name_x = r.left() + if t.rows.iter().any(|r| r.sample != Sample::None) { s(NAME_X) } else { s(PAD) };
-    let c = cells(name_x, right - s(PAD), &widths, font_w(ctx, "…", &bold).ceil(), gap);
+    let least = if t.numbered { t.rows.iter().map(|r| font_w(ctx, &r.name, &bold)).fold(0.0, f32::max) } else { font_w(ctx, "…", &bold) };
+    let c = cells(name_x, right - s(PAD), &widths, least.ceil(), gap);
 
     // The header.
     let cy = (rule - s(16.0)).round();
@@ -242,7 +245,7 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
     }
     if let Some((name, color)) = &t.of {
         let f = mono_bold(ctx, font(13.0));
-        let (x, end) = (title.right() + gap, t.cols.iter().zip(&c.numbers).find(|(col, _)| !col.head.is_empty()).map_or(r.right(), |(_, (edge, room))| edge - room - gap));
+        let (x, end) = (title.right() + gap, t.cols.iter().zip(&c.numbers).find(|(col, _)| !col.head.is_empty()).map_or(r.right(), |(col, (edge, room))| edge - font_w(ctx, &col.head, &head).min(*room) - gap));
         let (text, cut) = cut_in(ctx, name, &f, end - x);
         let at = p.text(pos2(x, cy), Align2::LEFT_CENTER, text, f, *color);
         if cut {
@@ -347,7 +350,7 @@ mod tests {
         ctx.set_fonts(crate::app_fonts());
         let col = |widest: &str| Col { widest: widest.into(), ..Default::default() };
         let row = Row { sample: Sample::Arrow { color: Color32::RED, dashed: true }, name: "A channel with a long name".into(), cells: values.map(String::from).to_vec() };
-        let t = Table { key: "t", title: "T".into(), of: None, scale: String::new(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row] };
+        let t = Table { key: "t", title: "T".into(), of: None, scale: String::new(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row], numbered: false };
         let look = Look::of(Arrangement::Below);
         let mut out = Vec::new();
         for _ in 0..2 {
@@ -418,7 +421,7 @@ mod tests {
         let look = Look::of(Arrangement::Window);
         let row = Row { sample: Sample::None, name: "1".into(), cells: vec!["100.0 %".into()] };
         for (name, whole) in [("IA", true), ("A channel with a very long name of its own", false)] {
-            let t = Table { key: "t", title: "Title".into(), of: Some((name.into(), Color32::RED)), scale: String::new(), cols: vec![Col { head: "Head".into(), widest: "100.0 %".into(), muted: true }], rows: vec![row.clone()] };
+            let t = Table { key: "t", title: "Title".into(), of: Some((name.into(), Color32::RED)), scale: String::new(), cols: vec![Col { head: "Head".into(), widest: "100.0 %".into(), muted: true }], rows: vec![row.clone()], numbered: false };
             let shapes = ctx.run(egui::RawInput::default(), |ctx| {
                 egui::CentralPanel::default().show(ctx, |ui| show(ui, 1, &stack(&[1], Rect::from_min_size(pos2(0.0, 0.0), vec2(260.0, 200.0)), &look, None), std::slice::from_ref(&t), &look));
             });

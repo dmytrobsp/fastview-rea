@@ -76,7 +76,7 @@ fn table_of(r: &VectorReading, current: bool, values: bool) -> Table {
             cells: if values && r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
         })
         .collect();
-    Table { key, title: tr(title), of: None, scale: format!("{} {scale}", tr(name)), cols, rows }
+    Table { key, title: tr(title), of: None, scale: format!("{} {scale}", tr(name)), cols, rows, numbered: false }
 }
 
 /// A channel's sample: an arrow, dashed for a current.

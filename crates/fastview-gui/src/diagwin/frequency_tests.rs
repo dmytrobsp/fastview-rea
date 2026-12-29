@@ -222,9 +222,30 @@ fn the_harmonics_of_the_chosen_channel() {
     app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfH1), Pos2::ZERO);
     app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::Absolute), Pos2::ZERO);
     assert_eq!((rows(&app).0.as_str(), rows(&app).2), ("% від H1", all));
+    // The header has both the channel's name and the norm's.
+    let mut r = rig(app, P, OWN, true);
+    let titled = r.texts().iter().filter(|(t, q)| t == "IA Л-1" && q.left() > 740.0).count();
+    assert!(titled == 2 && r.has("% від H1"), "whole in both tables: {titled}");
     assert_eq!(harmonic_numbers(3, 3), ["0.00", "0.33", "0.67", "1.00"]);
     assert_eq!(harmonic_numbers(10, 1)[9..], [" 9", "10"]);
     assert_eq!([0.04, 18.44, 999.94, 1000.4, 2.5e7, f64::NAN].map(percent_text), ["0.0 %", "18.4 %", "999.9 %", "1000 %", "2e7 %", "—"]);
+}
+
+/// The numbers of the harmonics are never cut for the columns beside them, with fractions and a slider too.
+#[test]
+fn the_harmonics_numbers_are_whole() {
+    for (periods, harmonics, want) in [(3, 30, " 0.33"), (3, 8, "0.33"), (1, 10, " 1"), (10, 100, " 0.1")] {
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut app = spectrum_app(&phasor_chans(3, 3), 50);
+            app.diag_cmd(P, DiagCmd::FreqPeriods(periods), Pos2::ZERO);
+            app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics), Pos2::ZERO);
+            let mut r = rig(app, P, OWN * crate::dpi::k(), true);
+            let seen = r.has(want);
+            crate::dpi::set(96);
+            assert!(seen, "{periods} periods at {dpi}: {want}");
+        }
+    }
 }
 
 /// A click on a chart chooses its channel (one pass or two), kept by its name while it is shown and renamed; hidden, the
@@ -473,6 +494,7 @@ fn without_a_record_or_a_channel() {
         assert!(r.app.diag.menu.is_none() && r.ctx.memory(|m| m.focused()).is_none(), "{x}");
     }
     assert_eq!(*r.app.opts(P), before);
+    assert!(r.has("10") && r.has("1"), "the fields show the numbers all the same");
     let blank = |r: &mut Rig| {
         r.frame(vec![Event::PointerMoved(pos2(900.0, 600.0))]);
         r.idle(1);
@@ -488,7 +510,7 @@ fn without_a_record_or_a_channel() {
 /// Long names: cut with «…» in a chart, its table and the harmonics' title, whole in the tooltip.
 #[test]
 fn long_names_are_cut_and_whole_in_the_tooltip() {
-    let long = "Струм фази A лінії Л-110 до підстанції з довгою назвою, друге коло";
+    let long = "Струм фази A лінії Л-110 до підстанції з довгою назвою (друге коло)";
     let mut r = rig(spectrum_app(&[(long.into(), "A", 3.0, 0.0), ("IB".into(), "A", 3.0, 0.0), ("IC".into(), "A", 3.0, 0.0), ("I0".into(), "A", 3.0, 0.0), ("IN".into(), "A", 3.0, 0.0)], 50), P, OWN, true);
     let cut: Vec<Rect> = r.texts().into_iter().filter(|(t, _)| t.starts_with("Струм") && t.ends_with('…')).map(|t| t.1).collect();
     assert_eq!(cut.len(), 3, "{:?}", r.texts());

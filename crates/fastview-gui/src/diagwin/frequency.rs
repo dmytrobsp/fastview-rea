@@ -129,7 +129,7 @@ fn chart(p: &egui::Painter, r: Rect, look: &Look, all: &FreqReading, c: &Spectru
     let widest = (0..n).map(|k| font_w(ctx, &value(k), &small)).fold(0.0, f32::max);
     let turned = widest + s(2.0) > slot;
     let line = look.scale * 1.2;
-    let Parts { plot, values, frequencies } = parts(r, look, if turned { widest } else { line } + s(3.0));
+    let Parts { plot, values, frequencies } = parts(r, look, if turned { widest.max(font_w(ctx, "99.9", &small)) } else { line } + s(3.0));
     let grid = Stroke::new(crate::dpi::line(1.0), theme::GRID);
     for y in [plot.top(), plot.center().y.round()] {
         p.extend(egui::Shape::dashed_line(&[pos2(plot.left(), y + 0.5), pos2(plot.right(), y + 0.5)], grid, s(3.0), s(3.0)));
@@ -183,7 +183,7 @@ fn channels_table(r: &FreqReading) -> Table {
             Row { sample: Sample::Line(c.color), name: c.name.clone(), cells: [h1, c.rms].map(|v| table::value_text(v, of, &c.shown)).to_vec() }
         })
         .collect();
-    Table { key: "freq-chans", title: tr("diag-channels"), of: None, scale: String::new(), cols: vec![col("dw-h1"), col("dw-rms")], rows }
+    Table { key: "freq-chans", title: tr("diag-channels"), of: None, scale: String::new(), cols: vec![col("dw-h1"), col("dw-rms")], rows, numbered: false }
 }
 
 /// A percent in the table: five characters at most before its sign.
@@ -217,7 +217,8 @@ fn harmonics_table(r: &FreqReading, c: &Spectrum) -> Table {
     let head = if r.percent { String::new() } else { tr(if r.use_rms { "dw-values-rms" } else { "dw-values-h1" }) };
     let cols = vec![
         Col { widest: longest, muted: true, ..Default::default() },
-        Col { head, widest: "99999.9 %".into(), muted: false },
+        // Wider than the texts where the numbers of the harmonics are short.
+        Col { head, widest: if r.periods == 1 { "99999.9 %" } else { "999.9 %" }.into(), muted: false },
         Col { widest: table::widest_value(std::iter::once(&c.shown)), ..Default::default() },
     ];
     let top = c.bins[..=r.k_max].iter().copied().fold(0.0, f64::max);
@@ -229,7 +230,7 @@ fn harmonics_table(r: &FreqReading, c: &Spectrum) -> Table {
             Row { sample: Sample::None, name, cells: vec![hz(k), percent_text(percent), table::value_text(c.bins[k], top, &c.shown)] }
         })
         .collect();
-    Table { key: "freq-harmonics", title: tr("dw-harmonics"), of: Some((c.name.clone(), c.color)), scale: String::new(), cols, rows }
+    Table { key: "freq-harmonics", title: tr("dw-harmonics"), of: Some((c.name.clone(), c.color)), scale: String::new(), cols, rows, numbered: true }
 }
 
 /// Number field `k` of diagram `uid` (0 «Періодів», 1 «Гармонік»). It is the record's: what is typed for one is never applied to
@@ -270,7 +271,7 @@ impl App {
         }));
         let limits = self.freq_limits();
         // What the bars show: a number past the record's largest is as good as that.
-        let harmonics = o.freq_harmonics.min(limits.harmonics(o.freq_periods));
+        let harmonics = if doc.is_some() { o.freq_harmonics.min(limits.harmonics(o.freq_periods)) } else { o.freq_harmonics };
         let name = |long: &str, short: &str| tr(if look.wide { long } else { short });
         let labels = [name("dw-periods", "dw-periods-short"), name("dw-harmonics-count", "dw-harmonics-short")];
         let most = [limits.periods, limits.harmonics(o.freq_periods)];
