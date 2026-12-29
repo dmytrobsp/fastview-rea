@@ -949,8 +949,9 @@ dw-angle-tip = Absolute angles, or the channel the angles are counted from
 dw-angle-abs = absolute
 dw-visor = Visor
 dw-visor-tip = The visor the vectors are read at
-# The choice in the label of the drop-down above: the record's own visor.
-dw-visor-record = the record's
+# The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
+# visors the record's view shows.
+dw-visor-record = as in the record
 dw-values = Values
 dw-values-tip = RMS values and angles in the tables
 dw-names = Names

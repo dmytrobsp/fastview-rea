@@ -2281,7 +2281,7 @@ impl App {
 
     fn vector_paint(&mut self, sheet: &Sheet, pane: PaneId) {
         let Sheet { avail, full, ref painter } = *sheet;
-        let show_values = self.opts(pane).vec_show_values;
+        let (show_values, names) = (self.opts(pane).vec_show_values, self.opts(pane).vec_names);
         let _ = self.choice_mut(pane);
         let Some(reading) = self.vector_reading(pane) else { return };
         let s = print_s().unwrap_or(1.0);
@@ -2292,7 +2292,7 @@ impl App {
         let off = vector_header_off(painter, full, [reading.u_scale, reading.i_scale]);
         let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, reading.phasors.len(), show_values);
         let placed = reading.placed;
-        let diagram = VectorPaint { p: painter, full, r: reading, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
+        let diagram = VectorPaint { p: painter, full, r: reading, names, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
         diagram.paint(avail, placed);
     }
 
@@ -2964,6 +2964,8 @@ struct VectorPaint<'a> {
     p: &'a egui::Painter,
     full: Rect,
     r: VectorReading,
+    /// The channels' names at the arrows' tips.
+    names: bool,
     /// The print scale (1 on screen).
     s: f32,
     /// The margin, the font's "Ay" height, the table's row height and the swatch's side.
@@ -3000,12 +3002,40 @@ impl VectorPaint<'_> {
         } else {
             self.legend(avail);
         }
-        vector_header(self.p, self.full, [self.r.u_scale, self.r.i_scale]);
+        let header = vector_header(self.p, self.full, [self.r.u_scale, self.r.i_scale]);
         if self.lay.r <= 0.0 {
             return;
         }
-        self.circles();
+        let mut taken = self.circles();
+        taken.push(header);
         self.arrows();
+        if self.names {
+            self.arrow_names(&taken);
+        }
+    }
+
+    /// The names at the arrows' tips, over all of them, clear of `taken` and inside the diagram's part of the page.
+    fn arrow_names(&self, taken: &[Rect]) {
+        let (r, c, ctx) = (self.lay.r, Pos2::new(self.lay.cx, self.lay.cy), self.p.ctx());
+        let bold = crate::widgets::text::mono_bold(ctx, font().size);
+        let mut named = Vec::new();
+        for v in &self.r.phasors {
+            let len = self.r.length(v, r);
+            if len < ds(crate::diagwin::names::NAMELESS) {
+                continue;
+            }
+            let a = -self.r.angle(v) as f32;
+            let dir = Vec2::new(a.sin(), -a.cos());
+            let (text, _) = crate::widgets::text::cut_in(ctx, &v.name, &bold, self.full.width() * crate::diagwin::names::SHARE);
+            let size = Vec2::new(crate::widgets::text::font_w(ctx, &text, &bold), bold.size * 0.95);
+            named.push((crate::diagwin::names::Name { at: c + dir * len, dir, size }, text, v.color));
+        }
+        let area = self.full.with_max_y(self.lay.b).shrink(ds(2.0));
+        let places = crate::diagwin::names::place(&named.iter().map(|n| n.0).collect::<Vec<_>>(), ds(5.0), area, taken);
+        for (at, (_, text, color)) in places.into_iter().zip(named) {
+            self.p.rect_filled(at, 0.0, Color32::WHITE);
+            self.p.text(at.center(), egui::Align2::CENTER_CENTER, text, bold.clone(), color);
+        }
     }
 
     /// The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
@@ -3084,8 +3114,8 @@ impl VectorPaint<'_> {
         }
     }
 
-    /// The circles, the radials and their angle labels.
-    fn circles(&self) {
+    /// The circles, the radials and their angle labels; where the labels are.
+    fn circles(&self) -> Vec<Rect> {
         let (painter, s, ps) = (self.p, self.s, print_look());
         let (r, c) = (self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
         // Circles k·R/n from the outer one in; printed pens are solid
@@ -3121,10 +3151,12 @@ impl VectorPaint<'_> {
         // 0° up, 180° down, 90° left, −90° right — inside the circle (the
         // offsets in device pixels on paper too).
         let lbl = |deg: &str, rad: &str| if self.r.radians { rad.to_string() } else { deg.to_string() };
-        painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), VECTOR_INK);
+        vec![
+            painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), VECTOR_INK),
+        ]
     }
 
     /// The phasors' arrows.
@@ -3406,8 +3438,8 @@ fn header_cy(print: Option<f32>, measured: f32) -> f32 {
 /// columns — «U max» / «I max» and the group scales `"%.1f V"` / `"%.1f A"`
 /// (`vector_header_value`). Both rows are always drawn. Device offsets 10
 /// and m = 6·s, h = ⌊3·cy/2⌋ with cy the height of "Ay"; the label column
-/// fits "U max" only, the value column the wider of "0.0000" and both texts.
-fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
+/// fits "U max" only, the value column the wider of "0.0000" and both texts. Gives back the box.
+fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) -> Rect {
     let s = print_s().unwrap_or(1.0);
     let hf = header_font(print_s());
     let ink = Color32::from_rgb(20, 20, 20);
@@ -3435,6 +3467,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
         painter.text(Pos2::new(x0 + m, y), egui::Align2::LEFT_TOP, label, hf.clone(), ink);
         painter.text(Pos2::new(x0 + l + m, y), egui::Align2::LEFT_TOP, value, hf.clone(), ink);
     }
+    rect
 }
 
 #[cfg(test)]

@@ -2,6 +2,11 @@
 
 use eframe::egui::{Pos2, Rect, Vec2};
 
+/// An arrow shorter than this (points at 100 %) has no name.
+pub(crate) const NAMELESS: f32 = 4.0;
+/// A name wider than this share of its diagram is cut.
+pub(crate) const SHARE: f32 = 0.4;
+
 /// A name to place: the point it belongs to, the direction it stands off in (a unit vector: away from the centre) and
 /// its text's size.
 #[derive(Clone, Copy, Debug)]

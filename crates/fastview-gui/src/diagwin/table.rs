@@ -78,23 +78,20 @@ pub(crate) fn shares(rows: &[usize], room: usize, cap: Option<usize>) -> Vec<usi
 }
 
 /// Tables of `rows` rows under each other in `area`. Every one keeps a row at least; when they have no room for that the
-/// last go; the last one of all gives its margins first.
+/// last go.
 pub(crate) fn stack(rows: &[usize], area: Rect, look: &Look, cap: Option<usize>) -> Placed {
     let mut some: Vec<usize> = (0..rows.len()).filter(|&k| rows[k] > 0).collect();
     let left = area.left() + look.side;
     let width = area.width() - 2.0 * look.side;
     while !some.is_empty() {
-        let bare = s(HEAD) + look.row;
-        let tight = some.len() == 1 && area.height() < look.top + bare + look.foot && area.height() >= bare;
-        let (top, foot) = if tight { (0.0, 0.0) } else { (look.top, look.foot) };
-        let heads = top + some.len() as f32 * s(HEAD) + (some.len() - 1) as f32 * look.between + foot;
+        let heads = look.top + some.len() as f32 * s(HEAD) + (some.len() - 1) as f32 * look.between + look.foot;
         let room = ((area.height() - heads) / look.row + 1e-3).floor().max(0.0) as usize;
         if room < some.len() || width <= 0.0 {
             some.pop();
             continue;
         }
         let shown = shares(&some.iter().map(|&k| rows[k]).collect::<Vec<_>>(), room, cap);
-        let mut y = area.top() + top;
+        let mut y = area.top() + look.top;
         let slots = some
             .iter()
             .zip(shown)
@@ -104,7 +101,7 @@ pub(crate) fn stack(rows: &[usize], area: Rect, look: &Look, cap: Option<usize>)
                 Slot { table: k, rect, shown: n, total: rows[k] }
             })
             .collect();
-        return Placed::of(slots, area.top(), foot);
+        return Placed::of(slots, area.top(), look.foot);
     }
     Placed::of(Vec::new(), area.top(), 0.0)
 }
@@ -299,10 +296,7 @@ mod tests {
                 }
             }
         }
-        // The first stays longest, its margins gone at last.
-        assert_eq!(placed(&[24, 24], 80.0, Arrangement::Below, None).slots.len(), 1);
-        assert_eq!(placed(&[24, 24], 57.0, Arrangement::Below, None).slots.len(), 1);
-        assert!(placed(&[24, 24], 55.0, Arrangement::Below, None).slots.is_empty());
+        assert_eq!(placed(&[24, 24], 80.0, Arrangement::Below, None).slots.len(), 1, "the first stays longest");
     }
 
     /// The texts of one table in a panel `w` wide, with the left edge of each.

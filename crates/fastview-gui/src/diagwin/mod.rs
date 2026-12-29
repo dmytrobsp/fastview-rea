@@ -92,6 +92,8 @@ pub(crate) fn areas(arr: Arrangement, content: Rect, rows: &[usize]) -> Areas {
             let panel = content.with_min_x(x);
             Areas { diagram: content.with_max_x(x), panel: Some(panel), tables: table::stack(rows, panel, &look, None) }
         }
+        // The diagram first: without its least height it has the whole place.
+        Arrangement::Beside if content.height() < s(DIAGRAM_LEAST) => Areas { diagram: content, panel: None, tables: table::stack(&[], content, &look, None) },
         Arrangement::Beside => {
             let each = ((content.width() - s(DIAGRAM_LEAST_W)) / some.max(1) as f32).min(s(COLUMN_W)).floor();
             // Too little for a column a table: under each other in one.
@@ -371,6 +373,9 @@ mod tests {
             last = n;
         }
         assert!(last.is_empty(), "gone at last");
+        // The diagram has the priority beside them too: under its least height the tables go.
+        assert_eq!(areas(Arrangement::Beside, content(1320.0, 119.0), &[9, 9]), Areas { diagram: content(1320.0, 119.0), panel: None, tables: table::stack(&[], content(1320.0, 119.0), &Look::of(Arrangement::Beside), None) });
+        assert_eq!(areas(Arrangement::Beside, content(1320.0, 120.0), &[9, 9]).tables.slots.len(), 2);
         // Wide and low at the bottom: a column each, four rows in the start-up height (200 less the caption and toolbar).
         let a = areas(Arrangement::Beside, content(1320.0, 200.0 - 20.0 - 45.0), &[9, 9]);
         assert_eq!(a.tables.slots.len(), 2);

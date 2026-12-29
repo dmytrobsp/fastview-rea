@@ -951,8 +951,9 @@ dw-angle-tip = Абсолютний кут або канал, від якого 
 dw-angle-abs = абсолютний
 dw-visor = Візир
 dw-visor-tip = За яким візиром читаються вектори
-# The choice in the label of the drop-down above: the record's own visor.
-dw-visor-record = запису
+# The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
+# record's view shows.
+dw-visor-record = як у записі
 dw-values = Значення
 dw-values-tip = Діючі значення та кути в таблицях
 dw-names = Назви

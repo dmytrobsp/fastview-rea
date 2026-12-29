@@ -17,18 +17,13 @@ use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Stroke, Vec2};
 
 /// The circles, whatever the size: a scale is always a multiple of five, so each circle's value is a short one.
 const RINGS: usize = 5;
-/// An arrow shorter than this has no name.
-const NAMELESS: f32 = 4.0;
-/// A name wider than this share of the diagram is cut.
-const NAME_SHARE: f32 = 0.4;
-
 /// The circle in its area: its centre and radius, the angle labels standing outside it; `label` is the widest label's
 /// size. `None` in a place too small for one.
 fn circle(area: Rect, look: &Look, label: Vec2) -> Option<(Pos2, f32)> {
     // A low place gives its margin to the circle.
     let pad = s(if look.wide { 20.0 } else { 10.0 }).min(area.height() * 0.06) + s(LABEL_GAP);
     let r = (area.width() / 2.0 - label.x - pad).min(area.height() / 2.0 - label.y - pad).floor();
-    (r >= s(12.0)).then(|| (area.center().round(), r))
+    (r >= s(8.0)).then(|| (area.center().round(), r))
 }
 
 /// The room between the circle and its angle labels.
@@ -177,8 +172,8 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
         }
         let (base, half) = (tip - dir * head, vec2(-dir.y, dir.x) * (head * 4.5 / 14.0));
         p.add(egui::Shape::convex_polygon(vec![tip, base + half, base - half], v.color, Stroke::NONE));
-        if show_names && len >= s(NAMELESS) {
-            let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * NAME_SHARE);
+        if show_names && len >= s(names::NAMELESS) {
+            let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
             let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
             named.push((names::Name { at: tip, dir, size }, text, v.color));
         }
