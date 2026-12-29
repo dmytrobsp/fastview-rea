@@ -1267,7 +1267,14 @@ impl App {
             match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
-                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(cff_refusal)?;
+                    let mut sections = d.cff_sections();
+                    // Without a comment section the next open reads the `.hdr` beside the file. When that is a summary
+                    // left by a save as `.cfg`, an empty section says that this record has no comment (#522); the
+                    // `.hdr` stays, as it belongs to that `.cfg`.
+                    if sections.hdr.is_none() && d.wrote_summary(&target.with_extension("hdr")) {
+                        sections.hdr = Some(String::new());
+                    }
+                    let bytes = comtrade::write_cff_numbered(&rec, &sections, d.codepage, &no).map_err(cff_refusal)?;
                     std::fs::write(target, bytes).map_err(|e| e.to_string())?;
                 }
                 _ => {
@@ -1281,8 +1288,10 @@ impl App {
         if kind == ".cfg" {
             self.docs[di].save_hdr(&target.with_extension("hdr"))?;
         } else if !same {
-            // The comment went into the `.cff` (its own file is not rewritten).
+            // The comment went into the `.cff`.
             self.docs[di].hdr_saved = self.docs[di].hdr_file_bytes();
+        } else {
+            self.docs[di].save_hdr_of_own_cff(&target.with_extension("hdr"))?;
         }
         let d = &mut self.docs[di];
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
@@ -1646,6 +1655,8 @@ impl App {
 /// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
 /// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
 /// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.
+/// The record comment the user types is edited outside the history too: once typed it is in every step's tree
+/// ([`Doc::type_record_comment`], #521).
 #[derive(Clone)]
 pub struct SettingsSnapshot {
     pub(crate) record: crate::app::DocSnapshot,
@@ -1683,6 +1694,27 @@ impl Doc {
 }
 
 impl Doc {
+    /// The record comment as typed in its dialog (`Comments/UserData`), the document marked modified. Typing it is no
+    /// step of the history, as the text of a review element, typed in the same dialog, is none: so it must not be lost
+    /// by one either. A new text goes into the settings trees of the history's steps too, and an undo or redo of a
+    /// settings load leaves it (#521). A text confirmed as it was shown is not typed: the steps keep theirs. CRs are
+    /// removed; they count for nothing in that either, as a text of several lines read from a file has them.
+    pub(crate) fn type_record_comment(&mut self, text: &str) {
+        const KEY: &str = "UserData";
+        let text = &text.replace('\r', "");
+        let c = self.set.tree.section_mut("Comments");
+        let typed = c.get_str(KEY, "").replace('\r', "") != *text;
+        c.set_str(KEY, text);
+        if typed {
+            for step in self.undo.iter_mut().chain(&mut self.redo) {
+                if let crate::app::UndoStep::Settings(s) = step {
+                    s.tree.section_mut("Comments").set_str(KEY, text);
+                }
+            }
+        }
+        self.set.modified = true;
+    }
+
     /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary
     /// found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since, #519), else the next open would read it
     /// as the record's comment; a file with anything else in it stays.
@@ -1693,13 +1725,33 @@ impl Doc {
             if self.hdr_pasted && !self.hdr_summaries.contains(b) {
                 self.hdr_summaries.push(b.clone());
             }
-        } else if !self.hdr_summaries.is_empty() && std::fs::read(file).is_ok_and(|f| self.hdr_summaries.contains(&f)) {
+        } else if self.wrote_summary(file) {
             // A comment that is there but empty (an empty `.hdr`, or an empty `Comments/UserData`) leaves an empty file.
             let back = if self.hdr.is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
             back.map_err(|e| e.to_string())?;
         }
         self.hdr_saved = now;
         Ok(())
+    }
+
+    /// The record comment at a save onto the `.cff` the record was opened from, which is not rewritten. Its comment
+    /// section, if it has one, still holds the comment it came with. Without one the next open reads `file`, the `.hdr`
+    /// beside it: a summary that a save as `.cfg` left there gives way to the document's comment (#522). Any other file
+    /// stays.
+    fn save_hdr_of_own_cff(&mut self, file: &std::path::Path) -> Result<(), String> {
+        if self.cff.hdr.is_none() && self.wrote_summary(file) {
+            return self.save_hdr(file);
+        }
+        // Only a paste changes the comment, and its summary is not written here.
+        if !self.hdr_pasted {
+            self.hdr_saved = self.hdr_file_bytes();
+        }
+        Ok(())
+    }
+
+    /// Whether `file` holds exactly a summary that a save of this document wrote ([`Doc::hdr_summaries`]).
+    fn wrote_summary(&self, file: &std::path::Path) -> bool {
+        !self.hdr_summaries.is_empty() && std::fs::read(file).is_ok_and(|f| self.hdr_summaries.contains(&f))
     }
 }
 
