@@ -166,10 +166,11 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
     let t0 = rec.times_us.first().copied().unwrap_or(0);
     let start = rec.start_time.split_once(", ").and_then(|(dt, tm)| fvb_core::comtrade::stamp_seconds(dt, tm, rev_year));
     let step = if rec.rate > 0.0 { 1.0 / rec.rate } else { 0.0 };
-    // `net_frequency` as many as `num_values` says, zero-filled; in exponent form it says no count (#551).
+    // `net_frequency` as many as `num_values` says, zero-filled; in exponent form it says no count (#551). Never
+    // past the longest channel: a tampered count would ask for any amount of memory.
     let mut net_freq = rec.net_frequency.clone();
     if let Some(n) = fvb_core::clipdata::value_count(&rec.num_values) {
-        net_freq.resize(n, 0.0);
+        net_freq.resize(n.min(rec.channels.iter().map(|c| c.data.len()).max().unwrap_or(0)), 0.0);
     }
     rec.channels
         .iter()
@@ -1488,6 +1489,47 @@ mod tests {
                 assert!((c.samples[i] - d.osc.time[i]).abs() < 1e-5, "{}: {} at {}", c.id, c.samples[i], d.osc.time[i]);
             }
         }
+    }
+
+    /// The demo record's first channel over `n` samples at `fs` Hz (`rate_r` the same), copied; `edit` changes the
+    /// clipboard document before it is pasted back into the record.
+    fn pasted_after(n: usize, fs: f64, edit: impl FnOnce(&mut ClipRecord)) -> App {
+        let mut osc = crate::testkit::demo_record_app().active_doc().unwrap().osc.clone();
+        osc.time = (0..n).map(|i| i as f64 / fs).collect();
+        (osc.sample_rate, osc.rate_r, osc.rate_segs) = (fs, fs, vec![(fs, n)]);
+        osc.analog.truncate(1);
+        osc.digital.clear();
+        osc.analog[0].samples = osc.time.clone();
+        osc.analog[0].missing.clear();
+        osc.rebuild_freq_track();
+        let mut app = App::new();
+        app.add_doc(Doc::new(osc, "long".into()));
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        let mut rec = clip_record(app.active_doc().unwrap());
+        edit(&mut rec);
+        assert!(app.clip.put(Some(&rec.to_text()), None));
+        app.paste_channels_for_merge();
+        app
+    }
+
+    /// A text of a release up to 0.10.1, its times cut to 32 bits, is pasted at the true times: under 10⁶ samples
+    /// (90 min at 50 Hz) and above (36.7 min at 500 Hz, `num_values` in exponent form).
+    #[test]
+    fn a_long_record_copied_by_an_older_release_is_pasted_at_its_times() {
+        for (n, fs) in [(270_000, 50.0), (1_100_000, 500.0)] {
+            let app = pasted_after(n, fs, |r| r.times_us.iter_mut().for_each(|t| *t = i64::from(*t as i32)));
+            let times = &app.active_doc().unwrap().pending[0].pasted.times;
+            assert_eq!((times.len(), times.last()), (n, Some(&((n - 1) as f64 / fs))), "{n} samples");
+            assert!(times.windows(2).all(|w| w[0] < w[1]), "{n} samples");
+        }
+    }
+
+    /// A tampered plain `num_values` does not size the pasted channel's frequency track past its samples.
+    #[test]
+    fn a_tampered_count_does_not_size_the_frequency_track() {
+        let app = pasted_after(1000, 1000.0, |r| r.num_values = "1000000000000".into());
+        let pasted = &app.active_doc().unwrap().pending[0].pasted;
+        assert_eq!(pasted.channel.as_ref().unwrap().own_freq.len(), 1000);
     }
 
     /// Paste does not mark the document modified; «Об’єднати» does.

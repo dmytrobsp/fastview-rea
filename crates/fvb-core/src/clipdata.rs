@@ -105,6 +105,23 @@ pub fn value_count(num_values: &str) -> Option<usize> {
     (!num_values.contains(['e', 'E'])).then(|| wtoi(num_values).max(0) as usize)
 }
 
+/// Releases up to 0.10.1 wrote each time cut to 32 bits (#547): in a list whose every time fits 32 bits, a step back
+/// of more than 2³¹ µs is that cut wrapping round, and 2³² µs are added from there on, once per wrap. A list written
+/// whole past 2³¹ µs holds a time outside 32 bits and is left alone.
+fn unwrap_times(times: &mut [i64]) {
+    if times.iter().any(|&t| i32::try_from(t).is_err()) {
+        return;
+    }
+    let (mut before, mut wraps) = (0, 0);
+    for t in times {
+        if before - *t > 1 << 31 {
+            wraps += 1 << 32;
+        }
+        before = *t;
+        *t += wraps;
+    }
+}
+
 /// `_wtof`: the longest leading decimal number (with an exponent), 0 if none.
 pub(crate) fn wtof(s: &str) -> f64 {
     let s = s.trim_start();
@@ -171,7 +188,8 @@ impl ClipRecord {
     }
 
     /// Read a clipboard document as the paste does: [`value_count`] of `num_values`
-    /// bounds the `times` (`_wtoi64`) and `net_frequency` (`_wtof`) arrays;
+    /// bounds the `times` (`_wtoi64`) and `net_frequency` (`_wtof`) arrays,
+    /// the times an older release cut to 32 bits made whole again;
     /// channels only under a `channels` root.
     pub fn parse(text: &str) -> Option<ClipRecord> {
         let root = Node::parse(text).ok()?;
@@ -192,6 +210,7 @@ impl ClipRecord {
             channels: Vec::new(),
             valid: root.tag == "channels",
         };
+        unwrap_times(&mut rec.times_us);
         if !rec.valid {
             return Some(rec);
         }
@@ -360,6 +379,28 @@ mod tests {
         let t = r.to_text();
         assert!(t.contains("times=\"-1000,2147483647,2147483648,4294967301,5400000000\""), "{t}");
         assert_eq!(ClipRecord::parse(&t).unwrap().times_us, r.times_us);
+    }
+
+    /// A release up to 0.10.1 wrote each time cut to 32 bits: such a list reads back as the true times, past 2³¹ µs,
+    /// past 2³² µs and over a second wrap. A smaller step back stays, and so does a list that holds a time outside
+    /// 32 bits (written whole).
+    #[test]
+    fn times_cut_to_32_bits_are_read_whole_again() {
+        let mut r = sample();
+        let mut read = |times: &[i64]| {
+            (r.num_values, r.times_us) = (times.len().to_string(), times.to_vec());
+            ClipRecord::parse(&r.to_text()).unwrap().times_us
+        };
+        let cut = |times: &[i64]| times.iter().map(|&t| i64::from(t as i32)).collect::<Vec<_>>();
+        // A sample each 1000 s: past 2³¹, past 2³² and past 2³² + 2³¹.
+        let long: Vec<i64> = (0..8).map(|i| i * 1_000_000_000).collect();
+        assert_eq!(read(&cut(&long)), long);
+        // Steps back of 1 µs and of 2³¹ µs exactly stay.
+        for times in [[0, 2000, 1999], [-5000, -6000, 0], [0, i64::from(i32::MAX), -1]] {
+            assert_eq!(read(&times), times);
+        }
+        let whole = [3_000_000_000, 0, 1000];
+        assert_eq!(read(&whole), whole);
     }
 
     /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).
