@@ -6198,6 +6198,80 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
     }
 
+    /// #540: a record whose settings file and comment file have gained CRs at their line ends (synthetic texts) opens
+    /// with one line end each, unmodified, the files untouched; a save writes them as if never damaged, and any number
+    /// of saves and opens after that changes nothing.
+    #[test]
+    fn a_comment_damaged_with_crs_heals_and_stays() {
+        let raw = |text: &str| -> Vec<u8> { [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect() };
+        let element = |user: &str, review: &str| {
+            let user = user.replace("{}", "\r\r\r\n");
+            let review = review.replace("{}", "\r\r\n");
+            raw(&format!(
+                "<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<settings>\r\n\t<category name=\"Comments\"{user}>\r\n\
+                 \t\t<category name=\"Moments\">\r\n\t\t\t<category name=\"Moment1\" position=\"1\" text=\"{review}\"/>\r\n\
+                 \t\t</category>\r\n\t</category>\r\n</settings>\r\n"
+            ))
+        };
+        for (tag, user, hdr) in [
+            ("settings and .hdr", " UserData=\"one{}two\"", &b"one\r\r\r\ntwo"[..]),
+            (".hdr only", "", &b"one\r\r\r\ntwo"[..]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = element(user, "three{}four");
+            std::fs::write(dir.path().join("rec.set"), &set).unwrap();
+            let mut app = opened(dir.path(), Some(hdr));
+            assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"), "{tag}");
+            assert_eq!(doc(&app).comments[0].text, "three\r\nfour", "{tag}");
+            assert!(!close_asks(&mut app), "{tag}: not modified");
+            assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), set, "{tag}: untouched");
+            assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), hdr, "{tag}: untouched");
+            let mut first = None;
+            for round in 1..=3 {
+                assert!(app.save_active() && app.dlg.alert().is_none());
+                let files = (std::fs::read(dir.path().join("rec.hdr")).unwrap(), std::fs::read(dir.path().join("rec.set")).unwrap());
+                assert_eq!(files.0, b"one\r\ntwo", "{tag}, round {round}");
+                assert_eq!(&files, first.get_or_insert_with(|| files.clone()), "{tag}, round {round}");
+                app.close_doc_now(0);
+                open(&mut app, &dir.path().join("rec.cfg"));
+                assert_eq!((doc(&app).hdr.as_deref(), doc(&app).comments[0].text.as_str()), (Some("one\r\ntwo"), "three\r\nfour"), "{tag}, round {round}");
+                assert!(!close_asks(&mut app), "{tag}, round {round}");
+            }
+        }
+    }
+
+    /// #540: a comment typed with several lines is the same after any number of saves and opens.
+    #[test]
+    fn a_typed_comment_of_several_lines_does_not_grow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        type_comment(&mut app, "one\ntwo");
+        saved(&mut app, dir.path());
+        for round in 1..=3 {
+            app.close_doc_now(0);
+            open(&mut app, &dir.path().join("rec.cfg"));
+            assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"), "round {round}");
+            assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(&b"one\r\ntwo"[..]), "round {round}");
+        }
+    }
+
+    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`.
+    #[test]
+    fn a_damaged_cff_comment_section_heals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
+        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert!(!close_asks(&mut app), "not modified");
+        // The demo record is of 1999, which a `.cff` cannot hold.
+        app.active_doc_mut().unwrap().osc.rev_year = 2013;
+        save_as(&mut app, dir.path(), "copy.cff");
+        let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
+        assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
+        save_as(&mut app, dir.path(), "copy.cfg");
+        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
+    }
+
     /// The document 0 saved as `name` in `dir`.
     fn save_as(app: &mut App, dir: &Path, name: &str) {
         app.save_doc_to(0, &dir.join(name)).unwrap();
