@@ -33,6 +33,17 @@ pub(crate) fn split(content: Rect) -> (Rect, Option<Rect>) {
     (content.with_max_x(x), Some(content.with_min_x(x)))
 }
 
+/// An edit open in a plane's grid: whose parameter it is, and its text before.
+#[derive(Clone, Debug, PartialEq)]
+pub struct OpenEdit {
+    /// The record then active (its serial): another one has parameters of its own.
+    doc: Option<u64>,
+    block: usize,
+    characteristic: usize,
+    param: String,
+    before: String,
+}
+
 /// The height of the drop-down and the side of the reload button, the room between them and over the rows.
 const HEAD: f32 = 28.0;
 const HEAD_GAP: f32 = 6.0;
@@ -143,7 +154,7 @@ impl App {
             for (pi, param) in params.iter().enumerate() {
                 let text = self.plane_mut(p).chars.get_mut(&(b, *ci)).map(|st| st.settings.entry(param.clone()).or_default());
                 // A commit re-evaluates the block only when the text changed.
-                changed |= grid.text_row(&mut rows, *ci, pi, param, text);
+                changed |= grid.text_row(&mut rows, b, (*ci, pi), param, text);
             }
         }
         match grid.keys(ui, self.slots.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(p).block_text }) {
@@ -157,6 +168,12 @@ impl App {
             }
             None => {}
         }
+        let doc = self.active_doc().map(|d| d.serial);
+        let open = grid.open_edit(ui).and_then(|(ci, row, before)| {
+            let param = groups.iter().find(|g| g.0 == ci)?.2.get(row)?.clone();
+            Some(OpenEdit { doc, block: b, characteristic: ci, param, before })
+        });
+        (self.insts[p].char_edit, self.insts[p].chars_drawn) = (open, true);
         grid.end(ui, area);
         // (A copy's grid is its own: no record is touched, #156.)
         if touched && p.n == 0 {
@@ -178,6 +195,24 @@ impl App {
         }
         if changed || vis_changed {
             self.save_block(p);
+        }
+    }
+
+    /// An edit left open by a grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) is
+    /// committed, as when the focus leaves it: else its text would show later with the zone of the old one.
+    pub(crate) fn commit_left_edits(&mut self) {
+        let doc = self.active_doc().map(|d| d.serial);
+        for p in self.plane_panes() {
+            if std::mem::take(&mut self.insts[p].chars_drawn) {
+                continue;
+            }
+            let Some(e) = self.insts[p].char_edit.take().filter(|e| e.doc == doc) else { continue };
+            let c = self.plane(p);
+            let now = c.chars.get(&(e.block, e.characteristic)).and_then(|s| s.settings.get(&e.param));
+            if c.block_idx == e.block && now.is_some_and(|t| *t != e.before) {
+                self.recompute_block(p);
+                self.save_block(p);
+            }
         }
     }
 

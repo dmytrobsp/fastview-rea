@@ -321,6 +321,78 @@ fn an_edit_scrolled_away_is_kept() {
     assert!(w.app.active_doc().unwrap().set.modified, "evaluated and saved");
 }
 
+/// The circle diagram docked 360 wide: a main window 600 wide has no room for its panel.
+fn narrow() -> Win {
+    let mut w = circle(full_block());
+    let d = &mut w.app.dock.docks[PaneId::VECTOR];
+    (d.extent, d.gen) = (Some(360.0), d.gen + 1);
+    w.idle(3);
+    w
+}
+
+/// An edit open when the panel loses its room is committed: the block is evaluated with the new text and the record is
+/// marked modified. Nothing typed: nothing is touched.
+#[test]
+fn an_edit_is_committed_when_the_panel_vanishes() {
+    for typed in [true, false] {
+        let mut w = narrow();
+        let b = w.app.plane(C).block_idx;
+        let p0 = w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone();
+        w.app.active_doc_mut().unwrap().set.modified = false;
+        let tree = w.app.docs[0].set.tree.clone();
+        let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+        w.press(Primary, at, at);
+        if typed {
+            w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+            w.run(vec![egui::Event::Text("7".into())]);
+            assert_eq!(w.app.plane(C).chars[&(b, 0)].settings[&p0], "7");
+        }
+        assert!(!w.app.docs[0].set.modified, "the edit is open");
+        w.size = Vec2::new(600.0, 860.0);
+        w.idle(2);
+        assert!(w.app.geo.pane_grid.is_empty(), "no room");
+        assert_eq!((w.app.docs[0].set.modified, w.app.docs[0].set.tree != tree), (typed, typed));
+    }
+}
+
+/// Esc puts back the text of its own row, never one that an edit of another block's row left there.
+#[test]
+fn esc_puts_back_the_rows_own_text() {
+    let mut w = narrow();
+    let b = w.app.plane(C).block_idx;
+    let other = (0..w.app.plane(C).library.blocks.len()).find(|&o| o != b && w.app.plane(C).library.blocks[o].characteristics.first().is_some_and(|c| !c.parameters.is_empty())).expect("a second block");
+    let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+    let value = |w: &Win, b: usize| w.app.plane(C).chars[&(b, 0)].settings[&w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name].clone();
+    let set = |w: &mut Win, b: usize, t: &str| {
+        let name = w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone();
+        w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings.insert(name, t.into());
+    };
+    set(&mut w, b, "10.0");
+    w.press(Primary, at, at);
+    // The panel goes with the edit open, and the block is another when it is back.
+    w.size = Vec2::new(600.0, 860.0);
+    w.idle(2);
+    assert!(w.app.geo.pane_grid.is_empty(), "no room");
+    w.app.plane_mut(C).block_idx = other;
+    w.app.ensure_block_state(C);
+    set(&mut w, other, "1.0");
+    w.size = Vec2::new(1320.0, 860.0);
+    w.idle(3);
+    w.press(Primary, at, at);
+    w.key(egui::Key::Escape);
+    assert_eq!(value(&w, other), "1.0", "another block");
+    // The same row again: its text now, not the one of the edit that was left.
+    w.press(Primary, at, at);
+    w.size = Vec2::new(600.0, 860.0);
+    w.idle(2);
+    set(&mut w, other, "2.0");
+    w.size = Vec2::new(1320.0, 860.0);
+    w.idle(3);
+    w.press(Primary, at, at);
+    w.key(egui::Key::Escape);
+    assert_eq!(value(&w, other), "2.0", "the same row later");
+}
+
 /// The height the grid had over the plane, still in an older settings file, changes nothing.
 #[test]
 fn a_stored_grid_height_is_ignored() {

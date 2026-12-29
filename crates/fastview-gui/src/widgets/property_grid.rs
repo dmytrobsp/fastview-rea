@@ -28,6 +28,8 @@ const FIELD_PAD: f32 = 8.0;
 /// The room between a name and its field, and between the rows and the slider.
 const NAME_GAP: f32 = 8.0;
 const GUTTER_GAP: f32 = 6.0;
+/// Where the text before a typed character waits for its edit to open, with the pass it was typed in.
+const TYPED: &str = "fv_grid_typed";
 /// The rows a notch of the wheel moves.
 const WHEEL_ROWS: usize = 3;
 
@@ -307,9 +309,9 @@ impl PropertyGrid {
         GroupHit { open, selected: self.select == Some(key), toggled }
     }
 
-    /// Text row `row` of group `group`, its value `text` (None: no value, no edit). Returns whether an edit was
-    /// committed (Enter, the focus lost) that changed the text.
-    pub(crate) fn text_row(&mut self, ui: &mut egui::Ui, group: usize, row: usize, name: &str, text: Option<&mut String>) -> bool {
+    /// Text row `row` of group `group` of the groups `set`, its value `text` (None: no value, no edit). Returns whether an
+    /// edit was committed (Enter, the focus lost) that changed the text.
+    pub(crate) fn text_row(&mut self, ui: &mut egui::Ui, set: usize, (group, row): (usize, usize), name: &str, text: Option<&mut String>) -> bool {
         let key = self.sel_id.with(("param", group, row));
         let r = self.row(ui, key);
         let cy = (r.top() + (r.height() - 1.0) / 2.0).round();
@@ -327,7 +329,8 @@ impl PropertyGrid {
             tip(ui, &resp, name);
         }
         let Some(text) = text else { return false };
-        let edit = key.with("edit");
+        // The same row of another set is another edit.
+        let edit = key.with(("edit", set));
         let on = ui.memory(|m| m.has_focus(edit));
         ui.painter().rect(field.shrink(0.5), s(4.0), if on { theme::WINDOW } else { theme::SUNKEN }, Stroke::new(1.0f32, if on { theme::ACCENT } else { theme::BORDER }));
         // The edit fills its field, on a child that leaves the row's allocation alone.
@@ -350,13 +353,12 @@ impl PropertyGrid {
             self.select = Some(key);
         }
         if resp.gained_focus() {
-            // Kept when a typed character opened the edit.
-            let t = text.clone();
-            ui.data_mut(|d| {
-                if d.get_temp::<String>(before_id).is_none() {
-                    d.insert_temp(before_id, t);
-                }
-            });
+            // The text of this opening, not one left from an earlier; when a typed character opened the edit, the one
+            // before the character.
+            let typed = ui.data_mut(|d| d.remove_temp::<(String, u64)>(resp.id.with(TYPED)));
+            let pass = ui.ctx().cumulative_pass_nr();
+            let before = typed.filter(|t| t.1 + 2 >= pass).map_or_else(|| text.clone(), |t| t.0);
+            ui.data_mut(|d| d.insert_temp(before_id, before));
         }
         let mut changed = false;
         if resp.lost_focus() {
@@ -375,8 +377,22 @@ impl PropertyGrid {
     /// The edit `edit` opened by a typed character; `before`: the row's text before it, for Esc and the
     /// commit's comparison.
     pub(crate) fn begin_edit(&self, ui: &egui::Ui, edit: egui::Id, before: String) {
-        ui.data_mut(|d| d.insert_temp(edit.with("fv_grid_before"), before));
+        let pass = ui.ctx().cumulative_pass_nr();
+        ui.data_mut(|d| {
+            d.insert_temp(edit.with("fv_grid_before"), before.clone());
+            d.insert_temp(edit.with(TYPED), (before, pass));
+        });
         ui.memory_mut(|m| m.request_focus(edit));
+    }
+
+    /// The text row whose edit is open, and the text before the edit.
+    pub(crate) fn open_edit(&self, ui: &egui::Ui) -> Option<(usize, usize, String)> {
+        let focus = ui.memory(|m| m.focused())?;
+        let (group, row) = self.order.iter().find_map(|(_, r)| match *r {
+            GridRow::Param(edit, group, row) if edit == focus => Some((group, row)),
+            _ => None,
+        })?;
+        Some((group, row, ui.data(|d| d.get_temp(focus.with("fv_grid_before")))?))
     }
 
     /// The grid's keys while it has the focus and no edit is
