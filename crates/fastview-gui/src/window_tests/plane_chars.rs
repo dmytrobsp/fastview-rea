@@ -252,17 +252,21 @@ fn it_leaves_the_documents_their_least_width() {
     assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (620.0, Some(320.0)));
 }
 
-/// Two planes at both sides: each grows, the documents keep their least width.
+/// Two planes at both sides: the first block grows by what the other's own width and the documents leave, the second by
+/// what is left then; the documents keep their least width.
 #[test]
 fn two_blocks_leave_the_documents_their_width_together() {
-    let mut w = alone(Edge::Right, 360.0);
-    put(&mut w, PaneId::DIFFERENTIAL, Spot::Edge { edge: Edge::Left, outer: true }, 360.0);
-    w.idle(4);
-    toggle(&mut w, C);
-    let (a, b) = (rect(&w, C), rect(&w, PaneId::DIFFERENTIAL));
-    assert!(a.width() > 360.0 && b.width() > 360.0, "{a:?} {b:?}");
-    assert!(a.left() - b.right() >= docking::MDI_MIN_PT, "{a:?} {b:?}");
-    assert_eq!([C, PaneId::DIFFERENTIAL].map(|p| w.app.dock.docks[p].extent), [Some(360.0); 2]);
+    for (width, first, second) in [(1320.0, 660.0, 450.0), (1100.0, 530.0, 360.0), (1000.0, 430.0, 360.0)] {
+        let mut w = alone(Edge::Right, 360.0);
+        w.size.x = width;
+        put(&mut w, PaneId::DIFFERENTIAL, Spot::Edge { edge: Edge::Left, outer: true }, 360.0);
+        w.idle(4);
+        toggle(&mut w, C);
+        let (a, b) = (rect(&w, C), rect(&w, PaneId::DIFFERENTIAL));
+        assert_eq!((a.width(), b.width()), (first, second), "{width}");
+        assert!(a.left() - b.right() >= docking::MDI_MIN_PT, "{width}: {a:?} {b:?}");
+        assert_eq!([C, PaneId::DIFFERENTIAL].map(|p| w.app.dock.docks[p].extent), [Some(360.0); 2]);
+    }
 }
 
 /// Pulled narrower while they are shown, the pane stops where the plane has 240 beside them.
