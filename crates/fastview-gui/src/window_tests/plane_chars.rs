@@ -130,14 +130,16 @@ fn the_toggle_is_a_setting_of_the_program() {
     }
 }
 
-/// A block's first width is worked out as if nothing were shown.
+/// A block's first width is worked out as if nothing were shown: the vector diagram's, docked inside the differential
+/// one's block.
 #[test]
 fn a_first_layout_with_them_shown_has_the_same_widths() {
     let widths = |shown: bool| {
         let mut w = Win::over(demo(&[]));
+        w.app.dock.docks[PaneId::DIFFERENTIAL].order = -1;
         w.app.diag.chars_shown = shown;
         w.idle(5);
-        w.app.panes.active = PaneId::DIFFERENTIAL;
+        assert_eq!(grid(&w, PaneId::DIFFERENTIAL).is_some(), shown);
         PaneId::FIRST.map(|p| w.app.dock.docks[p].extent)
     };
     assert_eq!(widths(true), widths(false));
