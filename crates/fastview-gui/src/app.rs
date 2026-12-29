@@ -310,7 +310,8 @@ pub struct ChanView {
     pub remove_dc: bool,
     /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// Vertical window zoom (`Command::RectZoom`), reset by `Command::ResetZoom`.
+    /// The range the channel is drawn in when it is not its own (`Command::RectZoom`, the display limits: see
+    /// [`crate::limits`]), reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
     /// Combined channels: channels sharing a group are drawn in one lane (the
     /// lane of the group's first visible member); «Сумістити канали» groups
@@ -522,6 +523,11 @@ pub struct Computed {
     /// The channel's own rate: set only by «Об’єднати» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
+    /// As [`ChanView::window`], in the units of `raw` divided by `raw_k`.
+    pub window: Option<crate::oscgeom::Window>,
+    /// How many times `raw` has grown by changes of the ratios and of primary / secondary values since the channel was
+    /// made ([`Doc::follow_values`]).
+    pub raw_k: f64,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
     /// As [`ChanView::order`].
@@ -580,6 +586,8 @@ impl Computed {
             seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             custom_color: false,
             own_rate: 0.0,
+            window: None,
+            raw_k: 1.0,
             height: None,
             order: None,
             name_color: None,

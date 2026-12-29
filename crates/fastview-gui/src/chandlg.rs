@@ -1617,6 +1617,8 @@ impl App {
         // OK with nothing edited ends as a cancel: `apply` gives
         // None, the same result as Cancel, Esc and the caption's close
         // box (the dialog has no close handling of its own).
+        // The formula channels' limits follow the ratios, as the file channels' do.
+        let before = self.docs[ai].formula_values();
         let ok = match result {
             Some(true) => st.apply(&mut self.docs[ai]),
             Some(false) => None,
@@ -1643,6 +1645,7 @@ impl App {
                 self.recompute_doc(ai);
             }
         }
+        self.docs[ai].follow_values(&before);
         // ... and refreshes the views and the bar, also on Cancel: the bar's
         // position goes now, not when the dialog opened (#258).
         self.docs[ai].drop_bar_position();

@@ -783,7 +783,9 @@ impl App {
         }
         // The ratios and primary / secondary commands run the batch over the definition list too.
         self.docs[ai].batch_makes_rows = true;
+        let before = self.docs[ai].formula_values();
         self.recompute_doc(ai);
+        self.docs[ai].follow_values(&before);
     }
 
     /// `Settings Parameters`, read at start-up.

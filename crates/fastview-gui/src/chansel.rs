@@ -6,11 +6,6 @@
 use crate::app::{ChanKey, Doc, ValueMode};
 use std::collections::BTreeSet;
 
-/// The file analog channels among `keys`.
-fn analog_only(keys: Vec<ChanKey>) -> impl Iterator<Item = usize> {
-    keys.into_iter().filter_map(|k| if let ChanKey::Analog(i) = k { Some(i) } else { None })
-}
-
 /// How a stats-panel row was clicked (`nFlags` of the button-down message).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelClick {
@@ -382,33 +377,24 @@ impl Doc {
         }
     }
 
-    /// «Повернути до початкового розміру»: drop the window zoom
-    /// of the selected analog channels and their groups.
+    /// «Повернути до початкового розміру»: the selected lanes' own heights and display limits go.
     pub fn reset_zoom_selected(&mut self) {
         self.clear_selected_heights();
-        let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
-        for i in analog_only(self.with_groups(&sel)) {
-            self.chans[i].window = None;
-        }
+        self.reset_limits_selected();
     }
 
     /// Mode 8 release: the rectangle's y-span as
     /// fractions `a < b` of the lane applied to channel `chan` and its group,
     /// each from its current range; equal ends reset their zoom.
-    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64, ranges: &dyn Fn(usize) -> (f64, f64)) {
-        for i in analog_only(self.with_groups(&[ChanKey::Analog(chan)])) {
+    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
+        for k in self.with_groups(&[ChanKey::Analog(chan)]) {
             if a == b {
-                self.chans[i].window = None;
+                self.set_window_of(k, None);
                 continue;
             }
-            let kind = match self.chans[i].mode {
-                ValueMode::Instant => 0,
-                ValueMode::Rms => 1,
-                ValueMode::FirstHarmonic => 2,
-            };
-            let (lo, hi) = ranges(i);
-            if let Some(w) = crate::oscgeom::window_from_fractions(lo, hi, a, b, kind) {
-                self.chans[i].window = Some(w);
+            let (lo, hi) = crate::lanes::member_range(self, k);
+            if let Some((lo, hi)) = crate::oscgeom::window_from_fractions(lo, hi, a, b) {
+                self.set_shown_window(k, lo, hi);
             }
         }
     }
@@ -515,9 +501,7 @@ impl Doc {
         self.next_group += 1;
         for &k in &members {
             self.set_group(k, Some(g));
-            if let ChanKey::Analog(i) = k {
-                self.chans[i].window = None;
-            }
+            self.set_window_of(k, None);
         }
         let names = members.iter().map(|&k| self.member_name(k)).collect();
         self.group_names.insert(g, names);

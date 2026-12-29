@@ -840,17 +840,17 @@ impl OscView<'_> {
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
             _ => {
-                // A window-zoomed channel is drawn through a clip region of
-                // its lane, (0, top + 5)–(W, top + h): values outside the window are cut, never
-                // clamped. Unzoomed channels need none.
-                let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
+                // A lane in limits is drawn through a clip region of
+                // its own, (0, top + 5)–(W, top + h): values outside the limits are cut, never
+                // clamped. Other lanes need none.
+                let zoomed = doc.limited(&r.members);
                 let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + crate::dpi::zs(5.0)), Pos2::new(plot_right, top + h))));
-                let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
+                let line_painter = if zoomed { &lane_clip } else { pp };
                 // The curves of the file and formula lanes are cut by the lane's own region only for
-                // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
+                // a lane in limits; any other goes to the view's client, so the first sample's mark shows
                 // whole at the plot's left edge, over the label column (#245). The right edge is the
                 // client's own, as here.
-                let series_painter = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { lp };
+                let series_painter = if zoomed { &lane_clip } else { lp };
                 // A group's curves in member-set order; the
                 // first draws the zero line.
                 let order = doc.group_paint_order(&r.members);
@@ -859,7 +859,7 @@ impl OscView<'_> {
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
-                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
+                    line_painter.px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
@@ -872,17 +872,17 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
+                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        // A pasted lane's curve goes through the same painter as a file lane's (clipped by the lane's
-                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the
+                        // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
+                        // the lane's region does not cut it): a sample at, or left of, the divider shows over the
                         // label column (#259).
                         Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter(None), (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
                         Lane::Digital(_) => {}
                     }
@@ -1389,7 +1389,8 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
 }
 
 /// The amplitude range of a lane: min..max of the displayed series over the
-/// whole record (a group: min of mins, max of maxes).
+/// whole record, or the channel's limits (a group: min of mins, max of maxes; the limits are the whole lane's, so while
+/// any member has them only those count).
 pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     // An infinite extreme (a zero ratio, #170) is part of the range; a NaN is not.
@@ -1401,7 +1402,8 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     };
     match r.key {
         _ if r.members.len() > 1 => {
-            for &m in &r.members {
+            let limited = doc.limited(&r.members);
+            for &m in r.members.iter().filter(|&&m| !limited || doc.shown_window(m).is_some()) {
                 let (a, b) = member_range(doc, m);
                 take(a);
                 take(b);
@@ -1419,7 +1421,7 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
             // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
             // out of it and a lane of none has the flat range (#243).
-            None => (lo, hi) = doc.computed.shown_range(i).finite,
+            None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed.shown_range(i).finite),
         },
         Lane::Digital(_) => return (0.0, 1.0),
     }
@@ -1444,12 +1446,12 @@ fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64,
 }
 
 /// A group member's own range (over its own samples): a
-/// file channel's [`chan_range`], a computed one's displayed series.
-fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
+/// file channel's [`chan_range`], a computed one's displayed series or its limits.
+pub(crate) fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
         Lane::Analog(i) => chan_range(doc, i),
         Lane::Computed(j) => {
-            let (lo, hi) = doc.computed.shown_range(j).finite;
+            let (lo, hi) = doc.shown_window(k).unwrap_or_else(|| doc.computed.shown_range(j).finite);
             if lo > hi {
                 (0.0, 0.0)
             } else {
@@ -1461,7 +1463,7 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
 }
 
 /// An analog channel's drawing range: min..max of its displayed series over
-/// the whole record, or its window zoom.
+/// the whole record, or its limits ([`crate::limits`]).
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
@@ -1473,8 +1475,7 @@ pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     if lo > hi {
         (lo, hi) = (0.0, 0.0);
     }
-    let c = &doc.chans[i];
-    g::effective_range(lo, hi, c.window, c.mode == ValueMode::Instant)
+    doc.shown_window(Lane::Analog(i)).unwrap_or((lo, hi))
 }
 
 /// The paste mark of a pending lane (image list 489, 30×18: icon 0 a
@@ -2101,9 +2102,7 @@ impl App {
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
             Act::WindowZoom(chan, a, b) => {
-                let dd: &crate::app::Doc = d;
-                let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
-                d.apply_window_zoom(chan, a, b, &|i| cur[i]);
+                d.apply_window_zoom(chan, a, b);
                 self.drags.rect_zoom = RectZoom::Off;
             }
             Act::MoveComment(i, part, k, under) => {
