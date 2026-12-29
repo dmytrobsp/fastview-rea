@@ -403,6 +403,39 @@ impl Doc {
     }
 }
 
+impl Doc {
+    /// The rates of the formula channels present: they count in the merged rate with their own ones, else the
+    /// record's.
+    fn formula_rates(&self) -> Vec<f64> {
+        self.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect()
+    }
+
+    /// Why «Об’єднати» is refused: the merged record would not fit into memory ([`merge::MERGE_LIMIT_BYTES`]).
+    /// Asked before anything of the merge is allocated: running out of memory ends the program (#527).
+    fn merge_refusal(&self) -> Option<String> {
+        let size = merge::merge_size(&self.osc, self.pending.iter().map(|p| &p.pasted), self.merge_offset, &self.formula_rates());
+        if size.fits() {
+            return None;
+        }
+        // Up to four decimals (a slow record's rate is a fraction of a hertz).
+        let number = |v: f64| if v.is_finite() { ((v * 1e4).round() / 1e4).to_string() } else { "∞".into() };
+        let (base, pasted) = (number(size.base_rate), number(size.pasted_rate));
+        Some(if size.bytes().is_finite() {
+            let args = [
+                ("samples", number(size.samples).into()),
+                ("seconds", number(size.seconds).into()),
+                ("rate", number(size.rate).into()),
+                ("max", number(size.max_samples()).into()),
+                ("base", base.into()),
+                ("pasted", pasted.into()),
+            ];
+            crate::i18n::tr_args("merge-too-large", &args)
+        } else {
+            crate::i18n::tr_args("merge-bad-rate", &[("base", base.into()), ("pasted", pasted.into())])
+        })
+    }
+}
+
 /// The formula marker of a pending (pasted, not yet merged) lane.
 // not translated: an internal marker, never shown or saved (a file keeps the lane's flag, not this text).
 pub const PENDING: &str = "\u{1}merge-pending";
@@ -550,9 +583,7 @@ impl MergePlan {
             })
             .collect();
         let dig_pads: Vec<bool> = (0..d.osc.digital.len()).map(|i| d.dig(i).invert).collect();
-        // The formula channels present count in R with their own rates,
-        // else the record's.
-        let formula_rates: Vec<f64> = d.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect();
+        let formula_rates = d.formula_rates();
         let input = merge::MergeInput { base: src, pasted, offset: d.merge_offset, base_pads: pads, dig_pads, formula_rates };
         let old_rate = d.osc.sample_rate;
         let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
@@ -938,6 +969,11 @@ impl App {
         // no channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
         // the record is marked and the bar is hidden (#261).
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
+            return;
+        }
+        // Refused: the box only, the paste stays pending and the document as it is.
+        if let Some(why) = d.merge_refusal() {
+            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
             return;
         }
         let plan = MergePlan::of(d);
@@ -1969,6 +2005,66 @@ mod tests {
             assert!(crate::app::stale_flags::is_stale(&app));
             app.merge_bar_buttons(sync, join);
             assert!(crate::app::stale_flags::swept(&app), "sync {sync}, join {join}");
+        }
+    }
+
+    /// The demo record with its first channel pasted and pending; the pasted channel's samples spread over `secs`
+    /// seconds at `rate`.
+    fn pasted_over(secs: f64, rate: f64) -> App {
+        let mut app = demo_app();
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let p = &mut app.active_doc_mut().unwrap().pending[0].pasted;
+        let last = (p.times.len() - 1) as f64;
+        p.times = (0..p.times.len()).map(|k| secs * k as f64 / last).collect();
+        p.rate = rate;
+        app
+    }
+
+    /// The merge refused: a box, and the paste still pending with the document as it was.
+    fn refused(app: &mut App) -> String {
+        let d = app.active_doc_mut().unwrap();
+        d.set.modified = false;
+        let was = (d.osc.analog.len(), d.osc.time.len(), d.computed.len(), d.pending.len(), d.undo.len());
+        app.merge_bar_buttons(false, true);
+        let d = app.active_doc().unwrap();
+        assert_eq!((d.osc.analog.len(), d.osc.time.len(), d.computed.len(), d.pending.len(), d.undo.len()), was);
+        assert!(!d.set.modified, "nothing to save");
+        assert!(app.merge.is_some(), "the bar stays");
+        let text = app.dlg.alert().expect("a box").to_string();
+        app.undo();
+        let d = app.active_doc_mut().unwrap();
+        d.prune_pending();
+        assert!(d.pending.is_empty(), "the paste can be undone");
+        text
+    }
+
+    /// #527: a merge just over the memory limit is refused, the box naming its length and the two rates.
+    #[test]
+    fn a_merge_over_the_memory_limit_is_refused() {
+        // The demo record's rate, and the samples that just pass the limit with its channels and the pasted one.
+        let d = demo_app();
+        let d = d.active_doc().unwrap();
+        let rate = d.osc.int_rate_hz();
+        let bytes = 64.0 + 100.0 * (d.osc.analog.len() + 1) as f64 + 6.0 * d.osc.digital.len() as f64;
+        let max = (fvb_core::merge::MERGE_LIMIT_BYTES / bytes).floor();
+        let mut app = pasted_over((max + 100.0) / rate, 1.0);
+        let d = app.active_doc().unwrap();
+        let samples = fvb_core::merge::merge_size(&d.osc, d.pending.iter().map(|p| &p.pasted), 0.0, &[]).samples;
+        assert!(samples > max && samples < max + 110.0, "{samples} just over {max}");
+        let text = refused(&mut app);
+        for part in [format!("{samples:.0}"), format!("{max:.0}"), format!("{rate:.0} Гц"), "1 Гц".into()] {
+            assert!(text.contains(&part), "{part:?} in {text:?}");
+        }
+    }
+
+    /// #527: a damaged rate line, whose merge has no finite length or one far past any memory.
+    #[test]
+    fn a_merge_at_a_damaged_rate_is_refused() {
+        for rate in [1e12, f64::INFINITY] {
+            let mut app = pasted_over(1.0, rate);
+            refused(&mut app);
         }
     }
 
