@@ -129,6 +129,8 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   and computed channels, and from now on saved with the record and an undo step, however it was set.
 - The menu's two items stand after «Прямокутне збільшення». «Змінити…» needs an analog channel selected. «Скинути…» is
   there only when a selected channel has a range of its own.
+- The window has no line about the number of channels or the widest limits, though the layout shows one (the maintainer,
+  2026-12-29).
 - The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled from the
   channel whose range is the widest; the unit is that channel's shown one. A comma or a dot is taken as the decimal
   mark. OK is off until both are numbers and the upper is above the lower. OK sets the range of every selected channel
