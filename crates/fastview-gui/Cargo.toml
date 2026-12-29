@@ -37,15 +37,15 @@ fluent-syntax = "=0.12.0"
 # The operating system's language, for the default of the language choice (`langs`): the usual portable crate
 # (1Password; MIT / Apache-2.0; no dependencies on Windows and Linux).
 sys-locale = "=0.3.2"
+# A saved record's files until they take their places (`recfiles`, #537), and the CUPS print job's PDF: a private file
+# (created exclusively, a random name), removed on drop (#343). MIT / Apache-2.0; already in the lock through other crates.
+tempfile = "3"
 
 [target.'cfg(not(windows))'.dependencies]
 # Copy's picture as an image on the system clipboard (Windows uses an EMF).
 arboard = { version = "3.7", default-features = false, features = ["image-data", "wayland-data-control"] }
 # The finder's delete: to the trash like the Windows shell's FOF_ALLOWUNDO.
 trash = "5"
-# The print job's temporary PDF: a private file (created exclusively, mode 0600, a random name), removed on drop
-# (#343). MIT / Apache-2.0; already in the lock through other crates.
-tempfile = "3"
 
 [target.'cfg(windows)'.dependencies]
 # The Direct2D print back end (`d2d.rs`, #263): the same `windows` 0.58 the accessibility layer already links, with the
@@ -63,5 +63,3 @@ egui-winit = { version = "0.29", default-features = false, features = ["clipboar
 [dev-dependencies]
 # The same crate with the tests' handles on it.
 castor-raster = { path = "../castor-raster", features = ["test-support"] }
-# Temporary folders of the tests (removed even when a test panics).
-tempfile = "3"

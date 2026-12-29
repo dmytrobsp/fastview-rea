@@ -1301,23 +1301,15 @@ impl App {
                 _ => {
                     let (rec, no) = d.file_record();
                     let (cfg, dat) = comtrade::write_numbered(&rec, d.codepage, &no);
-                    vec![(target.to_path_buf(), cfg), (target.with_extension("dat"), dat)]
+                    vec![(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]
                 }
             };
-            // A file that cannot be written is found before any of them is: the record there stays whole.
-            for (f, _) in &files {
-                match std::fs::OpenOptions::new().write(true).open(f) {
-                    Err(e) if e.kind() != std::io::ErrorKind::NotFound => return Err(e.to_string()),
-                    _ => {}
-                }
-            }
+            // All or none: a record there stays whole when they cannot be written.
+            crate::recfiles::write_all(&files).map_err(|e| e.to_string())?;
             // With a merged record in it the file is the original no more, and Save goes there from here on: the user chose
             // so. Without a merge it still holds the record it was opened with.
             if d.rec_changed && d.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) {
                 self.docs[di].rec_path = None;
-            }
-            for (f, bytes) in files {
-                std::fs::write(f, bytes).map_err(|e| e.to_string())?;
             }
         }
         if kind == ".cfg" {
