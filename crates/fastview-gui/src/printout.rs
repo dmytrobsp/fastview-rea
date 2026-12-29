@@ -699,7 +699,9 @@ impl App {
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
-        let rect = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        let canvas = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        // A window with its tables beside the diagram: as large as both.
+        let rect = self.insts.get(pane).and_then(|i| i.content).unwrap_or(canvas);
         let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.geo.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
     }
@@ -827,12 +829,13 @@ impl App {
         r
     }
 
+    /// The page's and the copied picture's paint of a diagram: apart from its window's (`diagram_ui`).
     fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
-            Pane::Frequency => self.frequency_ui(ui, pane),
-            Pane::Vector => self.vector_ui(ui, pane),
+            Pane::Frequency => self.frequency_page(ui, pane),
+            Pane::Vector => self.vector_page(ui, pane),
             // The diagram's own characteristics.
-            Pane::Circle | Pane::Differential => self.plane_ui(ui, pane),
+            Pane::Circle | Pane::Differential => self.plane_page(ui, pane),
         });
     }
 }

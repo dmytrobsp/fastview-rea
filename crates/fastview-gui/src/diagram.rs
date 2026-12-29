@@ -693,14 +693,14 @@ pub enum DiagCmd {
     Pan(bool, i32),
     /// Toolbar: pop the «Канали» submenu at the pointer.
     ChannelsMenu,
-    /// Toolbar: pop the «Відлік кутів» submenu at the pointer.
-    AngleMenu,
     /// «Абсолютний кут» (None) or a channel: the angle reference.
     AngleRef(Option<String>),
     /// «Показувати значення» (vector; menu or toolbar).
     ShowValues,
     /// «Лише напрямок» (menu or toolbar).
     DirectionOnly,
+    /// «Назви»: the channels' names at the arrows' tips, at visor В1 on a plane.
+    ShowNames,
     /// «Налаштування» (frequency): the frequency settings dialog (`FreqDialog`).
     FreqSettings,
     /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
@@ -794,31 +794,6 @@ pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
         insert_at(&mut m, c.idx + 3, check(c.name.clone(), c.on, DiagCmd::ToggleChan(c.idx)));
     }
     m
-}
-
-/// «Відлік кутів» (vector menu): «Абсолютний кут», ─, then the
-/// vector-flagged channels as a radio group.
-pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-abs-angle"), true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
-        Entry::Sep,
-    ];
-    for n in flagged {
-        m.push(Entry::item(n.clone(), true, Mark::Radio(current == Some(n.as_str())), DiagCmd::AngleRef(Some(n.clone()))));
-    }
-    m
-}
-
-/// The vector diagram's menu, without the angles-in-radians item.
-pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
-    vec![
-        Entry::sub(tr("diag-channels"), channels),
-        Entry::Sep,
-        Entry::sub(tr("diag-angle-ref"), angles),
-        Entry::Sep,
-        check(tr("diag-show-values"), show_values, DiagCmd::ShowValues),
-        check(tr("diag-dir-only"), dir_only, DiagCmd::DirectionOnly),
-    ]
 }
 
 /// The frequency diagram's menu.
@@ -1338,9 +1313,6 @@ mod tests {
         );
         let m = plane_menu(true, vec![], true, false, 1);
         assert_eq!(labels(&m)[4], "Показувати значення");
-        let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
-        assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
-        assert!(!labels(&v).iter().any(|l| l.contains("радіан")), "no radians item");
     }
 
     /// The frequency geometry on screen: a 600×200 client, 3 channels, 10 harmonics.

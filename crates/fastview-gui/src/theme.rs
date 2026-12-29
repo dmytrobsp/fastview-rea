@@ -22,9 +22,12 @@ pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xE1);
 pub const LANE_BORDER: Color32 = TEXT;
 /// A lane's zero line: light, under the curves.
 pub const ZERO_LINE: Color32 = Color32::from_rgb(200, 200, 200);
-/// The plot grid.
-#[allow(dead_code)] // read by the lanes unit (h)
+/// The plot grid; the diagrams'.
 pub const GRID: Color32 = Color32::from_rgb(0xD8, 0xD8, 0xD8);
+/// The outer circle of the vector diagram.
+pub const OUTLINE: Color32 = Color32::from_rgb(0x8A, 0x92, 0x9D);
+/// The scale in the header of a diagram's table: black (the maintainer's word), unlike the other texts.
+pub const SCALE_TEXT: Color32 = Color32::BLACK;
 /// Hover fill, inputs, the slider's track.
 pub const SUNKEN: Color32 = Color32::from_rgb(0xF1, 0xF3, 0xF6);
 /// Pressed fill.

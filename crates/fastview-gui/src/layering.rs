@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 /// The modules above the leaves: the application, the oscillogram view, the views, the ribbon, the dialogs, printing
 /// and the diagrams; and `App`, which the root imports, so it can be named as `crate::App`.
-const UPPER: [&str; 10] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "App"];
+const UPPER: [&str; 11] = ["app", "lanes", "views", "ribbon", "dialogs", "printout", "print_ui", "diagram", "diagram_ui", "diagwin", "App"];
 
 /// The leaf modules besides `widgets/` (every file of that folder and of its subfolders is one).
 const LEAVES: [&str; 6] = ["vector.rs", "oscgeom.rs", "dpi.rs", "paneid.rs", "tips.rs", "keytips.rs"];

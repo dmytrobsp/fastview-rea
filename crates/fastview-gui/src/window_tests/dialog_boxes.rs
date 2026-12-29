@@ -550,8 +550,8 @@ fn a_floating_pane_takes_no_input_while_a_dialog_is_up() {
     use docking::Place;
     use egui::PointerButton::Primary;
     let mut w = Win::new();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
-    let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
+    let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the vector pane");
+    let at = Pos2::new(docked.left() + 60.0, docked.top() + 10.0);
     let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(at, true), ev(at, false)]);

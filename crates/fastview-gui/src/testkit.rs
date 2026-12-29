@@ -25,6 +25,56 @@ pub fn demo_record_app() -> App {
     app
 }
 
+/// A channel of [`phasor_app`]: its name, its unit («A», «V»), its RMS value and its angle in degrees.
+pub type PhasorChan = (String, &'static str, f64, f64);
+
+/// The first `n` of a substation's channels, half of them currents (up to 24): three phases and the zero sequence of
+/// three lines, three phases, zero sequence and line voltages of the busbars.
+pub fn phasor_chans(currents: usize, voltages: usize) -> Vec<PhasorChan> {
+    let phase = |k: usize| [("A", 0.0), ("B", -118.6), ("C", 121.3), ("0", 65.0)][k % 4];
+    let i = (0..currents).map(|k| {
+        let ((p, a), line) = (phase(k), k / 4);
+        let rms = if p == "0" { 0.21 } else { 3.84 - 0.05 * k as f64 } / (1.0 + 0.4 * line as f64);
+        (if p == "0" { format!("3I0 Л-{}", line + 1) } else { format!("I{p} Л-{}", line + 1) }, "A", rms, a - 9.5 * line as f64)
+    });
+    let u = (0..voltages).map(|k| match k {
+        0..=2 => (format!("U{} СШ-1", ["A", "B", "C"][k]), "V", 58.1 - 0.3 * k as f64, [28.4, -91.9, 148.2][k]),
+        3..=5 => (["Uab", "Ubc", "Uca"][k - 3].to_string(), "V", 100.35, [58.11, -61.62, 178.21][k - 3]),
+        _ => {
+            let ((p, a), bus) = (phase(k - 6), (k - 6) / 4 + 2);
+            (if p == "0" { format!("3U0 СШ-{bus}") } else { format!("U{p} СШ-{bus}") }, "V", if p == "0" { 6.1 } else { 63.2 }, a + 34.9)
+        }
+    });
+    i.chain(u).collect()
+}
+
+/// The application with a synthetic record of `chans` as its only document, `phasors`: a second of sines at 50 Hz and
+/// 1000 samples a second; every channel on the vector diagram, the first visor in the middle.
+pub fn phasor_app(chans: &[PhasorChan]) -> App {
+    const N: usize = 1000;
+    let mut cfg = format!("Synthetic station,1,1999\r\n{0},{0}A,0D\r\n", chans.len());
+    for (k, (name, unit, ..)) in chans.iter().enumerate() {
+        cfg += &format!("{},{name},,,{unit},0.001,0,0,-9999999,9999999,1,1,S\r\n", k + 1);
+    }
+    cfg += &format!("50\r\n1\r\n1000,{N}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n");
+    let mut dat = String::new();
+    for n in 0..N {
+        dat += &format!("{},{}", n + 1, n * 1000);
+        for (_, _, rms, deg) in chans {
+            let v = rms * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * 0.05 * n as f64 + deg.to_radians()).cos();
+            dat += &format!(",{}", (v * 1000.0).round() as i64);
+        }
+        dat += "\r\n";
+    }
+    let osc = fvb_core::comtrade::parse(&cfg, dat.as_bytes()).expect("the synthetic record");
+    let mut app = App::new();
+    app.add_doc(Doc::new(osc, "phasors".into()));
+    let d = &mut app.docs[0];
+    d.chans.iter_mut().for_each(|c| c.on_vector = true);
+    (d.main_cursor, d.v_shown[0], d.v1_placed) = (N / 2, true, true);
+    app
+}
+
 /// The input events, with no modifier key unless one is given.
 pub mod event {
     use super::*;
