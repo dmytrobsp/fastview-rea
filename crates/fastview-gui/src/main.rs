@@ -65,6 +65,7 @@ mod printstatus;
 mod quick_ui;
 mod recdlg;
 mod selkeys;
+mod recfiles;
 mod langs;
 mod ribbon;
 mod ribbon_items;
