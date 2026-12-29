@@ -9,6 +9,7 @@
 
 use crate::app::{display_k, ChanKey, Doc, ValueMode};
 use crate::oscgeom::Window;
+use fvb_core::units::Shown;
 
 /// The kind a [`Window`] keeps of the display mode it was set in.
 fn kind_of(m: ValueMode) -> u8 {
@@ -170,6 +171,15 @@ impl Doc {
     pub fn reset_limits_selected(&mut self) {
         for k in self.with_groups(&self.limit_targets()) {
             self.set_window_of(k, None);
+        }
+    }
+
+    /// The unit analog-kind channel `k` shows its values in now: none in ADC counts.
+    pub fn shown_unit_of(&self, k: ChanKey) -> Shown {
+        match k {
+            ChanKey::Analog(i) => crate::lanes::analog_unit(self, i),
+            ChanKey::Computed(j) if !self.computed[j].adc_counts => Shown::computed(&self.computed[j].unit),
+            _ => Shown::default(),
         }
     }
 

@@ -509,6 +509,9 @@ impl<'a> LanePaint<'a> {
                 if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
                     cut_hover = Some(full);
                 }
+                if let Some(full) = crate::laneheader::cut_limits_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, h) {
+                    cut_hover = Some(full);
+                }
             }
             if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
@@ -1313,7 +1316,6 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
     // The channel's own flags and ratio decide, not the document's mode.
     let scaled = ratio_icon(ch, c.primary);
     [
-        (c.window.is_some(), "↕"),
         (c.remove_dc, "DC"),
         (c.invert, "−"),
         // The coefficient's «*K» (the ratio applied).
@@ -5734,10 +5736,9 @@ mod menu_tests {
         let k = [ChanKey::Analog(0)];
         assert!(chips(h.doc(), &k).is_empty());
         let d = h.app.active_doc_mut().unwrap();
-        d.chans[0].window = Some(crate::oscgeom::Window { lo: 0.0, hi: 1.0, kind: 0 });
         d.chans[0].mode = ValueMode::FirstHarmonic;
         d.chans[0].adc_counts = true;
-        assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
+        assert_eq!(chips(h.doc(), &k), ["H1", "#"]);
     }
 
     /// A marker is an outline in `text` with no fill and no `checked` blue; the pointer over it gives `sunken`
