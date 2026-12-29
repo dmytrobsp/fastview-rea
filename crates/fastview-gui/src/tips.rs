@@ -2,7 +2,7 @@
 //! `line` border and radius 6, a bold title and a description wrapped near 210 px. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
 //! pointer ([`pointer_tip`]).
 
-use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
+use eframe::egui::{self, Color32, Pos2, Vec2};
 
 /// The image a tooltip shows: none since the panes' toolbars went (#532).
 #[derive(Clone, Copy)]

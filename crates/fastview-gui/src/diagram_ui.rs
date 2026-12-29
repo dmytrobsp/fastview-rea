@@ -971,7 +971,7 @@ fn paint_region_edge(p: &egui::Painter, rings: &[Vec<[f32; 2]>], width: f32, col
         let points: Vec<Pos2> = ring.iter().map(|q| Pos2::new(q[0], q[1])).collect();
         for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
             if (a.x == b.x || a.y == b.y) && a.distance(*b) > 20.0 * dk() {
-                p.px_segment([*a, *b], stroke(dline(1.0), color));
+                p.px_segment([*a, *b], stroke(dline(width.ceil()), color));
             } else {
                 p.line_segment([*a, *b], stroke(width * dk(), color));
             }
