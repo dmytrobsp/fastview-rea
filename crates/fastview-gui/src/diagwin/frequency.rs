@@ -76,7 +76,7 @@ impl Tiles {
 /// Every how many of `n` bars a text stands: the least step whose texts `fit`. The fundamental (bar `periods`) always has
 /// one, and the step is counted from it in whole harmonics or in whole parts of one.
 fn every(n: usize, periods: usize, fit: impl Fn(usize) -> bool) -> usize {
-    (1..n).filter(|m| periods % m == 0 || m % periods == 0).find(|m| fit(*m)).unwrap_or(n.max(periods + 1))
+    (1..n).filter(|m| periods.is_multiple_of(*m) || m.is_multiple_of(periods)).find(|m| fit(*m)).unwrap_or(n.max(periods + 1))
 }
 
 /// The bars of `n` that have a text at that step.
