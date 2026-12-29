@@ -418,7 +418,7 @@ mod tests {
         assert_eq!(d.shown_window(ChanKey::Analog(0)), Some((-10.0, 30.0)));
     }
 
-    /// Limits of a formula channel: its lane is drawn in them, through the lane's clip; primary values, from which the
+    /// Limits of a formula channel: its lane is drawn in them; primary values, from which the
     /// formula is evaluated, carry them along and secondary ones give the numbers back; the display mode's rule and
     /// inversion are the file channels'.
     #[test]

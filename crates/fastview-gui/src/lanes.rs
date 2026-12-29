@@ -5230,6 +5230,36 @@ mod menu_tests {
         assert!(h.doc().chans.iter().filter(|c| c.window.is_some()).count() == 1);
     }
 
+    /// #533: a formula channel in limits is cut at its own lane like a file one; a combined lane whose limits come from
+    /// one member cuts every member's curve.
+    #[test]
+    fn a_limited_formula_curve_and_a_combined_lanes_curves_are_clipped_to_the_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        // The curves cut by the lane of channel `k`, by their colour.
+        let cut = |h: &Harness, k: ChanKey| {
+            let rows = lane_layout(h.doc());
+            let li = rows.iter().position(|r| r.has(k)).unwrap();
+            let top = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>() + h.doc().vscroll;
+            let lane = |c: &egui::epaint::ClippedShape| (c.clip_rect.top() - (top + 5.0)).abs() < 0.5;
+            h.shapes.iter().filter(|c| lane(c) && matches!(c.shape, Shape::Mesh(_) | Shape::Path(_) | Shape::Vec(_))).count()
+        };
+        let x = ChanKey::Computed(0);
+        // The other lanes out of the way, so that the formula's is in view.
+        h.app.active_doc_mut().unwrap().chans.iter_mut().skip(2).for_each(|c| c.visible = false);
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 0, "no limits, no clip of the lane's own");
+        assert!(h.app.active_doc_mut().unwrap().set_shown_window(x, 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 1);
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+        assert!(d.combine_selected() && d.set_shown_window(ChanKey::Analog(1), 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, ChanKey::Analog(0)), 2, "both members");
+    }
+
     /// #47: the ribbon's vertical-visor toggles place В1 / В2 / В3 at ¼ / ½ / ¾ of the plot's visible width
     /// (the view's client without the vertical scroll bar), the quarter a truncated integer division.
     #[test]
