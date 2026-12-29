@@ -18,6 +18,12 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
             a.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc, choice: fvb_core::comtrade::Encoding::Cp1251, rows: vec![(fvb_core::comtrade::Encoding::Cp1251, "cp1251", "Ua".into())] });
         }),
         ("ratios", |a, _| a.dispatch(C::Coefficients)),
+        ("display limits", |a, _| {
+            let d = a.active_doc_mut().unwrap();
+            d.selection = (0..d.chans.len()).map(app::ChanKey::Analog).collect();
+            a.dlg.limits = crate::limits_dlg::LimitsDlg::of(&a.docs[0]);
+            assert!(a.dlg.limits.is_some());
+        }),
         ("settings", |a, _| a.dispatch(C::Settings)),
         ("record parameters", |a, _| a.dispatch(C::FileParams)),
         ("channel map", |a, _| a.dispatch(C::ChannelMap)),
