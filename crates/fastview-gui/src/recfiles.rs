@@ -48,21 +48,27 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
             }
             Ok(())
         }
-        Err(e) => Err(placed.into_iter().rev().fold(e, |e, (file, old)| match old {
-            Some(old) => match patiently(PUT_BACK, || std::fs::rename(&old, &file)) {
-                Ok(()) => e,
-                Err(_) => {
-                    let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
-                    let args = [("error", e.to_string().into()), ("name", name(&file).into()), ("kept", name(&old).into())];
-                    Error::new(e.kind(), crate::i18n::tr_args("error-old-file-kept", &args))
-                }
-            },
-            None => {
-                let _ = patiently(PUT_BACK, || std::fs::remove_file(&file));
-                e
-            }
-        })),
+        Err(e) => Err(put_back(placed, e, PUT_BACK)),
     }
+}
+
+/// Undoes what [`place`] had begun when it failed with `e`, waiting for `time` at most for each file another program holds;
+/// returns the error to report, which names an old file that could not go back.
+fn put_back(placed: Vec<(PathBuf, Option<PathBuf>)>, e: Error, time: Duration) -> Error {
+    placed.into_iter().rev().fold(e, |e, (file, old)| match old {
+        Some(old) => match patiently(time, || std::fs::rename(&old, &file)) {
+            Ok(()) => e,
+            Err(_) => {
+                let name = |p: &Path| p.file_name().unwrap_or_default().to_string_lossy().into_owned();
+                let args = [("error", e.to_string().into()), ("name", name(&file).into()), ("kept", name(&old).into())];
+                Error::new(e.kind(), crate::i18n::tr_args("error-old-file-kept", &args))
+            }
+        },
+        None => {
+            let _ = patiently(time, || std::fs::remove_file(&file));
+            e
+        }
+    })
 }
 
 /// Moves the new files to their places; `placed` gets each place begun, with where the file that was there is now: only
@@ -174,12 +180,18 @@ mod tests {
         assert_eq!(names(dir.path()), ["r.dat"]);
     }
 
+    /// Opens `file` for reading as a scanner may: shared for reading and writing, not for deleting.
+    #[cfg(windows)]
+    fn hold(file: &Path) -> std::fs::File {
+        use std::os::windows::fs::OpenOptionsExt;
+        std::fs::OpenOptions::new().read(true).share_mode(3).open(file).unwrap()
+    }
+
     /// The `.cfg` is held open by a program that lets nobody replace it: the `.dat` already in place goes back, or goes
     /// when there was none.
     #[cfg(windows)]
     #[test]
     fn a_failed_replacement_puts_the_files_back() {
-        use std::os::windows::fs::OpenOptionsExt;
         for old in [true, false] {
             let dir = tempfile::tempdir().unwrap();
             let files = pair(dir.path());
@@ -187,8 +199,7 @@ mod tests {
                 std::fs::write(&files[0].0, "old dat").unwrap();
             }
             std::fs::write(&files[1].0, "old cfg").unwrap();
-            // Shared for reading and writing (1 | 2), not for deleting.
-            let held = std::fs::OpenOptions::new().read(true).share_mode(3).open(&files[1].0).unwrap();
+            let held = hold(&files[1].0);
             assert!(write_all(&files).is_err());
             drop(held);
             assert_eq!(std::fs::read(&files[1].0).unwrap(), b"old cfg");
@@ -197,58 +208,40 @@ mod tests {
         }
     }
 
-    /// Opens `file` for reading as a scanner may: shared for reading and writing, not for deleting.
-    #[cfg(windows)]
-    fn hold(file: &Path) -> std::fs::File {
-        use std::os::windows::fs::OpenOptionsExt;
-        std::fs::OpenOptions::new().read(true).share_mode(3).open(file).unwrap()
-    }
-
-    /// Holds `file` from the moment it has the new samples, for `ms` milliseconds or until told to stop.
-    #[cfg(windows)]
-    fn hold_once_new(file: &Path, ms: u64, stop: std::sync::mpsc::Receiver<()>) -> std::thread::JoinHandle<()> {
-        let file = file.to_path_buf();
-        std::thread::spawn(move || {
-            for _ in 0..5000 {
-                if std::fs::read(&file).is_ok_and(|b| b == b"new dat") {
-                    let _held = hold(&file);
-                    let _ = stop.recv_timeout(Duration::from_millis(ms));
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(1));
-            }
-            panic!("the new samples were never there");
-        })
-    }
-
-    /// The `.cfg` cannot be replaced, and another program opened the new `.dat` meanwhile, so that the old one cannot go
-    /// back at once: it goes back when that program is done, and otherwise it is kept, and the error names it.
+    /// Another program has the new `.dat` open when the old one is to go back: it goes back once that program is done,
+    /// and otherwise it is kept, and the error names it.
     #[cfg(windows)]
     #[test]
     fn the_old_samples_are_put_back_or_named() {
-        for (ms, back) in [(700, true), (60_000, false)] {
+        for released in [true, false] {
             let dir = tempfile::tempdir().unwrap();
-            let files = pair(dir.path());
-            std::fs::write(&files[0].0, "old dat").unwrap();
-            std::fs::write(&files[1].0, "old cfg").unwrap();
-            let held = hold(&files[1].0);
-            let (stop, stopped) = std::sync::mpsc::channel();
-            let scanner = hold_once_new(&files[0].0, ms, stopped);
-            let error = write_all(&files).unwrap_err().to_string();
-            assert_eq!(std::fs::read(&files[1].0).unwrap(), b"old cfg");
-            let kept: Vec<String> = names(dir.path()).into_iter().filter(|n| n != "r.dat" && n != "r.cfg").collect();
-            if back {
-                assert_eq!(std::fs::read(&files[0].0).unwrap(), b"old dat", "{error}");
-                assert!(kept.is_empty(), "{kept:?}");
-            } else {
-                assert_eq!(kept.len(), 1, "{kept:?}");
-                assert!(kept[0].starts_with("r.dat.castor-old-"), "{kept:?}");
-                assert_eq!(std::fs::read(dir.path().join(&kept[0])).unwrap(), b"old dat");
-                assert!(error.contains(&kept[0]) && error.contains("r.dat"), "{error}");
+            let (file, old) = (dir.path().join("r.dat"), dir.path().join("r.dat.castor-old-x"));
+            std::fs::write(&file, "new dat").unwrap();
+            std::fs::write(&old, "old dat").unwrap();
+            let held = hold(&file);
+            let refused = Error::new(ErrorKind::PermissionDenied, "refused");
+            // The wait is far longer than the hold, or the hold outlives the wait: a busy machine changes nothing.
+            let wait = if released { Duration::from_secs(60) } else { Duration::from_millis(100) };
+            let (mut held, mut scanner) = (Some(held), None);
+            if released {
+                let held = held.take();
+                scanner = Some(std::thread::spawn(move || {
+                    std::thread::sleep(Duration::from_millis(700));
+                    drop(held);
+                }));
             }
-            let _ = stop.send(());
-            scanner.join().unwrap();
+            let error = put_back(vec![(file.clone(), Some(old.clone()))], refused, wait).to_string();
+            if released {
+                assert_eq!((std::fs::read(&file).unwrap(), names(dir.path())), (b"old dat".to_vec(), vec!["r.dat".to_string()]));
+                assert_eq!(error, "refused");
+            } else {
+                assert_eq!((std::fs::read(&file).unwrap(), std::fs::read(&old).unwrap()), (b"new dat".to_vec(), b"old dat".to_vec()));
+                assert!(["refused", "r.dat ", "r.dat.castor-old-x"].iter().all(|t| error.contains(t)), "{error}");
+            }
             drop(held);
+            if let Some(s) = scanner {
+                s.join().unwrap();
+            }
         }
     }
 
