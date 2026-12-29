@@ -2898,6 +2898,14 @@ impl Phasor {
     }
 }
 
+#[cfg(test)]
+impl Phasor {
+    /// One of `unit` with the value `v`.
+    pub fn sample(unit: &str, v: f64) -> Phasor {
+        Phasor { name: "x".into(), unit: unit.into(), z: Complex64::new(v, 0.0), color: Color32::BLACK, shown: fvb_core::units::Shown::file(unit, false) }
+    }
+}
+
 /// What a vector diagram shows ([`App::vector_reading`]).
 pub(crate) struct VectorReading {
     pub phasors: Vec<Phasor>,
@@ -4550,10 +4558,7 @@ mod tests {
         // Escape closes it.
         h.frame(vec![event::key(egui::Key::Escape)]);
         assert!(h.app.diag.menu.is_none());
-        let mut h = H::new(PaneId::VECTOR);
-        h.right_click(at);
-        let m = h.app.diag.menu.expect("the vector menu open");
-        assert_eq!(m.win(), Window::Vector);
+        // (The vector diagram has none: `diagwin::vector::tests::a_right_click_opens_nothing`.)
     }
 
     #[test]

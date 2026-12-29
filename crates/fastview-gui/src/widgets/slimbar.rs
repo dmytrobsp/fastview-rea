@@ -63,7 +63,7 @@ pub(crate) fn wheel_first(ui: &egui::Ui, id: egui::Id, over: Rect, first: usize,
     if turned == 0.0 {
         return None;
     }
-    let left: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0) + turned / crate::oscgeom::WHEEL_NOTCH_PX as f32;
+    let left: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0) + turned / crate::oscgeom::WHEEL_NOTCH_PX;
     let whole = left.trunc();
     ui.data_mut(|d| d.insert_temp(id, left - whole));
     let to = (first as f32 - whole * step as f32).clamp(0.0, total.saturating_sub(view) as f32) as usize;

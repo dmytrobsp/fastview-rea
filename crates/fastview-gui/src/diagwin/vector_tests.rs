@@ -1,1 +1,409 @@
+//! The vector diagram's window driven: docked in the main window, and in an outside window's pass.
+
 use super::*;
+use crate::app::{Command, CopyFocus};
+use crate::diagram_ui::MenuKind;
+use crate::docking::{Edge, Spot};
+use crate::popmenu::area_id;
+use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Frame, Harness};
+use eframe::egui::{Event, PointerButton};
+
+const P: PaneId = PaneId::VECTOR;
+
+/// The window's content alone: in an outside window's pass, or docked where the application has it.
+struct Alone(bool);
+
+impl Frame for Alone {
+    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+        app.geo.pane_canvas.clear();
+        app.outside.drawing = self.0.then_some(P);
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.vector_pane(ui, P));
+        app.diagram_popup(ctx);
+        app.outside.drawing = None;
+    }
+}
+
+type Rig = Harness<Alone>;
+
+/// A window of its own, `size` large, with that many currents and voltages.
+fn window(size: Vec2, i: usize, u: usize) -> Rig {
+    rig(phasor_app(&phasor_chans(i, u)), size, true)
+}
+
+/// Docked at the right edge.
+fn docked(size: Vec2, i: usize, u: usize) -> Rig {
+    let mut app = phasor_app(&phasor_chans(i, u));
+    app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
+    rig(app, size, false)
+}
+
+fn rig(app: App, size: Vec2, outside: bool) -> Rig {
+    let mut r = Harness::of(app, size, Alone(outside));
+    r.ctx.set_fonts(crate::app_fonts());
+    r.idle(3);
+    r
+}
+
+const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
+const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
+
+impl Rig {
+    /// The texts painted, each with its rectangle.
+    fn texts(&mut self) -> Vec<(String, Rect)> {
+        self.idle(1);
+        self.shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) => {
+                    let r = Rect::from_min_size(t.pos, t.galley.size());
+                    c.clip_rect.intersects(r).then(|| (t.galley.text().to_string(), r))
+                }
+                _ => None,
+            })
+            .collect()
+    }
+
+    fn has(&mut self, t: &str) -> bool {
+        self.texts().iter().any(|(s, _)| s == t)
+    }
+
+    /// The place of the button whose tooltip is titled `title`, found by resting on every place along the toolbar.
+    fn button(&mut self, title: &str) -> Pos2 {
+        let bar = self.app.insts[P].toolbar.expect("the toolbar drawn");
+        let mut y = bar.top() + 20.0;
+        while y < bar.bottom() {
+            let mut x = bar.left() + 14.0;
+            while x < bar.right() {
+                let at = pos2(x, y);
+                self.frame(vec![Event::PointerMoved(at)]);
+                self.t += 1.0;
+                self.idle(2);
+                if self.texts().iter().any(|(t, r)| r.top() > bar.bottom() - 6.0 && t.starts_with(title) && r.left() < x + 60.0) && self.tip_is(title) {
+                    return at;
+                }
+                x += 24.0;
+            }
+            y += 34.0;
+        }
+        panic!("no button «{title}»");
+    }
+
+    /// The tooltip's own layer has a text that starts with `title`.
+    fn tip_is(&self, title: &str) -> bool {
+        let Some(tip) = self.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))) else { return false };
+        self.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if tip.contains(t.pos) && t.galley.text().starts_with(title)))
+    }
+
+    fn click(&mut self, at: Pos2) {
+        self.arrive_and_click(at, PointerButton::Primary, Default::default());
+        self.idle(2);
+    }
+
+    /// The press and the release in one pass.
+    fn click_one_pass(&mut self, at: Pos2) {
+        self.frame(vec![Event::PointerMoved(at)]);
+        self.frame(vec![event::primary(at, true), event::primary(at, false)]);
+        self.idle(2);
+    }
+
+    fn open(&self) -> Option<ListId> {
+        self.app.open_list(P)
+    }
+
+    /// The row of the open list with that text.
+    fn row(&mut self, text: &str) -> Pos2 {
+        let list = self.ctx.memory(|m| m.area_rect(area_id("fv_diag_menu", self.app.diag.serial))).expect("a list open");
+        self.texts().iter().find(|(t, r)| t == text && list.contains(r.center())).unwrap_or_else(|| panic!("no row «{text}»")).1.center()
+    }
+}
+
+/// Every command of the context menu that was: from the toolbar, in a window and in a docked pane, by the pointer alone.
+#[test]
+fn every_command_of_the_old_menu_is_on_the_toolbar() {
+    let _g = crate::i18n::isolate();
+    for mut r in [window(OWN, 3, 3), docked(PANE, 3, 3)] {
+        r.app.docks_visors();
+        let on = |r: &Rig| r.app.docs[0].chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();
+        // «Канали»: hide all, show all, one channel; still open.
+        let at = r.button("Канали");
+        r.click(at);
+        for (row, want) in [("Приховати всі", vec![false; 6]), ("Показати всі", vec![true; 6]), ("IB Л-1", vec![true, false, true, true, true, true])] {
+            let p = r.row(row);
+            r.click(p);
+            assert_eq!((on(&r), r.open()), (want, Some(ListId::Channels)), "{row}");
+        }
+        r.click(at);
+        assert_eq!(r.open(), None, "its own button closes it");
+        // «Відлік»: a channel, then absolute; the hidden channel is not offered.
+        let at = r.button("Відлік");
+        r.click(at);
+        assert!(r.app.vector_list(P, ListId::Angle).rows.iter().all(|x| x.text != "IB Л-1"));
+        let p = r.row("UA СШ-1");
+        r.click(p);
+        assert_eq!((r.app.opts(P).vec_angle_ref.as_deref(), r.open()), (Some("UA СШ-1"), None));
+        r.click(at);
+        let p = r.row("Абсолютний кут");
+        r.click(p);
+        assert_eq!(r.app.opts(P).vec_angle_ref, None);
+        // «Візир».
+        let at = r.button("Візир");
+        for (row, want) in [("В2", VisorChoice::One(1)), ("Візири запису", VisorChoice::Follow)] {
+            r.click(at);
+            let p = r.row(row);
+            r.click(p);
+            assert_eq!((r.app.insts[P].visor, r.open()), (want, None), "{row}");
+        }
+        // The toggles, there and back.
+        for (name, get) in [("Значення", (|r| r.app.opts(P).vec_show_values) as fn(&Rig) -> bool), ("Назви", |r| r.app.opts(P).vec_names), ("Лише напрямок", |r| r.app.opts(P).vec_direction_only)] {
+            let (was, at) = (get(&r), r.button(name));
+            r.click(at);
+            assert_ne!(get(&r), was, "{name}");
+            r.click(at);
+            assert_eq!(get(&r), was, "{name} back");
+        }
+    }
+}
+
+impl App {
+    /// All three visors shown.
+    fn docks_visors(&mut self) {
+        self.docs[0].v_shown = [true; 3];
+    }
+}
+
+/// A right click does nothing: on the diagram, the toolbar, the tables and their slider, in two passes and in one.
+#[test]
+fn a_right_click_opens_nothing() {
+    for mut r in [window(OWN, 12, 12), docked(PANE, 12, 12)] {
+        let (bar, content) = (r.app.insts[P].toolbar.unwrap(), r.app.insts[P].content.unwrap());
+        let state = |r: &Rig| format!("{:?} {:?}", r.app.opts(P), r.app.docs[0].chans.iter().map(|c| c.on_vector).collect::<Vec<_>>());
+        let before = state(&r);
+        for at in [content.left_top() + vec2(180.0, 100.0), bar.left_top() + vec2(20.0, 20.0), bar.center(), content.right_bottom() - vec2(150.0, 40.0), content.right_bottom() - vec2(22.0, 40.0)] {
+            r.arrive_and_click(at, PointerButton::Secondary, Default::default());
+            r.idle(2);
+            assert!(r.app.diag.menu.is_none() && r.app.dock.pane_menu.is_none(), "{at:?}");
+            r.frame(vec![event::button(at, PointerButton::Secondary, true), event::button(at, PointerButton::Secondary, false)]);
+            r.idle(2);
+            assert!(r.app.diag.menu.is_none() && r.app.dock.pane_menu.is_none(), "{at:?} in one pass");
+        }
+        assert_eq!(state(&r), before);
+    }
+}
+
+/// The «Канали» list stays open while ticks are set with clicks of one pass or two; Esc and a press outside close it;
+/// its own button closes it and does not open it again.
+#[test]
+fn the_channel_list_stays_open_until_it_is_left() {
+    for one_pass in [false, true] {
+        let mut r = window(OWN, 3, 3);
+        let click = |r: &mut Rig, at: Pos2| if one_pass { r.click_one_pass(at) } else { r.click(at) };
+        let button = r.button("Канали");
+        click(&mut r, button);
+        for name in ["IA Л-1", "UB СШ-1", "IA Л-1"] {
+            let at = r.row(name);
+            click(&mut r, at);
+            assert_eq!(r.open(), Some(ListId::Channels), "{name}, one pass {one_pass}");
+        }
+        let on: Vec<bool> = r.app.docs[0].chans.iter().map(|c| c.on_vector).collect();
+        assert_eq!(on, [true, true, true, true, false, true]);
+        click(&mut r, button);
+        assert_eq!(r.open(), None, "its button, one pass {one_pass}");
+        click(&mut r, button);
+        assert_eq!(r.open(), Some(ListId::Channels));
+        r.frame(vec![event::key(egui::Key::Escape)]);
+        r.idle(1);
+        assert_eq!(r.open(), None, "Esc");
+        click(&mut r, button);
+        click(&mut r, pos2(600.0, 600.0));
+        assert_eq!(r.open(), None, "a press outside");
+        // Another button's list takes its place.
+        let other = r.button("Відлік");
+        click(&mut r, button);
+        click(&mut r, other);
+        assert_eq!(r.open(), Some(ListId::Angle), "one pass {one_pass}");
+    }
+}
+
+/// A list whose toolbar is no longer drawn closes: it would hang under nothing.
+#[test]
+fn a_list_goes_with_its_toolbar() {
+    let mut r = window(OWN, 3, 3);
+    r.app.open_diag_menu(P, MenuKind::List(ListId::Channels), Pos2::ZERO);
+    r.idle(2);
+    assert_eq!(r.open(), Some(ListId::Channels));
+    let ctx = r.ctx.clone();
+    let _ = ctx.run(egui::RawInput::default(), |ctx| r.app.diagram_popup(ctx));
+    assert_eq!(r.open(), None);
+}
+
+/// Without a record every button is disabled and nothing is drawn below.
+#[test]
+fn without_a_record_the_toolbar_is_disabled() {
+    let mut r = rig(App::new(), OWN, true);
+    let bar = r.app.insts[P].toolbar.unwrap();
+    let before = r.app.opts(P).clone();
+    for x in (20..800).step_by(30) {
+        r.click(pos2(x as f32, bar.center().y));
+        assert!(r.app.diag.menu.is_none(), "{x}");
+    }
+    assert_eq!(*r.app.opts(P), before);
+    let content = r.app.insts[P].content.unwrap();
+    assert!(r.texts().iter().all(|(_, t)| !content.contains(t.center())));
+}
+
+/// The rows of 1, 4, 5 and 24 channels in both arrangements: every name in the table while it fits, a slider when it
+/// does not, the wheel over the table reaching the last row, the header staying.
+#[test]
+fn the_tables_show_1_4_5_and_24_channels() {
+    let _g = crate::i18n::isolate();
+    for own in [true, false] {
+        for n in [1usize, 4, 5, 12] {
+            let mut r = if own { window(OWN, n, n) } else { docked(PANE, n, n) };
+            r.app.insts[P].opts.vec_names = false;
+            let (diagram, content) = (r.app.geo.pane_canvas[0].1, r.app.insts[P].content.unwrap());
+            let names = phasor_chans(n, n);
+            let shown = |r: &mut Rig| {
+                let t = r.texts();
+                names.iter().map(|c| t.iter().any(|(s, q)| *s == c.0 && content.contains(q.center()) && !diagram.contains(q.center()))).collect::<Vec<bool>>()
+            };
+            let seen = shown(&mut r);
+            let want = if own { (n.min(9), n.min(8)) } else { (n.min(4), n.min(4)) };
+            assert_eq!((seen[..n].iter().filter(|s| **s).count(), seen[n..].iter().filter(|s| **s).count()), want, "own {own}, {n} channels");
+            // The wheel over each table.
+            for title in ["Струми", "Напруги"] {
+                let at = r.texts().iter().find(|(t, _)| t == title).unwrap_or_else(|| panic!("{title}")).1.center() + vec2(40.0, 40.0);
+                r.wheel(at, -30.0, Default::default());
+                assert!(r.has(title), "the header stays");
+            }
+            let seen = shown(&mut r);
+            assert!(seen[n - 1] && seen[2 * n - 1], "own {own}, {n}: the last rows after the wheel: {seen:?}");
+        }
+    }
+    // Only voltages: no table of currents, no scale of theirs.
+    let mut r = window(OWN, 0, 3);
+    assert!(r.has("Напруги") && !r.has("Струми"));
+    assert!(!r.texts().iter().any(|(t, _)| t.ends_with(" А") || t.starts_with("I макс")));
+}
+
+/// Long names: cut with «…» in the table, whole in the tooltip; at the arrows inside the diagram.
+#[test]
+fn long_names_are_cut_and_whole_in_the_tooltip() {
+    let long = |k: usize| format!("Струм фази {k} лінії Л-110 до підстанції з довгою назвою");
+    let chans: Vec<_> = (0..3).map(|k| (long(k), "A", 3.0, 90.0 * k as f64)).collect();
+    for own in [true, false] {
+        let mut app = phasor_app(&chans);
+        app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        let mut r = rig(app, if own { OWN } else { PANE }, own);
+        let diagram = r.app.geo.pane_canvas[0].1;
+        let cut: Vec<(String, Rect)> = r.texts().into_iter().filter(|(t, _)| t.starts_with("Струм фази") && t.ends_with('…')).collect();
+        assert_eq!(cut.len(), 6, "three rows and three arrows: {cut:?}");
+        let (at_arrows, rows): (Vec<_>, Vec<_>) = cut.into_iter().partition(|(_, q)| diagram.contains(q.center()));
+        assert_eq!((at_arrows.len(), rows.len()), (3, 3));
+        assert!(at_arrows.iter().all(|(_, q)| q.left() >= diagram.left() && q.right() <= diagram.right()), "{at_arrows:?} in {diagram:?}");
+        r.frame(vec![Event::PointerMoved(rows[1].1.center())]);
+        r.t += 1.0;
+        r.idle(2);
+        assert!(r.has(&long(1)), "own {own}: the tooltip");
+    }
+}
+
+/// «Назви» and «Значення»: the names at the arrows alone go with the first, the numbers of the tables with the second
+/// (the names stay in the tables). «Лише напрямок» leaves the circles without values.
+#[test]
+fn the_toggles_show_and_hide_their_texts() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(OWN, 1, 1);
+    let count = |r: &mut Rig, t: &str| r.texts().iter().filter(|(s, _)| s == t).count();
+    assert_eq!((count(&mut r, "IA Л-1"), count(&mut r, "3.840 А"), count(&mut r, "I макс 4.0 А"), count(&mut r, "3.2 А")), (2, 1, 1, 1));
+    r.app.insts[P].opts.vec_names = false;
+    assert_eq!(count(&mut r, "IA Л-1"), 1, "the table's");
+    r.app.insts[P].opts.vec_show_values = false;
+    assert_eq!((count(&mut r, "IA Л-1"), count(&mut r, "3.840 А"), count(&mut r, "I макс 4.0 А")), (1, 0, 1));
+    r.app.insts[P].opts.vec_direction_only = true;
+    assert_eq!(count(&mut r, "3.2 А"), 0, "no values at the circles");
+    // The cells wait for the first visor.
+    r.app.insts[P].opts.vec_show_values = true;
+    let d = &mut r.app.docs[0];
+    (d.v_shown, d.v1_placed) = ([false; 3], false);
+    assert_eq!(count(&mut r, "3.840 А"), 0);
+}
+
+/// The angle's text and place: 0° up, 90° left, the reference itself 0; no «-0.00°».
+#[test]
+fn the_angles_are_counted_from_the_reference() {
+    let mut r = window(OWN, 3, 0);
+    r.app.insts[P].opts.vec_angle_ref = Some("IA Л-1".into());
+    for t in ["0.00°", "-118.60°", "121.30°"] {
+        assert!(r.has(t), "{t}");
+    }
+    assert_eq!((angle_text(-1e-9, false), angle_text(-1.0, false), angle_text(std::f64::consts::PI, true)), ("0.00°".into(), "-57.30°".into(), "1.00π".into()));
+    let c = r.app.geo.pane_canvas[0].1.center();
+    let at = |r: &mut Rig, name: &str| r.texts().iter().filter(|(t, q)| t == name && q.center().x < 740.0).map(|(_, q)| q.center() - c).next().unwrap();
+    assert!(at(&mut r, "IA Л-1").y < -200.0, "up");
+    let ic = at(&mut r, "IC Л-1");
+    assert!(ic.x < 0.0 && ic.y > 0.0, "121° from the top, to the left: {ic:?}");
+}
+
+/// The circles' values never touch: every one, every second, or none, the outer ones first; the unit at the outermost.
+#[test]
+fn the_circles_values_never_touch() {
+    assert_eq!(labelled(&[12.0, 12.0, 12.0, 30.0], 55.0), [4, 3, 2, 1]);
+    assert_eq!(labelled(&[12.0, 12.0, 12.0, 30.0], 28.0), [4, 2], "every second one");
+    assert_eq!(labelled(&[5.0, 5.0, 5.0, 28.0], 11.0), [4], "the outermost alone");
+    assert!(labelled(&[5.0, 5.0, 5.0, 28.0], 5.0).is_empty());
+}
+
+/// The numbers fit their fixed column whatever they are.
+#[test]
+fn a_magnitude_fits_its_column() {
+    let _g = crate::i18n::isolate();
+    for unit in ["A", "V", "nom", ""] {
+        let shown = fvb_core::units::Shown::file(unit, false);
+        for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
+            let t = value_text(v, &shown);
+            let p = Phasor::sample(unit, v);
+            let widest = widest_value(&[&p]);
+            assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
+        }
+    }
+    assert_eq!((value_text(3.84, &"A".into()), value_text(100.351, &"V".into()), value_text(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
+}
+
+/// A press on the diagram gives it the copy focus; on the toolbar or a table, its pane.
+#[test]
+fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {
+    let mut w = Harness::of(phasor_app(&phasor_chans(3, 3)), Vec2::new(1320.0, 860.0), Whole);
+    w.idle(3);
+    let (diagram, bar, content) = (w.app.geo.pane_canvas.iter().find(|(p, _)| *p == P).unwrap().1, w.app.insts[P].toolbar.unwrap(), w.app.insts[P].content.unwrap());
+    let press = |w: &mut Harness<Whole>, at: Pos2| {
+        w.app.chrome.copy_focus = CopyFocus::View;
+        w.arrive_and_click(at, PointerButton::Primary, Default::default());
+        w.idle(1);
+        w.app.chrome.copy_focus
+    };
+    assert_eq!(press(&mut w, diagram.center()), CopyFocus::Diagram(P));
+    assert_eq!(press(&mut w, content.right_bottom() - vec2(60.0, 40.0)), CopyFocus::Pane(P), "a table");
+    assert_eq!(press(&mut w, bar.right_center() - vec2(20.0, 0.0)), CopyFocus::Pane(P), "the toolbar");
+    // Copy's picture is as large as all under the toolbar.
+    assert!(content.height() > diagram.height() + 50.0);
+    let c = w.app.diagram_picture(P).expect("the picture");
+    assert_eq!((c.w, c.h), (content.width().round() as usize, content.height().round() as usize));
+}
+
+struct Whole;
+
+impl Frame for Whole {
+    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+        app.frame_ui(ctx);
+    }
+}
+
+/// The demo record, nothing saved with it: the values and the names show as it opens.
+#[test]
+fn a_record_without_settings_shows_values_and_names() {
+    let mut app = demo_app();
+    app.dispatch(Command::ActivatePane(P));
+    app.track_settings();
+    let o = app.opts(P);
+    assert!(o.vec_show_values && o.vec_names && !o.vec_direction_only);
+}

@@ -11,19 +11,22 @@ pub(crate) struct Name {
     pub size: Vec2,
 }
 
-/// The names' rectangles, in their order. A name stands `gap` off its point; one that would cover another (or a
-/// rectangle of `taken`) moves away from the centre or along its circle by up to two text heights, the least that is
-/// enough; when nothing is, it stands where it would. All stay inside `area`.
+/// The names' rectangles, in their order. A name stands `gap` off its point, or beside the point where that is the place
+/// of one of the diagram's own labels (`taken`); one that would cover another name moves away from the centre or along
+/// its circle by up to two text heights, the least that is enough; when nothing is, it stands where it would. All stay
+/// inside `area`.
 pub(crate) fn place(names: &[Name], gap: f32, area: Rect, taken: &[Rect]) -> Vec<Rect> {
     let mut out: Vec<Rect> = Vec::with_capacity(names.len());
     for n in names {
         let half = n.size / 2.0;
         // As far as the text reaches back towards the point.
         let reach = n.dir.x.abs() * half.x + n.dir.y.abs() * half.y;
-        let base = n.at + n.dir * (gap + reach);
         let side = Vec2::new(-n.dir.y, n.dir.x);
+        let clear = |r: &Rect, of: &[Rect]| !of.iter().any(|o| o.shrink(0.5).intersects(*r));
+        let off = |d: Vec2| n.at + d * (gap + d.x.abs() * half.x + d.y.abs() * half.y);
+        let base = [n.at + n.dir * (gap + reach), off(side), off(-side)].into_iter().find(|c| clear(&inside(Rect::from_center_size(*c, n.size), area), taken)).unwrap_or(n.at + n.dir * (gap + reach));
         let rect = |by: Vec2| inside(Rect::from_center_size(base + by, n.size), area);
-        let free = |r: &Rect| !out.iter().chain(taken).any(|o| o.shrink(0.5).intersects(*r));
+        let free = |r: &Rect| clear(r, &out) && clear(r, taken);
         let first = rect(Vec2::ZERO);
         let step = n.size.y / 2.0;
         let mut moves: Vec<Vec2> = (0..=4).flat_map(|k| (-4..=4).map(move |t| (k as f32, t as f32))).filter(|(k, t)| k * k + t * t <= 16.0).map(|(k, t)| (n.dir * k + side * t) * step).collect();
@@ -80,7 +83,7 @@ mod tests {
         assert_eq!(r[0].right(), 400.0);
         let block = Rect::from_center_size(pos2(200.0, 89.0), vec2(20.0, 10.0));
         let r = place(&[name(200.0, 100.0, vec2(0.0, -1.0))], 5.0, AREA, &[block]);
-        assert!(!r[0].shrink(0.5).intersects(block.shrink(0.5)), "{r:?}");
+        assert_eq!(r[0], Rect::from_center_size(pos2(225.0, 100.0), vec2(40.0, 12.0)), "beside its point");
         // Larger than the area: from its corner.
         let big = Name { size: vec2(900.0, 12.0), ..name(200.0, 100.0, vec2(0.0, -1.0)) };
         assert_eq!(place(&[big], 5.0, AREA, &[])[0].left(), 0.0);

@@ -615,10 +615,12 @@ fn diagram_window_dump() {
         /// Docked at that edge, that deep.
         Docked(Edge, f32),
     }
+    /// A state: its name, the place, how many currents and voltages, «Назви», the list open.
+    type State = (&'static str, At, (usize, usize), bool, Option<ListId>);
     let fonts = app_fonts();
     let window = At::Own(1080.0, 680.0);
     let docked = At::Docked(Edge::Right, 360.0);
-    let states: [(&str, At, (usize, usize), bool, Option<ListId>); 17] = [
+    let states: [State; 17] = [
         ("window-9", window, (3, 6), true, None),
         ("window-9-nameless", window, (3, 6), false, None),
         ("window-24", window, (12, 12), true, None),

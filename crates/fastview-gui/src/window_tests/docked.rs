@@ -10,8 +10,9 @@ fn diagram_pane_toolbar_stays_above_the_tab_strip() {
     for h in [860.0, 700.0, 560.0] {
         let ctx = egui::Context::default();
         let mut app = demo(&[]);
+        app.dispatch(app::Command::ActivatePane(PaneId::CIRCLE));
         frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-        let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::VECTOR].uid))).expect("the vector toolbar").rect;
+        let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::CIRCLE].uid))).expect("the circle toolbar").rect;
         let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
         // Either it ends above the tabs or it is too short for a button.
         assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");

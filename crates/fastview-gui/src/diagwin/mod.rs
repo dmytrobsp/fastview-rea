@@ -111,7 +111,7 @@ pub(crate) fn areas(arr: Arrangement, content: Rect, rows: &[usize]) -> Areas {
                 return Areas { diagram: content, panel: None, tables };
             }
             // The tables at the foot, the rest is the diagram's.
-            let down = content.bottom() - (tables.bottom + look.foot);
+            let down = (content.bottom() - tables.bottom).floor();
             let tables = tables.moved(vec2(0.0, down));
             let y = room.top() + down;
             Areas { diagram: content.with_max_y(y), panel: Some(content.with_min_y(y)), tables }
@@ -218,11 +218,17 @@ pub(crate) enum Act {
     Cmd(DiagCmd),
 }
 
-/// The size a diagram pulled out of the main window for the first time opens at, within the work area `work` (none
-/// known: as it is); `frame` is what the window's own frame takes.
-pub(crate) fn first_size(work: Option<Vec2>, frame: Vec2) -> Vec2 {
+/// The window of a diagram pulled out of the main one for the first time: its outer corner at `corner` and its client
+/// 1080 × 720 at 100 %, inside the work area `work` (none known: as it is). `frame` is what the window's own frame takes
+/// at its left and top.
+pub(crate) fn first_window(corner: Pos2, work: Option<Rect>, frame: Vec2) -> Rect {
     let want = vec2(s(1080.0), s(720.0));
-    work.map_or(want, |w| want.min((w - frame).max(Vec2::ZERO)))
+    let Some(w) = work else { return Rect::from_min_size(corner, want) };
+    // The frame's right and bottom borders are as wide as the left one.
+    let around = vec2(2.0 * frame.x, frame.y + frame.x);
+    let size = want.min((w.size() - around).max(Vec2::ZERO));
+    let most = w.max - size - around;
+    Rect::from_min_size(pos2(corner.x.min(most.x).max(w.left()), corner.y.min(most.y).max(w.top())), size)
 }
 
 impl App {
@@ -260,13 +266,12 @@ impl App {
             // The button of the open list closes it; the press alone does not (`droplist::show`), so press and release in
             // one pass do the same as in two.
             Some((Act::List(id), _)) if self.open_list(p) == Some(id) => self.diag.menu = None,
+            // Another press after the click in the same pass closes what the click would open.
+            Some((Act::List(_), _)) if !crate::popmenu::click_ends_pass(ctx) => {}
             Some((Act::List(id), r)) => {
-                // Another press after the click in the same pass closes what the click opened.
-                if crate::popmenu::click_ends_pass(ctx) {
-                    self.open_diag_menu(p, crate::diagram_ui::MenuKind::List(id), r.left_bottom());
-                    if let Some(m) = self.diag.menu.as_mut() {
-                        m.button = Some((r, pass));
-                    }
+                self.open_diag_menu(p, crate::diagram_ui::MenuKind::List(id), r.left_bottom());
+                if let Some(m) = self.diag.menu.as_mut() {
+                    m.button = Some((r, pass));
                 }
             }
         }
@@ -353,13 +358,19 @@ mod tests {
     fn a_low_docked_pane_loses_rows_first_then_tables() {
         let shown = |h: f32| areas(Arrangement::Below, content(360.0, h), &[9, 9]).tables.slots.iter().map(|t| t.shown).collect::<Vec<_>>();
         assert_eq!(shown(647.0), [4, 4]);
-        let mut last = 9;
-        for h in (100..=647).rev().step_by(10) {
+        let mut last = vec![9, 9];
+        for h in (100..=647).rev().step_by(3) {
             let n = shown(h as f32);
-            assert!(n.iter().all(|&r| (1..=4).contains(&r)) && n.iter().sum::<usize>() <= last, "{h}: {n:?} after {last}");
-            last = n.iter().sum();
+            assert!(n.iter().all(|&r| (1..=4).contains(&r)) && n.len() <= last.len(), "{h}: {n:?} after {last:?}");
+            if n.len() == last.len() {
+                assert!(n.iter().zip(&last).all(|(a, b)| a <= b), "{h}: {n:?} after {last:?}");
+            } else {
+                // One goes only when neither could lose another row.
+                assert!(last.iter().all(|&r| r == 1), "{h}: {n:?} after {last:?}");
+            }
+            last = n;
         }
-        assert_eq!(last, 0, "gone at last");
+        assert!(last.is_empty(), "gone at last");
         // Wide and low at the bottom: a column each, four rows in the start-up height (200 less the caption and toolbar).
         let a = areas(Arrangement::Beside, content(1320.0, 200.0 - 20.0 - 45.0), &[9, 9]);
         assert_eq!(a.tables.slots.len(), 2);
@@ -367,9 +378,16 @@ mod tests {
     }
 
     #[test]
-    fn the_first_size_fits_the_work_area() {
-        assert_eq!(first_size(None, Vec2::ZERO), vec2(1080.0, 720.0));
-        assert_eq!(first_size(Some(vec2(1920.0, 1040.0)), vec2(16.0, 39.0)), vec2(1080.0, 720.0));
-        assert_eq!(first_size(Some(vec2(1024.0, 700.0)), vec2(16.0, 39.0)), vec2(1008.0, 661.0));
+    fn the_first_window_lies_in_the_work_area() {
+        let at = pos2(800.0, 200.0);
+        assert_eq!(first_window(at, None, Vec2::ZERO), Rect::from_min_size(at, vec2(1080.0, 720.0)));
+        let frame = vec2(8.0, 31.0);
+        let screen = |w: f32, h: f32| Some(Rect::from_min_size(pos2(-10.0, -20.0), vec2(w, h)));
+        // Room for it: where the pane was, moved in from the right.
+        let r = first_window(at, screen(1920.0, 1040.0), frame);
+        assert_eq!((r.min, r.size()), (pos2(1910.0 - 1080.0 - 16.0, 200.0).min(at), vec2(1080.0, 720.0)));
+        // A small screen: as large as its work area.
+        let r = first_window(at, screen(1024.0, 700.0), frame);
+        assert_eq!((r.min, r.size()), (pos2(-10.0, -20.0), vec2(1008.0, 661.0)));
     }
 }

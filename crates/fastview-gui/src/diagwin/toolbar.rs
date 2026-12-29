@@ -68,7 +68,6 @@ pub(crate) enum Item<'a, A> {
 
 /// What the toolbar gives back.
 pub(crate) struct Bar<A> {
-    pub rect: Rect,
     /// The button clicked: what it does, and where it is.
     pub clicked: Option<(A, Rect)>,
     /// Where the button of the open list is.
@@ -202,7 +201,7 @@ pub(crate) fn show<A: Clone + PartialEq>(ui: &egui::Ui, id: egui::Id, rect: Rect
     p.rect_filled(rect, 0.0, theme::WINDOW);
     p.px_hline(rect.x_range(), rect.bottom() - 1.0, Stroke::new(1.0f32, theme::LINE));
     let (parts, places, _) = layout(ctx, wide, items, rect.width());
-    let mut bar = Bar { rect, clicked: None, open_at: None, fields: Vec::new() };
+    let mut bar = Bar { clicked: None, open_at: None, fields: Vec::new() };
     for (k, item) in items.iter().enumerate() {
         let Some((row, x)) = places[k] else { continue };
         let corner = pos2((rect.left() + mx + x).round(), rect.top() + my + row as f32 * (s(BUTTON_H) + s(ROW_GAP)));

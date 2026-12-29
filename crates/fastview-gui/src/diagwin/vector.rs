@@ -25,7 +25,8 @@ const NAME_SHARE: f32 = 0.4;
 /// The circle in its area: its centre and radius, the angle labels standing outside it; `label` is the widest label's
 /// size. `None` in a place too small for one.
 fn circle(area: Rect, look: &Look, label: Vec2) -> Option<(Pos2, f32)> {
-    let pad = s(if look.wide { 20.0 } else { 10.0 }) + s(LABEL_GAP);
+    // A low place gives its margin to the circle.
+    let pad = s(if look.wide { 20.0 } else { 10.0 }).min(area.height() * 0.06) + s(LABEL_GAP);
     let r = (area.width() / 2.0 - label.x - pad).min(area.height() / 2.0 - label.y - pad).floor();
     (r >= s(12.0)).then(|| (area.center().round(), r))
 }
@@ -34,10 +35,10 @@ fn circle(area: Rect, look: &Look, label: Vec2) -> Option<(Pos2, f32)> {
 const LABEL_GAP: f32 = 6.0;
 
 /// Which circles, from 1 (the innermost) to [`RINGS`] − 1, get their values: every one, or every second when two would
-/// touch, counted from the outer end; none where even one has no room. `widths` are the widest texts at each circle.
+/// touch, counted from the outer end; then the outer one alone; none where even that has no room. `widths` are the widest texts at each circle.
 fn labelled(widths: &[f32], step: f32) -> Vec<usize> {
     let n = widths.len();
-    for skip in 1..=n {
+    for skip in [1, 2, n] {
         let at: Vec<usize> = (1..=n).rev().step_by(skip).collect();
         // Each stands inwards from its circle, up to the next one that has a value, or to the centre.
         let fits = |k: usize| widths[k - 1] + s(3.0) <= step * if k > skip { skip as f32 } else { k as f32 };

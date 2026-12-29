@@ -547,18 +547,26 @@ pub fn menu_place(at: Pos2, size: Vec2, screen: Rect, anchor: Option<f32>) -> (P
 /// outside diagram window, #436) as far as the work area of the monitor at the menu's point reaches
 /// (the monitor whose area holds the point; a menu cannot leave the window, #209), in that window's
 /// points; the screen elsewhere.
-pub fn bounds(ctx: &egui::Context, #[cfg_attr(not(windows), allow(unused_variables))] at: Pos2) -> Rect {
+pub fn bounds(ctx: &egui::Context, at: Pos2) -> Rect {
     let screen = ctx.screen_rect();
-    #[cfg(windows)]
-    let window = menu_window(ctx.viewport_id(), crate::minsize::frame().map(|h| h as isize), crate::views::outside::viewport_window);
-    #[cfg(windows)]
-    if let Some(w) = window.and_then(|h| work_in_client(h, ctx.pixels_per_point(), at)) {
-        let r = screen.intersect(w);
-        if r.width() > 50.0 && r.height() > 50.0 {
-            return r;
-        }
+    match work_area(ctx, at).map(|w| screen.intersect(w)) {
+        Some(r) if r.width() > 50.0 && r.height() > 50.0 => r,
+        _ => screen,
     }
-    screen
+}
+
+/// The work area of the monitor at `at`, in the points of the window whose pass `ctx` runs; none where it is not known
+/// (off Windows, a window without a handle).
+pub(crate) fn work_area(ctx: &egui::Context, at: Pos2) -> Option<Rect> {
+    #[cfg(windows)]
+    {
+        menu_window(ctx.viewport_id(), crate::minsize::frame().map(|h| h as isize), crate::views::outside::viewport_window).and_then(|h| work_in_client(h, ctx.pixels_per_point(), at))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (ctx, at);
+        None
+    }
 }
 
 /// The work area of the monitor at `p` among `monitors` (monitor rect, work rect): the one that

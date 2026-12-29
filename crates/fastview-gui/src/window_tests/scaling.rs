@@ -31,8 +31,8 @@ fn fractional_display_scales_paint_device_pixels() {
         assert!((1.0..1.000001).contains(&ppp), "{native}: {ppp}");
         if native * 96.0 == 145.0 {
             // A custom 151 %: pixels per point 1.0000001 (no exact
-            // zoom), a few edge pixels off by a shade (< 0.2 %).
-            assert!(differ(&c) < c.px.len() / 500, "{native}: {} pixels differ from 100 %", differ(&c));
+            // zoom), a few edge pixels off by a shade (< 0.4 %; more since the vector diagram's circles are smooth lines).
+            assert!(differ(&c) < c.px.len() / 250, "{native}: {} pixels differ from 100 %", differ(&c));
         } else {
             assert!(c.px == base.px, "{native}: {} pixels differ from 100 %", differ(&c));
         }

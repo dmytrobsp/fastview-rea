@@ -41,13 +41,13 @@ pub(crate) struct Placed {
     pub slots: Vec<Slot>,
     /// One of them scrolls: all leave the slider's room free, so their columns stay in line.
     pub gutter: bool,
-    /// The end of the last row.
+    /// The end of the last row, the margin under it included.
     pub bottom: f32,
 }
 
 impl Placed {
-    fn of(slots: Vec<Slot>, top: f32) -> Placed {
-        Placed { gutter: slots.iter().any(|s| s.shown < s.total), bottom: slots.iter().map(|s| s.rect.bottom()).fold(top, f32::max), slots }
+    fn of(slots: Vec<Slot>, top: f32, foot: f32) -> Placed {
+        Placed { gutter: slots.iter().any(|s| s.shown < s.total), bottom: slots.iter().map(|s| s.rect.bottom() + foot).fold(top, f32::max), slots }
     }
 
     pub fn moved(mut self, by: Vec2) -> Placed {
@@ -78,20 +78,23 @@ pub(crate) fn shares(rows: &[usize], room: usize, cap: Option<usize>) -> Vec<usi
 }
 
 /// Tables of `rows` rows under each other in `area`. Every one keeps a row at least; when they have no room for that the
-/// last go.
+/// last go; the last one of all gives its margins first.
 pub(crate) fn stack(rows: &[usize], area: Rect, look: &Look, cap: Option<usize>) -> Placed {
     let mut some: Vec<usize> = (0..rows.len()).filter(|&k| rows[k] > 0).collect();
     let left = area.left() + look.side;
     let width = area.width() - 2.0 * look.side;
     while !some.is_empty() {
-        let heads = look.top + some.len() as f32 * s(HEAD) + (some.len() - 1) as f32 * look.between + look.foot;
+        let bare = s(HEAD) + look.row;
+        let tight = some.len() == 1 && area.height() < look.top + bare + look.foot && area.height() >= bare;
+        let (top, foot) = if tight { (0.0, 0.0) } else { (look.top, look.foot) };
+        let heads = top + some.len() as f32 * s(HEAD) + (some.len() - 1) as f32 * look.between + foot;
         let room = ((area.height() - heads) / look.row + 1e-3).floor().max(0.0) as usize;
         if room < some.len() || width <= 0.0 {
             some.pop();
             continue;
         }
         let shown = shares(&some.iter().map(|&k| rows[k]).collect::<Vec<_>>(), room, cap);
-        let mut y = area.top() + look.top;
+        let mut y = area.top() + top;
         let slots = some
             .iter()
             .zip(shown)
@@ -101,21 +104,23 @@ pub(crate) fn stack(rows: &[usize], area: Rect, look: &Look, cap: Option<usize>)
                 Slot { table: k, rect, shown: n, total: rows[k] }
             })
             .collect();
-        return Placed::of(slots, area.top());
+        return Placed::of(slots, area.top(), foot);
     }
-    Placed::of(Vec::new(), area.top())
+    Placed::of(Vec::new(), area.top(), 0.0)
 }
 
 /// Tables of `rows` rows beside each other in `area`, each with a column of its own.
 pub(crate) fn columns(rows: &[usize], area: Rect, look: &Look, cap: Option<usize>) -> Placed {
     let some: Vec<usize> = (0..rows.len()).filter(|&k| rows[k] > 0).collect();
     let w = area.width() / some.len().max(1) as f32;
-    let mut slots = Vec::new();
+    let (mut slots, mut bottom) = (Vec::new(), area.top());
     for (n, &k) in some.iter().enumerate() {
         let col = Rect::from_min_size(pos2((area.left() + n as f32 * w).round(), area.top()), vec2(w.floor(), area.height()));
-        slots.extend(stack(&[rows[k]], col, look, cap).slots.into_iter().map(|s| Slot { table: k, ..s }));
+        let one = stack(&[rows[k]], col, look, cap);
+        bottom = one.bottom.max(bottom);
+        slots.extend(one.slots.into_iter().map(|s| Slot { table: k, ..s }));
     }
-    Placed::of(slots, area.top())
+    Placed { bottom, ..Placed::of(slots, area.top(), 0.0) }
 }
 
 /// A column of numbers, at the right of the names.
@@ -288,13 +293,16 @@ mod tests {
             for arr in [Arrangement::Window, Arrangement::Below] {
                 let p = placed(&[24, 24], h as f32, arr, None);
                 let look = Look::of(arr);
-                assert!(p.slots.iter().all(|s| s.shown > 0) && (p.slots.is_empty() || p.bottom + look.foot <= h as f32 + 0.01), "{h} {arr:?}: {p:?}");
+                assert!(p.slots.iter().all(|s| s.shown > 0) && (p.slots.is_empty() || p.bottom <= h as f32 + 0.01), "{h} {arr:?}: {p:?}");
                 for w in p.slots.windows(2) {
                     assert!(w[0].rect.bottom() + look.between <= w[1].rect.top() + 0.01);
                 }
             }
         }
-        assert_eq!(placed(&[24, 24], 80.0, Arrangement::Below, None).slots.len(), 1, "the first stays longest");
+        // The first stays longest, its margins gone at last.
+        assert_eq!(placed(&[24, 24], 80.0, Arrangement::Below, None).slots.len(), 1);
+        assert_eq!(placed(&[24, 24], 57.0, Arrangement::Below, None).slots.len(), 1);
+        assert!(placed(&[24, 24], 55.0, Arrangement::Below, None).slots.is_empty());
     }
 
     /// The texts of one table in a panel `w` wide, with the left edge of each.
