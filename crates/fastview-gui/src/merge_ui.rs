@@ -1410,7 +1410,7 @@ mod tests {
             osc.time = (0..n).map(|i| i as f64 / 50.0).collect();
             (osc.sample_rate, osc.rate_r, osc.rate_segs) = (50.0, 50.0, vec![(50.0, n)]);
             osc.analog.truncate(1);
-            osc.digital.truncate(0);
+            osc.digital.clear();
             osc.analog[0].samples = (0..n).map(|i| (i % 1009) as f64).collect();
             osc.analog[0].missing.clear();
             osc.rebuild_freq_track();
