@@ -828,12 +828,13 @@ impl App {
         r
     }
 
+    /// The page's and the copied picture's paint of a diagram: apart from its window's (`diagram_ui`).
     fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
-            Pane::Frequency => self.frequency_ui(ui, pane),
-            Pane::Vector => self.vector_ui(ui, pane),
+            Pane::Frequency => self.frequency_page(ui, pane),
+            Pane::Vector => self.vector_page(ui, pane),
             // The diagram's own characteristics.
-            Pane::Circle | Pane::Differential => self.plane_ui(ui, pane),
+            Pane::Circle | Pane::Differential => self.plane_page(ui, pane),
         });
     }
 }

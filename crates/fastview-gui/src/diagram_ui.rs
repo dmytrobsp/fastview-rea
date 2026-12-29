@@ -4,6 +4,10 @@
 //! the context menus, the pair dialog and the
 //! frequency settings dialog. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the plane's own (z, ox, oy) model.
+//!
+//! Each diagram has a paint for the screen (`vector_ui`, `plane_ui`, `frequency_ui`: painted and driven) and one for the
+//! page (`vector_page`, `plane_page`, `frequency_page`: the printed page and the copied picture, no input). They share
+//! a painter while they look alike; a window that gets a look of its own leaves the shared painter to the page.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
@@ -1976,14 +1980,12 @@ impl App {
         }
     }
 
-    /// The input of the painted plane `f`, in this order: its scroll bars (painted here too), the wheel, and on screen
+    /// The input of the painted plane `f`, in this order: its scroll bars (painted here too), the wheel, and
     /// the mouse drags, the zoom rectangle painted over the plane. Moves and zooms `view`, for the next paint.
     fn plane_input(&self, ui: &mut egui::Ui, p: &egui::Painter, resp: &egui::Response, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
         plane_scroll_bars(ui, p, pane, f, view);
         self.plane_wheel(ui, resp, pane, f, view);
-        if print_s().is_none() {
-            self.plane_drags(ui, p, resp, pane, f, view);
-        }
+        self.plane_drags(ui, p, resp, pane, f, view);
     }
 
     /// The wheel over a plane or its toolbar: one step per wheel notch; Ctrl / Shift count
@@ -2083,37 +2085,74 @@ impl App {
         ui.data_mut(|d| d.insert_temp(drag_id, st));
     }
 
-    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
+    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid, on the screen: painted and driven.
     pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let full = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(full, egui::Sense::click());
+        self.window_menu_click(&resp, pane);
+        let painter = ui.painter_at(full);
+        let Some((f, mut view)) = self.plane_paint(ui, &painter, pane, full) else {
+            // Too small to paint, the painter still runs its tail:
+            // the differential window's initial
+            // push happens on its first paint however small, with this
+            // client's limits (a first run at the default frame
+            // pushes x only).
+            let mut view = *self.plane_view(pane);
+            if pane.kind == Pane::Differential && view.initial_pending {
+                let mut rect = plane_client(full, dg::scroll_range(view.z).is_some()).shrink(ds(6.0));
+                rect.min.y += splitter_rows();
+                view.push_lower_left(dg::max_pan(rect.width() as i32, view.z), dg::max_pan((rect.height() - ds(20.0)) as i32, view.z));
+                *self.plane_view(pane) = view;
+            }
+            return;
+        };
+        self.plane_input(ui, &painter, &resp, pane, &f, &mut view);
+        // The differential window's initial view, once after its first paint.
+        if pane.kind == Pane::Differential && view.initial_pending {
+            view.push_lower_left(f.lim.0, f.lim.1);
+            ui.ctx().request_repaint();
+        }
+        *self.plane_view(pane) = view;
+        self.insts[pane].geom = Some(f.geom());
+    }
+
+    /// The plane of `pane` on its printed page and in its copied picture: the same paint, no input. The live window's
+    /// geometry stays the live window's.
+    pub fn plane_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let full = ui.available_rect_before_wrap();
+        let painter = ui.painter_at(full);
+        let Some((f, mut view)) = self.plane_paint(ui, &painter, pane, full) else { return };
+        // A zoomed plane's page carries its bars.
+        plane_scroll_bars(ui, &painter, pane, &f, &mut view);
+        // The differential window's initial push has no print test: a print consumes it too, after its page is drawn,
+        // with the limits from the live window's client; a copied picture, as large as the window, with its own.
+        if pane.kind == Pane::Differential && view.initial_pending {
+            let live = if print_s().is_some() { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
+            if let Some(l) = live {
+                view.push_lower_left(l.0, l.1);
+                ui.ctx().request_repaint();
+            }
+        }
+        *self.plane_view(pane) = view;
+    }
+
+    /// One paint of plane `pane` in `full`, for the screen and the page alike: its layout and the view it was painted
+    /// with (reset where the zoom had to go back), which the caller drives and keeps. `None` when it is too small.
+    fn plane_paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, pane: PaneId, full: Rect) -> Option<(PlaneFrame, PlaneView)> {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
             if let Some(d) = self.active_doc_mut() {
                 d.purge_pairs();
             }
         }
         let diff = pane.kind == Pane::Differential;
-        let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, egui::Sense::click());
         let (between, show_reset, readout) = self.plane_opts(pane);
         let mut view = *self.plane_view(pane);
         let bars = dg::scroll_range(view.z);
         let client = plane_client(full, bars.is_some());
-        let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
         painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, pane);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
-            // Too small to paint, the painter still runs its tail:
-            // the differential window's initial
-            // push happens on its first paint however small, with this
-            // client's limits (a first run at the default frame
-            // pushes x only).
-            if diff && view.initial_pending && print_s().is_none() {
-                let mut rect = client.shrink(ds(6.0));
-                rect.min.y += splitter_rows();
-                view.push_lower_left(dg::max_pan(rect.width() as i32, view.z), dg::max_pan((rect.height() - ds(20.0)) as i32, view.z));
-                *self.plane_view(pane) = view;
-            }
-            return;
+            return None;
         }
         let (draws, char_ext) = self.plane_chars(pane);
         let _ = self.choice_mut(pane);
@@ -2121,7 +2160,7 @@ impl App {
         let max = self.plane_extents(pane, between, &loci, char_ext);
         let layout = PlaneLayout::new(readout, loci.len());
         let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
-        self.paint_plane_content(ui, &painter, pane, &f, &PlaneContent { draws, loci, show_reset });
+        self.paint_plane_content(ui, painter, pane, &f, &PlaneContent { draws, loci, show_reset });
         // World view of the plot for open polypoints.
         if let Some(ppu) = f.sc.ppu[0] {
             let next = Some(f.world_box(ppu));
@@ -2130,45 +2169,35 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        self.plane_input(ui, &painter, &resp, pane, &f, &mut view);
-        // The differential window's initial view, once after its first paint.
-        // The initial push has no
-        // print test: a print consumes it too, after its page is drawn, with
-        // the limits from the live window's client.
-        let printing = print_s().is_some();
-        if diff && view.initial_pending {
-            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
-            if let Some(l) = live {
-                view.push_lower_left(l.0, l.1);
-                ui.ctx().request_repaint();
-            }
-        }
-        *self.plane_view(pane) = view;
-        // The page's geometry is not the live window's.
-        if !printing {
-            self.insts[pane].geom = Some(f.geom());
-        }
+        Some((f, view))
     }
 
     // ---- vector and frequency diagrams ----
 
-    /// Opens the vector or the frequency diagram `pane` for a paint: its place, the white under it and its menu.
+    /// Opens the vector or the frequency diagram `pane` on the screen: its place, the white under it and its menu.
     fn open_sheet(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Sheet {
-        let avail = ui.available_rect_before_wrap();
-        // A real print: the canvas is the sheet, R inside it, nothing clipped.
-        let print_r = PRINT_R.with(std::cell::Cell::get);
-        let full = print_r.unwrap_or(avail);
-        let resp = ui.allocate_rect(avail, egui::Sense::click());
-        let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
+        let full = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(full, egui::Sense::click());
+        let painter = ui.painter_at(full);
         painter.rect_filled(full, 0.0, Color32::WHITE);
         self.window_menu_click(&resp, pane);
-        Sheet { avail, full, painter }
+        Sheet { avail: full, full, painter }
     }
 
-    /// Vector diagram: no zoom, pan or wheel; options from the
+    /// Vector diagram on the screen: no zoom, pan or wheel; options from the
     /// toolbar and the context menu.
     pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let Sheet { avail, full, painter } = self.open_sheet(ui, pane);
+        let sheet = self.open_sheet(ui, pane);
+        self.vector_paint(&sheet, pane);
+    }
+
+    /// The vector diagram `pane` on its printed page and in its copied picture.
+    pub fn vector_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        self.vector_paint(&Sheet::page(ui), pane);
+    }
+
+    fn vector_paint(&mut self, sheet: &Sheet, pane: PaneId) {
+        let Sheet { avail, full, ref painter } = *sheet;
         let o = self.opts(pane);
         let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
         let angle_ref = o.vec_angle_ref.clone();
@@ -2190,9 +2219,9 @@ impl App {
         let cy = painter.layout_no_wrap("Ay".to_string(), font(), VECTOR_INK).size().y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
-        let off = vector_header_off(&painter, full, [u_scale, i_scale]);
+        let off = vector_header_off(painter, full, [u_scale, i_scale]);
         let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, phasors.len(), show_values);
-        let diagram = VectorPaint { p: &painter, full, phasors, reference, angle_ref, radians, dir_only, u_scale, i_scale, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
+        let diagram = VectorPaint { p: painter, full, phasors, reference, angle_ref, radians, dir_only, u_scale, i_scale, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
         // The table's value cells stay empty until В1 has been placed (so
         // a record just opened, also after a quick-analysis run, shows the
         // rows with empty cells; a click, the В1 toggle or the keys
@@ -2200,13 +2229,24 @@ impl App {
         diagram.paint(avail, sh.placed);
     }
 
+    /// The frequency diagram on the screen.
+    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let sheet = self.open_sheet(ui, pane);
+        self.frequency_paint(&sheet, pane);
+    }
+
+    /// The frequency diagram `pane` on its printed page and in its copied picture.
+    pub fn frequency_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        self.frequency_paint(&Sheet::page(ui), pane);
+    }
+
     /// Frequency diagram: one panel per
     /// frequency-flagged channel side by side, K + 1 bar slots each; bars
     /// normalised to the channel's largest bin (bin 0 included), labels
     /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
     /// or pan. Geometry in device pixels at the print scale `s`.
-    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let Sheet { full, painter, .. } = self.open_sheet(ui, pane);
+    fn frequency_paint(&mut self, sheet: &Sheet, pane: PaneId) {
+        let Sheet { full, ref painter, .. } = *sheet;
         let o = self.opts(pane);
         let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
         let _ = self.choice_mut(pane);
@@ -2226,7 +2266,7 @@ impl App {
         let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
         let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
-        let diagram = FreqPaint { p: &painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
+        let diagram = FreqPaint { p: painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
         diagram.names();
         diagram.bars();
         diagram.axes();
@@ -2748,13 +2788,26 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     None
 }
 
-/// The place a vector or frequency diagram paints in ([`App::open_sheet`]).
+/// The place a vector or frequency diagram paints in ([`App::open_sheet`], [`Sheet::page`]).
 struct Sheet {
     /// The pane's, or on a real print the whole sheet's.
     avail: Rect,
     /// The diagram's own rectangle in it.
     full: Rect,
     painter: egui::Painter,
+}
+
+impl Sheet {
+    /// The place on a printed page or in a copied picture.
+    fn page(ui: &mut egui::Ui) -> Sheet {
+        let avail = ui.available_rect_before_wrap();
+        // A real print: the canvas is the sheet, R inside it, nothing clipped.
+        let print_r = PRINT_R.with(std::cell::Cell::get);
+        let full = print_r.unwrap_or(avail);
+        let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
+        painter.rect_filled(full, 0.0, Color32::WHITE);
+        Sheet { avail, full, painter }
+    }
 }
 
 /// The ink of the vector and of the frequency diagram's texts.

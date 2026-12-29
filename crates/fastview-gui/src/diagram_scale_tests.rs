@@ -260,6 +260,62 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
     }
 }
 
+/// The copied picture of each diagram (Ctrl+C on it), its pixels' hash per (display dpi, diagram, filled): the page's
+/// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
+/// flagged, a pair of each kind, the readouts on, the first visor placed. `FV_GOLDEN=1` prints the rows.
+#[test]
+fn the_copied_pictures_are_unchanged() {
+    const GOLDEN: &[(u32, usize, bool, u64)] = &[
+        (96, 0, false, 8724991825277460438),
+        (96, 0, true, 7775405942895369303),
+        (96, 1, false, 15772447035612941132),
+        (96, 1, true, 13600092675142501120),
+        (96, 2, false, 11317224928657620196),
+        (96, 2, true, 6651447215360514364),
+        (96, 3, false, 14626065727903760117),
+        (96, 3, true, 9412575528316233584),
+        (158, 0, false, 1125056549686310697),
+        (158, 0, true, 12452875890135298125),
+        (158, 1, false, 15466308554167348432),
+        (158, 1, true, 209346435780350318),
+        (158, 2, false, 8806022549479678957),
+        (158, 2, true, 9385052263864564002),
+        (158, 3, false, 14626065727903760117),
+        (158, 3, true, 18209134325371481448),
+    ];
+    let mut got = Vec::new();
+    for dpi in [96, DPI_165] {
+        for (i, pane) in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency].into_iter().enumerate() {
+            for filled in [false, true] {
+                crate::dpi::set(dpi);
+                let mut app = demo_app();
+                if filled {
+                    flag_all(&mut app);
+                    let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                    app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
+                    app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
+                    app.docs[0].v1_placed = true;
+                    app.insts[PaneId::CIRCLE].opts.circle_readout = 2;
+                    app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
+                }
+                app.insts[PaneId::VECTOR].opts.vec_show_values = filled;
+                app.print.fonts = crate::app_fonts();
+                app.geo.pane_canvas.push((PaneId::first(pane), Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 420.0))));
+                let c = app.diagram_picture(PaneId::first(pane)).expect("a picture");
+                crate::dpi::set(96);
+                let h = c.px.iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+                got.push((dpi, i, filled, h));
+            }
+        }
+    }
+    if std::env::var_os("FV_GOLDEN").is_some() {
+        for g in &got {
+            eprintln!("        {g:?},");
+        }
+    }
+    assert_eq!(got, GOLDEN);
+}
+
 #[test]
 fn the_zoom_command_reads_the_display_scale() {
     // A plane whose zoom-in lands at 600 px: refused at 100 % (limit 400), taken at 165 % (limit 660).
