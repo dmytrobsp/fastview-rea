@@ -169,6 +169,12 @@ A `.cff` is one file with sections in this order:
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`. CASTOR writes CFG, then the INF and
   HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
   the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
+- **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, if there is one.
+  When a record without a comment is saved beside a `.hdr` that CASTOR wrote for a paste undone since, its HDR
+  section is written empty, so that file is not read. A save onto the `.cff` the record was opened from does not
+  rewrite it: if it has no HDR section, such a `.hdr` beside it gets the record's own comment back, or is removed when
+  there is none. A `.cfg` of the same name, saved earlier with the pasted channels, then loses its summary, as both
+  read that one file.
 
 ## Text
 
