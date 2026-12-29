@@ -209,8 +209,8 @@ mod tests {
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
         let font = egui::FontId::proportional(12.0);
-        let lines = wrap(&ctx, "Удалить постоянную составляющую осциллограммы", &font, 195.0);
-        assert_eq!(lines.join(" "), "Удалить постоянную составляющую осциллограммы");
+        let lines = wrap(&ctx, "Видалити постійну складову осцилограми", &font, 195.0);
+        assert_eq!(lines.join(" "), "Видалити постійну складову осцилограми");
         assert!(lines.len() >= 2, "{lines:?}");
         for l in &lines {
             let w = ctx.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), egui::Color32::BLACK).size().x);
@@ -232,7 +232,7 @@ mod tests {
             crate::dpi::set(dpi);
             assert_eq!(wrap_width(), widths, "{dpi}");
             let font = egui::FontId::proportional(crate::dpi::font(12.0));
-            let got = wrap(&ctx, "Показать или скрыть панель параметров осциллограммы", &font, wrap_width());
+            let got = wrap(&ctx, "Показати або сховати панель параметрів осцилограми", &font, wrap_width());
             assert!(got.len() >= 2, "{dpi}: {got:?}");
             assert!(got.len() >= prev);
             prev = got.len();

@@ -552,7 +552,7 @@ impl<'a> LanePaint<'a> {
             }
         }
         let hrows = [0, 1].map(|j| fr.hviz_row(j));
-        // On the screen the horizontal visors end at `plot_bottom` (the difference band's top), in print at `v_bottom` (#509).
+        // The horizontal visors end at `plot_bottom`, the difference band's top (#509); the vertical ones go on into it.
         paint_hvizirs(painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j])));
         hrows
     }
@@ -905,7 +905,7 @@ impl OscView<'_> {
         let Ok(a) = &p.pasted.channel else { return };
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.analog_end(n, k, self.f, self.right - self.left);
         if end <= k {
             return;
@@ -933,7 +933,7 @@ impl OscView<'_> {
         let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let fill = self.bar_color(self.doc.bar_color_of(ChanKey::Computed(j)), selected);
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.digital_end(n, self.first, k, self.f, self.right - self.left);
         let xs = t.xs(k, end, self.first, self.f);
         let own = &self.doc.computed[j].pending_own;
@@ -3906,7 +3906,7 @@ mod menu_tests {
     #[test]
     fn left_press_places_v1_and_grabbing_it_drags_without_panning() {
         let mut h = Harness::new();
-        assert!(!h.doc().v_shown[0], "a new document shows no визир");
+        assert!(!h.doc().v_shown[0], "a new document shows no візир");
         let y = h.row(0).y;
         h.button(Pos2::new(500.0, y), egui::PointerButton::Primary);
         assert!(h.doc().v_shown[0] && h.doc().v1_placed, "placed");
@@ -5949,7 +5949,7 @@ mod menu_tests {
         let before = h.doc().comments[0].kind.clone();
         drag(&mut h, at(600.0), at(500.0));
         assert_eq!(h.doc().comments[0].kind, before, "a locked line stays");
-        assert!(!h.doc().v_shown[0], "no визир under a selected element");
+        assert!(!h.doc().v_shown[0], "no візир under a selected element");
         // Unlocked with its text hidden: the end still drags.
         let d = h.app.active_doc_mut().unwrap();
         d.comments[0].locked = false;
@@ -7177,7 +7177,7 @@ ASCII
         h.frame(vec![key(egui::Key::Enter)]);
         h.frame(vec![]);
         assert!(h.app.lane_menu.is_none(), "picked and closed");
-        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Отображать на частотной диаграмме»");
+        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Відображати на частотній діаграмі»");
         assert_eq!(h.doc().main_cursor, v1);
     }
 
@@ -8776,7 +8776,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(0.0, 20.0));
         release(&mut h, from + Vec2::new(0.0, 20.0));
         assert_eq!(heights(&h)[1], before[1] + 20.0);
-        assert!(!h.doc().v_shown[0], "no визир was placed by the press");
+        assert!(!h.doc().v_shown[0], "no візир was placed by the press");
     }
 
     #[test]
@@ -9175,6 +9175,27 @@ ASCII
         assert!(h.doc().panel_w.is_some() && h.doc().redo.is_empty());
         h.app.undo();
         assert_eq!((h.doc().panel_w, h.doc().chans[1].height), (None, one));
+    }
+
+    /// #481: a pressed grip makes Undo / Redo wait in its own document only: another document's history is no part of the
+    /// drag's step.
+    #[test]
+    fn a_grip_of_another_document_does_not_hold_undo_and_redo() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
+        let one = h.doc().chans[1].height;
+        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: h.doc().lane_view_state() };
+        let panel = |doc| crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: None };
+        let grips = [(Some(lane(serial + 1)), None), (None, Some(panel(serial + 1)))];
+        for (lane_resize, panel_resize) in grips {
+            (h.app.drags.lane_resize, h.app.drags.panel_resize) = (lane_resize, panel_resize);
+            h.app.undo();
+            assert_eq!(h.doc().chans[1].height, None, "undone while another document's grip is held");
+            h.app.redo();
+            assert_eq!(h.doc().chans[1].height, one, "redone while another document's grip is held");
+        }
     }
 
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through

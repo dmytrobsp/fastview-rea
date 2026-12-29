@@ -971,10 +971,10 @@ mod tests {
     /// or last.
     #[test]
     fn a_mnemonic_is_split_out_and_picks_its_item() {
-        assert_eq!(split_mnemonic("&Скрыть"), ("Скрыть".into(), Some(0)));
+        assert_eq!(split_mnemonic("&Сховати"), ("Сховати".into(), Some(0)));
         assert_eq!(split_mnemonic("R && X"), ("R & X".into(), None));
-        assert_eq!(split_mnemonic("Плава&ющее"), ("Плавающее".into(), Some(5)));
-        let e = vec![Entry::item("&Плавающее", true, Mark::None, 1), Entry::Sep, Entry::item("&Скрыть", true, Mark::None, 2)];
+        assert_eq!(split_mnemonic("Плава&юче"), ("Плаваюче".into(), Some(5)));
+        let e = vec![Entry::item("&Плаваюче", true, Mark::None, 1), Entry::Sep, Entry::item("&Сховати", true, Mark::None, 2)];
         assert_eq!((mnemonic_entry(&e, "с"), mnemonic_entry(&e, "С"), mnemonic_entry(&e, "x")), (Some(2), Some(2), None));
     }
 
