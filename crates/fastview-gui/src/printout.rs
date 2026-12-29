@@ -484,11 +484,10 @@ impl App {
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         ov.vizirs(&painter, dy, v_bottom, true);
-        // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
-        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
+        // Horizontal visors: as on screen (lines and the out-of-view labels), down to `plot_bottom`, the difference band's
+        // top when it is on (#509).
         let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
-        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
+        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, fr.plot_bottom), ys);
         // Comments over the whole image's plot area.
         // The element under the pointer prints selected (the same Draw).
         fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
@@ -3088,6 +3087,42 @@ mod dump {
                     }
                 }
             }
+        }
+    }
+
+    /// #509: with the difference band shown, a printed horizontal visor ends at the band's top, as on screen: the line
+    /// of a value that would fall into the band is left out and its label stands on the band's top. Without the band
+    /// that edge is where the vertical visors end too.
+    #[test]
+    fn a_printed_horizontal_visor_ends_at_the_band() {
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let red = crate::theme::VISOR[0];
+        let solid = egui::epaint::ColorMode::Solid(red);
+        // Analog lanes only: a visor sits on no other.
+        app.active_doc_mut().unwrap().digital_visible.iter_mut().for_each(|v| *v = false);
+        for band in [true, false] {
+            app.active_doc_mut().unwrap().diff_band = band;
+            let setup = PageSetup::default();
+            let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+            // A page the lanes and the bottom band fill exactly: the last lane ends on the band's top.
+            let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+            let lanes_h: f32 = rows.iter().map(|r| r.h).sum();
+            plan.page_h = lanes_h + g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+            plan.pages = 1;
+            // ГВ1 on the last analog lane, 6 px under the lanes' end: in the band's (the ruler's) top rows.
+            let (li, last) = rows.iter().enumerate().rfind(|(_, r)| matches!(r.key, crate::app::ChanKey::Analog(_))).unwrap();
+            assert_eq!(li, rows.len() - 1, "an analog lane is the last one");
+            let top: f32 = rows[..li].iter().map(|r| r.h).sum();
+            let (lo, hi) = lanes::row_range(&app.docs[0], last);
+            let value = g::y_value(lanes_h + 6.0, top, last.h, lo, hi);
+            app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(last.key), value };
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+            let lines = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == solid && points[0].y == points[1].y)).count();
+            let label = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == red) && t.galley.text() == crate::i18n::tr("visor-h1") => Some(t.pos.y + t.galley.size().y), _ => None });
+            assert_eq!(lines, 0, "band {band}: no line in the band or on the ruler");
+            assert_eq!(label.map(f32::round), Some(lanes_h.round()), "band {band}: the label stands on the lanes' end");
         }
     }
 
