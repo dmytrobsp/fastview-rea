@@ -1267,7 +1267,14 @@ impl App {
             match kind {
                 ".cff" => {
                     let (rec, no) = d.file_record();
-                    let bytes = comtrade::write_cff_numbered(&rec, &d.cff_sections(), d.codepage, &no).map_err(cff_refusal)?;
+                    let mut sections = d.cff_sections();
+                    // Without a comment section the next open reads the `.hdr` beside the file. When that is a summary
+                    // left by a save as `.cfg`, an empty section says that this record has no comment (#522); the
+                    // `.hdr` stays, as it belongs to that `.cfg`.
+                    if sections.hdr.is_none() && d.wrote_summary(&target.with_extension("hdr")) {
+                        sections.hdr = Some(String::new());
+                    }
+                    let bytes = comtrade::write_cff_numbered(&rec, &sections, d.codepage, &no).map_err(cff_refusal)?;
                     std::fs::write(target, bytes).map_err(|e| e.to_string())?;
                 }
                 _ => {
@@ -1281,8 +1288,10 @@ impl App {
         if kind == ".cfg" {
             self.docs[di].save_hdr(&target.with_extension("hdr"))?;
         } else if !same {
-            // The comment went into the `.cff` (its own file is not rewritten).
+            // The comment went into the `.cff`.
             self.docs[di].hdr_saved = self.docs[di].hdr_file_bytes();
+        } else {
+            self.docs[di].save_hdr_of_own_cff(&target.with_extension("hdr"))?;
         }
         let d = &mut self.docs[di];
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
@@ -1708,13 +1717,33 @@ impl Doc {
             if self.hdr_pasted && !self.hdr_summaries.contains(b) {
                 self.hdr_summaries.push(b.clone());
             }
-        } else if !self.hdr_summaries.is_empty() && std::fs::read(file).is_ok_and(|f| self.hdr_summaries.contains(&f)) {
+        } else if self.wrote_summary(file) {
             // A comment that is there but empty (an empty `.hdr`, or an empty `Comments/UserData`) leaves an empty file.
             let back = if self.hdr.is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
             back.map_err(|e| e.to_string())?;
         }
         self.hdr_saved = now;
         Ok(())
+    }
+
+    /// The record comment at a save onto the `.cff` the record was opened from, which is not rewritten. Its comment
+    /// section, if it has one, still holds the comment it came with. Without one the next open reads `file`, the `.hdr`
+    /// beside it: a summary that a save as `.cfg` left there gives way to the document's comment (#522). Any other file
+    /// stays.
+    fn save_hdr_of_own_cff(&mut self, file: &std::path::Path) -> Result<(), String> {
+        if self.cff.hdr.is_none() && self.wrote_summary(file) {
+            return self.save_hdr(file);
+        }
+        // Only a paste changes the comment, and its summary is not written here.
+        if !self.hdr_pasted {
+            self.hdr_saved = self.hdr_file_bytes();
+        }
+        Ok(())
+    }
+
+    /// Whether `file` holds exactly a summary that a save of this document wrote ([`Doc::hdr_summaries`]).
+    fn wrote_summary(&self, file: &std::path::Path) -> bool {
+        !self.hdr_summaries.is_empty() && std::fs::read(file).is_ok_and(|f| self.hdr_summaries.contains(&f))
     }
 }
 
