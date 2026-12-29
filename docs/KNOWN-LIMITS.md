@@ -19,10 +19,13 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)), and the 2013 time-quality fields `tmq_code` /
   `leapsec` are not shown ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); the rules CASTOR follows are
   in [docs/comtrade.md](comtrade.md).
-- **Records up to 10 minutes.** That is the length CASTOR is built and checked for, for now (the maintainer's decision of
-  2026-12-29). Longer ones open, but their times can be wrong in ASCII files: a revision 1991 one past 35 minutes
-  ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)), and for other readers any past 71 minutes
-  ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
+- **Records up to 100 million analog values** (samples × analog channels). That is the size CASTOR is built and checked
+  for, for now (the maintainer's decision of 2026-12-29): about 4 to 5 GB of memory, a BINARY file of 200 to 300 MB; with
+  8 analog channels 12.5 million samples, with 32 about 3 million. A larger file can be opened when the memory suffices
+  ([#553](https://github.com/dmytrobsp/fastview-rea/issues/553) will ask first).
+- **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
+  ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
+  other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
 - **No fault location.** CASTOR has no fault-location analysis (the maintainer's decision of 2026-12-02); a `.set`
   file that carries such settings opens normally, and the section is kept unchanged when the file is saved again.
   ([#324](https://github.com/dmytrobsp/fastview-rea/issues/324))
