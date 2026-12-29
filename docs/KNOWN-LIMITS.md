@@ -29,6 +29,10 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
   ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
   other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
+- **A save cut short can leave a file beside the record.** A record's files are replaced all or none, but if the program
+  or the computer stops between the two replacements, the previous samples stay as `<name>.dat.castor-old-XXXXXX`. With no
+  new `.cfg` in place, renaming that file back to `<name>.dat` restores the record
+  ([#537](https://github.com/dmytrobsp/fastview-rea/issues/537)).
 - **No fault location.** CASTOR has no fault-location analysis (the maintainer's decision of 2026-12-02); a `.set`
   file that carries such settings opens normally, and the section is kept unchanged when the file is saved again.
   ([#324](https://github.com/dmytrobsp/fastview-rea/issues/324))
