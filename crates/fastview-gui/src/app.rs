@@ -6260,8 +6260,12 @@ mod undo_gap_tests {
         let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
         assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
         assert!(!close_asks(&mut app), "not modified");
-        // The section a save as `.cff` writes.
-        assert_eq!(doc(&app).cff_sections().hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        // The demo record is of 1999, which a `.cff` cannot hold.
+        app.active_doc_mut().unwrap().osc.rev_year = 2013;
+        save_as(&mut app, dir.path(), "copy.cff");
+        let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
+        assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
         save_as(&mut app, dir.path(), "copy.cfg");
         assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
     }
