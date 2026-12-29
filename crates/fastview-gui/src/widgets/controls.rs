@@ -670,7 +670,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     if at.is_none() && pressed.is_none() {
         // The control it takes the focus from is its owner's to restore.
         let prev = ui.memory(|m| m.focused());
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_box_took"), prev));
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_focus_took"), prev));
         ui.memory_mut(|m| m.request_focus(ids[0]));
     }
     pressed

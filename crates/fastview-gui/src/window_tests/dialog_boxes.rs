@@ -102,19 +102,20 @@ fn the_every_dialog_finder_scans_a_folder_of_the_tests_own() {
 /// texts; save as PDF first scrolls on 400 px and is taken there too), Tab and Shift+Tab give the focus to the stop they move to, which keeps it, and bring it into the
 /// dialog's view: round the ring both ways (forward after the client is wheeled to its end), in every pass after
 /// the key the focus is that stop's, and once the scroll has landed the stop lies inside the dialog below its
-/// caption (a stop taller than the view, from its top). Stops below and above the view are reached. (The finder and the add-formula dialog are left out: their
-/// folder / function tree keeps a focus of its own, which egui's focus does not hold.)
+/// caption (a stop taller than the view, from its top). Stops below and above the view are reached, the finder's folder
+/// tree and the add-formula dialog's function tree among them (#472).
 #[test]
 fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
     dpi::set(158);
     let tab = |shift: bool| vec![event::key_mod(egui::Key::Tab, if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE })];
     let (mut below, mut above) = (0, 0);
     let mut scrolled: Vec<String> = Vec::new();
+    let mut trees = std::collections::HashSet::new();
     let finder = tempfile::tempdir().unwrap();
     for h in [728.0f32, 560.0, 400.0] {
         for (name, open) in every_dialog() {
             // 400 px only for the dialog that first scrolls there (save as PDF), to keep the test short.
-            if matches!(name, "finder" | "add formula") || (h < 500.0 && name != "save as PDF") {
+            if h < 500.0 && name != "save as PDF" {
                 continue;
             }
             let name = format!("{name} at {h} px");
@@ -159,6 +160,9 @@ fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
                             target = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|t| t.1 + 1 == pass).map(|t| t.0);
                         }
                         let to = target.unwrap_or_else(|| panic!("{at}: Tab moved to no stop"));
+                        if k == 3 && ["finder_tree", "af_tree"].iter().any(|t| to == egui::Id::new(t)) {
+                            trees.insert(to);
+                        }
                         assert_eq!(ctx.memory(|m| m.focused()), Some(to), "{at}: the stop Tab moved to has the focus");
                         let r = ctx.read_response(to).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the stop is not drawn"));
                         let w = win().unwrap().expand(0.5);
@@ -175,7 +179,8 @@ fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
             }
         }
     }
-    for want in ["record parameters", "settings", "quick analysis", "frequency settings", "pair"] {
+    assert_eq!(trees.len(), 2, "both trees were Tabbed into a scrolled view: {scrolled:?}");
+    for want in ["record parameters", "settings", "quick analysis", "frequency settings", "pair", "finder", "add formula"] {
         assert!(scrolled.contains(&format!("{want} at 560 px")), "{want} scrolls at 560 px and was Tabbed: {scrolled:?}");
     }
     assert!(scrolled.contains(&"save as PDF at 400 px".to_string()), "save as PDF scrolls at 400 px and was Tabbed: {scrolled:?}");
@@ -226,7 +231,7 @@ fn there_is_no_help_ui() {
         .collect();
     assert!(app.page_setup_is_up(), "Page Setup is up");
     assert!(texts.iter().any(|t| *t == crate::i18n::tr("btn-cancel")), "its buttons are drawn: {texts:?}");
-    assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Довідка")), "no «Довідка»: {texts:?}");
 }
 
 /// A dialog taller than the work area hangs from its top
