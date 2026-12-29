@@ -1,6 +1,7 @@
 # The diagram windows in one style, display limits, the added time axis (#530–#533, #357)
 
-Status: the layouts are **approved** by the maintainer («Будуй за твоїми лейаутами», 2026-12-29). Milestone 0.11.0.
+Status: **approved** by the maintainer on 2026-12-29 (the layouts: «Будуй за твоїми лейаутами»; the answers for the
+builder: «Так, згоден з усіма рекомендаціями»). Milestone 0.11.0.
 Selecting channels by kind and quantity (#534) needs no design; its issue holds it.
 
 The layouts, drawn for this work: [vector](2026-12-29-diagram-windows/vector.svg),
@@ -172,9 +173,9 @@ differ, the answers hold.
 
 ## Answers for the builder
 
-### Recommended, waiting for the maintainer's word
+### Decided by the maintainer
 
-Built as recommended unless the maintainer says otherwise.
+«Так, згоден з усіма рекомендаціями» (2026-12-29).
 
 1. **A pane docked at the top or bottom** (the frequency diagram is, by default, 200 high): the tables stand beside the
    diagram, not below it. The chart's least height gives way to the room there is.
