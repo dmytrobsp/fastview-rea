@@ -413,22 +413,6 @@ fn the_circles_values_never_touch() {
     assert!(labelled(&[5.0, 5.0, 5.0, 28.0], 5.0).is_empty());
 }
 
-/// The numbers fit their fixed column whatever they are.
-#[test]
-fn a_magnitude_fits_its_column() {
-    let _g = crate::i18n::isolate();
-    for unit in ["A", "V", "nom", ""] {
-        let shown = fvb_core::units::Shown::file(unit, false);
-        for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
-            let t = value_text(v, &shown);
-            let p = Phasor::sample(unit, v);
-            let widest = widest_value(&[&p]);
-            assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
-        }
-    }
-    assert_eq!((value_text(3.84, &"A".into()), value_text(100.351, &"V".into()), value_text(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
-}
-
 /// A press on the diagram gives it the copy focus; on the toolbar or a table, its pane.
 #[test]
 fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {

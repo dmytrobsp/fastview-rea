@@ -1605,6 +1605,17 @@ impl App {
             .collect()
     }
 
+    /// The «Канали» list of diagram `pane`: all, none, and a tick per channel with the `sample` of its line.
+    pub(crate) fn channel_list(&self, pane: PaneId, sample: impl Fn(&DiagChan) -> crate::diagwin::Sample) -> crate::diagwin::droplist::List<DiagCmd> {
+        use crate::diagwin::droplist::{List, Mark, Row};
+        let row = |c: DiagChan| Row::channel(c.name.clone(), Mark::Check(c.on), sample(&c), DiagCmd::ToggleChan(c.idx));
+        List {
+            fixed: vec![Row::command(tr("diag-show-all"), DiagCmd::ShowAll(true)), Row::command(tr("diag-hide-all"), DiagCmd::ShowAll(false))],
+            rows: self.diag_chans(pane).into_iter().map(row).collect(),
+            stay: true,
+        }
+    }
+
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
             MenuKind::Channels => self.channels_entries(m.pane),
@@ -2296,47 +2307,51 @@ impl App {
         diagram.paint(avail, placed);
     }
 
+    /// The frequency diagram `pane` on its printed page and in its copied picture: one panel per shown channel, K + 1 bar
+    /// slots each; bars normalised to the channel's largest bin (bin 0 included), labels in percent of the fundamental (or
+    /// RMS) or absolute. Geometry in device pixels at the print scale `s`.
+    pub fn frequency_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        self.frequency_paint(&Sheet::page(ui), pane);
+    }
+
     /// The frequency diagram on the screen.
     pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let sheet = self.open_sheet(ui, pane);
         self.frequency_paint(&sheet, pane);
     }
 
-    /// The frequency diagram `pane` on its printed page and in its copied picture.
-    pub fn frequency_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        self.frequency_paint(&Sheet::page(ui), pane);
-    }
-
-    /// Frequency diagram: one panel per
-    /// frequency-flagged channel side by side, K + 1 bar slots each; bars
-    /// normalised to the channel's largest bin (bin 0 included), labels
-    /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
-    /// or pan. Geometry in device pixels at the print scale `s`.
     fn frequency_paint(&mut self, sheet: &Sheet, pane: PaneId) {
         let Sheet { full, ref painter, .. } = *sheet;
-        let o = self.opts(pane);
-        let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
         let _ = self.choice_mut(pane);
-        let Some(sh) = self.shown(pane) else { return };
-        let d = sh.d;
-        // NumHarmonics is capped at the Nyquist bin of the window.
-        let k_max = harmonics.min(d.osc.samples_per_cycle().max(2) * periods / 2);
-        let chans = freq_chans(&sh);
+        let Some(r) = self.freq_reading(pane) else { return };
+        let (n, k_max) = (r.chans.len(), r.k_max);
         let s = print_s().unwrap_or(1.0);
-        let si = s as i32;
         let h = (painter.layout_no_wrap("A".into(), font(), FREQ_INK).size().y * s).round() as i32;
         let dev = |v: f32| (v * s).round() as i32;
         let rect = (dev(full.left()), dev(full.top()), dev(full.right()), dev(full.bottom()));
         let on_paper = print_s().is_some();
-        let Some(g) = (if on_paper { dg::freq_geom(rect, si, chans.len(), k_max, h) } else { dg::freq_geom_screen(rect, chans.len(), k_max, h) }) else { return };
+        let Some(g) = (if on_paper { dg::freq_geom(rect, s as i32, n, k_max, h) } else { dg::freq_geom_screen(rect, n, k_max, h) }) else { return };
         // In print the panels tile the page by the screen pane's aspect.
         let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
         let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
-        let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
-        let diagram = FreqPaint { p: painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
+        let tl = if print_look().is_some() { g.print_tiling(n, k_max, screen) } else { g.screen_tiling(n) };
+        let diagram = FreqPaint { p: painter, r, s, g, tl };
         diagram.names();
         diagram.bars();
         diagram.axes();
+    }
+
+    /// What frequency diagram `pane` reads of the active record: for its window and its page. None without a record.
+    pub(crate) fn freq_reading(&self, pane: PaneId) -> Option<FreqReading> {
+        let o = self.opts(pane);
+        let sh = self.shown(pane)?;
+        let d = sh.d;
+        let periods = o.freq_periods.max(1);
+        // The harmonics are capped at the Nyquist bin of the window.
+        let k_max = o.freq_harmonics.min(d.osc.samples_per_cycle().max(2) * periods / 2);
+        let listed = doc_chans(d);
+        let chans = freq_chans(&sh).iter().map(|c| c.read(d, &listed, sh.k.0, periods, k_max)).collect();
+        Some(FreqReading { chans, periods, k_max, percent: o.freq_percent, use_rms: o.freq_use_rms, line_freq: d.osc.line_freq })
     }
 
     // ---- dialogs ----
@@ -3220,17 +3235,96 @@ fn freq_chans<'a>(sh: &Shown<'a>) -> Vec<FreqChan<'a>> {
         .collect()
 }
 
-/// One paint of the frequency diagram: what it shows and its geometry, in device pixels at the print scale `s`.
+impl FreqChan<'_> {
+    /// Its spectrum over `periods` periods that end at sample `pos`. The spectrum and the RMS sum the samples as the
+    /// channel math reads them (times k, each one). `listed`: the record's channels, for its unit.
+    fn read(&self, d: &Doc, listed: &[DChan], pos: usize, periods: usize, k_max: usize) -> Spectrum {
+        use fvb_core::freqcorr::{of, rms_at, OTHER};
+        let (samples, top) = (self.samples, k_max.max(periods));
+        let n = d.osc.period_of(self.own_rate).max(2);
+        let (bins, rms) = match (self.pend, self.file) {
+            (Some(j), _) => (pending_bins(d, j, pos, periods, top), rms_at(pending_corr(d, j), OTHER, samples, pos, n, periods)),
+            (None, file) => {
+                let rms = match file {
+                    Some(ChanKey::Computed(j)) => rms_at(d.computed_corr(j), OTHER, samples, pos, n, periods),
+                    Some(ChanKey::Analog(i)) => rms_at(of(&d.osc).map(|c| c.at_rate(self.own_rate)), i, samples, pos, n, periods),
+                    _ => rms_at(None, 0, samples, pos, n, periods),
+                };
+                (freq_bins(d, samples, file, self.own_rate, pos, periods, top), rms)
+            }
+        };
+        let shown = listed
+            .iter()
+            .find(|c| match (self.pend, self.file) {
+                (Some(j), _) | (None, Some(ChanKey::Computed(j))) => c.computed == Some(j),
+                (None, Some(ChanKey::Analog(i))) => c.analog == Some(i),
+                _ => false,
+            })
+            .map(|c| c.shown.clone())
+            .unwrap_or_default();
+        Spectrum { name: self.name.to_string(), color: self.color, shown, bins, rms, magnitude: freq_magnitude(samples, pos, n, periods) }
+    }
+}
+
+/// A channel's spectrum on the frequency diagram.
+pub(crate) struct Spectrum {
+    pub name: String,
+    pub color: Color32,
+    /// Its unit as the readouts show it.
+    pub shown: fvb_core::units::Shown,
+    /// Bin 0 to the last shown one, and on to the fundamental's.
+    pub bins: Vec<f64>,
+    pub rms: f64,
+    /// The scale of the noise threshold (#93).
+    magnitude: f64,
+}
+
+/// What a frequency diagram shows: one source for its window, its page and its copied picture.
+pub(crate) struct FreqReading {
+    pub chans: Vec<Spectrum>,
+    pub periods: usize,
+    /// The last bin shown.
+    pub k_max: usize,
+    /// The bars' values in percent, not absolute.
+    pub percent: bool,
+    /// The percents are of the RMS, not of the fundamental.
+    pub use_rms: bool,
+    line_freq: f64,
+}
+
+impl FreqReading {
+    /// Channel `c`'s fundamental.
+    pub fn h1(&self, c: &Spectrum) -> f64 {
+        c.bins.get(self.periods).copied().unwrap_or(0.0)
+    }
+
+    /// Bin `k` of channel `c` in percent of the chosen norm. The fundamental in percent of itself reads 100 (#60).
+    pub fn percent_of(&self, c: &Spectrum, k: usize) -> f64 {
+        let norm = if self.use_rms { c.rms } else { self.h1(c) };
+        fvb_core::views::percent_bar_value(c.bins[k], norm, k == self.periods && !self.use_rms, c.magnitude)
+    }
+
+    /// The value at bar `k` of channel `c`.
+    pub fn label(&self, c: &Spectrum, k: usize) -> String {
+        fvb_core::views::freq_label(if self.percent { self.percent_of(c, k) } else { c.bins[k] }).trim().to_string()
+    }
+
+    /// The largest bin shown of channel `c`, which its bars are scaled to; 1 when all are 0.
+    pub fn top(&self, c: &Spectrum) -> f64 {
+        let max = c.bins[..=self.k_max].iter().copied().fold(0.0, f64::max);
+        if max == 0.0 { 1.0 } else { max }
+    }
+
+    /// Bin `k`'s frequency.
+    pub fn hz(&self, k: usize) -> f64 {
+        k as f64 * self.line_freq / self.periods as f64
+    }
+}
+
+/// One paint of the frequency diagram's page: what it shows and its geometry, in device pixels at the print scale `s`.
 struct FreqPaint<'a> {
     p: &'a egui::Painter,
-    d: &'a Doc,
-    chans: Vec<FreqChan<'a>>,
-    /// Cursor 1's sample.
-    pos: usize,
-    periods: usize,
-    k_max: usize,
-    percent: bool,
-    use_rms: bool,
+    r: FreqReading,
     s: f32,
     g: dg::FreqGeom,
     tl: dg::FreqTiling,
@@ -3251,10 +3345,10 @@ impl FreqPaint<'_> {
     /// (with several rows their rects are inverted: none).
     fn names(&self) {
         let (p, g, tl) = (self.p, &self.g, &self.tl);
-        for (pi, ch) in self.chans.iter().enumerate() {
+        for (pi, ch) in self.r.chans.iter().enumerate() {
             let (c, r) = tl.cell(pi);
             let yb = tl.row_bottom(g, r);
-            let name = format!("{}{}", ch.name, if self.percent { ", %" } else { "" });
+            let name = format!("{}{}", ch.name, if self.r.percent { ", %" } else { "" });
             let x0 = tl.swatch_x(g, c, self.width(&name));
             let sw = Rect::from_min_max(self.pt(x0, yb + g.dev(3)), self.pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             p.rect_filled(sw, 0.0, ch.color);
@@ -3263,8 +3357,8 @@ impl FreqPaint<'_> {
             if tl.rows > 1 {
                 continue;
             }
-            for k in 0..=self.k_max {
-                let t = dg::freq_x_label(k as f64 * self.d.osc.line_freq / self.periods as f64);
+            for k in 0..=self.r.k_max {
+                let t = dg::freq_x_label(self.r.hz(k));
                 if self.width(&t) <= tl.slot1 {
                     let l = g.left + tl.label_left(g, c, k);
                     p.text(self.pt(l, g.b - g.px(18)) + Vec2::new(tl.slot1 as f32 / self.s / 2.0, 0.0), egui::Align2::CENTER_TOP, t, font(), FREQ_INK);
@@ -3273,52 +3367,24 @@ impl FreqPaint<'_> {
         }
     }
 
-    /// A channel's bins and the norm its percents are of. The spectrum and the norm sum the samples as the channel math
-    /// reads them (times k, each one).
-    fn spectrum(&self, ch: &FreqChan) -> (Vec<f64>, f64) {
-        let (d, pos, periods, samples) = (self.d, self.pos, self.periods, ch.samples);
-        let bins = self.k_max.max(periods);
-        let n = d.osc.period_of(ch.own_rate).max(2);
-        let sp: Vec<f64> = match ch.pend {
-            Some(j) => pending_bins(d, j, pos, periods, bins),
-            None => freq_bins(d, samples, ch.file, ch.own_rate, pos, periods, bins),
-        };
-        let norm = if self.use_rms {
-            match (ch.pend, ch.file) {
-                (Some(j), _) => fvb_core::freqcorr::rms_at(pending_corr(d, j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
-                (None, Some(ChanKey::Computed(j))) => fvb_core::freqcorr::rms_at(d.computed_corr(j), fvb_core::freqcorr::OTHER, samples, pos, n, periods),
-                (None, Some(ChanKey::Analog(i))) => fvb_core::freqcorr::rms_at(fvb_core::freqcorr::of(&d.osc).map(|c| c.at_rate(ch.own_rate)), i, samples, pos, n, periods),
-                _ => fvb_core::freqcorr::rms_at(None, 0, samples, pos, n, periods),
-            }
-        } else {
-            sp.get(periods).copied().unwrap_or(0.0)
-        };
-        (sp, norm)
-    }
-
     /// Pass 2: the bars and their value labels.
     fn bars(&self) {
         let (g, tl) = (&self.g, &self.tl);
         if g.plot_h() - g.px(30) - g.h <= 0 {
             return;
         }
-        for (pi, ch) in self.chans.iter().enumerate() {
+        for (pi, ch) in self.r.chans.iter().enumerate() {
             let (c, r) = tl.cell(pi);
             let (row_top, yb) = (g.top + r * tl.row_h, tl.row_bottom(g, r));
-            let (sp, norm) = self.spectrum(ch);
-            let max = sp[..=self.k_max].iter().copied().fold(0.0, f64::max);
-            let max = if max == 0.0 { 1.0 } else { max };
-            let magnitude = freq_magnitude(ch.samples, self.pos, self.d.osc.period_of(ch.own_rate).max(2), self.periods);
-            for (k, &v) in sp[..=self.k_max].iter().enumerate() {
+            let max = self.r.top(ch);
+            for (k, &v) in ch.bins[..=self.r.k_max].iter().enumerate() {
                 let t = tl.bar_offset(g, v, max);
                 let sl = g.left + tl.slot_left(g, c, k);
                 let bl = sl + tl.inset;
                 if v != 0.0 {
                     self.bar(bl, row_top + g.px(12) + g.h + t, yb - g.px(18), ch.color);
                 }
-                // The fundamental's own bar reads 100 (an improvement, #60); `use_rms` has its own norm.
-                let val = if self.percent { fvb_core::views::percent_bar_value(v, norm, k == self.periods && !self.use_rms, magnitude) } else { v };
-                self.bar_label(fvb_core::views::freq_label(val).trim().to_string(), (sl, bl), row_top, t);
+                self.bar_label(self.r.label(ch, k), (sl, bl), row_top, t);
             }
         }
     }
@@ -3377,7 +3443,7 @@ impl FreqPaint<'_> {
             Some(s) => dev_pen(s / 2.0, Color32::from_rgb(50, 50, 50)),
             None => stroke(dline(1.0), AXES),
         };
-        for c in 0..self.chans.len() as i32 {
+        for c in 0..self.r.chans.len() as i32 {
             let x = g.left + g.px(9) + c * tl.panel_w;
             self.p.px_segment([self.pt(x, g.top + g.px(12) + g.h), self.pt(x, g.bottom - g.px(6) - 1)], axis);
         }
