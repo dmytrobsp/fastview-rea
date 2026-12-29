@@ -964,6 +964,11 @@ dw-direction-tip = Every arrow as long as the circle's radius
 # The tables of the vector diagram.
 dw-currents = Currents
 dw-voltages = Voltages
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Characteristics
+dw-chars-tip = The characteristics' panel beside the diagram
+dw-chars-no-room = No room for the characteristics' panel: make the diagram wider
+dw-reload = Reload
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup

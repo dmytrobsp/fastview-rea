@@ -92,6 +92,8 @@ pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (St
 pub(crate) enum Piece<'a> {
     /// Words, in Inter; the numbers among them («В1», «% від H1») in Roboto Mono.
     Words(&'a str),
+    /// Words that stand out, in the semibold Inter; the numbers in Roboto Mono Bold.
+    Strong(&'a str),
     /// A channel's name, in Roboto Mono Bold.
     Name(&'a str),
 }
@@ -103,6 +105,11 @@ pub(crate) fn label(ctx: &egui::Context, pieces: &[Piece], size: f32, color: Col
     for p in pieces {
         match *p {
             Piece::Name(t) => add(t, mono_bold(ctx, size)),
+            Piece::Strong(t) => {
+                for (number, run) in number_runs(t) {
+                    add(run, if number { mono_bold(ctx, size) } else { bold_id(ctx, size) });
+                }
+            }
             Piece::Words(t) => {
                 for (number, run) in number_runs(t) {
                     add(run, if number { FontId::monospace(size) } else { FontId::proportional(size) });
@@ -157,6 +164,9 @@ mod tests {
         let faces: Vec<String> = g.job.sections.iter().map(|s| format!("{:?}", s.format.font_id.family)).collect();
         assert_eq!(g.job.text, "Візир: В1 IA Л-1");
         assert_eq!(faces, ["Proportional", "Monospace", "Proportional", "Name(\"mono-bold\")"]);
+        let g = label(&ctx, &[Piece::Strong("Захист, 1 ступінь")], 12.0, Color32::BLACK);
+        let faces: Vec<String> = g.job.sections.iter().map(|s| format!("{:?}", s.format.font_id.family)).collect();
+        assert_eq!(faces, ["Name(\"bold\")", "Name(\"mono-bold\")", "Name(\"bold\")"]);
         // A bare context has no named face.
         let bare = egui::Context::default();
         let _ = bare.run(Default::default(), |ctx| {

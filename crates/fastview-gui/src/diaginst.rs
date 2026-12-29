@@ -744,6 +744,7 @@ impl App {
         for m in [&mut self.geo.dock_rects, &mut self.geo.dock_areas, &mut self.geo.dock_strips, &mut self.geo.dock_dividers] {
             m.renumber(gone);
         }
+        self.geo.grown.renumber(gone);
         self.dock.divider_drag.renumber(gone);
         self.geo.slid_ranges.renumber(gone);
         // The auto-hide strips' hits are the last frame's, laid out again by the next: none until then.
@@ -1251,25 +1252,16 @@ mod tests {
         assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "kept by the refresh");
     }
 
-    /// #426: a diagram's grid keeps its own height when its number changes (its egui state is keyed by the diagram,
+    /// #426: a diagram's grid keeps its rows' state when its number changes (its egui state is keyed by the diagram,
     /// not its number).
     #[test]
     fn a_renumbered_diagram_keeps_its_grid() {
-        use egui::containers::panel::PanelState;
         let ctx = egui::Context::default();
         let (mut app, c2) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let c3 = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
-        for (p, h) in [(c2, 90.0), (c3, 130.0)] {
-            let id = crate::views::char_grid_id(app.insts[p].uid);
-            let mut st = PanelState::load(&ctx, id).expect("its grid");
-            st.rect.max.y = st.rect.min.y + h;
-            ctx.data_mut(|d| d.insert_persisted(id, st));
-        }
-        frames(&mut app, &ctx, 2);
-        let grid = |app: &App, p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
         // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c3).block_idx = b;
@@ -1286,8 +1278,9 @@ mod tests {
         };
         let open = count(&mut app);
         let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
-        for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
-            // The expand box, then the group's name.
+        let r = crate::diagwin::chars::places(g, false, 0).1;
+        for at in [Pos2::new(r.left() + 6.0, r.center().y), Pos2::new(r.left() + 60.0, r.center().y)] {
+            // The chevron, then the group's name.
             let ev = |pressed| event::primary(at, pressed);
             frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
             frame_with(&mut app, &ctx, vec![ev(false)]);
@@ -1296,13 +1289,12 @@ mod tests {
         let collapsed = count(&mut app);
         assert!(collapsed < open, "the group collapsed: {open} → {collapsed}");
         let u3 = app.insts[c3].uid;
-        let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::views::char_grid_id(app.insts[p].uid).with("fv_grid_sel")));
+        let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::widgets::property_grid::grid_id(app.insts[p].uid).with("fv_grid_sel")));
         let selected = sel(&app, c3);
         assert!(selected.is_some(), "a row selected");
         app.remove_diagram(c2);
         frames(&mut app, &ctx, 2);
         assert_eq!(app.insts[c2].uid, u3);
-        assert_eq!(grid(&app, c2), 130.0, "the former №3's own height");
         assert_eq!(count(&mut app), collapsed, "its group still collapsed");
         assert_eq!(sel(&app, c2), selected, "its row still selected");
     }
@@ -1576,31 +1568,6 @@ mod tests {
         assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
     }
 
-    /// Review of #156, Important 1: only the first diagram writes the type's stored grid height; a copy's grid
-    /// keeps its own height under its own panel, and frames without a change save nothing.
-    #[test]
-    fn only_the_first_diagram_stores_the_grid_height() {
-        use egui::containers::panel::PanelState;
-        let key = "Circle Diagram\\Properties Height";
-        let ctx = egui::Context::default();
-        let (mut app, c) = two_circles(&ctx);
-        app.persist = true;
-        app.store.view.insert(key.into(), "200".into());
-        frames(&mut app, &ctx, 2);
-        // The copy's splitter dragged up: its grid 120 px.
-        let id = crate::views::char_grid_id(app.insts[c].uid);
-        let mut st = PanelState::load(&ctx, id).expect("the copy's grid");
-        st.rect.max.y = st.rect.min.y + 120.0;
-        ctx.data_mut(|d| d.insert_persisted(id, st));
-        frames(&mut app, &ctx, 1);
-        let saves = crate::persist::SAVES.with(std::cell::Cell::get);
-        frames(&mut app, &ctx, 3);
-        let grid = |p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
-        assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
-        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
-    }
-
     /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
     /// record's flags: a vector copy drops a channel that fails the vector test, a circle copy one not of an Ohm / VA
     /// unit.
@@ -1677,6 +1644,7 @@ mod tests {
     fn a_click_in_a_copys_grid_leaves_the_record_alone() {
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c).block_idx = b;
         app.ensure_block_state(c);
@@ -1684,8 +1652,9 @@ mod tests {
         app.docs[0].set.modified = false;
         let tree = app.docs[0].set.tree.clone();
         let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
-        // The first group row: «Тип блоку»'s 17 px row, then its middle, in the value part.
-        let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
+        // The first characteristic's check box.
+        let r = crate::diagwin::chars::places(grid, false, 0).1;
+        let at = Pos2::new(r.left() + 25.0, r.center().y);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);
         let before = vis(&app);
         let ev = |pressed| event::primary(at, pressed);

@@ -225,6 +225,62 @@ pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
     size.min((span - room).max(floor)).min(size.max(floor))
 }
 
+/// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take
+/// (points at 100 %).
+pub const CHARS_W: f32 = 300.0;
+pub const CHARS_LEAST: f32 = 180.0;
+pub const PLANE_LEAST_W: f32 = 240.0;
+
+/// How a group at the left or right edge grows for the characteristics' panel of the plane in front ([`CHARS_W`]). Its
+/// own size, the base, is what is stored and dragged; the growth is worked out anew in every pass and stored nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Growth {
+    /// What it would grow by; 0 for a group that does not.
+    pub want: f32,
+    /// The widest it grows to: the documents and the blocks after it keep theirs.
+    pub room: f32,
+}
+
+impl Growth {
+    /// The growth of a plane's group that may become `room` wide. None where even that has no room for the panel and the
+    /// plane.
+    pub fn in_room(room: f32) -> Growth {
+        let s = crate::dpi::s;
+        if room < s(PLANE_LEAST_W) + s(CHARS_LEAST) {
+            return Growth::default();
+        }
+        Growth { want: s(CHARS_W), room }
+    }
+
+    /// The size shown for the size `base`.
+    pub fn total(&self, base: f32) -> f32 {
+        base.max((base + self.want).min(self.room))
+    }
+
+    /// The base after a drag of the divider that gives the group `size` in all; it was `base`. [`Self::total`] of it is
+    /// `size` again, except that the plane keeps its least width beside a panel of the full one, so a group pulled
+    /// narrower stops there.
+    pub fn dragged(&self, size: f32, base: f32) -> f32 {
+        if self.want == 0.0 || size > self.room {
+            return size;
+        }
+        if size == self.total(base) {
+            return base;
+        }
+        let least = crate::dpi::s(PLANE_LEAST_W).min(self.room - self.want).min(base);
+        (size - self.want).max(least)
+    }
+}
+
+/// What a docked or slid-out group's width holds of a [`Growth`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Grown {
+    /// What it has grown by in this pass.
+    pub now: f32,
+    /// What it grows by with the characteristics shown.
+    pub shown: f32,
+}
+
 /// Swap two tabs of a strip's order.
 pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
     if let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) {

@@ -966,6 +966,11 @@ dw-direction-tip = Усі стрілки однакової довжини, до
 # The tables of the vector diagram.
 dw-currents = Струми
 dw-voltages = Напруги
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Характеристики
+dw-chars-tip = Панель характеристик збоку від діаграми
+dw-chars-no-room = Для панелі характеристик замало місця: розширте діаграму
+dw-reload = Оновити
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Налаштування каналів

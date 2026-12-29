@@ -47,6 +47,23 @@ pub(crate) fn visor(p: &egui::Painter, r: Rect, c: Color32, which: u8, enabled: 
     }
 }
 
+/// «Характеристики»: a window with a panel at its right.
+pub(crate) fn side_panel(p: &egui::Painter, r: Rect, c: Color32) {
+    p.rect_stroke(Rect::from_min_max(at(r, 1.2, 2.2), at(r, 14.8, 13.8)), 2.0 * crate::dpi::k(), pen(1.4, c));
+    p.rect_filled(Rect::from_min_max(at(r, 9.5, 4.5), at(r, 12.5, 11.5)), 0.5 * crate::dpi::k(), c);
+}
+
+/// «Оновити»: a turning arrow.
+pub(crate) fn reload(p: &egui::Painter, r: Rect, c: Color32) {
+    // Clockwise from the right to the upper right, open where its head is.
+    let arc = (0..=24).map(|k| {
+        let a = (k as f32 / 24.0) * 5.35;
+        at(r, 8.0 + 5.7 * a.cos(), 8.0 + 5.7 * a.sin())
+    });
+    p.add(egui::Shape::line(arc.collect(), pen(1.5, c)));
+    tri(p, r, [(14.4, 5.6), (9.4, 5.2), (13.2, 0.9)], c);
+}
+
 /// «Значення»: a number.
 pub(crate) fn values(p: &egui::Painter, r: Rect, c: Color32) {
     p.text(r.center(), egui::Align2::CENTER_CENTER, "12", egui::FontId::monospace(crate::dpi::font(13.5)), c);

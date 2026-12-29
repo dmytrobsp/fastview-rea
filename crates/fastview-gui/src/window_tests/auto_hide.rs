@@ -590,6 +590,7 @@ fn presses_in_a_slid_out_pane_stay_in_it() {
     use docking::{Edge, Spot};
     // Out, the circle diagram in front: its property grid.
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(3);
     let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();

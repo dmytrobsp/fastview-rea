@@ -8,7 +8,8 @@
 //! - `droplist`: the list a button drops: fixed commands, then rows that scroll;
 //! - `table`: tables of whole rows under a header, sharing a height;
 //! - `names`: where the channels' names stand so that they do not cover each other;
-//! - `icons`: the toolbar's pictures.
+//! - `icons`: the toolbar's pictures;
+//! - `chars`: the characteristics' panel of the circle and the differential diagram.
 //!
 //! A diagram floating inside the main window (where outside windows are not made: Linux, macOS) opens at its create size,
 //! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
@@ -21,6 +22,7 @@
 //! menu closes it too. After drawing, `App::diag_frame` tells the rest of the program where the parts are: the channel
 //! drops, the copy focus and the copied picture's size ([`crate::diaginst::DiagramInst::content`]).
 
+pub(crate) mod chars;
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
@@ -221,6 +223,8 @@ pub(crate) enum Act {
     /// Drops that list, or closes it.
     List(ListId),
     Cmd(DiagCmd),
+    /// Shows or hides the characteristics beside a docked plane.
+    Characteristics,
 }
 
 /// The window of a diagram pulled out of the main one for the first time: its outer corner at `corner` and its client
@@ -268,6 +272,10 @@ impl App {
         match bar.clicked {
             None => {}
             Some((Act::Cmd(c), r)) => self.diag_cmd(p, c, r.left_bottom()),
+            Some((Act::Characteristics, _)) => {
+                self.toggle_chars();
+                ctx.request_repaint();
+            }
             // The button of the open list closes it; the press alone does not (`droplist::show`), so press and release in
             // one pass do the same as in two.
             Some((Act::List(id), _)) if self.open_list(p) == Some(id) => self.diag.menu = None,
@@ -284,7 +292,7 @@ impl App {
 
     /// Tells the program where the parts of diagram `p`'s window are, once they are drawn: `bar` the toolbar, `content`
     /// all under it, `diagram` the diagram alone. A press on the diagram gives it the copy focus (`pane_canvas`), a press
-    /// on the toolbar or a table gives it to the pane.
+    /// on the toolbar or a table gives it to the pane, one on the characteristics to their grid (`pane_grid`).
     pub(crate) fn diag_frame(&mut self, ui: &egui::Ui, p: PaneId, bar: Rect, content: Rect, diagram: Rect) {
         self.geo.pane_canvas.push((p, diagram));
         let i = &mut self.insts[p];
@@ -293,7 +301,8 @@ impl App {
             return;
         }
         let Some(at) = ui.input(|i| if i.pointer.any_pressed() { crate::widgets::input::press_pos(i) } else { None }) else { return };
-        if bar.union(content).contains(at) && !diagram.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
+        let on_grid = self.geo.pane_grid.iter().any(|(q, r)| *q == p && r.contains(at));
+        if bar.union(content).contains(at) && !diagram.contains(at) && !on_grid && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
             self.chrome.copy_focus = CopyFocus::Pane(self.dock.docks.host(p));
         }
     }

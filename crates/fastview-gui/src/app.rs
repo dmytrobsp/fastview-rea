@@ -3068,6 +3068,7 @@ impl App {
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
         self.apply_stored_area_scale();
+        self.apply_stored_chars();
         self.restore_workspace();
         for p in self.plane_panes() {
             let c = self.plane_mut(p);

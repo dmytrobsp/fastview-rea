@@ -331,6 +331,8 @@ pub struct DiagState {
     pub serial: u64,
     /// A press that dismissed a menu is swallowed until the buttons are up.
     pub menu_eat: bool,
+    /// The characteristics stand beside the docked planes (`diagwin::chars`); hidden as the program first starts.
+    pub chars_shown: bool,
     pub pair_dlg: Option<PairDialog>,
     pub freq_dlg: Option<FreqDialog>,
 }

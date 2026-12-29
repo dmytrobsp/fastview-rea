@@ -11,7 +11,7 @@ use std::path::PathBuf;
 pub struct Store {
     /// The program-wide view settings, under `Section/Key` names: `View/AreaScale`, the recent files (`MRU/<n>`), the
     /// workspace (`Workspace/…`), the print setup (`Print Parameters/…`), the file finder's (`FileFinder/…`), the
-    /// diagrams' property heights (`<Diagram>\Properties Height`) and `ChannelsDialog/Formatting`. A record's own
+    /// planes' characteristics shown or not (`Diagrams/CharacteristicsShown`) and `ChannelsDialog/Formatting`. A record's own
     /// view (XScale, YAnalogSize, RulerState, Sells, PanelWidth) is in its `.set`, not here.
     pub view: HashMap<String, String>,
     /// `Settings Parameters`: Dst folder,
@@ -79,9 +79,11 @@ impl Store {
     }
 
     /// Keys no longer used: dropped after a load, so the next save does not write them back (the `ApplicationLook`
-    /// of the removed looks).
+    /// of the removed looks; the heights of the property grids that stood over the planes).
     pub fn drop_retired(&mut self) {
-        self.view.remove("ApplicationLook");
+        for k in ["ApplicationLook", "Circle Diagram\\Properties Height", "Diff Diagram\\Properties Height"] {
+            self.view.remove(k);
+        }
     }
 
     pub fn serialize(&self) -> String {
@@ -137,15 +139,17 @@ thread_local! {
 mod tests {
     use super::*;
 
-    /// The retired `ApplicationLook` of the old looks is ignored when read and not written back.
+    /// The retired `ApplicationLook` of the old looks and the grids' heights are ignored when read and not written back.
     #[test]
-    fn the_retired_application_look_is_dropped() {
+    fn the_retired_keys_are_dropped() {
         let mut st = Store::parse("view	ApplicationLook	215
+view	Circle Diagram\\Properties Height	450
+view	Diff Diagram\\Properties Height	120
 view	YAnalogSize	121
 ");
         assert!(st.serialize().contains("ApplicationLook"), "parsed like any key");
         st.drop_retired();
-        assert!(!st.serialize().contains("ApplicationLook"));
+        assert!(!st.serialize().contains("ApplicationLook") && !st.serialize().contains("Properties Height"));
         assert!(st.serialize().contains("YAnalogSize"));
     }
 
