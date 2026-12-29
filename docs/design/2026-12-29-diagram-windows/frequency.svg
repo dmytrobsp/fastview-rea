@@ -1,0 +1,1021 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1580" height="1284" viewBox="0 0 1580 1284">
+<title>CASTOR: frequency diagram</title>
+<g id="artboard">
+<rect x="0" y="0" width="1580" height="1284" fill="#F1F3F6"/>
+<text x="40" y="28" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Частотна діаграма · окреме вікно</text>
+<text x="1180" y="28" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Закріплена панель</text>
+<text x="40" y="828" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Випадаючі списки замість контекстного меню та вікна «Налаштування»</text>
+<text x="840" y="828" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Усі кнопки</text>
+</g>
+<g id="window">
+<g id="window_frame">
+<rect x="40" y="44" width="1080" height="720" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="title_bar">
+<g id="program_icon">
+<path d="M54 72 L63 57 L72 72" fill="none" stroke="#1E3A8A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M53 66 Q63 59 73 66" fill="none" stroke="#16A34A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="84" y="69.5" font-family="Inter" font-weight="600" font-size="14" fill="#1B1F24">Частотна діаграма</text>
+<g id="window_buttons">
+<line x1="1004" y1="64" x2="1016" y2="64" stroke="#1B1F24" stroke-width="1.4"/>
+<rect x="1050" y="59" width="10" height="10" fill="none" stroke="#1B1F24" stroke-width="1.4"/>
+<path d="M1093 59 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="84" x2="1120" y2="84" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="toolbar">
+<g id="button_channels">
+<rect x="52.5" y="94.5" width="101.37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels">
+<circle cx="62" cy="103" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="103" x2="75" y2="103" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="62" cy="108" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="108" x2="75" y2="108" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="62" cy="113" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="113" x2="75" y2="113" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<text x="83" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M139.37 106.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_visor">
+<rect x="162.87" y="94.5" width="112.22" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visor">
+<line x1="178.37" y1="102" x2="178.37" y2="114" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="175.37" y1="102" x2="181.37" y2="102" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="175.37" y1="114" x2="181.37" y2="114" stroke="#DC2626" stroke-width="1.6"/>
+</g>
+<text x="193.37" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візир: В<tspan font-family="Roboto Mono">1</tspan></text>
+<path d="M260.6 106.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_percent">
+<rect x="284.1" y="94.5" width="176.21" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_percent">
+<text x="299.6" y="113" font-family="Roboto Mono" font-weight="500" font-size="14" fill="#3B4350" text-anchor="middle">%</text>
+</g>
+<text x="314.6" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Значення: % від H<tspan font-family="Roboto Mono">1</tspan></text>
+<path d="M445.81 106.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="472.81" y1="96" x2="472.81" y2="120" stroke="#B3B3B3" stroke-width="1"/>
+<g id="stepper_periods">
+<rect x="485.31" y="94.5" width="107.51" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="493.81" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Періодів</text>
+<text x="568.32" y="112.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">1</text>
+<line x1="576.32" y1="95" x2="576.32" y2="121" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M581.32 105 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M581.32 111 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="stepper_harmonics">
+<rect x="601.82" y="94.5" width="111.19" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="610.32" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Гармонік</text>
+<text x="688.5" y="112.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">10</text>
+<line x1="696.5" y1="95" x2="696.5" y2="121" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M701.5 105 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M701.5 111 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="132" x2="1120" y2="132" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="spectra">
+<g id="spectrum_IA_L-1">
+<rect x="56.5" y="148.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<rect x="68" y="159" width="11" height="11" rx="2" ry="2" fill="#B7860B"/>
+<text x="86" y="169" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IA Л-1</text>
+<text x="380.22" y="169" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid">
+<line x1="68" y1="255" x2="392" y2="255" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="68" y1="194" x2="392" y2="194" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars">
+<rect x="73.6" y="300.87" width="18.26" height="15.13" fill="#B7860B"/>
+<rect x="70.23" y="288.87" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="82.73" y="296.87" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">12.4</text>
+<rect x="103.05" y="194" width="18.26" height="122" fill="#B7860B"/>
+<rect x="102.68" y="182" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="112.18" y="190" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="132.51" y="293.55" width="18.26" height="22.45" fill="#B7860B"/>
+<rect x="129.13" y="281.55" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="141.64" y="289.55" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">18.4</text>
+<rect x="161.96" y="304.78" width="18.26" height="11.22" fill="#B7860B"/>
+<rect x="161.59" y="292.78" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="171.09" y="300.78" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">9.2</text>
+<rect x="191.41" y="309.78" width="18.26" height="6.22" fill="#B7860B"/>
+<rect x="191.04" y="297.78" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="200.55" y="305.78" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">5.1</text>
+<rect x="220.87" y="311.36" width="18.26" height="4.64" fill="#B7860B"/>
+<rect x="220.5" y="299.36" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="230" y="307.36" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">3.8</text>
+<rect x="250.32" y="313.68" width="18.26" height="2.32" fill="#B7860B"/>
+<rect x="249.95" y="301.68" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="259.45" y="309.68" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.9</text>
+<rect x="279.78" y="314.29" width="18.26" height="1.71" fill="#B7860B"/>
+<rect x="279.41" y="302.29" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="288.91" y="310.29" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.4</text>
+<rect x="309.23" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="308.86" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="318.36" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.8</text>
+<rect x="338.69" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="338.32" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="347.82" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.6</text>
+<rect x="368.14" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="367.77" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="377.27" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+</g>
+<line x1="68" y1="316" x2="392" y2="316" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies">
+<text x="82.73" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="112.18" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="141.64" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="171.09" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="200.55" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="230" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="259.45" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="288.91" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="318.36" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="347.82" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="377.27" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_IB_L-1">
+<rect x="56.5" y="352.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="68" y="363" width="11" height="11" rx="2" ry="2" fill="#15803D"/>
+<text x="86" y="373" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IB Л-1</text>
+<text x="380.22" y="373" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_2">
+<line x1="68" y1="459" x2="392" y2="459" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="68" y1="398" x2="392" y2="398" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_2">
+<rect x="73.6" y="510.12" width="18.26" height="9.88" fill="#15803D"/>
+<rect x="73.23" y="498.12" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="82.73" y="506.12" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">8.1</text>
+<rect x="103.05" y="398" width="18.26" height="122" fill="#15803D"/>
+<rect x="102.68" y="386" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="112.18" y="394" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="132.51" y="502.07" width="18.26" height="17.93" fill="#15803D"/>
+<rect x="129.13" y="490.07" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="141.64" y="498.07" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">14.7</text>
+<rect x="161.96" y="510.85" width="18.26" height="9.15" fill="#15803D"/>
+<rect x="161.59" y="498.85" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="171.09" y="506.85" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">7.5</text>
+<rect x="191.41" y="514.88" width="18.26" height="5.12" fill="#15803D"/>
+<rect x="191.04" y="502.88" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="200.55" y="510.88" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">4.2</text>
+<rect x="220.87" y="514.63" width="18.26" height="5.37" fill="#15803D"/>
+<rect x="220.5" y="502.63" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="230" y="510.63" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">4.4</text>
+<rect x="250.32" y="518.05" width="18.26" height="1.95" fill="#15803D"/>
+<rect x="249.95" y="506.05" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="259.45" y="514.05" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.6</text>
+<rect x="279.78" y="518.54" width="18.26" height="1.46" fill="#15803D"/>
+<rect x="279.41" y="506.54" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="288.91" y="514.54" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.2</text>
+<rect x="309.23" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="308.86" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="318.36" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.7</text>
+<rect x="338.69" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="338.32" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="347.82" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.5</text>
+<rect x="368.14" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="367.77" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="377.27" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.3</text>
+</g>
+<line x1="68" y1="520" x2="392" y2="520" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_2">
+<text x="82.73" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="112.18" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="141.64" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="171.09" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="200.55" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="230" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="259.45" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="288.91" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="318.36" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="347.82" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="377.27" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_IC_L-1">
+<rect x="56.5" y="556.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="68" y="567" width="11" height="11" rx="2" ry="2" fill="#DC2626"/>
+<text x="86" y="577" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IC Л-1</text>
+<text x="380.22" y="577" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_3">
+<line x1="68" y1="663" x2="392" y2="663" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="68" y1="602" x2="392" y2="602" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_3">
+<rect x="73.6" y="700.09" width="18.26" height="23.91" fill="#DC2626"/>
+<rect x="70.23" y="688.09" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="82.73" y="696.09" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">19.6</text>
+<rect x="103.05" y="602" width="18.26" height="122" fill="#DC2626"/>
+<rect x="102.68" y="590" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="112.18" y="598" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="132.51" y="696.79" width="18.26" height="27.21" fill="#DC2626"/>
+<rect x="129.13" y="684.79" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="141.64" y="692.79" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">22.3</text>
+<rect x="161.96" y="709.6" width="18.26" height="14.4" fill="#DC2626"/>
+<rect x="158.59" y="697.6" width="25" height="9.5" fill="#FFFFFF"/>
+<text x="171.09" y="705.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">11.8</text>
+<rect x="191.41" y="716.19" width="18.26" height="7.81" fill="#DC2626"/>
+<rect x="191.04" y="704.19" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="200.55" y="712.19" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">6.4</text>
+<rect x="220.87" y="720.22" width="18.26" height="3.78" fill="#DC2626"/>
+<rect x="220.5" y="708.22" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="230" y="716.22" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">3.1</text>
+<rect x="250.32" y="721.32" width="18.26" height="2.68" fill="#DC2626"/>
+<rect x="249.95" y="709.32" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="259.45" y="717.32" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">2.2</text>
+<rect x="279.78" y="722.17" width="18.26" height="1.83" fill="#DC2626"/>
+<rect x="279.41" y="710.17" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="288.91" y="718.17" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.5</text>
+<rect x="309.23" y="722.9" width="18.26" height="1.1" fill="#DC2626"/>
+<rect x="308.86" y="710.9" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="318.36" y="718.9" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.9</text>
+<rect x="338.69" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="338.32" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="347.82" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.7</text>
+<rect x="368.14" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="367.77" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="377.27" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.5</text>
+</g>
+<line x1="68" y1="724" x2="392" y2="724" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_3">
+<text x="82.73" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="112.18" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="141.64" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="171.09" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="200.55" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="230" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="259.45" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="288.91" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="318.36" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="347.82" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="377.27" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_UA_SSh-1">
+<rect x="416.5" y="148.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="428" y="159" width="11" height="11" rx="2" ry="2" fill="#B7860B"/>
+<text x="446" y="169" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UA СШ-1</text>
+<text x="740.22" y="169" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_4">
+<line x1="428" y1="255" x2="752" y2="255" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="428" y1="194" x2="752" y2="194" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_4">
+<rect x="433.6" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="433.23" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="442.73" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.3</text>
+<rect x="463.05" y="194" width="18.26" height="122" fill="#B7860B"/>
+<rect x="462.68" y="182" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="472.18" y="190" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="492.51" y="314.9" width="18.26" height="1.1" fill="#B7860B"/>
+<rect x="492.13" y="302.9" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="501.64" y="310.9" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.9</text>
+<rect x="521.96" y="313.44" width="18.26" height="2.56" fill="#B7860B"/>
+<rect x="521.59" y="301.44" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="531.09" y="309.44" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">2.1</text>
+<rect x="551.41" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="551.04" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="560.55" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+<rect x="580.87" y="312.1" width="18.26" height="3.9" fill="#B7860B"/>
+<rect x="580.5" y="300.1" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="590" y="308.1" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">3.2</text>
+<rect x="610.32" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="609.95" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="619.45" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.2</text>
+<rect x="639.78" y="313.8" width="18.26" height="2.2" fill="#B7860B"/>
+<rect x="639.41" y="301.8" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="648.91" y="309.8" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.8</text>
+<rect x="669.23" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="668.86" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="678.36" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.1</text>
+<rect x="698.69" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="698.32" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="707.82" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+<rect x="728.14" y="315" width="18.26" height="1" fill="#B7860B"/>
+<rect x="727.77" y="303" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="737.27" y="311" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.1</text>
+</g>
+<line x1="428" y1="316" x2="752" y2="316" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_4">
+<text x="442.73" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="472.18" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="501.64" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="531.09" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="560.55" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="590" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="619.45" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="648.91" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="678.36" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="707.82" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="737.27" y="330" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_UB_SSh-1">
+<rect x="416.5" y="352.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="428" y="363" width="11" height="11" rx="2" ry="2" fill="#15803D"/>
+<text x="446" y="373" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UB СШ-1</text>
+<text x="740.22" y="373" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_5">
+<line x1="428" y1="459" x2="752" y2="459" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="428" y1="398" x2="752" y2="398" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_5">
+<rect x="433.6" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="433.23" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="442.73" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.2</text>
+<rect x="463.05" y="398" width="18.26" height="122" fill="#15803D"/>
+<rect x="462.68" y="386" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="472.18" y="394" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="492.51" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="492.13" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="501.64" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.8</text>
+<rect x="521.96" y="517.07" width="18.26" height="2.93" fill="#15803D"/>
+<rect x="521.59" y="505.07" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="531.09" y="513.07" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">2.4</text>
+<rect x="551.41" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="551.04" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="560.55" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.3</text>
+<rect x="580.87" y="516.34" width="18.26" height="3.66" fill="#15803D"/>
+<rect x="580.5" y="504.34" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="590" y="512.34" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">3.0</text>
+<rect x="610.32" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="609.95" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="619.45" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.2</text>
+<rect x="639.78" y="518.05" width="18.26" height="1.95" fill="#15803D"/>
+<rect x="639.41" y="506.05" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="648.91" y="514.05" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.6</text>
+<rect x="669.23" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="668.86" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="678.36" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.1</text>
+<rect x="698.69" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="698.32" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="707.82" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.3</text>
+<rect x="728.14" y="519" width="18.26" height="1" fill="#15803D"/>
+<rect x="727.77" y="507" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="737.27" y="515" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.1</text>
+</g>
+<line x1="428" y1="520" x2="752" y2="520" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_5">
+<text x="442.73" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="472.18" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="501.64" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="531.09" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="560.55" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="590" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="619.45" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="648.91" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="678.36" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="707.82" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="737.27" y="534" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_UC_SSh-1">
+<rect x="416.5" y="556.5" width="347" height="191" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="428" y="567" width="11" height="11" rx="2" ry="2" fill="#DC2626"/>
+<text x="446" y="577" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UC СШ-1</text>
+<text x="740.22" y="577" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_6">
+<line x1="428" y1="663" x2="752" y2="663" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="428" y1="602" x2="752" y2="602" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_6">
+<rect x="433.6" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="433.23" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="442.73" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+<rect x="463.05" y="602" width="18.26" height="122" fill="#DC2626"/>
+<rect x="462.68" y="590" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="472.18" y="598" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="492.51" y="722.66" width="18.26" height="1.34" fill="#DC2626"/>
+<rect x="492.13" y="710.66" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="501.64" y="718.66" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.1</text>
+<rect x="521.96" y="721.68" width="18.26" height="2.32" fill="#DC2626"/>
+<rect x="521.59" y="709.68" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="531.09" y="717.68" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.9</text>
+<rect x="551.41" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="551.04" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="560.55" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+<rect x="580.87" y="719.85" width="18.26" height="4.15" fill="#DC2626"/>
+<rect x="580.5" y="707.85" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="590" y="715.85" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">3.4</text>
+<rect x="610.32" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="609.95" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="619.45" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.3</text>
+<rect x="639.78" y="721.68" width="18.26" height="2.32" fill="#DC2626"/>
+<rect x="639.41" y="709.68" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="648.91" y="717.68" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">1.9</text>
+<rect x="669.23" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="668.86" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="678.36" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.2</text>
+<rect x="698.69" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="698.32" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="707.82" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.4</text>
+<rect x="728.14" y="723" width="18.26" height="1" fill="#DC2626"/>
+<rect x="727.77" y="711" width="19" height="9.5" fill="#FFFFFF"/>
+<text x="737.27" y="719" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#1B1F24" text-anchor="middle">0.1</text>
+</g>
+<line x1="428" y1="724" x2="752" y2="724" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_6">
+<text x="442.73" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">0</text>
+<text x="472.18" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">50</text>
+<text x="501.64" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">100</text>
+<text x="531.09" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">150</text>
+<text x="560.55" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">200</text>
+<text x="590" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">250</text>
+<text x="619.45" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">300</text>
+<text x="648.91" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">350</text>
+<text x="678.36" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">400</text>
+<text x="707.82" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">450</text>
+<text x="737.27" y="738" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+</g>
+<g id="side_panel">
+<line x1="780" y1="132" x2="780" y2="764" stroke="#B3B3B3" stroke-width="1"/>
+<g id="table_channels">
+<text x="798" y="162" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Канали</text>
+<text x="993.47" y="162" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">H<tspan font-family="Roboto Mono">1</tspan></text>
+<text x="1059.74" y="162" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">RMS</text>
+<line x1="798" y1="174" x2="1102" y2="174" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_IA_L-1">
+<line x1="800" y1="188" x2="820" y2="188" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="192.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IA Л-1</text>
+<text x="1009.59" y="192.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.840 А</text>
+<text x="1086" y="192.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.958 А</text>
+<line x1="798" y1="202" x2="1088" y2="202" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IB_L-1">
+<line x1="800" y1="216" x2="820" y2="216" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="220.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IB Л-1</text>
+<text x="1009.59" y="220.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.910 А</text>
+<text x="1086" y="220.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.984 А</text>
+<line x1="798" y1="230" x2="1088" y2="230" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IC_L-1">
+<line x1="800" y1="244" x2="820" y2="244" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="248.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IC Л-1</text>
+<text x="1009.59" y="248.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.790 А</text>
+<text x="1086" y="248.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.989 А</text>
+<line x1="798" y1="258" x2="1088" y2="258" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_UA_SSh-1">
+<line x1="800" y1="272" x2="820" y2="272" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="276.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UA СШ-1</text>
+<text x="1009.59" y="276.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">58.10 В</text>
+<text x="1086" y="276.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">58.16 В</text>
+<line x1="798" y1="286" x2="1088" y2="286" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_UB_SSh-1">
+<line x1="800" y1="300" x2="820" y2="300" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="304.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UB СШ-1</text>
+<text x="1009.59" y="304.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">57.60 В</text>
+<text x="1086" y="304.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">57.65 В</text>
+<line x1="798" y1="314" x2="1088" y2="314" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_UC_SSh-1">
+<line x1="800" y1="328" x2="820" y2="328" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="332.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">UC СШ-1</text>
+<text x="1009.59" y="332.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">58.40 В</text>
+<text x="1086" y="332.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">58.46 В</text>
+<line x1="798" y1="342" x2="1088" y2="342" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+<g id="table_harmonics">
+<text x="798" y="382" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Гармоніки</text>
+<text x="876.12" y="382" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#B7860B">IA Л-1</text>
+<line x1="798" y1="394" x2="1102" y2="394" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_harmonic_0">
+<text x="820" y="411.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">0</text>
+<text x="890" y="411.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">0 Гц</text>
+<text x="974" y="411.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">12.4 %</text>
+<text x="1086" y="411.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.476 А</text>
+<line x1="798" y1="420" x2="1088" y2="420" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_1">
+<text x="820" y="437.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">1</text>
+<text x="890" y="437.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">50 Гц</text>
+<text x="974" y="437.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">100.0 %</text>
+<text x="1086" y="437.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.840 А</text>
+<line x1="798" y1="446" x2="1088" y2="446" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_2">
+<text x="820" y="463.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">2</text>
+<text x="890" y="463.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">100 Гц</text>
+<text x="974" y="463.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">18.4 %</text>
+<text x="1086" y="463.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.707 А</text>
+<line x1="798" y1="472" x2="1088" y2="472" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_3">
+<text x="820" y="489.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">3</text>
+<text x="890" y="489.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">150 Гц</text>
+<text x="974" y="489.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">9.2 %</text>
+<text x="1086" y="489.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.353 А</text>
+<line x1="798" y1="498" x2="1088" y2="498" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_4">
+<text x="820" y="515.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">4</text>
+<text x="890" y="515.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">200 Гц</text>
+<text x="974" y="515.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">5.1 %</text>
+<text x="1086" y="515.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.196 А</text>
+<line x1="798" y1="524" x2="1088" y2="524" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_5">
+<text x="820" y="541.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">5</text>
+<text x="890" y="541.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">250 Гц</text>
+<text x="974" y="541.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.8 %</text>
+<text x="1086" y="541.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.146 А</text>
+<line x1="798" y1="550" x2="1088" y2="550" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_6">
+<text x="820" y="567.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">6</text>
+<text x="890" y="567.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">300 Гц</text>
+<text x="974" y="567.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">1.9 %</text>
+<text x="1086" y="567.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.073 А</text>
+<line x1="798" y1="576" x2="1088" y2="576" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_7">
+<text x="820" y="593.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">7</text>
+<text x="890" y="593.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">350 Гц</text>
+<text x="974" y="593.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">1.4 %</text>
+<text x="1086" y="593.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.054 А</text>
+<line x1="798" y1="602" x2="1088" y2="602" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_8">
+<text x="820" y="619.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">8</text>
+<text x="890" y="619.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">400 Гц</text>
+<text x="974" y="619.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.8 %</text>
+<text x="1086" y="619.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.031 А</text>
+<line x1="798" y1="628" x2="1088" y2="628" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_9">
+<text x="820" y="645.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">9</text>
+<text x="890" y="645.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">450 Гц</text>
+<text x="974" y="645.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.6 %</text>
+<text x="1086" y="645.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.023 А</text>
+<line x1="798" y1="654" x2="1088" y2="654" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_harmonic_10">
+<text x="820" y="671.6" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24" text-anchor="end">10</text>
+<text x="890" y="671.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#5B6470" text-anchor="end">500 Гц</text>
+<text x="974" y="671.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.4 %</text>
+<text x="1086" y="671.6" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.015 А</text>
+<line x1="798" y1="680" x2="1088" y2="680" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+</g>
+</g>
+<g id="docked">
+<g id="pane_frame">
+<rect x="1180" y="44" width="360" height="720" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="pane_caption">
+<rect x="1180.5" y="44.5" width="359" height="28" fill="#F1F3F6"/>
+<text x="1190" y="63" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Частотна діаграма</text>
+<path d="M1520 54 l8 8 m0 -8 l-8 8" fill="none" stroke="#1B1F24" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1180" y1="73" x2="1540" y2="73" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="toolbar_2">
+<g id="button_channels_2">
+<rect x="1192.5" y="81.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_2">
+<circle cx="1200" cy="90" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="90" x2="1213" y2="90" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="1200" cy="95" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="95" x2="1213" y2="95" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="1200" cy="100" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="100" x2="1213" y2="100" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<path d="M1217 93.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_visor_2">
+<rect x="1238.5" y="81.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visor_2">
+<line x1="1252" y1="89" x2="1252" y2="101" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="1249" y1="89" x2="1255" y2="89" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="1249" y1="101" x2="1255" y2="101" stroke="#DC2626" stroke-width="1.6"/>
+</g>
+<path d="M1263 93.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_percent_2">
+<rect x="1284.5" y="81.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_percent_2">
+<text x="1298" y="100" font-family="Roboto Mono" font-weight="500" font-size="14" fill="#3B4350" text-anchor="middle">%</text>
+</g>
+<path d="M1309 93.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1334" y1="83" x2="1334" y2="107" stroke="#B3B3B3" stroke-width="1"/>
+<g id="stepper_periods_2">
+<rect x="1344.5" y="81.5" width="63.07" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1353" y="99.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">T</text>
+<text x="1383.07" y="99.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">1</text>
+<line x1="1391.07" y1="82" x2="1391.07" y2="108" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1396.07 92 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1396.07 98 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="stepper_harmonics_2">
+<rect x="1414.57" y="81.5" width="64.29" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1423.07" y="99.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">H</text>
+<text x="1454.36" y="99.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">10</text>
+<line x1="1462.36" y1="82" x2="1462.36" y2="108" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1467.36 92 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1467.36 98 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1180" y1="117" x2="1540" y2="117" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="spectra_2">
+<g id="spectrum_IA_L-1_2">
+<rect x="1192.5" y="129.5" width="321" height="152" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<rect x="1204" y="140" width="11" height="11" rx="2" ry="2" fill="#B7860B"/>
+<text x="1222" y="150" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IA Л-1</text>
+<text x="1490.22" y="150" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_7">
+<line x1="1204" y1="216.5" x2="1502" y2="216.5" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="1204" y1="175" x2="1502" y2="175" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_7">
+<rect x="1209.15" y="247.71" width="16.8" height="10.29" fill="#B7860B"/>
+<rect x="1206.24" y="236.51" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1217.55" y="243.71" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">12.4</text>
+<rect x="1236.24" y="175" width="16.8" height="83" fill="#B7860B"/>
+<rect x="1236.04" y="163.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1244.64" y="171" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="1263.33" y="242.73" width="16.8" height="15.27" fill="#B7860B"/>
+<rect x="1260.43" y="231.53" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1271.73" y="238.73" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">18.4</text>
+<rect x="1290.42" y="250.36" width="16.8" height="7.64" fill="#B7860B"/>
+<rect x="1290.22" y="239.16" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1298.82" y="246.36" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">9.2</text>
+<rect x="1317.51" y="253.77" width="16.8" height="4.23" fill="#B7860B"/>
+<rect x="1317.31" y="242.57" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1325.91" y="249.77" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">5.1</text>
+<rect x="1344.6" y="254.85" width="16.8" height="3.15" fill="#B7860B"/>
+<rect x="1344.4" y="243.65" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1353" y="250.85" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">3.8</text>
+<rect x="1371.69" y="256.42" width="16.8" height="1.58" fill="#B7860B"/>
+<rect x="1371.49" y="245.22" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1380.09" y="252.42" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">1.9</text>
+<rect x="1398.78" y="256.84" width="16.8" height="1.16" fill="#B7860B"/>
+<rect x="1398.58" y="245.64" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1407.18" y="252.84" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">1.4</text>
+<rect x="1425.87" y="257" width="16.8" height="1" fill="#B7860B"/>
+<rect x="1425.67" y="245.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1434.27" y="253" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.8</text>
+<rect x="1452.97" y="257" width="16.8" height="1" fill="#B7860B"/>
+<rect x="1452.76" y="245.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1461.36" y="253" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.6</text>
+<rect x="1480.06" y="257" width="16.8" height="1" fill="#B7860B"/>
+<rect x="1479.85" y="245.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1488.45" y="253" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.4</text>
+</g>
+<line x1="1204" y1="258" x2="1502" y2="258" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_7">
+<text x="1217.55" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">0</text>
+<text x="1244.64" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">50</text>
+<text x="1271.73" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">100</text>
+<text x="1298.82" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">150</text>
+<text x="1325.91" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">200</text>
+<text x="1353" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">250</text>
+<text x="1380.09" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">300</text>
+<text x="1407.18" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">350</text>
+<text x="1434.27" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">400</text>
+<text x="1461.36" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">450</text>
+<text x="1488.45" y="272" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_IB_L-1_2">
+<rect x="1192.5" y="290.5" width="321" height="152" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1204" y="301" width="11" height="11" rx="2" ry="2" fill="#15803D"/>
+<text x="1222" y="311" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IB Л-1</text>
+<text x="1490.22" y="311" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_8">
+<line x1="1204" y1="377.5" x2="1502" y2="377.5" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="1204" y1="336" x2="1502" y2="336" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_8">
+<rect x="1209.15" y="412.28" width="16.8" height="6.72" fill="#15803D"/>
+<rect x="1208.94" y="401.08" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1217.55" y="408.28" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">8.1</text>
+<rect x="1236.24" y="336" width="16.8" height="83" fill="#15803D"/>
+<rect x="1236.04" y="324.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1244.64" y="332" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="1263.33" y="406.8" width="16.8" height="12.2" fill="#15803D"/>
+<rect x="1260.43" y="395.6" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1271.73" y="402.8" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">14.7</text>
+<rect x="1290.42" y="412.77" width="16.8" height="6.22" fill="#15803D"/>
+<rect x="1290.22" y="401.57" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1298.82" y="408.77" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">7.5</text>
+<rect x="1317.51" y="415.51" width="16.8" height="3.49" fill="#15803D"/>
+<rect x="1317.31" y="404.31" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1325.91" y="411.51" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">4.2</text>
+<rect x="1344.6" y="415.35" width="16.8" height="3.65" fill="#15803D"/>
+<rect x="1344.4" y="404.15" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1353" y="411.35" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">4.4</text>
+<rect x="1371.69" y="417.67" width="16.8" height="1.33" fill="#15803D"/>
+<rect x="1371.49" y="406.47" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1380.09" y="413.67" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">1.6</text>
+<rect x="1398.78" y="418" width="16.8" height="1" fill="#15803D"/>
+<rect x="1398.58" y="406.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1407.18" y="414" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">1.2</text>
+<rect x="1425.87" y="418" width="16.8" height="1" fill="#15803D"/>
+<rect x="1425.67" y="406.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1434.27" y="414" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.7</text>
+<rect x="1452.97" y="418" width="16.8" height="1" fill="#15803D"/>
+<rect x="1452.76" y="406.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1461.36" y="414" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.5</text>
+<rect x="1480.06" y="418" width="16.8" height="1" fill="#15803D"/>
+<rect x="1479.85" y="406.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1488.45" y="414" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.3</text>
+</g>
+<line x1="1204" y1="419" x2="1502" y2="419" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_8">
+<text x="1217.55" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">0</text>
+<text x="1244.64" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">50</text>
+<text x="1271.73" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">100</text>
+<text x="1298.82" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">150</text>
+<text x="1325.91" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">200</text>
+<text x="1353" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">250</text>
+<text x="1380.09" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">300</text>
+<text x="1407.18" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">350</text>
+<text x="1434.27" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">400</text>
+<text x="1461.36" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">450</text>
+<text x="1488.45" y="433" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="spectrum_IC_L-1_2">
+<rect x="1192.5" y="451.5" width="321" height="152" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1204" y="462" width="11" height="11" rx="2" ry="2" fill="#DC2626"/>
+<text x="1222" y="472" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IC Л-1</text>
+<text x="1490.22" y="472" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">%</text>
+<g id="grid_9">
+<line x1="1204" y1="538.5" x2="1502" y2="538.5" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+<line x1="1204" y1="497" x2="1502" y2="497" stroke="#D8D8D8" stroke-width="1" stroke-dasharray="3 3"/>
+</g>
+<g id="bars_9">
+<rect x="1209.15" y="563.73" width="16.8" height="16.27" fill="#DC2626"/>
+<rect x="1206.24" y="552.53" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1217.55" y="559.73" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">19.6</text>
+<rect x="1236.24" y="497" width="16.8" height="83" fill="#DC2626"/>
+<rect x="1236.04" y="485.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1244.64" y="493" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">100</text>
+<rect x="1263.33" y="561.49" width="16.8" height="18.51" fill="#DC2626"/>
+<rect x="1260.43" y="550.29" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1271.73" y="557.49" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">22.3</text>
+<rect x="1290.42" y="570.21" width="16.8" height="9.79" fill="#DC2626"/>
+<rect x="1287.52" y="559.01" width="22.6" height="8.55" fill="#FFFFFF"/>
+<text x="1298.82" y="566.21" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">11.8</text>
+<rect x="1317.51" y="574.69" width="16.8" height="5.31" fill="#DC2626"/>
+<rect x="1317.31" y="563.49" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1325.91" y="570.69" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">6.4</text>
+<rect x="1344.6" y="577.43" width="16.8" height="2.57" fill="#DC2626"/>
+<rect x="1344.4" y="566.23" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1353" y="573.43" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">3.1</text>
+<rect x="1371.69" y="578.17" width="16.8" height="1.83" fill="#DC2626"/>
+<rect x="1371.49" y="566.97" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1380.09" y="574.17" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">2.2</text>
+<rect x="1398.78" y="578.75" width="16.8" height="1.25" fill="#DC2626"/>
+<rect x="1398.58" y="567.55" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1407.18" y="574.75" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">1.5</text>
+<rect x="1425.87" y="579" width="16.8" height="1" fill="#DC2626"/>
+<rect x="1425.67" y="567.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1434.27" y="575" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.9</text>
+<rect x="1452.97" y="579" width="16.8" height="1" fill="#DC2626"/>
+<rect x="1452.76" y="567.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1461.36" y="575" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.7</text>
+<rect x="1480.06" y="579" width="16.8" height="1" fill="#DC2626"/>
+<rect x="1479.85" y="567.8" width="17.2" height="8.55" fill="#FFFFFF"/>
+<text x="1488.45" y="575" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#1B1F24" text-anchor="middle">0.5</text>
+</g>
+<line x1="1204" y1="580" x2="1502" y2="580" stroke="#8A929D" stroke-width="1.4"/>
+<g id="frequencies_9">
+<text x="1217.55" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">0</text>
+<text x="1244.64" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">50</text>
+<text x="1271.73" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">100</text>
+<text x="1298.82" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">150</text>
+<text x="1325.91" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">200</text>
+<text x="1353" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">250</text>
+<text x="1380.09" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">300</text>
+<text x="1407.18" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">350</text>
+<text x="1434.27" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">400</text>
+<text x="1461.36" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">450</text>
+<text x="1488.45" y="594" font-family="Roboto Mono" font-weight="400" font-size="9" fill="#5B6470" text-anchor="middle">500</text>
+</g>
+</g>
+<g id="scroll_bar">
+<rect x="1520" y="129" width="8" height="475" rx="4" ry="4" fill="#F1F3F6"/>
+<rect x="1521" y="130" width="6" height="236.5" rx="3" ry="3" fill="#858B95"/>
+</g>
+</g>
+<g id="table_channels_2">
+<text x="1192" y="634" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Канали</text>
+<text x="1424.27" y="634" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">H<tspan font-family="Roboto Mono">1</tspan></text>
+<text x="1485.74" y="634" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">RMS</text>
+<line x1="1192" y1="646" x2="1528" y2="646" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_IA_L-1_2">
+<line x1="1194" y1="659" x2="1214" y2="659" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="663.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IA Л-1</text>
+<text x="1440.39" y="663.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.840 А</text>
+<text x="1512" y="663.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.958 А</text>
+<line x1="1192" y1="672" x2="1514" y2="672" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IB_L-1_2">
+<line x1="1194" y1="685" x2="1214" y2="685" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="689.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IB Л-1</text>
+<text x="1440.39" y="689.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.910 А</text>
+<text x="1512" y="689.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.984 А</text>
+<line x1="1192" y1="698" x2="1514" y2="698" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IC_L-1_2">
+<line x1="1194" y1="711" x2="1214" y2="711" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="715.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IC Л-1</text>
+<text x="1440.39" y="715.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.790 А</text>
+<text x="1512" y="715.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.989 А</text>
+<line x1="1192" y1="724" x2="1514" y2="724" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_UA_SSh-1_2">
+<line x1="1194" y1="737" x2="1214" y2="737" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="741.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">UA СШ-1</text>
+<text x="1440.39" y="741.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">58.10 В</text>
+<text x="1512" y="741.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">58.16 В</text>
+<line x1="1192" y1="750" x2="1514" y2="750" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="scroll_bar_2">
+<rect x="1520" y="649" width="8" height="100" rx="4" ry="4" fill="#F1F3F6"/>
+<rect x="1521" y="650" width="6" height="65.33" rx="3" ry="3" fill="#858B95"/>
+</g>
+</g>
+</g>
+<g id="drop_down_lists">
+<g id="button_channels_3">
+<rect x="40.5" y="844.5" width="101.37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_3">
+<circle cx="50" cy="853" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="853" x2="63" y2="853" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="50" cy="858" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="858" x2="63" y2="858" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="50" cy="863" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="863" x2="63" y2="863" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<text x="71" y="862.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M127.37 856.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="menu_channels">
+<rect x="40.5" y="876.5" width="229" height="291" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="74" y="900" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Показати всі</text>
+<text x="74" y="927" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати всі</text>
+<line x1="50" y1="940.5" x2="260" y2="940.5" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="51.5" y="952" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 958.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="958.5" x2="92" y2="958.5" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="963" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IA Л-1</text>
+<rect x="51.5" y="979" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 985.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="985.5" x2="92" y2="985.5" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="990" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IB Л-1</text>
+<rect x="51.5" y="1006" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1012.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1012.5" x2="92" y2="1012.5" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1017" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IC Л-1</text>
+<rect x="51.5" y="1033" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1039.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1039.5" x2="92" y2="1039.5" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1044" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UA СШ-1</text>
+<rect x="51.5" y="1060" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1066.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1066.5" x2="92" y2="1066.5" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1071" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UB СШ-1</text>
+<rect x="51.5" y="1087" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1093.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1093.5" x2="92" y2="1093.5" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1098" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UC СШ-1</text>
+<rect x="51.5" y="1114" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="74" y1="1120.5" x2="92" y2="1120.5" stroke="#5B6470" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1125" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">3I0 Л-1</text>
+<rect x="51.5" y="1141" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="74" y1="1147.5" x2="92" y2="1147.5" stroke="#5B6470" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1152" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">3U0 СШ-1</text>
+</g>
+<g id="button_visor_3">
+<rect x="300.5" y="844.5" width="112.22" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visor_3">
+<line x1="316" y1="852" x2="316" y2="864" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="313" y1="852" x2="319" y2="852" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="313" y1="864" x2="319" y2="864" stroke="#DC2626" stroke-width="1.6"/>
+</g>
+<text x="331" y="862.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візир: В<tspan font-family="Roboto Mono">1</tspan></text>
+<path d="M398.23 856.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="menu_visor">
+<rect x="300.5" y="876.5" width="199" height="129" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<circle cx="318" cy="895.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="334" y="900" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візири запису</text>
+<line x1="310" y1="913.5" x2="490" y2="913.5" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="318" cy="931.5" r="6.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<circle cx="318" cy="931.5" r="3.5" fill="#2563EB"/>
+<line x1="337" y1="925.5" x2="337" y2="937.5" stroke="#DC2626" stroke-width="2"/>
+<text x="347" y="936" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">1</tspan></text>
+<circle cx="318" cy="958.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="337" y1="952.5" x2="337" y2="964.5" stroke="#2563EB" stroke-width="2"/>
+<text x="347" y="963" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">2</tspan></text>
+<circle cx="318" cy="985.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="337" y1="979.5" x2="337" y2="991.5" stroke="#16A34A" stroke-width="2"/>
+<text x="347" y="990" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">3</tspan></text>
+</g>
+<g id="button_percent_3">
+<rect x="530.5" y="844.5" width="176.21" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_percent_3">
+<text x="546" y="863" font-family="Roboto Mono" font-weight="500" font-size="14" fill="#3B4350" text-anchor="middle">%</text>
+</g>
+<text x="561" y="862.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Значення: % від H<tspan font-family="Roboto Mono">1</tspan></text>
+<path d="M692.21 856.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="menu_values">
+<rect x="530.5" y="876.5" width="279" height="102" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<circle cx="548" cy="895.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="564" y="900" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Абсолютні величини</text>
+<line x1="540" y1="913.5" x2="800" y2="913.5" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="548" cy="931.5" r="6.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<circle cx="548" cy="931.5" r="3.5" fill="#2563EB"/>
+<text x="564" y="936" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від основної гармоніки (H<tspan font-family="Roboto Mono">1</tspan>)</text>
+<circle cx="548" cy="958.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="564" y="963" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від діючого значення (RMS)</text>
+</g>
+</g>
+<g id="button_list">
+<rect x="840.5" y="844.5" width="699" height="200" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<g id="about_channels">
+<g id="button_channels_4">
+<rect x="854.5" y="850.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_4">
+<circle cx="862" cy="859" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="859" x2="875" y2="859" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="862" cy="864" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="864" x2="875" y2="864" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="862" cy="869" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="869" x2="875" y2="869" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<path d="M879 862.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="868.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Канали</text>
+<text x="1066" y="868.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">список</text>
+<text x="1152" y="868.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Що показано; список відкритий, поки ставите галочки</text>
+</g>
+<line x1="852" y1="884" x2="1528" y2="884" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_visor">
+<g id="button_visor_4">
+<rect x="854.5" y="890.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visor_4">
+<line x1="868" y1="898" x2="868" y2="910" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="865" y1="898" x2="871" y2="898" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="865" y1="910" x2="871" y2="910" stroke="#DC2626" stroke-width="1.6"/>
+</g>
+<path d="M879 902.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="908.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Візир</text>
+<text x="1066" y="908.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">список</text>
+<text x="1152" y="908.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">За яким візиром рахується спектр</text>
+</g>
+<line x1="852" y1="924" x2="1528" y2="924" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_percent">
+<g id="button_percent_4">
+<rect x="854.5" y="930.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_percent_4">
+<text x="868" y="949" font-family="Roboto Mono" font-weight="500" font-size="14" fill="#3B4350" text-anchor="middle">%</text>
+</g>
+<path d="M879 942.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="948.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Значення</text>
+<text x="1066" y="948.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">список</text>
+<text x="1152" y="948.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Абсолютні, % від H<tspan font-family="Roboto Mono">1</tspan> або % від RMS</text>
+</g>
+<line x1="852" y1="964" x2="1528" y2="964" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_periods">
+<g id="stepper_periods_3">
+<rect x="854.5" y="970.5" width="63.07" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="863" y="988.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">T</text>
+<text x="893.07" y="988.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">1</text>
+<line x1="901.07" y1="971" x2="901.07" y2="997" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M906.07 981 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M906.07 987 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="988.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Періодів</text>
+<text x="1066" y="988.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">число</text>
+<text x="1152" y="988.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скільки періодів обробляти</text>
+</g>
+<line x1="852" y1="1004" x2="1528" y2="1004" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_harmonics">
+<g id="stepper_harmonics_3">
+<rect x="854.5" y="1010.5" width="64.29" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="863" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">H</text>
+<text x="894.29" y="1028.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">10</text>
+<line x1="902.29" y1="1011" x2="902.29" y2="1037" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M907.29 1021 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M907.29 1027 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="1028.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Гармонік</text>
+<text x="1066" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">число</text>
+<text x="1152" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скільки гармонік показувати</text>
+</g>
+</g>
+</svg>

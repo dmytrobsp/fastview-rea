@@ -1,0 +1,1167 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1580" height="1904" viewBox="0 0 1580 1904">
+<title>CASTOR: differential diagram</title>
+<g id="artboard">
+<rect x="0" y="0" width="1580" height="1904" fill="#F1F3F6"/>
+<text x="40" y="28" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Диференційна діаграма · окреме вікно</text>
+<text x="1180" y="28" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Закріплена панель · характеристики приховано</text>
+<text x="40" y="828" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Закріплена панель · характеристики показано збоку</text>
+<text x="840" y="828" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Усі кнопки</text>
+<text x="40" y="1628" font-family="Inter" font-weight="500" font-size="13" fill="#5B6470">Випадаючі списки замість контекстного меню</text>
+</g>
+<g id="window">
+<g id="window_frame">
+<rect x="40" y="44" width="1080" height="720" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="title_bar">
+<g id="program_icon">
+<path d="M54 72 L63 57 L72 72" fill="none" stroke="#1E3A8A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M53 66 Q63 59 73 66" fill="none" stroke="#16A34A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="84" y="69.5" font-family="Inter" font-weight="600" font-size="14" fill="#1B1F24">Диференційна діаграма</text>
+<g id="window_buttons">
+<line x1="1004" y1="64" x2="1016" y2="64" stroke="#1B1F24" stroke-width="1.4"/>
+<rect x="1050" y="59" width="10" height="10" fill="none" stroke="#1B1F24" stroke-width="1.4"/>
+<path d="M1093 59 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="84" x2="1120" y2="84" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="toolbar">
+<g id="button_channels">
+<rect x="52.5" y="94.5" width="101.37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels">
+<circle cx="62" cy="103" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="103" x2="75" y2="103" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="62" cy="108" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="108" x2="75" y2="108" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="62" cy="113" r="1.4" fill="#3B4350"/>
+<line x1="66" y1="113" x2="75" y2="113" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<text x="83" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M139.37 106.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_visors">
+<rect x="162.87" y="94.5" width="146.83" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visors">
+<line x1="174.37" y1="102" x2="174.37" y2="114" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="171.87" y1="102" x2="176.87" y2="102" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="171.87" y1="114" x2="176.87" y2="114" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="182.37" y1="102" x2="182.37" y2="114" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="179.87" y1="102" x2="184.87" y2="102" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="179.87" y1="114" x2="184.87" y2="114" stroke="#2563EB" stroke-width="1.6"/>
+</g>
+<text x="193.37" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візири: В<tspan font-family="Roboto Mono">1</tspan> / В<tspan font-family="Roboto Mono">2</tspan></text>
+<path d="M295.21 106.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="322.21" y1="96" x2="322.21" y2="120" stroke="#B3B3B3" stroke-width="1"/>
+<g id="button_values">
+<rect x="334.71" y="94.5" width="97.24" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_values">
+<text x="350.21" y="113" font-family="Roboto Mono" font-weight="500" font-size="13.5" fill="#3B4350" text-anchor="middle">12</text>
+</g>
+<text x="365.21" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Значення</text>
+</g>
+<g id="button_between">
+<rect x="440.95" y="94.5" width="122.31" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_between">
+<line x1="449.95" y1="102" x2="449.95" y2="114" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="462.95" y1="102" x2="462.95" y2="114" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="453.45" y1="108" x2="459.45" y2="108" stroke="#3B4350" stroke-width="1.4"/>
+<polygon points="451.45,108 454.95,105.4 454.95,110.6" fill="#3B4350"/>
+<polygon points="461.45,108 457.95,105.4 457.95,110.6" fill="#3B4350"/>
+</g>
+<text x="471.45" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Між візирами</text>
+</g>
+<g id="button_reset">
+<rect x="572.25" y="94.5" width="114.07" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reset">
+<path d="M580.75 104 L590.75 101 L594.75 112 L583.75 115 Z" fill="none" stroke="#3B4350" stroke-width="1.3" stroke-dasharray="2.5 2"/>
+<path d="M584.35 106 L589.15 104.6 L591.35 110.4 L585.75 111.8 Z" fill="none" stroke="#3B4350" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="602.75" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Повернення</text>
+</g>
+<g id="button_names">
+<rect x="695.32" y="94.5" width="75.94" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_names">
+<line x1="704.32" y1="114.5" x2="708.32" y2="110.5" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<polygon points="711.82,107 706.42,109.4 709.42,112.4" fill="#3B4350"/>
+<text x="714.42" y="108.4" font-family="Inter" font-weight="600" font-size="11" fill="#3B4350" text-anchor="middle">A</text>
+</g>
+<text x="725.82" y="112.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Назви</text>
+</g>
+<line x1="40" y1="132" x2="1120" y2="132" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="diagram">
+<rect x="64" y="148" width="680" height="540" fill="#FFFFFF"/>
+<g id="grid">
+<line x1="64" y1="168" x2="744" y2="168" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="188" x2="744" y2="188" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="208" x2="744" y2="208" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="228" x2="744" y2="228" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="248" x2="744" y2="248" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="268" x2="744" y2="268" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="288" x2="744" y2="288" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="308" x2="744" y2="308" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="328" x2="744" y2="328" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="348" x2="744" y2="348" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="368" x2="744" y2="368" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="388" x2="744" y2="388" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="408" x2="744" y2="408" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="428" x2="744" y2="428" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="448" x2="744" y2="448" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="468" x2="744" y2="468" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="488" x2="744" y2="488" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="508" x2="744" y2="508" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="528" x2="744" y2="528" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="548" x2="744" y2="548" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="568" x2="744" y2="568" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="64" y1="588" x2="744" y2="588" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="608" x2="744" y2="608" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="84" y1="148" x2="84" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="628" x2="744" y2="628" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="124" y1="148" x2="124" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="64" y1="668" x2="744" y2="668" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="144" y1="148" x2="144" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="164" y1="148" x2="164" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="184" y1="148" x2="184" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="204" y1="148" x2="204" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="224" y1="148" x2="224" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="244" y1="148" x2="244" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="264" y1="148" x2="264" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="284" y1="148" x2="284" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="304" y1="148" x2="304" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="324" y1="148" x2="324" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="344" y1="148" x2="344" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="364" y1="148" x2="364" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="384" y1="148" x2="384" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="404" y1="148" x2="404" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="424" y1="148" x2="424" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="444" y1="148" x2="444" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="464" y1="148" x2="464" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="484" y1="148" x2="484" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="504" y1="148" x2="504" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="524" y1="148" x2="524" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="544" y1="148" x2="544" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="564" y1="148" x2="564" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="584" y1="148" x2="584" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="604" y1="148" x2="604" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="624" y1="148" x2="624" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="644" y1="148" x2="644" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="664" y1="148" x2="664" y2="688" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="684" y1="148" x2="684" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="704" y1="148" x2="704" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="724" y1="148" x2="724" y2="688" stroke="#ECEEF1" stroke-width="1"/>
+</g>
+<g id="characteristics_plot">
+<g id="zone_4">
+<polygon points="104,148 744,148 744,392 224,600 144,632 104,632 104,552" fill="#FC4265" fill-opacity="0.07" stroke="#FE0000" stroke-width="1.4"/>
+</g>
+<g id="zone_3">
+<polygon points="103.96,148 744,148 744,280 304,544 224,592 144,624 104.01,624 104,544" fill="#22B14C" fill-opacity="0.07" stroke="#22B14C" stroke-width="1.4"/>
+</g>
+<g id="zone_2">
+<polygon points="103.96,148 744,148 744,212 304,520 224,576 144,616 104.01,616 104,536" fill="#CA01FC" fill-opacity="0.07" stroke="#CA01FC" stroke-width="1.4"/>
+</g>
+<g id="zone_1">
+<polygon points="104,148 744,148 744,248 104.01,248 104,168" fill="#19F5FD" fill-opacity="0.07" stroke="#0125FF" stroke-width="1.4"/>
+</g>
+</g>
+<g id="axes">
+<line x1="104" y1="148" x2="104" y2="688" stroke="#8A929D" stroke-width="1.4"/>
+<line x1="64" y1="648" x2="744" y2="648" stroke="#8A929D" stroke-width="1.4"/>
+<rect x="179.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="184" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">1</text>
+<rect x="89.9" y="563.05" width="9.6" height="10.45" fill="#FFFFFF"/>
+<text x="98" y="571.96" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="end">1</text>
+<rect x="259.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="264" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">2</text>
+<rect x="89.9" y="483.05" width="9.6" height="10.45" fill="#FFFFFF"/>
+<text x="98" y="491.96" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="end">2</text>
+<rect x="339.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="344" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">3</text>
+<rect x="89.9" y="403.05" width="9.6" height="10.45" fill="#FFFFFF"/>
+<text x="98" y="411.96" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="end">3</text>
+<rect x="419.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="424" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">4</text>
+<rect x="89.9" y="323.05" width="9.6" height="10.45" fill="#FFFFFF"/>
+<text x="98" y="331.96" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="end">4</text>
+<rect x="499.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="504" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">5</text>
+<rect x="89.9" y="243.05" width="9.6" height="10.45" fill="#FFFFFF"/>
+<text x="98" y="251.96" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="end">5</text>
+<rect x="579.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="584" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">6</text>
+<rect x="659.2" y="654.2" width="9.6" height="11" fill="#FFFFFF"/>
+<text x="664" y="663" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470" text-anchor="middle">7</text>
+<rect x="660.78" y="630.38" width="77.22" height="14.37" fill="#FFFFFF"/>
+<text x="662.78" y="641" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Iгальм, ном</text>
+<rect x="110" y="153.38" width="64.87" height="14.37" fill="#FFFFFF"/>
+<text x="112" y="164" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Iдиф, ном</text>
+</g>
+<g id="loci">
+<g id="locus_IdA_IhA">
+<polyline points="184,643.2 186.24,641.45 188.93,639.64 192.05,637.65 195.58,635.34 199.5,632.6 203.78,629.3 208.39,625.31 213.31,620.52 218.52,614.79 224,608 229.69,600.02 235.58,590.9 241.74,580.8 248.19,569.88 255,558.3 262.21,546.21 269.86,533.78 278.02,521.16 286.71,508.52 296,496 306.2,483.05 317.44,469.18 329.48,454.7 342.08,439.87 355,425 368,410.37 380.84,396.26 393.28,382.98 405.08,370.79 416,360 426.38,350.45 436.67,341.76 446.77,333.87 456.58,326.72 466,320.25 474.94,314.4 483.31,309.11 491.01,304.32 497.94,299.97 504,296 509.1,292.64 513.28,290.08 516.66,288.2 519.36,286.88 521.5,286 523.2,285.44 524.58,285.08 525.76,284.8 526.86,284.48 528,284" fill="none" stroke="#B7860B" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdB_IhB">
+<polyline points="185.6,644 187.66,643.79 189.98,643.6 192.59,643.42 195.5,643.23 198.73,643 202.3,642.7 206.23,642.32 210.55,641.84 215.26,641.23 220.4,640.46 225.97,639.53 232,638.4 238.6,637.06 245.81,635.52 253.57,633.81 261.81,631.94 270.44,629.95 279.4,627.85 288.62,625.67 298.01,623.44 307.53,621.17 317.07,618.89 326.59,616.63 336,614.4 345.69,612.1 356,609.62 366.75,607.01 377.78,604.33 388.92,601.61 400,598.9 410.86,596.26 421.33,593.72 431.25,591.34 440.44,589.16 448.75,587.23 456,585.6 462.26,584.26 467.76,583.16 472.56,582.27 476.74,581.57 480.36,581.02 483.5,580.6 486.22,580.28 488.59,580.03 490.69,579.83 492.57,579.64 494.32,579.44 496,579.2" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdC_IhC">
+<polyline points="182.4,642.4 183.05,641.64 183.59,640.88 184.1,640.07 184.65,639.17 185.33,638.14 186.2,636.95 187.35,635.55 188.86,633.9 190.8,631.96 193.25,629.69 196.29,627.05 200,624 204.43,620.44 209.54,616.36 215.24,611.83 221.45,606.93 228.1,601.75 235.1,596.35 242.37,590.82 249.84,585.24 257.41,579.69 265.02,574.25 272.57,568.99 280,564 287.67,559.05 295.91,553.93 304.56,548.69 313.48,543.41 322.51,538.16 331.5,533 340.29,528.01 348.74,523.26 356.69,518.81 363.98,514.74 370.47,511.11 376,508 380.6,505.42 384.44,503.31 387.62,501.62 390.22,500.3 392.32,499.27 394,498.5 395.35,497.92 396.44,497.48 397.38,497.12 398.22,496.8 399.07,496.44 400,496" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g id="visor_marks">
+<line x1="523" y1="284" x2="533" y2="284" stroke="#DC2626" stroke-width="2"/>
+<line x1="528" y1="279" x2="528" y2="289" stroke="#DC2626" stroke-width="2"/>
+<line x1="179" y1="643.2" x2="189" y2="643.2" stroke="#2563EB" stroke-width="2"/>
+<line x1="184" y1="638.2" x2="184" y2="648.2" stroke="#2563EB" stroke-width="2"/>
+<line x1="491" y1="579.2" x2="501" y2="579.2" stroke="#DC2626" stroke-width="2"/>
+<line x1="496" y1="574.2" x2="496" y2="584.2" stroke="#DC2626" stroke-width="2"/>
+<line x1="180.6" y1="644" x2="190.6" y2="644" stroke="#2563EB" stroke-width="2"/>
+<line x1="185.6" y1="639" x2="185.6" y2="649" stroke="#2563EB" stroke-width="2"/>
+<line x1="395" y1="496" x2="405" y2="496" stroke="#DC2626" stroke-width="2"/>
+<line x1="400" y1="491" x2="400" y2="501" stroke="#DC2626" stroke-width="2"/>
+<line x1="177.4" y1="642.4" x2="187.4" y2="642.4" stroke="#2563EB" stroke-width="2"/>
+<line x1="182.4" y1="637.4" x2="182.4" y2="647.4" stroke="#2563EB" stroke-width="2"/>
+</g>
+<g id="names">
+<rect x="537" y="289.6" width="72.21" height="13" fill="#FFFFFF"/>
+<text x="538" y="300" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#B7860B">IдA | IгA</text>
+<rect x="507" y="573.8" width="72.21" height="13" fill="#FFFFFF"/>
+<text x="508" y="584.2" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#15803D">IдB | IгB</text>
+<rect x="411" y="490.6" width="72.21" height="13" fill="#FFFFFF"/>
+<text x="412" y="501" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#DC2626">IдC | IгC</text>
+</g>
+<rect x="64" y="148" width="680" height="540" fill="none" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="plane_footer">
+<rect x="64.5" y="733.5" width="13" height="13" fill="#F1F3F6" stroke="#8A929D" stroke-width="1"/>
+<text x="85" y="744.5" font-family="Inter" font-style="italic" font-weight="500" font-size="12" fill="#000000">Клітинка</text>
+<text x="143.95" y="744.5" font-family="Roboto Mono" font-style="italic" font-weight="500" font-size="12" fill="#000000">0.25 ном</text>
+<g id="button_minus">
+<rect x="562.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_minus">
+<line x1="571" y1="740" x2="581" y2="740" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_plus">
+<rect x="594.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_plus">
+<line x1="603" y1="740" x2="613" y2="740" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="608" y1="735" x2="608" y2="745" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_left">
+<rect x="636.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_left">
+<polygon points="646,740 653.2,735.4 653.2,744.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_right">
+<rect x="668.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_right">
+<polygon points="686,740 678.8,735.4 678.8,744.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_up">
+<rect x="700.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_up">
+<polygon points="714,736 709.4,743.2 718.6,743.2" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_down">
+<rect x="732.5" y="726.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_down">
+<polygon points="746,744 741.4,736.8 750.6,736.8" fill="#3B4350"/>
+</g>
+</g>
+</g>
+<g id="side_panel">
+<line x1="780" y1="132" x2="780" y2="764" stroke="#B3B3B3" stroke-width="1"/>
+<g id="characteristics">
+<text x="798" y="162" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Характеристики</text>
+<g id="block_type">
+<rect x="798.5" y="170.5" width="269" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="808" y="188.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Захист трансформаторів</text>
+<path d="M1052 182.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_reload">
+<rect x="1074.5" y="170.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reload">
+<path d="M1093.6 184 A5.7 5.7 0 1 1 1091.4 179.5" fill="none" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="1094.4,181.6 1089.4,181.2 1093.2,176.9" fill="#3B4350"/>
+</g>
+</g>
+<g id="characteristic_1">
+<path d="M802.5 214.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="816.5" y="211.5" width="13" height="13" rx="3" ry="3" fill="#D2FDFF" stroke="#0125FF" stroke-width="1.2"/>
+<path d="M819.5 218 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#0125FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="838" y="222.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Диференційна струмова відсічка</text>
+<line x1="798" y1="232" x2="1102" y2="232" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_2">
+<path d="M802.5 242.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="816.5" y="239.5" width="13" height="13" rx="3" ry="3" fill="#FECDFE" stroke="#CA01FC" stroke-width="1.2"/>
+<path d="M819.5 246 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#CA01FC" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="838" y="250.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Грубий диференційний захист</text>
+<line x1="798" y1="260" x2="1102" y2="260" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_3">
+<path d="M801 272 l3.5 3.8 l3.5 -3.8" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="816.5" y="267.5" width="13" height="13" rx="3" ry="3" fill="#D4F0DC" stroke="#22B14C" stroke-width="1.2"/>
+<path d="M819.5 274 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#22B14C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="838" y="278.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Чутливий диференційний захист</text>
+<line x1="798" y1="288" x2="1102" y2="288" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_nach">
+<text x="838" y="306.5" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#5B6470">ДЗТ_нач</text>
+<rect x="1017.5" y="291.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1094" y="306.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">0.30</text>
+<line x1="798" y1="316" x2="1102" y2="316" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_Kt2">
+<text x="838" y="334.5" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#5B6470">ДЗТ_Кт2</text>
+<rect x="1017.5" y="319.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1094" y="334.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">0.40</text>
+<line x1="798" y1="344" x2="1102" y2="344" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_Kt3">
+<text x="838" y="362.5" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#5B6470">ДЗТ_Кт3</text>
+<rect x="1017.5" y="347.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1094" y="362.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">0.60</text>
+<line x1="798" y1="372" x2="1102" y2="372" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_4">
+<path d="M802.5 382.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="816.5" y="379.5" width="13" height="13" rx="3" ry="3" fill="#FED0D8" stroke="#FE0000" stroke-width="1.2"/>
+<path d="M819.5 386 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#FE0000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="838" y="390.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Сигналізація небалансу</text>
+<line x1="798" y1="400" x2="1102" y2="400" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+<g id="table_values">
+<text x="798" y="442" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Значення</text>
+<text x="997.67" y="442" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iдиф</text>
+<text x="1061.96" y="442" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iгальм</text>
+<line x1="798" y1="454" x2="1102" y2="454" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_IdA_IhA">
+<line x1="800" y1="469" x2="820" y2="469" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="473.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IдA | IгA</text>
+<text x="1023.59" y="473.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">4.550 А</text>
+<text x="1100" y="473.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">5.300 А</text>
+<line x1="798" y1="484" x2="1102" y2="484" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdB_IhB">
+<line x1="800" y1="499" x2="820" y2="499" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="503.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IдB | IгB</text>
+<text x="1023.59" y="503.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">0.860 А</text>
+<text x="1100" y="503.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">4.900 А</text>
+<line x1="798" y1="514" x2="1102" y2="514" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdC_IhC">
+<line x1="800" y1="529" x2="820" y2="529" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="832" y="533.68" font-family="Roboto Mono" font-weight="700" font-size="13" fill="#1B1F24">IдC | IгC</text>
+<text x="1023.59" y="533.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">1.900 А</text>
+<text x="1100" y="533.68" font-family="Roboto Mono" font-weight="400" font-size="13" fill="#1B1F24" text-anchor="end">3.700 А</text>
+<line x1="798" y1="544" x2="1102" y2="544" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+</g>
+</g>
+<g id="docked">
+<g id="pane_frame">
+<rect x="1180" y="44" width="360" height="720" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="pane_caption">
+<rect x="1180.5" y="44.5" width="359" height="28" fill="#F1F3F6"/>
+<text x="1190" y="63" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Диференційна діаграма</text>
+<path d="M1520 54 l8 8 m0 -8 l-8 8" fill="none" stroke="#1B1F24" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1180" y1="73" x2="1540" y2="73" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="toolbar_2">
+<g id="button_channels_2">
+<rect x="1192.5" y="81.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_2">
+<circle cx="1200" cy="90" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="90" x2="1213" y2="90" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="1200" cy="95" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="95" x2="1213" y2="95" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="1200" cy="100" r="1.4" fill="#3B4350"/>
+<line x1="1204" y1="100" x2="1213" y2="100" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<path d="M1217 93.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_visors_2">
+<rect x="1238.5" y="81.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visors_2">
+<line x1="1248" y1="89" x2="1248" y2="101" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="1245.5" y1="89" x2="1250.5" y2="89" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="1245.5" y1="101" x2="1250.5" y2="101" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="1256" y1="89" x2="1256" y2="101" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="1253.5" y1="89" x2="1258.5" y2="89" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="1253.5" y1="101" x2="1258.5" y2="101" stroke="#2563EB" stroke-width="1.6"/>
+</g>
+<path d="M1263 93.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1288" y1="83" x2="1288" y2="107" stroke="#B3B3B3" stroke-width="1"/>
+<g id="button_values_2">
+<rect x="1298.5" y="81.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_values_2">
+<text x="1312" y="100" font-family="Roboto Mono" font-weight="500" font-size="13.5" fill="#3B4350" text-anchor="middle">12</text>
+</g>
+</g>
+<g id="button_between_2">
+<rect x="1332.5" y="81.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_between_2">
+<line x1="1339.5" y1="89" x2="1339.5" y2="101" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1352.5" y1="89" x2="1352.5" y2="101" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1343" y1="95" x2="1349" y2="95" stroke="#3B4350" stroke-width="1.4"/>
+<polygon points="1341,95 1344.5,92.4 1344.5,97.6" fill="#3B4350"/>
+<polygon points="1351,95 1347.5,92.4 1347.5,97.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_reset_2">
+<rect x="1366.5" y="81.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reset_2">
+<path d="M1373 91 L1383 88 L1387 99 L1376 102 Z" fill="none" stroke="#3B4350" stroke-width="1.3" stroke-dasharray="2.5 2"/>
+<path d="M1376.6 93 L1381.4 91.6 L1383.6 97.4 L1378 98.8 Z" fill="none" stroke="#3B4350" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<g id="button_names_2">
+<rect x="1400.5" y="81.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_names_2">
+<line x1="1407.5" y1="101.5" x2="1411.5" y2="97.5" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<polygon points="1415,94 1409.6,96.4 1412.6,99.4" fill="#3B4350"/>
+<text x="1417.6" y="95.4" font-family="Inter" font-weight="600" font-size="11" fill="#3B4350" text-anchor="middle">A</text>
+</g>
+</g>
+<g id="button_panel">
+<rect x="1500.5" y="81.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_panel">
+<rect x="1507.2" y="89.2" width="13.6" height="11.6" rx="2" ry="2" fill="none" stroke="#3B4350" stroke-width="1.4"/>
+<rect x="1515.5" y="91.5" width="3" height="7" rx="0.5" ry="0.5" fill="#3B4350"/>
+</g>
+</g>
+<line x1="1180" y1="117" x2="1540" y2="117" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="diagram_2">
+<rect x="1200" y="129" width="320" height="448" fill="#FFFFFF"/>
+<g id="grid_2">
+<line x1="1200" y1="145" x2="1520" y2="145" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1200" y1="161" x2="1520" y2="161" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="177" x2="1520" y2="177" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="193" x2="1520" y2="193" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="209" x2="1520" y2="209" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="225" x2="1520" y2="225" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1200" y1="241" x2="1520" y2="241" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="257" x2="1520" y2="257" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="273" x2="1520" y2="273" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="289" x2="1520" y2="289" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="305" x2="1520" y2="305" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1200" y1="321" x2="1520" y2="321" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="337" x2="1520" y2="337" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="353" x2="1520" y2="353" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="369" x2="1520" y2="369" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="385" x2="1520" y2="385" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1200" y1="401" x2="1520" y2="401" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="417" x2="1520" y2="417" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="433" x2="1520" y2="433" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="449" x2="1520" y2="449" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="465" x2="1520" y2="465" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1200" y1="481" x2="1520" y2="481" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="497" x2="1520" y2="497" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="513" x2="1520" y2="513" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1216" y1="129" x2="1216" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="529" x2="1520" y2="529" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1248" y1="129" x2="1248" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1200" y1="561" x2="1520" y2="561" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1264" y1="129" x2="1264" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1280" y1="129" x2="1280" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1296" y1="129" x2="1296" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1312" y1="129" x2="1312" y2="577" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1328" y1="129" x2="1328" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1344" y1="129" x2="1344" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1360" y1="129" x2="1360" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1376" y1="129" x2="1376" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1392" y1="129" x2="1392" y2="577" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1408" y1="129" x2="1408" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1424" y1="129" x2="1424" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1440" y1="129" x2="1440" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1456" y1="129" x2="1456" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1472" y1="129" x2="1472" y2="577" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="1488" y1="129" x2="1488" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="1504" y1="129" x2="1504" y2="577" stroke="#ECEEF1" stroke-width="1"/>
+</g>
+<g id="characteristics_plot_2">
+<g id="zone_4_2">
+<polygon points="1232,129 1520,129 1520,429.8 1292,521 1252,537 1232,537 1232,497" fill="#FC4265" fill-opacity="0.07" stroke="#FE0000" stroke-width="1.4"/>
+</g>
+<g id="zone_3_2">
+<polygon points="1231.96,129 1520,129 1520,380.2 1332,493 1292,517 1252,533 1232,533 1232,493" fill="#22B14C" fill-opacity="0.07" stroke="#22B14C" stroke-width="1.4"/>
+</g>
+<g id="zone_2_2">
+<polygon points="1231.96,129 1520,129 1520,349.4 1332,481 1292,509 1252,529 1232,529 1232,489" fill="#CA01FC" fill-opacity="0.07" stroke="#CA01FC" stroke-width="1.4"/>
+</g>
+<g id="zone_1_2">
+<polygon points="1231.98,129 1520,129 1520,345 1232,345 1232,305" fill="#19F5FD" fill-opacity="0.07" stroke="#0125FF" stroke-width="1.4"/>
+</g>
+</g>
+<g id="axes_2">
+<line x1="1232" y1="129" x2="1232" y2="577" stroke="#8A929D" stroke-width="1.4"/>
+<line x1="1200" y1="545" x2="1520" y2="545" stroke="#8A929D" stroke-width="1.4"/>
+<rect x="1307.5" y="551" width="9" height="10" fill="#FFFFFF"/>
+<text x="1312" y="559" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">2</text>
+<rect x="1218.5" y="460.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="1226" y="468.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">2</text>
+<rect x="1387.5" y="551" width="9" height="10" fill="#FFFFFF"/>
+<text x="1392" y="559" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">4</text>
+<rect x="1218.5" y="380.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="1226" y="388.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">4</text>
+<rect x="1467.5" y="551" width="9" height="10" fill="#FFFFFF"/>
+<text x="1472" y="559" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">6</text>
+<rect x="1218.5" y="300.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="1226" y="308.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">6</text>
+<rect x="1218.5" y="220.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="1226" y="228.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">8</text>
+<rect x="1442.64" y="528.23" width="71.36" height="13.22" fill="#FFFFFF"/>
+<text x="1444.64" y="538" font-family="Inter" font-weight="600" font-size="11.5" fill="#1B1F24">Iгальм, ном</text>
+<rect x="1238" y="135.22" width="60" height="13.22" fill="#FFFFFF"/>
+<text x="1240" y="145" font-family="Inter" font-weight="600" font-size="11.5" fill="#1B1F24">Iдиф, ном</text>
+</g>
+<g id="loci_2">
+<g id="locus_IdA_IhA_2">
+<polyline points="1272,542.6 1273.12,541.73 1274.46,540.82 1276.03,539.82 1277.79,538.67 1279.75,537.3 1281.89,535.65 1284.19,533.66 1286.66,531.26 1289.26,528.39 1292,525 1294.84,521.01 1297.79,516.45 1300.87,511.4 1304.1,505.94 1307.5,500.15 1311.1,494.11 1314.93,487.89 1319.01,481.58 1323.36,475.26 1328,469 1333.1,462.52 1338.72,455.59 1344.74,448.35 1351.04,440.94 1357.5,433.5 1364,426.18 1370.42,419.13 1376.64,412.49 1382.54,406.4 1388,401 1393.19,396.23 1398.34,391.88 1403.38,387.94 1408.29,384.36 1413,381.12 1417.47,378.2 1421.66,375.56 1425.5,373.16 1428.97,370.98 1432,369 1434.55,367.32 1436.64,366.04 1438.33,365.1 1439.68,364.44 1440.75,364 1441.6,363.72 1442.29,363.54 1442.88,363.4 1443.43,363.24 1444,363" fill="none" stroke="#B7860B" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdB_IhB_2">
+<polyline points="1272.8,543 1273.83,542.89 1274.99,542.8 1276.29,542.71 1277.75,542.61 1279.36,542.5 1281.15,542.35 1283.12,542.16 1285.27,541.92 1287.63,541.61 1290.2,541.23 1292.98,540.76 1296,540.2 1299.3,539.53 1302.91,538.76 1306.79,537.9 1310.9,536.97 1315.22,535.97 1319.7,534.92 1324.31,533.84 1329.01,532.72 1333.76,531.58 1338.54,530.45 1343.29,529.31 1348,528.2 1352.85,527.05 1358,525.81 1363.38,524.51 1368.89,523.16 1374.46,521.8 1380,520.45 1385.43,519.13 1390.67,517.86 1395.62,516.67 1400.22,515.58 1404.38,514.62 1408,513.8 1411.13,513.13 1413.88,512.58 1416.28,512.14 1418.37,511.79 1420.18,511.51 1421.75,511.3 1423.11,511.14 1424.3,511.01 1425.34,510.91 1426.29,510.82 1427.16,510.72 1428,510.6" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdC_IhC_2">
+<polyline points="1271.2,542.2 1271.53,541.82 1271.8,541.44 1272.05,541.03 1272.33,540.59 1272.66,540.07 1273.1,539.48 1273.68,538.77 1274.43,537.95 1275.4,536.98 1276.63,535.84 1278.15,534.52 1280,533 1282.22,531.22 1284.77,529.18 1287.62,526.92 1290.73,524.47 1294.05,521.87 1297.55,519.17 1301.19,516.41 1304.92,513.62 1308.71,510.85 1312.51,508.12 1316.29,505.5 1320,503 1323.83,500.53 1327.95,497.96 1332.28,495.34 1336.74,492.7 1341.26,490.08 1345.75,487.5 1350.15,485.01 1354.37,482.63 1358.34,480.41 1361.99,478.37 1365.23,476.56 1368,475 1370.3,473.71 1372.22,472.66 1373.81,471.81 1375.11,471.15 1376.16,470.64 1377,470.25 1377.67,469.96 1378.22,469.74 1378.69,469.56 1379.11,469.4 1379.53,469.22 1380,469" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g id="visor_marks_2">
+<line x1="1439" y1="363" x2="1449" y2="363" stroke="#DC2626" stroke-width="2"/>
+<line x1="1444" y1="358" x2="1444" y2="368" stroke="#DC2626" stroke-width="2"/>
+<line x1="1267" y1="542.6" x2="1277" y2="542.6" stroke="#2563EB" stroke-width="2"/>
+<line x1="1272" y1="537.6" x2="1272" y2="547.6" stroke="#2563EB" stroke-width="2"/>
+<line x1="1423" y1="510.6" x2="1433" y2="510.6" stroke="#DC2626" stroke-width="2"/>
+<line x1="1428" y1="505.6" x2="1428" y2="515.6" stroke="#DC2626" stroke-width="2"/>
+<line x1="1267.8" y1="543" x2="1277.8" y2="543" stroke="#2563EB" stroke-width="2"/>
+<line x1="1272.8" y1="538" x2="1272.8" y2="548" stroke="#2563EB" stroke-width="2"/>
+<line x1="1375" y1="469" x2="1385" y2="469" stroke="#DC2626" stroke-width="2"/>
+<line x1="1380" y1="464" x2="1380" y2="474" stroke="#DC2626" stroke-width="2"/>
+<line x1="1266.2" y1="542.2" x2="1276.2" y2="542.2" stroke="#2563EB" stroke-width="2"/>
+<line x1="1271.2" y1="537.2" x2="1271.2" y2="547.2" stroke="#2563EB" stroke-width="2"/>
+</g>
+<g id="names_2">
+<rect x="1375.59" y="350.2" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="1436" y="359" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#B7860B" text-anchor="end">IдA | IгA</text>
+<rect x="1425" y="492.8" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="1426" y="501.6" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#15803D">IдB | IгB</text>
+<rect x="1388" y="464.2" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="1389" y="473" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#DC2626">IдC | IгC</text>
+</g>
+<rect x="1200" y="129" width="320" height="448" fill="none" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="plane_footer_2">
+<rect x="1200.5" y="593.5" width="13" height="13" fill="#F1F3F6" stroke="#8A929D" stroke-width="1"/>
+<text x="1221" y="604.5" font-family="Inter" font-style="italic" font-weight="500" font-size="12" fill="#000000">Клітинка</text>
+<text x="1279.95" y="604.5" font-family="Roboto Mono" font-style="italic" font-weight="500" font-size="12" fill="#000000">0.4 ном</text>
+<g id="button_minus_2">
+<rect x="1334.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_minus_2">
+<line x1="1343" y1="600" x2="1353" y2="600" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_plus_2">
+<rect x="1366.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_plus_2">
+<line x1="1375" y1="600" x2="1385" y2="600" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="1380" y1="595" x2="1380" y2="605" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_left_2">
+<rect x="1408.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_left_2">
+<polygon points="1418,600 1425.2,595.4 1425.2,604.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_right_2">
+<rect x="1440.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_right_2">
+<polygon points="1458,600 1450.8,595.4 1450.8,604.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_up_2">
+<rect x="1472.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_up_2">
+<polygon points="1486,596 1481.4,603.2 1490.6,603.2" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_down_2">
+<rect x="1504.5" y="586.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_down_2">
+<polygon points="1518,604 1513.4,596.8 1522.6,596.8" fill="#3B4350"/>
+</g>
+</g>
+</g>
+<g id="table_values_2">
+<text x="1192" y="660" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Значення</text>
+<text x="1428.47" y="660" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iдиф</text>
+<text x="1487.96" y="660" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iгальм</text>
+<line x1="1192" y1="672" x2="1528" y2="672" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_IdA_IhA_2">
+<line x1="1194" y1="685" x2="1214" y2="685" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="689.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдA | IгA</text>
+<text x="1454.39" y="689.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">4.550 А</text>
+<text x="1526" y="689.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">5.300 А</text>
+<line x1="1192" y1="698" x2="1528" y2="698" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdB_IhB_2">
+<line x1="1194" y1="711" x2="1214" y2="711" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="715.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдB | IгB</text>
+<text x="1454.39" y="715.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">0.860 А</text>
+<text x="1526" y="715.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">4.900 А</text>
+<line x1="1192" y1="724" x2="1528" y2="724" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdC_IhC_2">
+<line x1="1194" y1="737" x2="1214" y2="737" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="1226" y="741.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдC | IгC</text>
+<text x="1454.39" y="741.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">1.900 А</text>
+<text x="1526" y="741.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.700 А</text>
+<line x1="1192" y1="750" x2="1528" y2="750" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+</g>
+<g id="docked_with_characteristics">
+<g id="pane_frame_2">
+<rect x="40" y="844" width="660" height="720" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="pane_caption_2">
+<rect x="40.5" y="844.5" width="659" height="28" fill="#F1F3F6"/>
+<text x="50" y="863" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Диференційна діаграма</text>
+<path d="M680 854 l8 8 m0 -8 l-8 8" fill="none" stroke="#1B1F24" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="40" y1="873" x2="700" y2="873" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="toolbar_3">
+<g id="button_channels_3">
+<rect x="52.5" y="881.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_3">
+<circle cx="60" cy="890" r="1.4" fill="#3B4350"/>
+<line x1="64" y1="890" x2="73" y2="890" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="60" cy="895" r="1.4" fill="#3B4350"/>
+<line x1="64" y1="895" x2="73" y2="895" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="60" cy="900" r="1.4" fill="#3B4350"/>
+<line x1="64" y1="900" x2="73" y2="900" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<path d="M77 893.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_visors_3">
+<rect x="98.5" y="881.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visors_3">
+<line x1="108" y1="889" x2="108" y2="901" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="105.5" y1="889" x2="110.5" y2="889" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="105.5" y1="901" x2="110.5" y2="901" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="116" y1="889" x2="116" y2="901" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="113.5" y1="889" x2="118.5" y2="889" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="113.5" y1="901" x2="118.5" y2="901" stroke="#2563EB" stroke-width="1.6"/>
+</g>
+<path d="M123 893.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="148" y1="883" x2="148" y2="907" stroke="#B3B3B3" stroke-width="1"/>
+<g id="button_values_3">
+<rect x="158.5" y="881.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_values_3">
+<text x="172" y="900" font-family="Roboto Mono" font-weight="500" font-size="13.5" fill="#3B4350" text-anchor="middle">12</text>
+</g>
+</g>
+<g id="button_between_3">
+<rect x="192.5" y="881.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_between_3">
+<line x1="199.5" y1="889" x2="199.5" y2="901" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="212.5" y1="889" x2="212.5" y2="901" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="203" y1="895" x2="209" y2="895" stroke="#3B4350" stroke-width="1.4"/>
+<polygon points="201,895 204.5,892.4 204.5,897.6" fill="#3B4350"/>
+<polygon points="211,895 207.5,892.4 207.5,897.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_reset_3">
+<rect x="226.5" y="881.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reset_3">
+<path d="M233 891 L243 888 L247 899 L236 902 Z" fill="none" stroke="#3B4350" stroke-width="1.3" stroke-dasharray="2.5 2"/>
+<path d="M236.6 893 L241.4 891.6 L243.6 897.4 L238 898.8 Z" fill="none" stroke="#3B4350" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<g id="button_names_3">
+<rect x="260.5" y="881.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_names_3">
+<line x1="267.5" y1="901.5" x2="271.5" y2="897.5" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<polygon points="275,894 269.6,896.4 272.6,899.4" fill="#3B4350"/>
+<text x="277.6" y="895.4" font-family="Inter" font-weight="600" font-size="11" fill="#3B4350" text-anchor="middle">A</text>
+</g>
+</g>
+<g id="button_panel_2">
+<rect x="660.5" y="881.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<g id="icon_panel_2">
+<rect x="667.2" y="889.2" width="13.6" height="11.6" rx="2" ry="2" fill="none" stroke="#3B4350" stroke-width="1.4"/>
+<rect x="675.5" y="891.5" width="3" height="7" rx="0.5" ry="0.5" fill="#3B4350"/>
+</g>
+</g>
+<line x1="40" y1="917" x2="700" y2="917" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="diagram_3">
+<rect x="60" y="929" width="320" height="448" fill="#FFFFFF"/>
+<g id="grid_3">
+<line x1="60" y1="945" x2="380" y2="945" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="60" y1="961" x2="380" y2="961" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="977" x2="380" y2="977" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="993" x2="380" y2="993" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1009" x2="380" y2="1009" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1025" x2="380" y2="1025" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="60" y1="1041" x2="380" y2="1041" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1057" x2="380" y2="1057" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1073" x2="380" y2="1073" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1089" x2="380" y2="1089" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1105" x2="380" y2="1105" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="60" y1="1121" x2="380" y2="1121" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1137" x2="380" y2="1137" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1153" x2="380" y2="1153" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1169" x2="380" y2="1169" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1185" x2="380" y2="1185" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="60" y1="1201" x2="380" y2="1201" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1217" x2="380" y2="1217" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1233" x2="380" y2="1233" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1249" x2="380" y2="1249" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1265" x2="380" y2="1265" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="60" y1="1281" x2="380" y2="1281" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1297" x2="380" y2="1297" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1313" x2="380" y2="1313" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="76" y1="929" x2="76" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1329" x2="380" y2="1329" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="108" y1="929" x2="108" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="60" y1="1361" x2="380" y2="1361" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="124" y1="929" x2="124" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="140" y1="929" x2="140" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="156" y1="929" x2="156" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="172" y1="929" x2="172" y2="1377" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="188" y1="929" x2="188" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="204" y1="929" x2="204" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="220" y1="929" x2="220" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="236" y1="929" x2="236" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="252" y1="929" x2="252" y2="1377" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="268" y1="929" x2="268" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="284" y1="929" x2="284" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="300" y1="929" x2="300" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="316" y1="929" x2="316" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="332" y1="929" x2="332" y2="1377" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="348" y1="929" x2="348" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+<line x1="364" y1="929" x2="364" y2="1377" stroke="#ECEEF1" stroke-width="1"/>
+</g>
+<g id="characteristics_plot_3">
+<g id="zone_4_3">
+<polygon points="92,929 380,929 380,1229.8 152,1321 112,1337 92,1337 92,1297" fill="#FC4265" fill-opacity="0.07" stroke="#FE0000" stroke-width="1.4"/>
+</g>
+<g id="zone_3_3">
+<polygon points="91.96,929 380,929 380,1180.2 192,1293 152,1317 112,1333 92,1333 92,1293" fill="#22B14C" fill-opacity="0.07" stroke="#22B14C" stroke-width="1.4"/>
+</g>
+<g id="zone_2_3">
+<polygon points="91.96,929 380,929 380,1149.4 192,1281 152,1309 112,1329 92,1329 92,1289" fill="#CA01FC" fill-opacity="0.07" stroke="#CA01FC" stroke-width="1.4"/>
+</g>
+<g id="zone_1_3">
+<polygon points="91.98,929 380,929 380,1145 92,1145 92,1105" fill="#19F5FD" fill-opacity="0.07" stroke="#0125FF" stroke-width="1.4"/>
+</g>
+</g>
+<g id="axes_3">
+<line x1="92" y1="929" x2="92" y2="1377" stroke="#8A929D" stroke-width="1.4"/>
+<line x1="60" y1="1345" x2="380" y2="1345" stroke="#8A929D" stroke-width="1.4"/>
+<rect x="167.5" y="1351" width="9" height="10" fill="#FFFFFF"/>
+<text x="172" y="1359" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">2</text>
+<rect x="78.5" y="1260.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="86" y="1268.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">2</text>
+<rect x="247.5" y="1351" width="9" height="10" fill="#FFFFFF"/>
+<text x="252" y="1359" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">4</text>
+<rect x="78.5" y="1180.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="86" y="1188.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">4</text>
+<rect x="327.5" y="1351" width="9" height="10" fill="#FFFFFF"/>
+<text x="332" y="1359" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="middle">6</text>
+<rect x="78.5" y="1100.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="86" y="1108.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">6</text>
+<rect x="78.5" y="1020.5" width="9" height="9.5" fill="#FFFFFF"/>
+<text x="86" y="1028.6" font-family="Roboto Mono" font-weight="400" font-size="10" fill="#5B6470" text-anchor="end">8</text>
+<rect x="302.64" y="1328.22" width="71.36" height="13.22" fill="#FFFFFF"/>
+<text x="304.64" y="1338" font-family="Inter" font-weight="600" font-size="11.5" fill="#1B1F24">Iгальм, ном</text>
+<rect x="98" y="935.23" width="60" height="13.22" fill="#FFFFFF"/>
+<text x="100" y="945" font-family="Inter" font-weight="600" font-size="11.5" fill="#1B1F24">Iдиф, ном</text>
+</g>
+<g id="loci_3">
+<g id="locus_IdA_IhA_3">
+<polyline points="132,1342.6 133.12,1341.73 134.46,1340.82 136.03,1339.82 137.79,1338.67 139.75,1337.3 141.89,1335.65 144.19,1333.66 146.66,1331.26 149.26,1328.39 152,1325 154.84,1321.01 157.79,1316.45 160.87,1311.4 164.1,1305.94 167.5,1300.15 171.1,1294.11 174.93,1287.89 179.01,1281.58 183.36,1275.26 188,1269 193.1,1262.52 198.72,1255.59 204.74,1248.35 211.04,1240.94 217.5,1233.5 224,1226.18 230.42,1219.13 236.64,1212.49 242.54,1206.4 248,1201 253.19,1196.22 258.34,1191.88 263.38,1187.93 268.29,1184.36 273,1181.12 277.47,1178.2 281.66,1175.56 285.5,1173.16 288.97,1170.98 292,1169 294.55,1167.32 296.64,1166.04 298.33,1165.1 299.68,1164.44 300.75,1164 301.6,1163.72 302.29,1163.54 302.88,1163.4 303.43,1163.24 304,1163" fill="none" stroke="#B7860B" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdB_IhB_3">
+<polyline points="132.8,1343 133.83,1342.89 134.99,1342.8 136.29,1342.71 137.75,1342.61 139.36,1342.5 141.15,1342.35 143.12,1342.16 145.27,1341.92 147.63,1341.61 150.2,1341.23 152.98,1340.76 156,1340.2 159.3,1339.53 162.91,1338.76 166.79,1337.9 170.9,1336.97 175.22,1335.97 179.7,1334.92 184.31,1333.84 189.01,1332.72 193.76,1331.58 198.54,1330.45 203.29,1329.31 208,1328.2 212.85,1327.05 218,1325.81 223.38,1324.51 228.89,1323.16 234.46,1321.8 240,1320.45 245.43,1319.13 250.67,1317.86 255.62,1316.67 260.22,1315.58 264.38,1314.62 268,1313.8 271.13,1313.13 273.88,1312.58 276.28,1312.14 278.37,1311.79 280.18,1311.51 281.75,1311.3 283.11,1311.14 284.3,1311.01 285.34,1310.91 286.29,1310.82 287.16,1310.72 288,1310.6" fill="none" stroke="#15803D" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+<g id="locus_IdC_IhC_3">
+<polyline points="131.2,1342.2 131.53,1341.82 131.8,1341.44 132.05,1341.03 132.33,1340.59 132.66,1340.07 133.1,1339.47 133.68,1338.77 134.43,1337.95 135.4,1336.98 136.63,1335.84 138.15,1334.52 140,1333 142.22,1331.22 144.77,1329.18 147.62,1326.92 150.73,1324.47 154.05,1321.87 157.55,1319.17 161.19,1316.41 164.92,1313.62 168.71,1310.85 172.51,1308.12 176.29,1305.5 180,1303 183.83,1300.53 187.95,1297.96 192.28,1295.34 196.74,1292.7 201.26,1290.08 205.75,1287.5 210.15,1285.01 214.37,1282.63 218.34,1280.41 221.99,1278.37 225.23,1276.56 228,1275 230.3,1273.71 232.22,1272.66 233.81,1271.81 235.11,1271.15 236.16,1270.64 237,1270.25 237.67,1269.96 238.22,1269.74 238.69,1269.56 239.11,1269.4 239.53,1269.22 240,1269" fill="none" stroke="#DC2626" stroke-width="1.8" stroke-linejoin="round"/>
+</g>
+</g>
+<g id="visor_marks_3">
+<line x1="299" y1="1163" x2="309" y2="1163" stroke="#DC2626" stroke-width="2"/>
+<line x1="304" y1="1158" x2="304" y2="1168" stroke="#DC2626" stroke-width="2"/>
+<line x1="127" y1="1342.6" x2="137" y2="1342.6" stroke="#2563EB" stroke-width="2"/>
+<line x1="132" y1="1337.6" x2="132" y2="1347.6" stroke="#2563EB" stroke-width="2"/>
+<line x1="283" y1="1310.6" x2="293" y2="1310.6" stroke="#DC2626" stroke-width="2"/>
+<line x1="288" y1="1305.6" x2="288" y2="1315.6" stroke="#DC2626" stroke-width="2"/>
+<line x1="127.8" y1="1343" x2="137.8" y2="1343" stroke="#2563EB" stroke-width="2"/>
+<line x1="132.8" y1="1338" x2="132.8" y2="1348" stroke="#2563EB" stroke-width="2"/>
+<line x1="235" y1="1269" x2="245" y2="1269" stroke="#DC2626" stroke-width="2"/>
+<line x1="240" y1="1264" x2="240" y2="1274" stroke="#DC2626" stroke-width="2"/>
+<line x1="126.2" y1="1342.2" x2="136.2" y2="1342.2" stroke="#2563EB" stroke-width="2"/>
+<line x1="131.2" y1="1337.2" x2="131.2" y2="1347.2" stroke="#2563EB" stroke-width="2"/>
+</g>
+<g id="names_3">
+<rect x="235.59" y="1150.2" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="296" y="1159" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#B7860B" text-anchor="end">IдA | IгA</text>
+<rect x="285" y="1292.8" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="286" y="1301.6" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#15803D">IдB | IгB</text>
+<rect x="248" y="1264.2" width="61.41" height="11" fill="#FFFFFF"/>
+<text x="249" y="1273" font-family="Roboto Mono" font-weight="700" font-size="11" fill="#DC2626">IдC | IгC</text>
+</g>
+<rect x="60" y="929" width="320" height="448" fill="none" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="plane_footer_3">
+<rect x="60.5" y="1393.5" width="13" height="13" fill="#F1F3F6" stroke="#8A929D" stroke-width="1"/>
+<text x="81" y="1404.5" font-family="Inter" font-style="italic" font-weight="500" font-size="12" fill="#000000">Клітинка</text>
+<text x="139.95" y="1404.5" font-family="Roboto Mono" font-style="italic" font-weight="500" font-size="12" fill="#000000">0.4 ном</text>
+<g id="button_minus_3">
+<rect x="194.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_minus_3">
+<line x1="203" y1="1400" x2="213" y2="1400" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_plus_3">
+<rect x="226.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_plus_3">
+<line x1="235" y1="1400" x2="245" y2="1400" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+<line x1="240" y1="1395" x2="240" y2="1405" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_left_3">
+<rect x="268.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_left_3">
+<polygon points="278,1400 285.2,1395.4 285.2,1404.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_right_3">
+<rect x="300.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_right_3">
+<polygon points="318,1400 310.8,1395.4 310.8,1404.6" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_up_3">
+<rect x="332.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_up_3">
+<polygon points="346,1396 341.4,1403.2 350.6,1403.2" fill="#3B4350"/>
+</g>
+</g>
+<g id="button_down_3">
+<rect x="364.5" y="1386.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_down_3">
+<polygon points="378,1404 373.4,1396.8 382.6,1396.8" fill="#3B4350"/>
+</g>
+</g>
+</g>
+<g id="table_values_3">
+<text x="52" y="1460" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Значення</text>
+<text x="288.47" y="1460" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iдиф</text>
+<text x="347.96" y="1460" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Iгальм</text>
+<line x1="52" y1="1472" x2="388" y2="1472" stroke="#B3B3B3" stroke-width="1"/>
+<g id="row_IdA_IhA_3">
+<line x1="54" y1="1485" x2="74" y2="1485" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="86" y="1489.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдA | IгA</text>
+<text x="314.39" y="1489.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">4.550 А</text>
+<text x="386" y="1489.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">5.300 А</text>
+<line x1="52" y1="1498" x2="388" y2="1498" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdB_IhB_3">
+<line x1="54" y1="1511" x2="74" y2="1511" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="86" y="1515.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдB | IгB</text>
+<text x="314.39" y="1515.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">0.860 А</text>
+<text x="386" y="1515.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">4.900 А</text>
+<line x1="52" y1="1524" x2="388" y2="1524" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="row_IdC_IhC_3">
+<line x1="54" y1="1537" x2="74" y2="1537" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="86" y="1541.32" font-family="Roboto Mono" font-weight="700" font-size="12" fill="#1B1F24">IдC | IгC</text>
+<text x="314.39" y="1541.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">1.900 А</text>
+<text x="386" y="1541.32" font-family="Roboto Mono" font-weight="400" font-size="12" fill="#1B1F24" text-anchor="end">3.700 А</text>
+<line x1="52" y1="1550" x2="388" y2="1550" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+<g id="characteristics_panel">
+<line x1="400" y1="917" x2="400" y2="1564" stroke="#B3B3B3" stroke-width="1"/>
+<g id="characteristics_2">
+<text x="414" y="943" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Характеристики</text>
+<g id="block_type_2">
+<rect x="414.5" y="951.5" width="237" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="424" y="969.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Захист трансформаторів</text>
+<path d="M636 963.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="button_reload_2">
+<rect x="658.5" y="951.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reload_2">
+<path d="M677.6 965 A5.7 5.7 0 1 1 675.4 960.5" fill="none" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="678.4,962.6 673.4,962.2 677.2,957.9" fill="#3B4350"/>
+</g>
+</g>
+<g id="characteristic_1_2">
+<path d="M418.5 994.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.5" y="991.5" width="13" height="13" rx="3" ry="3" fill="#D2FDFF" stroke="#0125FF" stroke-width="1.2"/>
+<path d="M435.5 998 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#0125FF" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="454" y="1002.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Диференційна струмова відсічка</text>
+<line x1="414" y1="1011" x2="686" y2="1011" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_2_2">
+<path d="M418.5 1020.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.5" y="1017.5" width="13" height="13" rx="3" ry="3" fill="#FECDFE" stroke="#CA01FC" stroke-width="1.2"/>
+<path d="M435.5 1024 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#CA01FC" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="454" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Грубий диференційний захист</text>
+<line x1="414" y1="1037" x2="686" y2="1037" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_3_2">
+<path d="M417 1048 l3.5 3.8 l3.5 -3.8" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.5" y="1043.5" width="13" height="13" rx="3" ry="3" fill="#D4F0DC" stroke="#22B14C" stroke-width="1.2"/>
+<path d="M435.5 1050 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#22B14C" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="454" y="1054.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Чутливий диференційний захист</text>
+<line x1="414" y1="1063" x2="686" y2="1063" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_nach_2">
+<text x="454" y="1080.32" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">ДЗТ_нач</text>
+<rect x="601.5" y="1065.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="678" y="1080.32" font-family="Roboto Mono" font-weight="500" font-size="12" fill="#1B1F24" text-anchor="end">0.30</text>
+<line x1="414" y1="1089" x2="686" y2="1089" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_Kt2_2">
+<text x="454" y="1106.32" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">ДЗТ_Кт2</text>
+<rect x="601.5" y="1091.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="678" y="1106.32" font-family="Roboto Mono" font-weight="500" font-size="12" fill="#1B1F24" text-anchor="end">0.40</text>
+<line x1="414" y1="1115" x2="686" y2="1115" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="parameter_DZT_Kt3_2">
+<text x="454" y="1132.32" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">ДЗТ_Кт3</text>
+<rect x="601.5" y="1117.5" width="84" height="21" rx="4" ry="4" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="678" y="1132.32" font-family="Roboto Mono" font-weight="500" font-size="12" fill="#1B1F24" text-anchor="end">0.60</text>
+<line x1="414" y1="1141" x2="686" y2="1141" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+<g id="characteristic_4_2">
+<path d="M418.5 1150.4 l3.8 3.6 l-3.8 3.6" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="432.5" y="1147.5" width="13" height="13" rx="3" ry="3" fill="#FED0D8" stroke="#FE0000" stroke-width="1.2"/>
+<path d="M435.5 1154 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#FE0000" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="454" y="1158.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Сигналізація небалансу</text>
+<line x1="414" y1="1167" x2="686" y2="1167" stroke="#D5DAE1" stroke-width="1"/>
+</g>
+</g>
+</g>
+</g>
+<g id="drop_down_lists">
+<g id="button_channels_4">
+<rect x="40.5" y="1644.5" width="101.37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_4">
+<circle cx="50" cy="1653" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="1653" x2="63" y2="1653" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="50" cy="1658" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="1658" x2="63" y2="1658" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="50" cy="1663" r="1.4" fill="#3B4350"/>
+<line x1="54" y1="1663" x2="63" y2="1663" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<text x="71" y="1662.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M127.37 1656.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="menu_channels">
+<rect x="40.5" y="1676.5" width="249" height="183" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="74" y="1700" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Створити пару Iдиф / Iгальм…</text>
+<text x="74" y="1727" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Показати всі</text>
+<text x="74" y="1754" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати всі</text>
+<line x1="50" y1="1767.5" x2="280" y2="1767.5" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="51.5" y="1779" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1785.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1785.5" x2="92" y2="1785.5" stroke="#B7860B" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1790" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IдA | IгA</text>
+<rect x="51.5" y="1806" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1812.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1812.5" x2="92" y2="1812.5" stroke="#15803D" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1817" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IдB | IгB</text>
+<rect x="51.5" y="1833" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M54.5 1839.5 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="74" y1="1839.5" x2="92" y2="1839.5" stroke="#DC2626" stroke-width="2.5" stroke-linecap="round"/>
+<text x="101" y="1844" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IдC | IгC</text>
+</g>
+<g id="button_visors_4">
+<rect x="330.5" y="1644.5" width="146.83" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visors_4">
+<line x1="342" y1="1652" x2="342" y2="1664" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="339.5" y1="1652" x2="344.5" y2="1652" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="339.5" y1="1664" x2="344.5" y2="1664" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="350" y1="1652" x2="350" y2="1664" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="347.5" y1="1652" x2="352.5" y2="1652" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="347.5" y1="1664" x2="352.5" y2="1664" stroke="#2563EB" stroke-width="1.6"/>
+</g>
+<text x="361" y="1662.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візири: В<tspan font-family="Roboto Mono">1</tspan> / В<tspan font-family="Roboto Mono">2</tspan></text>
+<path d="M462.83 1656.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<g id="menu_visors">
+<rect x="330.5" y="1676.5" width="199" height="129" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<circle cx="348" cy="1695.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="364" y="1700" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Візири запису</text>
+<line x1="340" y1="1713.5" x2="520" y2="1713.5" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="348" cy="1731.5" r="6.5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<circle cx="348" cy="1731.5" r="3.5" fill="#2563EB"/>
+<line x1="367" y1="1725.5" x2="367" y2="1737.5" stroke="#DC2626" stroke-width="2"/>
+<line x1="372" y1="1725.5" x2="372" y2="1737.5" stroke="#2563EB" stroke-width="2"/>
+<text x="382" y="1736" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">1</tspan> / В<tspan font-family="Roboto Mono">2</tspan></text>
+<circle cx="348" cy="1758.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="367" y1="1752.5" x2="367" y2="1764.5" stroke="#DC2626" stroke-width="2"/>
+<line x1="372" y1="1752.5" x2="372" y2="1764.5" stroke="#16A34A" stroke-width="2"/>
+<text x="382" y="1763" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">1</tspan> / В<tspan font-family="Roboto Mono">3</tspan></text>
+<circle cx="348" cy="1785.5" r="6.5" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="367" y1="1779.5" x2="367" y2="1791.5" stroke="#2563EB" stroke-width="2"/>
+<line x1="372" y1="1779.5" x2="372" y2="1791.5" stroke="#16A34A" stroke-width="2"/>
+<text x="382" y="1790" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">В<tspan font-family="Roboto Mono">2</tspan> / В<tspan font-family="Roboto Mono">3</tspan></text>
+</g>
+</g>
+<g id="button_list">
+<rect x="840.5" y="844.5" width="699" height="360" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<g id="about_channels">
+<g id="button_channels_5">
+<rect x="854.5" y="850.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_channels_5">
+<circle cx="862" cy="859" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="859" x2="875" y2="859" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="862" cy="864" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="864" x2="875" y2="864" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<circle cx="862" cy="869" r="1.4" fill="#3B4350"/>
+<line x1="866" y1="869" x2="875" y2="869" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+</g>
+<path d="M879 862.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="868.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Канали</text>
+<text x="1066" y="868.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">список</text>
+<text x="1152" y="868.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Пари Iдиф / Iгальм; список відкритий, поки ставите галочки</text>
+</g>
+<line x1="852" y1="884" x2="1528" y2="884" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_visors">
+<g id="button_visors_5">
+<rect x="854.5" y="890.5" width="39" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_visors_5">
+<line x1="864" y1="898" x2="864" y2="910" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="861.5" y1="898" x2="866.5" y2="898" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="861.5" y1="910" x2="866.5" y2="910" stroke="#DC2626" stroke-width="1.6"/>
+<line x1="872" y1="898" x2="872" y2="910" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="869.5" y1="898" x2="874.5" y2="898" stroke="#2563EB" stroke-width="1.6"/>
+<line x1="869.5" y1="910" x2="874.5" y2="910" stroke="#2563EB" stroke-width="1.6"/>
+</g>
+<path d="M879 902.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="940" y="908.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Візири</text>
+<text x="1066" y="908.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">список</text>
+<text x="1152" y="908.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Між якими візирами будується траєкторія</text>
+</g>
+<line x1="852" y1="924" x2="1528" y2="924" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_values">
+<g id="button_values_4">
+<rect x="854.5" y="930.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_values_4">
+<text x="868" y="949" font-family="Roboto Mono" font-weight="500" font-size="13.5" fill="#3B4350" text-anchor="middle">12</text>
+</g>
+</g>
+<text x="940" y="948.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Значення</text>
+<text x="1066" y="948.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">перемикач</text>
+<text x="1152" y="948.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Таблиця значень під характеристиками</text>
+</g>
+<line x1="852" y1="964" x2="1528" y2="964" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_between">
+<g id="button_between_4">
+<rect x="854.5" y="970.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_between_4">
+<line x1="861.5" y1="978" x2="861.5" y2="990" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="874.5" y1="978" x2="874.5" y2="990" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="865" y1="984" x2="871" y2="984" stroke="#3B4350" stroke-width="1.4"/>
+<polygon points="863,984 866.5,981.4 866.5,986.6" fill="#3B4350"/>
+<polygon points="873,984 869.5,981.4 869.5,986.6" fill="#3B4350"/>
+</g>
+</g>
+<text x="940" y="988.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Між візирами</text>
+<text x="1066" y="988.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">перемикач</text>
+<text x="1152" y="988.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Лише ділянка між візирами</text>
+</g>
+<line x1="852" y1="1004" x2="1528" y2="1004" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_reset">
+<g id="button_reset_4">
+<rect x="854.5" y="1010.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reset_4">
+<path d="M861 1020 L871 1017 L875 1028 L864 1031 Z" fill="none" stroke="#3B4350" stroke-width="1.3" stroke-dasharray="2.5 2"/>
+<path d="M864.6 1022 L869.4 1020.6 L871.6 1026.4 L866 1027.8 Z" fill="none" stroke="#3B4350" stroke-width="1.2" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+</g>
+<text x="940" y="1028.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Повернення</text>
+<text x="1066" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">перемикач</text>
+<text x="1152" y="1028.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Характеристики повернення</text>
+</g>
+<line x1="852" y1="1044" x2="1528" y2="1044" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_names">
+<g id="button_names_4">
+<rect x="854.5" y="1050.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_names_4">
+<line x1="861.5" y1="1070.5" x2="865.5" y2="1066.5" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round"/>
+<polygon points="869,1063 863.6,1065.4 866.6,1068.4" fill="#3B4350"/>
+<text x="871.6" y="1064.4" font-family="Inter" font-weight="600" font-size="11" fill="#3B4350" text-anchor="middle">A</text>
+</g>
+</g>
+<text x="940" y="1068.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Назви</text>
+<text x="1066" y="1068.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">перемикач</text>
+<text x="1152" y="1068.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Назви пар біля візира В<tspan font-family="Roboto Mono">1</tspan> (нова)</text>
+</g>
+<line x1="852" y1="1084" x2="1528" y2="1084" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_reload">
+<g id="button_reload_3">
+<rect x="854.5" y="1090.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_reload_3">
+<path d="M873.6 1104 A5.7 5.7 0 1 1 871.4 1099.5" fill="none" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<polygon points="874.4,1101.6 869.4,1101.2 873.2,1096.9" fill="#3B4350"/>
+</g>
+</g>
+<text x="940" y="1108.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Оновити</text>
+<text x="1066" y="1108.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">кнопка</text>
+<text x="1152" y="1108.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Перезавантажити бази характеристик</text>
+</g>
+<line x1="852" y1="1124" x2="1528" y2="1124" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_zoom_and_pan">
+<g id="button_minus_4">
+<rect x="854.5" y="1130.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_minus_4">
+<line x1="863" y1="1144" x2="873" y2="1144" stroke="#3B4350" stroke-width="1.6" stroke-linecap="round"/>
+</g>
+</g>
+<g id="button_right_4">
+<rect x="886.5" y="1130.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_right_4">
+<polygon points="904,1144 896.8,1139.4 896.8,1148.6" fill="#3B4350"/>
+</g>
+</g>
+<text x="940" y="1148.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Масштаб і зсув</text>
+<text x="1066" y="1148.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">кнопки</text>
+<text x="1152" y="1148.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Під площиною; коліщатко миші працює, як і раніше</text>
+</g>
+<line x1="852" y1="1164" x2="1528" y2="1164" stroke="#D5DAE1" stroke-width="1"/>
+<g id="about_panel">
+<g id="button_panel_3">
+<rect x="854.5" y="1170.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<g id="icon_panel_3">
+<rect x="861.2" y="1178.2" width="13.6" height="11.6" rx="2" ry="2" fill="none" stroke="#3B4350" stroke-width="1.4"/>
+<rect x="869.5" y="1180.5" width="3" height="7" rx="0.5" ry="0.5" fill="#3B4350"/>
+</g>
+</g>
+<text x="940" y="1188.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Характеристики</text>
+<text x="1066" y="1188.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">перемикач</text>
+<text x="1152" y="1188.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Панель збоку від діаграми (лише в закріпленій панелі)</text>
+</g>
+</g>
+</svg>
