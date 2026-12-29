@@ -1425,7 +1425,10 @@ impl App {
         let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter, dir, name, owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, chosen)) = picked else { return then(app, ctx, false) };
-            let Some(ai) = app.doc_by_serial(serial) else { return then(app, ctx, false) };
+            if app.doc_by_serial(serial).is_none() {
+                return then(app, ctx, false);
+            }
+            let asked = path.clone();
             let path = save_target(path, &filters.map(|f| f.1), chosen);
             // The proposed name taken as it is: the text
             // proposed (lowercase) is kept, where a shell dialog may hand back an
@@ -1438,10 +1441,31 @@ impl App {
                 }
                 _ => path,
             };
-            app.docs[ai].drop_bar_position();
-            let ok = app.report_save(ai, &path);
-            then(app, ctx, ok);
+            // The dialog asks before an existing file is written over, but it saw the name as typed: without its
+            // extension, or with the other type's, it names no file there. So that question is ours; No goes back to
+            // the dialog.
+            if !path.exists() || crate::app::same_file(&asked, &path) {
+                return app.save_picked(ctx, serial, &path, then);
+            }
+            let name = path.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            let text = crate::i18n::tr_args("prompt-replace-file", &[("name", name.into())]);
+            let owner = crate::sysdlg::owner();
+            app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, ctx, yes| {
+                match app.doc_by_serial(serial) {
+                    Some(ai) if yes.is_none() => app.ask_save_as(ai, then),
+                    _ => app.save_picked(ctx, serial, &path, then),
+                }
+            });
         });
+    }
+
+    /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.
+    fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool)) {
+        let ok = self.doc_by_serial(serial).is_some_and(|ai| {
+            self.docs[ai].drop_bar_position();
+            self.report_save(ai, path)
+        });
+        then(self, ctx, ok);
     }
 
     fn report_save(&mut self, di: usize, path: &std::path::Path) -> bool {

@@ -139,6 +139,24 @@ fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, 
     }
 }
 
+/// The system's Yes / No box with `text`, No first (inside a [`Job::Task`]); whether Yes was chosen.
+#[cfg_attr(test, allow(dead_code))]
+pub fn confirm(text: &str, owner: isize) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        // SAFETY: a modal box over our own window (or none) with strings that outlive the call.
+        unsafe { MessageBoxW(owner as *mut std::ffi::c_void, wide(text).as_ptr(), wide(crate::app::APP_TITLE).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner;
+        let ask = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(crate::app::APP_TITLE);
+        ask.set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
+    }
+}
+
 /// Where a dialog is centred: the dialog's rectangle (of the size it has) centred over `owner`,
 /// kept on `work` (the monitor's work area). Our printing status window is placed so.
 #[cfg(any(windows, test))]

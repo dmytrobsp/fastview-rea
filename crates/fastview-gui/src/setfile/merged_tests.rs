@@ -249,6 +249,40 @@ fn quitting_saves_each_merged_record_to_its_own_new_file() {
     assert_eq!([before("one", "cfg"), before("two", "cff"), before("three", "cfg")], files, "the originals");
 }
 
+/// The saves of several windows one after another («Вікна»): each merged record asks, the others are saved as ever, and
+/// one cancelled dialog leaves its document modified and goes on with the rest.
+#[test]
+fn saving_several_windows_asks_for_each_merged_record() {
+    let dir = tempfile::tempdir().unwrap();
+    let ctx = ctx();
+    let mut app = new_app();
+    for stem in ["one", "two", "three"] {
+        open(&mut app, &write_record(dir.path(), stem, "cfg"));
+        if stem != "two" {
+            merge(&mut app);
+        }
+        app.active_doc_mut().unwrap().set.modified = true;
+    }
+    let before = |stem: &str| record_bytes(dir.path(), stem, "cfg");
+    let files = ["one", "two", "three"].map(before);
+    let (_guard, tx) = testing::gate();
+    let serials = app.docs.iter().map(|d| d.serial).collect();
+    app.save_serials_then(&ctx, serials);
+    assert!(testing::PROPOSED.take().unwrap().1.starts_with("one_merged"));
+    // The first is cancelled; the second needs no dialog; the third's takes this answer.
+    let last = testing::next();
+    tx.send(None).unwrap();
+    while testing::ANSWER.lock().unwrap().is_some() {
+        app.poll_sysdlg(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    let (path, take) = proposed();
+    answer(&mut app, &ctx, &last, take);
+    assert_eq!(app.docs.iter().map(|d| d.set.modified).collect::<Vec<_>>(), [true, false, false]);
+    assert_holds(&path, &app.docs[2]);
+    assert_eq!(["one", "two", "three"].map(before), files, "the originals");
+}
+
 /// The proposed name is no existing file's, nor one whose `.dat`, `.hdr` or `.set` the save would write over.
 #[test]
 fn the_proposed_name_is_free() {
@@ -325,6 +359,54 @@ fn the_originals_name_picked_is_written() {
             assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: the merge undone");
             assert_eq!(channels(&rec).len(), own_count(), "{kind}: {elsewhere}");
         }
+    }
+}
+
+/// A name typed without its extension, or with the other type's: the dialog did not see the file the save would write
+/// over, so the program asks. «Ні» goes back to the dialog, whose cancel cancels the save.
+#[test]
+fn a_file_the_dialog_did_not_ask_about_is_asked_about() {
+    for (kind, typed) in [("cfg", "rec"), ("cff", "rec"), ("cfg", "rec.cff"), ("cff", "rec.cfg")] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        let mut app = merged(dir.path(), kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let picked = Some((dir.path().join(typed), Some(usize::from(kind == "cff"))));
+        let (_guard, tx) = testing::gate();
+        app.request_close(0);
+        app.answer_save_prompt(&ctx, Some(true));
+        // Sends an answer and runs the frames until the next dialog is up, or none is; its answer is the one returned.
+        let step = |app: &mut App, tx: Sender<Picked>, with: Picked| {
+            let next = testing::next();
+            tx.send(with).unwrap();
+            drop(tx);
+            for _ in 0..2000 {
+                app.poll_sysdlg(&ctx);
+                if testing::ANSWER.lock().unwrap().is_none() || !app.sysdlg_busy() {
+                    return next;
+                }
+                std::thread::sleep(std::time::Duration::from_millis(2));
+            }
+            panic!("nothing followed the answer");
+        };
+        let tx = step(&mut app, tx, picked.clone());
+        assert!(app.sysdlg_busy(), "{kind} {typed}: the question");
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before);
+        testing::PROPOSED.take();
+        let tx = step(&mut app, tx, None);
+        assert!(app.sysdlg_busy() && testing::PROPOSED.take().is_some(), "{kind} {typed}: «Ні»: the dialog again");
+        let tx = step(&mut app, tx, None);
+        assert!(!app.sysdlg_busy() && app.docs.len() == 1 && is_modified(&mut app), "{kind} {typed}: cancelled");
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before);
+
+        drop(tx);
+        let tx = testing::next();
+        app.request_close(0);
+        app.answer_save_prompt(&ctx, Some(true));
+        let tx = step(&mut app, tx, picked);
+        step(&mut app, tx, Some((PathBuf::new(), None)));
+        assert!(app.docs.is_empty(), "{kind} {typed}: «Так»: written and closed");
+        assert_eq!(channels(&dir.path().join(format!("rec.{kind}"))).len(), own_count() + 1);
     }
 }
 

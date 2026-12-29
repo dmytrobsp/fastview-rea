@@ -1219,6 +1219,9 @@ error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
 
+# Save As: the name typed without its extension is that of an existing file.
+prompt-replace-file = The file { $name } already exists. Replace it?
+
 # The context menu of a docking pane caption.
 pane-menu-floating = &Floating
 
