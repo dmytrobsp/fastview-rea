@@ -471,7 +471,6 @@ menu-about = Про програму…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -604,6 +603,14 @@ status-library-error = Помилка завантаження .fvb: { $error }
 status-demo-error = Демо: { $error }
 
 error-read-file = Помилка читання файлу { $path }
+
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    Файл { $name } дуже великий.
+    Відліків на канал: { $samples }; каналів: аналогових { $analog }, дискретних { $digital }.
+    Щоб відкрити його, потрібно приблизно { $memory } ГБ пам’яті.
+    Якщо пам’яті не вистачить, програма завершиться і незбережені зміни буде втрачено.
+    Відкрити файл?
 
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Осцилограми (*.cfg, *.cff, *.sto)
@@ -820,6 +827,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = Вибрані канали мають різну частоту
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Границі відображення
+
+quantity-voltage = Напруга
+
+quantity-current = Струм
+
+quantity-none = Без одиниці виміру
+
+quantity-adc = Відліки АЦП
+
+limits-upper = Верхня границя
+
+limits-lower = Нижня границя
+
 # The channel context menu.
 cmenu-on-freq = Відображати на частотній діаграмі
 
@@ -844,6 +867,10 @@ cmenu-remove-dc = Видалити постійну складову
 cmenu-reset-zoom = Повернути до початкового розміру
 
 cmenu-rect-zoom = Прямокутне збільшення
+
+cmenu-limits = Змінити границі відображення…
+
+cmenu-limits-reset = Скинути границі відображення
 
 cmenu-level-line = Лінія рівня
 
@@ -937,8 +964,6 @@ diag-reload = Перезавантажити бази характеристик
 
 diag-abs-angle = Абсолютний кут
 
-diag-angle-ref = Відлік кутів
-
 diag-dir-only = Лише напрямок
 
 diag-settings = Налаштування
@@ -948,10 +973,29 @@ diag-settings = Налаштування
 diag-visors = Візири
 diag-visors-record = Візири запису
 
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Відлік: IA»).
+dw-channels-tip = Що показано; список лишається відкритим, поки ставите галочки
+dw-angle = Відлік
+dw-angle-tip = Абсолютний кут або канал, від якого рахуються кути
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = абсолютний
+dw-visor = Візир
+dw-visor-tip = За яким візиром читаються вектори
+# The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
+# record's view shows.
+dw-visor-record = як у записі
+dw-values = Значення
+dw-values-tip = Діючі значення та кути в таблицях
+dw-names = Назви
+dw-names-tip = Назви каналів на кінцях стрілок
+dw-direction-tip = Усі стрілки однакової довжини, до краю кола
+# The tables of the vector diagram.
+dw-currents = Струми
+dw-voltages = Напруги
+
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Налаштування каналів
-
-dtool-dir-only = Відображати на діаграмі лише напрямок
 
 dtool-reset = Відображати характеристики повернення
 

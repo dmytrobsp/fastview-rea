@@ -310,7 +310,8 @@ pub struct ChanView {
     pub remove_dc: bool,
     /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// Vertical window zoom (`Command::RectZoom`), reset by `Command::ResetZoom`.
+    /// The range the channel is drawn in when it is not its own (`Command::RectZoom`, the display limits: see
+    /// [`crate::limits`]), reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
     /// Combined channels: channels sharing a group are drawn in one lane (the
     /// lane of the group's first visible member); «Сумістити канали» groups
@@ -522,6 +523,11 @@ pub struct Computed {
     /// The channel's own rate: set only by «Об’єднати» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
+    /// As [`ChanView::window`], in the values the formula has from the record's stored ones: `raw` divided by `raw_k`.
+    pub window: Option<crate::oscgeom::Window>,
+    /// How many times larger `raw` is than evaluated from the record's values as stored, by the ratios applied to them
+    /// now. It belongs to the values in `raw`: new ones have none until it is asked for ([`Doc::settle_formula_limits`]).
+    pub raw_k: Option<f64>,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
     /// As [`ChanView::order`].
@@ -580,6 +586,8 @@ impl Computed {
             seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
             custom_color: false,
             own_rate: 0.0,
+            window: None,
+            raw_k: None,
             height: None,
             order: None,
             name_color: None,
@@ -591,10 +599,19 @@ impl Computed {
     /// [`Doc::reflag_computed`].
     pub fn set_values(&mut self, samples: Vec<f64>, phasors: Option<Vec<Complex64>>) {
         self.raw = samples.clone();
+        self.raw_k = None;
         self.raw_phasors = phasors.clone();
         self.samples = samples;
         self.phasors = phasors;
         self.display.clear();
+    }
+
+    /// Evaluated values as the sample accessor and the phasor cache return them with the channel's flags: minus the mean
+    /// of the whole periods of `n` samples with remove-DC, negated with invert (the phasors by invert only).
+    pub fn flagged(&self, raw: &[f64], phasors: Option<&[Complex64]>, n: usize) -> (Vec<f64>, Option<Vec<Complex64>>) {
+        let sign = if self.invert { -1.0 } else { 1.0 };
+        let dc = if self.remove_dc { whole_period_mean(raw, n) } else { 0.0 };
+        (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
     }
 
     /// A pending lane's display cache at own sample `k`.
@@ -1398,8 +1415,14 @@ impl Doc {
     /// with `create_loose` the rows without a channel become channels (at the block's end, as a new formula is). A
     /// definition's name guard covers the names after it in the list, then `new_names`. A failure ends
     /// the walk (the ones before keep their new values; the channels it created go again with `rollback`, as the
-    /// quick analysis asks, else they stay).
+    /// quick analysis asks, else they stay). Then the display limits of the channels with new values follow them.
     fn evaluate_formula_list_before(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
+        let done = self.walk_formula_list(show_primary, new_names, create_loose, rollback);
+        self.settle_formula_limits(&[]);
+        done
+    }
+
+    fn walk_formula_list(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
         let is_def = |c: &Computed| crate::setfile::is_formula(c);
         let seq = self.definition_list();
         let names: Vec<String> = seq
@@ -1553,9 +1576,7 @@ impl Doc {
             return;
         }
         let (n, corr) = if c.own_rate != 0.0 { (self.osc.period_of(c.own_rate).max(2), corr.map(|q| q.at_rate(c.own_rate))) } else { (n, corr) };
-        let dc = if c.remove_dc { whole_period_mean(&c.raw, n) } else { 0.0 };
-        c.samples = c.raw.iter().map(|x| sign * (x - dc)).collect();
-        c.phasors = c.raw_phasors.as_ref().map(|p| p.iter().map(|z| z * sign).collect());
+        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_deref(), n);
         c.display = match c.mode {
             ValueMode::Instant => Vec::new(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
@@ -1871,7 +1892,7 @@ pub struct DigFlags {
 pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
-    /// A change of the lanes' heights or places, of the document's lane height or of the panel's width (#394).
+    /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394).
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
@@ -1890,7 +1911,7 @@ impl UndoStep {
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights and places are the lane
+/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights, places and limits are the lane
 /// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
 /// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
 /// dropped with its channel comes back with this one (#414).
@@ -2238,6 +2259,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// Very large records waiting for the user's word ([`crate::large_ui`]).
+    pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2445,6 +2468,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            large: Default::default(),
             mru: Vec::new(),
             merge: None,
             dst_file: None,
@@ -2829,7 +2853,7 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {
                     self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
@@ -3265,8 +3289,14 @@ impl App {
 
     /// Open a record as a new document. Parsing runs on a worker thread
     /// (the loading dialog); the progress dialog shows only for large
-    /// files and Cancel abandons the open.
+    /// files and Cancel abandons the open. A very large record is asked about
+    /// first ([`crate::large_ui`]).
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
+        self.open_record(path, false);
+    }
+
+    /// [`App::load_comtrade_path`]; `asked`: the question about a very large record is answered.
+    pub(crate) fn open_record(&mut self, path: &std::path::Path, asked: bool) {
         // The record's path is made absolute, in backslashes (a report's
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
@@ -3280,6 +3310,10 @@ impl App {
             return;
         }
         if self.loading.iter().any(|l| same(&l.path)) {
+            return;
+        }
+        // Before anything is changed: «Ні» leaves all as it was.
+        if !asked && self.large.hold(path) {
             return;
         }
         // Past the `.sto` step every open empties `-Dst`; a
@@ -3479,7 +3513,7 @@ impl App {
             None => BTreeSet::new(),
         };
         let kept_go = sweep == Some(true) && !formulas.is_empty();
-        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        // The lanes' heights, places and limits change by lane steps only: a record step does not take them back.
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let hviz_names = d.hviz_names();
@@ -3528,8 +3562,8 @@ impl App {
         }
     }
 
-    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
-    /// place (#394).
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height,
+    /// place or display limits (#394, #533).
     pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
         let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
         let before = d.lane_view_state();
@@ -3554,7 +3588,7 @@ impl App {
     /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
-    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
+    /// A lane step gives its lanes their heights, places and limits from before it, a panel step the panel its width, a height
     /// step the document its lane height (#394).
     pub fn undo(&mut self) {
         self.step_history(true);
@@ -3603,6 +3637,8 @@ impl App {
             }
         };
         let d = &mut self.docs[ai];
+        // A formula channel made anew since may have got its limits back.
+        d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
@@ -4708,12 +4744,13 @@ mod tests {
         st.settings.insert(p.clone(), "1+1".into());
         st.visible = false;
         app.active_doc_mut().unwrap().set.modified = false;
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_bool("SightsOnly", false);
         app.save_block(PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
-        assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
+        assert!(!sec.get_bool("SightsOnly", true), "the plane's options stay");
         // A second document with no section: «Немає»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));

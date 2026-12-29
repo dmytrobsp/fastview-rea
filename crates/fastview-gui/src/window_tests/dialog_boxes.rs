@@ -19,6 +19,12 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
             a.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc, choice: fvb_core::comtrade::Encoding::Cp1251, rows: vec![(fvb_core::comtrade::Encoding::Cp1251, "cp1251", "Ua".into())] });
         }),
         ("ratios", |a, _| a.dispatch(C::Coefficients)),
+        ("display limits", |a, _| {
+            let d = a.active_doc_mut().unwrap();
+            d.selection = (0..d.chans.len()).map(app::ChanKey::Analog).collect();
+            a.dlg.limits = crate::limits_dlg::LimitsDlg::of(&a.docs[0]);
+            assert!(a.dlg.limits.is_some());
+        }),
         ("settings", |a, _| a.dispatch(C::Settings)),
         ("record parameters", |a, _| a.dispatch(C::FileParams)),
         ("channel map", |a, _| a.dispatch(C::ChannelMap)),
@@ -35,6 +41,10 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         }),
         ("add formula", |a, _| a.open_formula_dlg()),
         ("windows", |a, _| a.open_windows_dialog()),
+        ("large record", |a, _| {
+            let size = fvb_core::comtrade::RecordSize { samples: 3_000_000, analog: 96, digital: 64 };
+            a.large.asking.push_back((std::path::PathBuf::from("a-long-enough-record-name.cfg"), size));
+        }),
         ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
         ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
         ("pair", |a, _| {
@@ -544,8 +554,8 @@ fn a_floating_pane_takes_no_input_while_a_dialog_is_up() {
     use docking::Place;
     use egui::PointerButton::Primary;
     let mut w = Win::new();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
-    let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
+    let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the vector pane");
+    let at = Pos2::new(docked.left() + 60.0, docked.top() + 10.0);
     let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(at, true), ev(at, false)]);

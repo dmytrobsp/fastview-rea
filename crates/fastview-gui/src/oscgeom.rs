@@ -362,8 +362,9 @@ pub fn y_value(y: f32, top: f32, h: f32, min: f64, max: f64) -> f64 {
     min + off * (max - min) / f64::from(h - m10)
 }
 
-/// A channel's vertical window zoom (the window's ends and its kind = the display mode when it was made: 0
-/// instantaneous, 1 RMS, 2 first harmonic).
+/// The range a channel is drawn in when it is not its own (the rectangle zoom, the display limits): its ends in the
+/// units of the channel's stored samples and its kind, the display mode when it was made: 0 instantaneous, 1 RMS,
+/// 2 first harmonic. What it is in the shown values: [`crate::limits`].
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Window {
     pub lo: f64,
@@ -371,27 +372,21 @@ pub struct Window {
     pub kind: u8,
 }
 
-/// The window for the lane fractions `a < b` (from the lane top) of the
+/// The range of the lane fractions `a < b` (from the lane top) of the
 /// range `[lo, hi]`; `None` unless `0 ≤ a < 1`, `0 < b ≤ 1`.
-pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64, kind: u8) -> Option<Window> {
-    ((0.0..1.0).contains(&a) && b > 0.0 && b <= 1.0 && a < b).then_some(Window {
-        lo: (1.0 - b) * (hi - lo) + lo,
-        hi: hi - (hi - lo) * a,
-        kind,
-    })
+pub fn window_from_fractions(lo: f64, hi: f64, a: f64, b: f64) -> Option<(f64, f64)> {
+    ((0.0..1.0).contains(&a) && b > 0.0 && b <= 1.0 && a < b).then_some(((1.0 - b) * (hi - lo) + lo, hi - (hi - lo) * a))
 }
 
-/// The range a channel is drawn in: its whole-record
-/// `[min, max]`, or its window — adapted when the display mode changed
-/// since: an instantaneous window shown as RMS/harmonic is `[0, max |·|]`,
-/// an RMS/harmonic window shown instantaneous is `±1.5·hi`.
-pub fn effective_range(min: f64, max: f64, window: Option<Window>, instantaneous: bool) -> (f64, f64) {
-    match window {
-        None => (min, max),
-        Some(w) if w.kind == 0 && !instantaneous => (0.0, w.lo.abs().max(w.hi.abs())),
-        Some(w) if (w.kind == 1 || w.kind == 2) && instantaneous => (-1.5 * w.hi, 1.5 * w.hi),
-        Some(w) if w.kind <= 2 => (w.lo, w.hi),
-        Some(_) => (min, max),
+impl Window {
+    /// The window's ends, adapted when the display mode changed since it was made: an instantaneous window shown as
+    /// RMS/harmonic is `[0, max |·|]`, an RMS/harmonic window shown instantaneous is `±1.5·hi`.
+    pub fn in_mode(self, instantaneous: bool) -> (f64, f64) {
+        match (self.kind, instantaneous) {
+            (0, false) => (0.0, self.lo.abs().max(self.hi.abs())),
+            (1.., true) => (-1.5 * self.hi, 1.5 * self.hi),
+            _ => (self.lo, self.hi),
+        }
     }
 }
 
@@ -699,14 +694,15 @@ mod tests {
     #[test]
     fn window_zoom_from_lane_fractions() {
         // Top quarter to the middle of [-10, 10]: [0, 5].
-        let w = window_from_fractions(-10.0, 10.0, 0.25, 0.5, 0).unwrap();
-        assert_eq!((w.lo, w.hi), (0.0, 5.0));
-        assert!(window_from_fractions(-10.0, 10.0, 0.5, 0.5, 0).is_none());
-        assert_eq!(effective_range(-10.0, 10.0, Some(w), true), (0.0, 5.0));
-        assert_eq!(effective_range(-10.0, 10.0, Some(w), false), (0.0, 5.0), "now RMS: [0, max |·|]");
-        let r = Window { lo: 1.0, hi: 4.0, kind: 1 };
-        assert_eq!(effective_range(-10.0, 10.0, Some(r), true), (-6.0, 6.0), "RMS window shown instantaneous");
-        assert_eq!(effective_range(-10.0, 10.0, None, true), (-10.0, 10.0));
+        assert_eq!(window_from_fractions(-10.0, 10.0, 0.25, 0.5), Some((0.0, 5.0)));
+        assert_eq!(window_from_fractions(-10.0, 10.0, 0.5, 0.5), None);
+        let w = Window { lo: -7.0, hi: 5.0, kind: 0 };
+        assert_eq!(w.in_mode(true), (-7.0, 5.0));
+        assert_eq!(w.in_mode(false), (0.0, 7.0), "now RMS: [0, max |·|]");
+        for kind in [1, 2] {
+            let r = Window { lo: 1.0, hi: 4.0, kind };
+            assert_eq!((r.in_mode(false), r.in_mode(true)), ((1.0, 4.0), (-6.0, 6.0)), "RMS window shown instantaneous");
+        }
     }
 
     #[test]

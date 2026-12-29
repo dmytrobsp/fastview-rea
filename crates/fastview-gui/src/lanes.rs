@@ -509,6 +509,9 @@ impl<'a> LanePaint<'a> {
                 if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
                     cut_hover = Some(full);
                 }
+                if let Some(full) = crate::laneheader::cut_limits_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, h) {
+                    cut_hover = Some(full);
+                }
             }
             if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
@@ -840,17 +843,17 @@ impl OscView<'_> {
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
             _ => {
-                // A window-zoomed channel is drawn through a clip region of
-                // its lane, (0, top + 5)–(W, top + h): values outside the window are cut, never
-                // clamped. Unzoomed channels need none.
-                let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
+                // A lane in limits is drawn through a clip region of
+                // its own, (0, top + 5)–(W, top + h): values outside the limits are cut, never
+                // clamped. Other lanes need none.
+                let zoomed = doc.limited(&r.members);
                 let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + crate::dpi::zs(5.0)), Pos2::new(plot_right, top + h))));
-                let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
+                let line_painter = if zoomed { &lane_clip } else { pp };
                 // The curves of the file and formula lanes are cut by the lane's own region only for
-                // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
+                // a lane in limits; any other goes to the view's client, so the first sample's mark shows
                 // whole at the plot's left edge, over the label column (#245). The right edge is the
                 // client's own, as here.
-                let series_painter = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { lp };
+                let series_painter = if zoomed { &lane_clip } else { lp };
                 // A group's curves in member-set order; the
                 // first draws the zero line.
                 let order = doc.group_paint_order(&r.members);
@@ -859,7 +862,7 @@ impl OscView<'_> {
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
-                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
+                    line_painter.px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
@@ -872,17 +875,17 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
+                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        // A pasted lane's curve goes through the same painter as a file lane's (clipped by the lane's
-                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the
+                        // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
+                        // the lane's region does not cut it): a sample at, or left of, the divider shows over the
                         // label column (#259).
                         Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter(None), (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
                         Lane::Digital(_) => {}
                     }
@@ -1313,7 +1316,6 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
     // The channel's own flags and ratio decide, not the document's mode.
     let scaled = ratio_icon(ch, c.primary);
     [
-        (c.window.is_some(), "↕"),
         (c.remove_dc, "DC"),
         (c.invert, "−"),
         // The coefficient's «*K» (the ratio applied).
@@ -1389,7 +1391,8 @@ fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
 }
 
 /// The amplitude range of a lane: min..max of the displayed series over the
-/// whole record (a group: min of mins, max of maxes).
+/// whole record, or the channel's limits (a group: min of mins, max of maxes; the limits are the whole lane's, so while
+/// any member has them only those count).
 pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     // An infinite extreme (a zero ratio, #170) is part of the range; a NaN is not.
@@ -1401,7 +1404,8 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     };
     match r.key {
         _ if r.members.len() > 1 => {
-            for &m in &r.members {
+            let limited = doc.limited(&r.members);
+            for &m in r.members.iter().filter(|&&m| !limited || doc.shown_window(m).is_some()) {
                 let (a, b) = member_range(doc, m);
                 take(a);
                 take(b);
@@ -1419,7 +1423,7 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
             // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
             // out of it and a lane of none has the flat range (#243).
-            None => (lo, hi) = doc.computed.shown_range(i).finite,
+            None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed.shown_range(i).finite),
         },
         Lane::Digital(_) => return (0.0, 1.0),
     }
@@ -1444,12 +1448,12 @@ fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64,
 }
 
 /// A group member's own range (over its own samples): a
-/// file channel's [`chan_range`], a computed one's displayed series.
-fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
+/// file channel's [`chan_range`], a computed one's displayed series or its limits.
+pub(crate) fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
         Lane::Analog(i) => chan_range(doc, i),
         Lane::Computed(j) => {
-            let (lo, hi) = doc.computed.shown_range(j).finite;
+            let (lo, hi) = doc.shown_window(k).unwrap_or_else(|| doc.computed.shown_range(j).finite);
             if lo > hi {
                 (0.0, 0.0)
             } else {
@@ -1461,7 +1465,7 @@ fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
 }
 
 /// An analog channel's drawing range: min..max of its displayed series over
-/// the whole record, or its window zoom.
+/// the whole record, or its limits ([`crate::limits`]).
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
@@ -1473,8 +1477,7 @@ pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     if lo > hi {
         (lo, hi) = (0.0, 0.0);
     }
-    let c = &doc.chans[i];
-    g::effective_range(lo, hi, c.window, c.mode == ValueMode::Instant)
+    doc.shown_window(Lane::Analog(i)).unwrap_or((lo, hi))
 }
 
 /// The paste mark of a pending lane (image list 489, 30×18: icon 0 a
@@ -1856,6 +1859,9 @@ pub(crate) enum MenuCmd {
     Hide,
     Mode(ValueMode),
     ResetZoom,
+    /// «Змінити границі відображення…» and «Скинути границі відображення» (#533).
+    Limits,
+    ResetLimits,
     CopyMerge,
     PasteMerge,
     Combine,
@@ -2101,9 +2107,8 @@ impl App {
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
             Act::WindowZoom(chan, a, b) => {
-                let dd: &crate::app::Doc = d;
-                let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
-                d.apply_window_zoom(chan, a, b, &|i| cur[i]);
+                let serial = d.serial;
+                self.lane_step(serial, |d| d.apply_window_zoom(chan, a, b));
                 self.drags.rect_zoom = RectZoom::Off;
             }
             Act::MoveComment(i, part, k, under) => {
@@ -3185,6 +3190,7 @@ impl App {
                 self.slots.color_target = crate::app::ColorTarget::Name;
                 self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
+            MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
@@ -3212,6 +3218,10 @@ impl App {
                     MenuCmd::ResetZoom => {
                         let serial = d.serial;
                         self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
+                    MenuCmd::ResetLimits => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_limits_selected());
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
@@ -3369,6 +3379,12 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     }
     if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
         pick(MenuCmd::Cmd(Command::RectZoom));
+    }
+    if menu_item(ui, &tr("cmenu-limits"), !doc.limit_targets().is_empty()) {
+        pick(MenuCmd::Limits);
+    }
+    if doc.limits_selected() && menu_item(ui, &tr("cmenu-limits-reset"), true) {
+        pick(MenuCmd::ResetLimits);
     }
     if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) {
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
@@ -5214,6 +5230,36 @@ mod menu_tests {
         assert!(h.doc().chans.iter().filter(|c| c.window.is_some()).count() == 1);
     }
 
+    /// #533: a formula channel in limits is cut at its own lane like a file one; a combined lane whose limits come from
+    /// one member cuts every member's curve.
+    #[test]
+    fn a_limited_formula_curve_and_a_combined_lanes_curves_are_clipped_to_the_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        // The curves cut by the lane of channel `k`, by their colour.
+        let cut = |h: &Harness, k: ChanKey| {
+            let rows = lane_layout(h.doc());
+            let li = rows.iter().position(|r| r.has(k)).unwrap();
+            let top = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>() + h.doc().vscroll;
+            let lane = |c: &egui::epaint::ClippedShape| (c.clip_rect.top() - (top + 5.0)).abs() < 0.5;
+            h.shapes.iter().filter(|c| lane(c) && matches!(c.shape, Shape::Mesh(_) | Shape::Path(_) | Shape::Vec(_))).count()
+        };
+        let x = ChanKey::Computed(0);
+        // The other lanes out of the way, so that the formula's is in view.
+        h.app.active_doc_mut().unwrap().chans.iter_mut().skip(2).for_each(|c| c.visible = false);
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 0, "no limits, no clip of the lane's own");
+        assert!(h.app.active_doc_mut().unwrap().set_shown_window(x, 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 1);
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+        assert!(d.combine_selected() && d.set_shown_window(ChanKey::Analog(1), 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, ChanKey::Analog(0)), 2, "both members");
+    }
+
     /// #47: the ribbon's vertical-visor toggles place В1 / В2 / В3 at ¼ / ½ / ¾ of the plot's visible width
     /// (the view's client without the vertical scroll bar), the quarter a truncated integer division.
     #[test]
@@ -5734,10 +5780,9 @@ mod menu_tests {
         let k = [ChanKey::Analog(0)];
         assert!(chips(h.doc(), &k).is_empty());
         let d = h.app.active_doc_mut().unwrap();
-        d.chans[0].window = Some(crate::oscgeom::Window { lo: 0.0, hi: 1.0, kind: 0 });
         d.chans[0].mode = ValueMode::FirstHarmonic;
         d.chans[0].adc_counts = true;
-        assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
+        assert_eq!(chips(h.doc(), &k), ["H1", "#"]);
     }
 
     /// A marker is an outline in `text` with no fill and no `checked` blue; the pointer over it gives `sunken`
@@ -6983,6 +7028,13 @@ mod menu_tests {
         let span = full.1 - full.0;
         assert!((w.hi - (full.1 - 0.25 * span)).abs() < 1e-6 * span.abs().max(1.0));
         assert!((w.lo - (full.0 + 0.5 * span)).abs() < 1e-6 * span.abs().max(1.0));
+        // The zoom is an undo step of its own.
+        let ranges = |h: &Harness| h.doc().chans.iter().map(|c| c.window).collect::<Vec<_>>();
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.dispatch(Command::Undo);
+        assert!(ranges(&h).iter().all(Option::is_none), "undone");
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].window, Some(w), "redone");
         h.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         h.app.dispatch(Command::ResetZoom);
         assert!(h.doc().chans[0].window.is_none());
@@ -7179,6 +7231,57 @@ ASCII
         assert!(h.app.lane_menu.is_none(), "picked and closed");
         assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Відображати на частотній діаграмі»");
         assert_eq!(h.doc().main_cursor, v1);
+    }
+
+    /// #533: the channel menu's two items of the display limits, after «Прямокутне збільшення»: «Змінити…» opens the window
+    /// and is grey without an analog channel selected; «Скинути…» is there only while a selected channel has limits, and
+    /// drops them (the lane's height stays) as one undo step.
+    #[test]
+    fn the_channel_menu_changes_and_resets_the_display_limits() {
+        let mut h = Harness::new();
+        let rows_of = |h: &Harness| -> Vec<(String, Pos2, Color32)> {
+            h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None }).collect()
+        };
+        let open = |h: &mut Harness| {
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            assert!(h.app.lane_menu.is_some());
+            rows_of(h)
+        };
+        let (zoom, change, reset) = (tr("cmenu-rect-zoom"), tr("cmenu-limits"), tr("cmenu-limits-reset"));
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == zoom).expect("the rectangle zoom's row");
+        assert_eq!(texts[at + 1].0, change, "right after it");
+        assert!(!texts.iter().any(|t| t.0 == reset), "no limits to reset");
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert!(h.app.lane_menu.is_none() && h.app.dlg.limits.take().is_some(), "the window opens");
+        let d = h.app.active_doc_mut().unwrap();
+        d.set_shown_window(ChanKey::Analog(0), 1.0, 2.0);
+        d.chans[0].height = Some(1.2);
+        h.frame(vec![]);
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == change).unwrap();
+        assert_eq!(texts[at + 1].0, reset);
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().chans[0].height), (None, Some(1.2)));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().undo.len()), (Some((1.0, 2.0)), 0), "one step");
+        // Limits on a channel that is not selected offer nothing.
+        h.app.active_doc_mut().unwrap().set_window_of(ChanKey::Analog(0), None);
+        h.app.active_doc_mut().unwrap().set_shown_window(ChanKey::Analog(1), 1.0, 2.0);
+        h.frame(vec![]);
+        assert!(!open(&mut h).iter().any(|t| t.0 == reset));
+        h.frame(vec![event::key(egui::Key::Escape)]);
+        h.frame(vec![]);
+        // Only a discrete channel selected: grey, and a click does nothing.
+        let ink = |texts: &[(String, Pos2, Color32)]| texts.iter().find(|t| t.0 == change).map(|t| (t.1, t.2)).unwrap();
+        let enabled = ink(&open(&mut h)).1;
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into();
+        h.frame(vec![]);
+        let (pos, off) = ink(&rows_of(&h));
+        assert_ne!(off, enabled, "grey");
+        h.button(pos, egui::PointerButton::Primary);
+        assert!(h.app.dlg.limits.is_none());
     }
 
     /// The label of each new channel-menu entry runs its own command (through the real menu: a right click, a click on

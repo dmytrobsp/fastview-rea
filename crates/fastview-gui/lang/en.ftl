@@ -470,7 +470,6 @@ menu-about = About…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -602,6 +601,14 @@ status-library-error = Error loading .fvb: { $error }
 status-demo-error = Demo: { $error }
 
 error-read-file = Error reading the file { $path }
+
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    The file { $name } is very large.
+    Samples per channel: { $samples }; channels: { $analog } analog, { $digital } digital.
+    Opening it needs about { $memory } GB of memory.
+    If the memory does not suffice, the program ends and unsaved changes are lost.
+    Open the file?
 
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Records (*.cfg, *.cff, *.sto)
@@ -818,6 +825,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = The selected channels have different sampling rates
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Display limits
+
+quantity-voltage = Voltage
+
+quantity-current = Current
+
+quantity-none = No unit
+
+quantity-adc = ADC counts
+
+limits-upper = Upper limit
+
+limits-lower = Lower limit
+
 # The channel context menu.
 cmenu-on-freq = Show on the frequency diagram
 
@@ -842,6 +865,10 @@ cmenu-remove-dc = Remove the DC component
 cmenu-reset-zoom = Restore the original size
 
 cmenu-rect-zoom = Rectangular zoom
+
+cmenu-limits = Change the display limits…
+
+cmenu-limits-reset = Reset the display limits
 
 cmenu-level-line = Level line
 
@@ -935,8 +962,6 @@ diag-reload = Reload the characteristic databases
 
 diag-abs-angle = Absolute angle
 
-diag-angle-ref = Angle reference
-
 diag-dir-only = Direction only
 
 diag-settings = Settings
@@ -946,10 +971,29 @@ diag-settings = Settings
 diag-visors = Visors
 diag-visors-record = Record's visors
 
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Angles from: IA»).
+dw-channels-tip = What is shown; the list stays open while you tick
+dw-angle = Angles from
+dw-angle-tip = Absolute angles, or the channel the angles are counted from
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = absolute
+dw-visor = Visor
+dw-visor-tip = The visor the vectors are read at
+# The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
+# visors the record's view shows.
+dw-visor-record = as in the record
+dw-values = Values
+dw-values-tip = RMS values and angles in the tables
+dw-names = Names
+dw-names-tip = The channels' names at the arrows' tips
+dw-direction-tip = Every arrow as long as the circle's radius
+# The tables of the vector diagram.
+dw-currents = Currents
+dw-voltages = Voltages
+
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup
-
-dtool-dir-only = Show only the direction on the diagram
 
 dtool-reset = Show the reset characteristics
 

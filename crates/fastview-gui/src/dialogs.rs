@@ -103,6 +103,7 @@ impl App {
         self.quick_sheet_window(ctx);
         self.formula_dlg_window(ctx);
         self.save_prompt_window(ctx);
+        self.large_record_window(ctx);
     }
 
     /// «Завантаження осцилограми»: an indeterminate progress bar per large file

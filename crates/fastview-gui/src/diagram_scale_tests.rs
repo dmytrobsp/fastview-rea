@@ -23,7 +23,7 @@ fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedS
         out = ctx
             .run(raw, |ctx| {
                 egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
-                    Pane::Vector => app.vector_ui(ui, PaneId::VECTOR),
+                    Pane::Vector => app.vector_page(ui, PaneId::VECTOR),
                     Pane::Frequency => app.frequency_ui(ui, PaneId::FREQUENCY),
                     _ => app.plane_ui(ui, PaneId::first(pane)),
                 });
@@ -258,6 +258,120 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
         let dark = |c: &crate::raster::Canvas| c.px.iter().filter(|p| p[0] < 128).count();
         assert!(dark(&b) > dark(&a), "{pane:?}: {} dark pixels at 100 %, {} at 165 %", dark(&a), dark(&b));
     }
+}
+
+/// The copied picture of each diagram (Ctrl+C on it), its pixels' hash per (display dpi, diagram, filled): the page's
+/// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
+/// flagged, a pair of each kind, the readouts on, the first visor placed. `FV_GOLDEN=1` prints the rows.
+#[test]
+fn the_copied_pictures_are_unchanged() {
+    const GOLDEN: &[(u32, usize, bool, u64)] = &[
+        (96, 0, false, 8724991825277460438),
+        (96, 0, true, 7775405942895369303),
+        (96, 1, false, 15772447035612941132),
+        (96, 1, true, 13600092675142501120),
+        (96, 2, false, 11317224928657620196),
+        (96, 2, true, 6651447215360514364),
+        (96, 3, false, 14626065727903760117),
+        (96, 3, true, 9412575528316233584),
+        (158, 0, false, 1125056549686310697),
+        (158, 0, true, 12452875890135298125),
+        (158, 1, false, 15466308554167348432),
+        (158, 1, true, 209346435780350318),
+        (158, 2, false, 8806022549479678957),
+        (158, 2, true, 9385052263864564002),
+        (158, 3, false, 14626065727903760117),
+        (158, 3, true, 18209134325371481448),
+    ];
+    let mut got = Vec::new();
+    for dpi in [96, DPI_165] {
+        for (i, pane) in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency].into_iter().enumerate() {
+            for filled in [false, true] {
+                crate::dpi::set(dpi);
+                let mut app = demo_app();
+                if filled {
+                    flag_all(&mut app);
+                    let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                    app.docs[0].rx_pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
+                    app.docs[0].dif_pairs.push(ChanPair::new(names[0].clone(), names[2].clone()));
+                    app.docs[0].v1_placed = true;
+                    app.insts[PaneId::CIRCLE].opts.circle_readout = 2;
+                    app.insts[PaneId::DIFFERENTIAL].opts.diff_values = true;
+                }
+                app.insts[PaneId::VECTOR].opts.vec_show_values = filled;
+                app.print.fonts = crate::app_fonts();
+                app.geo.pane_canvas.push((PaneId::first(pane), Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 420.0))));
+                let c = app.diagram_picture(PaneId::first(pane)).expect("a picture");
+                crate::dpi::set(96);
+                let h = c.px.iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+                got.push((dpi, i, filled, h));
+            }
+        }
+    }
+    if std::env::var_os("FV_GOLDEN").is_some() {
+        for g in &got {
+            eprintln!("        {g:?},");
+        }
+    }
+    assert_eq!(got, GOLDEN);
+}
+
+/// The vector diagram's page and copied picture with arrows on them (the records of the other golden tables have none at
+/// their first sample), their pixels' hash per (page sheet dpi or display dpi, a picture, names). Without the names they
+/// are as before 0.11.0: the hashes with `false` were taken from the painter before it drew names, so the names are all
+/// that changed. `FV_GOLDEN=1` prints the rows.
+#[test]
+fn only_the_names_are_new_on_the_vector_page_and_picture() {
+    use crate::printout::{Device, PageKind, PageSetup};
+    const GOLDEN: &[(u32, bool, bool, u64)] = &[
+        (96, false, false, 13903051348330936390),
+        (300, false, false, 9345611170730287334),
+        (96, true, false, 8182358426623176360),
+        (158, true, false, 14080542725997345533),
+        (96, false, true, 7792361954884754867),
+        (300, false, true, 9118893419525682950),
+        (96, true, true, 9285936833398600853),
+        (158, true, true, 4187771597054722205),
+    ];
+    let hash = |c: &crate::raster::Canvas| c.px.iter().flatten().fold(0xcbf2_9ce4_8422_2325u64, |h, b| (h ^ u64::from(*b)).wrapping_mul(0x100_0000_01b3));
+    let fonts = crate::app_fonts();
+    let app_with = |names: bool| {
+        let mut app = crate::testkit::phasor_app(&crate::testkit::phasor_chans(3, 6));
+        app.insts[PaneId::VECTOR].opts.vec_names = names;
+        app.insts[PaneId::VECTOR].opts.vec_angle_ref = Some("IA Л-1".into());
+        app.print.fonts = fonts.clone();
+        app
+    };
+    let mut got = Vec::new();
+    for names in [false, true] {
+        for sheet in [96u32, 300] {
+            let mut app = app_with(names);
+            app.docs[0].print_ticks = [true; 5];
+            app.geo.view_width = 1700.0;
+            let setup = PageSetup::default();
+            let job = app.print_job(0, Device::sheet(&setup, sheet as f32), setup);
+            let i = job.pages.iter().position(|p| matches!(p, PageKind::Diagram(q) if *q == PaneId::VECTOR)).expect("the vector page");
+            got.push((sheet, false, names, hash(&app.render_page(&fonts, &job, i, false))));
+        }
+        for dpi in [96, DPI_165] {
+            crate::dpi::set(dpi);
+            let mut app = app_with(names);
+            app.geo.pane_canvas.push((PaneId::VECTOR, Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 600.0) * crate::dpi::k())));
+            let c = app.diagram_picture(PaneId::VECTOR).expect("a picture");
+            crate::dpi::set(96);
+            if let Some(dir) = std::env::var_os("FV_DIAGRAM_DUMP") {
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                std::fs::write(std::path::Path::new(&dir).join(format!("copied-{names}-{dpi}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+            got.push((dpi, true, names, hash(&c)));
+        }
+    }
+    if std::env::var_os("FV_GOLDEN").is_some() {
+        for g in &got {
+            eprintln!("        {g:?},");
+        }
+    }
+    assert_eq!(got, GOLDEN);
 }
 
 #[test]
@@ -603,7 +717,7 @@ mod narrow_table {
             out = ctx
                 .run(raw, |ctx| {
                     egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
-                        Pane::Vector => app.vector_ui(ui, PaneId::VECTOR),
+                        Pane::Vector => app.vector_page(ui, PaneId::VECTOR),
                         _ => app.plane_ui(ui, PaneId::first(pane)),
                     });
                 })
