@@ -484,11 +484,10 @@ impl App {
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         ov.vizirs(&painter, dy, v_bottom, true);
-        // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
-        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
+        // Horizontal visors: as on screen (lines and the out-of-view labels), down to `plot_bottom`, the difference band's
+        // top when it is on (#509).
         let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
-        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
+        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, fr.plot_bottom), ys);
         // Comments over the whole image's plot area.
         // The element under the pointer prints selected (the same Draw).
         fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
@@ -3024,6 +3023,107 @@ mod dump {
             }
         }
         crate::dpi::set(96);
+    }
+
+    /// The pixels of a colour in a picture `w` wide.
+    struct Ink {
+        w: usize,
+        on: Vec<bool>,
+    }
+
+    /// The pictures of the demo record whose first channel is zoomed vertically (a window of ±200) and has `spikes`
+    /// (sample, value): the screen, the raster page and the page of the smooth paths (the preview), each cut down to
+    /// the channel's colour right of the stats panel (the panel's own numbers name the values).
+    fn spiked(first_from_end: Option<usize>, spikes: &[(usize, f64)]) -> [Ink; 3] {
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let d = app.active_doc_mut().unwrap();
+        let len = d.osc.analog[0].samples.len();
+        for &(k, v) in spikes {
+            d.osc.analog[0].samples[k] = v;
+        }
+        d.recompute(false);
+        d.chans[0].window = Some(g::Window { lo: -200.0, hi: 200.0, kind: 0 });
+        d.first = first_from_end.map_or(0, |n| len - n);
+        // The other channels out of the way: theirs may be the same colour.
+        d.chans.iter_mut().skip(1).for_each(|c| c.visible = false);
+        let c = d.chans[0].color;
+        let want = [c.r(), c.g(), c.b()];
+        let ink = |pic: Canvas, from: usize| Ink { w: pic.w, on: (0..pic.w * pic.h).map(|i| i % pic.w >= from && pic.px[i].iter().zip(want).all(|(&a, b)| a.abs_diff(b) < 60)).collect() };
+        let screen = app.view_picture().expect("the view was drawn");
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+        let fonts = egui::FontDefinitions::default();
+        let page = app.render_page(&fonts, &job, 0, false);
+        let smooth = app.preview_sheet(&fonts, &job, 0, false, 96.0, 1).expect("a page");
+        let (a, b, c) = (screen.w / 4, page.w / 3, smooth.w / 3);
+        let out = [ink(screen, a), ink(page, b), ink(smooth, c)];
+        crate::dpi::set(96);
+        out
+    }
+
+    /// #526: a finite sample of 1e30 on a vertically zoomed channel is drawn as a merely large one (one whose rows
+    /// still fit the integer arithmetic) on the screen and on both pages: up or down, on the first sample, the last,
+    /// among ordinary ones, and two neighbours on opposite sides.
+    #[test]
+    fn an_absurd_spike_on_a_zoomed_channel_is_drawn_like_a_large_one() {
+        let len = demo_app().docs[0].osc.analog[0].samples.len();
+        for (what, from_end, at) in [("first and middle", None, vec![(0, 1.0), (10, -1.0), (11, -1.0)]), ("last", Some(20), vec![(len - 1, 1.0)]), ("opposite", None, vec![(10, 1.0), (11, -1.0)])] {
+            for sign in [1.0, -1.0] {
+                let with = |v: f64| spiked(from_end, &at.iter().map(|&(k, s)| (k, sign * s * v)).collect::<Vec<_>>());
+                let (large, absurd) = (with(1e8), with(1e30));
+                for (i, where_) in ["screen", "page", "smooth page"].iter().enumerate() {
+                    let (a, b) = (&large[i], &absurd[i]);
+                    assert!(a.on.iter().any(|&b| b), "{what} {sign} {where_}: the curve shows");
+                    if what != "opposite" {
+                        let differ = a.on.iter().zip(&b.on).filter(|(a, b)| a != b).count();
+                        assert_eq!(differ, 0, "{what} {sign} {where_}: pixels differ");
+                    } else {
+                        // Between 1e30 and -1e30 the straight line passes the whole lane at the very middle between the
+                        // two samples: which of the two columns takes it is a tie. The same rows, a column apart at most.
+                        for (from, to) in [(a, b), (b, a)] {
+                            let lost = (0..from.on.len()).filter(|&p| from.on[p] && !(p.saturating_sub(2)..=(p + 2).min(to.on.len() - 1)).any(|q| q / to.w == p / from.w && to.on[q])).count();
+                            assert_eq!(lost, 0, "{what} {sign} {where_}: ink with none beside it");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// #509: with the difference band shown, a printed horizontal visor ends at the band's top, as on screen: the line
+    /// of a value that would fall into the band is left out and its label stands on the band's top. Without the band
+    /// that edge is where the vertical visors end too.
+    #[test]
+    fn a_printed_horizontal_visor_ends_at_the_band() {
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let red = crate::theme::VISOR[0];
+        let solid = egui::epaint::ColorMode::Solid(red);
+        // Analog lanes only: a visor sits on no other.
+        app.active_doc_mut().unwrap().digital_visible.iter_mut().for_each(|v| *v = false);
+        for band in [true, false] {
+            app.active_doc_mut().unwrap().diff_band = band;
+            let setup = PageSetup::default();
+            let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+            // A page the lanes and the bottom band fill exactly: the last lane ends on the band's top.
+            let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+            let lanes_h: f32 = rows.iter().map(|r| r.h).sum();
+            plan.page_h = lanes_h + g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+            plan.pages = 1;
+            // ГВ1 on the last analog lane, 6 px under the lanes' end: in the band's (the ruler's) top rows.
+            let (li, last) = rows.iter().enumerate().rfind(|(_, r)| matches!(r.key, crate::app::ChanKey::Analog(_))).unwrap();
+            assert_eq!(li, rows.len() - 1, "an analog lane is the last one");
+            let top: f32 = rows[..li].iter().map(|r| r.h).sum();
+            let (lo, hi) = lanes::row_range(&app.docs[0], last);
+            let value = g::y_value(lanes_h + 6.0, top, last.h, lo, hi);
+            app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(last.key), value };
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+            let lines = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == solid && points[0].y == points[1].y)).count();
+            let label = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == red) && t.galley.text() == crate::i18n::tr("visor-h1") => Some(t.pos.y + t.galley.size().y), _ => None });
+            assert_eq!(lines, 0, "band {band}: no line in the band or on the ruler");
+            assert_eq!(label.map(f32::round), Some(lanes_h.round()), "band {band}: the label stands on the lanes' end");
+        }
     }
 
     /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the

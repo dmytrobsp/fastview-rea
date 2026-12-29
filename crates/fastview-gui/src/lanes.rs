@@ -552,7 +552,7 @@ impl<'a> LanePaint<'a> {
             }
         }
         let hrows = [0, 1].map(|j| fr.hviz_row(j));
-        // On the screen the horizontal visors end at `plot_bottom` (the difference band's top), in print at `v_bottom` (#509).
+        // The horizontal visors end at `plot_bottom`, the difference band's top (#509); the vertical ones go on into it.
         paint_hvizirs(painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j])));
         hrows
     }
