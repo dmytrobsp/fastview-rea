@@ -3,7 +3,7 @@
 This page gives the current state in short. Rewrite it when things change; never append to it. Keep it near 100 lines.
 What happened before is in the milestones' ledgers ([milestones/](milestones/README.md)) and `git log`.
 
-Last rewritten: 2026-12-28 (CASTOR 0.10.1 released).
+Last rewritten: 2026-12-29 (milestone 0.11.0 open).
 
 ## Latest release
 
@@ -34,20 +34,15 @@ Last rewritten: 2026-12-28 (CASTOR 0.10.1 released).
 
 ## In flight
 
-- No milestone is open. The next one is proposed to the maintainer first.
+- **0.11.0** ([ledger](milestones/0.11.0.md)): the four diagram windows in one new style without context menus
+  (#530–#532, #482), display limits of channels (#533), an added time axis (#357), Ctrl+A and Ctrl+Shift+A (#534), and
+  the bugs left after 0.10.1 (#472, #481, #509, #521, #522, #526, #527).
 
 ## Next topics
 
 In the maintainer's order: bugs, then improvements of existing functions, then new features.
 
-- **Bugs:**
-  - a merge of a very slow record with a fast one can run out of memory and end the program (#527);
-  - a comment typed after loading settings is lost by undoing the load (#521);
-  - two small paste cases (#522), and a spike of an absurd size on the lanes (#526);
-  - a printed horizontal visor can run into the difference band (#509, needs the maintainer);
-  - the finder's and add-formula's tree keeps its own focus, so Tab does not scroll it (#472);
-  - a vector diagram's legend is cut off in a narrow pane (#482; the maintainer redesigns the diagram layouts);
-  - the deferred minor review findings of 0.10.0 (#481).
+- **Bugs:** all known ones are in 0.11.0.
 - **Improvements of existing functions:**
   - the whole of a very long record in view is still slow to draw (#525);
   - left over from the code order: `popmenu` (#501), the quick-analysis fields (#516), two source checks (#502), gaps of the
@@ -68,7 +63,6 @@ In the maintainer's order: bugs, then improvements of existing functions, then n
     - the interval and time marks (#353);
     - synchronisation (#355);
     - the relay-protection analysis window (#356);
-  - the extra time axis (#357);
   - the File menu (#359);
   - ribbon keytips (#360);
   - the finder's shell namespace and icons on Windows (#39);
