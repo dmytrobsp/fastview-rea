@@ -38,6 +38,7 @@ fn the_quick_sheets_time_axis_page_adds_an_axis() {
             d.recompute_signals();
             d.selection = [ChanKey::Digital(0)].into();
         }
+        assert!(w.app.is_enabled(&app::Command::QuickAnalysis));
         w.app.dispatch(app::Command::QuickAnalysis);
         w.idle(3);
         w

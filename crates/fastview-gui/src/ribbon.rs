@@ -1248,6 +1248,7 @@ mod tests {
         d.chans.clear();
         d.osc.analog.clear();
         assert!(!on(&app, 10) && !on(&app, 12), "no analog lanes");
+        assert!(!on(&app, 38), "nothing to add a time axis to");
     }
 
     /// The checked states follow the model: a toggle's face is the `checked` fill while its function is on, and the

@@ -488,6 +488,12 @@ fn window_dump() {
             d.selection = [ChanKey::Digital(0)].into();
             d.add_axis("Від візира 1", TimeUnit::Micro, AxisZero::Visor(0), true);
         }
+        // The oscillogram alone, wide enough for a few values.
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
         let (doc, id) = app.active_doc().map(|d| (d.serial, d.axes[0].id)).unwrap();
         match axis.as_str() {
             "axismenu" => {
