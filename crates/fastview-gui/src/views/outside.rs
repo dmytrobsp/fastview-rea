@@ -2970,6 +2970,14 @@ mod tests {
         assert!(child.memory(|mm| mm.area_rect(id)).is_some() && w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "in the outside window alone");
         w.idle(2);
         assert!(w.app.open_list(PaneId::VECTOR).is_some(), "the main window's passes leave it open");
+        // Its arrow keys are its own: no visor of the view moves.
+        w.app.panes.activate(PaneId::VECTOR);
+        let before = w.app.docs[0].main_cursor;
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp] {
+            w.child(vec![event::key(k)]);
+        }
+        w.idle(1);
+        assert_eq!((w.app.docs[0].main_cursor, w.app.diag.menu.and_then(|m| m.pm.hot)), (before, Some(0)));
     }
 
     /// Important 1: each window's noted presses are its own pass's: B's are never taken by A's pass.
