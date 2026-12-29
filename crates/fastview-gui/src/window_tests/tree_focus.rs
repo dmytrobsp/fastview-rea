@@ -184,3 +184,55 @@ fn a_dialog_opened_again_starts_as_the_first_time() {
     assert!(!has_tree(&w, FINDER_TREE), "the finder opens without it again");
     tab_to(&mut w, FINDER_TREE);
 }
+
+/// The add-formula dialog, opened by the quick-analysis sheet's «Додати», takes the focus to its tree; closed by Escape
+/// or by «OK», the sheet's button has it again, however it was pressed.
+#[test]
+fn the_sheet_has_its_focus_back_after_add_formula() {
+    for open in ["Space", "Enter", "click"] {
+        for close in [egui::Key::Escape, egui::Key::Enter] {
+            let at = format!("opened by {open}, closed by {close:?}");
+            let mut w = Win::new();
+            w.app.dispatch(app::Command::QuickAnalysis);
+            w.app.analysis_tab = app::AnalysisTab::Formula;
+            w.idle(4);
+            // The list, «Завантажити», «Зберегти», «Додати».
+            for _ in 0..3 {
+                w.key(egui::Key::Tab);
+            }
+            let button = focus(&w).expect("a button of the sheet has the focus");
+            match open {
+                "Space" => w.key(egui::Key::Space),
+                "Enter" => w.key(egui::Key::Enter),
+                _ => {
+                    let p = w.ctx.read_response(button).expect("drawn").rect.center();
+                    click(&mut w, p, Primary);
+                }
+            }
+            w.idle(6);
+            assert!(w.app.slots.formula_dlg.is_some(), "{at}: «Додати» opened the dialog");
+            assert!(has_tree(&w, FORMULA_TREE), "{at}: the tree starts focused");
+            w.key(close);
+            w.idle(6);
+            assert!(w.app.slots.formula_dlg.is_none(), "{at}");
+            assert_eq!(focus(&w), Some(button), "{at}: the sheet's button has its focus back");
+        }
+    }
+}
+
+/// A message box over a focused tree (a taken name, «OK») takes the focus; closed, the tree has it again.
+#[test]
+fn a_message_box_gives_the_tree_its_focus_back() {
+    let mut w = formula();
+    let taken = w.app.active_doc().unwrap().osc.analog[0].id.clone();
+    w.app.slots.formula_dlg.as_mut().unwrap().name = taken;
+    assert!(has_tree(&w, FORMULA_TREE));
+    w.key(egui::Key::Enter);
+    w.idle(6);
+    assert!(!w.app.slots.formula_dlg.as_ref().expect("still open").alerts.is_empty(), "the name is refused");
+    assert!(focus(&w).is_some() && !has_tree(&w, FORMULA_TREE), "the box has the focus");
+    w.key(egui::Key::Escape);
+    w.idle(6);
+    assert!(w.app.slots.formula_dlg.as_ref().expect("still open").alerts.is_empty());
+    assert!(has_tree(&w, FORMULA_TREE), "the tree has the focus again");
+}

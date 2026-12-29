@@ -180,6 +180,10 @@ fn tree_focus(ui: &mut egui::Ui, r: Rect, id: egui::Id, start_focused: bool) -> 
     let opening = ui.data(|d| d.get_temp::<u64>(shown)).is_none_or(|last| last + 1 < pass);
     ui.data_mut(|d| d.insert_temp(shown, pass));
     if start_focused && opening {
+        // The control it takes the focus from (the button of the dialog under it) is its owner's to restore.
+        if let Some(prev) = ui.memory(|m| m.focused()) {
+            ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_focus_took"), Some(prev)));
+        }
         ui.memory_mut(|m| m.request_focus(id));
     }
     // Under a message box the focus is the box's.
