@@ -143,7 +143,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - The row is 64 high, its name in the panel in bold, the ruler with ticks on both sides of the line and values under it. It
   is a lane like the others: dragged by its grip, selected, hidden, deleted, printed, undone, saved with the record. It
   takes no part in combining, in the height commands or in Ctrl+A.
-- **Zero**: as the main axis; the record's start; the trigger; visor В1, В2 or В3. With a zero other than the main axis' the
+- **Zero**: the record's start (the main axis' zero); the trigger; visor В1, В2 or В3. With a zero other than the start the
   ticks start from it to both sides, so 0 is always a labelled tick, and a visor's axis moves with it. With absolute time
   there is no zero to choose. A visor that is not shown: the axis keeps its last place.
 - A right click on the row: units, zero, rename, delete.
@@ -152,7 +152,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 
 - AGENTS.md's hard rules. Interface texts in Ukrainian and English. Every colour from `theme.rs`. Sizes through `dpi`.
 - An outside window cannot let a menu past its edge (#439), so its lists scroll within it.
-- `popmenu` and `widgets/` point down only (the layer test).
+- `widgets/` points down only (the layer test).
 
 ## Verification
 
@@ -165,4 +165,110 @@ windows docked and outside before the milestone ends.
 
 Decided by the maintainer: the layouts and what "Intent" says. **Guessed by the controller, told to the maintainer**:
 printing keeps its page; docked characteristics hidden at the start; names on at the start; 640 as the narrow limit;
-limits saved and undone; zones left out without the ohm scale; the list of zeros. Open: nothing that stops the build.
+limits saved and undone; zones left out without the ohm scale; the list of zeros.
+
+A fresh builder read the design on 2026-12-29. Its findings are answered below; where the answers and the text above
+differ, the answers hold.
+
+## Answers for the builder
+
+### Recommended, waiting for the maintainer's word
+
+Built as recommended unless the maintainer says otherwise.
+
+1. **A pane docked at the top or bottom** (the frequency diagram is, by default, 200 high): the tables stand beside the
+   diagram, not below it. The chart's least height gives way to the room there is.
+2. **A diagram pulled out for the first time** opens at 1080 × 720, no larger than the screen's work area; later at its own
+   last size. (Today it takes the docked size, which would show the narrow arrangement.)
+3. **A record without saved settings** shows the vector diagram's values and the circle's «Z, φ». (Today both are off.)
+4. **"Characteristics shown"** is kept in the program's settings, not in the record: else the pane would change its width when
+   records are switched, and the toggle would mark the record modified.
+5. **Limits in a combined lane** are the whole lane's: it draws one common range, and the rectangle zoom already acts on the
+   group. One bracket, in the bottom row.
+6. **A right click does nothing** also on the plane's sliders and on the parameters.
+
+### Decided
+
+**Windows and docking**
+- The arrangement of an in-window floating pane (Linux, macOS, a window that could not be made) follows its width, as an
+  outside window's does.
+- The growth for the characteristics is never stored. In each frame the group's shown size is its base extent plus 300
+  while its front tab is a plane with the characteristics shown; a drag of the divider stores the size less the growth.
+  A size egui kept from an earlier drag must not win over it. It grows only at the left or right edge, where the slot spans
+  its width, and leaves the documents their least width. When 240 for the diagram and 180 for the panel do not fit, the
+  toggle is disabled and its tooltip says why.
+- A low docked pane: the diagram keeps at least 120; the tables lose rows first, then go.
+- The faces of the ribbon's buttons move to `widgets/`, re-exported by the ribbon.
+- The drop-down lists are a list of their own on the pop-up menu's frame and placing: fixed commands on top, a scrolling
+  part, a stay-open flag, a mark with a line sample. A click on its own button closes it and does not reopen it, also with
+  press and release in one pass.
+- Without a record the vector and frequency toolbars are disabled; on the planes only «Канали», «Візири», «Значення»,
+  «Між візирами» and «Назви» are.
+- A label in a button is cut at about 160 with «…» and a tooltip. Black italics: Inter has no italic face among the bundled
+  fonts, so the whole scale text is Roboto Mono Italic.
+- A press on the toolbar or a table gives the focus to the pane, on the diagram to the diagram, on the parameters to their
+  grid. Channels dropped anywhere in the pane but the toolbar are taken; the differential one takes none, as today. The
+  wheel over a plane's toolbar still moves the plane, except over a list.
+
+**The page**
+- The painters of the page and the copied picture part from the screen's **before** the screen changes. Their hashes may
+  change for the names and for the circle's scale only.
+- `write_block` empties its whole section, the options of the plane too: it must keep the option keys. This loses
+  today's three options already; the test covers them with the new one.
+- New keys default to on when they are missing.
+
+**Vector**
+- Only currents are dashed, as in the tables. «Лише напрямок» hides the values at the circles. An arrow of almost no length
+  gets no name. The value cells stay empty until В1 is placed, as today.
+
+**Frequency**
+- «Гармонік» follows down when fewer «Періодів» lower its maximum. The harmonic's number is bin / periods. The chosen chart
+  is kept by its channel's name; when that is hidden, the first one is chosen. The norm chosen for percent survives a switch
+  to absolute.
+
+**Planes**
+- Without the ohm scale no characteristic is drawn, and neither of their extents counts.
+- The grid is drawn from the origin's phase, so the axes lie on its lines also after a rectangle zoom; numbers through
+  `fit_num`; an axis out of view leaves its numbers at the nearest edge.
+- An R / X pair's name stands at its В1 point. No name before В1 is placed or with the point outside the plot.
+- With «Значення» off the table keeps the names. In a window the values take their rows, up to half the height; the
+  characteristics take the rest.
+
+**Limits**
+- Kept and saved in the units of the channel's stored samples with the display mode they were set in, converted on
+  reading; written with full precision. The curve must be the same after primary / secondary, ADC counts, saving and
+  reopening.
+- Computed channels get the field too; a pasted lane not merged yet does not. The reset covers computed channels.
+- They belong to the view's undo state, not to the record's step: undoing something else leaves them. The rectangle zoom goes
+  the same way; the test that pins the opposite is turned round.
+- The dialog and the header show the range in effect after the display mode's rule. Inversion turns the limits over;
+  removing DC leaves them. One SI prefix for both numbers. OK with untouched text keeps the exact numbers.
+- A quantity is the canonical unit with "per second"; its heading is the unit unless it is a voltage or a current. No unit and
+  ADC counts are quantities of their own. The function is shared with #534.
+
+**Time axis**
+- The main axis counts from the record's start (every reader sets the trigger sample to 0), so "as the main axis" and "the
+  record's start" are one choice. «Момент пуску» comes from the time stamps; it is off when they cannot be read or lie
+  outside the record.
+- An axis may stand among the discrete rows too, and be dragged there. "At the end" is after the last row.
+- «Створити» opens also for a record with discrete channels only, on this page. A page must not count as the formula editor.
+- A right press on the row opens its menu over the whole width and moves no visor. The menu also has «Приховати»; «Канали» lists
+  the axis with its visibility box.
+- The place of a visor's zero is saved. Labels at the edges move inside the plot or are left out. Rename by a small dialog.
+  No comment, level line or horizontal visor on the row. -A / -D / -C and the channel commands leave axes alone.
+- `ChanKey` gets a fourth variant with an id that lasts, not an index. The places that would take an axis for a channel
+  without a compile error are listed in the unit's brief.
+
+### Units
+
+| Unit | Issue | After |
+|---|---|---|
+| limits | #533 | spike-band, undo-paste |
+| select | #534 | limits (it brings the quantity function) |
+| time-axis | #357 | limits |
+| vector-window: the shared parts, the page's painters apart, the vector diagram | #530, #482 | — |
+| frequency-window | #531 | vector-window |
+| plane-panel: the characteristics' panel and the pane's growth | #532 | vector-window |
+| plane-view: the plane, its scale, its footer | #532 | vector-window |
+
+vector-window also splits `pane_window`, `diag_cmd` and `toolbar_buttons` by diagram type, so the last three can run at once.
