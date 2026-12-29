@@ -1123,12 +1123,14 @@ fn says(n: &Node) -> Says {
         Node::Call(f, name, _, args) => match f {
             Func::Sin | Func::Cos | Func::Tg | Func::Ctg | Func::Sqrt | Func::Exp => args.first().map_or(Says::Nothing, says),
             Func::Mod | Func::Arg | Func::Cosui | Func::Absig => Says::Value,
-            // A channel's phasor turns, so its parts are waves; a power's and an impedance's stand.
+            // A channel's phasor turns, so its parts and the cosine of its angle (`pk:`) are waves; a power's and an
+            // impedance's stand.
             Func::Re | Func::Im if args.first().is_some_and(stands) => Says::Value,
+            Func::Channel("pk:") if args.first().is_some_and(stands) => Says::Value,
             Func::Re | Func::Im => Says::Nothing,
             Func::Channel(_) if stands(n) => Says::Value,
             Func::Channel(_) => match *name {
-                "rms:" | "fourie:" | "a0:" | "pk:" | "frequency:" | "3i0:" | "3u0:" | "i1:" | "i2:" | "u1f:" | "u2f:" | "u1l:" | "u2l:" | "uncn:" | "tormsumcur:" | "tormsubcur:" | "tormmaxcur:" => Says::Value,
+                "rms:" | "fourie:" | "a0:" | "frequency:" | "3i0:" | "3u0:" | "i1:" | "i2:" | "u1f:" | "u2f:" | "u1l:" | "u2l:" | "uncn:" | "tormsumcur:" | "tormsubcur:" | "tormmaxcur:" => Says::Value,
                 _ => Says::Nothing,
             },
         },
@@ -1542,7 +1544,7 @@ mod says_value_tests {
     #[test]
     fn a_formula_that_gives_a_value_says_so() {
         for f in [
-            "Rms: (Ia)", "Fourie: (Ia, 2)", "A0: (Ia)", "Arg: (Ia)", "CosUI: (Ua, Ia)", "ABSig: (Ua, Ub)", "Pk: (Ia)", "Frequency: ()",
+            "Rms: (Ia)", "Fourie: (Ia, 2)", "A0: (Ia)", "Arg: (Ia)", "CosUI: (Ua, Ia)", "ABSig: (Ua, Ub)", "Pk: (Pf: (Ia, Ua))", "Frequency: ()",
             "Mod: (Ia)", "3I0: (Ia, Ib, Ic)", "3U0: (Ua, Ub, Uc)", "I1: (Ia, Ib, Ic)", "I2: (Ia, Ib, Ic)", "U1f: (Ua, Ub, Uc)", "U2l: (Uab, Ubc)",
             "Re: (Pf: (Ia, Ua))[W]", "Mod:(Pf: (Ia, Ua))[VA]", "Im: (Pf3WM: (Ua, Ia, Ub, Ib, Uc, Ic))[var]", "Re: (Zl: (Ua, Ia, Ib, 0.1))",
             "Mod:(GrsSumCur: (Ia, Ib, Ic, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0))", "TormSubCur: (Ia, Ib, 0.5)",
@@ -1558,7 +1560,7 @@ mod says_value_tests {
         for f in [
             "Ia", "Ia + Ib + Ic", "-Ia", "2 * Ia", "Ulf: (Ua, Ub)", "Ib: (Ia, Ic, I0)", "Fault: (Ia)", "Chan: (Ia)",
             // The real and imaginary part of a channel's phasor turn with it.
-            "Re: (Ia)", "Im: (Ia)", "Re: (I1: (Ia, Ib, Ic))", "Re: (Rms: (Ia))",
+            "Re: (Ia)", "Im: (Ia)", "Pk: (Ia)", "Re: (I1: (Ia, Ib, Ic))", "Re: (Rms: (Ia))",
             // A value and a wave together say nothing.
             "Ia - Rms: (Ia)", "Ia / Mod: (Ia)", "sqrt: (Ia * Ia)",
             // Nothing to say: a number, no formula at all.
