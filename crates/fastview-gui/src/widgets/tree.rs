@@ -33,34 +33,17 @@ pub struct TreeEvents {
 /// flat white box in a `line` frame with the sign 5 px in `text`; the selected
 /// label `text` on the `selection` tint. `icon`
 /// draws row k's image into its cell; `top_row` scrolls row k to the top
-/// this frame. Without the focus (`start_focused` until a press inside,
-/// lost to a press outside) the selection is `sunken` behind `text`, as
+/// this frame. The tree is a control of the program's common focus (`id` is
+/// its id in egui's memory): Tab, Shift+Tab and a press inside give it the
+/// focus, and with `start_focused` it has it as its dialog opens. Without
+/// the focus the selection is `sunken` behind `text`, as
 /// TVS_SHOWSELALWAYS draws it (the finder's tree on opening).
 /// `sel_always` (TVS_SHOWSELALWAYS): the selection stays marked, grey,
 /// without the focus; else it is not marked then.
 #[allow(clippy::too_many_arguments)]
 pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], lines_at_root: bool, top_row: Option<usize>, start_focused: bool, sel_always: bool, icon: &mut dyn FnMut(&egui::Painter, Rect, usize)) -> TreeEvents {
     let mut ev = TreeEvents::default();
-    let focus_id = id.with("fv_tree_focus");
-    let stored = ui.data(|d| d.get_temp::<bool>(focus_id));
-    let mut focused = stored.unwrap_or(start_focused);
-    // A press elsewhere takes the focus — not the one that opened the
-    // dialog, in the frame the tree first shows.
-    if let Some(p) = ui.input(|i| i.pointer.any_pressed().then(|| super::input::press_pos(i)).flatten()).filter(|_| stored.is_some()) {
-        focused = r.contains(p);
-    }
-    // A tab stop of its dialog: Tab onto it gives it the focus, Tab off
-    // takes it.
-    tab_stop(ui, id, StopKind::Other);
-    let pass = ui.ctx().cumulative_pass_nr();
-    if let Some((to, p)) = ui.ctx().data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|(_, p)| *p == pass) {
-        let _ = p;
-        focused = to == id;
-    }
-    ui.data_mut(|d| d.insert_temp(focus_id, focused));
-    // Under a message box the focus is the box's: the tree draws as
-    // unfocused, its focus back after.
-    let focused = focused && !under_message(ui.ctx());
+    let focused = tree_focus(ui, r, id, start_focused);
     let p = ui.painter().clone();
     p.rect_filled(r, 0.0, WINDOW);
     outline(&p, r, 0.0, BORDER);
@@ -178,6 +161,29 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
         }
     }
     ev
+}
+
+/// The tree's focus: egui's own, on the whole rectangle `r` as `id`, so that a scrolling dialog finds it to bring it
+/// into view and a press elsewhere takes it, as from any control. Returns whether it shows the focus.
+fn tree_focus(ui: &mut egui::Ui, r: Rect, id: egui::Id, start_focused: bool) -> bool {
+    // Under the rows, which keep their clicks.
+    ui.interact(r, id, egui::Sense::focusable_noninteractive());
+    tab_stop(ui, id, StopKind::Other);
+    // A press of any button inside.
+    let press = ui.input(|i| i.pointer.any_pressed().then(|| super::input::press_pos(i)).flatten());
+    if press.is_some_and(|p| r.contains(p) && ui.clip_rect().contains(p) && ui.ctx().layer_id_at(p) == Some(ui.layer_id())) {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    // As the dialog opens: the tree was not drawn in the pass before.
+    let pass = ui.ctx().cumulative_pass_nr();
+    let shown = id.with("fv_tree_shown");
+    let opening = ui.data(|d| d.get_temp::<u64>(shown)).is_none_or(|last| last + 1 < pass);
+    ui.data_mut(|d| d.insert_temp(shown, pass));
+    if start_focused && opening {
+        ui.memory_mut(|m| m.request_focus(id));
+    }
+    // Under a message box the focus is the box's.
+    ui.memory(|m| m.has_focus(id)) && !under_message(ui.ctx())
 }
 
 /// A TreeView's row: 16 px, the font's height + 3 at > 100 % (19 / 22).
