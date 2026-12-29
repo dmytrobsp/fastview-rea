@@ -450,6 +450,7 @@ impl Doc {
     /// (or does not touch) keeps what it has, as do all of them when ids repeat.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
         let ids: Vec<&str> = self.osc.analog.iter().map(|a| a.id.as_str()).collect();
+        let mut ranked = true;
         let unique = |v: &[&str]| v.iter().collect::<std::collections::HashSet<_>>().len() == v.len();
         let saved: Vec<&str> = s.ids.iter().map(String::as_str).collect();
         if ids.len() == saved.len() {
@@ -465,22 +466,36 @@ impl Doc {
                     v.put(&mut c.height, &mut c.order, &mut c.window);
                 }
             }
+        } else {
+            ranked = false;
         }
         for c in &mut self.computed {
             if let Some((_, v)) = s.computed.iter().find(|(n, _)| *n == c.name) {
                 v.put(&mut c.height, &mut c.order, &mut c.window);
             }
         }
-        // An axis among the discrete rows stays before the channel it was before, wherever that now stands.
+        // The axes' places. A step across a merge has them in this document's numbers (`a.place`, as the record's side of the
+        // step left it) and in the other list's (`s`); the second is taken only for what can be told from it.
         let now: Vec<&str> = self.osc.digital.iter().map(|d| d.id.as_str()).collect();
-        let nd = now.len();
-        let found = |i: usize| s.digital.get(i).map_or(nd, |id| now.iter().position(|n| n == id).unwrap_or(i.min(nd)));
+        let was: Vec<&str> = s.digital.iter().map(String::as_str).collect();
+        let (same_list, known) = (was.len() == now.len(), unique(&now) && unique(&was));
         for a in &mut self.axes {
-            if let Some(&(_, place)) = s.axes.iter().find(|p| p.0 == a.id) {
-                a.place = match place {
-                    AxisPlace::Discrete { before, order } if s.digital.len() != nd => AxisPlace::Discrete { before: found(before), order },
-                    place => place,
-                };
+            let Some(&(_, place)) = s.axes.iter().find(|p| p.0 == a.id) else { continue };
+            match place {
+                // Its number counts among the channels' ones: without those it means nothing.
+                AxisPlace::Analog(_) if ranked => a.place = place,
+                AxisPlace::Discrete { .. } if same_list => a.place = place,
+                AxisPlace::Discrete { before, order } if known => {
+                    // Merged channels come in below an axis at their place: one under the same channel has not been moved.
+                    let above = |list: &[&str], before: usize| before.checked_sub(1).and_then(|i| list.get(i)).map(|id| id.to_string());
+                    let stayed = matches!(a.place, AxisPlace::Discrete { before: b, .. } if above(&now, b.min(now.len())) == above(&was, before.min(was.len())));
+                    if !stayed {
+                        // Before the same channel; the end stays the end.
+                        let before = was.get(before).map_or(now.len(), |id| now.iter().position(|n| n == id).unwrap_or(before.min(now.len())));
+                        a.place = AxisPlace::Discrete { before, order };
+                    }
+                }
+                _ => {}
             }
         }
     }

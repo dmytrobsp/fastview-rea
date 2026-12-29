@@ -2028,6 +2028,61 @@ mod tests {
         assert_eq!(names(&app).last(), Some(&format!("{:?}", ids[1])), "the end stays the end");
     }
 
+    /// #357: the undo and the redo of a merge give the axes the places they had: at the end with a discrete channel merged
+    /// after it, and with channels of the same name, which cannot be told apart by it.
+    #[test]
+    fn a_merge_undone_and_redone_leaves_each_axis_in_its_row() {
+        use crate::timeaxis::AxisZero;
+        let keys = |app: &App| crate::lanes::lane_layout(app.active_doc().unwrap()).into_iter().map(|r| r.key).collect::<Vec<_>>();
+        // (discrete names repeated, analog ones, the row the axis is moved to, the channel copied, where it is pasted)
+        type Case = (bool, bool, Option<usize>, ChanKey, Option<ChanKey>);
+        let cases: [Case; 4] = [
+            (false, false, None, ChanKey::Digital(0), None),
+            (true, false, Some(8), ChanKey::Digital(0), None),
+            (true, false, Some(8), ChanKey::Digital(0), Some(ChanKey::Digital(0))),
+            (false, true, Some(2), ChanKey::Analog(4), Some(ChanKey::Analog(0))),
+        ];
+        for (n, (same_digital, same_analog, slot, copied, at)) in cases.into_iter().enumerate() {
+            let mut app = demo_app();
+            let d = app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 3 {
+                let mut c = d.osc.digital[0].clone();
+                if !same_digital {
+                    c.id = format!("D{}", d.osc.digital.len() + 1);
+                }
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            if same_analog {
+                d.osc.analog[1].id = d.osc.analog[0].id.clone();
+            }
+            d.selection.clear();
+            let x = ChanKey::Axis(d.add_axis("x", crate::app::TimeUnit::Milli, AxisZero::Start, false));
+            if let Some(slot) = slot {
+                assert!(d.move_lanes(&[x], slot));
+            }
+            let own = keys(&app);
+            app.active_doc_mut().unwrap().selection = [copied].into();
+            app.copy_channels_for_merge();
+            app.active_doc_mut().unwrap().selection = at.into_iter().collect();
+            app.paste_channels_for_merge();
+            app.active_doc_mut().unwrap().main_cursor = 5;
+            app.merge_records();
+            let merged = keys(&app);
+            assert_eq!(merged.len(), own.len() + 1, "case {n}");
+            for round in 0..2 {
+                while !app.active_doc().unwrap().undo.is_empty() {
+                    app.undo();
+                }
+                assert_eq!(keys(&app), own, "case {n}, round {round}: undone");
+                while !app.active_doc().unwrap().redo.is_empty() {
+                    app.redo();
+                }
+                assert_eq!(keys(&app), merged, "case {n}, round {round}: redone");
+            }
+        }
+    }
+
     /// An undo or redo of a merge changes the channel list: the lanes' heights and places go back by the channels'
     /// ids, not by index (which would give every channel after the paste point its neighbour's).
     #[test]
