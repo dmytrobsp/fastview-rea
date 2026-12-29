@@ -28,20 +28,23 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiagOpts {
     /// The vector diagram: angles in radians, directions only, the values table, the angle reference
-    /// channel (none: absolute angles).
+    /// channel (none: absolute angles); the channels' names at the arrows' tips.
     pub vec_radians: bool,
     pub vec_direction_only: bool,
     pub vec_show_values: bool,
+    pub vec_names: bool,
     pub vec_angle_ref: Option<String>,
     /// The circle diagram: the readout at cursor 1 (0 none, 1 Re ± jIm, 2 |·|∠), only the samples between the
-    /// cursors (SightsOnly), the reset characteristics shown (ShowOffCharacteristics).
+    /// cursors (SightsOnly), the reset characteristics shown (ShowOffCharacteristics), the names.
     pub circle_readout: u8,
     pub circle_between_cursors: bool,
     pub circle_show_reset: bool,
-    /// The differential diagram (`Diff Chart`): SightsOnly, ShowOffCharacteristics (on), ViewChannelType.
+    pub circle_names: bool,
+    /// The differential diagram (`Diff Chart`): SightsOnly, ShowOffCharacteristics (on), ViewChannelType, the names.
     pub diff_between: bool,
     pub diff_show_reset: bool,
     pub diff_values: bool,
+    pub diff_names: bool,
     /// The frequency diagram: periods in the window, the harmonics, percent labels, percent of the true RMS
     /// instead of the fundamental.
     pub freq_periods: usize,
@@ -56,13 +59,16 @@ impl Default for DiagOpts {
             vec_radians: false,
             vec_direction_only: false,
             vec_show_values: true,
+            vec_names: true,
             vec_angle_ref: None,
             circle_readout: 0,
             circle_between_cursors: false,
             circle_show_reset: true,
+            circle_names: true,
             diff_between: false,
             diff_show_reset: true,
             diff_values: false,
+            diff_names: true,
             freq_periods: 1,
             freq_harmonics: 10,
             // `Frequency Chart/ShowPersents` 0 = percent.

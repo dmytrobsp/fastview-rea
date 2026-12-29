@@ -1412,18 +1412,21 @@ impl App {
                 show_off: c.circle_show_reset,
                 view_type: i32::from(c.circle_readout),
                 selected_block: circle_sel,
+                show_names: c.circle_names,
             },
             diff: recset::PlaneChart {
                 sights_only: f.diff_between,
                 show_off: f.diff_show_reset,
                 view_type: i32::from(f.diff_values),
                 selected_block: diff_sel,
+                show_names: f.diff_names,
             },
             vector: recset::VectorChart {
                 angle_in_radians: v.vec_radians,
                 only_direction: v.vec_direction_only,
                 show_angles_value: v.vec_show_values,
                 angle_channel: v.vec_angle_ref.clone().unwrap_or_default(),
+                show_names: v.vec_names,
             },
             freq: recset::FrequencyChart {
                 num_periods: q.freq_periods as i32,
@@ -1439,14 +1442,17 @@ impl App {
         c.circle_between_cursors = s.circle.sights_only;
         c.circle_show_reset = s.circle.show_off;
         c.circle_readout = s.circle.view_type.clamp(0, 2) as u8;
+        c.circle_names = s.circle.show_names;
         let f = self.opts_mut(PaneId::DIFFERENTIAL);
         f.diff_between = s.diff.sights_only;
         f.diff_show_reset = s.diff.show_off;
         f.diff_values = s.diff.view_type != 0;
+        f.diff_names = s.diff.show_names;
         let v = self.opts_mut(PaneId::VECTOR);
         v.vec_radians = s.vector.angle_in_radians;
         v.vec_direction_only = s.vector.only_direction;
         v.vec_show_values = s.vector.show_angles_value;
+        v.vec_names = s.vector.show_names;
         v.vec_angle_ref = Some(s.vector.angle_channel.clone()).filter(|n| !n.is_empty());
         let q = self.opts_mut(PaneId::FREQUENCY);
         q.freq_periods = s.freq.num_periods.max(1) as usize;
@@ -2693,6 +2699,42 @@ mod tests {
         assert!(app.save_active());
         let text = fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
         assert!(text.contains("name=\"WrongPlaceFinding\"") && text.contains("In=\"321\"") && text.contains("r1=\"0.25\""), "{text}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The diagrams' options are saved with the record and survive an edit of a characteristic; a file without the keys
+    /// (an older one) shows the names and the vector diagram's values.
+    #[test]
+    fn the_diagrams_options_survive_a_characteristics_edit_and_a_reopen() {
+        let dir = temp_dir("diag_opts");
+        let cfg = write_record(&dir);
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &cfg);
+        app.track_settings();
+        let all = |app: &App| {
+            let (v, c, d) = (app.opts(PaneId::VECTOR), app.opts(PaneId::CIRCLE), app.opts(PaneId::DIFFERENTIAL));
+            ([v.vec_show_values, v.vec_names, c.circle_names, d.diff_names], [c.circle_between_cursors, c.circle_show_reset, d.diff_between, d.diff_show_reset], c.circle_readout)
+        };
+        let before = all(&app);
+        assert_eq!(before.0, [true; 4], "nothing saved: on");
+        let v = app.opts_mut(PaneId::VECTOR);
+        (v.vec_show_values, v.vec_names) = (false, false);
+        let c = app.opts_mut(PaneId::CIRCLE);
+        (c.circle_names, c.circle_between_cursors, c.circle_show_reset, c.circle_readout) = (false, !before.1[0], !before.1[1], 2);
+        let d = app.opts_mut(PaneId::DIFFERENTIAL);
+        (d.diff_names, d.diff_between, d.diff_show_reset) = (false, !before.1[2], !before.1[3]);
+        let set = all(&app);
+        app.track_settings();
+        // The edit of a characteristic.
+        app.save_block(PaneId::CIRCLE);
+        app.save_block(PaneId::DIFFERENTIAL);
+        app.track_settings();
+        assert!(app.save_active());
+        let mut back = App::new();
+        open(&mut back, &cfg);
+        back.track_settings();
+        assert_eq!(all(&back), set);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
