@@ -425,11 +425,12 @@ impl DialogKeys {
         let saved_key = self.id.with("fv_saved_focus");
         let mine = |f: &egui::Id| self.ring.iter().any(|s| s.0 == *f);
         let focus_here = ctx.memory(|m| m.focused()).filter(mine);
-        // Or the focus a message box took from it (`message_box`).
-        let taken = ctx.data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took"))).flatten().filter(mine);
+        // Or the focus taken from it before it was seen to be covered: by a message box (`message_box`), or by the
+        // tree of a dialog it opened in this very pass (`win_tree`).
+        let taken = ctx.data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_focus_took"))).flatten().filter(mine);
         let focus_here = focus_here.or(taken.filter(|_| !self.active));
         if taken.is_some() && !self.active {
-            ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took")));
+            ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(egui::Id::new("fv_focus_took")));
         }
         if !self.active {
             if let Some(f) = focus_here {
