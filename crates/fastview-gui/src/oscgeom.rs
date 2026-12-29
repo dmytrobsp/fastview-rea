@@ -388,6 +388,13 @@ impl Window {
             _ => (self.lo, self.hi),
         }
     }
+
+    /// The window over the same values `k` times as large.
+    pub fn times(self, k: f64) -> Window {
+        let k = if self.kind == 0 { k } else { k.abs() };
+        let (a, b) = (self.lo * k, self.hi * k);
+        Window { lo: a.min(b), hi: a.max(b), ..self }
+    }
 }
 
 /// One ruler tick: x, length, and whether it carries a label (every `label_stride()`-th).
@@ -698,6 +705,7 @@ mod tests {
         assert_eq!(window_from_fractions(-10.0, 10.0, 0.5, 0.5), None);
         let w = Window { lo: -7.0, hi: 5.0, kind: 0 };
         assert_eq!(w.in_mode(true), (-7.0, 5.0));
+        assert_eq!(w.times(-2.0), Window { lo: -10.0, hi: 14.0, kind: 0 });
         assert_eq!(w.in_mode(false), (0.0, 7.0), "now RMS: [0, max |·|]");
         for kind in [1, 2] {
             let r = Window { lo: 1.0, hi: 4.0, kind };

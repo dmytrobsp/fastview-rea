@@ -189,11 +189,33 @@ impl Doc {
     pub fn follow_values(&mut self, before: &[(u64, Vec<f64>)]) {
         for c in self.computed.iter_mut() {
             let Some((_, was)) = before.iter().find(|b| b.0 == c.seq) else { continue };
-            let k = c.raw_k * growth(was, &c.raw);
             // Back where it started: exactly there.
-            c.raw_k = if (k - 1.0).abs() < 1e-9 { 1.0 } else { k };
+            c.raw_k = snapped(c.raw_k * growth(was, &c.raw));
         }
     }
+
+    /// By how much each formula channel's values are larger now than with secondary values shown, in which every record
+    /// opens: what its saved limits are in. Asked only by a save or a load of the settings while primary values are
+    /// shown and a formula channel has limits; empty when nothing is to be converted. The values are evaluated the
+    /// other way and back.
+    pub fn over_secondary(&mut self) -> Vec<(u64, f64)> {
+        let shown: Vec<bool> = self.chans.iter().map(|c| c.primary).collect();
+        if !shown.contains(&true) || !self.computed.iter().any(|c| c.window.is_some()) {
+            return Vec::new();
+        }
+        let now = self.formula_values();
+        self.chans.iter_mut().for_each(|c| c.primary = false);
+        self.recompute_signals();
+        let factors = now.iter().filter_map(|(seq, v)| Some((*seq, growth(&self.computed.iter().find(|c| c.seq == *seq)?.raw, v)))).collect();
+        self.chans.iter_mut().zip(shown).for_each(|(c, p)| c.primary = p);
+        self.recompute_signals();
+        factors
+    }
+}
+
+/// `k`, or 1 when only rounding keeps it from that.
+pub fn snapped(k: f64) -> f64 {
+    if (k - 1.0).abs() < 1e-9 { 1.0 } else { k }
 }
 
 /// The factor from the series `was` to `now`: of all samples when there is one, else of the largest magnitudes; 1 when
