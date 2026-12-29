@@ -1640,6 +1640,8 @@ impl App {
 /// values, the diagram pairs and the code page. Visors, the other review elements and the modified flag are not in it:
 /// a review element kept unbound that the load's code page bound to a channel (its name now decoded so) stays bound
 /// after the undo — the review list is edited outside the undo history, so its places cannot be kept in a step.
+/// The record comment the user types is edited outside the history too: once typed it is in every step's tree
+/// ([`Doc::type_record_comment`], #521).
 #[derive(Clone)]
 pub struct SettingsSnapshot {
     pub(crate) record: crate::app::DocSnapshot,
@@ -1677,6 +1679,25 @@ impl Doc {
 }
 
 impl Doc {
+    /// The record comment as typed in its dialog (`Comments/UserData`), the document marked modified. Typing it is no
+    /// step of the history, as the text of a review element, typed in the same dialog, is none: so it must not be lost
+    /// by one either. A new text goes into the settings trees of the history's steps too, and an undo or redo of a
+    /// settings load leaves it (#521). A text confirmed as it was shown is not typed: the steps keep theirs.
+    pub(crate) fn type_record_comment(&mut self, text: &str) {
+        const KEY: &str = "UserData";
+        let c = self.set.tree.section_mut("Comments");
+        let typed = c.get_str(KEY, "") != text;
+        c.set_str(KEY, text);
+        if typed {
+            for step in self.undo.iter_mut().chain(&mut self.redo) {
+                if let crate::app::UndoStep::Settings(s) = step {
+                    s.tree.section_mut("Comments").set_str(KEY, text);
+                }
+            }
+        }
+        self.set.modified = true;
+    }
+
     /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary
     /// found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since, #519), else the next open would read it
     /// as the record's comment; a file with anything else in it stays.

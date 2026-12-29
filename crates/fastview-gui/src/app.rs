@@ -1062,7 +1062,8 @@ pub struct Doc {
     /// [`RawName`]), in step with the channels (`Doc::ensure_name_raw`).
     pub name_raw: Vec<RawName>,
     /// The record comment (`.hdr` text) and its code page. After the open only a paste writes them; the comment the user
-    /// types (`Command::HdrComment`) is `Comments/UserData` of the settings, read here at the next open.
+    /// types (`Command::HdrComment`, [`Doc::type_record_comment`]) is `Comments/UserData` of the settings, read here at
+    /// the next open.
     pub hdr: Option<String>,
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
@@ -1927,7 +1928,8 @@ impl DocSnapshot {
         let Doc {
             osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted,
-            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's.
+            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
+            // the comment the user types (`Doc::type_record_comment`), which no step takes back.
             set,
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
             // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
@@ -3540,7 +3542,7 @@ impl App {
     /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
     /// last saved (a paste saved and undone, #519), which the change watch does not see.
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
-    /// document modified (#478).
+    /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
     /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
@@ -5869,16 +5871,12 @@ mod undo_gap_tests {
         let mut app = opened(dir.path(), Some(&oem_comment()));
         let before = comment(&app);
         paste(&mut app, A0, A1);
-        app.open_hdr_comment();
-        let mut st = app.dlg.hdr_edit.take().expect("the comment dialog");
-        st.text = "typed".into();
-        app.active_doc_mut().unwrap().set.tree.section_mut("Comments").set_str("UserData", &st.text);
+        type_comment(&mut app, "typed");
         bold(&mut app, A0);
         app.undo();
         assert!(doc(&app).hdr_pasted, "the other step's undo leaves the summary");
         app.undo();
-        let typed = |app: &App| doc(app).set.tree.section("Comments").unwrap().get_str("UserData", "");
-        assert_eq!((comment(&app), typed(&app).as_str()), (before, "typed"));
+        assert_eq!((comment(&app), typed(&app).as_deref()), (before, Some("typed")));
         saved(&mut app, dir.path());
         app.close_doc_now(0);
         open(&mut app, &dir.path().join("rec.cfg"));
@@ -6002,6 +6000,199 @@ mod undo_gap_tests {
         app.docs[0].hdr = None;
         saved(&mut app, dir.path());
         assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"Feeder trip");
+    }
+
+    /// The comment dialog («Коментарі»): `text` typed in place of what it shows (`None`: nothing typed), then OK.
+    /// Returns the text it showed.
+    fn comment_dialog(app: &mut App, text: Option<&str>) -> String {
+        app.dispatch(Command::HdrComment);
+        let shown = app.dlg.hdr_edit.as_ref().expect("the comment dialog").text.clone();
+        if let Some(t) = text {
+            app.dlg.hdr_edit.as_mut().unwrap().text = t.into();
+        }
+        // Tab leaves the edit for OK, the default button.
+        let ctx = egui::Context::default();
+        for key in [None, None, Some(egui::Key::Tab), None, Some(egui::Key::Enter), None, None] {
+            let raw = key.map_or_else(egui::RawInput::default, crate::testkit::key_input);
+            let _ = ctx.run(raw, |ctx| app.record_dialogs_ui(ctx));
+        }
+        assert!(app.dlg.hdr_edit.is_none(), "OK closed the dialog");
+        assert!(doc(app).set.modified, "OK marks the record modified");
+        shown
+    }
+
+    fn type_comment(app: &mut App, text: &str) {
+        comment_dialog(app, Some(text));
+    }
+
+    /// The comment the user typed, as the settings hold it.
+    fn typed(app: &App) -> Option<String> {
+        doc(app).set.tree.section("Comments").and_then(|c| c.attrs.get("UserData")).cloned()
+    }
+
+    /// A settings file to load: a lane height, and the comment `user` when there is one.
+    fn write_settings(dir: &Path, name: &str, user: Option<&str>) -> std::path::PathBuf {
+        let mut t = fvb_core::recset::SetTree::default();
+        t.section_mut("View").set_int("YAnalogSize", 200);
+        if let Some(u) = user {
+            t.section_mut("Comments").set_str("UserData", u);
+        }
+        let p = dir.join(name);
+        std::fs::write(&p, t.to_file_bytes()).unwrap();
+        p
+    }
+
+    /// #521: a comment typed after a settings load stays when the load is undone, and when it is done again; what was
+    /// typed before the load comes back with the undo, as long as nothing was typed since. For a loaded file with a
+    /// comment of its own and without one.
+    #[test]
+    fn a_comment_typed_around_a_settings_load_survives_its_undo() {
+        for user in [None, Some("of the file")] {
+            for before in [None, Some("typed before")] {
+                let tag = format!("{user:?}, {before:?}");
+                let dir = tempfile::tempdir().unwrap();
+                let set = write_settings(dir.path(), "loaded.set", user);
+                let mut app = opened(dir.path(), Some(&oem_comment()));
+                if let Some(t) = before {
+                    type_comment(&mut app, t);
+                }
+                // Only the load between: each side has its own comment.
+                app.load_settings_from(0, &set);
+                assert_eq!(typed(&app).as_deref(), user, "{tag}: loaded");
+                app.undo();
+                assert_eq!(typed(&app).as_deref(), before, "{tag}: undone, nothing typed since");
+                app.redo();
+                assert_eq!(typed(&app).as_deref(), user, "{tag}: redone, nothing typed since");
+                // Typed after the load.
+                type_comment(&mut app, "typed after");
+                assert_eq!((doc(&app).undo.len(), doc(&app).redo.len()), (1, 0), "{tag}: the comment is no step of its own");
+                app.undo();
+                assert_ne!(doc(&app).y_analog, 200.0, "{tag}: the load is undone");
+                assert_eq!(typed(&app).as_deref(), Some("typed after"), "{tag}: undone");
+                app.undo();
+                assert_eq!(typed(&app).as_deref(), Some("typed after"), "{tag}: nothing left to undo");
+                app.redo();
+                assert_eq!((doc(&app).y_analog, typed(&app).as_deref()), (200.0, Some("typed after")), "{tag}: redone");
+                // Typed between the undo and the redo: the redo history stays, and the redo leaves the comment.
+                app.undo();
+                type_comment(&mut app, "typed between");
+                app.redo();
+                assert_eq!((doc(&app).y_analog, typed(&app).as_deref()), (200.0, Some("typed between")), "{tag}: redone again");
+            }
+        }
+    }
+
+    /// #521: typed before the load, with another step before it: two undos take back the load and that step, the
+    /// comment stays; the same comment typed again after another one is typed all the same.
+    #[test]
+    fn a_comment_typed_before_a_settings_load_survives_two_undos() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+        let mut app = opened(dir.path(), None);
+        bold(&mut app, A0);
+        type_comment(&mut app, "typed");
+        app.load_settings_from(0, &set);
+        app.undo();
+        assert_eq!(typed(&app).as_deref(), Some("typed"), "the load undone");
+        app.undo();
+        assert_eq!((doc(&app).undo.len(), typed(&app).as_deref()), (0, Some("typed")), "the name's format undone");
+        app.redo();
+        app.redo();
+        assert_eq!(typed(&app).as_deref(), Some("of the file"), "the load again");
+        type_comment(&mut app, "another");
+        type_comment(&mut app, "of the file");
+        app.undo();
+        assert_eq!(typed(&app).as_deref(), Some("of the file"), "typed, though the file says the same");
+    }
+
+    /// #521: the dialog opened after the load and closed by OK with nothing typed: the undo still gives back the comment
+    /// from before the load.
+    #[test]
+    fn the_comment_dialog_confirmed_unchanged_types_nothing() {
+        for user in [None, Some("of the file")] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = write_settings(dir.path(), "loaded.set", user);
+            let mut app = opened(dir.path(), None);
+            type_comment(&mut app, "typed");
+            app.load_settings_from(0, &set);
+            assert_eq!(comment_dialog(&mut app, None), user.unwrap_or_default());
+            app.undo();
+            assert_eq!(typed(&app).as_deref(), Some("typed"), "{user:?}");
+        }
+    }
+
+    /// #521: two loads, a comment typed after the second: no undo or redo of either changes it.
+    #[test]
+    fn a_comment_typed_after_two_settings_loads_survives_both_undos() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (write_settings(dir.path(), "one.set", Some("one")), write_settings(dir.path(), "two.set", Some("two")));
+        let mut app = opened(dir.path(), None);
+        app.load_settings_from(0, &one);
+        app.load_settings_from(0, &two);
+        type_comment(&mut app, "typed");
+        for (n, back) in [true, true, false, false].into_iter().enumerate() {
+            if back { app.undo() } else { app.redo() }
+            assert_eq!(typed(&app).as_deref(), Some("typed"), "step {n}");
+        }
+    }
+
+    /// #521 with a paste, which rewrites the record comment as a summary and leaves the typed one: whatever the order of
+    /// the load, the paste and the typing, the undos keep what was typed and give back the comment the record came with.
+    #[test]
+    fn a_typed_comment_survives_the_undo_of_a_load_and_a_paste() {
+        for order in ["load paste type", "paste load type", "paste type load", "load type paste", "type load paste", "type paste load"] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+            let mut app = opened(dir.path(), Some(&oem_comment()));
+            let own = comment(&app);
+            for what in order.split(' ') {
+                match what {
+                    "load" => app.load_settings_from(0, &set),
+                    "paste" => paste(&mut app, A0, A1),
+                    _ => type_comment(&mut app, "typed"),
+                }
+            }
+            assert!(doc(&app).hdr_pasted, "{order}");
+            let last = (comment(&app), typed(&app));
+            assert_eq!(doc(&app).undo.len(), 2, "{order}");
+            app.undo();
+            app.undo();
+            assert_eq!((comment(&app), typed(&app).as_deref()), (own, Some("typed")), "{order}: both undone");
+            app.redo();
+            app.redo();
+            assert_eq!((comment(&app), typed(&app)), last, "{order}: both redone");
+        }
+    }
+
+    /// #521 with saves between the steps: the undo of the load marks the record modified, the typed comment is what each
+    /// save writes, and the record opened again shows it.
+    #[test]
+    fn a_typed_comment_is_saved_across_the_undo_of_a_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+        let mut app = opened(dir.path(), Some(&oem_comment()));
+        // The comment in the saved `.set`.
+        let on_disk = |app: &mut App| {
+            assert!(close_asks(app), "modified");
+            saved(app, dir.path());
+            assert!(!close_asks(app), "saved");
+            let mut t = fvb_core::recset::SetTree::default();
+            assert!(t.load_path(&dir.path().join("rec.set")));
+            t.section("Comments").and_then(|c| c.attrs.get("UserData").cloned())
+        };
+        app.load_settings_from(0, &set);
+        assert_eq!(on_disk(&mut app).as_deref(), Some("of the file"));
+        type_comment(&mut app, "typed");
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"));
+        app.undo();
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"), "the load undone");
+        app.redo();
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"), "and done again");
+        app.undo();
+        saved(&mut app, dir.path());
+        app.close_doc_now(0);
+        open(&mut app, &dir.path().join("rec.cfg"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
     }
 
     /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.
