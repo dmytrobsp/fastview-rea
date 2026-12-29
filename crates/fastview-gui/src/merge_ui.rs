@@ -159,15 +159,18 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
 }
 
 /// The pasted channels of a clipboard document: times
-/// relative to the first, in seconds; past the `times` array (the
-/// `num_values` quirk) a channel's samples continue at 1/rate (inferred).
+/// relative to the first, in seconds; past the `times` array (a text that
+/// holds fewer times than values) a channel's samples continue at 1/rate
+/// (inferred).
 fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
     let t0 = rec.times_us.first().copied().unwrap_or(0);
     let start = rec.start_time.split_once(", ").and_then(|(dt, tm)| fvb_core::comtrade::stamp_seconds(dt, tm, rev_year));
     let step = if rec.rate > 0.0 { 1.0 / rec.rate } else { 0.0 };
-    // `net_frequency` as many as `num_values` says (`_wtoi`), zero-filled.
+    // `net_frequency` as many as `num_values` says, zero-filled; in exponent form it says no count (#551).
     let mut net_freq = rec.net_frequency.clone();
-    net_freq.resize(fvb_core::clipdata::wtoi(&rec.num_values).max(0) as usize, 0.0);
+    if let Some(n) = fvb_core::clipdata::value_count(&rec.num_values) {
+        net_freq.resize(n, 0.0);
+    }
     rec.channels
         .iter()
         .map(|c| {
@@ -1446,6 +1449,44 @@ mod tests {
             let (cfg, dat) = fvb_core::comtrade::write(&d.osc, fvb_core::comtrade::Encoding::Cp1251);
             let back = fvb_core::comtrade::parse(&String::from_utf8_lossy(&cfg), &dat).unwrap();
             assert_eq!((back.time.len(), back.time.last()), (m, d.osc.time.last()), "{minutes} min");
+        }
+    }
+
+    /// #551: a record of 10⁶ samples or more (`num_values` written `1e+006`) is pasted with every sample's own time,
+    /// not times made up at 1 / `rate_r`, here 4150 for samples taken at 4166.6667 Hz: the pasted lane and the merged
+    /// record end where the source does. The channel holds its own sample times, so a value says where it was taken.
+    #[test]
+    fn a_record_of_a_million_samples_is_pasted_at_its_own_times() {
+        let n = 1_000_002;
+        let mut osc = crate::testkit::demo_record_app().active_doc().unwrap().osc.clone();
+        let fs = 4166.6667;
+        osc.time = (0..n).map(|i| (i as f64 / fs * 1e6).round() / 1e6).collect();
+        (osc.sample_rate, osc.rate_r, osc.rate_segs) = (fs, 4150.0, vec![(fs, n)]);
+        osc.analog.truncate(1);
+        osc.digital.clear();
+        osc.analog[0].samples = osc.time.clone();
+        osc.analog[0].missing.clear();
+        osc.rebuild_freq_track();
+        let (end, track_end) = (osc.time[n - 1], *osc.freq_track.last().unwrap());
+        let mut app = App::new();
+        app.add_doc(Doc::new(osc, "million".into()));
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        let d = app.active_doc().unwrap();
+        let pasted = &d.pending[0].pasted;
+        assert_eq!((pasted.times.len(), pasted.times.last()), (n, Some(&end)), "the pasted lane's end");
+        let track = &pasted.channel.as_ref().unwrap().own_freq;
+        assert_eq!(track.len(), n, "its frequency track");
+        assert!((track[n - 1] - track_end).abs() < 1e-3, "its frequency track ends at {}, not {track_end}", track[n - 1]);
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        let last = *d.osc.time.last().unwrap();
+        assert!(last <= end && end - last < 6.0 / 4150.0, "merged to {last}, the source to {end}");
+        for c in &d.osc.analog {
+            for i in [d.osc.time.len() / 2, d.osc.time.len() - 1] {
+                assert!((c.samples[i] - d.osc.time[i]).abs() < 1e-5, "{}: {} at {}", c.id, c.samples[i], d.osc.time[i]);
+            }
         }
     }
 

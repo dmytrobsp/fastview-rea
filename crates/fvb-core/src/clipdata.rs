@@ -4,11 +4,12 @@
 //! The text is the settings-tree XML ([`crate::settree::Node`]) without a
 //! declaration or BOM, CR LF line ends and one TAB per level: a `channels`
 //! root with the record's time base and header, one `channel` child per
-//! copied channel. Numbers keep C printf formats, quirks
-//! included: `num_values` is `%g` (10⁶ samples print `1e+06`, read back by
-//! `_wtoi` as 1), `times` are whole µs written in full (64-bit: a record may
-//! be longer than the 35.8 minutes 32 bits hold, #547), the samples `%f,` with
-//! a trailing comma.
+//! copied channel. Numbers keep C printf formats:
+//! `num_values` is `%g`, so from 10⁶ samples up it is in exponent form
+//! (`1e+006`), rounded to 6 digits, and says nothing about the count: the
+//! lists are then read whole (#551). `times` are whole µs written in full
+//! (64-bit: a record may be longer than the 35.8 minutes 32 bits hold, #547),
+//! the samples `%f,` with a trailing comma.
 
 use crate::settree::Node;
 use crate::views::fmt_g;
@@ -27,7 +28,7 @@ pub struct ClipRecord {
     pub times_us: Vec<i64>,
     /// `net_frequency`: the nominal frequency per sample.
     pub net_frequency: Vec<f64>,
-    /// `num_values` as written; [`ClipRecord::parse`] reads it with `_wtoi`.
+    /// `num_values` as written; [`value_count`] reads it.
     pub num_values: String,
     pub station_id: String,
     pub block_id: String,
@@ -98,6 +99,12 @@ pub fn wtoi(s: &str) -> i64 {
     sign * digits.parse::<i64>().unwrap_or(0)
 }
 
+/// The count `num_values` gives the `times` and `net_frequency` lists, read with `_wtoi`; `None` in exponent form
+/// (`%g` of 10⁶ and more: rounded, and `_wtoi` would read it as 1), where each list is as long as its own text (#551).
+pub fn value_count(num_values: &str) -> Option<usize> {
+    (!num_values.contains(['e', 'E'])).then(|| wtoi(num_values).max(0) as usize)
+}
+
 /// `_wtof`: the longest leading decimal number (with an exponent), 0 if none.
 pub(crate) fn wtof(s: &str) -> f64 {
     let s = s.trim_start();
@@ -163,12 +170,12 @@ impl ClipRecord {
         out.replace("\r\n", "\n").replace('\n', "\r\n")
     }
 
-    /// Read a clipboard document as the paste does: `num_values` by `_wtoi`
+    /// Read a clipboard document as the paste does: [`value_count`] of `num_values`
     /// bounds the `times` (`_wtoi64`) and `net_frequency` (`_wtof`) arrays;
     /// channels only under a `channels` root.
     pub fn parse(text: &str) -> Option<ClipRecord> {
         let root = Node::parse(text).ok()?;
-        let n = wtoi(&root.get("num_values", "")).max(0) as usize;
+        let n = value_count(&root.get("num_values", "")).unwrap_or(usize::MAX);
         let times_attr = root.get("times", "");
         let freq_attr = root.get("net_frequency", "");
         let mut rec = ClipRecord {
@@ -328,11 +335,16 @@ mod tests {
         assert_eq!(back.channels[0].data, [1.0, -2.25, 0.0], "%f drops values below 5e-7");
         assert_eq!(back.times_us, [0, 1000, 2000]);
         assert_eq!(back.station_id, "ПС <1>");
-        // 10⁶ samples: num_values "1e+006" (MSVC 12) bounds the arrays to one entry.
+        // 10⁶ samples: num_values "1e+006" (MSVC 12) is no count, the lists are read whole (#551).
         let mut big = sample();
         big.num_values = fmt_g(1e6);
         assert_eq!(big.num_values, "1e+006");
-        assert_eq!(ClipRecord::parse(&big.to_text()).unwrap().times_us, [0]);
+        let back = ClipRecord::parse(&big.to_text()).unwrap();
+        assert_eq!((back.times_us, back.net_frequency), (vec![0, 1000, 2000], vec![50.0; 3]));
+        // A plain count still bounds the lists.
+        big.num_values = "2".into();
+        let back = ClipRecord::parse(&big.to_text()).unwrap();
+        assert_eq!((back.times_us, back.net_frequency), (vec![0, 1000], vec![50.0; 2]));
         // Another root tag: no channels.
         let other = ClipRecord::parse("<other num_values=\"1\"><channel name=\"x\"/></other>").unwrap();
         assert!(!other.valid && other.channels.is_empty());
