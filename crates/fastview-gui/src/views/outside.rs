@@ -153,11 +153,13 @@ pub struct DropScene {
     pub client: egui::Rect,
     pub docs: egui::Rect,
     pub targets: Vec<(PaneId, egui::Rect)>,
+    /// How deep each outside window's group (by the window's token) was last docked: a drop docks it so again.
+    pub last: Vec<(u64, crate::docking::LastDocked)>,
 }
 
 impl Default for DropScene {
     fn default() -> Self {
-        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new() }
+        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new(), last: Vec::new() }
     }
 }
 
@@ -400,6 +402,8 @@ pub struct MoveView {
     pub origin: egui::Pos2,
     pub ppp: f32,
     pub fsize: egui::Vec2,
+    /// How deep the window's group was last docked.
+    pub last: Option<crate::docking::LastDocked>,
 }
 
 /// What a move-loop message does: the markers' windows to show (screen pixels; empty hides them, None leaves them)
@@ -433,7 +437,7 @@ pub fn move_message(state: &mut Option<MoveLoop>, m: MoveMsg, pointer: egui::Pos
                 return MoveOut::default();
             }
             let (markers, hot, host) = decide(p);
-            let preview = hot.map(|d| view.scene.preview(d, host.map(|h| h.1), view.fsize)).unwrap_or_default();
+            let preview = hot.map(|d| view.scene.preview(d, host.map(|h| h.1), crate::docking::drop_size(d, view.fsize, view.last))).unwrap_or_default();
             let list = overlay_list(&markers, hot, Some(p), &preview).into_iter().map(|(r, l)| (to_px(r, view.origin, view.ppp), l)).collect();
             MoveOut { overlay: Some(list), event: None }
         }
@@ -912,7 +916,8 @@ impl App {
     /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
     pub(super) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
         let targets = self.dock.docks.ids().filter(|&t| Some(t) != moving && self.dock.docks[t].place == Place::Docked).filter_map(|t| self.geo.dock_rects.at(t).map(|r| (t, r))).collect();
-        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets }
+        let last = self.outside.shown.iter().filter_map(|&h| Some((self.outside.token_of(h)?, self.dock.docks[h].last_docked?))).collect();
+        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets, last }
     }
 
     /// After the groups are laid out: the markers' scene kept for the outside windows' move loops (read by their
@@ -1028,6 +1033,15 @@ impl App {
         }
     }
 
+    /// The size a drop of group `unit` docks it at ([`crate::docking::dock_extent`]): its floating window's; for one that
+    /// is outside, or was before this drag, as deep as it was last docked ([`crate::docking::drop_size`]).
+    pub(super) fn outside_drop_size(&self, unit: PaneId, drop: Drop) -> egui::Vec2 {
+        let d = &self.dock.docks[unit];
+        let size = d.float_rect.map_or(d.create_size(), |r| r.size());
+        let been_out = d.place == Place::Outside || self.outside.on && self.outside.drag_from.is_some_and(|(u, before)| u == unit && before.is_some());
+        if been_out { crate::docking::drop_size(drop, size, d.last_docked) } else { size }
+    }
+
     /// The markers of a drag that took its group outside, over the main window, in windows of their own above the
     /// dragged one (none: taken down).
     pub(super) fn outside_markers(&mut self, ctx: &egui::Context, markers: &[(egui::Rect, Drop)], hot: Option<Drop>, pos: Option<egui::Pos2>, preview: &[egui::Rect]) {
@@ -1066,7 +1080,7 @@ impl App {
                 Ev::Dock(d, target) => {
                     let target = target.filter(|&t| t != head && self.dock.docks.ids().any(|u| u == t) && self.dock.docks[t].place == Place::Docked);
                     let host = target.and_then(|t| self.outside.scene.targets.iter().find(|x| x.0 == t).map(|x| x.1));
-                    let fsize = self.dock.docks[head].float_rect.map_or(self.dock.docks[head].create_size(), |r| r.size());
+                    let fsize = self.outside_drop_size(head, d);
                     let area = self.outside.scene.area(d, host);
                     let front = self.panes.front(self.dock.docks.members(head));
                     self.dock.docks.drop_on(head, d, target, crate::docking::dock_extent(d, fsize, area));
@@ -1990,7 +2004,8 @@ mod win {
             wm::GetClientRect(hwnd, &mut c);
         }
         let fsize = egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32) / ppp.max(0.01);
-        let view = super::MoveView { scene, origin: origin(), ppp, fsize };
+        let last = scene.last.iter().find(|(t, _)| hwnd_of(*t) == Some(hwnd as isize)).map(|l| l.1);
+        let view = super::MoveView { scene, origin: origin(), ppp, fsize, last };
         let (p, ctrl) = (cursor(), ctrl_held());
         // (In the window procedure: a re-entry is skipped rather than a panic that would end the program.)
         let Some(out) = MOVE.with(|m| m.try_borrow_mut().ok().map(|mut m| super::move_message(&mut m, msg, p, ctrl, &view))) else { return };
@@ -3446,7 +3461,7 @@ mod tests {
     /// on the right.
     fn scene() -> DropScene {
         let client = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0));
-        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))] }
+        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))], last: Vec::new() }
     }
 
     /// Unit outside-drag: the drop decision is the marker under the pointer — the centre of the five-way group
@@ -3480,7 +3495,7 @@ mod tests {
     /// ending on a marker docks there — not with Ctrl held, not when Esc gave the move up.
     #[test]
     fn a_move_loop_docks_on_a_marker_only_after_a_real_drag() {
-        let view = MoveView { scene: scene(), origin: Pos2::new(200.0, 100.0), ppp: 1.25, fsize: Vec2::new(300.0, 200.0) };
+        let view = MoveView { scene: scene(), origin: Pos2::new(200.0, 100.0), ppp: 1.25, fsize: Vec2::new(300.0, 200.0), last: None };
         let px = |p: Pos2| view.origin + p.to_vec2() * view.ppp;
         let centre = crate::docking::five_way(view.scene.targets[0].1, true)[4].0.center();
         let (start, r0, r1) = (Pos2::new(150.0, 40.0), Rect::from_min_size(Pos2::new(100.0, 20.0), Vec2::new(400.0, 300.0)), Rect::from_min_size(Pos2::new(900.0, 300.0), Vec2::new(400.0, 300.0)));
@@ -3663,6 +3678,44 @@ mod tests {
         assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks.host(PaneId::VECTOR)), (Place::Docked, w.app.dock.docks.host(PaneId::FREQUENCY)), "tabbed into the frequency group");
         assert!(w.app.outside.overlay.is_empty(), "the markers taken down");
         assert_eq!(win::top_levels().len(), windows, "the markers' windows were recorded, never made on the desktop the tests run on");
+    }
+
+    /// A diagram docked back by a marker after it was outside is as deep as it was last docked, not half the main window
+    /// (its window is 1080 wide): by its title bar's move loop, and by a drag inside the main window later. One never
+    /// docked takes its window's size.
+    #[test]
+    fn a_diagram_docked_back_is_as_deep_as_it_was() {
+        use crate::docking::{Edge, LastDocked, Spot};
+        let mut w = W::new(true, true);
+        w.app.dock.docks[PaneId::VECTOR].extent = Some(360.0);
+        w.app.dock.docks[PaneId::VECTOR].gen += 1;
+        w.idle(2);
+        assert_eq!(w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked").width(), 360.0);
+        w.double_click_caption(PaneId::VECTOR);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.width()), Some(1080.0));
+        assert_eq!(w.app.outside.scene.last.iter().map(|l| l.1).collect::<Vec<_>>(), [LastDocked { width: true, extent: 360.0 }], "the move loop's preview knows it");
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(3);
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].extent), (Place::Docked, Some(360.0)), "the title bar's drag");
+        // A drag inside the main window, its recent window 1080 wide.
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(700.0, 500.0));
+        let scene = w.app.outside.scene.clone();
+        let right = crate::docking::edge_markers(scene.frame)[1].0.center();
+        w.move_to(right);
+        w.release(right);
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].spot, w.app.dock.docks[PaneId::VECTOR].extent), (Spot::Edge { edge: Edge::Right, outer: true }, Some(360.0)), "a drag inside");
+        // At the bottom a width says nothing: the window's height, half the area at most.
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Bottom, true), None));
+        w.idle(2);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].extent, Some(scene.client.height() / 2.0));
+        // Not docked in this run: its window's width, half the area at most.
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.dock.docks[PaneId::VECTOR].last_docked = None;
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(2);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].extent, Some(scene.client.width() / 2.0));
     }
 
     /// The dock a move loop asks for: into a docked group, on a frame edge; a target no longer docked leaves the

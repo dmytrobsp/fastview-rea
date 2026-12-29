@@ -178,6 +178,26 @@ pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
     }
 }
 
+/// How deep a group was when it was last docked: its size across its edge, or its share beside another group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LastDocked {
+    /// The size is a width.
+    pub width: bool,
+    pub extent: f32,
+}
+
+/// The size a drop of a group that has been in an outside window is worked out with ([`dock_extent`]): its window's
+/// `size`, but as deep as it was last docked (`last`), a drop on the same axis given. Its window is much larger than it
+/// was docked.
+pub fn drop_size(drop: Drop, size: Vec2, last: Option<LastDocked>) -> Vec2 {
+    let (Drop::Edge(e, _) | Drop::Beside(e)) = drop else { return size };
+    match last {
+        Some(l) if l.width && e.vertical() => Vec2::new(l.extent, size.y),
+        Some(l) if !l.width && !e.vertical() => Vec2::new(size.x, l.extent),
+        _ => size,
+    }
+}
+
 /// A block's size when it docks at its create size: at least half the documents' area `span` across its edge
 /// → that half, rounded down.
 pub fn start_extent(size: f32, span: f32) -> f32 {
@@ -364,6 +384,8 @@ pub struct Dockable {
     pub slide_extent: Option<f32>,
     hover_since: Option<f64>,
     next_check: f64,
+    /// How deep it (or the group it was a tab of) was when it was last docked in this run.
+    pub last_docked: Option<LastDocked>,
     /// A show with activation asked for (the ribbon's toggle): the next
     /// frame slides the group out and starts the hide check's timer.
     show_req: bool,
@@ -371,7 +393,7 @@ pub struct Dockable {
 
 impl Dockable {
     pub fn new(create: Vec2, spot: Spot) -> Dockable {
-        Dockable { place: Place::Docked, spot, extent: None, gen: 0, order: 0, float_rect: None, create, out: false, slide: 0.0, slide_extent: None, hover_since: None, next_check: 0.0, show_req: false }
+        Dockable { place: Place::Docked, spot, extent: None, gen: 0, order: 0, float_rect: None, create, out: false, slide: 0.0, slide_extent: None, hover_since: None, next_check: 0.0, last_docked: None, show_req: false }
     }
 
     /// The recent floating rect, or the create rect at `origin`.
@@ -1007,6 +1029,12 @@ mod tests {
         assert_eq!(dock_extent(Drop::Edge(Edge::Right, true), Vec2::new(700.0, 300.0), frame), 500.0);
         assert_eq!(dock_extent(Drop::Edge(Edge::Bottom, false), Vec2::new(700.0, 200.0), frame), 200.0);
         assert_eq!(dock_extent(Drop::Beside(Edge::Top), Vec2::new(300.0, 400.0), frame), 300.0);
+        // Back from a window of its own: as deep as it was, on the same axis.
+        let (window, last) = (Vec2::new(1080.0, 720.0), Some(LastDocked { width: true, extent: 360.0 }));
+        assert_eq!(drop_size(Drop::Edge(Edge::Left, true), window, last), Vec2::new(360.0, 720.0));
+        assert_eq!(drop_size(Drop::Beside(Edge::Right), window, last), Vec2::new(360.0, 720.0));
+        assert_eq!(drop_size(Drop::Edge(Edge::Bottom, true), window, last), window, "a width says nothing of a height");
+        assert_eq!((drop_size(Drop::Tab, window, last), drop_size(Drop::Edge(Edge::Left, true), window, None)), (window, window));
     }
 
     #[test]

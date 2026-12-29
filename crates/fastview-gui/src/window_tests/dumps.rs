@@ -620,7 +620,7 @@ fn diagram_window_dump() {
     let fonts = app_fonts();
     let window = At::Own(1080.0, 680.0);
     let docked = At::Docked(Edge::Right, 360.0);
-    let states: [State; 17] = [
+    let states: [State; 19] = [
         ("window-9", window, (3, 6), true, None),
         ("window-9-nameless", window, (3, 6), false, None),
         ("window-24", window, (12, 12), true, None),
@@ -638,6 +638,8 @@ fn diagram_window_dump() {
         ("docked-list-channels", docked, (12, 12), true, Some(ListId::Channels)),
         ("docked-bottom", At::Docked(Edge::Bottom, 200.0), (12, 12), true, None),
         ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 6), true, None),
+        ("docked-bottom-9", At::Docked(Edge::Bottom, 200.0), (3, 6), true, None),
+        ("docked-bottom-list", At::Docked(Edge::Bottom, 200.0), (12, 12), true, Some(ListId::Channels)),
     ];
     for (pct, dpi) in [(100, 96), (165, 158)] {
         for (name, at, (i, u), names, list) in states.iter().filter(|s| s.0.contains(&only)) {

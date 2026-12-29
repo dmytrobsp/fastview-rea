@@ -47,6 +47,7 @@ impl App {
             let later = roots[k + 1..].iter().filter(|v| across(self.dock.docks.edge(v.unit))).count();
             self.dock_container(ctx, r.clone(), &views, later);
         }
+        self.note_docked(&views);
         // A group that floats goes outside the main window where outside windows are made, and back to an
         // in-window float where they are not (#156, `views::outside`).
         self.outside_places(ctx);
@@ -69,6 +70,29 @@ impl App {
             match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
                 Some(m) => m.1 = r,
                 None => self.geo.canvas_memo.push((p, r)),
+            }
+        }
+    }
+
+    /// Every docked group's depth, for each of its panes (`Dockable::last_docked`): a group on an edge its extent, one
+    /// beside another its share, the gap included (as [`crate::docking::Docks::leave_sized`] counts it).
+    fn note_docked(&mut self, views: &[DockView]) {
+        use crate::docking::{LastDocked, Place, Spot};
+        for v in views {
+            let d = self.dock.docks[v.unit];
+            if d.place != Place::Docked {
+                continue;
+            }
+            let last = match d.spot {
+                Spot::Edge { edge, .. } => d.extent.map(|extent| LastDocked { width: edge.vertical(), extent }),
+                Spot::Beside(_, side) => self.geo.dock_rects.at(v.unit).map(|r| {
+                    let width = side.vertical();
+                    LastDocked { width, extent: if width { r.width() } else { r.height() } + crate::dpi::s(crate::docking::SLOT_GAP_PX) }
+                }),
+                Spot::Tab(_) => None,
+            };
+            for m in self.dock.docks.members(v.unit).collect::<Vec<_>>() {
+                self.dock.docks[m].last_docked = last;
             }
         }
     }
@@ -1333,8 +1357,7 @@ impl App {
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let hot = pos.and_then(|p| outside::drop_at(&markers, p, ctrl));
         // The drop preview: where the group would dock, at the size it would take.
-        let fsize = self.dock.docks[unit].float_rect.map_or(self.dock.docks[unit].create_size(), |r| r.size());
-        let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), fsize)).unwrap_or_default();
+        let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), self.outside_drop_size(unit, d))).unwrap_or_default();
         if self.dock.docks[unit].place == Place::Outside {
             // Over the main window an outside window is dragged under its own markers' windows, above it (#156).
             self.outside_markers(ctx, &markers, hot, pos, &preview);
@@ -1363,7 +1386,8 @@ impl App {
             if let Some(d) = hot {
                 let area = scene.area(d, host.map(|h| h.1));
                 let front = self.panes.front(self.dock.docks.members(unit));
-                self.dock.docks.drop_on(unit, d, host.map(|(t, _)| t), crate::docking::dock_extent(d, fsize, area));
+                let extent = crate::docking::dock_extent(d, self.outside_drop_size(unit, d), area);
+                self.dock.docks.drop_on(unit, d, host.map(|(t, _)| t), extent);
                 // A tab dropped in comes to the front (`AttachToTabWnd`,
                 // bSetActive).
                 if let (crate::docking::Drop::Tab, Some(p)) = (d, front) {
