@@ -678,7 +678,7 @@ mod tests {
         assert_eq!(zoom_out(0.5, 0.0625, 200, Some(300)), (0.25, 100));
         assert_eq!(zoom_in(1.0, 100, Some(300)), (1.0, 100), "never above 25 px/sample");
         assert_eq!(zoom_out(0.0625, 0.0625, 100, Some(300)), (0.0625, 100), "never below fit");
-        assert_eq!(zoom_in(0.25, 100, None), (0.5, 100), "no визир: left edge stays");
+        assert_eq!(zoom_in(0.25, 100, None), (0.5, 100), "no візир: left edge stays");
     }
 
     #[test]
@@ -1324,6 +1324,11 @@ fn extrapolated_us(t: &[f64], i: usize, step: impl Fn(f64) -> f64) -> f64 {
     }
 }
 
+/// How far past a pasted channel's samples (and past the record's) a readout or a drawn point follows its times.
+/// Far enough that every window of a real channel reads 0 there; without it a damaged rate gives an index of
+/// billions, which does not fit into memory, or one past 32 bits, which is never reached (#527).
+const PASTED_REACH: usize = 1 << 20;
+
 /// A pasted, not yet merged (bit 14) channel against the record: its own
 /// times and rate, the record's, and the merge offset.
 pub struct PastedTimes<'a> {
@@ -1367,7 +1372,12 @@ impl PastedTimes<'_> {
             // Past the values: jump by the own period, then settle.
             let rate = if self.own_rate == 0.0 { self.rec_rate } else { self.own_rate };
             let step = 1e6 / rate;
-            last + (((t - self.ct(last)) / step).floor().max(0.0) as usize)
+            let past = ((t - self.ct(last)) / step).floor();
+            // Out of reach (a damaged rate, a negative one too): two indices past the values, where all reads 0.
+            if !(0.0..=PASTED_REACH as f64).contains(&past) {
+                return (last + PASTED_REACH, last + PASTED_REACH + 1, 0.0);
+            }
+            last + past as usize
         };
         while i > from && self.ct(i - 1) >= t {
             i -= 1;
@@ -1435,13 +1445,14 @@ impl PastedTimes<'_> {
     }
 
     /// The first drawn sample: d = offset − (T(s) − T(0)); when
-    /// d < 0 the first one whose own time reaches −d, else 0.
-    pub fn first(&self, s: usize) -> usize {
+    /// d < 0 the first one whose own time reaches −d, else 0; `n` (the channel's count) when none of its samples
+    /// does: past them a damaged rate's steps are next to nothing, and the search would not end (#527).
+    pub fn first(&self, s: usize, n: usize) -> usize {
         let d = self.offset * 1e6 - time_us(self.rec, self.rec_rate, s);
         if d >= 0.0 {
             return 0;
         }
-        (0..).find(|&i| self.ct(i) >= -d).unwrap_or(0)
+        (0..n).find(|&i| self.ct(i) >= -d).unwrap_or(n)
     }
 
     /// The x offsets from the plot left of samples `from..to`:
@@ -1452,11 +1463,13 @@ impl PastedTimes<'_> {
         let t = |j: usize| time_us(self.rec, self.rec_rate, j);
         let (mut j, mut tj, mut tj1) = (0usize, t(0), t(1));
         let pps = px_per_sample();
+        // A time past this many record samples is placed along the last interval reached.
+        let reach = self.rec.len() + PASTED_REACH;
         (from..to)
             .map(|i| {
                 let x = self.ct(i) + self.offset * 1e6;
                 if x >= tj {
-                    while tj1 < x {
+                    while tj1 < x && j < reach {
                         j += 1;
                         (tj, tj1) = (tj1, t(j + 1));
                     }
@@ -1469,20 +1482,22 @@ impl PastedTimes<'_> {
 
     /// Samples visited by the analog painter: k..min(N, ⌈W/(25f·R/r)⌉ + k).
     pub fn analog_end(&self, n: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + k;
+        let c = ((f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize).saturating_add(k);
         c.min(n)
     }
 
     /// Samples visited by the digital painter: count = min(⌈W/(25f·R/r)⌉ +
     /// 5, N − s) — the record index taken from the channel's count, an
-    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋.
+    /// unsigned compare (N < s: no clamp) — then k..k + ⌊11·count/10⌋, at most
+    /// 2N + 16: past the channel's samples everything is off, and a damaged
+    /// rate's count would not fit into memory (#527).
     pub fn digital_end(&self, n: usize, s: usize, k: usize, f: f64, plot_w: f32) -> usize {
-        let c = (f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize + 5;
+        let c = ((f64::from(plot_w) / (px_per_sample() * f * self.ratio())).ceil() as usize).saturating_add(5);
         let c = match n.checked_sub(s) {
             Some(m) => c.min(m),
             None => c,
         };
-        k + 11 * c / 10
+        k.saturating_add(c.saturating_mul(11) / 10).min(2 * n + 16)
     }
 }
 
@@ -1569,9 +1584,9 @@ mod draw_tests {
         assert_eq!(time_us(&rec, 1000.0, 11), 11000.0, "extrapolated");
         let p = PastedTimes { own: &own, own_rate: 2000.0, rec: &rec, rec_rate: 1000.0, offset: 0.0025 };
         assert_eq!(p.ratio(), 0.5);
-        assert_eq!(p.first(0), 0, "the paste starts after the view's left edge");
+        assert_eq!(p.first(0, 8), 0, "the paste starts after the view's left edge");
         // View from sample 4 (4 ms): the first pasted sample at ≥ 1.5 ms own.
-        assert_eq!(p.first(4), 3);
+        assert_eq!(p.first(4, 8), 3);
         // f = 1: 25 px per record sample. Own 0 → 2.5 ms → 62.5 px → 63.
         assert_eq!(p.xs(0, 3, 0, 1.0), [63.0, 75.0, 88.0]);
         assert_eq!(p.xs(3, 4, 4, 1.0), [0.0]);
@@ -1579,6 +1594,47 @@ mod draw_tests {
         assert_eq!(p.analog_end(8, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 0, 0, 1.0, 100.0), 8);
         assert_eq!(p.digital_end(8, 10, 0, 1.0, 100.0), 14, "N < s: no clamp");
+    }
+
+    /// #527: a pasted channel at a damaged rate, the view past its samples: what the painters visit stays within its
+    /// own samples' length, so a frame's points neither fill the memory nor take for ever.
+    #[test]
+    fn a_damaged_pasted_rate_visits_no_more_than_the_channel() {
+        let rec: Vec<f64> = (0..10_000).map(|i| f64::from(i) / 1000.0).collect();
+        let own = vec![0.0; 100];
+        let p = PastedTimes { own: &own, own_rate: 1e12, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+        // The view at record sample 5000, past the channel's 100.
+        let k = 100;
+        assert!(p.digital_end(100, 5000, k, 1.0, 1000.0) <= 216);
+        assert!(p.analog_end(100, k, 1.0, 1000.0) <= 100);
+        assert_eq!(p.first(5000, 100), 100, "the view past the channel: no sample of it, and the search ends");
+    }
+
+    /// #527: a readout past the end of a pasted channel at a damaged rate stays just past its samples, so what reads
+    /// it allocates nothing near the channel's "own period" count.
+    #[test]
+    fn a_readout_past_a_damaged_pasted_channel_stays_near_its_end() {
+        let rec: Vec<f64> = (0..3000).map(|i| f64::from(i) / 1000.0).collect();
+        let own: Vec<f64> = (0..100).map(|i| f64::from(i) * 1e-8).collect();
+        let cache = vec![num_complex::Complex64::new(1.0, 1.0); 100];
+        for rate in [1e8, 2e9, f64::INFINITY, -1000.0] {
+            let p = PastedTimes { own: &own, own_rate: rate, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+            let (j, i, frac) = p.bracket(2900, 100);
+            assert!(j >= 100 && i <= 100 + PASTED_REACH + 2 && frac == 0.0, "{rate}: {j} {i} {frac}");
+            assert_eq!(p.value_at(2900, 100, &|_| 1.0), 0.0, "{rate}");
+            assert_eq!(p.phasor_at(2900, &cache), num_complex::Complex64::default(), "{rate}");
+        }
+    }
+
+    /// #527: a pasted channel's times far past the record (a damaged, extremely low rate): placing its samples ends.
+    #[test]
+    fn a_pasted_sample_far_past_the_record_is_placed() {
+        let rec: Vec<f64> = (0..10).map(|i| f64::from(i) / 1000.0).collect();
+        let own = [0.0, 1e9];
+        let p = PastedTimes { own: &own, own_rate: 1e-9, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+        let xs = p.xs(0, 2, 0, 1.0);
+        assert_eq!(xs[0], 0.0);
+        assert!(xs[1] > 1e9, "far right of any window: {xs:?}");
     }
 
     #[test]

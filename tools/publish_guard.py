@@ -323,10 +323,12 @@ def check_names_since(tip, start, where, problems):
 
 
 def comment_chars():
-    """The prefixes git's comment lines may start with, a tuple: core.commentString (git 2.45 and later, any string;
-    it wins over core.commentChar), else core.commentChar (`#` by default). With `auto`, git picks one character
-    of these, so any of them."""
-    c = git_line("config", "core.commentString") or git_line("config", "core.commentChar")
+    """The prefixes git's comment lines may start with, a tuple: core.commentChar or core.commentString (git 2.45 and
+    later, any string), `#` by default. To git they are one setting: of the two, the one set last in configuration
+    order is in effect. With `auto`, git picks one character of these, so any of them."""
+    # -z: `key LF value NUL` for each setting, in the order git reads them.
+    found = git_line("config", "-z", "--get-regexp", r"^core\.comment(char|string)$").split("\0")
+    c = next((e.partition("\n")[2] for e in reversed(found) if e), "")
     return tuple("#;@!$%^&|:") if c == "auto" else (c or "#",)
 
 

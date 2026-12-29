@@ -541,8 +541,9 @@ impl Doc {
 
     /// The channels the change since `before` ([`Doc::comment_keys`]) renamed in place, by place (the channel's key),
     /// as the diagrams' choices are carried ([`App::carry_restored_names`]): for each kind of channel whose list kept
-    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names counts as
-    /// two renames; the old names are then matched to channels by key, never by name.
+    /// its length, the old name of each channel whose name is another now, with its key. A swap of two names is listed as
+    /// two renames, but [`Doc::rebind_hviz`] and [`Doc::rebind_comments`] read this list only for a name no channel has
+    /// any more, so what named a swapped channel follows the name.
     pub(crate) fn renamed_since(&self, before: &[(ChanKey, String)]) -> Vec<(String, ChanKey)> {
         let now = self.comment_keys();
         let kind = |k: &ChanKey| std::mem::discriminant(k);

@@ -20,6 +20,7 @@ mod plane_bars;
 mod record_tabs;
 mod scaling;
 mod tab_groups;
+mod tree_focus;
 
 use super::*;
 use crate::app::PaneId;

@@ -238,13 +238,13 @@ fn window_dump() {
     // `ratealert`: «Параметри осцилограми» with a refused rate's box over it.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
         app.dispatch(C::FileParams);
-        app.dlg.push_alert("Введіть ціле число.");
+        app.dlg.push_alert(i18n::tr("diag-error-int"));
     }
     // `FV_WINDOW_STATE=windows`: «Вікна» over two documents; `twodocs`:
     // the two documents alone (the tabs' ▾ list).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows" || s == "twodocs" || s == "statusfields") {
         let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
-        let name = if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "statusfields") { "a_record_with_a_very_long_name_2026-12-09.cfg" } else { "Подстанция 2" };
+        let name = if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "statusfields") { "a_record_with_a_very_long_name_2026-12-09.cfg" } else { "Підстанція 2" };
         app.add_doc(app::Doc::new(osc, name.into()));
         if name.starts_with("a_record") {
             app.active = Some(0);
@@ -274,8 +274,8 @@ fn window_dump() {
         }
         app.dispatch(app::Command::HdrComment);
         if let Some(e) = app.dlg.hdr_edit.as_mut() {
-            e.text = "Строка первая
-строка вторая".into();
+            e.text = "Перший рядок
+другий рядок".into();
         }
     }
     // `commentdlg`: the same, with the first element's text dialog open.
@@ -292,7 +292,7 @@ fn window_dump() {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
             app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
-вторая строка".into() });
+другий рядок".into() });
         }
     }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
@@ -467,7 +467,7 @@ fn window_dump() {
             d.xscale = Some(f);
         }
     }
-    app.mru = vec!["/data/osc/2024-05-01 Подстанция 110 кВ.cfg".into(), "/data/osc/short.cff".into()];
+    app.mru = vec!["/data/osc/2024-05-01 Підстанція 110 кВ.cfg".into(), "/data/osc/short.cff".into()];
     let size = pos("FV_WINDOW_SIZE").map_or(Vec2::new(1320.0, 860.0), |p| p.to_vec2());
     // `FV_WINDOW_BUTTON=right`: a right click (context menus).
     let button = if std::env::var("FV_WINDOW_BUTTON").is_ok_and(|b| b == "right") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };

@@ -772,6 +772,10 @@ merge-sync = Synchronise
 
 merge-join = Merge
 
+merge-too-large = The records cannot be merged: the merged record is too large to fit into memory. It would have { $samples } samples per channel ({ $seconds } s at a sampling rate of { $rate } Hz), and the limit for this many channels is { $max }. Sampling rates: the record { $base } Hz, the pasted channels { $pasted } Hz. The pasted channels stay unmerged, and the paste can be undone.
+
+merge-bad-rate = The records cannot be merged: the length of the merged record cannot be worked out — a sampling rate or a sample time is damaged. Sampling rates: the record { $base } Hz, the pasted channels { $pasted } Hz. The pasted channels stay unmerged, and the paste can be undone.
+
 merge-channel-1 = Channel 1
 
 merge-channel-2 = Channel 2

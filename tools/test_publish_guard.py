@@ -374,6 +374,24 @@ class History(unittest.TestCase):
                 with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
                     self.assertEqual(pg.main(), code)
 
+    def test_the_last_of_the_two_comment_keys_wins(self):
+        # To git, core.commentChar and core.commentString are one setting: the one set last is in effect.
+        msg = self.repo / "MSG"
+        for first, last, skipped, kept in [
+                (("core.commentString", "//"), ("core.commentChar", ";"), ";", "//"),
+                (("core.commentChar", ";"), ("core.commentString", "//"), "//", ";"),
+                (("core.commentString", "//"), ("core.commentChar", "auto"), "#", "//"),
+                (("core.commentChar", "auto"), ("core.commentString", "//"), "//", "#")]:
+            for k in ("core.commentString", "core.commentChar"):
+                subprocess.run(["git", "-C", str(self.repo), "config", "--unset-all", k], capture_output=True)
+            git(self.repo, "config", *first)
+            git(self.repo, "config", *last)
+            for prefix, code in [(skipped, 0), (kept, 1)]:
+                with self.subTest(first=first, last=last, prefix=prefix):
+                    msg.write_text(f"Subject\n{prefix} {PROGRAM}\n", encoding="utf-8")
+                    with mock.patch.object(sys, "argv", ["pg", "--message", str(msg)]), mock.patch("sys.stderr"):
+                        self.assertEqual(pg.main(), code)
+
     def test_a_staged_path_that_cannot_be_sized_fails_closed(self):
         self.write("ok.md", "clean\n")
         git(self.repo, "add", "ok.md")
