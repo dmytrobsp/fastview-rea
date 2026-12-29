@@ -385,14 +385,14 @@ impl Doc {
 
     /// Mode 8 release: the rectangle's y-span as
     /// fractions `a < b` of the lane applied to channel `chan` and its group,
-    /// each from its current range; equal ends reset their zoom.
+    /// from the range the lane is drawn in, which they share; equal ends reset their zoom.
     pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
+        let (lo, hi) = self.range_in_effect(ChanKey::Analog(chan));
         for k in self.with_groups(&[ChanKey::Analog(chan)]) {
             if a == b {
                 self.set_window_of(k, None);
                 continue;
             }
-            let (lo, hi) = crate::lanes::member_range(self, k);
             if let Some((lo, hi)) = crate::oscgeom::window_from_fractions(lo, hi, a, b) {
                 self.set_shown_window(k, lo, hi);
             }

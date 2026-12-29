@@ -179,8 +179,8 @@ fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::
     }
 }
 
-/// A channel's display limits (`DisplayLimits`, #533): the lower and the upper end in the units of its stored samples and
-/// the display mode they were set in (0 instantaneous, 1 RMS, 2 first harmonic), apart by blanks. The numbers are written
+/// A channel's display limits (`DisplayLimits`, #533): the lower and the upper end in the units of its stored samples (a
+/// formula channel's in the values it has from the stored ones, no ratio applied) and the display mode they were set in (0 instantaneous, 1 RMS, 2 first harmonic), apart by blanks. The numbers are written
 /// so that they read back to the last bit; absent = the channel's own range.
 const KEY_LIMITS: &str = "DisplayLimits";
 
@@ -872,9 +872,7 @@ impl Doc {
             };
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
-            // In the values the formula gives now: a reopened record evaluates it anew. (With primary values shown a
-            // save writes them over: [`Doc::store_formula_limits`].)
-            write_limits(t.section_mut(&key), c.window.map(|w| w.times(c.raw_k)));
+            write_limits(t.section_mut(&key), c.window);
             if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
                 if print {
                     recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
@@ -911,16 +909,6 @@ impl Doc {
         // guessed before (#28).
         if !print && self.hdr.is_some() && self.hdr_pasted {
             t.section_mut("Comments").set_int("Codepage", 1);
-        }
-    }
-
-    /// A record opens with secondary values: while primary ones are shown, the formula channels' limits, which
-    /// [`Doc::store_settings`] wrote in the values of now, are written in those.
-    fn store_formula_limits(&mut self, t: &mut SetTree) {
-        for (seq, k) in self.over_secondary() {
-            if let Some(c) = self.computed.iter().find(|c| c.seq == seq) {
-                write_limits(t.section_mut(c.def_name()), c.window.map(|w| w.times(crate::limits::snapped(c.raw_k / k))));
-            }
         }
     }
 
@@ -1176,7 +1164,6 @@ impl Doc {
                 (c.color, c.custom_color) = (from_colorref(v), true);
             }
             (c.height, c.name_color, c.name_style, c.order) = read_view_extras(&sec);
-            // In the units of the evaluation: the channel is new (`raw_k` is 1).
             c.window = read_limits(&sec);
             // A non-empty AliasName becomes the shown name (the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key. Nothing refuses a
@@ -1189,6 +1176,7 @@ impl Doc {
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
+        d.settle_formula_limits(None);
         d.set.print = d.settings_print();
         alerts
     }
@@ -1239,13 +1227,6 @@ impl App {
         self.recompute_doc(di);
         for m in self.docs[di].settings_formulas(pass, None) {
             self.push_batch_alert(di, m);
-        }
-        // The file's limits of the formula channels are in secondary values: with primary ones shown they follow.
-        let d = &mut self.docs[di];
-        for (seq, k) in d.over_secondary() {
-            if let Some(c) = d.computed.iter_mut().find(|c| c.seq == seq) {
-                c.raw_k = k;
-            }
         }
         // The diagram windows re-read their sections.
         self.setfile.sync = None;
@@ -1347,7 +1328,6 @@ impl App {
         d.osc.trigger_sample = 0;
         let mut t = std::mem::take(&mut d.set.tree);
         d.store_settings(&mut t, false);
-        d.store_formula_limits(&mut t);
         d.set.tree = t;
         // A failing write of the `.set` is silent.
         let _ = std::fs::write(recset::set_path(target), d.set.tree.to_file_bytes());

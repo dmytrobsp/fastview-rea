@@ -243,6 +243,7 @@ impl App {
         // The batch done, groups whose member is gone dissolve.
         d.prune_groups();
         d.channels_changed();
+        d.settle_formula_limits(None);
     }
 
     /// The page: the two-column list (25 % / 70 %, full-row

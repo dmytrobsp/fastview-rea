@@ -3,11 +3,12 @@
 //! A channel's range is a [`Window`] in the units of its stored samples, with the display mode it was set in; what the
 //! lanes, the header and the limits' window read is that range as the channel shows its values now
 //! ([`Doc::shown_window`]). So the curve keeps its place in the range when the display changes between secondary and
-//! primary values or ADC counts, and coming back gives the numbers from before.
+//! primary values or ADC counts, and coming back gives the numbers from before. A formula channel stores no samples: its
+//! range is in the values the formula has from the record's stored ones ([`Doc::settle_formula_limits`]).
 //!
 //! A combined lane draws one range for all its channels, so its limits are the lane's.
 
-use crate::app::{display_k, ChanKey, Doc, ValueMode};
+use crate::app::{display_k, flag_series, ChanKey, Computed, Def, Doc, ValueMode};
 use crate::oscgeom::Window;
 use fvb_core::units::Shown;
 
@@ -124,7 +125,7 @@ impl Doc {
             }
             ChanKey::Computed(j) => {
                 let c = self.computed.get(j).filter(|c| crate::setfile::is_formula(c))?;
-                Some(Scale { mode: c.mode, mul: c.raw_k, div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
+                Some(Scale { mode: c.mode, mul: c.raw_k.unwrap_or(1.0), div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
             }
             ChanKey::Digital(_) => None,
         }
@@ -157,6 +158,9 @@ impl Doc {
     /// Sets the range of channel `k` to `lo .. hi` in the values it shows now; `false` (nothing changed) when that is no
     /// range or the channel takes none. The range it already has stays as it was kept.
     pub fn set_shown_window(&mut self, k: ChanKey, lo: f64, hi: f64) -> bool {
+        if let ChanKey::Computed(j) = k {
+            self.settle_formula_limits(Some(j));
+        }
         // Ends that are out of order, or no numbers.
         if range((lo, hi)) != Some((lo, hi)) {
             return false;
@@ -234,47 +238,64 @@ impl Doc {
         members.iter().any(|&k| self.shown_window(k).is_some())
     }
 
-    /// The formula channels' values, for [`Doc::follow_values`].
-    pub fn formula_values(&self) -> Vec<(u64, Vec<f64>)> {
-        self.computed.iter().filter(|c| crate::setfile::is_formula(c)).map(|c| (c.seq, c.raw.clone())).collect()
-    }
-
-    /// After a change of the ratios or of primary / secondary values: a formula channel's values are evaluated from the
-    /// shown ones, so they have grown with them, and its limits follow by the same factor. `before`:
-    /// [`Doc::formula_values`] from before the change.
-    pub fn follow_values(&mut self, before: &[(u64, Vec<f64>)]) {
-        for c in self.computed.iter_mut() {
-            let Some((_, was)) = before.iter().find(|b| b.0 == c.seq) else { continue };
-            // Back where it started: exactly there.
-            c.raw_k = snapped(c.raw_k * growth(was, &c.raw));
+    /// Gives every formula channel that has limits (and the one at `also`) its factor [`Computed::raw_k`] while it has
+    /// none: 1 while every channel shows its values as the record stores them, else by the formula's values from the
+    /// stored ones. It is taken anew from the two sets of values each time, never carried over from the display before,
+    /// so nothing that happened on the way is in it. Called where formula channels get new values or limits; it needs
+    /// the shown values up to date.
+    pub fn settle_formula_limits(&mut self, also: Option<usize>) {
+        let open: Vec<usize> = (0..self.computed.len())
+            .filter(|&j| {
+                let c = &self.computed[j];
+                c.raw_k.is_none() && crate::setfile::is_formula(c) && (c.window.is_some() || also == Some(j))
+            })
+            .collect();
+        if open.is_empty() {
+            return;
+        }
+        let as_stored = self.osc.analog.iter().zip(&self.chans).all(|(a, v)| display_k(a, v.primary) == 1.0);
+        let stored = if as_stored { Vec::new() } else { self.stored_formula_values(&open) };
+        for j in open {
+            let k = stored.iter().find(|s| s.0 == j).map_or(1.0, |(_, v)| growth(v, &self.computed[j].raw));
+            self.computed[j].raw_k = Some(k);
         }
     }
 
-    /// By how much each formula channel's values are larger now than with secondary values shown, in which every record
-    /// opens: what its saved limits are in. Asked only by a save or a load of the settings while primary values are
-    /// shown and a formula channel has limits; empty when nothing is to be converted. The values are evaluated the
-    /// other way and back.
-    pub fn over_secondary(&mut self) -> Vec<(u64, f64)> {
-        let shown: Vec<bool> = self.chans.iter().map(|c| c.primary).collect();
-        if !shown.contains(&true) || !self.computed.iter().any(|c| c.window.is_some()) {
-            return Vec::new();
+    /// The values of the formula channels `wanted`, evaluated from the record's values as they are stored: no ratio
+    /// applied, everything else (ADC counts, inversion, DC removal) as shown. One that fails to evaluate, or comes after
+    /// one that does, is left out.
+    fn stored_formula_values(&self, wanted: &[usize]) -> Vec<(usize, Vec<f64>)> {
+        let chans = || self.osc.analog.iter().zip(&self.chans).zip(&self.dc_mean);
+        let series: Vec<Vec<f64>> = chans().map(|((c, v), &dc)| flag_series(c, v, dc, 1.0)).collect();
+        let series: Vec<&[f64]> = series.iter().map(Vec::as_slice).collect();
+        let late: Vec<Option<Vec<f64>>> = chans().map(|((c, v), dc)| fvb_core::channels::late_series(c, c.is_primary, v.adc_counts, v.remove_dc, v.invert, dc.0, 1.0)).collect();
+        let late = late.iter().any(Option::is_some).then_some(late);
+        let primary = self.osc.analog.first().is_some_and(|a| a.is_primary);
+        let mut done: Vec<_> = self.computed.iter().filter(|c| !crate::setfile::is_formula(c)).map(Computed::as_core).collect();
+        let mut out = Vec::new();
+        for def in self.definition_list() {
+            let Def::Chan(j) = def else { continue };
+            if out.len() == wanted.len() {
+                break;
+            }
+            let c = &self.computed[j];
+            let batch = [(c.def_name().to_string(), c.formula.clone())];
+            let new = fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&series), late.clone(), fvb_core::freqcorr::of(&self.osc), &done, &batch, &[], primary);
+            let Some(new) = new.ok().and_then(|mut v| v.pop()) else { break };
+            // A later formula reads this one flagged, by its shown name and its definition's.
+            let (samples, phasors) = c.flagged(&new.samples, new.phasors.as_deref(), self.computed_period(j));
+            for name in [Some(&c.name), c.key.as_ref()].into_iter().flatten() {
+                done.push(fvb_core::quick::ComputedChannel { name: name.clone(), samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
+            }
+            if wanted.contains(&j) {
+                out.push((j, new.samples));
+            }
         }
-        let now = self.formula_values();
-        self.chans.iter_mut().for_each(|c| c.primary = false);
-        self.recompute_signals();
-        let factors = now.iter().filter_map(|(seq, v)| Some((*seq, growth(&self.computed.iter().find(|c| c.seq == *seq)?.raw, v)))).collect();
-        self.chans.iter_mut().zip(shown).for_each(|(c, p)| c.primary = p);
-        self.recompute_signals();
-        factors
+        out
     }
 }
 
-/// `k`, or 1 when only rounding keeps it from that.
-pub fn snapped(k: f64) -> f64 {
-    if (k - 1.0).abs() < 1e-9 { 1.0 } else { k }
-}
-
-/// The factor from the series `was` to `now`: of all samples when there is one, else of the largest magnitudes; 1 when
+/// The factor from the series `was` to `now`: one of all samples when there is one, else of the largest magnitudes; 1 when
 /// there is nothing to tell it from.
 fn growth(was: &[f64], now: &[f64]) -> f64 {
     let peak = |v: &[f64]| v.iter().enumerate().filter(|(_, x)| x.is_finite()).max_by(|a, b| a.1.abs().total_cmp(&b.1.abs())).map(|(i, x)| (i, *x));
@@ -526,5 +547,138 @@ mod tests {
         assert_eq!(now(&app), [l, m, m], "the formula channel's limits undone");
         app.dispatch(Command::Redo);
         assert_eq!(now(&app), [l, m, Some((5.0, 6.0))], "and redone");
+    }
+
+    /// The ratio 6000 / 5 and the formula channel X = Ua·3 in the limits -10 .. 30, its source selected.
+    fn formula_app() -> App {
+        let mut app = scaled_app();
+        app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
+        assert!(app.active_doc_mut().unwrap().set_shown_window(ChanKey::Computed(0), -10.0, 30.0));
+        sel(&mut app, &[ChanKey::Analog(0)]);
+        app
+    }
+
+    fn limits(app: &App) -> (f64, f64) {
+        app.active_doc().unwrap().shown_window(ChanKey::Computed(0)).unwrap()
+    }
+
+    fn near((lo, hi): (f64, f64), k: f64, what: &str) {
+        assert!((lo / k + 10.0).abs() < 1e-6 && (hi / k - 30.0).abs() < 1e-6, "{what}: {lo} .. {hi}");
+    }
+
+    /// A formula channel's limits depend on the display as it is, not on the way there: its source in ADC counts during
+    /// one of the two switches leaves them as they were once the values are.
+    #[test]
+    fn a_formula_channels_limits_outlive_its_source_in_adc_counts() {
+        let mut app = formula_app();
+        let was = app.active_doc().unwrap().computed[0].samples.clone();
+        app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
+        app.dispatch(Command::SetPrimaryValues(true));
+        app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
+        let primary = limits(&app);
+        app.dispatch(Command::SetPrimaryValues(false));
+        assert_eq!(app.active_doc().unwrap().computed[0].samples, was);
+        assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
+        near(primary, 1200.0, "primary, out of ADC counts");
+    }
+
+    /// A formula over another one, renamed, inverted and without its DC: evaluated from the stored values on the same way
+    /// as from the shown ones.
+    #[test]
+    fn a_formula_over_a_formula_has_limits_that_follow_its_values() {
+        let mut app = formula_app();
+        app.append_computed(&[("Y".into(), "X*X".into()), ("Z".into(), "X-X".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        (d.computed[0].key, d.computed[0].name) = (Some("X".into()), "Alias".into());
+        (d.computed[0].invert, d.computed[0].remove_dc) = (true, true);
+        app.recompute_doc(0);
+        let y = |app: &App| app.active_doc().unwrap().shown_window(ChanKey::Computed(1)).unwrap();
+        for j in [1, 2] {
+            assert!(app.active_doc_mut().unwrap().set_shown_window(ChanKey::Computed(j), 0.0, 5.0));
+        }
+        app.dispatch(Command::SetPrimaryValues(true));
+        assert!(y(&app).0 == 0.0 && (y(&app).1 / (1200.0 * 1200.0) - 5.0).abs() < 1e-6, "{:?}", y(&app));
+        assert_eq!(app.active_doc().unwrap().shown_window(ChanKey::Computed(2)), Some((0.0, 5.0)), "all zeros: nothing to follow");
+        app.dispatch(Command::SetPrimaryValues(false));
+        assert_eq!(y(&app), (0.0, 5.0));
+    }
+
+    /// The same when the evaluation fails during the switch and works later: the limits stay with the values.
+    #[test]
+    fn a_formula_channels_limits_outlive_a_failed_evaluation() {
+        let mut app = formula_app();
+        let was = app.active_doc().unwrap().computed[0].samples.clone();
+        let name = app.active_doc().unwrap().osc.analog[0].id.clone();
+        app.active_doc_mut().unwrap().osc.analog[0].id = "Other".into();
+        app.dispatch(Command::SetPrimaryValues(true));
+        assert_eq!(app.active_doc().unwrap().computed[0].samples, was, "not evaluated: the values from before");
+        assert_eq!(limits(&app), (-10.0, 30.0), "nor the limits");
+        app.active_doc_mut().unwrap().osc.analog[0].id = name;
+        app.recompute_doc(0);
+        near(limits(&app), 1200.0, "evaluated again, primary");
+        app.dispatch(Command::SetPrimaryValues(false));
+        assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
+    }
+
+    /// The same for one deleted and made again under its name in primary values: an older step on the limits, undone
+    /// since, means what it did.
+    #[test]
+    fn a_formula_channel_made_again_takes_the_limits_of_an_older_step() {
+        let mut app = formula_app();
+        let serial = app.active_doc().unwrap().serial;
+        app.lane_step(serial, |d| {
+            d.set_shown_window(ChanKey::Computed(0), 1.0, 2.0);
+        });
+        app.dispatch(Command::SetPrimaryValues(true));
+        let d = app.active_doc_mut().unwrap();
+        d.computed.clear();
+        d.channels_changed();
+        app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
+        app.dispatch(Command::Undo);
+        near(limits(&app), 1200.0, "undone in primary values");
+        app.dispatch(Command::SetPrimaryValues(false));
+        assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
+    }
+
+    /// An edit of the ratios carries a formula channel's limits as it carries a file channel's, whichever values the
+    /// record stores and shows.
+    #[test]
+    fn a_formula_channels_limits_follow_the_ratios() {
+        for (stored_primary, shown_primary) in [(false, false), (false, true), (true, false), (true, true)] {
+            let mut app = scaled_app();
+            app.active_doc_mut().unwrap().osc.analog[0].is_primary = stored_primary;
+            app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
+            app.dispatch(Command::SetPrimaryValues(shown_primary));
+            let keys = [ChanKey::Analog(0), ChanKey::Computed(0)];
+            let places = |app: &App| {
+                let d = app.active_doc().unwrap();
+                let (lo, hi) = d.shown_window(keys[1]).unwrap();
+                d.computed[0].samples.iter().map(|v| (v - lo) / (hi - lo)).collect::<Vec<_>>()
+            };
+            for k in keys {
+                assert!(app.active_doc_mut().unwrap().set_shown_window(k, -10.0, 30.0));
+            }
+            let was = places(&app);
+            app.active_doc_mut().unwrap().osc.analog[0].primary = 12_000.0;
+            app.recompute_doc(0);
+            same(&was, &places(&app), 1e-9, &format!("stored primary {stored_primary}, shown {shown_primary}"));
+            let d = app.active_doc().unwrap();
+            let (a, x) = (d.shown_window(keys[0]).unwrap(), d.shown_window(keys[1]).unwrap());
+            assert!((a.0 / x.0 - 1.0).abs() < 1e-9 && (a.1 / x.1 - 1.0).abs() < 1e-9, "{a:?}, {x:?}");
+        }
+    }
+
+    /// The rectangle zoom of a combined lane frames the lane's one range: every member gets what was framed.
+    #[test]
+    fn the_rectangle_zoom_of_a_combined_lane_applies_to_the_range_it_is_drawn_in() {
+        let mut app = demo_app();
+        let d = app.active_doc_mut().unwrap();
+        let (a, b) = (ChanKey::Analog(0), ChanKey::Analog(1));
+        d.selection = [a, b].into();
+        assert!(d.combine_selected() && d.set_shown_window(a, 0.0, 100.0) && d.set_shown_window(b, -10.0, 10.0));
+        assert_eq!(d.range_in_effect(a), (-10.0, 100.0));
+        d.apply_window_zoom(0, 0.0, 0.5);
+        assert_eq!(d.range_in_effect(a), (45.0, 100.0), "the top half");
+        assert_eq!([d.shown_window(a), d.shown_window(b)], [Some((45.0, 100.0)); 2]);
     }
 }

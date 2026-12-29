@@ -523,11 +523,11 @@ pub struct Computed {
     /// The channel's own rate: set only by «Об’єднати» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
-    /// As [`ChanView::window`], in the units of `raw` divided by `raw_k`.
+    /// As [`ChanView::window`], in the values the formula has from the record's stored ones: `raw` divided by `raw_k`.
     pub window: Option<crate::oscgeom::Window>,
-    /// How many times `raw` has grown by changes of the ratios and of primary / secondary values since the channel was
-    /// made ([`Doc::follow_values`]).
-    pub raw_k: f64,
+    /// How many times larger `raw` is than evaluated from the record's values as stored, by the ratios applied to them
+    /// now. It belongs to the values in `raw`: new ones have none until it is asked for ([`Doc::settle_formula_limits`]).
+    pub raw_k: Option<f64>,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
     /// As [`ChanView::order`].
@@ -587,7 +587,7 @@ impl Computed {
             custom_color: false,
             own_rate: 0.0,
             window: None,
-            raw_k: 1.0,
+            raw_k: None,
             height: None,
             order: None,
             name_color: None,
@@ -599,10 +599,19 @@ impl Computed {
     /// [`Doc::reflag_computed`].
     pub fn set_values(&mut self, samples: Vec<f64>, phasors: Option<Vec<Complex64>>) {
         self.raw = samples.clone();
+        self.raw_k = None;
         self.raw_phasors = phasors.clone();
         self.samples = samples;
         self.phasors = phasors;
         self.display.clear();
+    }
+
+    /// Evaluated values as the sample accessor and the phasor cache return them with the channel's flags: minus the mean
+    /// of the whole periods of `n` samples with remove-DC, negated with invert (the phasors by invert only).
+    pub fn flagged(&self, raw: &[f64], phasors: Option<&[Complex64]>, n: usize) -> (Vec<f64>, Option<Vec<Complex64>>) {
+        let sign = if self.invert { -1.0 } else { 1.0 };
+        let dc = if self.remove_dc { whole_period_mean(raw, n) } else { 0.0 };
+        (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
     }
 
     /// A pending lane's display cache at own sample `k`.
@@ -1402,8 +1411,14 @@ impl Doc {
     /// with `create_loose` the rows without a channel become channels (at the block's end, as a new formula is). A
     /// definition's name guard covers the names after it in the list, then `new_names`. A failure ends
     /// the walk (the ones before keep their new values; the channels it created go again with `rollback`, as the
-    /// quick analysis asks, else they stay).
+    /// quick analysis asks, else they stay). Then the display limits of the channels with new values follow them.
     fn evaluate_formula_list_before(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
+        let done = self.walk_formula_list(show_primary, new_names, create_loose, rollback);
+        self.settle_formula_limits(None);
+        done
+    }
+
+    fn walk_formula_list(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
         let is_def = |c: &Computed| crate::setfile::is_formula(c);
         let seq = self.definition_list();
         let names: Vec<String> = seq
@@ -1557,9 +1572,7 @@ impl Doc {
             return;
         }
         let (n, corr) = if c.own_rate != 0.0 { (self.osc.period_of(c.own_rate).max(2), corr.map(|q| q.at_rate(c.own_rate))) } else { (n, corr) };
-        let dc = if c.remove_dc { whole_period_mean(&c.raw, n) } else { 0.0 };
-        c.samples = c.raw.iter().map(|x| sign * (x - dc)).collect();
-        c.phasors = c.raw_phasors.as_ref().map(|p| p.iter().map(|z| z * sign).collect());
+        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_deref(), n);
         c.display = match c.mode {
             ValueMode::Instant => Vec::new(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
@@ -3601,6 +3614,8 @@ impl App {
             }
         };
         let d = &mut self.docs[ai];
+        // A formula channel made anew since may have got its limits back.
+        d.settle_formula_limits(None);
         if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
