@@ -235,7 +235,7 @@ pub struct LaneViewState {
 /// over the loaded ones.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ViewStep {
-    Lanes { before: LaneViewState, after: LaneViewState },
+    Lanes { before: Box<LaneViewState>, after: Box<LaneViewState> },
     /// The channel panel's width (`Doc::panel_w`).
     Panel { before: Option<f32>, after: Option<f32> },
     /// The document's lane height at 100 % (`Doc::y_analog`, `View/YAnalogSize`), which every lane's factor scales.
@@ -257,7 +257,7 @@ impl ViewStep {
             digital: s.digital.clone(),
         };
         let (b, a) = (cut(&before, &after), cut(&after, &before));
-        (a.chans.iter().any(Option::is_some) || !a.computed.is_empty() || !a.axes.is_empty()).then_some(ViewStep::Lanes { before: b, after: a })
+        (a.chans.iter().any(Option::is_some) || !a.computed.is_empty() || !a.axes.is_empty()).then_some(ViewStep::Lanes { before: Box::new(b), after: Box::new(a) })
     }
 
     /// The panel step, `None` when the width did not change.
@@ -400,6 +400,10 @@ impl Doc {
         let moved = |t: usize| movable[t] && moved(t);
         let block: Vec<usize> = (0..rows.len()).filter(|&t| moved(t)).collect();
         if block.is_empty() {
+            return false;
+        }
+        // Axes at the top of the discrete rows dropped on that very border stay where they are.
+        if slot == upper && block.iter().enumerate().all(|(n, &t)| t == upper + n) {
             return false;
         }
         let rest: Vec<usize> = (0..rows.len()).filter(|&t| movable[t] && !moved(t)).collect();

@@ -670,6 +670,15 @@ mod tests {
             });
         }
         assert_eq!(doc(&app).undo.len(), n);
+        // Nor for the first of the discrete rows on its own top border, the analog lanes' last one.
+        let d = app.active_doc_mut().unwrap();
+        assert!(d.move_axes_among_discrete(&[1], &crate::lanes::lane_layout(d), na));
+        let (seen, places) = (keys(&app), doc(&app).axes.clone());
+        assert_eq!(seen[na..na + 2], [x, ChanKey::Digital(0)]);
+        app.lane_step(serial, |d| {
+            d.move_lanes(&[x], na);
+        });
+        assert_eq!((keys(&app), &doc(&app).axes, doc(&app).undo.len()), (seen, &places, n));
     }
 
     /// Channels dragged together with an axis stay among the analog lanes, the axis with them.
