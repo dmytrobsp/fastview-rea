@@ -1063,6 +1063,13 @@ pub fn aliased_runs_at(pts: &[eframe::egui::Pos2], w: f32, ppp: f32) -> Vec<efra
     runs
 }
 
+/// The farthest row a vertex of a [`RunPen`] is taken to, either way: the difference of two such rows still fits
+/// `i64`. A finite sample of 1e30 on a zoomed channel gives rows past it (#526).
+const PEN_ROW_MAX: i64 = 1 << 61;
+/// The farthest row a run goes out with, either way: far beyond any view, and no more than a segment the pen could
+/// always draw gives the renderers.
+const PEN_RUN_MAX: i64 = 1 << 31;
+
 /// The pen of the aliased polyline (`aliased_runs` has its rules), moved from vertex to vertex: each run goes out as
 /// soon as it is whole, so a curve of any length needs no list of its points. On a screen of `ppp` device pixels a point
 /// (egui's fractional scale off Windows, #383) the vertices are on whole device pixels, the runs one device pixel wide
@@ -1088,7 +1095,7 @@ impl RunPen {
     /// goes to `p`.
     #[inline]
     pub fn line_to(&mut self, p: eframe::egui::Pos2, out: &mut impl FnMut(eframe::egui::Rect)) {
-        let to = ((p.x * self.ppp).round() as i64, (p.y * self.ppp).round() as i64);
+        let to = ((p.x * self.ppp).round() as i64, ((p.y * self.ppp).round() as i64).clamp(-PEN_ROW_MAX, PEN_ROW_MAX));
         let Some(from) = self.last.replace(to) else { return };
         if from.0 != to.0 {
             self.segment(from, to, out);
@@ -1110,17 +1117,20 @@ impl RunPen {
         let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
         let (dx, dy) = (x1 - x0, y1 - y0);
         let (adx, n) = (dx.abs(), dx.abs().max(dy.abs()));
-        let y_at = |s: i64| y0 + dy.signum() * rhu(dy.abs() * s, n);
         if dy.abs() > adx {
-            // Y-major: in each column a contiguous range of steps.
+            // Y-major: in each column a contiguous range of steps, a step a row (`n` is |dy|). The ceiling of
+            // `m · n / 2adx` is a step, at most `n`; the product before it can pass `i64` (#526).
+            let ceil = |m: i64| (i128::from(m) * i128::from(n) + i128::from(2 * adx - 1)).div_euclid(i128::from(2 * adx)) as i64;
             for k in 0..=adx {
-                let lo = if k == 0 { 0 } else { ((2 * k - 1) * n).div_euclid(2 * adx) + i64::from(((2 * k - 1) * n).rem_euclid(2 * adx) != 0) };
-                let hi = (((2 * k + 1) * n).div_euclid(2 * adx) + i64::from(((2 * k + 1) * n).rem_euclid(2 * adx) != 0) - 1).min(n - 1);
+                let lo = if k == 0 { 0 } else { ceil(2 * k - 1) };
+                let hi = if k == adx { n - 1 } else { ceil(2 * k + 1) - 1 };
                 if lo <= hi {
-                    self.span(x0 + dx.signum() * k, y_at(lo), y_at(hi), out);
+                    self.span(x0 + dx.signum() * k, y0 + dy.signum() * lo, y0 + dy.signum() * hi, out);
                 }
             }
         } else {
+            // X-major: |dy| and the steps are at most the columns apart.
+            let y_at = |s: i64| y0 + dy.signum() * rhu(dy.abs() * s, n);
             for s in 0..n {
                 self.span(x0 + dx.signum() * s, y_at(s), y_at(s), out);
             }
@@ -1148,6 +1158,7 @@ impl RunPen {
         use eframe::egui::{pos2, Rect};
         if let Some((x, lo, hi)) = self.run.take() {
             let (off, grow) = (self.off, self.w - 1.0);
+            let (lo, hi) = (lo.clamp(-PEN_RUN_MAX, PEN_RUN_MAX), hi.clamp(-PEN_RUN_MAX, PEN_RUN_MAX));
             let r = Rect::from_min_max(pos2(x as f32 - off, lo as f32 - off), pos2(x as f32 + 1.0 - off + grow, hi as f32 + 1.0 - off + grow));
             out(Rect::from_min_max(r.min / self.ppp, r.max / self.ppp));
         }
@@ -1585,6 +1596,117 @@ mod draw_tests {
         // Many samples in one column: the column's envelope as one run.
         let dense: Vec<Pos2> = (0..100).map(|i| Pos2::new(10.0 + i as f32 * 0.004, if i % 2 == 0 { 0.0 } else { 20.0 })).collect();
         assert_eq!(r(aliased_runs(&dense, 1.0)), [(10, 0, 21)]);
+    }
+
+    /// The 1 px line's cells of the rows `0..100` (a view): what a lane shows of a curve.
+    fn cells_in_view(pts: &[(f32, f32)]) -> std::collections::BTreeSet<(i64, i64)> {
+        let pts: Vec<Pos2> = pts.iter().map(|&(x, y)| Pos2::new(x, y)).collect();
+        let mut set = std::collections::BTreeSet::new();
+        for r in aliased_runs(&pts, 1.0) {
+            for y in (r.top().max(0.0) as i64)..(r.bottom().min(100.0) as i64) {
+                set.insert((r.left() as i64, y));
+            }
+        }
+        set
+    }
+
+    /// #526: a vertex absurdly far off the view (the row of a finite sample of 1e30) is drawn as one that is only far:
+    /// the same pixels in view, whichever way it points and wherever it is in the line.
+    #[test]
+    fn an_absurd_vertex_is_drawn_like_a_merely_far_one() {
+        for sign in [-1.0f32, 1.0] {
+            let (far, absurd) = (sign * 1e6, sign * 1e30);
+            for line in [
+                // In the middle, first, last; two in a row.
+                &[(0.0, 40.0), (1.0, f32::NAN), (2.0, 60.0)][..],
+                &[(0.0, f32::NAN), (1.0, 40.0), (2.0, 60.0)],
+                &[(0.0, 40.0), (1.0, 60.0), (2.0, f32::NAN)],
+                &[(0.0, 40.0), (1.0, f32::NAN), (2.0, f32::NAN), (3.0, 60.0)],
+                // A column apart, several columns apart, within one column.
+                &[(0.0, 40.0), (7.0, f32::NAN), (20.0, 60.0)],
+                &[(5.0, 40.0), (5.2, f32::NAN), (5.4, 60.0)],
+            ] {
+                let with = |v: f32| line.iter().map(|&(x, y)| (x, if y.is_nan() { v } else { y })).collect::<Vec<_>>();
+                let want = cells_in_view(&with(far));
+                assert!(!want.is_empty());
+                assert_eq!(cells_in_view(&with(absurd)), want, "{:?}", with(absurd));
+            }
+        }
+        // Neighbours absurd on opposite sides, equally far: the line crosses the view, changing columns at row 0.
+        for sign in [-1.0f32, 1.0] {
+            let line = |a: f32| [(0.0, -sign * a), (1.0, sign * a)];
+            let got = cells_in_view(&line(1e30));
+            assert_eq!(got, cells_in_view(&line(1e6)));
+            assert!((0..100).all(|y| got.iter().any(|c| c.1 == y)), "every row of the view: {got:?}");
+        }
+        // Unequally far: the change of column lies where the straight line has it, far off the view, so one column
+        // takes all the rows in view.
+        assert_eq!(cells_in_view(&[(0.0, -3e10), (1.0, 1e10)]), (0..100).map(|y| (1, y)).collect());
+        assert_eq!(cells_in_view(&[(0.0, -1e10), (1.0, 3e10)]), (0..100).map(|y| (0, y)).collect());
+    }
+
+    /// #526: the arithmetic that takes any length changes no pixel of a segment the plain `i64` one could work out:
+    /// random segments against that one, kept here as it was.
+    #[test]
+    fn every_segment_that_did_not_overflow_keeps_its_rectangles() {
+        fn plain(from: (i64, i64), to: (i64, i64)) -> Vec<(i64, i64, i64)> {
+            let ((x0, y0), (x1, y1)) = (from, to);
+            let rhu = |a: i64, b: i64| (2 * a + b).div_euclid(2 * b);
+            let (dx, dy) = (x1 - x0, y1 - y0);
+            let (adx, n) = (dx.abs(), dx.abs().max(dy.abs()));
+            let y_at = |s: i64| y0 + dy.signum() * rhu(dy.abs() * s, n);
+            let mut out: Vec<(i64, i64, i64)> = Vec::new();
+            let mut span = |x: i64, a: i64, b: i64| out.push((x, a.min(b), a.max(b)));
+            if dy.abs() > adx {
+                for k in 0..=adx {
+                    let lo = if k == 0 { 0 } else { ((2 * k - 1) * n).div_euclid(2 * adx) + i64::from(((2 * k - 1) * n).rem_euclid(2 * adx) != 0) };
+                    let hi = (((2 * k + 1) * n).div_euclid(2 * adx) + i64::from(((2 * k + 1) * n).rem_euclid(2 * adx) != 0) - 1).min(n - 1);
+                    if lo <= hi {
+                        span(x0 + dx.signum() * k, y_at(lo), y_at(hi));
+                    }
+                }
+            } else {
+                for s in 0..n {
+                    span(x0 + dx.signum() * s, y_at(s), y_at(s));
+                }
+            }
+            out
+        }
+        let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rand = |span: i64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed % (2 * span as u64 + 1)) as i64 - span
+        };
+        for i in 0..20_000 {
+            // Rows of every size up to where the plain one overflows.
+            let ys = [50, 2000, 1 << 20, 1 << 29][i % 4];
+            let from = (rand(40), rand(ys));
+            let to = (from.0 + rand(if i % 8 < 4 { 3 } else { 60 }), rand(ys));
+            let mut got = Vec::new();
+            let mut pen = RunPen::new(1.0, 1.0);
+            let mut out = |r: Rect| got.push(r);
+            // (The vertices as integers: `f32` would round the large rows.)
+            pen.last = Some(from);
+            if from.0 != to.0 {
+                pen.segment(from, to, &mut out);
+            } else if from.1 != to.1 {
+                pen.span(from.0, from.1, to.1 - (to.1 - from.1).signum(), &mut out);
+            }
+            pen.end_run(&mut out);
+            // The plain spans joined into runs and turned into rectangles by the pen itself.
+            let mut want = Vec::new();
+            let mut pen = RunPen::new(1.0, 1.0);
+            let mut out = |r: Rect| want.push(r);
+            if from.0 != to.0 {
+                plain(from, to).into_iter().for_each(|(x, a, b)| pen.span(x, a, b, &mut out));
+            } else if from.1 != to.1 {
+                pen.span(from.0, from.1, to.1 - (to.1 - from.1).signum(), &mut out);
+            }
+            pen.end_run(&mut out);
+            assert_eq!(got, want, "{from:?} -> {to:?}");
+        }
     }
 
     /// The pen of `aliased_runs`: a `w` x `w` square on each pixel of the 1 px line, offset by `⌊(w − 1) / 2⌋` on both
