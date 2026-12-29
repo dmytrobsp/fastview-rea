@@ -16,6 +16,7 @@ mod comments;
 mod d2d;
 mod diagram;
 mod diagram_ui;
+mod diagwin;
 mod diaginst;
 mod dialogs;
 mod docking;

@@ -22,23 +22,34 @@ fn fractional_display_scales_paint_device_pixels() {
             app.frame_ui(ctx);
             ppp = ctx.pixels_per_point();
         });
-        (c, ppp)
+        let vector = app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        (c, ppp, vector)
     };
-    let (base, _) = shot(1.0, &|ctx| device_options(ctx, Some(1.0)));
+    let (base, _, vector) = shot(1.0, &|ctx| device_options(ctx, Some(1.0)));
     let differ = |c: &raster::Canvas| c.px.iter().zip(&base.px).filter(|(a, b)| a != b).count();
     for native in [1.25, 1.5, 154.0 / 96.0, 145.0 / 96.0] {
-        let (c, ppp) = shot(native, &|ctx| device_options(ctx, Some(native)));
+        let (c, ppp, _) = shot(native, &|ctx| device_options(ctx, Some(native)));
         assert!((1.0..1.000001).contains(&ppp), "{native}: {ppp}");
         if native * 96.0 == 145.0 {
             // A custom 151 %: pixels per point 1.0000001 (no exact
-            // zoom), a few edge pixels off by a shade (< 0.2 %).
-            assert!(differ(&c) < c.px.len() / 500, "{native}: {} pixels differ from 100 %", differ(&c));
+            // zoom), a few edge pixels off by a shade (< 0.2 %); the
+            // vector diagram's circles are smooth lines all round, so
+            // more of theirs, each by a pale shade.
+            let (mut others, mut shade) = (0, 0);
+            for (k, (a, b)) in c.px.iter().zip(&base.px).enumerate().filter(|(_, (a, b))| a != b) {
+                if vector.contains(Pos2::new((k % c.w) as f32 + 0.5, (k / c.w) as f32 + 0.5)) {
+                    shade = (0..3).map(|i| a[i].abs_diff(b[i])).fold(shade, u8::max);
+                } else {
+                    others += 1;
+                }
+            }
+            assert!(others < c.px.len() / 500 && shade <= 48, "{native}: {others} pixels outside the vector diagram differ from 100 %, inside it by {shade} at most");
         } else {
             assert!(c.px == base.px, "{native}: {} pixels differ from 100 %", differ(&c));
         }
         // Started at another scale: the layout kept from the first
         // frame (as after a resize), the pixels per point 1 again.
-        let (_, ppp) = shot(native, &|ctx| device_options(ctx, Some(1.0)));
+        let (_, ppp, _) = shot(native, &|ctx| device_options(ctx, Some(1.0)));
         assert!((1.0..1.000001).contains(&ppp), "{native} after a change: {ppp}");
     }
 }

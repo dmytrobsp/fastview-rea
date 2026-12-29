@@ -28,20 +28,23 @@ static MADE: AtomicU64 = AtomicU64::new(0);
 #[derive(Debug, Clone, PartialEq)]
 pub struct DiagOpts {
     /// The vector diagram: angles in radians, directions only, the values table, the angle reference
-    /// channel (none: absolute angles).
+    /// channel (none: absolute angles); the channels' names at the arrows' tips.
     pub vec_radians: bool,
     pub vec_direction_only: bool,
     pub vec_show_values: bool,
+    pub vec_names: bool,
     pub vec_angle_ref: Option<String>,
     /// The circle diagram: the readout at cursor 1 (0 none, 1 Re ± jIm, 2 |·|∠), only the samples between the
-    /// cursors (SightsOnly), the reset characteristics shown (ShowOffCharacteristics).
+    /// cursors (SightsOnly), the reset characteristics shown (ShowOffCharacteristics), the names.
     pub circle_readout: u8,
     pub circle_between_cursors: bool,
     pub circle_show_reset: bool,
-    /// The differential diagram (`Diff Chart`): SightsOnly, ShowOffCharacteristics (on), ViewChannelType.
+    pub circle_names: bool,
+    /// The differential diagram (`Diff Chart`): SightsOnly, ShowOffCharacteristics (on), ViewChannelType, the names.
     pub diff_between: bool,
     pub diff_show_reset: bool,
     pub diff_values: bool,
+    pub diff_names: bool,
     /// The frequency diagram: periods in the window, the harmonics, percent labels, percent of the true RMS
     /// instead of the fundamental.
     pub freq_periods: usize,
@@ -56,13 +59,16 @@ impl Default for DiagOpts {
             vec_radians: false,
             vec_direction_only: false,
             vec_show_values: true,
+            vec_names: true,
             vec_angle_ref: None,
             circle_readout: 0,
             circle_between_cursors: false,
             circle_show_reset: true,
+            circle_names: true,
             diff_between: false,
             diff_show_reset: true,
             diff_values: false,
+            diff_names: true,
             freq_periods: 1,
             freq_harmonics: 10,
             // `Frequency Chart/ShowPersents` 0 = percent.
@@ -84,6 +90,9 @@ pub struct DiagramInst {
     /// The pane's toolbar as last drawn: a wheel over a plane's reaches the plane (the pane passes every wheel turn on
     /// to its diagram; the toolbar has no wheel handling of its own, so its wheel goes to the pane).
     pub toolbar: Option<Rect>,
+    /// All its window shows under the toolbar, as last drawn: the copied picture is that large
+    /// ([`App::diagram_picture`]). None for a window that is its diagram alone (`FrameGeo::pane_canvas`).
+    pub content: Option<Rect>,
     /// The world rectangle the plane showed last frame; open polypoints are closed against it
     /// (`fvb_core::geom::evaluate_in_view`).
     pub char_view: Option<fvb_core::geom::View>,
@@ -110,7 +119,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
     }
 }
 
@@ -911,7 +920,7 @@ mod tests {
         let ctx = egui::Context::default();
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() };
         let out = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, p));
+            egui::CentralPanel::default().show(ctx, |ui| app.vector_page(ui, p));
         });
         let names: Vec<String> = app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
         let mut seen: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).filter(|t| names.contains(t)).collect();
@@ -1201,7 +1210,7 @@ mod tests {
         assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
-        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO) });
+        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
         app.remove_diagram(c3);
         assert!(app.diag.menu.is_none());
     }
@@ -1560,7 +1569,7 @@ mod tests {
             let ctx = egui::Context::default();
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() };
             let out = ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, p));
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_page(ui, p));
             });
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(_))).count()
         };

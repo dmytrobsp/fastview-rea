@@ -67,7 +67,7 @@ fn window_dump() {
         "explorer" => vec![C::ToggleExplorer],
         "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
         // `copies`: two more vector diagrams and one more circle diagram (tabs beside the first ones);
-        // `visormenu`: the vector diagram's context menu with «Візири» open (the visors shown first).
+        // `visormenu`: the frequency diagram's context menu with «Візири» open (the visors shown first).
         "copies" => vec![C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Circle)],
         "visormenu" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2), C::AddCopy(app::Pane::Vector)],
         // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
@@ -140,14 +140,14 @@ fn window_dump() {
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
         app.slots.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
     }
-    // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
+    // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the frequency one,
     // or `FV_WINDOW_MENU_PANE=circle|diff`.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
         let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
         let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
             "circle" => (PaneId::CIRCLE, 9),
             "diff" => (PaneId::DIFFERENTIAL, 8),
-            _ => (PaneId::VECTOR, 7),
+            _ => (PaneId::FREQUENCY, 4),
         };
         app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
         if let Some(m) = app.diag.menu.as_mut() {
@@ -595,6 +595,98 @@ fn lanes_dump() {
     std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
 }
 
+/// `FV_DIAGRAM_DUMP=<folder>`: the vector diagram's window (#530) in every state of its layout, at 100 % and 165 %, a
+/// synthetic record's channels in it: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…` the
+/// whole main window. `FV_DIAGRAM_ONLY=<text>`: the states with that in their name.
+#[test]
+fn diagram_window_dump() {
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    let Ok(dir) = std::env::var("FV_DIAGRAM_DUMP") else { return };
+    let only = std::env::var("FV_DIAGRAM_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy)]
+    enum At {
+        /// A window of its own, its content that large.
+        Own(f32, f32),
+        /// Docked at that edge, that deep.
+        Docked(Edge, f32),
+    }
+    /// A state: its name, the place, how many currents and voltages, «Назви», the list open.
+    type State = (&'static str, At, (usize, usize), bool, Option<ListId>);
+    let fonts = app_fonts();
+    let window = At::Own(1080.0, 680.0);
+    let docked = At::Docked(Edge::Right, 360.0);
+    let states: [State; 19] = [
+        ("window-9", window, (3, 6), true, None),
+        ("window-9-nameless", window, (3, 6), false, None),
+        ("window-24", window, (12, 12), true, None),
+        ("window-24-nameless", window, (12, 12), false, None),
+        ("window-list-channels", window, (12, 12), false, Some(ListId::Channels)),
+        ("window-list-angle", window, (12, 12), false, Some(ListId::Angle)),
+        ("window-list-visor", window, (3, 6), true, Some(ListId::Visor)),
+        ("window-narrow", At::Own(420.0, 600.0), (12, 12), true, None),
+        ("window-small", At::Own(200.0, 260.0), (3, 6), true, None),
+        ("window-small-list", At::Own(220.0, 200.0), (12, 12), true, Some(ListId::Channels)),
+        ("window-empty", window, (0, 0), true, None),
+        ("docked-9", docked, (3, 6), true, None),
+        ("docked-24", docked, (12, 12), false, None),
+        ("docked-24-names", docked, (12, 12), true, None),
+        ("docked-list-channels", docked, (12, 12), true, Some(ListId::Channels)),
+        ("docked-bottom", At::Docked(Edge::Bottom, 200.0), (12, 12), true, None),
+        ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 6), true, None),
+        ("docked-bottom-9", At::Docked(Edge::Bottom, 200.0), (3, 6), true, None),
+        ("docked-bottom-list", At::Docked(Edge::Bottom, 200.0), (12, 12), true, Some(ListId::Channels)),
+    ];
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, at, (i, u), names, list) in states.iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if i + u == 0 { App::new() } else { testkit::phasor_app(&testkit::phasor_chans(*i, *u)) };
+            app.chrome.own_caption = true;
+            let p = PaneId::VECTOR;
+            // The start-up reading: the first current is the reference.
+            app.track_settings();
+            if let Some(d) = app.active_doc() {
+                app.insts[p].opts.vec_angle_ref = Some(d.osc.analog[0].id.clone());
+            }
+            app.insts[p].opts.vec_names = *names;
+            for q in [PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY] {
+                app.panes.set(q, false);
+            }
+            if let Some(d) = app.active_doc_mut() {
+                d.v_shown = [true; 3];
+            }
+            if let Some(id) = list {
+                app.open_diag_menu(p, diagram_ui::MenuKind::List(*id), Pos2::ZERO);
+            }
+            let size = match at {
+                At::Own(w, h) => Vec2::new(dpi::s(*w), dpi::s(*h)),
+                At::Docked(edge, deep) => {
+                    app.dock.docks[p].spot = Spot::Edge { edge: *edge, outer: true };
+                    app.dock.docks[p].extent = Some(dpi::s(*deep));
+                    Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                }
+            };
+            let passes: Vec<Vec<egui::Event>> = vec![vec![]; 6];
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| match at {
+                At::Own(..) => {
+                    app.outside.drawing = Some(p);
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.vector_pane(ui, p));
+                    app.diagram_popup(ctx);
+                    app.outside.drawing = None;
+                }
+                At::Docked(..) => app.frame_ui(ctx),
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
 /// `FV_TABLE_DUMP=<file.png>`: a diagram pane alone with its values table (#445): `FV_TABLE_PANE=vector` (default) or
 /// `circle` (the polar readout), the demo record's first three channels shown, В1 placed, `FV_WINDOW_SIZE` device
 /// pixels at `FV_WINDOW_NATIVE`, language `FV_WINDOW_LANG`.
@@ -636,7 +728,7 @@ fn diagram_table_dump() {
             if circle {
                 app.plane_ui(ui, PaneId::CIRCLE);
             } else {
-                app.vector_ui(ui, PaneId::VECTOR);
+                app.vector_page(ui, PaneId::VECTOR);
             }
         });
     };

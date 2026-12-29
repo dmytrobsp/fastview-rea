@@ -4,6 +4,11 @@
 //! the context menus, the pair dialog and the
 //! frequency settings dialog. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the plane's own (z, ox, oy) model.
+//!
+//! Each diagram has a paint for the screen (`diagwin`'s `vector_pane`, `plane_ui`,
+//! `frequency_ui`: painted and driven) and one for the
+//! page (`vector_page`, `plane_page`, `frequency_page`: the printed page and the copied picture, no input). They share
+//! a painter while they look alike; a window that gets a look of its own leaves the shared painter to the page.
 
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
@@ -37,13 +42,13 @@ impl Window {
     }
 }
 
-/// Which menu is open: the whole context menu, or one submenu popped from
-/// a toolbar drop-down («Канали», «Відлік кутів»).
+/// Which menu is open: the whole context menu, one submenu popped from
+/// a toolbar drop-down («Канали»), or a list of a window in the new style.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum MenuKind {
     Full,
     Channels,
-    Angles,
+    List(crate::diagwin::ListId),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -52,6 +57,9 @@ pub struct OpenMenu {
     pub pane: PaneId,
     pub kind: MenuKind,
     pub pm: PopMenu,
+    /// A list's button as its toolbar drew it last, and in which pass: the list hangs under it, and closes when the
+    /// toolbar is no longer drawn.
+    pub button: Option<(Rect, u64)>,
 }
 
 impl OpenMenu {
@@ -557,6 +565,17 @@ struct DChan {
     computed: Option<usize>,
     /// A pasted channel waiting for «Об’єднати» (bit 14).
     pending: bool,
+}
+
+/// A channel in the «Канали» list of a diagram ([`App::diag_chans`]).
+pub(crate) struct DiagChan {
+    /// Its number for [`DiagCmd::ToggleChan`].
+    pub idx: usize,
+    pub name: String,
+    pub color: Color32,
+    /// Its unit is the ampere.
+    pub current: bool,
+    pub on: bool,
 }
 
 /// The analog-kind records in vector order (a pasted digital channel is
@@ -1290,13 +1309,11 @@ fn circle_pixels(c: (i32, i32), r: i32) -> Vec<(i32, i32)> {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Tool {
     Channels,
-    Angles,
     Range,
     Reset,
     ReIm,
     Polar,
     Values,
-    Direction,
     Reload,
     Plus,
     Minus,
@@ -1318,14 +1335,6 @@ fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
                 p.line_segment([pt(0.3, y), pt(1.0, y)], s);
             }
         }
-        Tool::Angles => {
-            p.line_segment([pt(0.0, 1.0), pt(1.0, 1.0)], s);
-            p.line_segment([pt(0.0, 1.0), pt(0.85, 0.15)], s);
-            p.add(egui::Shape::line((0..=6).map(|k| {
-                let a = k as f32 / 6.0 * 0.78;
-                Pos2::new(pt(0.0, 1.0).x + 0.55 * r.width() * a.cos(), pt(0.0, 1.0).y - 0.55 * r.height() * a.sin())
-            }).collect(), s));
-        }
         Tool::Range => {
             p.line_segment([pt(0.1, 0.0), pt(0.1, 1.0)], s);
             p.line_segment([pt(0.9, 0.0), pt(0.9, 1.0)], s);
@@ -1346,10 +1355,6 @@ fn paint_tool(p: &egui::Painter, r: Rect, t: Tool, c: Color32) {
         Tool::Polar => {
             p.circle_stroke(r.center(), r.width() * 0.45, s);
             p.line_segment([r.center(), pt(0.85, 0.2)], s);
-        }
-        Tool::Direction => {
-            p.line_segment([pt(0.1, 0.9), pt(0.85, 0.15)], s);
-            p.add(tri(pt(0.95, 0.05), pt(0.55, 0.2), pt(0.8, 0.45)));
         }
         Tool::Reload => {
             p.add(egui::Shape::line((0..=10).map(|k| {
@@ -1403,68 +1408,51 @@ impl App {
         &mut self.insts[pane].view
     }
 
-    /// The buttons of the vector / circle / differential toolbar of `pane`, top to bottom; `None` marks a
-    /// separator.
+    /// The buttons of the toolbar of `pane`, top to bottom; `None` marks a separator.
     fn toolbar_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
-        let w = Window::of(pane.kind);
-        let diff = w == Window::Diff;
-        let o = self.opts(pane);
-        match w {
-            // Values and direction: enabled with a
-            // document, checked only with one and the flag.
-            Window::Vector => {
-                let doc = self.active_doc().is_some();
-                vec![
-                    // Channels, angles, values, direction.
-                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
-                    None,
-                    Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
-                    None,
-                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && o.vec_show_values))),
-                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && o.vec_direction_only))),
-                ]
-            }
-            Window::Circle | Window::Diff => {
-                let (between, reset, readout) = self.plane_opts(pane);
-                let mut v = vec![
-                    // Channels, range, reset, readout, reload, zoom, pan.
-                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
-                    None,
-                    Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
-                    Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
-                    None,
-                ];
-                if diff {
-                    v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
-                } else {
-                    v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
-                    v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
-                }
-                v.extend([
-                    None,
-                    Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
-                    None,
-                    Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
-                    Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
-                    None,
-                    Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
-                    Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
-                    None,
-                    Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
-                    Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
-                ]);
-                v
-            }
-            Window::Freq => Vec::new(),
+        match Window::of(pane.kind) {
+            Window::Circle | Window::Diff => self.plane_buttons(pane),
+            Window::Vector | Window::Freq => Vec::new(),
         }
+    }
+
+    /// The circle or the differential diagram's buttons.
+    fn plane_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
+        let (between, reset, readout) = self.plane_opts(pane);
+        let mut v = vec![
+            // Channels, range, reset, readout, reload, zoom, pan.
+            Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
+            None,
+            Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
+            Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
+            None,
+        ];
+        if pane.kind == Pane::Differential {
+            v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
+        } else {
+            v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
+            v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
+        }
+        v.extend([
+            None,
+            Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
+            None,
+            Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
+            Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
+            None,
+            Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
+            Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
+            None,
+            Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
+            Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
+        ]);
+        v
     }
 
     /// The pane's vertical toolbar on its right edge, 16×16
     /// buttons. Call before the window's contents.
     pub fn pane_toolbar(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let w = Window::of(pane.kind);
         let buttons = self.toolbar_buttons(pane);
-        let doc = self.active_doc().is_some();
         let mut fire = None;
         // A 24 px strip, flat `window`.
         // At > 100 % its images stretched (`dpi::img`), the buttons and the
@@ -1491,18 +1479,15 @@ impl App {
                     ui.painter().px_hline(x, sep.top() + 4.0, stroke(1.0, Color32::WHITE));
                     continue;
                 };
-                // The vector toolbar is enabled with a document.
-                let enabled = w != Window::Vector || doc;
-                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
-                let vis = ui.visuals();
+                let (rect, resp) = ui.allocate_exact_size(Vec2::splat(side), egui::Sense::click());
                 // Checked: the toolbar's checked face.
                 if checked == &Some(true) {
                     crate::ribbon::toolbar_checked(ui.painter(), rect, &crate::theme::palette());
-                } else if resp.hovered() && enabled {
+                } else if resp.hovered() {
                     // The ribbon's hot face (the gold gradient).
                     crate::ribbon::hot_small(ui.painter(), rect, &crate::theme::palette());
                 }
-                let col = if enabled { vis.text_color() } else { vis.weak_text_color() };
+                let col = ui.visuals().text_color();
                 paint_tool(ui.painter(), rect, *tool, col);
                 // A prompt without «\n» is both title and description.
                 let (desc, title) = tip.split_once('\n').unwrap_or((tip.as_str(), tip.as_str()));
@@ -1529,7 +1514,7 @@ impl App {
 
     pub(crate) fn open_diag_menu(&mut self, pane: PaneId, kind: MenuKind, pos: Pos2) {
         self.diag.serial += 1;
-        self.diag.menu = Some(OpenMenu { pane, kind, pm: PopMenu::new(self.diag.serial, pos) });
+        self.diag.menu = Some(OpenMenu { pane, kind, pm: PopMenu::new(self.diag.serial, pos), button: None });
     }
 
     fn menu_chans(&self, pane: PaneId) -> Vec<MenuChan> {
@@ -1559,16 +1544,23 @@ impl App {
         }
     }
 
-    fn angle_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
-        let flagged: Vec<String> = self.shown(pane).map(|sh| doc_chans(sh.d).iter().filter(|c| shown_flag(&sh, c)).map(|c| c.name.clone()).collect()).unwrap_or_default();
-        dg::angle_menu(&flagged, self.opts(pane).vec_angle_ref.as_deref())
-    }
-
     /// The «Візири» submenu of diagram `pane`'s context menu (#156, decision 16): the record's visors (the default),
     /// then each visor the record shows (vector, frequency) or each pair of them (circle, differential), the
     /// current choice radio-marked. A fixed choice the record lacks stays listed so the mark shows (the diagram
     /// reads the record's visors meanwhile).
     pub(crate) fn visor_entries(&self, pane: PaneId) -> Vec<Entry<DiagCmd>> {
+        let cur = self.insts[pane].visor;
+        let mut v = vec![Entry::item(tr("diag-visors-record"), true, Mark::Radio(cur == VisorChoice::Follow), DiagCmd::Visor(VisorChoice::Follow))];
+        let fixed = self.visor_choices(pane);
+        if !fixed.is_empty() {
+            v.push(Entry::Sep);
+            v.extend(fixed.into_iter().map(|(l, c)| Entry::item(l, true, Mark::Radio(c == cur), DiagCmd::Visor(c))));
+        }
+        v
+    }
+
+    /// The fixed visors (or pairs, for a plane) diagram `pane` can read: those the record shows, and the current choice.
+    fn visor_choices(&self, pane: PaneId) -> Vec<(String, VisorChoice)> {
         let cur = self.insts[pane].visor;
         let exists = |k: u8| self.active_doc().is_some_and(|d| d.v_shown[usize::from(k)]);
         let name = |k: u8| tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k)]);
@@ -1578,24 +1570,45 @@ impl App {
         } else {
             (0u8..3).map(|k| (name(k), VisorChoice::One(k))).collect()
         };
-        let mut v = vec![Entry::item(tr("diag-visors-record"), true, Mark::Radio(cur == VisorChoice::Follow), DiagCmd::Visor(VisorChoice::Follow))];
         let shown = |c: VisorChoice| match c {
             VisorChoice::One(k) => exists(k),
             VisorChoice::Pair(a, b) => exists(a) && exists(b),
             VisorChoice::Follow => true,
         };
-        let fixed: Vec<Entry<DiagCmd>> = choices.into_iter().filter(|(_, c)| shown(*c) || *c == cur).map(|(l, c)| Entry::item(l, true, Mark::Radio(c == cur), DiagCmd::Visor(c))).collect();
-        if !fixed.is_empty() {
-            v.push(Entry::Sep);
-            v.extend(fixed);
-        }
-        v
+        choices.into_iter().filter(|(_, c)| shown(*c) || *c == cur).collect()
+    }
+
+    /// The «Візир» list of diagram `pane` in the new style: the record's visors, then [`App::visor_choices`].
+    pub(crate) fn visor_list(&self, pane: PaneId) -> crate::diagwin::droplist::List<DiagCmd> {
+        use crate::diagwin::{droplist::{List, Mark, Row}, Sample};
+        let cur = self.insts[pane].visor;
+        let color = |k: u8| Some(crate::theme::VISOR[usize::from(k.min(2))]);
+        let sample = |c: VisorChoice| match c {
+            VisorChoice::Follow => Sample::None,
+            VisorChoice::One(k) => Sample::Visors([color(k), None]),
+            VisorChoice::Pair(a, b) => Sample::Visors([color(a), color(b)]),
+        };
+        let row = |(text, c): (String, VisorChoice)| Row::words(text, Mark::Radio(c == cur), sample(c), DiagCmd::Visor(c));
+        List { fixed: vec![row((tr("diag-visors-record"), VisorChoice::Follow))], rows: self.visor_choices(pane).into_iter().map(row).collect(), stay: false }
+    }
+
+    /// The channels the «Канали» list of `pane` has: the ones its type lists, and any other it shows (dropped on it).
+    pub(crate) fn diag_chans(&self, pane: PaneId) -> Vec<DiagChan> {
+        let w = Window::of(pane.kind);
+        let Some(sh) = self.shown(pane) else { return Vec::new() };
+        doc_chans(sh.d)
+            .into_iter()
+            .enumerate()
+            .map(|(idx, c)| (listed(w, &c), DiagChan { idx, on: shown_flag(&sh, &c), current: c.unit == "A", name: c.name, color: c.color }))
+            .filter(|(listed, c)| *listed || c.on)
+            .map(|(_, c)| c)
+            .collect()
     }
 
     fn menu_entries(&self, m: &OpenMenu) -> Vec<Entry<DiagCmd>> {
         match m.kind {
             MenuKind::Channels => self.channels_entries(m.pane),
-            MenuKind::Angles => self.angle_entries(m.pane),
+            MenuKind::List(_) => Vec::new(),
             MenuKind::Full => {
                 let mut v = match m.win() {
                     Window::Circle | Window::Diff => {
@@ -1603,10 +1616,8 @@ impl App {
                         let (between, reset, readout) = self.plane_opts(m.pane);
                         dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
                     }
-                    Window::Vector => {
-                        let o = self.opts(m.pane);
-                        dg::vector_menu(self.channels_entries(m.pane), self.angle_entries(m.pane), o.vec_show_values, o.vec_direction_only)
-                    }
+                    // The vector diagram has no context menu.
+                    Window::Vector => return Vec::new(),
                     Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
                 };
                 // The visor choice (#156, decision 16) ends every diagram's menu.
@@ -1617,35 +1628,39 @@ impl App {
         }
     }
 
-    /// Run a diagram command of `pane` (`at` = where a drop-down pops up).
+    /// Run a diagram command of `pane` (`at` = where a drop-down pops up): the ones every diagram has here, a type's own
+    /// in its own function.
     pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
-        let w = Window::of(pane.kind);
-        let diff = w == Window::Diff;
         match cmd {
             DiagCmd::Visor(c) => self.insts[pane].visor = c,
             DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
-            DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
-            DiagCmd::CreatePairs => {
-                // (A copy's own lists are kept clean by `choice_mut`.)
-                if pane.n == 0 {
-                    if let Some(d) = self.active_doc_mut() {
-                        d.purge_pairs();
-                    }
-                }
-                let _ = self.choice_mut(pane);
-                if let Some(sh) = self.shown(pane) {
-                    let d = sh.d;
-                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
-                    // Both combos open on their first channel
-                    // (CB_SETCURSEL 0), so «Додати» is usable at once.
-                    let first = doc_chans(d).into_iter().next().map(|c| c.name);
-                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
+            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) => self.chan_cmd(pane, cmd),
+            DiagCmd::ShowNames => {
+                let o = self.opts_mut(pane);
+                match pane.kind {
+                    Pane::Vector => o.vec_names = !o.vec_names,
+                    Pane::Circle => o.circle_names = !o.circle_names,
+                    Pane::Differential => o.diff_names = !o.diff_names,
+                    Pane::Frequency => {}
                 }
             }
-            // A copy's list commands change its own choice, never the record (#156).
-            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) if pane.n != 0 => self.copy_chan_cmd(pane, cmd),
+            DiagCmd::AngleRef(_) | DiagCmd::ShowValues | DiagCmd::DirectionOnly => self.vector_cmd(pane, cmd),
+            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
+            DiagCmd::FreqSettings => self.freq_cmd(pane, cmd),
+        }
+    }
+
+    /// A command of the «Канали» list of `pane`: which of the record's channels and pairs it shows.
+    fn chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        // A copy's list commands change its own choice, never the record (#156).
+        if pane.n != 0 {
+            self.copy_chan_cmd(pane, cmd);
+            return;
+        }
+        let w = Window::of(pane.kind);
+        let Some(d) = self.active_doc_mut() else { return };
+        match cmd {
             DiagCmd::ShowAll(on) => {
-                let Some(d) = self.active_doc_mut() else { return };
                 match w {
                     Window::Diff => d.dif_pairs.iter_mut().for_each(|p| p.on = on),
                     _ => {
@@ -1667,7 +1682,6 @@ impl App {
                 d.set.modified = true;
             }
             DiagCmd::ToggleChan(idx) => {
-                let Some(d) = self.active_doc_mut() else { return };
                 let chans = doc_chans(d);
                 if let Some(c) = chans.get(idx) {
                     let v = !chan_flag(d, w, c);
@@ -1676,11 +1690,75 @@ impl App {
                 }
             }
             DiagCmd::TogglePair(j) => {
-                let Some(d) = self.active_doc_mut() else { return };
-                let list = if diff { &mut d.dif_pairs } else { &mut d.rx_pairs };
+                let list = if w == Window::Diff { &mut d.dif_pairs } else { &mut d.rx_pairs };
                 if let Some(p) = list.get_mut(j) {
                     p.on = !p.on;
                     d.set.modified = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A vector diagram's own command.
+    fn vector_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        match cmd {
+            // The angle reference: saved and modified even when unchanged (a copy's is its own).
+            DiagCmd::AngleRef(r) => {
+                self.opts_mut(pane).vec_angle_ref = r;
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.set.modified = true;
+                    }
+                }
+            }
+            DiagCmd::ShowValues => {
+                let o = self.opts_mut(pane);
+                o.vec_show_values = !o.vec_show_values;
+            }
+            DiagCmd::DirectionOnly => {
+                let o = self.opts_mut(pane);
+                o.vec_direction_only = !o.vec_direction_only;
+            }
+            _ => {}
+        }
+    }
+
+    /// A frequency diagram's own command.
+    fn freq_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        if cmd == DiagCmd::FreqSettings {
+            let o = self.opts(pane);
+            self.diag.freq_dlg = Some(FreqDialog {
+                pane,
+                percent: o.freq_percent,
+                use_rms: o.freq_use_rms,
+                harmonics: o.freq_harmonics.to_string(),
+                periods: o.freq_periods.to_string(),
+                fail: None,
+                radios_on: o.freq_percent,
+            })
+        }
+    }
+
+    /// A circle or differential diagram's own command.
+    fn plane_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        let diff = pane.kind == Pane::Differential;
+        match cmd {
+            DiagCmd::CreatePairs => {
+                // (A copy's own lists are kept clean by `choice_mut`.)
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.purge_pairs();
+                    }
+                }
+                let _ = self.choice_mut(pane);
+                if let Some(sh) = self.shown(pane) {
+                    let d = sh.d;
+                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
+                    // Both combos open on their first channel
+                    // (CB_SETCURSEL 0), so «Додати» is usable at once.
+                    let first = doc_chans(d).into_iter().next().map(|c| c.name);
+                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
             }
             DiagCmd::ShowReset => {
@@ -1720,40 +1798,12 @@ impl App {
                     self.plane_view(pane).pan(x_axis, delta, if x_axis { lim.0 } else { lim.1 });
                 }
             }
-            // The angle reference: saved and modified even when unchanged (a copy's is its own).
-            DiagCmd::AngleRef(r) => {
-                self.opts_mut(pane).vec_angle_ref = r;
-                if pane.n == 0 {
-                    if let Some(d) = self.active_doc_mut() {
-                        d.set.modified = true;
-                    }
-                }
-            }
-            DiagCmd::ShowValues => {
-                let o = self.opts_mut(pane);
-                o.vec_show_values = !o.vec_show_values;
-            }
-            DiagCmd::DirectionOnly => {
-                let o = self.opts_mut(pane);
-                o.vec_direction_only = !o.vec_direction_only;
-            }
-            DiagCmd::FreqSettings => {
-                let o = self.opts(pane);
-                self.diag.freq_dlg = Some(FreqDialog {
-                    pane,
-                    percent: o.freq_percent,
-                    use_rms: o.freq_use_rms,
-                    harmonics: o.freq_harmonics.to_string(),
-                    periods: o.freq_periods.to_string(),
-                    fail: None,
-                    radios_on: o.freq_percent,
-                })
-            }
+            _ => {}
         }
     }
 
     /// A list command of copy `pane` on its own choice of the active record's channels and pairs (the record's own
-    /// commands are in [`App::diag_cmd`]): the same rules, nothing marked modified.
+    /// commands are in [`App::chan_cmd`]): the same rules, nothing marked modified.
     fn copy_chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
         let w = Window::of(pane.kind);
         let Some(d) = self.active_doc() else { return };
@@ -1811,8 +1861,21 @@ impl App {
     /// the buttons are up there.
     pub(crate) fn diagram_popup(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
-            let entries = self.menu_entries(&m);
-            let out = popmenu::show(ctx, MENU_ID, &mut m.pm, &entries);
+            let out = match m.kind {
+                MenuKind::List(id) => {
+                    // Its toolbar was not drawn in this pass (the pane hidden, another tab in front, no room): it goes.
+                    let Some((button, _)) = m.button.filter(|(_, pass)| *pass == ctx.cumulative_pass_nr()) else {
+                        self.diag.menu = None;
+                        return;
+                    };
+                    let list = self.diag_list(m.pane, id);
+                    crate::diagwin::droplist::show(ctx, MENU_ID, &mut m.pm, button, &list)
+                }
+                _ => {
+                    let entries = self.menu_entries(&m);
+                    popmenu::show(ctx, MENU_ID, &mut m.pm, &entries)
+                }
+            };
             self.diag.menu = (!out.close).then_some(m);
             if out.eat {
                 self.diag.menu_eat = true;
@@ -1826,13 +1889,22 @@ impl App {
         }
     }
 
+    /// List `id` of diagram `pane`, as it is now.
+    fn diag_list(&self, pane: PaneId, id: crate::diagwin::ListId) -> crate::diagwin::droplist::List<DiagCmd> {
+        match pane.kind {
+            Pane::Vector => self.vector_list(pane, id),
+            // The other diagrams have their menus still.
+            _ => crate::diagwin::droplist::List { fixed: Vec::new(), rows: Vec::new(), stay: false },
+        }
+    }
+
     /// Right-click / wheel bookkeeping shared by the windows: opens the
     /// whole menu of `pane` on a right click unless a press is being swallowed.
     fn window_menu_click(&mut self, resp: &egui::Response, pane: PaneId) {
         let w = Window::of(pane.kind);
-        // The vector and frequency windows show
+        // The frequency window shows
         // no menu without a document.
-        if matches!(w, Window::Vector | Window::Freq) && self.active_doc().is_none() {
+        if w == Window::Freq && self.active_doc().is_none() {
             return;
         }
         if resp.secondary_clicked() && !self.diag.menu_eat {
@@ -1976,14 +2048,12 @@ impl App {
         }
     }
 
-    /// The input of the painted plane `f`, in this order: its scroll bars (painted here too), the wheel, and on screen
+    /// The input of the painted plane `f`, in this order: its scroll bars (painted here too), the wheel, and
     /// the mouse drags, the zoom rectangle painted over the plane. Moves and zooms `view`, for the next paint.
     fn plane_input(&self, ui: &mut egui::Ui, p: &egui::Painter, resp: &egui::Response, pane: PaneId, f: &PlaneFrame, view: &mut PlaneView) {
         plane_scroll_bars(ui, p, pane, f, view);
         self.plane_wheel(ui, resp, pane, f, view);
-        if print_s().is_none() {
-            self.plane_drags(ui, p, resp, pane, f, view);
-        }
+        self.plane_drags(ui, p, resp, pane, f, view);
     }
 
     /// The wheel over a plane or its toolbar: one step per wheel notch; Ctrl / Shift count
@@ -2083,37 +2153,74 @@ impl App {
         ui.data_mut(|d| d.insert_temp(drag_id, st));
     }
 
-    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid.
+    /// The circle (`Ohm`) or differential (`Dif`) plane of `pane` below the grid, on the screen: painted and driven.
     pub fn plane_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let full = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(full, egui::Sense::click());
+        self.window_menu_click(&resp, pane);
+        let painter = ui.painter_at(full);
+        let Some((f, mut view)) = self.plane_paint(ui, &painter, pane, full) else {
+            // Too small to paint, the painter still runs its tail:
+            // the differential window's initial
+            // push happens on its first paint however small, with this
+            // client's limits (a first run at the default frame
+            // pushes x only).
+            let mut view = *self.plane_view(pane);
+            if pane.kind == Pane::Differential && view.initial_pending {
+                let mut rect = plane_client(full, dg::scroll_range(view.z).is_some()).shrink(ds(6.0));
+                rect.min.y += splitter_rows();
+                view.push_lower_left(dg::max_pan(rect.width() as i32, view.z), dg::max_pan((rect.height() - ds(20.0)) as i32, view.z));
+                *self.plane_view(pane) = view;
+            }
+            return;
+        };
+        self.plane_input(ui, &painter, &resp, pane, &f, &mut view);
+        // The differential window's initial view, once after its first paint.
+        if pane.kind == Pane::Differential && view.initial_pending {
+            view.push_lower_left(f.lim.0, f.lim.1);
+            ui.ctx().request_repaint();
+        }
+        *self.plane_view(pane) = view;
+        self.insts[pane].geom = Some(f.geom());
+    }
+
+    /// The plane of `pane` on its printed page and in its copied picture: the same paint, no input. The live window's
+    /// geometry stays the live window's.
+    pub fn plane_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let full = ui.available_rect_before_wrap();
+        let painter = ui.painter_at(full);
+        let Some((f, mut view)) = self.plane_paint(ui, &painter, pane, full) else { return };
+        // A zoomed plane's page carries its bars.
+        plane_scroll_bars(ui, &painter, pane, &f, &mut view);
+        // The differential window's initial push has no print test: a print consumes it too, after its page is drawn,
+        // with the limits from the live window's client; a copied picture, as large as the window, with its own.
+        if pane.kind == Pane::Differential && view.initial_pending {
+            let live = if print_s().is_some() { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
+            if let Some(l) = live {
+                view.push_lower_left(l.0, l.1);
+                ui.ctx().request_repaint();
+            }
+        }
+        *self.plane_view(pane) = view;
+    }
+
+    /// One paint of plane `pane` in `full`, for the screen and the page alike: its layout and the view it was painted
+    /// with (reset where the zoom had to go back), which the caller drives and keeps. `None` when it is too small.
+    fn plane_paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, pane: PaneId, full: Rect) -> Option<(PlaneFrame, PlaneView)> {
         if self.active_doc().is_some_and(Doc::has_stale_pairs) {
             if let Some(d) = self.active_doc_mut() {
                 d.purge_pairs();
             }
         }
         let diff = pane.kind == Pane::Differential;
-        let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, egui::Sense::click());
         let (between, show_reset, readout) = self.plane_opts(pane);
         let mut view = *self.plane_view(pane);
         let bars = dg::scroll_range(view.z);
         let client = plane_client(full, bars.is_some());
-        let painter = ui.painter_at(full);
         // White below the splitter's 5 rows, which the window keeps.
         painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, pane);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
-            // Too small to paint, the painter still runs its tail:
-            // the differential window's initial
-            // push happens on its first paint however small, with this
-            // client's limits (a first run at the default frame
-            // pushes x only).
-            if diff && view.initial_pending && print_s().is_none() {
-                let mut rect = client.shrink(ds(6.0));
-                rect.min.y += splitter_rows();
-                view.push_lower_left(dg::max_pan(rect.width() as i32, view.z), dg::max_pan((rect.height() - ds(20.0)) as i32, view.z));
-                *self.plane_view(pane) = view;
-            }
-            return;
+            return None;
         }
         let (draws, char_ext) = self.plane_chars(pane);
         let _ = self.choice_mut(pane);
@@ -2121,7 +2228,7 @@ impl App {
         let max = self.plane_extents(pane, between, &loci, char_ext);
         let layout = PlaneLayout::new(readout, loci.len());
         let f = PlaneFrame::new(full, bars, layout, &mut view, max, char_ext[0].max(char_ext[1]), ui.ctx().pixels_per_point());
-        self.paint_plane_content(ui, &painter, pane, &f, &PlaneContent { draws, loci, show_reset });
+        self.paint_plane_content(ui, painter, pane, &f, &PlaneContent { draws, loci, show_reset });
         // World view of the plot for open polypoints.
         if let Some(ppu) = f.sc.ppu[0] {
             let next = Some(f.world_box(ppu));
@@ -2130,50 +2237,30 @@ impl App {
                 ui.ctx().request_repaint();
             }
         }
-        self.plane_input(ui, &painter, &resp, pane, &f, &mut view);
-        // The differential window's initial view, once after its first paint.
-        // The initial push has no
-        // print test: a print consumes it too, after its page is drawn, with
-        // the limits from the live window's client.
-        let printing = print_s().is_some();
-        if diff && view.initial_pending {
-            let live = if printing { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
-            if let Some(l) = live {
-                view.push_lower_left(l.0, l.1);
-                ui.ctx().request_repaint();
-            }
-        }
-        *self.plane_view(pane) = view;
-        // The page's geometry is not the live window's.
-        if !printing {
-            self.insts[pane].geom = Some(f.geom());
-        }
+        Some((f, view))
     }
 
     // ---- vector and frequency diagrams ----
 
-    /// Opens the vector or the frequency diagram `pane` for a paint: its place, the white under it and its menu.
+    /// Opens the vector or the frequency diagram `pane` on the screen: its place, the white under it and its menu.
     fn open_sheet(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Sheet {
-        let avail = ui.available_rect_before_wrap();
-        // A real print: the canvas is the sheet, R inside it, nothing clipped.
-        let print_r = PRINT_R.with(std::cell::Cell::get);
-        let full = print_r.unwrap_or(avail);
-        let resp = ui.allocate_rect(avail, egui::Sense::click());
-        let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
+        let full = ui.available_rect_before_wrap();
+        let resp = ui.allocate_rect(full, egui::Sense::click());
+        let painter = ui.painter_at(full);
         painter.rect_filled(full, 0.0, Color32::WHITE);
         self.window_menu_click(&resp, pane);
-        Sheet { avail, full, painter }
+        Sheet { avail: full, full, painter }
     }
 
-    /// Vector diagram: no zoom, pan or wheel; options from the
-    /// toolbar and the context menu.
-    pub fn vector_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let Sheet { avail, full, painter } = self.open_sheet(ui, pane);
+    /// The vector diagram `pane` on its printed page and in its copied picture.
+    pub fn vector_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        self.vector_paint(&Sheet::page(ui), pane);
+    }
+
+    /// What vector diagram `pane` reads of the active record: for its window and its page. None without a record.
+    pub(crate) fn vector_reading(&self, pane: PaneId) -> Option<VectorReading> {
         let o = self.opts(pane);
-        let (radians, dir_only, show_values) = (o.vec_radians, o.vec_direction_only, o.vec_show_values);
-        let angle_ref = o.vec_angle_ref.clone();
-        let _ = self.choice_mut(pane);
-        let Some(sh) = self.shown(pane) else { return };
+        let sh = self.shown(pane)?;
         let phasors: Vec<Phasor> = doc_chans(sh.d)
             .into_iter()
             .filter(|c| shown_flag(&sh, c))
@@ -2182,22 +2269,42 @@ impl App {
                 Phasor { name: c.name, unit: c.unit, z, color: c.color, shown: c.shown }
             })
             .collect();
-        let reference = angle_ref.as_deref().and_then(|name| phasor_of(sh.d, sh.k.0, name)).map(fvb_core::views::finite_or_zero);
+        let reference = o.vec_angle_ref.as_deref().and_then(|name| phasor_of(sh.d, sh.k.0, name)).map(fvb_core::views::finite_or_zero);
         let group_max = |current: bool| phasors.iter().filter(|p| p.is_current() == current).map(|p| p.z.norm()).fold(0.0, f64::max);
         let (i_scale, u_scale) = (fvb_core::views::nice_scale(group_max(true)), fvb_core::views::nice_scale(group_max(false)));
+        // The table's value cells stay empty until В1 has been placed (so
+        // a record just opened, also after a quick-analysis run, shows the
+        // rows with empty cells; a click, the В1 toggle or the keys
+        // place it and the values stay when it is hidden again).
+        Some(VectorReading { phasors, reference, angle_ref: o.vec_angle_ref.clone(), radians: o.vec_radians, dir_only: o.vec_direction_only, u_scale, i_scale, placed: sh.placed })
+    }
+
+    fn vector_paint(&mut self, sheet: &Sheet, pane: PaneId) {
+        let Sheet { avail, full, ref painter } = *sheet;
+        let (show_values, names) = (self.opts(pane).vec_show_values, self.opts(pane).vec_names);
+        let _ = self.choice_mut(pane);
+        let Some(reading) = self.vector_reading(pane) else { return };
         let s = print_s().unwrap_or(1.0);
         let m = ds(6.0);
         let cy = painter.layout_no_wrap("Ay".to_string(), font(), VECTOR_INK).size().y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
-        let off = vector_header_off(&painter, full, [u_scale, i_scale]);
-        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, phasors.len(), show_values);
-        let diagram = VectorPaint { p: &painter, full, phasors, reference, angle_ref, radians, dir_only, u_scale, i_scale, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
-        // The table's value cells stay empty until В1 has been placed (so
-        // a record just opened, also after a quick-analysis run, shows the
-        // rows with empty cells; a click, the В1 toggle or the keys
-        // place it and the values stay when it is hidden again).
-        diagram.paint(avail, sh.placed);
+        let off = vector_header_off(painter, full, [reading.u_scale, reading.i_scale]);
+        let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, reading.phasors.len(), show_values);
+        let placed = reading.placed;
+        let diagram = VectorPaint { p: painter, full, r: reading, names, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
+        diagram.paint(avail, placed);
+    }
+
+    /// The frequency diagram on the screen.
+    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        let sheet = self.open_sheet(ui, pane);
+        self.frequency_paint(&sheet, pane);
+    }
+
+    /// The frequency diagram `pane` on its printed page and in its copied picture.
+    pub fn frequency_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
+        self.frequency_paint(&Sheet::page(ui), pane);
     }
 
     /// Frequency diagram: one panel per
@@ -2205,8 +2312,8 @@ impl App {
     /// normalised to the channel's largest bin (bin 0 included), labels
     /// in percent of the fundamental (or RMS) or absolute, no grid, no zoom
     /// or pan. Geometry in device pixels at the print scale `s`.
-    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let Sheet { full, painter, .. } = self.open_sheet(ui, pane);
+    fn frequency_paint(&mut self, sheet: &Sheet, pane: PaneId) {
+        let Sheet { full, ref painter, .. } = *sheet;
         let o = self.opts(pane);
         let (periods, percent, use_rms, harmonics) = (o.freq_periods.max(1), o.freq_percent, o.freq_use_rms, o.freq_harmonics);
         let _ = self.choice_mut(pane);
@@ -2226,7 +2333,7 @@ impl App {
         let live = PRINT_PANES.with(|c| c.borrow().as_ref().map(|v| v.iter().find(|(p, _)| *p == pane).map(|x| x.1))).unwrap_or_else(|| self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|x| x.1));
         let screen = live.map_or((0, 0), |r| (r.width() as i32, r.height() as i32));
         let tl = if print_look().is_some() { g.print_tiling(chans.len(), k_max, screen) } else { g.screen_tiling(chans.len()) };
-        let diagram = FreqPaint { p: &painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
+        let diagram = FreqPaint { p: painter, d, chans, pos: sh.k.0, periods, k_max, percent, use_rms, s, g, tl };
         diagram.names();
         diagram.bars();
         diagram.axes();
@@ -2748,7 +2855,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     None
 }
 
-/// The place a vector or frequency diagram paints in ([`App::open_sheet`]).
+/// The place a vector or frequency diagram paints in ([`App::open_sheet`], [`Sheet::page`]).
 struct Sheet {
     /// The pane's, or on a real print the whole sheet's.
     avail: Rect,
@@ -2757,24 +2864,79 @@ struct Sheet {
     painter: egui::Painter,
 }
 
+impl Sheet {
+    /// The place on a printed page or in a copied picture.
+    fn page(ui: &mut egui::Ui) -> Sheet {
+        let avail = ui.available_rect_before_wrap();
+        // A real print: the canvas is the sheet, R inside it, nothing clipped.
+        let print_r = PRINT_R.with(std::cell::Cell::get);
+        let full = print_r.unwrap_or(avail);
+        let painter = if print_r.is_some() { ui.painter().clone() } else { ui.painter_at(full) };
+        painter.rect_filled(full, 0.0, Color32::WHITE);
+        Sheet { avail, full, painter }
+    }
+}
+
 /// The ink of the vector and of the frequency diagram's texts.
 const VECTOR_INK: Color32 = Color32::from_rgb(20, 20, 20);
 const FREQ_INK: Color32 = Color32::from_gray(20);
 
 /// A phasor of the vector diagram: its channel, its value at cursor 1.
-struct Phasor {
-    name: String,
+pub(crate) struct Phasor {
+    pub name: String,
     unit: String,
-    z: Complex64,
-    color: Color32,
+    pub z: Complex64,
+    pub color: Color32,
     /// The unit as the values table shows it.
-    shown: fvb_core::units::Shown,
+    pub shown: fvb_core::units::Shown,
 }
 
 impl Phasor {
     /// Drawn on the currents' scale, not the voltages'.
-    fn is_current(&self) -> bool {
+    pub fn is_current(&self) -> bool {
         self.unit == "A"
+    }
+}
+
+#[cfg(test)]
+impl Phasor {
+    /// One of `unit` with the value `v`.
+    pub fn sample(unit: &str, v: f64) -> Phasor {
+        Phasor { name: "x".into(), unit: unit.into(), z: Complex64::new(v, 0.0), color: Color32::BLACK, shown: fvb_core::units::Shown::file(unit, false) }
+    }
+}
+
+/// What a vector diagram shows ([`App::vector_reading`]).
+pub(crate) struct VectorReading {
+    pub phasors: Vec<Phasor>,
+    /// The angle reference channel (none: absolute angles) and its phasor (none: the record has no such channel).
+    pub angle_ref: Option<String>,
+    pub reference: Option<Complex64>,
+    pub radians: bool,
+    pub dir_only: bool,
+    /// The circle's outer radius for the voltages and for the currents.
+    pub u_scale: f64,
+    pub i_scale: f64,
+    /// The first visor has been placed: the values show.
+    pub placed: bool,
+}
+
+impl VectorReading {
+    /// A phasor's angle, from the reference when there is one.
+    pub fn angle(&self, c: &Phasor) -> f64 {
+        if self.angle_ref.as_deref() == Some(c.name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(c.z, self.reference) }
+    }
+
+    /// The length of a phasor's arrow in a circle of radius `r`.
+    pub fn length(&self, c: &Phasor, r: f32) -> f32 {
+        let scale = if c.is_current() { self.i_scale } else { self.u_scale };
+        if scale <= 0.0 {
+            0.0
+        } else if self.dir_only {
+            r
+        } else {
+            round_half_up((f64::from(r) * c.z.norm() / scale) as f32)
+        }
     }
 }
 
@@ -2796,19 +2958,14 @@ fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
     })
 }
 
-/// One paint of the vector diagram: what it shows and the measures its parts share.
+/// One paint of the vector diagram's page (its window: `diagwin::vector`): what it shows and the measures its parts
+/// share.
 struct VectorPaint<'a> {
     p: &'a egui::Painter,
     full: Rect,
-    phasors: Vec<Phasor>,
-    /// The angle reference channel (none: absolute angles) and its phasor.
-    angle_ref: Option<String>,
-    reference: Option<Complex64>,
-    radians: bool,
-    dir_only: bool,
-    /// The circle's outer radius for the voltages and for the currents.
-    u_scale: f64,
-    i_scale: f64,
+    r: VectorReading,
+    /// The channels' names at the arrows' tips.
+    names: bool,
     /// The print scale (1 on screen).
     s: f32,
     /// The margin, the font's "Ay" height, the table's row height and the swatch's side.
@@ -2835,27 +2992,50 @@ impl VectorPaint<'_> {
         self.p.layout_no_wrap(t.to_string(), font(), VECTOR_INK).size()
     }
 
-    /// A phasor's angle, from the reference when there is one.
-    fn angle(&self, c: &Phasor) -> f64 {
-        if self.angle_ref.as_deref() == Some(c.name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(c.z, self.reference) }
-    }
-
     /// Paint order: the bottom band (the values table, `values` in its cells, or the legend), the header, circles,
     /// radials and angle labels, then each phasor.
     fn paint(&self, avail: Rect, values: bool) {
         let cols = self.columns(values);
         // A table with no rows draws nothing: its top line alone was a stray rule under the circle (0.8.0 too).
-        if self.lay.table && !self.phasors.is_empty() {
+        if self.lay.table && !self.r.phasors.is_empty() {
             self.table(&cols, values);
         } else {
             self.legend(avail);
         }
-        vector_header(self.p, self.full, [self.u_scale, self.i_scale]);
+        let header = vector_header(self.p, self.full, [self.r.u_scale, self.r.i_scale]);
         if self.lay.r <= 0.0 {
             return;
         }
-        self.circles();
+        let mut taken = self.circles();
+        taken.push(header);
         self.arrows();
+        if self.names {
+            self.arrow_names(&taken);
+        }
+    }
+
+    /// The names at the arrows' tips, over all of them, clear of `taken` and inside the diagram's part of the page.
+    fn arrow_names(&self, taken: &[Rect]) {
+        let (r, c, ctx) = (self.lay.r, Pos2::new(self.lay.cx, self.lay.cy), self.p.ctx());
+        let bold = crate::widgets::text::mono_bold(ctx, font().size);
+        let mut named = Vec::new();
+        for v in &self.r.phasors {
+            let len = self.r.length(v, r);
+            if len < ds(crate::diagwin::names::NAMELESS) {
+                continue;
+            }
+            let a = -self.r.angle(v) as f32;
+            let dir = Vec2::new(a.sin(), -a.cos());
+            let (text, _) = crate::widgets::text::cut_in(ctx, &v.name, &bold, self.full.width() * crate::diagwin::names::SHARE);
+            let size = Vec2::new(crate::widgets::text::font_w(ctx, &text, &bold), bold.size * 0.95);
+            named.push((crate::diagwin::names::Name { at: c + dir * len, dir, size }, text, v.color));
+        }
+        let area = self.full.with_max_y(self.lay.b).shrink(ds(2.0));
+        let places = crate::diagwin::names::place(&named.iter().map(|n| n.0).collect::<Vec<_>>(), ds(5.0), area, taken);
+        for (at, (_, text, color)) in places.into_iter().zip(named) {
+            self.p.rect_filled(at, 0.0, Color32::WHITE);
+            self.p.text(at.center(), egui::Align2::CENTER_CENTER, text, bold.clone(), color);
+        }
     }
 
     /// The table's columns: names, magnitudes, angles. The values are centred in their cells; a table wider than
@@ -2863,12 +3043,12 @@ impl VectorPaint<'_> {
     /// then cuts the names (#445), so the columns follow the window continuously.
     fn columns(&self, values: bool) -> VectorColumns {
         let (m, cy) = (self.m, self.cy);
-        let name_w = self.phasors.iter().map(|c| self.measure(&c.name).x).fold(0.0, f32::max) + self.sq + 5.0 * m;
+        let name_w = self.r.phasors.iter().map(|c| self.measure(&c.name).x).fold(0.0, f32::max) + self.sq + 5.0 * m;
         let val_w = self.measure("-0.0000000").x + 4.0 * m;
         let cells: Vec<[String; 2]> = if self.lay.table && values {
-            self.phasors
+            self.r.phasors
                 .iter()
-                .map(|c| [fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr), fvb_core::views::angle_text(self.angle(c), self.radians)])
+                .map(|c| [fvb_core::views::vector_value_text(c.z.norm(), &c.shown, &crate::i18n::tr), fvb_core::views::angle_text(self.r.angle(c), self.r.radians)])
                 .collect()
         } else {
             Vec::new()
@@ -2891,13 +3071,13 @@ impl VectorPaint<'_> {
         let tw = name_w + 2.0 * val_w;
         let xoff = ((full.width() - tw) / 2.0).floor();
         let (x0, x1) = (full.left() + xoff, full.left() + xoff + tw);
-        let y1 = b + self.phasors.len() as f32 * h;
+        let y1 = b + self.r.phasors.len() as f32 * h;
         p.px_hline(x0..=x1, b, grid);
-        let names: Vec<String> = self.phasors.iter().map(|c| c.name.clone()).collect();
+        let names: Vec<String> = self.r.phasors.iter().map(|c| c.name.clone()).collect();
         let (names, name_size) = fit_column(p, &names, name_w - lead - pad);
         let mag_col = fit_column(p, &cells.iter().map(|c| c[0].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
         let ang_col = fit_column(p, &cells.iter().map(|c| c[1].trim().to_string()).collect::<Vec<_>>(), val_w - 2.0 * pad);
-        for (row, c) in self.phasors.iter().enumerate() {
+        for (row, c) in self.r.phasors.iter().enumerate() {
             let y = b + row as f32 * h;
             p.px_hline(x0..=x1, y + h, grid);
             let third = (cy / 3.0).floor();
@@ -2922,20 +3102,20 @@ impl VectorPaint<'_> {
     /// The legend: one centred row (from x = m when it does not fit).
     fn legend(&self, avail: Rect) {
         let (full, m, sq, b) = (self.full, self.m, self.sq, self.lay.b);
-        let total: f32 = self.phasors.iter().map(|c| self.measure(&c.name).x + 2.0 * m + sq).sum();
+        let total: f32 = self.r.phasors.iter().map(|c| self.measure(&c.name).x + 2.0 * m + sq).sum();
         // (On a real print the origin is the page's: the DC's.)
         let real_print = PRINT_PAGE.with(std::cell::Cell::get).is_some();
         let origin = if real_print { avail.left() } else { full.left() };
         let mut x = dg::vector_legend_x(full.left(), origin, full.width(), total, m);
-        for c in &self.phasors {
+        for c in &self.r.phasors {
             self.swatch(Rect::from_min_size(Pos2::new(x, b + dpx(2.0)), Vec2::splat(sq)), c.color);
             self.p.text(Pos2::new(x + sq + m, b), egui::Align2::LEFT_TOP, &c.name, font(), VECTOR_INK);
             x += self.measure(&c.name).x + 2.0 * m + sq;
         }
     }
 
-    /// The circles, the radials and their angle labels.
-    fn circles(&self) {
+    /// The circles, the radials and their angle labels; where the labels are.
+    fn circles(&self) -> Vec<Rect> {
         let (painter, s, ps) = (self.p, self.s, print_look());
         let (r, c) = (self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
         // Circles k·R/n from the outer one in; printed pens are solid
@@ -2970,26 +3150,21 @@ impl VectorPaint<'_> {
         }
         // 0° up, 180° down, 90° left, −90° right — inside the circle (the
         // offsets in device pixels on paper too).
-        let lbl = |deg: &str, rad: &str| if self.radians { rad.to_string() } else { deg.to_string() };
-        painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), VECTOR_INK);
-        painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), VECTOR_INK);
+        let lbl = |deg: &str, rad: &str| if self.r.radians { rad.to_string() } else { deg.to_string() };
+        vec![
+            painter.text(Pos2::new(c.x + dpx(2.0), c.y - r), egui::Align2::LEFT_TOP, lbl("0º", "0"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x, c.y + r - dpx(2.0)), egui::Align2::LEFT_BOTTOM, lbl("180º", "π"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x - r + dpx(7.0), c.y), egui::Align2::LEFT_BOTTOM, lbl("90º", "π/2"), font(), VECTOR_INK),
+            painter.text(Pos2::new(c.x + r - dpx(2.0), c.y), egui::Align2::RIGHT_BOTTOM, lbl("-90º", "-π/2"), font(), VECTOR_INK),
+        ]
     }
 
     /// The phasors' arrows.
     fn arrows(&self) {
         let (s, r, c) = (self.s, self.lay.r, Pos2::new(self.lay.cx, self.lay.cy));
-        for v in &self.phasors {
-            let ang = self.angle(v);
-            let scale = if v.is_current() { self.i_scale } else { self.u_scale };
-            let len = if scale <= 0.0 {
-                0.0
-            } else if self.dir_only {
-                r
-            } else {
-                round_half_up((f64::from(r) * v.z.norm() / scale) as f32)
-            };
+        for v in &self.r.phasors {
+            let ang = self.r.angle(v);
+            let len = self.r.length(v, r);
             // The arrow in the up-pointing frame, turned by θ = −angle.
             let hl = ds(18.0f32).min((len * s / 2.0).floor() / s);
             let w = ((hl * s) as i32 / 5) as f32 / s;
@@ -3263,8 +3438,8 @@ fn header_cy(print: Option<f32>, measured: f32) -> f32 {
 /// columns — «U max» / «I max» and the group scales `"%.1f V"` / `"%.1f A"`
 /// (`vector_header_value`). Both rows are always drawn. Device offsets 10
 /// and m = 6·s, h = ⌊3·cy/2⌋ with cy the height of "Ay"; the label column
-/// fits "U max" only, the value column the wider of "0.0000" and both texts.
-fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
+/// fits "U max" only, the value column the wider of "0.0000" and both texts. Gives back the box.
+fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) -> Rect {
     let s = print_s().unwrap_or(1.0);
     let hf = header_font(print_s());
     let ink = Color32::from_rgb(20, 20, 20);
@@ -3292,6 +3467,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) {
         painter.text(Pos2::new(x0 + m, y), egui::Align2::LEFT_TOP, label, hf.clone(), ink);
         painter.text(Pos2::new(x0 + l + m, y), egui::Align2::LEFT_TOP, value, hf.clone(), ink);
     }
+    rect
 }
 
 #[cfg(test)]
@@ -3300,7 +3476,12 @@ mod tests {
     use crate::app::Command;
     use crate::testkit::{self, demo_app, event, Harness};
 
+    /// The visor choices of `pane`, from the vector diagram's «Візир» list or the others' «Візири» submenu.
     fn visor_labels(app: &App, pane: PaneId) -> Vec<(String, bool)> {
+        if pane.kind == Pane::Vector {
+            let l = app.visor_list(pane);
+            return l.fixed.into_iter().chain(l.rows).map(|r| (r.text, r.mark == crate::diagwin::droplist::Mark::Radio(true))).collect();
+        }
         app.visor_entries(pane)
             .into_iter()
             .filter_map(|e| match e {
@@ -3310,19 +3491,19 @@ mod tests {
             .collect()
     }
 
-    /// Decision 16: every diagram's context menu ends with a «Візири» submenu: the record's visors (the default,
-    /// marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
+    /// Decision 16: a diagram's context menu ends with a «Візири» submenu (the vector diagram, which has no menu, has a
+    /// «Візир» list): the record's visors (the default, marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
     /// in uk and en; a choice is the diagram's own and does not touch the others.
     #[test]
-    fn the_context_menu_chooses_the_visors_a_diagram_reads() {
+    fn the_menu_or_the_list_chooses_the_visors_a_diagram_reads() {
         for (lang, rec, sub) in [("uk", "Візири запису", "Візири"), ("en", "Record's visors", "Visors")] {
             let _g = crate::i18n::isolate();
             assert!(crate::i18n::set_language(lang));
             let mut app = demo_app();
             let copy = app.add_copy(Pane::Vector);
-            // The menu is the last entry of every kind of diagram's full menu.
-            for pane in [PaneId::VECTOR, PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL, copy] {
-                let m = OpenMenu { pane, kind: MenuKind::Full, pm: PopMenu::new(1, Pos2::ZERO) };
+            // The menu is the last entry of the full menu of every diagram that has one.
+            for pane in [PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+                let m = OpenMenu { pane, kind: MenuKind::Full, pm: PopMenu::new(1, Pos2::ZERO), button: None };
                 match app.menu_entries(&m).last() {
                     Some(Entry::Sub { label, .. }) => assert_eq!(label, sub, "{lang} {pane:?}"),
                     e => panic!("{pane:?}: {e:?}"),
@@ -3520,7 +3701,7 @@ mod tests {
         let texts = |app: &mut App| -> Vec<String> {
             let ctx = egui::Context::default();
             let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() }, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, PaneId::VECTOR));
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_page(ui, PaneId::VECTOR));
             });
             out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
         };
@@ -4410,10 +4591,7 @@ mod tests {
         // Escape closes it.
         h.frame(vec![event::key(egui::Key::Escape)]);
         assert!(h.app.diag.menu.is_none());
-        let mut h = H::new(PaneId::VECTOR);
-        h.right_click(at);
-        let m = h.app.diag.menu.expect("the vector menu open");
-        assert_eq!(m.win(), Window::Vector);
+        // (The vector diagram has none: `diagwin::vector::tests::a_right_click_opens_nothing`.)
     }
 
     #[test]
