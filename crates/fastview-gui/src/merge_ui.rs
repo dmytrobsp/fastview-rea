@@ -1628,7 +1628,7 @@ mod tests {
         app.synchronise();
         assert_eq!(app.dlg.alerts.front(), Some(&("Осцилограми не перетинаються за часом".to_string(), crate::dialogs::MsgIcon::Error)));
         assert_eq!(app.merge.as_ref().unwrap().status, before, "the bar's text stays");
-        app.dlg.push_alert("второе");
+        app.dlg.push_alert("друге");
         assert_eq!(app.dlg.alerts.len(), 2, "queued, not overwritten");
     }
 

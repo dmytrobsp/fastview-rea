@@ -4716,9 +4716,9 @@ mod tests {
         assert!(!st.visible);
         assert_eq!(app.plane(PaneId::CIRCLE).block_text, None);
         // A saved name the library lacks: block 0, the cell shows the name.
-        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Неизвестный");
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Невідомий");
         app.refresh_blocks();
-        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Неизвестный")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Невідомий")));
     }
 
     /// The shown factor: a «P» record shown in secondary values (the

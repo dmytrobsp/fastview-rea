@@ -7177,7 +7177,7 @@ ASCII
         h.frame(vec![key(egui::Key::Enter)]);
         h.frame(vec![]);
         assert!(h.app.lane_menu.is_none(), "picked and closed");
-        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Отображать на частотной диаграмме»");
+        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Відображати на частотній діаграмі»");
         assert_eq!(h.doc().main_cursor, v1);
     }
 

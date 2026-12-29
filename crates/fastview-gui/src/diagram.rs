@@ -1340,7 +1340,7 @@ mod tests {
         assert_eq!(labels(&m)[4], "Показувати значення");
         let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
         assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
-        assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "no radians item");
+        assert!(!labels(&v).iter().any(|l| l.contains("радіан")), "no radians item");
     }
 
     /// The frequency geometry on screen: a 600×200 client, 3 channels, 10 harmonics.

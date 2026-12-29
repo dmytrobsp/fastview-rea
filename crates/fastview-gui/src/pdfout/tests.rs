@@ -475,7 +475,7 @@ fn alpha_even_odd_clips_and_strokes() {
 #[test]
 fn an_empty_clip_hides_what_follows() {
     let dev = a4(100.0);
-    let hidden_run = run(&blank(&dev), "Скрыто", 0.0, &[]);
+    let hidden_run = run(&blank(&dev), "Приховано", 0.0, &[]);
     let (_, content) = one_page(&dev, |s| {
         s.clip(Some(Rect::from_min_max(px(10.0, 10.0), px(10.0, 50.0))));
         s.fill_rect(Rect::from_min_max(px(0.0, 0.0), px(90.0, 90.0)), rgba(1, 2, 3, 255));
