@@ -16,11 +16,13 @@ pub struct LargeRecords {
     pub limit: u64,
     /// One question each, in the order the records were asked for; the first is on the screen.
     pub asking: VecDeque<(PathBuf, RecordSize)>,
+    /// The pass the box was last drawn in; `None` when the next one drawn is new to the user.
+    shown: Option<u64>,
 }
 
 impl Default for LargeRecords {
     fn default() -> Self {
-        LargeRecords { limit: fvb_core::comtrade::LARGE_RECORD_ANALOG_VALUES, asking: VecDeque::new() }
+        LargeRecords { limit: fvb_core::comtrade::LARGE_RECORD_ANALOG_VALUES, asking: VecDeque::new(), shown: None }
     }
 }
 
@@ -57,14 +59,19 @@ fn question(path: &Path, size: RecordSize) -> String {
 }
 
 impl App {
-    /// The question is on the screen: it takes Enter and Esc. It waits while another box is up (each would take the
-    /// focus from the other).
-    pub fn large_record_up(&self) -> bool {
+    /// There is a question to draw. It waits while another box is up (each would take the focus from the other).
+    fn large_record_due(&self) -> bool {
         !self.large.asking.is_empty() && self.dlg.alerts.is_empty() && self.dlg.names_offers.is_empty() && self.setfile.prompt.is_none()
+    }
+
+    /// The question is on the screen, drawn in the last pass: it takes Enter and Esc. One still waiting takes nothing.
+    pub fn large_record_up(&self, ctx: &egui::Context) -> bool {
+        self.large.shown.is_some_and(|p| p + 1 >= ctx.cumulative_pass_nr()) && self.large_record_due()
     }
 
     /// «Так» opens the record as any other; «Ні» (Esc, ✕) forgets it.
     pub fn answer_large_record(&mut self, open: bool) {
+        self.large.shown = None;
         if let Some((path, _)) = self.large.asking.pop_front() {
             if open {
                 self.open_record(&path, true);
@@ -73,11 +80,18 @@ impl App {
     }
 
     pub fn large_record_window(&mut self, ctx: &egui::Context) {
-        if !self.large_record_up() {
+        if !self.large_record_due() {
             return;
         }
         let Some((path, size)) = self.large.asking.front() else { return };
         let text = question(path, *size);
+        // New on the screen (first, or again after another box): this frame's keys and typed letters were meant for
+        // what was there before, so the box does not read them.
+        let pass = ctx.cumulative_pass_nr();
+        if !self.large.shown.is_some_and(|p| p + 1 >= pass) {
+            ctx.input_mut(|i| i.events.retain(|e| !matches!(e, egui::Event::Key { .. } | egui::Event::Text(_))));
+        }
+        self.large.shown = Some(pass);
         let mut answer = None;
         let mut open = true;
         crate::dialogs::modal_backdrop(ctx, "fv_large_record_block", egui::Order::Middle);
@@ -263,7 +277,7 @@ mod tests {
             let mut app = app(399);
             app.load_comtrade_path(&record(dir.path(), "a.cfg"));
             app.dlg.push_alert("first");
-            assert!(!app.large_record_up(), "it waits for the box");
+            assert!(!app.large_record_due(), "it waits for the box");
             frame(&mut app, egui::RawInput::default());
             app.dlg.alerts.clear();
             for _ in 0..3 {
@@ -277,5 +291,87 @@ mod tests {
             finish(&mut app);
             assert_eq!(app.docs.len(), usize::from(opens), "{answer:?}");
         }
+    }
+
+    fn key(k: egui::Key) -> Vec<egui::Event> {
+        vec![egui::Event::Key { key: k, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() }]
+    }
+
+    fn run_frame(app: &mut App, ctx: &egui::Context, events: Vec<egui::Event>) {
+        let raw = egui::RawInput { screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(1280.0, 800.0))), events, ..Default::default() };
+        let _ = ctx.run(raw, |ctx| app.dialogs_ui(ctx));
+    }
+
+    /// An app with a small record open and a large one asked about.
+    fn open_and_ask(dir: &Path) -> App {
+        let mut app = app(400);
+        app.load_comtrade_path(&record(dir, "small.cfg"));
+        finish(&mut app);
+        app.large.limit = 399;
+        app.load_comtrade_path(&record(dir, "big.cfg"));
+        assert_eq!((app.docs.len(), app.large.asking.len()), (1, 1));
+        app
+    }
+
+    /// The key or letter that answers the save question is not the large record's answer too: it comes up in the same
+    /// frame, unread.
+    #[test]
+    fn the_key_that_answers_the_save_question_does_not_answer_the_next_box() {
+        let _iso = crate::i18n::isolate();
+        let text = |t: &str| vec![egui::Event::Text(t.into())];
+        for (lang, events) in [("uk", key(egui::Key::Escape)), ("uk", text("т")), ("uk", text("н")), ("en", text("y")), ("en", text("n"))] {
+            assert!(crate::i18n::set_language(lang));
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = open_and_ask(dir.path());
+            app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false });
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                run_frame(&mut app, &ctx, vec![]);
+            }
+            let what = format!("{lang} {events:?}");
+            run_frame(&mut app, &ctx, events);
+            assert!(app.setfile.prompt.is_none(), "{what}: the save question is answered");
+            assert_eq!((app.large.asking.len(), app.loading.len()), (1, 0), "{what}: the large one still waits");
+            // Seen, it takes its own keys.
+            run_frame(&mut app, &ctx, vec![]);
+            run_frame(&mut app, &ctx, key(egui::Key::Escape));
+            assert!(app.large.asking.is_empty(), "{what}");
+        }
+    }
+
+    /// The names offer is up while the large question waits for it: Enter and Esc are the offer's.
+    #[test]
+    fn a_waiting_question_leaves_enter_and_esc_to_the_names_offer() {
+        for k in [egui::Key::Enter, egui::Key::Escape] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = open_and_ask(dir.path());
+            let cp = fvb_core::comtrade::Encoding::Cp1251;
+            app.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc: app.docs[0].serial, choice: cp, rows: vec![(cp, "cp1251", "Ua".into())] });
+            let ctx = egui::Context::default();
+            for _ in 0..3 {
+                run_frame(&mut app, &ctx, vec![]);
+            }
+            run_frame(&mut app, &ctx, key(k));
+            assert!(app.dlg.names_offers.is_empty(), "{k:?}: the offer is answered");
+            assert_eq!((app.large.asking.len(), app.loading.len()), (1, 0), "{k:?}");
+        }
+    }
+
+    #[test]
+    fn the_close_button_is_no() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = open_and_ask(dir.path());
+        let ctx = egui::Context::default();
+        for _ in 0..3 {
+            run_frame(&mut app, &ctx, vec![]);
+        }
+        let win = ctx.memory(|m| m.area_rect(egui::Id::new("fv_large_record"))).expect("the box");
+        let at = egui::pos2(win.right() - 18.0, win.top() + 14.0);
+        let button = |pressed| egui::Event::PointerButton { pos: at, button: egui::PointerButton::Primary, pressed, modifiers: Default::default() };
+        run_frame(&mut app, &ctx, vec![egui::Event::PointerMoved(at)]);
+        run_frame(&mut app, &ctx, vec![button(true)]);
+        run_frame(&mut app, &ctx, vec![button(false)]);
+        assert!(app.large.asking.is_empty(), "answered");
+        assert_eq!((app.docs.len(), app.loading.len()), (1, 0), "«Ні»");
     }
 }

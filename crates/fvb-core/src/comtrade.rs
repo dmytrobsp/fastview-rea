@@ -18,7 +18,7 @@ mod write;
 pub use cff::{parse_cff, parse_cff_progress, write_cff, write_cff_numbered, CffRevisionError, CffSections};
 pub use cfg::read_int;
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
-pub use size::{cff_record_size, large_record, record_size, RecordSize, LARGE_RECORD_ANALOG_VALUES};
+pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{fmt_exact, write, write_numbered, Numbers};
 use cfg::{parse_cfg, RateSection};
 use dat::parse_dat;
