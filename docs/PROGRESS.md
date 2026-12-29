@@ -37,7 +37,8 @@ Last rewritten: 2026-12-29 (milestone 0.11.0 open).
 - **0.11.0** ([ledger](milestones/0.11.0.md)): the four diagram windows in one new style without context menus
   (#530–#532, #482), display limits of channels (#533), an added time axis (#357), Ctrl+A and Ctrl+Shift+A (#534), and
   the bugs left after 0.10.1 (#472, #481, #509, #521, #522, #526, #527), #537 (Save after a merge loses the
-  merged channels) and #540 (texts in settings files gain a CR with every save).
+  merged channels), #540 (texts in settings files gain a CR with
+  every save) and #547 (copied channels lose the times past 35 minutes).
 
 ## Next topics
 
