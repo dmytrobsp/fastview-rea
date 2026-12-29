@@ -3,7 +3,10 @@
 //!
 //! The rule: over the periods that hold at least a tenth of the channel's largest RMS, the channel is a wave when the
 //! median share of the fundamental in a period's energy is over 35 %, or when the median period has at least one zero
-//! crossing. With fewer than four samples a period it is a value; an empty channel counts as a wave.
+//! crossing. It is a wave too when it stands on a DC offset: the median share of what is left without the period's mean
+//! is over 4 % of the energy, and the median share of the fundamental in that is over 90 % (a sine no smaller than
+//! about three tenths of its offset; a smaller one counts as a ripple on a DC value). With fewer than four samples a
+//! period it is a value; an empty channel counts as a wave.
 
 use crate::comtrade::Oscillogram;
 
@@ -95,6 +98,9 @@ pub fn of_samples(x: &[f64], periods: &[(usize, usize)]) -> Sort {
     let step = windows.len().div_ceil(ASKED).max(1);
     let mut shares = Vec::new();
     let mut counts = Vec::new();
+    // Without the period's mean: what is left of the energy, and the fundamental's share of it.
+    let mut left = Vec::new();
+    let mut pure = Vec::new();
     let mut table: Vec<(f64, f64)> = Vec::new();
     for &(ms, i, n) in windows.iter().step_by(step) {
         if table.len() != n {
@@ -103,10 +109,17 @@ pub fn of_samples(x: &[f64], periods: &[(usize, usize)]) -> Sort {
         let w = &x[i..i + n];
         let (s, c) = w.iter().zip(&table).fold((0.0, 0.0), |(s, c), (&v, &(sin, cos))| (s + v * sin, c + v * cos));
         let (s, c) = (s * 2.0 / n as f64, c * 2.0 / n as f64);
-        shares.push((s * s + c * c) / 2.0 / ms);
+        let fundamental = (s * s + c * c) / 2.0;
+        shares.push(fundamental / ms);
+        let mean = w.iter().sum::<f64>() / n as f64;
+        let ac = (ms - mean * mean).max(0.0);
+        left.push(ac / ms);
+        // Nothing left but rounding: no fundamental in it.
+        pure.push(if ac > 1e-12 * ms { fundamental / ac } else { 0.0 });
         counts.push(crossings(w) as f64);
     }
-    if median(shares) > 0.35 || median(counts) >= 1.0 {
+    let offset_wave = median(left) > 0.04 && median(pure) > 0.9;
+    if median(shares) > 0.35 || median(counts) >= 1.0 || offset_wave {
         Sort::Wave
     } else {
         Sort::Value

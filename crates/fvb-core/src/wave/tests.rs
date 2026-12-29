@@ -54,7 +54,7 @@ fn harmonic(x: &[f64], n: usize, k: usize) -> Vec<f64> {
         .collect()
 }
 
-/// The 21 signals and an empty one, each with the sort it is.
+/// The 21 signals, an empty one and nine that tell waves on a DC offset from values, each with the sort it is.
 fn signals(fs: usize) -> Vec<(&'static str, Vec<f64>, Sort)> {
     use Sort::{Value, Wave};
     let n = fs / 50;
@@ -77,7 +77,25 @@ fn signals(fs: usize) -> Vec<(&'static str, Vec<f64>, Sort)> {
     let power = sig(fs, |t| if t < 0.3 { -40.0 } else { 25.0 + (2.0 * w * t).sin() * 3.0 });
     let load = sig(fs, |t| (if t < 0.5 { 0.02 } else { 5.0 }) * (w * t).sin() + r.gauss(0.0, 0.004));
     let minus_rms: Vec<f64> = rms(&fault, n).iter().map(|v| -v).collect();
+    let offset = |dc: f64, amplitude: f64| sig(fs, |t| dc + amplitude * (w * t).sin());
+    let offset_fault = sig(fs, |t| 300.0 + if t < 0.2 { 220.0 } else { 90.0 } * (w * t).sin());
+    let half: Vec<f64> = steady.iter().map(|v| v.max(0.0)).collect();
+    let swing = sig(fs, |t| 10.0 + 4.0 * (2.0 * w * t).sin());
+    let decaying = sig(fs, |t| 10.0 + 8.0 * (w * t).sin() * (-t / 0.08).exp());
+    let mut step = sig(fs, |t| (TAU * 45.0 * t).sin());
+    let half_way = step.len() / 2;
+    step[half_way..].iter_mut().for_each(|v| *v *= 5.0);
     vec![
+        ("offset sine 300+220", offset(300.0, 220.0), Wave),
+        ("offset sine 300+100", offset(300.0, 100.0), Wave),
+        // A documented limit: so small a sine on its offset counts as a ripple.
+        ("offset sine 300+50", offset(300.0, 50.0), Value),
+        ("offset sine, a fault", offset_fault, Wave),
+        ("DC with a 5 % ripple at 50 Hz", offset(220.0, 11.0), Value),
+        ("half-wave rectified", half, Wave),
+        ("power swinging at 100 Hz", swing, Value),
+        ("power with a decaying 50 Hz", decaying, Value),
+        ("rms of a fault at 45 Hz", rms(&step, n), Value),
         ("inverted rms", minus_rms, Value),
         ("rms at 45 Hz", rms(&f45, n), Value),
         ("small load then fault", load, Wave),
