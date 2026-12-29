@@ -933,7 +933,7 @@ impl App {
         let ungrown = targets
             .iter()
             .filter_map(|&(t, r)| {
-                let by = self.geo.grown.at(t).filter(|g| g.now > 0.0)?.now;
+                let by = self.geo.grown.at(t).filter(|g| g.now != 0.0)?.now;
                 // It grew towards the documents.
                 Some((t, if self.dock.docks.edge(t) == crate::docking::Edge::Left { r.with_max_x(r.right() - by) } else { r.with_min_x(r.left() + by) }))
             })

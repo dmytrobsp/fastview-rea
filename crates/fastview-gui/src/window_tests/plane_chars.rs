@@ -209,16 +209,25 @@ fn a_group_beside_keeps_its_share_while_the_block_grows() {
 }
 
 /// The documents keep their least width: a pane with little room grows by what there is, the rest comes from the plane;
-/// without room for both the toggle is off.
+/// without room for both the toggle is off. A drag to the room stores nothing, one below it the size less 300.
 #[test]
 fn it_leaves_the_documents_their_least_width() {
-    for (own, grown) in [(360.0, 660.0), (900.0, 1114.0), (1200.0, 1200.0)] {
+    for (own, grown) in [(360.0, 660.0), (900.0, 1114.0), (1200.0, 1114.0)] {
         let mut w = alone(Edge::Right, own);
         toggle(&mut w, C);
         assert_eq!(rect(&w, C).width(), grown, "{own}");
         assert_eq!(w.app.dock.docks[C].extent, Some(own));
-        // The divider follows the pointer there, too.
+        // Wider: no farther than the room, and the pane's own width stays where that is reached already.
+        if grown == 1114.0 {
+            drag_divider(&mut w, C, -40.0);
+            assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (1114.0, Some(own)), "{own}: wider");
+            toggle(&mut w, C);
+            assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (own, Some(own)), "{own}: given back");
+            toggle(&mut w, C);
+        }
+        // Narrower the divider follows the pointer.
         drag_divider(&mut w, C, 120.0);
+        assert!(w.app.dock.docks[C].extent.is_some_and(|e| (e - (grown - 120.0 - 300.0)).abs() <= 1.0), "{own}: {:?}", w.app.dock.docks[C].extent);
         assert!((rect(&w, C).width() - (grown - 120.0)).abs() <= 1.0, "{own}: {}", rect(&w, C).width());
         w.idle(3);
         assert!((rect(&w, C).width() - (grown - 120.0)).abs() <= 1.0, "{own}: it stays");

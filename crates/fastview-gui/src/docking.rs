@@ -252,19 +252,23 @@ impl Growth {
         Growth { want: s(CHARS_W), room }
     }
 
-    /// The size shown for the size `base`.
+    /// The size shown for the size `base`: that much more, at most the room.
     pub fn total(&self, base: f32) -> f32 {
-        base.max((base + self.want).min(self.room))
+        if self.want == 0.0 {
+            return base;
+        }
+        (base + self.want).min(self.room)
     }
 
-    /// The base after a drag of the divider that gives the group `size` in all; it was `base`. [`Self::total`] of it is
-    /// `size` again, except that the plane keeps its least width beside a panel of the full one, so a group pulled
-    /// narrower stops there.
+    /// The base after a drag of the divider that gives the group `size` in all; it was `base`. Below the room it is the
+    /// size less the whole growth, so that [`Self::total`] shows that size again; a group pulled narrower stops where the
+    /// plane has its least width beside the panel. At the room the divider stops, and the base stays what it was: the size
+    /// with the growth in it is never the base.
     pub fn dragged(&self, size: f32, base: f32) -> f32 {
-        if self.want == 0.0 || size > self.room {
+        if self.want == 0.0 {
             return size;
         }
-        if size == self.total(base) {
+        if size >= self.room || size == self.total(base) {
             return base;
         }
         let least = crate::dpi::s(PLANE_LEAST_W).min(self.room - self.want).min(base);
