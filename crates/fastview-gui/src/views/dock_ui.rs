@@ -533,19 +533,17 @@ impl App {
         }
     }
 
-    /// A vector diagram's window: the toolbar on the right and the diagram.
+    /// A vector diagram's window ([`App::vector_pane`]) in its border; an outside window has the system's, and a line
+    /// under its title bar.
     fn vector_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
-        self.pane_toolbar(ui, p);
-        egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
-            self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-            self.vector_ui(ui, p);
-            self.pane_drop(ui, ui.max_rect(), p);
-            // A white column before the toolbar, as the plane's.
-            let m = ui.max_rect();
-            let w = egui::Rect::from_min_max(m.min - egui::vec2(1.0, 1.0), m.max + egui::vec2(2.0, 1.0));
-            ui.painter().px_vline(w.right() - 1.0, w.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));
-            window_border(ui, w.with_max_x(w.right() - 1.0), [true; 4]);
-        });
+        let outer = ui.available_rect_before_wrap();
+        let sides = self.outside.drawing.is_none();
+        let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
+        let content = self.vector_pane(&mut child, p);
+        ui.advance_cursor_after_rect(outer);
+        self.pane_drop(ui, content, p);
+        window_border(ui, outer, [true, sides, sides, sides]);
     }
 
     /// A circle or differential diagram's window: the toolbar on the right, the property grid and the plane. Returns

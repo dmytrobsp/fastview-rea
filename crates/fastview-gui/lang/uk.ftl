@@ -933,8 +933,6 @@ diag-reload = Перезавантажити бази характеристик
 
 diag-abs-angle = Абсолютний кут
 
-diag-angle-ref = Відлік кутів
-
 diag-dir-only = Лише напрямок
 
 diag-settings = Налаштування
@@ -944,10 +942,28 @@ diag-settings = Налаштування
 diag-visors = Візири
 diag-visors-record = Візири запису
 
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Відлік: IA»).
+dw-channels-tip = Що показано; список лишається відкритим, поки ставите галочки
+dw-angle = Відлік
+dw-angle-tip = Абсолютний кут або канал, від якого рахуються кути
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = абсолютний
+dw-visor = Візир
+dw-visor-tip = За яким візиром читаються вектори
+# The choice in the label of the drop-down above: the record's own visor.
+dw-visor-record = запису
+dw-values = Значення
+dw-values-tip = Діючі значення та кути в таблицях
+dw-names = Назви
+dw-names-tip = Назви каналів на кінцях стрілок
+dw-direction-tip = Усі стрілки однакової довжини, до краю кола
+# The tables of the vector diagram.
+dw-currents = Струми
+dw-voltages = Напруги
+
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Налаштування каналів
-
-dtool-dir-only = Відображати на діаграмі лише напрямок
 
 dtool-reset = Відображати характеристики повернення
 

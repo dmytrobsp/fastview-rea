@@ -931,8 +931,6 @@ diag-reload = Reload the characteristic databases
 
 diag-abs-angle = Absolute angle
 
-diag-angle-ref = Angle reference
-
 diag-dir-only = Direction only
 
 diag-settings = Settings
@@ -942,10 +940,28 @@ diag-settings = Settings
 diag-visors = Visors
 diag-visors-record = Record's visors
 
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Angles from: IA»).
+dw-channels-tip = What is shown; the list stays open while you tick
+dw-angle = Angles from
+dw-angle-tip = Absolute angles, or the channel the angles are counted from
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = absolute
+dw-visor = Visor
+dw-visor-tip = The visor the vectors are read at
+# The choice in the label of the drop-down above: the record's own visor.
+dw-visor-record = the record's
+dw-values = Values
+dw-values-tip = RMS values and angles in the tables
+dw-names = Names
+dw-names-tip = The channels' names at the arrows' tips
+dw-direction-tip = Every arrow as long as the circle's radius
+# The tables of the vector diagram.
+dw-currents = Currents
+dw-voltages = Voltages
+
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup
-
-dtool-dir-only = Show only the direction on the diagram
 
 dtool-reset = Show the reset characteristics
 

@@ -700,7 +700,9 @@ impl App {
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
-        let rect = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        let canvas = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        // A window with its tables beside the diagram: as large as both.
+        let rect = self.insts.get(pane).and_then(|i| i.content).unwrap_or(canvas);
         let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.geo.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
     }

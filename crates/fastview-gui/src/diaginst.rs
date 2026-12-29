@@ -90,6 +90,9 @@ pub struct DiagramInst {
     /// The pane's toolbar as last drawn: a wheel over a plane's reaches the plane (the pane passes every wheel turn on
     /// to its diagram; the toolbar has no wheel handling of its own, so its wheel goes to the pane).
     pub toolbar: Option<Rect>,
+    /// All its window shows under the toolbar, as last drawn: the copied picture is that large
+    /// ([`App::diagram_picture`]). None for a window that is its diagram alone (`FrameGeo::pane_canvas`).
+    pub content: Option<Rect>,
     /// The world rectangle the plane showed last frame; open polypoints are closed against it
     /// (`fvb_core::geom::evaluate_in_view`).
     pub char_view: Option<fvb_core::geom::View>,
@@ -116,7 +119,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
     }
 }
 
@@ -917,7 +920,7 @@ mod tests {
         let ctx = egui::Context::default();
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() };
         let out = ctx.run(raw, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, p));
+            egui::CentralPanel::default().show(ctx, |ui| app.vector_page(ui, p));
         });
         let names: Vec<String> = app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
         let mut seen: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).filter(|t| names.contains(t)).collect();
@@ -1207,7 +1210,7 @@ mod tests {
         assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
-        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO) });
+        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
         app.remove_diagram(c3);
         assert!(app.diag.menu.is_none());
     }
@@ -1566,7 +1569,7 @@ mod tests {
             let ctx = egui::Context::default();
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(500.0, 500.0))), ..Default::default() };
             let out = ctx.run(raw, |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.vector_ui(ui, p));
+                egui::CentralPanel::default().show(ctx, |ui| app.vector_page(ui, p));
             });
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(_))).count()
         };
