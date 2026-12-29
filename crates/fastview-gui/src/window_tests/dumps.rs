@@ -140,14 +140,13 @@ fn window_dump() {
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
         app.slots.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
     }
-    // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the frequency one,
-    // or `FV_WINDOW_MENU_PANE=circle|diff`.
+    // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the circle one,
+    // or `FV_WINDOW_MENU_PANE=diff`.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
         let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
         let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
-            "circle" => (PaneId::CIRCLE, 9),
             "diff" => (PaneId::DIFFERENTIAL, 8),
-            _ => (PaneId::FREQUENCY, 4),
+            _ => (PaneId::CIRCLE, 9),
         };
         app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
         if let Some(m) = app.diag.menu.as_mut() {
@@ -256,10 +255,6 @@ fn window_dump() {
     // `FV_WINDOW_STATE=about`: «Про програму».
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
         app.slots.show_about = true;
-    }
-    // `FV_WINDOW_STATE=freqdlg`: the frequency diagram's settings.
-    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
-        app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
     }
     // `FV_WINDOW_STATE=alert`: the different-units message over the window.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
@@ -683,6 +678,98 @@ fn diagram_window_dump() {
             dpi::set(96);
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
+/// `FV_DIAGRAM_DUMP=<folder>`: the frequency diagram's window (#531) as [`diagram_window_dump`] has the vector diagram's:
+/// `freq-<state>-<pct>.png`.
+#[test]
+fn frequency_window_dump() {
+    use diagram::{DiagCmd, FreqValues};
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    let Ok(dir) = std::env::var("FV_DIAGRAM_DUMP") else { return };
+    let only = std::env::var("FV_DIAGRAM_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy)]
+    enum At {
+        Own(f32, f32),
+        Docked(Edge, f32),
+    }
+    /// A state: its name, the place, how many currents and voltages, the list open, the commands run before.
+    type State = (&'static str, At, (usize, usize), Option<ListId>, &'static [DiagCmd]);
+    let window = At::Own(1080.0, 680.0);
+    let (right, bottom) = (At::Docked(Edge::Right, 360.0), At::Docked(Edge::Bottom, 200.0));
+    let states: [State; 22] = [
+        ("window-6", window, (3, 3), None, &[]),
+        ("window-6-absolute", window, (3, 3), None, &[DiagCmd::FreqValues(FreqValues::OfRms), DiagCmd::FreqValues(FreqValues::Absolute)]),
+        ("window-1", window, (1, 0), None, &[]),
+        ("window-24", window, (12, 12), None, &[]),
+        ("window-3-periods", window, (3, 3), None, &[DiagCmd::FreqPeriods(3), DiagCmd::FreqHarmonics(30)]),
+        ("window-many-harmonics", window, (3, 3), None, &[DiagCmd::FreqPeriods(10), DiagCmd::FreqHarmonics(100)]),
+        ("window-list-channels", window, (12, 12), Some(ListId::Channels), &[]),
+        ("window-list-visor", window, (3, 3), Some(ListId::Visor), &[]),
+        ("window-list-values", window, (3, 3), Some(ListId::Values), &[]),
+        ("window-empty", window, (0, 0), None, &[]),
+        ("window-hidden", window, (3, 3), None, &[DiagCmd::ShowAll(false)]),
+        ("window-narrow", At::Own(420.0, 600.0), (12, 12), None, &[]),
+        ("window-small", At::Own(200.0, 260.0), (3, 3), None, &[]),
+        ("docked-6", right, (3, 3), None, &[]),
+        ("docked-24", right, (12, 12), None, &[]),
+        ("docked-list-channels", right, (12, 12), Some(ListId::Channels), &[]),
+        ("docked-list-visor", right, (3, 3), Some(ListId::Visor), &[]),
+        ("docked-list-values", right, (3, 3), Some(ListId::Values), &[]),
+        ("docked-bottom-6", bottom, (3, 3), None, &[]),
+        ("docked-bottom-24", bottom, (12, 12), None, &[]),
+        ("docked-bottom-list", bottom, (12, 12), Some(ListId::Channels), &[]),
+        ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 3), None, &[]),
+    ];
+    let fonts = app_fonts();
+    let p = PaneId::FREQUENCY;
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, at, (i, u), list, cmds) in states.iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if i + u == 0 { App::new() } else { testkit::spectrum_app(&testkit::phasor_chans(*i, *u), 50) };
+            app.chrome.own_caption = true;
+            app.track_settings();
+            for q in [PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::VECTOR] {
+                app.panes.set(q, false);
+            }
+            app.panes.set(p, true);
+            if let Some(d) = app.active_doc_mut() {
+                d.v_shown = [true; 3];
+            }
+            for c in cmds.iter() {
+                app.diag_cmd(p, c.clone(), Pos2::ZERO);
+            }
+            if let Some(id) = list {
+                app.open_diag_menu(p, diagram_ui::MenuKind::List(*id), Pos2::ZERO);
+            }
+            let size = match at {
+                At::Own(w, h) => Vec2::new(dpi::s(*w), dpi::s(*h)),
+                At::Docked(edge, deep) => {
+                    app.dock.docks[p].spot = Spot::Edge { edge: *edge, outer: true };
+                    app.dock.docks[p].extent = Some(dpi::s(*deep));
+                    Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                }
+            };
+            let passes: Vec<Vec<egui::Event>> = vec![vec![]; 6];
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| match at {
+                At::Own(..) => {
+                    app.outside.drawing = Some(p);
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.frequency_pane(ui, p));
+                    app.diagram_popup(ctx);
+                    app.outside.drawing = None;
+                }
+                At::Docked(..) => app.frame_ui(ctx),
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("freq-{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
         }
     }
 }

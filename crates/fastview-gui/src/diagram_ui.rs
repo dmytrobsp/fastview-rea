@@ -1,12 +1,11 @@
 //! The diagram windows painted and driven: the circle / differential plane
 //! (grid, characteristics, loci, legend, readout), the vector diagram,
 //! the frequency diagram, the vertical pane toolbars,
-//! the context menus, the pair dialog and the
-//! frequency settings dialog. Painted with egui's painter: no free pan,
+//! the context menus and the pair dialog. Painted with egui's painter: no free pan,
 //! box zoom or egui legend — only the plane's own (z, ox, oy) model.
 //!
-//! Each diagram has a paint for the screen (`diagwin`'s `vector_pane`, `plane_ui`,
-//! `frequency_ui`: painted and driven) and one for the
+//! Each diagram has a paint for the screen (`diagwin`'s `vector_pane` and `frequency_pane`, `plane_ui`:
+//! painted and driven) and one for the
 //! page (`vector_page`, `plane_page`, `frequency_page`: the printed page and the copied picture, no input). They share
 //! a painter while they look alike; a window that gets a look of its own leaves the shared painter to the page.
 
@@ -279,49 +278,24 @@ pub struct PairDialog {
     pub list_focus: bool,
 }
 
-/// The frequency settings dialog («Налаштування частотної діаграми»).
-#[derive(Debug, Clone, PartialEq)]
-pub struct FreqDialog {
-    /// The pane that opened it.
-    pub pane: PaneId,
-    pub percent: bool,
-    pub use_rms: bool,
-    /// The two int edits as typed (harmonics, periods).
-    pub harmonics: String,
-    pub periods: String,
-    /// The field a refused OK left the focus in (0 periods, 1 harmonics).
-    pub fail: Option<u8>,
-    /// The enable state of the two «Нормалізація» radios:
-    /// the dialog opens with them disabled in absolute mode; every
-    /// click sets them — and their group frame, which
-    /// looks the same either way — from the percent radio's check.
-    pub radios_on: bool,
+/// The largest numbers a frequency diagram takes (the least is 1): N div (R div trunc f) periods and trunc(R / f · 0.5)
+/// harmonics a period — N the record's samples, R its sample rate, f the network frequency.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct FreqLimits {
+    pub periods: usize,
+    per_period: usize,
 }
 
-/// The frequency settings dialog's exchange on OK: the periods an int in
-/// [1, N div (R div trunc f)], then the harmonics an int in [1,
-/// trunc(R/f · 0.5) · periods] — N the record's samples, R its sample rate, f
-/// the network frequency; the first failure shows its message
-/// (`diag-error-int` / `diag-error-int-range`) and the dialog stays.
-#[cfg(test)]
-pub fn freq_dialog_exchange(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), String> {
-    freq_exchange_field(periods, harmonics, n, r, f).map_err(|e| e.1)
-}
+impl FreqLimits {
+    pub fn of(n: usize, r: f64, f: f64) -> FreqLimits {
+        let a_period = (r as u32).checked_div(f as u32).filter(|&s| s > 0).unwrap_or(1);
+        FreqLimits { periods: (n as u32 / a_period).max(1) as usize, per_period: ((r / f * 0.5) as i32).max(0) as usize }
+    }
 
-/// [`freq_dialog_exchange`] with the failing field (0 periods, 1 harmonics).
-pub fn freq_exchange_field(periods: &str, harmonics: &str, n: usize, r: f64, f: f64) -> Result<(usize, usize), (u8, String)> {
-    let int = |s: &str| crate::dialogs::parse_int_field(s).ok_or_else(|| tr("diag-error-int"));
-    let range = |v: i32, max: i64| {
-        if v < 1 || i64::from(v) > max {
-            Err(tr_args("diag-error-int-range", &[("max", max.into())]))
-        } else {
-            Ok(v as usize)
-        }
-    };
-    let spp = (r as u32).checked_div(f as u32).filter(|&s| s > 0).unwrap_or(1);
-    let p = int(periods).and_then(|v| range(v, (n as u32 / spp) as i64)).map_err(|m| (0u8, m))?;
-    let h = int(harmonics).and_then(|v| range(v, i64::from((r / f * 0.5) as i32) * p as i64)).map_err(|m| (1u8, m))?;
-    Ok((p, h))
+    /// The most harmonics of a window of `periods` periods.
+    pub fn harmonics(&self, periods: usize) -> usize {
+        self.per_period.saturating_mul(periods).max(1)
+    }
 }
 
 /// The diagram windows' menus and dialogs (each diagram's own state is its [`crate::diaginst::DiagramInst`]).
@@ -332,7 +306,6 @@ pub struct DiagState {
     /// A press that dismissed a menu is swallowed until the buttons are up.
     pub menu_eat: bool,
     pub pair_dlg: Option<PairDialog>,
-    pub freq_dlg: Option<FreqDialog>,
 }
 
 const MENU_ID: &str = "fv_diag_menu";
@@ -1540,7 +1513,8 @@ impl App {
                 dg::circle_channels_menu(sh.is_some(), &self.menu_chans(pane), n, &pairs)
             }
             Window::Diff => dg::diff_channels_menu(sh.is_some(), &sh.map(|s| s.dif_pairs().to_vec()).unwrap_or_default()),
-            _ => dg::simple_channels_menu(&self.menu_chans(pane)),
+            // Theirs is a list ([`App::channel_list`]).
+            Window::Vector | Window::Freq => Vec::new(),
         }
     }
 
@@ -1627,9 +1601,8 @@ impl App {
                         let (between, reset, readout) = self.plane_opts(m.pane);
                         dg::plane_menu(diff, self.channels_entries(m.pane), reset, between, readout)
                     }
-                    // The vector diagram has no context menu.
-                    Window::Vector => return Vec::new(),
-                    Window::Freq => dg::freq_menu(self.channels_entries(m.pane)),
+                    // The windows in the new style have no context menu.
+                    Window::Vector | Window::Freq => return Vec::new(),
                 };
                 // The visor choice (#156, decision 16) ends every diagram's menu.
                 v.push(Entry::Sep);
@@ -1657,7 +1630,7 @@ impl App {
             }
             DiagCmd::AngleRef(_) | DiagCmd::ShowValues | DiagCmd::DirectionOnly => self.vector_cmd(pane, cmd),
             DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
-            DiagCmd::FreqSettings => self.freq_cmd(pane, cmd),
+            DiagCmd::FreqValues(_) | DiagCmd::FreqPeriods(_) | DiagCmd::FreqHarmonics(_) => self.freq_cmd(pane, cmd),
         }
     }
 
@@ -1737,17 +1710,17 @@ impl App {
 
     /// A frequency diagram's own command.
     fn freq_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
-        if cmd == DiagCmd::FreqSettings {
-            let o = self.opts(pane);
-            self.diag.freq_dlg = Some(FreqDialog {
-                pane,
-                percent: o.freq_percent,
-                use_rms: o.freq_use_rms,
-                harmonics: o.freq_harmonics.to_string(),
-                periods: o.freq_periods.to_string(),
-                fail: None,
-                radios_on: o.freq_percent,
-            })
+        let limits = self.freq_limits();
+        let o = self.opts_mut(pane);
+        match cmd {
+            DiagCmd::FreqValues(v) => v.set(o),
+            DiagCmd::FreqPeriods(n) => {
+                o.freq_periods = n.clamp(1, limits.periods);
+                // Fewer periods have fewer harmonics.
+                o.freq_harmonics = o.freq_harmonics.min(limits.harmonics(o.freq_periods));
+            }
+            DiagCmd::FreqHarmonics(n) => o.freq_harmonics = n.clamp(1, limits.harmonics(o.freq_periods)),
+            _ => {}
         }
     }
 
@@ -1865,7 +1838,6 @@ impl App {
             self.diagram_popup(ctx);
         }
         self.pair_dialog_ui(ctx);
-        self.freq_dialog_ui(ctx);
     }
 
     /// The open diagram menu in the window whose pass `ctx` runs, and the press that closed one swallowed until
@@ -1904,6 +1876,7 @@ impl App {
     fn diag_list(&self, pane: PaneId, id: crate::diagwin::ListId) -> crate::diagwin::droplist::List<DiagCmd> {
         match pane.kind {
             Pane::Vector => self.vector_list(pane, id),
+            Pane::Frequency => self.frequency_list(pane, id),
             // The other diagrams have their menus still.
             _ => crate::diagwin::droplist::List { fixed: Vec::new(), rows: Vec::new(), stay: false },
         }
@@ -1912,12 +1885,6 @@ impl App {
     /// Right-click / wheel bookkeeping shared by the windows: opens the
     /// whole menu of `pane` on a right click unless a press is being swallowed.
     fn window_menu_click(&mut self, resp: &egui::Response, pane: PaneId) {
-        let w = Window::of(pane.kind);
-        // The frequency window shows
-        // no menu without a document.
-        if w == Window::Freq && self.active_doc().is_none() {
-            return;
-        }
         if resp.secondary_clicked() && !self.diag.menu_eat {
             // A menu open when this click's press came closes on it and swallows it, as when the press has a pass of
             // its own (#156: an outside window's press and release often share one): not replaced.
@@ -2251,17 +2218,7 @@ impl App {
         Some((f, view))
     }
 
-    // ---- vector and frequency diagrams ----
-
-    /// Opens the vector or the frequency diagram `pane` on the screen: its place, the white under it and its menu.
-    fn open_sheet(&mut self, ui: &mut egui::Ui, pane: PaneId) -> Sheet {
-        let full = ui.available_rect_before_wrap();
-        let resp = ui.allocate_rect(full, egui::Sense::click());
-        let painter = ui.painter_at(full);
-        painter.rect_filled(full, 0.0, Color32::WHITE);
-        self.window_menu_click(&resp, pane);
-        Sheet { avail: full, full, painter }
-    }
+    // ---- the vector and the frequency diagram's page ----
 
     /// The vector diagram `pane` on its printed page and in its copied picture.
     pub fn vector_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
@@ -2311,17 +2268,7 @@ impl App {
     /// slots each; bars normalised to the channel's largest bin (bin 0 included), labels in percent of the fundamental (or
     /// RMS) or absolute. Geometry in device pixels at the print scale `s`.
     pub fn frequency_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        self.frequency_paint(&Sheet::page(ui), pane);
-    }
-
-    /// The frequency diagram on the screen.
-    pub fn frequency_ui(&mut self, ui: &mut egui::Ui, pane: PaneId) {
-        let sheet = self.open_sheet(ui, pane);
-        self.frequency_paint(&sheet, pane);
-    }
-
-    fn frequency_paint(&mut self, sheet: &Sheet, pane: PaneId) {
-        let Sheet { full, ref painter, .. } = *sheet;
+        let Sheet { full, ref painter, .. } = Sheet::page(ui);
         let _ = self.choice_mut(pane);
         let Some(r) = self.freq_reading(pane) else { return };
         let (n, k_max) = (r.chans.len(), r.k_max);
@@ -2488,82 +2435,6 @@ impl App {
                 d.rx_pairs = dlg.pairs;
             }
             d.set.modified = true;
-        }
-    }
-
-    /// The frequency settings dialog («Налаштування частотної діаграми»); the
-    /// normalisation radios are disabled with absolute values.
-    fn freq_dialog_ui(&mut self, ctx: &egui::Context) {
-        let Some(mut dlg) = self.diag.freq_dlg.take() else { return };
-        // After the message box: the failing field, its text selected.
-        let focus = dlg.fail.filter(|_| self.dlg.alerts.is_empty());
-        if focus.is_some() {
-            dlg.fail = None;
-        }
-        let mut done: Option<bool> = None;
-        crate::dialogs::dlg(ctx, tr("freq-title")).margin(0.0).collapsible(false).resizable(false).show(ctx, |ui| {
-            use crate::dialogs::{dlu, win_button, win_edit, win_group, win_label_fit, win_radio_en};
-            // The 226 × 222 DLU template (339 × 361 px). The dialog opens
-            // with the first edit focused, its text selected.
-            let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(226, 222), egui::Sense::hover());
-            let first = ui.memory(|m| m.focused().is_none());
-            win_group(ui, dlu(client, 12, 12, 204, 54), &tr("freq-group-calc"));
-            win_label_fit(ui, dlu(client, 24, 30, 121, 8), &tr("freq-periods"), true, true);
-            win_edit(ui, dlu(client, 150, 30, 42, 12), egui::Id::new("fv_freq_periods"), &mut dlg.periods, focus == Some(0) || (first && focus.is_none()));
-            win_label_fit(ui, dlu(client, 25, 50, 120, 8), &tr("freq-harmonics"), true, true);
-            win_edit(ui, dlu(client, 150, 48, 42, 12), egui::Id::new("fv_freq_harmonics"), &mut dlg.harmonics, focus == Some(1));
-            let mut clicked = false;
-            win_group(ui, dlu(client, 12, 72, 204, 54), &tr("freq-group-values"));
-            if win_radio_en(ui, dlu(client, 24, 88, 95, 12), &tr("freq-absolute"), !dlg.percent, true) {
-                dlg.percent = false;
-                clicked = true;
-            }
-            if win_radio_en(ui, dlu(client, 24, 106, 178, 12), &tr("freq-percent"), dlg.percent, true) {
-                dlg.percent = true;
-                clicked = true;
-            }
-            win_group(ui, dlu(client, 12, 132, 204, 60), &tr("freq-group-norm"));
-            if win_radio_en(ui, dlu(client, 24, 150, 126, 12), &tr("freq-by-fundamental"), !dlg.use_rms, dlg.radios_on) {
-                dlg.use_rms = false;
-                clicked = true;
-            }
-            if win_radio_en(ui, dlu(client, 24, 168, 150, 12), &tr("freq-by-rms"), dlg.use_rms, dlg.radios_on) {
-                dlg.use_rms = true;
-                clicked = true;
-            }
-            if win_button(ui, dlu(client, 114, 200, 50, 14), &tr("btn-ok"), true).clicked() {
-                done = Some(true);
-                clicked = true;
-            }
-            if win_button(ui, dlu(client, 168, 200, 50, 14), &tr("btn-cancel"), false).clicked() {
-                done = Some(false);
-            }
-            if clicked {
-                dlg.radios_on = dlg.percent;
-            }
-        });
-        let done = done.or_else(|| self.dialog_keys(ctx));
-        match done {
-            None => self.diag.freq_dlg = Some(dlg),
-            Some(false) => {}
-            Some(true) => self.apply_freq_dialog(dlg),
-        }
-    }
-
-    /// OK of the frequency settings dialog: the fields' values taken, or the message with the
-    /// dialog kept.
-    pub(crate) fn apply_freq_dialog(&mut self, mut dlg: FreqDialog) {
-        let (n, r, f) = self.active_doc().map_or((usize::MAX, 0.0, 50.0), |d| (d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq));
-        match freq_exchange_field(&dlg.periods, &dlg.harmonics, n, r, f) {
-            Ok((p, h)) => {
-                let o = self.opts_mut(dlg.pane);
-                (o.freq_percent, o.freq_use_rms, o.freq_periods, o.freq_harmonics) = (dlg.percent, dlg.use_rms, p, h);
-            }
-            Err((field, m)) => {
-                self.dlg.push_alert(m);
-                dlg.fail = Some(field);
-                self.diag.freq_dlg = Some(dlg);
-            }
         }
     }
 }
@@ -2870,7 +2741,7 @@ fn scrollbar(ui: &mut egui::Ui, track: Rect, horizontal: bool, pos: i32, page: i
     None
 }
 
-/// The place a vector or frequency diagram paints in ([`App::open_sheet`], [`Sheet::page`]).
+/// The place the page of a vector or a frequency diagram paints in ([`Sheet::page`]).
 struct Sheet {
     /// The pane's, or on a real print the whole sheet's.
     avail: Rect,
@@ -2910,14 +2781,6 @@ impl Phasor {
     /// Drawn on the currents' scale, not the voltages'.
     pub fn is_current(&self) -> bool {
         self.unit == "A"
-    }
-}
-
-#[cfg(test)]
-impl Phasor {
-    /// One of `unit` with the value `v`.
-    pub fn sample(unit: &str, v: f64) -> Phasor {
-        Phasor { name: "x".into(), unit: unit.into(), z: Complex64::new(v, 0.0), color: Color32::BLACK, shown: fvb_core::units::Shown::file(unit, false) }
     }
 }
 
@@ -3542,9 +3405,9 @@ mod tests {
     use crate::app::Command;
     use crate::testkit::{self, demo_app, event, Harness};
 
-    /// The visor choices of `pane`, from the vector diagram's «Візир» list or the others' «Візири» submenu.
+    /// The visor choices of `pane`, from the vector or the frequency diagram's «Візир» list or the others' «Візири» submenu.
     fn visor_labels(app: &App, pane: PaneId) -> Vec<(String, bool)> {
-        if pane.kind == Pane::Vector {
+        if matches!(pane.kind, Pane::Vector | Pane::Frequency) {
             let l = app.visor_list(pane);
             return l.fixed.into_iter().chain(l.rows).map(|r| (r.text, r.mark == crate::diagwin::droplist::Mark::Radio(true))).collect();
         }
@@ -3557,8 +3420,8 @@ mod tests {
             .collect()
     }
 
-    /// Decision 16: a diagram's context menu ends with a «Візири» submenu (the vector diagram, which has no menu, has a
-    /// «Візир» list): the record's visors (the default, marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
+    /// Decision 16: a diagram's context menu ends with a «Візири» submenu (the vector and the frequency diagram, which have no menu,
+    /// have a «Візир» list): the record's visors (the default, marked), then the record's visors that exist (vector, frequency) or the pairs of them (circle, differential),
     /// in uk and en; a choice is the diagram's own and does not touch the others.
     #[test]
     fn the_menu_or_the_list_chooses_the_visors_a_diagram_reads() {
@@ -3568,7 +3431,7 @@ mod tests {
             let mut app = demo_app();
             let copy = app.add_copy(Pane::Vector);
             // The menu is the last entry of the full menu of every diagram that has one.
-            for pane in [PaneId::FREQUENCY, PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            for pane in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
                 let m = OpenMenu { pane, kind: MenuKind::Full, pm: PopMenu::new(1, Pos2::ZERO), button: None };
                 match app.menu_entries(&m).last() {
                     Some(Entry::Sub { label, .. }) => assert_eq!(label, sub, "{lang} {pane:?}"),
@@ -3816,7 +3679,7 @@ mod tests {
         d.main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_page(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.iter().any(|t| t == "100"), "the fundamental reads 100: {texts:?}");
@@ -3849,7 +3712,7 @@ mod tests {
         app.active_doc_mut().unwrap().main_cursor = pos;
         let ctx = egui::Context::default();
         let out = ctx.run(egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 500.0))), ..Default::default() }, |ctx| {
-            egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
+            egui::CentralPanel::default().show(ctx, |ui| app.frequency_page(ui, PaneId::FREQUENCY));
         });
         let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         assert!(texts.contains(&name), "the pasted lane's legend entry {name:?}: {texts:?}");
@@ -3940,7 +3803,7 @@ mod tests {
         let mut texts = Vec::new();
         for _ in 0..2 {
             let out = ctx.run(raw(), |ctx| {
-                egui::CentralPanel::default().show(ctx, |ui| app.frequency_ui(ui, PaneId::FREQUENCY));
+                egui::CentralPanel::default().show(ctx, |ui| app.frequency_page(ui, PaneId::FREQUENCY));
             });
             texts = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
         }
@@ -4837,38 +4700,42 @@ mod tests {
         assert_eq!(d.stat_rms(0, i).to_bits(), rms_at(&want, i, n).to_bits());
     }
 
+    /// The commands of the frequency diagram's toolbar: the numbers kept in the record's limits, the harmonics following
+    /// fewer periods down (and not up again), the norm of the percents kept through absolute values.
     #[test]
-    fn frequency_settings_dialog_edits_a_copy_until_ok() {
-        let mut h = H::new(PaneId::VECTOR);
-        assert!(h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "percent is the default");
-        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
-        h.app.diag.freq_dlg.as_mut().unwrap().percent = false;
-        h.frame(vec![]);
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "not applied before OK");
-        let dlg = h.app.diag.freq_dlg.take().unwrap();
-        h.app.apply_freq_dialog(FreqDialog { periods: "0".into(), ..dlg });
-        let o = &h.app.active_doc().unwrap().osc;
-        let max = o.sample_count() / (o.rate_r as usize / o.line_freq as usize);
-        assert_eq!(h.app.dlg.alerts.front().map(|a| a.0.as_str()), Some(format!("Введіть ціле число від 1 до {max}.").as_str()), "the record's whole periods");
-        assert!(h.app.diag.freq_dlg.is_some() && h.app.insts[PaneId::FREQUENCY].opts.freq_percent, "kept, nothing applied");
-        let dlg = h.app.diag.freq_dlg.take().unwrap();
-        h.app.apply_freq_dialog(FreqDialog { periods: "2".into(), harmonics: "20".into(), ..dlg });
-        assert!(!h.app.insts[PaneId::FREQUENCY].opts.freq_percent);
-        assert_eq!((h.app.insts[PaneId::FREQUENCY].opts.freq_periods, h.app.insts[PaneId::FREQUENCY].opts.freq_harmonics), (2, 20));
-        // Opened in absolute mode: the two radios greyed.
-        h.app.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO);
-        assert!(!h.app.diag.freq_dlg.as_ref().unwrap().radios_on);
+    fn the_frequency_numbers_keep_their_limits() {
+        use crate::diagram::FreqValues::{Absolute, OfH1, OfRms};
+        let mut app = testkit::spectrum_app(&testkit::phasor_chans(1, 1), 50);
+        let mut run = |cmd: DiagCmd| {
+            app.diag_cmd(PaneId::FREQUENCY, cmd, Pos2::ZERO);
+            let o = app.opts(PaneId::FREQUENCY);
+            (o.freq_periods, o.freq_harmonics, o.freq_percent, o.freq_use_rms)
+        };
+        // 1000 samples, 20 a period: 50 periods, 10 harmonics a period.
+        assert_eq!(run(DiagCmd::FreqHarmonics(99)), (1, 10, true, false));
+        assert_eq!(run(DiagCmd::FreqPeriods(3)), (3, 10, true, false));
+        assert_eq!(run(DiagCmd::FreqHarmonics(25)), (3, 25, true, false));
+        assert_eq!(run(DiagCmd::FreqPeriods(2)), (2, 20, true, false), "the harmonics follow down");
+        assert_eq!(run(DiagCmd::FreqPeriods(60)), (50, 20, true, false), "and stay");
+        assert_eq!(run(DiagCmd::FreqPeriods(0)), (1, 10, true, false));
+        assert_eq!(run(DiagCmd::FreqHarmonics(0)), (1, 1, true, false));
+        assert_eq!(run(DiagCmd::FreqValues(OfRms)), (1, 1, true, true));
+        assert_eq!(run(DiagCmd::FreqValues(Absolute)), (1, 1, false, true), "the norm stays");
+        assert_eq!(run(DiagCmd::FreqValues(OfH1)), (1, 1, true, false));
     }
 
-    /// The frequency dialog's checks: a scanf-style int parse, then the two ranges.
+    /// N div (R div trunc f) periods, trunc(R / f / 2) harmonics a period; one of each at least.
     #[test]
-    fn frequency_dialog_exchange_checks_both_fields() {
-        assert_eq!(freq_dialog_exchange(" 3 ", "+30", 1000, 1000.0, 50.0), Ok((3, 30)));
-        assert_eq!(freq_dialog_exchange("2.5", "1", 1000, 1000.0, 50.0), Ok((2, 1)), "scanf %d stops at the point");
-        assert_eq!(freq_dialog_exchange(".5", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()));
-        assert_eq!(freq_dialog_exchange("51", "1", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 50.".into()));
-        assert_eq!(freq_dialog_exchange("2", "21", 1000, 1000.0, 50.0), Err("Введіть ціле число від 1 до 20.".into()), "trunc(10) × 2 periods");
-        assert_eq!(freq_dialog_exchange("x", "x", 1000, 1000.0, 50.0), Err("Введіть ціле число.".into()), "the first failure");
+    fn the_frequency_limits_follow_the_record() {
+        let l = FreqLimits::of(1000, 1000.0, 50.0);
+        assert_eq!((l.periods, l.harmonics(1), l.harmonics(2)), (50, 10, 20));
+        let l = FreqLimits::of(1000, 1250.0, 60.0);
+        assert_eq!((l.periods, l.harmonics(1), l.harmonics(3)), (50, 10, 30), "1250 div 60 = 20 a period, trunc(10.4) harmonics");
+        let l = FreqLimits::of(10, 1000.0, 50.0);
+        assert_eq!(l.periods, 1, "less than a period");
+        let l = FreqLimits::of(10, 50.0, 50.0);
+        assert_eq!(l.harmonics(4), 1, "a sample a period has none");
+        assert!(FreqLimits::of(10, 1000.0, 0.0).harmonics(usize::MAX) >= 1, "no network frequency");
     }
 
     /// Records whose units carry SI prefixes and Cyrillic letters («кВ»,

@@ -183,3 +183,250 @@ fn held_steps(ui: &egui::Ui, a: &egui::Response) -> i64 {
     ctx.request_repaint_after(std::time::Duration::from_secs_f64(if due { PACE } else { (next - now).clamp(0.01, HOLD) }));
     i64::from(due && a.contains_pointer())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{event, next_input};
+    use eframe::egui::{Event, Key, Pos2};
+
+    /// Two fields beside each other, 1 to 50 and 1 to 20.
+    struct Rig {
+        ctx: egui::Context,
+        values: [usize; 2],
+        /// How often each gave a number.
+        given: [usize; 2],
+        time: f64,
+        shapes: Vec<egui::epaint::ClippedShape>,
+    }
+
+    const MAX: [usize; 2] = [50, 20];
+
+    fn id(k: usize) -> egui::Id {
+        egui::Id::new(("field", k))
+    }
+
+    fn place(k: usize) -> Rect {
+        Rect::from_min_size(pos2(10.0 + 130.0 * k as f32, 10.0), vec2(120.0, 28.0))
+    }
+
+    /// The number of field `k`, and one of its arrows.
+    fn number(k: usize) -> Pos2 {
+        pos2(place(k).right() - s(ARROWS) - 12.0, place(k).center().y)
+    }
+
+    fn arrow(k: usize, up: bool) -> Pos2 {
+        place(k).right_center() + vec2(-9.0, if up { -7.0 } else { 7.0 })
+    }
+
+    impl Rig {
+        fn new() -> Rig {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            let mut r = Rig { ctx, values: [1, 10], given: [0; 2], time: 0.0, shapes: Vec::new() };
+            r.run(vec![]);
+            r.run(vec![]);
+            r
+        }
+
+        fn run(&mut self, events: Vec<Event>) {
+            let mut raw = next_input(&self.ctx, vec2(400.0, 200.0), events);
+            self.time += 0.02;
+            raw.time = Some(self.time);
+            let (values, given) = (&mut self.values, &mut self.given);
+            let out = self.ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| {
+                    for k in 0..2 {
+                        let f = NumberField { label: "Label", value: values[k], max: MAX[k], enabled: true, tip: ("Title", "Sentence") };
+                        if let Some(v) = show(ui, id(k), place(k), &f) {
+                            values[k] = v;
+                            given[k] += 1;
+                        }
+                    }
+                });
+            });
+            self.shapes = out.shapes;
+        }
+
+        fn click(&mut self, at: Pos2) {
+            for e in [Event::PointerMoved(at), event::primary(at, true), event::primary(at, false)] {
+                self.run(vec![e]);
+            }
+            self.run(vec![]);
+        }
+
+        fn key(&mut self, k: Key) {
+            self.run(vec![event::key(k)]);
+            self.run(vec![]);
+        }
+
+        fn typed(&mut self, t: &str) {
+            for c in t.chars() {
+                self.run(vec![Event::Text(c.into())]);
+            }
+            self.run(vec![]);
+        }
+
+        /// Field `k` focused with its number selected, by a click on its label.
+        fn enter(&mut self, k: usize) {
+            self.click(place(k).left_center() + vec2(14.0, 0.0));
+            assert!(self.focused(k));
+        }
+
+        fn focused(&self, k: usize) -> bool {
+            self.ctx.memory(|m| m.has_focus(id(k)))
+        }
+
+        fn text(&mut self, k: usize) -> String {
+            self.run(vec![]);
+            let mut t = self.shapes.iter().filter_map(|c| match &c.shape {
+                egui::Shape::Text(t) if place(k).contains(t.pos) && t.galley.text() != "Label" => Some(t.galley.text().to_string()),
+                _ => None,
+            });
+            t.next().unwrap_or_default()
+        }
+
+        /// The colour of field `k`'s outline.
+        fn outline(&mut self, k: usize) -> egui::Color32 {
+            self.run(vec![]);
+            self.shapes.iter().find_map(|c| if let egui::Shape::Rect(r) = &c.shape { (r.rect == place(k).shrink(0.5)).then_some(r.stroke.color) } else { None }).expect("the outline")
+        }
+    }
+
+    /// Typed digits count on Enter and on leaving, not before; Esc drops them.
+    #[test]
+    fn enter_and_leaving_apply_what_is_typed() {
+        let mut r = Rig::new();
+        r.enter(0);
+        r.typed("12");
+        assert_eq!((r.values[0], r.text(0).as_str()), (1, "12"), "not yet; the label's click selected the number");
+        r.key(Key::Enter);
+        assert_eq!((r.values[0], r.given[0], r.focused(0)), (12, 1, false));
+        // A press elsewhere, on another field, and the Tab key leave it.
+        r.enter(0);
+        r.typed("7");
+        r.click(pos2(300.0, 150.0));
+        assert_eq!((r.values[0], r.focused(0)), (7, false));
+        r.enter(0);
+        r.typed("8");
+        r.click(number(1));
+        assert_eq!((r.values, r.focused(1)), ([8, 10], true));
+        r.enter(0);
+        r.typed("9");
+        r.key(Key::Tab);
+        assert_eq!((r.values[0], r.focused(1)), (9, true), "Tab goes to the next field");
+        r.typed("5");
+        assert_eq!(r.text(1), "5", "its number was selected");
+        r.key(Key::Escape);
+        assert_eq!((r.values[1], r.text(1).as_str(), r.focused(1)), (10, "10", false), "Esc");
+        assert_eq!(r.given, [4, 0], "unchanged numbers are not given");
+    }
+
+    /// Outside 1 to the largest it is red, and leaving gives the last good number back; only digits are taken.
+    #[test]
+    fn a_wrong_number_is_red_and_falls_back() {
+        let mut r = Rig::new();
+        assert_eq!(r.outline(1), theme::BORDER);
+        r.enter(1);
+        assert_eq!(r.outline(1), theme::ACCENT);
+        for (t, wrong) in [("0", true), ("21", true), ("20", false), ("007", false), ("99999", true)] {
+            r.run(vec![event::key_mod(Key::A, egui::Modifiers::COMMAND)]);
+            r.typed(t);
+            assert_eq!((r.text(1).as_str(), r.outline(1) == theme::ERROR), (t, wrong), "{t}");
+        }
+        r.key(Key::Enter);
+        assert_eq!((r.values[1], r.text(1).as_str(), r.outline(1)), (10, "10", theme::BORDER));
+        r.enter(1);
+        r.key(Key::Backspace);
+        assert_eq!(r.outline(1), theme::ERROR, "nothing typed yet");
+        r.typed("1x-.5");
+        assert_eq!(r.text(1), "15", "only the digits");
+        r.run(vec![Event::Paste("3.7".into())]);
+        assert_eq!(r.text(1), "15", "a pasted text that is no number is not taken");
+        r.key(Key::Enter);
+        assert_eq!(r.values[1], 15);
+    }
+
+    /// The arrows, the keys and the wheel step by one, stop at both ends and apply at once, from what is typed when it is
+    /// good.
+    #[test]
+    fn the_arrows_keys_and_wheel_step_by_one() {
+        let mut r = Rig::new();
+        r.click(arrow(0, true));
+        r.click(arrow(0, true));
+        r.click(arrow(0, false));
+        assert_eq!(r.values[0], 2);
+        for _ in 0..3 {
+            r.click(arrow(0, false));
+        }
+        assert_eq!(r.values[0], 1, "not under 1");
+        // The press and the release in one pass.
+        let at = arrow(0, true);
+        r.run(vec![Event::PointerMoved(at)]);
+        r.run(vec![event::primary(at, true), event::primary(at, false)]);
+        assert_eq!(r.values[0], 2);
+        // The wheel over it, without the focus.
+        r.run(vec![Event::PointerMoved(number(1))]);
+        r.run(vec![event::wheel(3.0, egui::Modifiers::NONE)]);
+        assert_eq!(r.values, [2, 13]);
+        r.run(vec![event::wheel(30.0, egui::Modifiers::NONE)]);
+        assert_eq!(r.values[1], 20, "not over the largest");
+        // The keys in the edit, from what is typed.
+        r.enter(0);
+        r.typed("30");
+        r.key(Key::ArrowUp);
+        assert_eq!((r.values[0], r.text(0).as_str(), r.focused(0)), (31, "31", true));
+        r.key(Key::ArrowDown);
+        r.key(Key::ArrowDown);
+        assert_eq!(r.values[0], 29);
+        // An arrow's press leaves the edit: what was typed counts, then the step.
+        r.key(Key::Escape);
+        r.enter(0);
+        r.typed("40");
+        r.click(arrow(0, true));
+        assert_eq!((r.values[0], r.focused(0)), (41, false));
+        r.enter(0);
+        r.typed("0");
+        r.click(arrow(0, true));
+        assert_eq!(r.values[0], 42, "from the last good one");
+    }
+
+    /// A held arrow steps again after a while, until it is let go.
+    #[test]
+    fn a_held_arrow_repeats() {
+        let mut r = Rig::new();
+        let at = arrow(0, true);
+        r.run(vec![Event::PointerMoved(at)]);
+        r.run(vec![event::primary(at, true)]);
+        for _ in 0..10 {
+            r.run(vec![]);
+        }
+        assert_eq!(r.values[0], 2, "one step at first");
+        for _ in 0..30 {
+            r.run(vec![]);
+        }
+        let held = r.values[0];
+        assert!((5..=12).contains(&held), "{held}");
+        r.run(vec![event::primary(at, false)]);
+        for _ in 0..30 {
+            r.run(vec![]);
+        }
+        assert_eq!(r.values[0], held);
+    }
+
+    /// A right click does nothing, and a value of the owner outside the range (another record's) is red and steps into it.
+    #[test]
+    fn a_right_click_does_nothing_and_a_foreign_value_steps_in() {
+        let mut r = Rig::new();
+        r.values = [70, 10];
+        assert_eq!(r.outline(0), theme::ERROR);
+        for at in [number(0), arrow(0, true), arrow(0, false)] {
+            r.run(vec![Event::PointerMoved(at)]);
+            r.run(vec![event::button(at, egui::PointerButton::Secondary, true)]);
+            r.run(vec![event::button(at, egui::PointerButton::Secondary, false)]);
+        }
+        assert_eq!((r.values[0], r.given[0]), (70, 0));
+        r.click(arrow(0, false));
+        assert_eq!((r.values[0], r.outline(0)), (50, theme::BORDER));
+    }
+}

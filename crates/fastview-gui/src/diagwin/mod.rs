@@ -24,8 +24,11 @@
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
+#[cfg(test)]
+mod rig;
 pub(crate) mod table;
 pub(crate) mod toolbar;
+mod frequency;
 mod vector;
 
 use crate::app::{App, CopyFocus, PaneId};

@@ -103,6 +103,8 @@ pub struct DiagramInst {
     pub chans: HashMap<u64, ChanChoice>,
     /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
     pub visor: VisorChoice,
+    /// The frequency diagram's channel whose harmonics its table lists, clicked last: its name, and which one of that name.
+    pub chosen: Option<(String, usize)>,
     /// Its own name for the egui state of its content (the property grid's height, scroll, rows; its toolbar), kept
     /// for its life: a diagram whose number changes (#426) keeps its own.
     pub uid: u64,
@@ -119,7 +121,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
     }
 }
 
@@ -474,7 +476,7 @@ impl App {
 
     /// The channels of record `serial` renamed by `map` (old, new), all at once (a swap of two names stays a swap): a
     /// code page switch, a rename, an undo / redo across one. Every copy's choice of them and the pairs naming them
-    /// follow ([`ChanChoice::rename_all`]), and so does every diagram's vector angle reference naming one — unless
+    /// follow ([`ChanChoice::rename_all`]), and so do every diagram's vector angle reference and chosen chart naming one — unless
     /// another open record has a channel of that old name (the reference is read against the active record, and
     /// there it still names a channel). The record's own pairs (№1's) are the caller's: the code page switch renames
     /// them itself, the others through [`App::rename_channels`].
@@ -489,6 +491,11 @@ impl App {
         for i in self.insts.values_mut() {
             if let Some(new) = i.opts.vec_angle_ref.as_deref().filter(|r| !elsewhere.contains(r)).and_then(by_old) {
                 i.opts.vec_angle_ref = Some(new);
+            }
+            if let Some((name, _)) = i.chosen.as_mut().filter(|(n, _)| !elsewhere.contains(n.as_str())) {
+                if let Some(new) = by_old(name) {
+                    *name = new;
+                }
             }
             if let Some(c) = i.chans.get_mut(&serial) {
                 c.rename_all(&by_old);
@@ -764,7 +771,6 @@ impl App {
         };
         self.diag.menu = self.diag.menu.and_then(|m| Some(crate::diagram_ui::OpenMenu { pane: f(m.pane)?, ..m }));
         self.diag.pair_dlg = self.diag.pair_dlg.take().and_then(|d| Some(crate::diagram_ui::PairDialog { pane: f(d.pane)?, ..d }));
-        self.diag.freq_dlg = self.diag.freq_dlg.take().and_then(|d| Some(crate::diagram_ui::FreqDialog { pane: f(d.pane)?, ..d }));
         self.deferred = std::mem::take(&mut self.deferred).into_iter().filter_map(|(c, at)| c.renumbered(gone).map(|c| (c, at))).collect();
         self.outside.renumber(gone);
         if let Some(pv) = self.print.preview.as_mut() {
@@ -968,7 +974,7 @@ mod tests {
     }
 
     /// #156: nothing done to a copy marks a record modified or changes its settings: options, list commands, the
-    /// pair and frequency dialogs, an angle reference, a drop, a block; the settings watch writes nothing either.
+    /// pair dialog, the frequency numbers, an angle reference, a drop, a block; the settings watch writes nothing either.
     #[test]
     fn a_copy_never_marks_a_record_modified() {
         let mut app = two_records();
@@ -996,10 +1002,9 @@ mod tests {
             app.ensure_block_state(p);
             app.save_block(p);
         }
-        app.diag_cmd(copies[3], DiagCmd::FreqSettings, Pos2::ZERO);
-        let mut dlg = app.diag.freq_dlg.take().expect("frequency settings dialog");
-        (dlg.percent, dlg.periods) = (false, "2".into());
-        app.apply_freq_dialog(dlg);
+        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7), Pos2::ZERO);
         assert_eq!((app.opts(copies[3]).freq_percent, app.opts(copies[3]).freq_periods), (false, 2), "the copy's own options");
         assert_eq!(app.choice_mut(c).unwrap().rx_pairs.len(), 1, "the copy's own pair");
         frames(&mut app, &ctx, 3);
