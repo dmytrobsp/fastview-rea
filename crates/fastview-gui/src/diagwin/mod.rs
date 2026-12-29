@@ -10,6 +10,10 @@
 //! - `names`: where the channels' names stand so that they do not cover each other;
 //! - `icons`: the toolbar's pictures.
 //!
+//! A diagram floating inside the main window (where outside windows are not made: Linux, macOS) opens at its create size,
+//! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
+//! the docked arrangement until it is made wider.
+//!
 //! One file per diagram stands on them: `vector`. A window is built so: `App::diag_host` says where the pane is,
 //! [`arrange`] and the toolbar's height give the [`areas`]; the toolbar's click is an [`Act`], run by `App::bar_act`; a
 //! list is named by a [`ListId`], and its rows are made in `App::diag_list` each time it is drawn, so a tick shows at
@@ -92,8 +96,7 @@ pub(crate) fn areas(arr: Arrangement, content: Rect, rows: &[usize]) -> Areas {
             let panel = content.with_min_x(x);
             Areas { diagram: content.with_max_x(x), panel: Some(panel), tables: table::stack(rows, panel, &look, None) }
         }
-        // The diagram first: without its least height it has the whole place.
-        Arrangement::Beside if content.height() < s(DIAGRAM_LEAST) => Areas { diagram: content, panel: None, tables: table::stack(&[], content, &look, None) },
+        // Beside the diagram the tables take none of its height: they stay as long as they have room for a row.
         Arrangement::Beside => {
             let each = ((content.width() - s(DIAGRAM_LEAST_W)) / some.max(1) as f32).min(s(COLUMN_W)).floor();
             // Too little for a column a table: under each other in one.
@@ -373,9 +376,12 @@ mod tests {
             last = n;
         }
         assert!(last.is_empty(), "gone at last");
-        // The diagram has the priority beside them too: under its least height the tables go.
-        assert_eq!(areas(Arrangement::Beside, content(1320.0, 119.0), &[9, 9]), Areas { diagram: content(1320.0, 119.0), panel: None, tables: table::stack(&[], content(1320.0, 119.0), &Look::of(Arrangement::Beside), None) });
-        assert_eq!(areas(Arrangement::Beside, content(1320.0, 120.0), &[9, 9]).tables.slots.len(), 2);
+        // Beside each other they cost the diagram no height: a row each down to a header and a row, then none.
+        for (h, rows) in [(120.0, vec![2, 2]), (74.0, vec![1, 1]), (70.0, vec![])] {
+            let a = areas(Arrangement::Beside, content(1320.0, h), &[9, 9]);
+            assert_eq!(a.tables.slots.iter().map(|t| t.shown).collect::<Vec<_>>(), rows, "{h}");
+            assert_eq!((a.diagram.height(), a.panel.is_some()), (h, !rows.is_empty()), "the diagram has the whole height");
+        }
         // Wide and low at the bottom: a column each, four rows in the start-up height (200 less the caption and toolbar).
         let a = areas(Arrangement::Beside, content(1320.0, 200.0 - 20.0 - 45.0), &[9, 9]);
         assert_eq!(a.tables.slots.len(), 2);

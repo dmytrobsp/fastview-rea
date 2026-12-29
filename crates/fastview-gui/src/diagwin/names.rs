@@ -7,6 +7,9 @@ pub(crate) const NAMELESS: f32 = 4.0;
 /// A name wider than this share of its diagram is cut.
 pub(crate) const SHARE: f32 = 0.4;
 
+/// The share of a circle's area its names may cover.
+const CROWD: f32 = 2.0 / 3.0;
+
 /// A name to place: the point it belongs to, the direction it stands off in (a unit vector: away from the centre) and
 /// its text's size.
 #[derive(Clone, Copy, Debug)]
@@ -40,6 +43,12 @@ pub(crate) fn place(names: &[Name], gap: f32, area: Rect, taken: &[Rect]) -> Vec
         out.push(at);
     }
     out
+}
+
+/// Whether names of `sizes` may stand round a circle of `radius`: together they cover no more than [`CROWD`] of it. More
+/// would hide the arrows they name.
+pub(crate) fn fit(sizes: impl IntoIterator<Item = Vec2>, radius: f32) -> bool {
+    sizes.into_iter().map(|s| s.x * s.y).sum::<f32>() <= CROWD * std::f32::consts::PI * radius * radius
 }
 
 /// `r` moved into `area`; its left top corner wins when it is larger.
@@ -80,6 +89,15 @@ mod tests {
         let r = place(&many, 5.0, AREA, &[]);
         assert_eq!(r.len(), 12);
         assert!(r.iter().all(|q| (q.center() - r[0].center()).length() <= 24.0 + 1e-3), "{r:?}");
+    }
+
+    /// Names of 50 × 10: nine stand at a circle of 47, not of 45; 24 need one of 76.
+    #[test]
+    fn a_crowd_of_names_needs_a_larger_circle() {
+        let of = |n: usize, r: f32| fit(vec![vec2(50.0, 10.0); n], r);
+        assert!(of(9, 47.0) && !of(9, 45.0));
+        assert!(of(24, 76.0) && !of(24, 74.0) && !of(24, 43.0));
+        assert!(of(1, 20.0) && of(0, 0.0));
     }
 
     #[test]

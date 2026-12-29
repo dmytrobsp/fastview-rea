@@ -15,7 +15,8 @@ use crate::theme;
 use crate::widgets::text::{cut_in, font_w, mono_bold};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Stroke, Vec2};
 
-/// The circles, whatever the size: a scale is always a multiple of five, so each circle's value is a short one.
+/// The circles, whatever the size: a scale (`fvb_core::views::nice_scale`) is a multiple of five in its second digit (4.0,
+/// 1.5, 0.35), so a fifth of it is a whole number there and each circle's value has two digits at most, 120 for one three.
 const RINGS: usize = 5;
 /// The circle in its area.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -24,8 +25,6 @@ struct Circle {
     radius: f32,
     /// The angle labels stand outside it.
     labels: bool,
-    /// It is large enough for the names at the arrows: over a small one they would hide the arrows.
-    names: bool,
 }
 
 /// The circle in `area`, `label` the size of its widest angle label. One that would be too small gives up its labels.
@@ -34,8 +33,9 @@ fn circle(area: Rect, look: &Look, label: Vec2) -> Circle {
     let pad = s(if look.wide { 20.0 } else { 10.0 }).min(area.height() * 0.06) + s(LABEL_GAP);
     let labelled = (area.width() / 2.0 - label.x - pad).min(area.height() / 2.0 - label.y - pad).floor();
     let labels = labelled >= least;
+    // Without the labels, nearly to the edges.
     let radius = if labels { labelled } else { (area.width().min(area.height()) / 2.0 - s(4.0)).floor().max(0.0) };
-    Circle { centre: area.center().round(), radius, labels, names: radius >= least }
+    Circle { centre: area.center().round(), radius, labels }
 }
 
 /// The room between the circle and its angle labels.
@@ -114,7 +114,7 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
     let lbl = |deg: &str, rad: &str| if r.radians { rad.to_string() } else { deg.to_string() };
     let sides = [(vec2(0.0, -1.0), lbl("0°", "0")), (vec2(-1.0, 0.0), lbl("90°", "π/2")), (vec2(0.0, 1.0), lbl("180°", "π")), (vec2(1.0, 0.0), lbl("-90°", "-π/2"))];
     let label = vec2(sides.iter().map(|(_, t)| font_w(ctx, t, &small)).fold(0.0, f32::max), look.label);
-    let Circle { centre: c, radius, labels, names: roomy } = circle(area, look, label);
+    let Circle { centre: c, radius, labels } = circle(area, look, label);
     if radius < s(4.0) {
         return;
     }
@@ -187,13 +187,17 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
         }
         let (base, half) = (tip - dir * head, vec2(-dir.y, dir.x) * (head * 4.5 / 14.0));
         p.add(egui::Shape::convex_polygon(vec![tip, base + half, base - half], v.color, Stroke::NONE));
-        if show_names && roomy && len >= s(names::NAMELESS) {
+        if show_names && len >= s(names::NAMELESS) {
             let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
             let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
             named.push((names::Name { at: tip, dir, size }, text, v.color));
         }
     }
     p.circle_filled(c, s(2.5), theme::TEXT);
+    // Too many of them for this circle: they would hide the arrows (the tables have them all).
+    if !names::fit(named.iter().map(|n| n.0.size), radius) {
+        return;
+    }
     let places = names::place(&named.iter().map(|n| n.0).collect::<Vec<_>>(), s(5.0), area.shrink(s(2.0)), &taken);
     for (at, (_, text, color)) in places.into_iter().zip(named) {
         p.rect_filled(at, 0.0, theme::WINDOW);

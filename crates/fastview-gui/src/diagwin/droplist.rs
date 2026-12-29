@@ -87,21 +87,25 @@ impl<C> List<C> {
     }
 }
 
-/// Where a list of `size` (all its rows) goes for its button, in `bounds`: its corner and the rows it shows.
+/// Where a list `width` wide goes for its button in `bounds`: its corner and the rows it shows. Under the button when it
+/// fits there, else over it when it fits there, else on the side with more room, cut to that room: never over the button
+/// itself, whose click closes it (only a window too low for a single row on either side has them meet).
 fn place<C>(list: &List<C>, button: Rect, width: f32, bounds: Rect) -> (Pos2, usize) {
     let gap = s(4.0);
-    let all = list.rows.len();
-    let full = vec2(width, list.height(all));
-    let under = Pos2::new(button.left(), button.bottom() + gap);
-    let (at, most) = popmenu::menu_place(under, full, bounds, Some(button.top() - gap));
-    let mut shown = all;
-    while shown > 1 && list.height(shown) > most {
+    let (top, foot) = (button.bottom() + gap, button.top() - gap);
+    let (under, over) = (bounds.bottom() - top, foot - bounds.top());
+    let full = list.height(list.rows.len());
+    let below = full <= under || full > over && under >= over;
+    let room = if below { under } else { over };
+    let mut shown = list.rows.len();
+    while shown > 1 && list.height(shown) > room {
         shown -= 1;
     }
-    let x = at.x.min(bounds.right() - width - 1.0).max(bounds.left());
-    // A window lower than the fixed rows and one more: the list goes up as far as it can.
-    let y = at.y.min(bounds.bottom() - list.height(shown)).max(bounds.top());
-    (pos2(x.round(), y.round()), shown)
+    let h = list.height(shown);
+    let x = button.left().min(bounds.right() - width - 1.0).max(bounds.left());
+    let y = if below { top.min(bounds.bottom() - h) } else { foot - h };
+    // To whole points away from the button.
+    (pos2(x.round(), if below { y.ceil() } else { y.floor() }.max(bounds.top())), shown)
 }
 
 /// Shows the open list `menu` of the button at `button` for one frame. `base` names its area.
@@ -362,11 +366,23 @@ mod tests {
             r.click(at, false);
             assert!(r.on[r.menu.scroll as usize], "{h}: the row under the pointer");
         }
-        // At the foot of a window with the room over the button: upwards.
-        let b = Rect::from_min_size(pos2(10.0, 500.0), vec2(100.0, 28.0));
-        let r = Rig::new(10, true, ROOM);
-        let (at, shown) = place(&r.list(), b, 200.0, Rect::from_min_size(Pos2::ZERO, ROOM));
-        assert_eq!(shown, 10);
-        assert!(at.y + r.list().height(10) <= b.top(), "{at:?}");
+    }
+
+    /// A list never covers its button: under it, or over it where there is more room there, cut to that room.
+    #[test]
+    fn a_list_never_covers_its_button() {
+        let bounds = Rect::from_min_size(Pos2::ZERO, vec2(1320.0, 860.0));
+        for top in [10.0, 300.0, 420.0, 520.0, 675.0, 700.0, 820.0] {
+            let b = Rect::from_min_size(pos2(12.0, top), vec2(40.0, 28.0));
+            for n in [1, 3, 10, 16, 20, 24, 40] {
+                let list = Rig::new(n, true, ROOM).list();
+                let (at, shown) = place(&list, b, 200.0, bounds);
+                let r = Rect::from_min_size(at, vec2(200.0, list.height(shown)));
+                assert!(!r.intersects(b) && bounds.contains_rect(r), "button at {top}, {n} rows: {r:?} over {b:?}");
+                // As many rows as the larger side takes.
+                let room = (bounds.bottom() - b.bottom()).max(b.top()) - 4.0;
+                assert!(shown == n || list.height(shown + 1) > room, "button at {top}, {n} rows: {shown} shown in {room}");
+            }
+        }
     }
 }

@@ -224,6 +224,37 @@ fn the_channel_list_stays_open_until_it_is_left() {
     }
 }
 
+/// #530, review: in a pane docked at the bottom the list stands over its button and leaves it free: a click on the button
+/// closes the list, ticks no channel and leaves the record as it was.
+#[test]
+fn the_list_of_a_pane_at_the_bottom_leaves_its_button_free() {
+    for n in [8, 12, 20] {
+        let mut app = phasor_app(&phasor_chans(n, n));
+        for q in [PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY] {
+            app.panes.set(q, false);
+        }
+        app.dock.docks[P].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+        app.dock.docks[P].extent = Some(200.0);
+        let mut w = Harness::of(app, Vec2::new(1320.0, 860.0), Whole);
+        w.ctx.set_fonts(crate::app_fonts());
+        w.idle(4);
+        let bar = w.app.insts[P].toolbar.unwrap();
+        let at = bar.left_top() + vec2(30.0, 20.0);
+        w.app.docs[0].set.modified = false;
+        let click = |w: &mut Harness<Whole>| {
+            w.arrive_and_click(at, PointerButton::Primary, Default::default());
+            w.idle(2);
+        };
+        click(&mut w);
+        assert_eq!(w.app.open_list(P), Some(ListId::Channels));
+        let list = w.ctx.memory(|m| m.area_rect(area_id("fv_diag_menu", w.app.diag.serial))).expect("the list");
+        click(&mut w);
+        assert!(!list.contains(at), "{n} and {n} channels: the list {list:?} over its button at {at:?}");
+        assert_eq!((w.app.open_list(P), w.app.docs[0].set.modified), (None, false));
+        assert!(w.app.docs[0].chans.iter().all(|c| c.on_vector));
+    }
+}
+
 /// A list whose toolbar is no longer drawn closes: it would hang under nothing.
 #[test]
 fn a_list_goes_with_its_toolbar() {
@@ -344,20 +375,33 @@ fn the_angles_are_counted_from_the_reference() {
     assert!(ic.x < 0.0 && ic.y > 0.0, "121° from the top, to the left: {ic:?}");
 }
 
-/// The circle fills its place with its labels outside it; in a small place it gives up the labels, then the names, and
-/// stays as large as it can.
+/// The circle fills its place with its labels outside it; in a small place it gives them up and stays as large as it can.
 #[test]
-fn a_small_circle_gives_up_its_labels_and_names() {
+fn a_small_circle_gives_up_its_labels() {
     let look = Look::of(Arrangement::Beside);
     let of = |w: f32, h: f32| circle(Rect::from_min_size(Pos2::ZERO, vec2(w, h)), &look, vec2(30.0, 10.0));
     let roomy = of(680.0, 135.0);
-    assert!(roomy.labels && roomy.names && roomy.radius > 35.0, "a pane 200 high: {roomy:?}");
+    assert!(roomy.labels && roomy.radius > 35.0, "a pane 200 high: {roomy:?}");
     let low = of(680.0, 63.0);
-    assert_eq!((low.radius, low.labels, low.names), (27.0, false, false), "a pane 130 high");
+    assert_eq!((low.radius, low.labels), (27.0, false), "a pane 130 high");
     for h in 20..300 {
         let c = of(680.0, h as f32);
         assert!(c.radius <= h as f32 / 2.0 && c.radius >= h as f32 / 2.0 - 27.0, "{h}: {c:?}");
     }
+}
+
+/// The names of 24 channels stand at the arrows of a large circle and not at those of a pane 200 high, which they would
+/// hide; the names of a few do there too.
+#[test]
+fn a_small_circle_has_no_crowd_of_names() {
+    let at_arrows = |i: usize, u: usize, size: Vec2| {
+        let mut r = docked(size, i, u);
+        let d = r.app.geo.pane_canvas[0].1;
+        let names: Vec<String> = phasor_chans(i, u).into_iter().map(|c| c.0).collect();
+        r.texts().iter().filter(|(t, q)| d.contains(q.center()) && names.contains(t)).count()
+    };
+    assert!(at_arrows(12, 12, PANE) > 20);
+    assert_eq!((at_arrows(12, 12, vec2(360.0, 180.0)), at_arrows(2, 1, vec2(360.0, 180.0))), (0, 3));
 }
 
 /// The circles' values never touch: every one, every second, or none, the outer ones first; the unit at the outermost.

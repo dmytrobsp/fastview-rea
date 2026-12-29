@@ -3,7 +3,8 @@
 use super::*;
 
 /// A short tab group keeps its pane inside: the toolbar stops at the
-/// tab strip instead of growing over it (and the canvas with it).
+/// tab strip instead of growing over it (and the canvas with it); the
+/// vector diagram's, on top, and all under it too.
 #[test]
 fn diagram_pane_toolbar_stays_above_the_tab_strip() {
     use egui::containers::panel::PanelState;
@@ -16,6 +17,14 @@ fn diagram_pane_toolbar_stays_above_the_tab_strip() {
         let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
         // Either it ends above the tabs or it is too short for a button.
         assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");
+        app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+        frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
+        let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
+        let i = &app.insts[PaneId::VECTOR];
+        for (what, r) in [("toolbar", i.toolbar), ("content", i.content)] {
+            let r = r.expect("the vector diagram drawn");
+            assert!(r.bottom() <= tabs.top() + 0.5, "h {h}: the vector diagram's {what} {r:?} over tabs {tabs:?}");
+        }
     }
 }
 
