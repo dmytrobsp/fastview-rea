@@ -947,4 +947,70 @@ mod tests {
         let k = v.child("K").unwrap();
         assert_eq!((k.get_str("x", ""), k.get_str("y", "")), ("1".to_string(), "2".to_string()));
     }
+
+    /// UTF-16LE with a BOM, the text as it is: a file as earlier writes left it.
+    fn raw_utf16(text: &str) -> Vec<u8> {
+        [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect()
+    }
+
+    /// The record comment and a review element's text, as a settings tree gives them.
+    fn texts(t: &SetTree) -> (String, String) {
+        let c = t.section("Comments").unwrap();
+        (c.get_str("UserData", ""), read_comments(c)[0].text.clone())
+    }
+
+    fn with_texts(user: &str, review: &str) -> SetTree {
+        let mut t = SetTree::default();
+        write_comments(
+            t.section_mut("Comments"),
+            &[CommentRec { kind: CommentKindRec::Moment { position: 1 }, text: review.into(), locked: false, visible: true }],
+        );
+        t.section_mut("Comments").set_str("UserData", user);
+        t
+    }
+
+    fn read_back(bytes: &[u8]) -> SetTree {
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(bytes));
+        t
+    }
+
+    /// #540: a text of several lines is the same, byte for byte, after any number of reads and saves, its line ends
+    /// written as CR LF; a lone CR, which is not part of a line end, stays.
+    #[test]
+    fn a_text_of_several_lines_does_not_grow_with_reads_and_saves() {
+        let mut t = with_texts("a\nb\rc\n\nd\r", "e\r\nf\ng");
+        let first = t.to_file_bytes();
+        // Exactly the document with CR LF for every LF, as a text without CRs has always been written.
+        assert_eq!(first, raw_utf16(&t.to_xml().replace('\n', "\r\n")));
+        // A line end that has its CR gets no second one.
+        assert_eq!(settree::utf16le_crlf("a\r\nb\r\r\nc\rd\n"), raw_utf16("a\r\nb\r\nc\rd\r\n"));
+        for round in 1..=4 {
+            let back = read_back(&t.to_file_bytes());
+            assert_eq!(texts(&back), ("a\r\nb\rc\r\n\r\nd\r".into(), "e\r\nf\r\ng".into()), "round {round}");
+            // As the program saves it: the review elements written from what was read.
+            let comments = read_comments(back.section("Comments").unwrap());
+            t = back;
+            write_comments(t.section_mut("Comments"), &comments);
+            assert_eq!(t.to_file_bytes(), first, "round {round}");
+        }
+    }
+
+    /// #540: a file whose line ends have gained CRs reads as one line end each, and is written as if never damaged.
+    #[test]
+    fn a_damaged_text_heals() {
+        let clean = with_texts("a\nb\n\nc\rd", "e\nf");
+        let good = clean.to_file_bytes();
+        let damaged = raw_utf16(
+            &clean
+                .to_xml()
+                .replace('\n', "\r\n")
+                .replace("a\r\nb\r\n\r\nc", "a\r\r\r\r\nb\r\r\n\r\r\r\nc")
+                .replace("e\r\nf", "e\r\r\r\nf"),
+        );
+        assert_ne!(damaged, good);
+        let t = read_back(&damaged);
+        assert_eq!(texts(&t), ("a\r\nb\r\n\r\nc\rd".into(), "e\r\nf".into()));
+        assert_eq!(t.to_file_bytes(), good);
+    }
 }

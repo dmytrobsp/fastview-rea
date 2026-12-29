@@ -75,8 +75,7 @@ impl Node {
         out
     }
 
-    /// The document as the file is written: a BOM, then UTF-16LE
-    /// with every `\n` written as CR LF.
+    /// The document as the file is written ([`utf16le_crlf`]).
     pub fn to_file_bytes(&self) -> Vec<u8> {
         utf16le_crlf(&self.to_document())
     }
@@ -90,7 +89,7 @@ impl Node {
                 let a = a.map_err(|e| e.to_string())?;
                 let k = std::str::from_utf8(a.key.as_ref()).map_err(|e| e.to_string())?.to_string();
                 let raw = std::str::from_utf8(&a.value).map_err(|e| e.to_string())?;
-                n.attrs.insert(k, unescape(raw));
+                n.attrs.insert(k, one_cr(&unescape(raw)));
             }
             Ok(n)
         }
@@ -131,11 +130,28 @@ pub fn unescape(v: &str) -> String {
     v.replace("&amp;", "&").replace("&quot;", "\"").replace("&lt;", "<").replace("&gt;", ">")
 }
 
+/// Every line end of `text` with one CR at most: the CRs before a `\n` but the last one go. A text read with its CR LF
+/// and written through [`utf16le_crlf`] used to gain a CR at every line end each time (#540); this gives such a text
+/// back. A bare `\n` stays bare, a CR that is not part of a line end stays.
+pub fn one_cr(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for line in text.split_inclusive('\n') {
+        match line.strip_suffix("\r\n") {
+            Some(body) => {
+                out.push_str(body.trim_end_matches('\r'));
+                out.push_str("\r\n");
+            }
+            None => out.push_str(line),
+        }
+    }
+    out
+}
+
 /// A wide text file as `_wfopen(…, "w, ccs=UTF-16LE")` writes
-/// it: a BOM, then UTF-16LE with every `\n` written as CR LF.
+/// it: a BOM, then UTF-16LE with every `\n` written as CR LF; a line end that has its CR gets no second one.
 pub fn utf16le_crlf(text: &str) -> Vec<u8> {
     let mut out = vec![0xFF, 0xFE];
-    for u in text.replace('\n', "\r\n").encode_utf16() {
+    for u in one_cr(&text.replace('\n', "\r\n")).encode_utf16() {
         out.extend_from_slice(&u.to_le_bytes());
     }
     out

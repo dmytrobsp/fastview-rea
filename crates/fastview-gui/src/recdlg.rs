@@ -360,7 +360,8 @@ impl Doc {
             // as UTF-8 when it is valid UTF-8 — kept byte for byte on save.
             let utf8 = self.osc.text_enc == Some(Encoding::Utf8) && std::str::from_utf8(&b).is_ok();
             self.hdr_cp = if utf8 { Encoding::Utf8 } else { guess };
-            self.hdr = Some(comtrade::decode_bytes(&b, self.hdr_cp));
+            // One CR at a line end (#540): a comment saved from a settings text that had gained CRs heals.
+            self.hdr = Some(fvb_core::settree::one_cr(&comtrade::decode_bytes(&b, self.hdr_cp)));
             // The reader keeps the `.hdr` bytes (written back on every
             // save) and stores their guessed code page as
             // `Comments/Codepage` — the guess
