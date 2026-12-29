@@ -1691,11 +1691,13 @@ impl Doc {
     /// The record comment as typed in its dialog (`Comments/UserData`), the document marked modified. Typing it is no
     /// step of the history, as the text of a review element, typed in the same dialog, is none: so it must not be lost
     /// by one either. A new text goes into the settings trees of the history's steps too, and an undo or redo of a
-    /// settings load leaves it (#521). A text confirmed as it was shown is not typed: the steps keep theirs.
+    /// settings load leaves it (#521). A text confirmed as it was shown is not typed: the steps keep theirs. CRs are
+    /// removed; they count for nothing in that either, as a text of several lines read from a file has them.
     pub(crate) fn type_record_comment(&mut self, text: &str) {
         const KEY: &str = "UserData";
+        let text = &text.replace('\r', "");
         let c = self.set.tree.section_mut("Comments");
-        let typed = c.get_str(KEY, "") != text;
+        let typed = c.get_str(KEY, "").replace('\r', "") != *text;
         c.set_str(KEY, text);
         if typed {
             for step in self.undo.iter_mut().chain(&mut self.redo) {

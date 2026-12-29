@@ -6109,13 +6109,14 @@ mod undo_gap_tests {
     /// from before the load.
     #[test]
     fn the_comment_dialog_confirmed_unchanged_types_nothing() {
-        for user in [None, Some("of the file")] {
+        // A comment of several lines is read from the file with CR LF; the dialog gives it back without the CR.
+        for user in [None, Some("of the file"), Some("of\nthe file"), Some("of the file\n"), Some("\n")] {
             let dir = tempfile::tempdir().unwrap();
             let set = write_settings(dir.path(), "loaded.set", user);
             let mut app = opened(dir.path(), None);
             type_comment(&mut app, "typed");
             app.load_settings_from(0, &set);
-            assert_eq!(comment_dialog(&mut app, None), user.unwrap_or_default());
+            assert_eq!(comment_dialog(&mut app, None).replace('\r', ""), user.unwrap_or_default());
             app.undo();
             assert_eq!(typed(&app).as_deref(), Some("typed"), "{user:?}");
         }

@@ -1205,7 +1205,7 @@ impl App {
             // OK: CRs removed, `UserData` written, modified every time.
             Some(true) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.type_record_comment(&st.text.replace('\r', ""));
+                    d.type_record_comment(&st.text);
                 }
             }
             Some(false) => {}
@@ -2380,7 +2380,7 @@ mod tests {
         d.set.modified = false;
         let st = app.dlg.hdr_edit.take().unwrap();
         let d = app.active_doc_mut().unwrap();
-        d.type_record_comment(&st.text.replace('\r', ""));
+        d.type_record_comment(&st.text);
         assert!(d.set.modified);
         assert_eq!(d.set.tree.section("Comments").unwrap().get_str("UserData", ""), "a\nb");
         assert_eq!(d.hdr.as_deref(), Some("hdr"));
