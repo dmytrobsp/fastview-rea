@@ -1407,60 +1407,60 @@ impl App {
         &mut self.insts[pane].view
     }
 
-    /// The buttons of the vector / circle / differential toolbar of `pane`, top to bottom; `None` marks a
-    /// separator.
+    /// The buttons of the toolbar of `pane`, top to bottom; `None` marks a separator.
     fn toolbar_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
-        let w = Window::of(pane.kind);
-        let diff = w == Window::Diff;
-        let o = self.opts(pane);
-        match w {
-            // Values and direction: enabled with a
-            // document, checked only with one and the flag.
-            Window::Vector => {
-                let doc = self.active_doc().is_some();
-                vec![
-                    // Channels, angles, values, direction.
-                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
-                    None,
-                    Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
-                    None,
-                    Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && o.vec_show_values))),
-                    Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && o.vec_direction_only))),
-                ]
-            }
-            Window::Circle | Window::Diff => {
-                let (between, reset, readout) = self.plane_opts(pane);
-                let mut v = vec![
-                    // Channels, range, reset, readout, reload, zoom, pan.
-                    Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
-                    None,
-                    Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
-                    Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
-                    None,
-                ];
-                if diff {
-                    v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
-                } else {
-                    v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
-                    v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
-                }
-                v.extend([
-                    None,
-                    Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
-                    None,
-                    Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
-                    Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
-                    None,
-                    Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
-                    Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
-                    None,
-                    Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
-                    Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
-                ]);
-                v
-            }
+        match Window::of(pane.kind) {
+            Window::Vector => self.vector_buttons(pane),
+            Window::Circle | Window::Diff => self.plane_buttons(pane),
             Window::Freq => Vec::new(),
         }
+    }
+
+    /// The vector diagram's buttons. Values and direction: enabled with a document, checked only with one and the flag.
+    fn vector_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
+        let (o, doc) = (self.opts(pane), self.active_doc().is_some());
+        vec![
+            // Channels, angles, values, direction.
+            Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
+            None,
+            Some((Tool::Angles, tip2("diag-angle-ref", "diag-angle-ref"), DiagCmd::AngleMenu, None)),
+            None,
+            Some((Tool::Values, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::ShowValues, Some(doc && o.vec_show_values))),
+            Some((Tool::Direction, tip2("dtool-dir-only", "diag-dir-only"), DiagCmd::DirectionOnly, Some(doc && o.vec_direction_only))),
+        ]
+    }
+
+    /// The circle or the differential diagram's buttons.
+    fn plane_buttons(&self, pane: PaneId) -> Vec<Option<ToolButton>> {
+        let (between, reset, readout) = self.plane_opts(pane);
+        let mut v = vec![
+            // Channels, range, reset, readout, reload, zoom, pan.
+            Some((Tool::Channels, tip2("dtool-channels", "diag-channels"), DiagCmd::ChannelsMenu, None)),
+            None,
+            Some((Tool::Range, tip2("diag-between", "diag-between"), DiagCmd::BetweenCursors, Some(between))),
+            Some((Tool::Reset, tip2("dtool-reset", "dtool-reset-short"), DiagCmd::ShowReset, Some(reset))),
+            None,
+        ];
+        if pane.kind == Pane::Differential {
+            v.push(Some((Tool::Values, tr("diag-show-values"), DiagCmd::Readout(1), Some(readout != 0))));
+        } else {
+            v.push(Some((Tool::ReIm, tip2("diag-show-reim", "diag-show-reim"), DiagCmd::Readout(1), Some(readout == 1))));
+            v.push(Some((Tool::Polar, tip2("diag-show-polar", "diag-show-polar"), DiagCmd::Readout(2), Some(readout == 2))));
+        }
+        v.extend([
+            None,
+            Some((Tool::Reload, tip2("diag-reload", "diag-reload"), DiagCmd::Reload, None)),
+            None,
+            Some((Tool::Plus, tip2("dtool-zoom-in", "dtool-zoom-in"), DiagCmd::Zoom(true), None)),
+            Some((Tool::Minus, tip2("dtool-zoom-out", "dtool-zoom-out"), DiagCmd::Zoom(false), None)),
+            None,
+            Some((Tool::Up, tip2("dtool-up", "dtool-up"), DiagCmd::Pan(false, -2), None)),
+            Some((Tool::Down, tip2("dtool-down", "dtool-down"), DiagCmd::Pan(false, 2), None)),
+            None,
+            Some((Tool::Left, tip2("dtool-left", "dtool-left"), DiagCmd::Pan(true, -2), None)),
+            Some((Tool::Right, tip2("dtool-right", "dtool-right"), DiagCmd::Pan(true, 2), None)),
+        ]);
+        v
     }
 
     /// The pane's vertical toolbar on its right edge, 16×16
@@ -1621,35 +1621,30 @@ impl App {
         }
     }
 
-    /// Run a diagram command of `pane` (`at` = where a drop-down pops up).
+    /// Run a diagram command of `pane` (`at` = where a drop-down pops up): the ones every diagram has here, a type's own
+    /// in its own function.
     pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
-        let w = Window::of(pane.kind);
-        let diff = w == Window::Diff;
         match cmd {
             DiagCmd::Visor(c) => self.insts[pane].visor = c,
             DiagCmd::ChannelsMenu => self.open_diag_menu(pane, MenuKind::Channels, at),
-            DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
-            DiagCmd::CreatePairs => {
-                // (A copy's own lists are kept clean by `choice_mut`.)
-                if pane.n == 0 {
-                    if let Some(d) = self.active_doc_mut() {
-                        d.purge_pairs();
-                    }
-                }
-                let _ = self.choice_mut(pane);
-                if let Some(sh) = self.shown(pane) {
-                    let d = sh.d;
-                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
-                    // Both combos open on their first channel
-                    // (CB_SETCURSEL 0), so «Додати» is usable at once.
-                    let first = doc_chans(d).into_iter().next().map(|c| c.name);
-                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
-                }
-            }
-            // A copy's list commands change its own choice, never the record (#156).
-            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) if pane.n != 0 => self.copy_chan_cmd(pane, cmd),
+            DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) => self.chan_cmd(pane, cmd),
+            DiagCmd::AngleMenu | DiagCmd::AngleRef(_) | DiagCmd::ShowValues | DiagCmd::DirectionOnly => self.vector_cmd(pane, cmd, at),
+            DiagCmd::CreatePairs | DiagCmd::ShowReset | DiagCmd::BetweenCursors | DiagCmd::Readout(_) | DiagCmd::Reload | DiagCmd::Zoom(_) | DiagCmd::Pan(..) => self.plane_cmd(pane, cmd),
+            DiagCmd::FreqSettings => self.freq_cmd(pane, cmd),
+        }
+    }
+
+    /// A command of the «Канали» list of `pane`: which of the record's channels and pairs it shows.
+    fn chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        // A copy's list commands change its own choice, never the record (#156).
+        if pane.n != 0 {
+            self.copy_chan_cmd(pane, cmd);
+            return;
+        }
+        let w = Window::of(pane.kind);
+        let Some(d) = self.active_doc_mut() else { return };
+        match cmd {
             DiagCmd::ShowAll(on) => {
-                let Some(d) = self.active_doc_mut() else { return };
                 match w {
                     Window::Diff => d.dif_pairs.iter_mut().for_each(|p| p.on = on),
                     _ => {
@@ -1671,7 +1666,6 @@ impl App {
                 d.set.modified = true;
             }
             DiagCmd::ToggleChan(idx) => {
-                let Some(d) = self.active_doc_mut() else { return };
                 let chans = doc_chans(d);
                 if let Some(c) = chans.get(idx) {
                     let v = !chan_flag(d, w, c);
@@ -1680,11 +1674,76 @@ impl App {
                 }
             }
             DiagCmd::TogglePair(j) => {
-                let Some(d) = self.active_doc_mut() else { return };
-                let list = if diff { &mut d.dif_pairs } else { &mut d.rx_pairs };
+                let list = if w == Window::Diff { &mut d.dif_pairs } else { &mut d.rx_pairs };
                 if let Some(p) = list.get_mut(j) {
                     p.on = !p.on;
                     d.set.modified = true;
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// A vector diagram's own command.
+    fn vector_cmd(&mut self, pane: PaneId, cmd: DiagCmd, at: Pos2) {
+        match cmd {
+            DiagCmd::AngleMenu => self.open_diag_menu(pane, MenuKind::Angles, at),
+            // The angle reference: saved and modified even when unchanged (a copy's is its own).
+            DiagCmd::AngleRef(r) => {
+                self.opts_mut(pane).vec_angle_ref = r;
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.set.modified = true;
+                    }
+                }
+            }
+            DiagCmd::ShowValues => {
+                let o = self.opts_mut(pane);
+                o.vec_show_values = !o.vec_show_values;
+            }
+            DiagCmd::DirectionOnly => {
+                let o = self.opts_mut(pane);
+                o.vec_direction_only = !o.vec_direction_only;
+            }
+            _ => {}
+        }
+    }
+
+    /// A frequency diagram's own command.
+    fn freq_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        if cmd == DiagCmd::FreqSettings {
+            let o = self.opts(pane);
+            self.diag.freq_dlg = Some(FreqDialog {
+                pane,
+                percent: o.freq_percent,
+                use_rms: o.freq_use_rms,
+                harmonics: o.freq_harmonics.to_string(),
+                periods: o.freq_periods.to_string(),
+                fail: None,
+                radios_on: o.freq_percent,
+            })
+        }
+    }
+
+    /// A circle or differential diagram's own command.
+    fn plane_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
+        let diff = pane.kind == Pane::Differential;
+        match cmd {
+            DiagCmd::CreatePairs => {
+                // (A copy's own lists are kept clean by `choice_mut`.)
+                if pane.n == 0 {
+                    if let Some(d) = self.active_doc_mut() {
+                        d.purge_pairs();
+                    }
+                }
+                let _ = self.choice_mut(pane);
+                if let Some(sh) = self.shown(pane) {
+                    let d = sh.d;
+                    let pairs = if diff { sh.dif_pairs().to_vec() } else { sh.rx_pairs().to_vec() };
+                    // Both combos open on their first channel
+                    // (CB_SETCURSEL 0), so «Додати» is usable at once.
+                    let first = doc_chans(d).into_iter().next().map(|c| c.name);
+                    self.diag.pair_dlg = Some(PairDialog { pane, diff, pairs, a: first.clone(), b: first, sel: None, list_focus: false });
                 }
             }
             DiagCmd::ShowReset => {
@@ -1724,40 +1783,12 @@ impl App {
                     self.plane_view(pane).pan(x_axis, delta, if x_axis { lim.0 } else { lim.1 });
                 }
             }
-            // The angle reference: saved and modified even when unchanged (a copy's is its own).
-            DiagCmd::AngleRef(r) => {
-                self.opts_mut(pane).vec_angle_ref = r;
-                if pane.n == 0 {
-                    if let Some(d) = self.active_doc_mut() {
-                        d.set.modified = true;
-                    }
-                }
-            }
-            DiagCmd::ShowValues => {
-                let o = self.opts_mut(pane);
-                o.vec_show_values = !o.vec_show_values;
-            }
-            DiagCmd::DirectionOnly => {
-                let o = self.opts_mut(pane);
-                o.vec_direction_only = !o.vec_direction_only;
-            }
-            DiagCmd::FreqSettings => {
-                let o = self.opts(pane);
-                self.diag.freq_dlg = Some(FreqDialog {
-                    pane,
-                    percent: o.freq_percent,
-                    use_rms: o.freq_use_rms,
-                    harmonics: o.freq_harmonics.to_string(),
-                    periods: o.freq_periods.to_string(),
-                    fail: None,
-                    radios_on: o.freq_percent,
-                })
-            }
+            _ => {}
         }
     }
 
     /// A list command of copy `pane` on its own choice of the active record's channels and pairs (the record's own
-    /// commands are in [`App::diag_cmd`]): the same rules, nothing marked modified.
+    /// commands are in [`App::chan_cmd`]): the same rules, nothing marked modified.
     fn copy_chan_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
         let w = Window::of(pane.kind);
         let Some(d) = self.active_doc() else { return };

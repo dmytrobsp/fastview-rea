@@ -517,43 +517,57 @@ impl App {
         }
     }
 
-    /// The pane's window under its caption: the toolbar on the right and
-    /// the diagram.
+    /// The pane's window under its caption, by its diagram's type.
     /// Returns where its property grid was right-clicked.
     fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
-        let mut grid_menu = None;
         match p.kind {
             Pane::Vector => {
-                self.pane_toolbar(ui, p);
-                egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
-                    self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                    self.vector_ui(ui, p);
-                    self.pane_drop(ui, ui.max_rect(), p);
-                    // A white column before the toolbar, as the plane's.
-                    let m = ui.max_rect();
-                    let w = egui::Rect::from_min_max(m.min - egui::vec2(1.0, 1.0), m.max + egui::vec2(2.0, 1.0));
-                    ui.painter().px_vline(w.right() - 1.0, w.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));
-                    window_border(ui, w.with_max_x(w.right() - 1.0), [true; 4]);
-                });
+                self.vector_window(ui, p);
+                None
             }
-            Pane::Circle | Pane::Differential => {
-                self.pane_toolbar(ui, p);
-                // The circle window (grid and diagram) is the drop
-                // target, not the toolbar of the pane around it.
-                let window = ui.available_rect_before_wrap();
-                grid_menu = self.char_ui(ui, p);
-                // The differential diagram has no drop target.
-                if p.kind == Pane::Circle {
-                    self.pane_drop(ui, window, p);
-                }
-            }
+            Pane::Circle | Pane::Differential => self.plane_window(ui, p),
             Pane::Frequency => {
-                self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                self.frequency_ui(ui, p);
-                self.pane_drop(ui, ui.max_rect(), p);
+                self.frequency_window(ui, p);
+                None
             }
         }
+    }
+
+    /// A vector diagram's window: the toolbar on the right and the diagram.
+    fn vector_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+        self.pane_toolbar(ui, p);
+        egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
+            self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
+            self.vector_ui(ui, p);
+            self.pane_drop(ui, ui.max_rect(), p);
+            // A white column before the toolbar, as the plane's.
+            let m = ui.max_rect();
+            let w = egui::Rect::from_min_max(m.min - egui::vec2(1.0, 1.0), m.max + egui::vec2(2.0, 1.0));
+            ui.painter().px_vline(w.right() - 1.0, w.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));
+            window_border(ui, w.with_max_x(w.right() - 1.0), [true; 4]);
+        });
+    }
+
+    /// A circle or differential diagram's window: the toolbar on the right, the property grid and the plane. Returns
+    /// where the grid was right-clicked.
+    fn plane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
+        self.pane_toolbar(ui, p);
+        // The circle window (grid and diagram) is the drop
+        // target, not the toolbar of the pane around it.
+        let window = ui.available_rect_before_wrap();
+        let grid_menu = self.char_ui(ui, p);
+        // The differential diagram has no drop target.
+        if p.kind == Pane::Circle {
+            self.pane_drop(ui, window, p);
+        }
         grid_menu
+    }
+
+    /// A frequency diagram's window: the diagram alone.
+    fn frequency_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+        self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
+        self.frequency_ui(ui, p);
+        self.pane_drop(ui, ui.max_rect(), p);
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
