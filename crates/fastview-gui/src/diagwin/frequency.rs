@@ -6,7 +6,7 @@ use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::{areas, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, PaneId};
-use crate::diaginst::VisorChoice;
+use crate::diaginst::{ChosenChart, VisorChoice};
 use crate::diagram::{freq_x_label, DiagCmd, FreqValues};
 use crate::diagram_ui::{FreqLimits, FreqReading, Spectrum};
 use crate::dpi::s;
@@ -84,7 +84,8 @@ fn labelled(n: usize, periods: usize, step: usize) -> impl Iterator<Item = usize
     (periods % step..n).step_by(step)
 }
 
-/// The parts of a chart: what fits its height. The bars keep a room at least; the frequencies go first, then the values.
+/// The parts of a chart: what fits its height. The bars keep a room at least; in a lower and lower one the frequencies go
+/// first, then the values.
 #[derive(Clone, Copy, Debug, PartialEq)]
 struct Parts {
     /// From the largest bar's top to the baseline.
@@ -98,9 +99,9 @@ fn parts(r: Rect, look: &Look, head: f32) -> Parts {
     let inside = Rect::from_min_max(r.min + vec2(s(12.0), s(if look.wide { 30.0 } else { 27.0 })), r.max - vec2(s(12.0), s(8.0)));
     let foot = look.scale + s(6.0);
     let least = s(14.0);
-    let frequencies = inside.height() - foot >= least;
+    let values = inside.height() - head >= least;
+    let frequencies = values && inside.height() - head - foot >= least;
     let bottom = inside.bottom() - if frequencies { foot } else { 0.0 };
-    let values = bottom - inside.top() - head >= least;
     let top = inside.top() + if values { head } else { 0.0 };
     Parts { plot: Rect::from_min_max(pos2(inside.left(), top.round()), pos2(inside.right(), bottom.max(top + 1.0).round())), values, frequencies }
 }
@@ -202,7 +203,8 @@ fn harmonic_numbers(k_max: usize, periods: usize) -> Vec<String> {
     let decimals = match periods {
         1 => 0,
         2 | 5 | 10 => 1,
-        _ => 2,
+        // Enough for neighbours to differ.
+        _ => (2..).find(|&d| 10usize.pow(d) >= periods).unwrap_or(2) as usize,
     };
     let text = |k: usize| format!("{:.decimals$}", k as f64 / periods as f64);
     let w = text(k_max).len();
@@ -239,11 +241,6 @@ fn field_id(uid: u64, doc: Option<u64>, k: usize) -> egui::Id {
     egui::Id::new(("fv_freq_field", uid, doc, k))
 }
 
-/// A channel among those shown, by its name and which one of that name it is.
-fn who(chans: &[Spectrum], k: usize) -> (String, usize) {
-    (chans[k].name.clone(), chans[..k].iter().filter(|c| c.name == chans[k].name).count())
-}
-
 impl App {
     /// The window of frequency diagram `p` in what `ui` has left. Gives back all under the toolbar, which takes a channel
     /// drop.
@@ -274,7 +271,7 @@ impl App {
         let harmonics = if doc.is_some() { o.freq_harmonics.min(limits.harmonics(o.freq_periods)) } else { o.freq_harmonics };
         let name = |long: &str, short: &str| tr(if look.wide { long } else { short });
         let labels = [name("dw-periods", "dw-periods-short"), name("dw-harmonics-count", "dw-harmonics-short")];
-        let most = [limits.periods, limits.harmonics(o.freq_periods)];
+        let most = if doc.is_some() { [limits.periods, limits.harmonics(o.freq_periods)] } else { [1; 2] };
         let widths = [0, 1].map(|k| numfield::width(&ctx, &labels[k], most[k]));
         let items = [
             button(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),
@@ -288,6 +285,12 @@ impl App {
         let content = full.with_min_y(bar_rect.bottom());
 
         let chosen = reading.as_ref().map_or(0, |r| self.chosen_chart(p, &r.chans));
+        // Where it is in the record now: a rename finds it there.
+        if let (Some(c), Some(r), Some(serial)) = (self.insts[p].chosen.as_mut(), &reading, doc) {
+            if let Some(q) = r.chans.get(chosen).filter(|q| q.name == c.name && q.nth == c.nth) {
+                c.at = (serial, q.key);
+            }
+        }
         let mut tables = Vec::new();
         if let Some(r) = reading.as_ref().filter(|r| !r.chans.is_empty()) {
             tables.push(channels_table(r));
@@ -300,7 +303,8 @@ impl App {
         ui.painter_at(content).rect_filled(content, 0.0, theme::WINDOW);
         if let Some(r) = reading.as_ref().filter(|r| !r.chans.is_empty()) {
             if let Some(k) = charts(ui, egui::Id::new(("fv_freq_charts", uid)), a.diagram, &look, r, chosen) {
-                self.insts[p].chosen = Some(who(&r.chans, k));
+                let c = &r.chans[k];
+                self.insts[p].chosen = doc.map(|serial| ChosenChart { name: c.name.clone(), nth: c.nth, at: (serial, c.key) });
                 ctx.request_repaint();
             }
         }
@@ -314,7 +318,7 @@ impl App {
         let texts = [("dw-periods", "dw-periods-tip", o.freq_periods), ("dw-harmonics-count", "dw-harmonics-tip", harmonics)];
         let mut set = [None; 2];
         for (k, (title, tip, value)) in texts.into_iter().enumerate() {
-            let tip = tr_args(tip, &[("max", (most[k] as i64).into())]);
+            let tip = if doc.is_some() { tr_args("dw-field-range", &[("tip", tr(tip).into()), ("max", (most[k] as i64).into())]) } else { tr(tip) };
             let field = NumberField { label: &labels[k], value, max: most[k], enabled: doc.is_some(), tip: (&tr(title), &tip) };
             set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field);
         }
@@ -326,9 +330,12 @@ impl App {
         content
     }
 
-    /// Which of `chans` is the chosen one of frequency diagram `p`: the one clicked last while it is shown, else the first.
+    /// Which of `chans` is the chosen one of frequency diagram `p`: the one clicked last while it is shown, else the
+    /// last shown one of its name, else the first.
     fn chosen_chart(&self, p: PaneId, chans: &[Spectrum]) -> usize {
-        self.insts[p].chosen.as_ref().and_then(|(name, nth)| chans.iter().enumerate().filter(|(_, c)| c.name == *name).nth(*nth)).map_or(0, |(k, _)| k)
+        let Some(q) = &self.insts[p].chosen else { return 0 };
+        let of_name = |c: &Spectrum| c.name == q.name;
+        chans.iter().position(|c| of_name(c) && c.nth == q.nth).or_else(|| chans.iter().rposition(of_name)).unwrap_or(0)
     }
 
     /// What the numbers of the frequency diagrams may be for the active record.

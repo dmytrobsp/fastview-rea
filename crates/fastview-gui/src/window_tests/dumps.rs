@@ -735,7 +735,7 @@ fn frequency_window_dump() {
     type State = (&'static str, At, (usize, usize), Option<ListId>, &'static [DiagCmd]);
     let window = At::Own(1080.0, 680.0);
     let (right, bottom) = (At::Docked(Edge::Right, 360.0), At::Docked(Edge::Bottom, 200.0));
-    let states: [State; 22] = [
+    let states: [State; 23] = [
         ("window-6", window, (3, 3), None, &[]),
         ("window-6-absolute", window, (3, 3), None, &[DiagCmd::FreqValues(FreqValues::OfRms), DiagCmd::FreqValues(FreqValues::Absolute)]),
         ("window-1", window, (1, 0), None, &[]),
@@ -758,6 +758,7 @@ fn frequency_window_dump() {
         ("docked-bottom-24", bottom, (12, 12), None, &[]),
         ("docked-bottom-list", bottom, (12, 12), Some(ListId::Channels), &[]),
         ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 3), None, &[]),
+        ("docked-bottom-145", At::Docked(Edge::Bottom, 145.0), (3, 3), None, &[]),
     ];
     let fonts = app_fonts();
     let p = PaneId::FREQUENCY;

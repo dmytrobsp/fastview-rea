@@ -1001,13 +1001,15 @@ dw-values-rms = % від RMS
 dw-list-abs = Абсолютні величини
 dw-list-h1 = % від основної гармоніки (H1)
 dw-list-rms = % від діючого значення (RMS)
-# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence ($max: the largest number).
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
 dw-periods = Періодів
 dw-periods-short = T
-dw-periods-tip = Скільки періодів обробляти: від 1 до { $max }
+dw-periods-tip = Скільки періодів обробляти
 dw-harmonics-count = Гармонік
 dw-harmonics-short = H
-dw-harmonics-tip = Скільки гармонік показувати: від 1 до { $max }
+dw-harmonics-tip = Скільки гармонік показувати
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: від 1 до { $max }
 # Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
 dw-h1 = H1
 dw-rms = RMS

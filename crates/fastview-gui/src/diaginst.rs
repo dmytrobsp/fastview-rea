@@ -103,11 +103,34 @@ pub struct DiagramInst {
     pub chans: HashMap<u64, ChanChoice>,
     /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
     pub visor: VisorChoice,
-    /// The frequency diagram's channel whose harmonics its table lists, clicked last: its name, and which one of that name.
-    pub chosen: Option<(String, usize)>,
+    /// The frequency diagram's channel whose harmonics its table lists, clicked last.
+    pub chosen: Option<ChosenChart>,
     /// Its own name for the egui state of its content (the property grid's height, scroll, rows; its toolbar), kept
     /// for its life: a diagram whose number changes (#426) keeps its own.
     pub uid: u64,
+}
+
+/// The chart chosen on a frequency diagram.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChosenChart {
+    pub name: String,
+    /// Which one of that name in the record ([`nth_of_name`]), shown or not.
+    pub nth: usize,
+    /// The record (its serial) and the channel in it where it was seen last.
+    pub at: (u64, crate::app::ChanKey),
+}
+
+/// The name of analog-kind channel `key` of `d`, and how many before it have the same: the file's, then the formula ones.
+pub fn nth_of_name(d: &Doc, key: crate::app::ChanKey) -> Option<(&str, usize)> {
+    use crate::app::ChanKey;
+    let at = match key {
+        ChanKey::Analog(i) => i,
+        ChanKey::Computed(j) => d.osc.analog.len() + j,
+        ChanKey::Digital(_) => return None,
+    };
+    let names = || d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.computed.iter().map(|c| c.name.as_str()));
+    let name = names().nth(at)?;
+    Some((name, names().take(at).filter(|n| *n == name).count()))
 }
 
 impl DiagramInst {
@@ -492,9 +515,14 @@ impl App {
             if let Some(new) = i.opts.vec_angle_ref.as_deref().filter(|r| !elsewhere.contains(r)).and_then(by_old) {
                 i.opts.vec_angle_ref = Some(new);
             }
-            if let Some((name, _)) = i.chosen.as_mut().filter(|(n, _)| !elsewhere.contains(n.as_str())) {
-                if let Some(new) = by_old(name) {
-                    *name = new;
+            if let Some(c) = i.chosen.as_mut() {
+                // The channels have their new names already: the chosen one is found where it was, for another may have
+                // had its name.
+                let new = by_old(&c.name);
+                let there = self.docs.iter().find(|d| d.serial == serial && c.at.0 == serial).and_then(|d| nth_of_name(d, c.at.1));
+                match there.filter(|(n, _)| *n == c.name || new.as_deref() == Some(*n)) {
+                    Some((name, nth)) => (c.name, c.nth) = (name.to_string(), nth),
+                    None => c.name = new.filter(|_| !elsewhere.contains(c.name.as_str())).unwrap_or(std::mem::take(&mut c.name)),
                 }
             }
             if let Some(c) = i.chans.get_mut(&serial) {

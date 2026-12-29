@@ -228,6 +228,10 @@ fn the_harmonics_of_the_chosen_channel() {
     assert!(titled == 2 && r.has("% від H1"), "whole in both tables: {titled}");
     assert_eq!(harmonic_numbers(3, 3), ["0.00", "0.33", "0.67", "1.00"]);
     assert_eq!(harmonic_numbers(10, 1)[9..], [" 9", "10"]);
+    for periods in [3, 20, 50, 99, 100, 101, 250, 1000, 1001] {
+        let all = harmonic_numbers(3 * periods, periods);
+        assert!(all.windows(2).all(|w| w[0] != w[1]), "{periods} periods: neighbours with one number: {:?}", &all[..8]);
+    }
     assert_eq!([0.04, 18.44, 999.94, 1000.4, 2.5e7, f64::NAN].map(percent_text), ["0.0 %", "18.4 %", "999.9 %", "1000 %", "2e7 %", "—"]);
 }
 
@@ -290,8 +294,67 @@ fn a_click_chooses_a_chart() {
     r.idle(1);
     let second = r.texts().iter().filter(|(t, q)| t == "U" && q.left() < 700.0).nth(1).unwrap().1.center() + vec2(40.0, 60.0);
     r.click(second);
-    assert_eq!(r.app.insts[P].chosen, Some(("U".into(), 1)));
     assert_eq!(chosen(&mut r), "U");
+}
+
+/// Two channels of one name: the chosen one stays itself while the other is hidden, shown or renamed; hidden itself, the
+/// other of its name is chosen.
+#[test]
+fn the_chosen_one_of_two_with_a_name_stays_itself() {
+    let setup = |k: usize| {
+        let mut r = window(3, 3);
+        for i in 3..5 {
+            r.app.docs[0].osc.analog[i].id = "U".into();
+        }
+        r.idle(1);
+        let at = r.texts().iter().filter(|(t, q)| t == "U" && q.left() < 700.0).nth(k).unwrap().1.center() + vec2(40.0, 60.0);
+        r.click(at);
+        r
+    };
+    // The record's channel that is chosen, by its colour (each phase has its own).
+    let chosen = |r: &mut Rig| {
+        r.idle(1);
+        let chans = r.app.freq_reading(P).unwrap().chans;
+        let color = chans[r.app.chosen_chart(P, &chans)].color;
+        (3..6).find(|&i| r.app.docs[0].chans[i].color == color)
+    };
+    for (k, this, other) in [(0, 3, 4), (1, 4, 3)] {
+        let mut r = setup(k);
+        assert_eq!(chosen(&mut r), Some(this));
+        r.app.docs[0].chans[other].on_freq = false;
+        assert_eq!(chosen(&mut r), Some(this), "the other hidden");
+        r.app.docs[0].chans[other].on_freq = true;
+        assert_eq!(chosen(&mut r), Some(this), "and shown again");
+        r.app.docs[0].chans[this].on_freq = false;
+        assert_eq!(chosen(&mut r), Some(other), "itself hidden");
+        r.app.docs[0].chans[this].on_freq = true;
+        assert_eq!(chosen(&mut r), Some(this), "and shown again");
+        for (i, new) in [(other, "V"), (this, "W"), (other, "W")] {
+            let old = std::mem::replace(&mut r.app.docs[0].osc.analog[i].id, new.into());
+            r.app.rename_channel(0, &old, new);
+            assert_eq!(chosen(&mut r), Some(this), "{i} renamed {new}");
+        }
+    }
+}
+
+/// A chart that gets lower loses its frequencies first, then its values; the bars keep a room always.
+#[test]
+fn a_low_chart_loses_the_frequencies_first() {
+    for look in [Look::of(Arrangement::Window), Look::of(Arrangement::Beside)] {
+        // The room over the bars of level values, and of turned ones.
+        for head in [14.0, 25.0] {
+            let mut stages = Vec::new();
+            for h in (45..200).rev() {
+                let r = Rect::from_min_size(Pos2::ZERO, vec2(300.0, h as f32));
+                let p = parts(r, &look, head);
+                assert!(p.plot.height() >= if h >= 60 { 13.0 } else { 1.0 } && r.contains_rect(p.plot), "{h}: {p:?}");
+                if stages.last() != Some(&(p.values, p.frequencies)) {
+                    stages.push((p.values, p.frequencies));
+                }
+            }
+            assert_eq!(stages, [(true, true), (true, false), (false, false)], "head {head}, {look:?}");
+        }
+    }
 }
 
 /// The charts lie inside their area and apart, at least 300 wide where there are several columns and 150 high where the
@@ -485,6 +548,7 @@ fn a_typed_number_stays_with_its_record() {
 /// Without a record the toolbar is disabled and nothing is drawn under it; without a shown channel nothing either.
 #[test]
 fn without_a_record_or_a_channel() {
+    let _g = crate::i18n::isolate();
     let mut r = rig(App::new(), P, OWN, true);
     let bar = r.app.insts[P].toolbar.unwrap();
     let before = r.app.opts(P).clone();
@@ -495,6 +559,17 @@ fn without_a_record_or_a_channel() {
     }
     assert_eq!(*r.app.opts(P), before);
     assert!(r.has("10") && r.has("1"), "the fields show the numbers all the same");
+    // Their tooltips name no range, and they are as wide as a record's.
+    let mut tips = std::collections::BTreeSet::new();
+    for x in (440..800).step_by(30) {
+        r.frame(vec![Event::PointerMoved(pos2(x as f32, bar.center().y))]);
+        r.t += 1.0;
+        r.idle(2);
+        tips.extend(r.texts().into_iter().map(|t| t.0).filter(|t| t.starts_with("Скільки")));
+    }
+    assert_eq!(tips.into_iter().collect::<Vec<_>>(), ["Скільки гармонік показувати", "Скільки періодів обробляти"]);
+    let label = |r: &mut Rig| r.texts().iter().find(|(t, _)| t == "Гармонік").unwrap().1.left();
+    assert_eq!(label(&mut r), label(&mut window(1, 0)));
     let blank = |r: &mut Rig| {
         r.frame(vec![Event::PointerMoved(pos2(900.0, 600.0))]);
         r.idle(1);

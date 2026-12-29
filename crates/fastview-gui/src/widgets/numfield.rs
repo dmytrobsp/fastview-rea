@@ -35,7 +35,7 @@ pub(crate) struct NumberField<'a> {
 
 impl NumberField<'_> {
     fn parse(&self, text: &str) -> Option<usize> {
-        text.trim().parse().ok().filter(|v| (1..=self.max).contains(v))
+        text.parse().ok().filter(|v| (1..=self.max).contains(v))
     }
 
     fn step(&self, from: usize, by: i64) -> usize {
@@ -72,6 +72,11 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
     let had = ctx.memory(|m| m.has_focus(id));
     let mut by = if had { ctx.input_mut(|i| i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowUp) as i64 - i.count_and_consume_key(egui::Modifiers::NONE, egui::Key::ArrowDown) as i64) } else { 0 };
 
+    if had {
+        // A pasted number loses the spaces round it.
+        ctx.input_mut(|i| i.events.iter_mut().for_each(|e| if let egui::Event::Paste(t) = e { *t = t.trim().to_string() }));
+    }
+
     // The edit; a press on the label is one on the number.
     let on_label = ui.interact(r.with_max_x(label.right() + s(PAD) * 0.5), id.with("label"), PRESS).clicked();
     if on_label {
@@ -89,7 +94,7 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
     let ink = if wrong(&text) { theme::ERROR } else { theme::TEXT };
     let out = egui::TextEdit::singleline(&mut text).id(id).frame(false).font(mono).text_color(ink).margin(margin).char_limit(7).horizontal_align(egui::Align::RIGHT).min_size(edit.size()).desired_width(edit.width() - 3.0).show(&mut child);
     let resp = out.response;
-    if text.trim().chars().any(|c| !c.is_ascii_digit()) {
+    if text.chars().any(|c| !c.is_ascii_digit()) {
         // Not a digit: as if it had not been typed.
         text = before;
         if let Some(st) = state {
@@ -343,6 +348,12 @@ mod tests {
         assert_eq!(r.text(1), "15", "only the digits");
         r.run(vec![Event::Paste("3.7".into())]);
         assert_eq!(r.text(1), "15", "a pasted text that is no number is not taken");
+        r.run(vec![event::key_mod(Key::A, egui::Modifiers::COMMAND)]);
+        r.typed("1 2 ");
+        assert_eq!(r.text(1), "12", "a typed space is no digit");
+        r.run(vec![event::key_mod(Key::A, egui::Modifiers::COMMAND)]);
+        r.run(vec![Event::Paste(" 15 ".into())]);
+        assert_eq!(r.text(1), "15", "a pasted number loses its spaces");
         r.key(Key::Enter);
         assert_eq!(r.values[1], 15);
     }

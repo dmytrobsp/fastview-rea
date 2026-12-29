@@ -3116,22 +3116,26 @@ impl FreqChan<'_> {
                 (freq_bins(d, samples, file, self.own_rate, pos, periods, top), rms)
             }
         };
+        let key = self.pend.map(ChanKey::Computed).or(self.file).unwrap_or(ChanKey::Analog(0));
         let shown = listed
             .iter()
-            .find(|c| match (self.pend, self.file) {
-                (Some(j), _) | (None, Some(ChanKey::Computed(j))) => c.computed == Some(j),
-                (None, Some(ChanKey::Analog(i))) => c.analog == Some(i),
-                _ => false,
+            .find(|c| match key {
+                ChanKey::Computed(j) => c.computed == Some(j),
+                ChanKey::Analog(i) | ChanKey::Digital(i) => c.analog == Some(i),
             })
             .map(|c| c.shown.clone())
             .unwrap_or_default();
-        Spectrum { name: self.name.to_string(), color: self.color, shown, bins, rms, magnitude: freq_magnitude(samples, pos, n, periods) }
+        let nth = crate::diaginst::nth_of_name(d, key).map_or(0, |(_, n)| n);
+        Spectrum { name: self.name.to_string(), key, nth, color: self.color, shown, bins, rms, magnitude: freq_magnitude(samples, pos, n, periods) }
     }
 }
 
 /// A channel's spectrum on the frequency diagram.
 pub(crate) struct Spectrum {
     pub name: String,
+    /// The channel, and which one of its name in the record it is ([`crate::diaginst::nth_of_name`]).
+    pub key: ChanKey,
+    pub nth: usize,
     pub color: Color32,
     /// Its unit as the readouts show it.
     pub shown: fvb_core::units::Shown,

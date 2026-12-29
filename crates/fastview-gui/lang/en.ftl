@@ -999,13 +999,15 @@ dw-values-rms = % of RMS
 dw-list-abs = Absolute values
 dw-list-h1 = % of the fundamental (H1)
 dw-list-rms = % of the RMS value
-# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence ($max: the largest number).
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
 dw-periods = Periods
 dw-periods-short = T
-dw-periods-tip = How many periods to process: 1 to { $max }
+dw-periods-tip = How many periods to process
 dw-harmonics-count = Harmonics
 dw-harmonics-short = H
-dw-harmonics-tip = How many harmonics to show: 1 to { $max }
+dw-harmonics-tip = How many harmonics to show
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: 1 to { $max }
 # Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
 dw-h1 = H1
 dw-rms = RMS
