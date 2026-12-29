@@ -110,6 +110,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - **Characteristics**: the block's drop-down with the reload button beside it, then one row per characteristic (open /
   close, a check box in its colour, name) and the open ones' parameters with their fields. The property grid's keyboard
   and editing stay as they are; only its look and place change. The splitter above the plane goes.
+  At the start every characteristic is closed (the maintainer, 2026-12-29; the layout draws the first one open).
 - **Values** below the characteristics (window) or below the plane (docked).
 - **Docked**: the toggle at the toolbar's right end shows the characteristics beside the diagram, 300 wide. The pane
   grows by that much towards the oscillogram and gives it back when they are hidden. If there is not enough room, or the
