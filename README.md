@@ -121,6 +121,7 @@ crates/
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
     diagram.rs diagram_ui.rs popmenu.rs   diagrams, menus
+    diagwin/       the diagram windows in one style: toolbar, drop-down lists, tables, the vector diagram's window
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
     views/doc_area.rs       document tab groups
     views/dock_ui.rs        docking of the diagram panes

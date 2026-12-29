@@ -21,6 +21,7 @@ use crate::chansel::ChanFlag;
 use crate::i18n::tr;
 use crate::lanes::{lane_stats, stat_rows, Row};
 use crate::theme;
+use crate::widgets::text::{cut_in, font_w, EPS};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
 /// The narrowest panel at 100 %.
@@ -193,48 +194,16 @@ const MIN_VALUE_ROOM: usize = 2;
 const NAME_LEAST: usize = 2;
 /// The characters kept free between a name's end and the value it shares the row with (#408), in the value font.
 pub const NAME_VALUE_GAP: usize = 2;
-/// A measuring tolerance (layout widths are sums of floats).
-const EPS: f32 = 1e-3;
-
 /// The width of `t` in the header's monospace family at `size`, as the painter lays it out (the same galley: egui
 /// rounds each glyph's advance to whole pixels, so a character of Roboto Mono 15.7 is 10 px wide, not 15.7 × 0.6).
 fn mono_w(ctx: &egui::Context, t: &str, size: f32) -> f32 {
     font_w(ctx, t, &FontId::new(size, FontFamily::Monospace))
 }
 
-/// The width of `t` in `font` as the painter lays it out.
-fn font_w(ctx: &egui::Context, t: &str, font: &FontId) -> f32 {
-    ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::WHITE).size().x)
-}
-
 /// `text` cut with "…" to the measured `width` at `size` (the longest head that, trimmed, fits with it); empty when not
 /// even "…" fits. Whether it was cut.
 pub fn cut_to(ctx: &egui::Context, text: &str, size: f32, width: f32) -> (String, bool) {
     cut_in(ctx, text, &FontId::new(size, FontFamily::Monospace), width)
-}
-
-/// [`cut_to`] in a given font: a channel name in its format's face (an italic face is narrower than the regular one:
-/// Roboto Mono Italic's advance is 1202 / 2048 em against 1229, so an italic name keeps more of its characters).
-pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (String, bool) {
-    if font_w(ctx, text, font) <= width + EPS {
-        return (text.to_owned(), false);
-    }
-    if font_w(ctx, "…", font) > width + EPS {
-        return (String::new(), true);
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let cutting = |n: usize| format!("{}…", chars[..n].iter().collect::<String>().trim_end());
-    // `lo` always fits (0: "…" alone).
-    let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if font_w(ctx, &cutting(mid), font) <= width + EPS {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    (cutting(lo), true)
 }
 
 /// The header's columns in a panel, laid out from the value font's measured widths (the painter's galleys), never from

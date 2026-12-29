@@ -2251,6 +2251,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// Very large records waiting for the user's word ([`crate::large_ui`]).
+    pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2458,6 +2460,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            large: Default::default(),
             mru: Vec::new(),
             merge: None,
             dst_file: None,
@@ -3278,8 +3281,14 @@ impl App {
 
     /// Open a record as a new document. Parsing runs on a worker thread
     /// (the loading dialog); the progress dialog shows only for large
-    /// files and Cancel abandons the open.
+    /// files and Cancel abandons the open. A very large record is asked about
+    /// first ([`crate::large_ui`]).
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
+        self.open_record(path, false);
+    }
+
+    /// [`App::load_comtrade_path`]; `asked`: the question about a very large record is answered.
+    pub(crate) fn open_record(&mut self, path: &std::path::Path, asked: bool) {
         // The record's path is made absolute, in backslashes (a report's
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
@@ -3293,6 +3302,10 @@ impl App {
             return;
         }
         if self.loading.iter().any(|l| same(&l.path)) {
+            return;
+        }
+        // Before anything is changed: «Ні» leaves all as it was.
+        if !asked && self.large.hold(path) {
             return;
         }
         // Past the `.sto` step every open empties `-Dst`; a
@@ -4721,12 +4734,13 @@ mod tests {
         st.settings.insert(p.clone(), "1+1".into());
         st.visible = false;
         app.active_doc_mut().unwrap().set.modified = false;
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_bool("SightsOnly", false);
         app.save_block(PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
-        assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
+        assert!(!sec.get_bool("SightsOnly", true), "the plane's options stay");
         // A second document with no section: «Немає»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));

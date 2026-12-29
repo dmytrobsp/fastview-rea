@@ -153,11 +153,13 @@ pub struct DropScene {
     pub client: egui::Rect,
     pub docs: egui::Rect,
     pub targets: Vec<(PaneId, egui::Rect)>,
+    /// How deep each outside window's group (by the window's token) was last docked: a drop docks it so again.
+    pub last: Vec<(u64, crate::docking::LastDocked)>,
 }
 
 impl Default for DropScene {
     fn default() -> Self {
-        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new() }
+        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new(), last: Vec::new() }
     }
 }
 
@@ -189,9 +191,8 @@ impl DropScene {
         }
     }
 
-    /// The drop preview (where the group would dock) of `d` for a group of floating size `fsize`: along a
-    /// frame edge (outer) or the document area (inner) as thick as the floating window, beside a pane min(that,
-    /// half the pane), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
+    /// The drop preview (where the group would dock) of `d` for a group of size `fsize`: along a frame edge (outer),
+    /// the document area (inner) or beside a pane as thick as the drop makes it ([`crate::docking::dock_extent`]), into a pane the pane less a tab strip, and the tab (40 px, 10 px in).
     pub fn preview(&self, d: Drop, host: Option<egui::Rect>, fsize: egui::Vec2) -> Vec<egui::Rect> {
         use crate::docking::Edge;
         let along = |r: egui::Rect, e: Edge, x: f32| match e {
@@ -201,7 +202,10 @@ impl DropScene {
             Edge::Bottom => egui::Rect::from_min_max(egui::pos2(r.left(), r.bottom() - x), r.max),
         };
         match (d, host) {
-            (Drop::Edge(e, outer), _) => vec![along(if outer { self.client } else { self.docs }, e, if e.vertical() { fsize.x } else { fsize.y })],
+            (Drop::Edge(e, _), _) => {
+                let area = self.area(d, host);
+                vec![along(area, e, crate::docking::dock_extent(d, fsize, area))]
+            }
             (Drop::Beside(e), Some(h)) => vec![along(h, e, crate::docking::dock_extent(d, fsize, h))],
             (Drop::Tab, Some(h)) => {
                 let strip = crate::dpi::measured(20.0, 26.0, 30.0);
@@ -400,6 +404,8 @@ pub struct MoveView {
     pub origin: egui::Pos2,
     pub ppp: f32,
     pub fsize: egui::Vec2,
+    /// How deep the window's group was last docked.
+    pub last: Option<crate::docking::LastDocked>,
 }
 
 /// What a move-loop message does: the markers' windows to show (screen pixels; empty hides them, None leaves them)
@@ -433,7 +439,7 @@ pub fn move_message(state: &mut Option<MoveLoop>, m: MoveMsg, pointer: egui::Pos
                 return MoveOut::default();
             }
             let (markers, hot, host) = decide(p);
-            let preview = hot.map(|d| view.scene.preview(d, host.map(|h| h.1), view.fsize)).unwrap_or_default();
+            let preview = hot.map(|d| view.scene.preview(d, host.map(|h| h.1), crate::docking::drop_size(d, view.fsize, view.last))).unwrap_or_default();
             let list = overlay_list(&markers, hot, Some(p), &preview).into_iter().map(|(r, l)| (to_px(r, view.origin, view.ppp), l)).collect();
             MoveOut { overlay: Some(list), event: None }
         }
@@ -837,18 +843,22 @@ impl App {
         }
     }
 
-    /// Where a docked group (or a tab of it) goes outside the first time, with no recent floating rect: over the
-    /// group's own docked rect — the window's client where the pane was under its caption, its frame around (in
-    /// the main window's points, the window's outer corner from the main client's). None where outside windows
-    /// are not made, or with a recent rect (kept).
-    pub(super) fn outside_first_rect(&self, group: PaneId, pane: PaneId) -> Option<egui::Rect> {
+    /// Where a docked group (or a tab of it) goes outside the first time, with no recent floating rect: the window's
+    /// client from where the pane was under its caption, its frame around, at the first size of a diagram's window
+    /// ([`crate::diagwin::first_window`]; in the main window's points, the window's outer corner from the main client's).
+    /// None where outside windows are not made, or with a recent rect (kept).
+    pub(super) fn outside_first_rect(&self, ctx: &egui::Context, group: PaneId, pane: PaneId) -> Option<egui::Rect> {
         if !self.outside.on || self.dock.docks[pane].float_rect.is_some() {
             return None;
         }
         let r = self.geo.dock_rects.at(group)?;
-        let client = egui::Rect::from_min_max(r.min + egui::vec2(0.0, crate::docking::pane_caption_h()), r.max);
         let inset = win::frame_insets() / self.geo.ppp.max(0.01);
-        Some(egui::Rect::from_min_size(client.min - inset, client.size()))
+        let corner = r.min + egui::vec2(0.0, crate::docking::pane_caption_h()) - inset;
+        Some(self.outside_first_window(ctx, corner, inset))
+    }
+
+    fn outside_first_window(&self, ctx: &egui::Context, corner: egui::Pos2, inset: egui::Vec2) -> egui::Rect {
+        crate::diagwin::first_window(corner, crate::popmenu::work_area(ctx, corner), inset)
     }
 
     /// The outside windows' visible rects ([`visible_rect`]) in the main window's points (this pass's main window):
@@ -908,7 +918,8 @@ impl App {
     /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
     pub(super) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
         let targets = self.dock.docks.ids().filter(|&t| Some(t) != moving && self.dock.docks[t].place == Place::Docked).filter_map(|t| self.geo.dock_rects.at(t).map(|r| (t, r))).collect();
-        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets }
+        let last = self.outside.shown.iter().filter_map(|&h| Some((self.outside.token_of(h)?, self.dock.docks[h].last_docked?))).collect();
+        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets, last }
     }
 
     /// After the groups are laid out: the markers' scene kept for the outside windows' move loops (read by their
@@ -976,8 +987,16 @@ impl App {
         if !leaves_main(p, ctx.screen_rect(), maximised) {
             return;
         }
+        // Out for the first time (no recent floating rect before this drag): the first size of a diagram's window, its
+        // corner still under the pointer.
+        let first = self.outside.drag_from.is_some_and(|(u, before)| u == unit && before.is_none());
+        let size = if first {
+            let inset = win::frame_insets() / self.geo.ppp.max(0.01);
+            self.outside_first_window(ctx, p - grab, inset).size()
+        } else {
+            self.dock.docks[unit].float_rect.map_or(self.dock.docks[unit].create_size(), |r| r.size())
+        };
         let d = &mut self.dock.docks[unit];
-        let size = d.float_rect.map_or(d.create_size(), |r| r.size());
         d.float_rect = Some(egui::Rect::from_min_size(p - grab, size));
         d.place = Place::Outside;
         self.outside.drag_out = Some(unit);
@@ -1014,6 +1033,13 @@ impl App {
                 self.dock.docks[u].float_rect = before;
             }
         }
+    }
+
+    /// The size a drop of group `unit` docks it at ([`crate::docking::dock_extent`]): its floating window's, but as deep as
+    /// it was last docked ([`crate::docking::drop_size`]).
+    pub(super) fn outside_drop_size(&self, unit: PaneId, drop: Drop) -> egui::Vec2 {
+        let d = &self.dock.docks[unit];
+        crate::docking::drop_size(drop, d.float_rect.map_or(d.create_size(), |r| r.size()), d.last_docked)
     }
 
     /// The markers of a drag that took its group outside, over the main window, in windows of their own above the
@@ -1054,7 +1080,7 @@ impl App {
                 Ev::Dock(d, target) => {
                     let target = target.filter(|&t| t != head && self.dock.docks.ids().any(|u| u == t) && self.dock.docks[t].place == Place::Docked);
                     let host = target.and_then(|t| self.outside.scene.targets.iter().find(|x| x.0 == t).map(|x| x.1));
-                    let fsize = self.dock.docks[head].float_rect.map_or(self.dock.docks[head].create_size(), |r| r.size());
+                    let fsize = self.outside_drop_size(head, d);
                     let area = self.outside.scene.area(d, host);
                     let front = self.panes.front(self.dock.docks.members(head));
                     self.dock.docks.drop_on(head, d, target, crate::docking::dock_extent(d, fsize, area));
@@ -1978,7 +2004,8 @@ mod win {
             wm::GetClientRect(hwnd, &mut c);
         }
         let fsize = egui::vec2((c.right - c.left) as f32, (c.bottom - c.top) as f32) / ppp.max(0.01);
-        let view = super::MoveView { scene, origin: origin(), ppp, fsize };
+        let last = scene.last.iter().find(|(t, _)| hwnd_of(*t) == Some(hwnd as isize)).map(|l| l.1);
+        let view = super::MoveView { scene, origin: origin(), ppp, fsize, last };
         let (p, ctrl) = (cursor(), ctrl_held());
         // (In the window procedure: a re-entry is skipped rather than a panic that would end the program.)
         let Some(out) = MOVE.with(|m| m.try_borrow_mut().ok().map(|mut m| super::move_message(&mut m, msg, p, ctrl, &view))) else { return };
@@ -2513,6 +2540,16 @@ mod tests {
             }
         }
 
+        /// The «Канали» list of the vector diagram outside, opened by its toolbar's first button (press and release in
+        /// one pass).
+        fn open_list(&mut self) {
+            let bar = self.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar");
+            let at = bar.left_top() + egui::vec2(30.0, 24.0);
+            self.child(click(at, egui::PointerButton::Primary));
+            self.child(vec![]);
+            assert_eq!(self.app.open_list(PaneId::VECTOR), Some(crate::diagwin::ListId::Channels));
+        }
+
         fn release(&mut self, at: Pos2) {
             self.frame(vec![event::primary(at, false)]);
             self.idle(2);
@@ -2894,7 +2931,8 @@ mod tests {
         // (Copy is enabled with a channel selected, as the accelerator's update rule asks.)
         w.app.active_doc_mut().unwrap().selection.insert(crate::app::ChanKey::Analog(0));
         w.child(vec![egui::Event::Copy]);
-        assert_eq!(w.app.clip.picture(), Some((canvas.width().round() as usize, canvas.height().round() as usize)), "Ctrl+C in the outside window copies its diagram's picture");
+        let content = w.app.insts[PaneId::VECTOR].content.expect("drawn");
+        assert_eq!(w.app.clip.picture(), Some((content.width().round() as usize, content.height().round() as usize)), "Ctrl+C in the outside window copies its diagram's picture");
     }
 
     /// The per-frame lists are per window: a press in the main window where an outside window's diagram lies
@@ -2920,22 +2958,41 @@ mod tests {
     #[test]
     fn a_menu_opened_in_an_outside_window_is_drawn_there() {
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::VECTOR);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.app.panes.activate(PaneId::FREQUENCY);
         w.idle(2);
-        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
+        let canvas = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY);
         let at = canvas.center();
-        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
-        w.child(vec![]);
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        w.child_of(PaneId::FREQUENCY, vec![event::button(at, egui::PointerButton::Secondary, false)]);
+        w.child_of(PaneId::FREQUENCY, vec![]);
         let m = w.app.diag.menu.expect("the diagram's menu is open");
-        assert_eq!(m.pane, PaneId::VECTOR);
+        assert_eq!(m.pane, PaneId::FREQUENCY);
         let id = crate::popmenu::area_id("fv_diag_menu", m.pm.serial);
-        let child = w.stand_in(PaneId::VECTOR).1.clone();
+        let child = w.stand_in(PaneId::FREQUENCY).1.clone();
         assert!(child.memory(|mm| mm.area_rect(id)).is_some(), "in the outside window");
         assert!(w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "not in the main window");
         w.idle(2);
         assert!(w.app.diag.menu.is_some(), "the main window's passes leave it open");
+        // A list of the new windows too.
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        w.open_list();
+        let id = crate::popmenu::area_id("fv_diag_menu", w.app.diag.serial);
+        let child = w.stand_in(PaneId::VECTOR).1.clone();
+        assert!(child.memory(|mm| mm.area_rect(id)).is_some() && w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "in the outside window alone");
+        w.idle(2);
+        assert!(w.app.open_list(PaneId::VECTOR).is_some(), "the main window's passes leave it open");
+        // Its arrow keys are its own: no visor of the view moves.
+        w.app.panes.activate(PaneId::VECTOR);
+        let before = w.app.docs[0].main_cursor;
+        for k in [egui::Key::ArrowDown, egui::Key::ArrowDown, egui::Key::ArrowUp] {
+            w.child(vec![event::key(k)]);
+        }
+        w.idle(1);
+        assert_eq!((w.app.docs[0].main_cursor, w.app.diag.menu.and_then(|m| m.pm.hot)), (before, Some(0)));
     }
 
     /// Important 1: each window's noted presses are its own pass's: B's are never taken by A's pass.
@@ -2998,8 +3055,8 @@ mod tests {
         }
     }
 
-    /// Important 3: with no recent floating rect a group goes outside over its own docked rect — the window's
-    /// client where the pane was under its caption; with one (it was outside before) the window opens there.
+    /// Important 3: with no recent floating rect a group goes outside from its own docked place — the
+    /// corner of its client where the pane was under its caption — at the first size of a diagram's window; with one (it was outside before) the window opens there.
     #[test]
     fn a_first_outside_window_opens_over_its_docked_rect() {
         let mut w = W::new(true, false);
@@ -3010,7 +3067,7 @@ mod tests {
         let inset = win::frame_insets() / w.app.geo.ppp;
         let r = w.app.dock.docks[PaneId::FREQUENCY].float_rect.expect("its rect");
         assert_eq!(r.min, docked.min + egui::vec2(0.0, cap) - inset, "its client where the pane was");
-        assert_eq!(r.size(), docked.size() - egui::vec2(0.0, cap));
+        assert_eq!(r.size(), egui::vec2(1080.0, 720.0), "the first size of a diagram's window");
         // Back, then out again: the recent rect, as it was.
         let moved = r.translate(egui::vec2(33.0, 21.0));
         w.app.dock.docks[PaneId::FREQUENCY].float_rect = Some(moved);
@@ -3026,27 +3083,24 @@ mod tests {
     #[test]
     fn a_click_in_one_outside_pass_is_not_lost() {
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::VECTOR);
+        w.double_click_caption(PaneId::FREQUENCY);
         w.idle(2);
         let both = |at: Pos2, b: egui::PointerButton| vec![event::button(at, b, true), event::button(at, b, false)];
         // The canvas, a right click.
-        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(at)]);
-        w.child(both(at, egui::PointerButton::Secondary));
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::VECTOR), "the canvas's menu");
-        w.child(vec![event::key(egui::Key::Escape)]);
+        let at = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY).center();
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(at)]);
+        w.child_of(PaneId::FREQUENCY, both(at, egui::PointerButton::Secondary));
+        w.child_of(PaneId::FREQUENCY, vec![]);
+        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::FREQUENCY), "the canvas's menu");
+        w.child_of(PaneId::FREQUENCY, vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         assert!(w.app.diag.menu.is_none());
-        // The toolbar's first button (the channels' menu).
-        let bar = w.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar");
-        let side = crate::dpi::img(16.0) + 6.0;
-        let at = egui::pos2(bar.center().x, bar.top() + 1.0 + side / 2.0);
-        w.child(vec![egui::Event::PointerMoved(at)]);
-        w.child(both(at, egui::PointerButton::Primary));
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_some(), "the toolbar button's menu");
+        // A toolbar's first button (the channels' list).
+        let mut w = W::new(true, true);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::VECTOR);
+        w.idle(2);
+        w.open_list();
         w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         // A grid row (the circle diagram in front), right click: the pane's menu; a left click: the grid's focus.
@@ -3202,10 +3256,7 @@ mod tests {
         }
         w.stand_in(PaneId::VECTOR).3.outer_rect = rect([100.0, 50.0, 616.0, 589.0]);
         // A menu, then the window loses the focus.
-        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
-        assert!(w.app.diag.menu.is_some());
+        w.open_list();
         w.stand_in(PaneId::VECTOR).3.focused = Some(false);
         w.idle(1);
         assert!(w.app.diag.menu.is_none(), "closed with the focus gone");
@@ -3223,10 +3274,7 @@ mod tests {
         w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(1);
-        let at = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
-        assert!(w.app.diag.menu.is_some());
+        w.open_list();
         w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
         w.idle(1);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked);
@@ -3312,11 +3360,11 @@ mod tests {
     fn a_one_pass_right_click_with_a_menu_open_closes_it() {
         let sec = egui::PointerButton::Secondary;
         let both = |at: Pos2| vec![egui::Event::PointerMoved(at), event::button(at, sec, true), event::button(at, sec, false)];
-        // The main window: the docked vector diagram.
+        // The main window: the docked frequency diagram.
         let mut w = W::new(false, false);
-        w.app.panes.activate(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::FREQUENCY);
         w.idle(2);
-        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("docked").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("docked").1;
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
         w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true)]);
         w.frame(vec![event::button(a, sec, false)]);
@@ -3331,22 +3379,22 @@ mod tests {
         assert!(w.app.diag.menu.is_none(), "main window: press, release, press in one pass");
         // An outside window.
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::VECTOR);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.app.panes.activate(PaneId::FREQUENCY);
         w.idle(2);
-        let canvas = w.canvas(PaneId::VECTOR, PaneId::VECTOR);
+        let canvas = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY);
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
-        w.child(vec![egui::Event::PointerMoved(a)]);
-        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
-        w.child(vec![]);
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a)]);
+        w.child_of(PaneId::FREQUENCY, vec![event::button(a, sec, true), event::button(a, sec, false)]);
+        w.child_of(PaneId::FREQUENCY, vec![]);
         assert!(w.app.diag.menu.is_some(), "outside: open (one pass)");
-        w.child(both(b));
-        w.child(vec![]);
-        w.child(vec![]);
+        w.child_of(PaneId::FREQUENCY, both(b));
+        w.child_of(PaneId::FREQUENCY, vec![]);
+        w.child_of(PaneId::FREQUENCY, vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: the one-pass right click closes it");
-        w.child(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
-        w.child(vec![event::primary(b, false)]);
-        w.child(vec![]);
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
+        w.child_of(PaneId::FREQUENCY, vec![event::primary(b, false)]);
+        w.child_of(PaneId::FREQUENCY, vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: press, release, press in one pass");
     }
 
@@ -3393,27 +3441,27 @@ mod tests {
     fn a_one_pass_right_click_outside_with_a_menu_open_in_the_main_window() {
         let sec = egui::PointerButton::Secondary;
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::VECTOR);
+        w.double_click_caption(PaneId::FREQUENCY);
+        w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the docked frequency diagram").1;
+        let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the docked circle diagram").1;
         let m = main.center();
         w.frame(vec![egui::Event::PointerMoved(m), event::button(m, sec, true)]);
         w.frame(vec![event::button(m, sec, false)]);
         w.idle(1);
-        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::FREQUENCY), "open in the main window");
-        let a = w.canvas(PaneId::VECTOR, PaneId::VECTOR).center();
-        w.child(vec![egui::Event::PointerMoved(a)]);
-        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
-        w.child(vec![]);
-        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::VECTOR), "moved to the outside window");
+        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::CIRCLE), "open in the main window");
+        let a = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY).center();
+        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a)]);
+        w.child_of(PaneId::FREQUENCY, vec![event::button(a, sec, true), event::button(a, sec, false)]);
+        w.child_of(PaneId::FREQUENCY, vec![]);
+        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::FREQUENCY), "moved to the outside window");
     }
 
     /// A scene of a 1000 × 800 main window: the documents on the left, one docked group (the frequency diagram)
     /// on the right.
     fn scene() -> DropScene {
         let client = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0));
-        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))] }
+        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))], last: Vec::new() }
     }
 
     /// Unit outside-drag: the drop decision is the marker under the pointer — the centre of the five-way group
@@ -3447,7 +3495,7 @@ mod tests {
     /// ending on a marker docks there — not with Ctrl held, not when Esc gave the move up.
     #[test]
     fn a_move_loop_docks_on_a_marker_only_after_a_real_drag() {
-        let view = MoveView { scene: scene(), origin: Pos2::new(200.0, 100.0), ppp: 1.25, fsize: Vec2::new(300.0, 200.0) };
+        let view = MoveView { scene: scene(), origin: Pos2::new(200.0, 100.0), ppp: 1.25, fsize: Vec2::new(300.0, 200.0), last: None };
         let px = |p: Pos2| view.origin + p.to_vec2() * view.ppp;
         let centre = crate::docking::five_way(view.scene.targets[0].1, true)[4].0.center();
         let (start, r0, r1) = (Pos2::new(150.0, 40.0), Rect::from_min_size(Pos2::new(100.0, 20.0), Vec2::new(400.0, 300.0)), Rect::from_min_size(Pos2::new(900.0, 300.0), Vec2::new(400.0, 300.0)));
@@ -3519,6 +3567,7 @@ mod tests {
         let out = Pos2::new(-40.0, 300.0);
         w.move_to(out);
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Outside, "left the main window: outside");
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), Some(egui::vec2(1080.0, 720.0)), "for the first time: the first size");
         assert_eq!(w.app.outside.drag_out, Some(PaneId::VECTOR));
         assert!(!w.app.outside.overlay.is_empty(), "markers recorded");
         assert_eq!(win::top_levels().len(), windows, "while they show: no window of ours made on the desktop the tests run on");
@@ -3631,6 +3680,101 @@ mod tests {
         assert_eq!(win::top_levels().len(), windows, "the markers' windows were recorded, never made on the desktop the tests run on");
     }
 
+    /// A diagram docked back by a marker after it was outside is as deep as it was last docked, not half the main window
+    /// (its window is 1080 wide): by its title bar's move loop, and by a drag inside the main window. One never
+    /// docked takes its window's size.
+    #[test]
+    fn a_diagram_docked_back_is_as_deep_as_it_was() {
+        use crate::docking::{Edge, LastDocked, Spot};
+        let mut w = W::new(true, true);
+        w.app.dock.docks[PaneId::VECTOR].extent = Some(360.0);
+        w.app.dock.docks[PaneId::VECTOR].gen += 1;
+        w.idle(2);
+        assert_eq!(w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked").width(), 360.0);
+        w.double_click_caption(PaneId::VECTOR);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.width()), Some(1080.0));
+        assert_eq!(w.app.outside.scene.last.iter().map(|l| l.1).collect::<Vec<_>>(), [LastDocked { width: true, extent: 360.0 }], "the move loop's preview knows it");
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(3);
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].extent), (Place::Docked, Some(360.0)), "the title bar's drag");
+        // A drag inside the main window, its recent window 1080 wide.
+        w.press_caption(PaneId::VECTOR);
+        w.move_to(Pos2::new(700.0, 500.0));
+        let scene = w.app.outside.scene.clone();
+        let right = crate::docking::edge_markers(scene.frame)[1].0.center();
+        w.move_to(right);
+        w.release(right);
+        assert_eq!((w.app.dock.docks[PaneId::VECTOR].spot, w.app.dock.docks[PaneId::VECTOR].extent), (Spot::Edge { edge: Edge::Right, outer: true }, Some(360.0)), "a drag inside");
+        // At the bottom a width says nothing: the window's height, half the area at most.
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Bottom, true), None));
+        w.idle(2);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].extent, Some(scene.client.height() / 2.0));
+        // Not docked in this run: its window's width, half the area at most.
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.dock.docks[PaneId::VECTOR].last_docked = None;
+        w.app.outside.push(PaneId::VECTOR, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+        w.idle(2);
+        assert_eq!(w.app.dock.docks[PaneId::VECTOR].extent, Some(scene.client.width() / 2.0));
+    }
+
+    /// #530, review: two groups side by side in one block, each pulled out and docked at the left edge: each is as wide as
+    /// it was itself, not as the block (its head's extent is the whole block's).
+    #[test]
+    fn a_group_of_a_split_block_docks_back_at_its_own_width() {
+        use crate::docking::{Edge, Spot};
+        for unit in [PaneId::VECTOR, PaneId::FREQUENCY] {
+            let mut w = W::new(true, true);
+            for (u, spot, extent) in [(PaneId::VECTOR, Spot::Edge { edge: Edge::Right, outer: true }, 620.0), (PaneId::FREQUENCY, Spot::Beside(PaneId::VECTOR, Edge::Right), 300.0)] {
+                let d = &mut w.app.dock.docks[u];
+                (d.spot, d.extent, d.gen) = (spot, Some(extent), d.gen + 1);
+            }
+            w.idle(3);
+            let own = w.app.geo.dock_rects.at(unit).expect("docked").width();
+            assert!((250.0..330.0).contains(&own), "{unit:?} is {own} wide in the block");
+            w.double_click_caption(unit);
+            w.app.outside.push(unit, Ev::Dock(Drop::Edge(Edge::Left, true), None));
+            w.idle(3);
+            let back = w.app.geo.dock_rects.at(unit).expect("docked back").width();
+            assert!((back - own).abs() <= crate::docking::SLOT_GAP_PX, "{unit:?}: {own} wide, back {back}");
+        }
+    }
+
+    /// The last docked extent counts for the first drag of a pane too, with outside windows and without them.
+    #[test]
+    fn a_first_drag_inside_keeps_the_docked_width() {
+        use crate::docking::{Edge, Spot};
+        for outside in [true, false] {
+            let mut w = W::new(outside, false);
+            let d = &mut w.app.dock.docks[PaneId::VECTOR];
+            (d.extent, d.gen) = (Some(360.0), d.gen + 1);
+            w.idle(3);
+            w.press_caption(PaneId::VECTOR);
+            w.move_to(Pos2::new(700.0, 500.0));
+            let left = crate::docking::edge_markers(w.ctx.screen_rect().expand(8.0))[0].0.center();
+            w.move_to(left);
+            w.release(left);
+            assert_eq!((w.app.dock.docks[PaneId::VECTOR].spot, w.app.dock.docks[PaneId::VECTOR].extent), (Spot::Edge { edge: Edge::Left, outer: true }, Some(360.0)), "outside windows: {outside}");
+        }
+    }
+
+    /// The preview is as deep as the drop will be: half the area at most, on an edge as beside a pane.
+    #[test]
+    fn the_preview_is_as_deep_as_the_drop() {
+        use crate::docking::{dock_extent, Edge};
+        let s = scene();
+        let host = Some(s.targets[0].1);
+        for size in [Vec2::new(300.0, 200.0), Vec2::new(1080.0, 720.0)] {
+            for e in Edge::ALL {
+                for d in [Drop::Edge(e, true), Drop::Edge(e, false), Drop::Beside(e)] {
+                    let r = s.preview(d, host, size)[0];
+                    let deep = if e.vertical() { r.width() } else { r.height() };
+                    assert_eq!(deep, dock_extent(d, size, s.area(d, host)), "{d:?} {size:?}");
+                }
+            }
+        }
+    }
+
     /// The dock a move loop asks for: into a docked group, on a frame edge; a target no longer docked leaves the
     /// window outside; while a dialog is up nothing happens.
     #[test]
@@ -3647,7 +3791,7 @@ mod tests {
         w.idle(2);
         assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
         // The frequency group outside too: no longer a target.
-        let mut w = W::new(true, false);
+        let mut w = W::new(true, true);
         w.double_click_caption(PaneId::FREQUENCY);
         w.double_click_caption(PaneId::VECTOR);
         assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::FREQUENCY].place), (Place::Outside, Place::Outside));

@@ -6,8 +6,10 @@ pub(crate) mod controls;
 pub(crate) mod dialog;
 #[cfg(test)]
 mod dialog_tests;
+pub(crate) mod face;
 pub(crate) mod input;
 pub(crate) mod property_grid;
 pub(crate) mod scrollbar;
+pub(crate) mod slimbar;
 pub(crate) mod text;
 pub(crate) mod tree;

@@ -47,6 +47,7 @@ impl App {
             let later = roots[k + 1..].iter().filter(|v| across(self.dock.docks.edge(v.unit))).count();
             self.dock_container(ctx, r.clone(), &views, later);
         }
+        self.note_docked(&views);
         // A group that floats goes outside the main window where outside windows are made, and back to an
         // in-window float where they are not (#156, `views::outside`).
         self.outside_places(ctx);
@@ -69,6 +70,39 @@ impl App {
             match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
                 Some(m) => m.1 = r,
                 None => self.geo.canvas_memo.push((p, r)),
+            }
+        }
+    }
+
+    /// Every docked group's depth, for each of its panes (`Dockable::last_docked`): a group alone across its edge has its
+    /// block's extent; one that shares the block on that axis, the block's head too, its own share, the gap included (as
+    /// [`crate::docking::Docks::leave_sized`] counts it).
+    fn note_docked(&mut self, views: &[DockView]) {
+        use crate::docking::{LastDocked, Place, Spot};
+        let shown = self.groups_shown();
+        // Each group that splits another's slot: whose, and whether across the width.
+        let beside: Vec<(PaneId, PaneId, bool)> = views
+            .iter()
+            .filter_map(|v| match self.dock.docks[v.unit].spot {
+                Spot::Beside(_, side) => Some((v.unit, self.dock.docks.parent(v.unit, |u| shown.contains(&u))?, side.vertical())),
+                _ => None,
+            })
+            .collect();
+        for v in views {
+            let d = self.dock.docks[v.unit];
+            if d.place != Place::Docked {
+                continue;
+            }
+            let own = beside.iter().find(|b| b.0 == v.unit).map(|b| b.2);
+            let width = own.unwrap_or_else(|| self.dock.docks.edge(v.unit).vertical());
+            let last = if own.is_some() || beside.iter().any(|b| b.1 == v.unit && b.2 == width) {
+                self.geo.dock_rects.at(v.unit).map(|r| if width { r.width() } else { r.height() } + crate::dpi::s(crate::docking::SLOT_GAP_PX))
+            } else {
+                d.extent
+            };
+            let last = last.map(|extent| LastDocked { width, extent });
+            for m in self.dock.docks.members(v.unit).collect::<Vec<_>>() {
+                self.dock.docks[m].last_docked = last;
             }
         }
     }
@@ -162,12 +196,12 @@ impl App {
             // a single pane floats.
             Some(Cmd::Float) if place == Place::Docked => match next {
                 Some(n) => {
-                    let rect = self.outside_first_rect(unit, pane).unwrap_or_else(|| self.dock.docks[pane].float_at(origin));
+                    let rect = self.outside_first_rect(ctx, unit, pane).unwrap_or_else(|| self.dock.docks[pane].float_at(origin));
                     self.dock.docks.float_tab(pane, unit, n, rect);
                 }
                 None => {
                     // A first outside window opens over the docked group (#156).
-                    self.dock.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.dock.docks[unit].float_rect);
+                    self.dock.docks[unit].float_rect = self.outside_first_rect(ctx, unit, unit).or(self.dock.docks[unit].float_rect);
                     self.dock_leave(unit);
                     self.dock.docks[unit].double_click(origin);
                 }
@@ -248,7 +282,7 @@ impl App {
         if act.double {
             if self.dock.docks[unit].place == Place::Docked {
                 // A first outside window opens over the docked group (#156).
-                self.dock.docks[unit].float_rect = self.outside_first_rect(unit, unit).or(self.dock.docks[unit].float_rect);
+                self.dock.docks[unit].float_rect = self.outside_first_rect(ctx, unit, unit).or(self.dock.docks[unit].float_rect);
                 self.dock_leave(unit);
             }
             self.dock.docks[unit].double_click(origin);
@@ -430,7 +464,7 @@ impl App {
         if let (Some(p), true) = (double, tabs.len() > 1) {
             if self.dock.docks[v.unit].place == crate::docking::Place::Docked && self.dock.drag.is_none() {
                 let next = self.dock.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q)).unwrap_or(v.unit);
-                let rect = self.outside_first_rect(v.unit, p).unwrap_or_else(|| self.dock.docks[p].float_at(Self::float_origin(ui.ctx())));
+                let rect = self.outside_first_rect(ui.ctx(), v.unit, p).unwrap_or_else(|| self.dock.docks[p].float_at(Self::float_origin(ui.ctx())));
                 self.dock.docks.float_tab(p, v.unit, next, rect);
                 // The keyboard focus is the floated pane's own
                 // window, in its mini-frame, whichever tab it was.
@@ -517,43 +551,55 @@ impl App {
         }
     }
 
-    /// The pane's window under its caption: the toolbar on the right and
-    /// the diagram.
+    /// The pane's window under its caption, by its diagram's type.
     /// Returns where its property grid was right-clicked.
     fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
-        let mut grid_menu = None;
         match p.kind {
             Pane::Vector => {
-                self.pane_toolbar(ui, p);
-                egui::CentralPanel::default().frame(egui::Frame::none().inner_margin(egui::Margin { left: 1.0, right: 2.0, top: 1.0, bottom: 1.0 })).show_inside(ui, |ui| {
-                    self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                    self.vector_ui(ui, p);
-                    self.pane_drop(ui, ui.max_rect(), p);
-                    // A white column before the toolbar, as the plane's.
-                    let m = ui.max_rect();
-                    let w = egui::Rect::from_min_max(m.min - egui::vec2(1.0, 1.0), m.max + egui::vec2(2.0, 1.0));
-                    ui.painter().px_vline(w.right() - 1.0, w.y_range(), egui::Stroke::new(1.0f32, egui::Color32::WHITE));
-                    window_border(ui, w.with_max_x(w.right() - 1.0), [true; 4]);
-                });
+                self.vector_window(ui, p);
+                None
             }
-            Pane::Circle | Pane::Differential => {
-                self.pane_toolbar(ui, p);
-                // The circle window (grid and diagram) is the drop
-                // target, not the toolbar of the pane around it.
-                let window = ui.available_rect_before_wrap();
-                grid_menu = self.char_ui(ui, p);
-                // The differential diagram has no drop target.
-                if p.kind == Pane::Circle {
-                    self.pane_drop(ui, window, p);
-                }
-            }
+            Pane::Circle | Pane::Differential => self.plane_window(ui, p),
             Pane::Frequency => {
-                self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-                self.frequency_ui(ui, p);
-                self.pane_drop(ui, ui.max_rect(), p);
+                self.frequency_window(ui, p);
+                None
             }
         }
+    }
+
+    /// A vector diagram's window ([`App::vector_pane`]) in its border; an outside window has the system's, and a line
+    /// under its title bar.
+    fn vector_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+        let outer = ui.available_rect_before_wrap();
+        let sides = self.outside.drawing.is_none();
+        let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
+        let content = self.vector_pane(&mut child, p);
+        ui.advance_cursor_after_rect(outer);
+        self.pane_drop(ui, content, p);
+        window_border(ui, outer, [true, sides, sides, sides]);
+    }
+
+    /// A circle or differential diagram's window: the toolbar on the right, the property grid and the plane. Returns
+    /// where the grid was right-clicked.
+    fn plane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
+        self.pane_toolbar(ui, p);
+        // The circle window (grid and diagram) is the drop
+        // target, not the toolbar of the pane around it.
+        let window = ui.available_rect_before_wrap();
+        let grid_menu = self.char_ui(ui, p);
+        // The differential diagram has no drop target.
+        if p.kind == Pane::Circle {
+            self.pane_drop(ui, window, p);
+        }
         grid_menu
+    }
+
+    /// A frequency diagram's window: the diagram alone.
+    fn frequency_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+        self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
+        self.frequency_ui(ui, p);
+        self.pane_drop(ui, ui.max_rect(), p);
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
@@ -1321,8 +1367,7 @@ impl App {
         let ctrl = ctx.input(|i| i.modifiers.ctrl);
         let hot = pos.and_then(|p| outside::drop_at(&markers, p, ctrl));
         // The drop preview: where the group would dock, at the size it would take.
-        let fsize = self.dock.docks[unit].float_rect.map_or(self.dock.docks[unit].create_size(), |r| r.size());
-        let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), fsize)).unwrap_or_default();
+        let preview = hot.map(|d| scene.preview(d, host.map(|h| h.1), self.outside_drop_size(unit, d))).unwrap_or_default();
         if self.dock.docks[unit].place == Place::Outside {
             // Over the main window an outside window is dragged under its own markers' windows, above it (#156).
             self.outside_markers(ctx, &markers, hot, pos, &preview);
@@ -1351,7 +1396,8 @@ impl App {
             if let Some(d) = hot {
                 let area = scene.area(d, host.map(|h| h.1));
                 let front = self.panes.front(self.dock.docks.members(unit));
-                self.dock.docks.drop_on(unit, d, host.map(|(t, _)| t), crate::docking::dock_extent(d, fsize, area));
+                let extent = crate::docking::dock_extent(d, self.outside_drop_size(unit, d), area);
+                self.dock.docks.drop_on(unit, d, host.map(|(t, _)| t), extent);
                 // A tab dropped in comes to the front (`AttachToTabWnd`,
                 // bSetActive).
                 if let (crate::docking::Drop::Tab, Some(p)) = (d, front) {
