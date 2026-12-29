@@ -499,10 +499,12 @@ impl App {
 
     /// The channels of record `serial` renamed by `map` (old, new), all at once (a swap of two names stays a swap): a
     /// code page switch, a rename, an undo / redo across one. Every copy's choice of them and the pairs naming them
-    /// follow ([`ChanChoice::rename_all`]), and so do every diagram's vector angle reference and chosen chart naming one — unless
+    /// follow ([`ChanChoice::rename_all`]), and so does every diagram's vector angle reference naming one — unless
     /// another open record has a channel of that old name (the reference is read against the active record, and
-    /// there it still names a channel). The record's own pairs (№1's) are the caller's: the code page switch renames
-    /// them itself, the others through [`App::rename_channels`].
+    /// there it still names a channel). A diagram's chosen chart last seen in this record stays on its channel
+    /// whatever the other records hold; one last seen elsewhere follows as the angle reference does. The record's own
+    /// pairs (№1's) are the caller's: the code page switch renames them itself, the others through
+    /// [`App::rename_channels`].
     pub fn rename_on_diagrams(&mut self, serial: u64, map: &[(String, String)]) {
         let map: Vec<&(String, String)> = map.iter().filter(|(o, n)| o != n).collect();
         if map.is_empty() {
