@@ -515,11 +515,10 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, base_pads:
     out
 }
 
-/// The most memory a merge may take ([`MergeSize::bytes`]): 2 GiB. A fixed number, not the machine's free memory, so
-/// a merge is refused or done the same everywhere; an ordinary 8 GB computer holds it beside the open documents, and it
-/// is far above ordinary records (32 analog and 128 discrete channels: half a million samples, 4 minutes at 2 kHz; 8 and
-/// 16: two million, 18 minutes).
-pub const MERGE_LIMIT_BYTES: f64 = 2.0 * 1024.0 * 1024.0 * 1024.0;
+/// The most memory a merge may take ([`MergeSize::bytes`]): 4 GiB. A fixed number, not the machine's free memory, so
+/// a merge is refused or done the same everywhere; it is far above ordinary records (32 analog and 128 discrete channels:
+/// a million samples, 9 minutes at 2 kHz; 8 and 16: four and a half million, 37 minutes).
+pub const MERGE_LIMIT_BYTES: f64 = 4.0 * 1024.0 * 1024.0 * 1024.0;
 
 // Memory per merged sample, measured (bytes allocated by a merge followed by its undo and redo, over a million and
 // three million samples): the merged record, its copy in the undo history, the values and phasors computed from it, and
@@ -580,6 +579,8 @@ pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a P
     let n_base = lanes.len();
     let mut pasted_analog = 0;
     let mut pasted_digital = 0;
+    // The pasted rates as named to the user: a slow record's clipboard rate is 0, its times give it.
+    let mut named_rate = 0.0_f64;
     for p in pasted {
         let len = match &p.channel {
             Ok(a) => {
@@ -593,10 +594,10 @@ pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a P
         };
         let end = p.times.last().copied().unwrap_or(0.0) - p.times.first().copied().unwrap_or(0.0);
         lanes.push((own(p.rate), len, end, offset > 0.0));
+        named_rate = named_rate.max(if p.rate == 0.0 && len > 1 && end > 0.0 { (len - 1) as f64 / end } else { own(p.rate) });
     }
     let highest = |l: &[(f64, usize, f64, bool)]| l.iter().map(|l| l.0).fold(0.0, f64::max);
     let base_rate = if n_base > 0 { highest(&lanes[..n_base]) } else { rec_rate };
-    let pasted_rate = highest(&lanes[n_base..]);
     let mut rates: Vec<f64> = lanes.iter().map(|l| l.0).chain(formula_rates.iter().map(|&r| own(r))).collect();
     if rates.is_empty() {
         rates.push(rec_rate);
@@ -620,7 +621,7 @@ pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a P
     let digital = base.digital.len() + pasted_digital;
     MergeSize {
         base_rate,
-        pasted_rate,
+        pasted_rate: named_rate,
         rate,
         seconds: maxdur,
         samples: if finite { longest } else { f64::INFINITY },

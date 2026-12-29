@@ -1292,6 +1292,11 @@ fn extrapolated_us(t: &[f64], i: usize, step: impl Fn(f64) -> f64) -> f64 {
     }
 }
 
+/// How far past a pasted channel's samples (and past the record's) a readout or a drawn point follows its times.
+/// Far enough that every window of a real channel reads 0 there; without it a damaged rate gives an index of
+/// billions, which does not fit into memory, or one past 32 bits, which is never reached (#527).
+const PASTED_REACH: usize = 1 << 20;
+
 /// A pasted, not yet merged (bit 14) channel against the record: its own
 /// times and rate, the record's, and the merge offset.
 pub struct PastedTimes<'a> {
@@ -1335,7 +1340,12 @@ impl PastedTimes<'_> {
             // Past the values: jump by the own period, then settle.
             let rate = if self.own_rate == 0.0 { self.rec_rate } else { self.own_rate };
             let step = 1e6 / rate;
-            last + (((t - self.ct(last)) / step).floor().max(0.0) as usize)
+            let past = ((t - self.ct(last)) / step).floor();
+            // Out of reach (a damaged rate, a negative one too): two indices past the values, where all reads 0.
+            if !(0.0..=PASTED_REACH as f64).contains(&past) {
+                return (last + PASTED_REACH, last + PASTED_REACH + 1, 0.0);
+            }
+            last + past as usize
         };
         while i > from && self.ct(i - 1) >= t {
             i -= 1;
@@ -1421,11 +1431,13 @@ impl PastedTimes<'_> {
         let t = |j: usize| time_us(self.rec, self.rec_rate, j);
         let (mut j, mut tj, mut tj1) = (0usize, t(0), t(1));
         let pps = px_per_sample();
+        // A time past this many record samples is placed along the last interval reached.
+        let reach = self.rec.len() + PASTED_REACH;
         (from..to)
             .map(|i| {
                 let x = self.ct(i) + self.offset * 1e6;
                 if x >= tj {
-                    while tj1 < x {
+                    while tj1 < x && j < reach {
                         j += 1;
                         (tj, tj1) = (tj1, t(j + 1));
                     }
@@ -1564,6 +1576,33 @@ mod draw_tests {
         assert!(p.digital_end(100, 5000, k, 1.0, 1000.0) <= 216);
         assert!(p.analog_end(100, k, 1.0, 1000.0) <= 100);
         assert_eq!(p.first(5000, 100), 100, "the view past the channel: no sample of it, and the search ends");
+    }
+
+    /// #527: a readout past the end of a pasted channel at a damaged rate stays just past its samples, so what reads
+    /// it allocates nothing near the channel's "own period" count.
+    #[test]
+    fn a_readout_past_a_damaged_pasted_channel_stays_near_its_end() {
+        let rec: Vec<f64> = (0..3000).map(|i| f64::from(i) / 1000.0).collect();
+        let own: Vec<f64> = (0..100).map(|i| f64::from(i) * 1e-8).collect();
+        let cache = vec![num_complex::Complex64::new(1.0, 1.0); 100];
+        for rate in [1e8, 2e9, f64::INFINITY, -1000.0] {
+            let p = PastedTimes { own: &own, own_rate: rate, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+            let (j, i, frac) = p.bracket(2900, 100);
+            assert!(j >= 100 && i <= 100 + PASTED_REACH + 2 && frac == 0.0, "{rate}: {j} {i} {frac}");
+            assert_eq!(p.value_at(2900, 100, &|_| 1.0), 0.0, "{rate}");
+            assert_eq!(p.phasor_at(2900, &cache), num_complex::Complex64::default(), "{rate}");
+        }
+    }
+
+    /// #527: a pasted channel's times far past the record (a damaged, extremely low rate): placing its samples ends.
+    #[test]
+    fn a_pasted_sample_far_past_the_record_is_placed() {
+        let rec: Vec<f64> = (0..10).map(|i| f64::from(i) / 1000.0).collect();
+        let own = [0.0, 1e9];
+        let p = PastedTimes { own: &own, own_rate: 1e-9, rec: &rec, rec_rate: 1000.0, offset: 0.0 };
+        let xs = p.xs(0, 2, 0, 1.0);
+        assert_eq!(xs[0], 0.0);
+        assert!(xs[1] > 1e9, "far right of any window: {xs:?}");
     }
 
     #[test]
