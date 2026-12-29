@@ -841,7 +841,7 @@ impl App {
     /// A dialog's default button and Cancel (IsDialogMessage): Enter = OK,
     /// Esc = Cancel — not while a message box is up (it takes them).
     pub fn dialog_keys(&self, ctx: &egui::Context) -> Option<bool> {
-        if !self.dlg.alerts.is_empty() {
+        if !self.dlg.alerts.is_empty() || self.large_record_up() {
             return None;
         }
         ctx.input(|i| if i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None })

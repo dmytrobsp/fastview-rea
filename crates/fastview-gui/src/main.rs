@@ -32,6 +32,7 @@ mod instance;
 #[cfg(test)]
 mod kept_bar;
 mod keytips;
+mod large_ui;
 mod sysclip;
 mod lanecmd;
 mod lanesize;

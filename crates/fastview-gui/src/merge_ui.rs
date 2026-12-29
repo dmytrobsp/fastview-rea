@@ -441,7 +441,7 @@ impl Doc {
 
 /// A number of the refusal: the thousands grouped, up to four decimals, a value under 1 (a slow record's rate) by
 /// four significant digits; past 10¹⁵ (a damaged rate) «∞».
-fn merge_number(v: f64) -> String {
+pub(crate) fn merge_number(v: f64) -> String {
     if !v.is_finite() || v.abs() >= 1e15 {
         return "∞".into();
     }
