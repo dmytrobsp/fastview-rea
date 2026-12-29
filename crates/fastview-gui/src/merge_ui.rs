@@ -2107,14 +2107,14 @@ mod tests {
     }
 
     /// #527: a record of one sample a minute carries no whole-number rate; the refusal names the rate its times give,
-    /// not the document's.
+    /// not the document's. (30 samples: the data file's time stamps are 32-bit, 4294 s at most.)
     #[test]
     fn the_refusal_names_a_slow_records_own_rate() {
-        let mut app = pasted_from(synth(2000, 1, "A"), one_channel("0.0166666667", 60_000_000, 100));
+        let mut app = pasted_from(synth(8000, 1, "A"), one_channel("0.0166666667", 60_000_000, 30));
         assert_eq!(app.active_doc().unwrap().pending[0].pasted.rate, 0.0, "the clipboard's rate");
         app.merge_records();
         let text = app.dlg.alert().expect("a box");
-        assert!(text.contains("вставлених каналів — 0.01667 Гц") && text.contains("осцилограми — 2 000 Гц"), "{text:?}");
+        assert!(text.contains("вставлених каналів — 0.01667 Гц") && text.contains("осцилограми — 8 000 Гц"), "{text:?}");
     }
 
     /// #527: the pasted lane's readout with the visor past the end of a channel at a damaged rate.
