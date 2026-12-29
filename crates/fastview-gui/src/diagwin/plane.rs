@@ -177,7 +177,8 @@ fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) 
     for (step, _, second) in scales.iter().filter(|s| s.0 > 0.0 && s.0.is_finite()) {
         // The second scale's are pushed aside where an axis out of view has both at one edge; the others are left out.
         let mut add = |r: Rect, text: String, way: Vec2| {
-            if let Some(at) = clear_of(r, &out, inner, if *second { std::slice::from_ref(&way) } else { &[] }, s(3.0)) {
+            let ways = [way, -way];
+            if let Some(at) = clear_of(r, &out, inner, if *second { &ways } else { &[] }, s(3.0)) {
                 out.push(AxisText { text, at, name: false });
             }
         };

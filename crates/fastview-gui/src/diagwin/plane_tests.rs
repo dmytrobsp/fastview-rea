@@ -211,6 +211,29 @@ fn the_circles_scales_follow_the_channels_shown() {
     assert_eq!(seen(&mut r), [true, true, false, false], "the pair alone");
 }
 
+/// The edge of a zone keeps its own colour on every pixel, though a line of the grid lies on the same row: neither the
+/// grid, an axis nor another zone's fill is painted over it.
+#[test]
+fn a_zones_edge_keeps_its_colour_over_the_grid() {
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        let mut app = with_block(plane_app(chans(0, 0, 0)), DIFF);
+        app.outside.drawing = Some(DIFF);
+        let c = crate::raster::render_input(OWN * crate::dpi::k(), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_pane(ui, DIFF));
+        });
+        let m = app.insts[DIFF].geom.and_then(|g| g.map).expect("painted");
+        // The first characteristic: the differential current over 5, whatever the restraint.
+        let y = (m.origin.y - (5.0 * m.ppu[0].unwrap()).round() as f32) as usize;
+        assert!(((m.origin.y - y as f32) / (5.0 * crate::diagram::cell_px() as f32)).fract() < 0.02, "a darker line of the grid is there");
+        let blue = crate::diagram::CHAR_PALETTE[0][0];
+        for x in m.origin.x as usize + 3..m.frame.right() as usize - 3 {
+            assert_eq!(c.px[y * c.w + x], [blue.0, blue.1, blue.2], "{dpi}: at {x}, {y}");
+        }
+    }
+    crate::dpi::set(96);
+}
+
 /// A plane laid out in a window's grid of `size`.
 fn frame_of(size: Vec2, mut view: PlaneView, scales: [bool; 2], max: [f64; 2]) -> PlaneFrame {
     PlaneFrame::new(Rect::from_min_size(pos2(30.0, 20.0), size), PlaneLayout::Window, &mut view, PlaneExtents { scales, max, char_max: 0.0 }, 1.0)
@@ -352,10 +375,19 @@ fn the_values_table_shows_what_is_chosen() {
     assert!(r.has("22.461 Ом"));
     let mut r = window(DIFF, chans(0, 0, 3));
     r.app.insts[DIFF].opts.diff_values = true;
-    for t in ["IдA | IгA", "4.550 ном", "5.300 ном", "0.860 ном", "4.900 ном"] {
+    for t in ["4.550 ном", "5.300 ном", "0.860 ном", "4.900 ном"] {
         assert!(r.has(t), "{t}: {:?}", r.texts());
     }
-    let mut r = docked(CIRCLE, chans(3, 0, 0), vec2(200.0, 600.0));
+    // The pairs' names whole beside their two currents, in the panel, in a docked pane and beside a low one.
+    let low = |app: &mut App| app.dock.docks[DIFF].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+    let mut bottom = docked(DIFF, chans(0, 0, 3), vec2(1320.0, 180.0));
+    low(&mut bottom.app);
+    for (r, what) in [(&mut r, "window"), (&mut docked(DIFF, chans(0, 0, 3), PANE), "docked"), (&mut bottom, "bottom")] {
+        r.app.insts[DIFF].opts.diff_names = false;
+        r.app.insts[DIFF].opts.diff_values = true;
+        assert!(["IдA | IгA", "IдB | IгB", "IдC | IгC", "4.550 ном"].iter().all(|n| r.has(n)), "{what}: {:?}", r.texts());
+    }
+    let mut r = docked(CIRCLE, chans(3, 0, 0), vec2(240.0, 600.0));
     let d = r.diagram();
     let t: Vec<String> = r.texts().into_iter().filter(|(_, q)| q.top() > d.bottom()).map(|t| t.0).collect();
     assert!(t.contains(&"49.40°".to_string()) && t.contains(&"14.368 Ом".to_string()) && !t.contains(&"ZAB Л-1".to_string()), "{t:?}");

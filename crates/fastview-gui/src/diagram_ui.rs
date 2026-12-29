@@ -1907,12 +1907,14 @@ impl App {
                 })
                 .flatten();
             let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
-            // Polygon's whole-pixel points: the scaled offsets
-            // truncated (so the slopes fall on the same pixels as GDI's).
+            // Polygon's whole-pixel points: on the page the scaled offsets
+            // truncated (so the slopes fall on the same pixels as GDI's); in the window rounded, so that an edge at a
+            // line of the grid covers it and does not lie beside it by a rounding error.
+            let whole = |v: f64| if matches!(f.layout, PlaneLayout::Window) { v.round() } else { v.trunc() };
             let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
                 shapes
                     .iter()
-                    .map(|Shape::Region(rr)| rr.iter().filter(|r| r.len() >= 3).map(|r| r.iter().map(|p| [f.origin.x + (p[0] * ppu).trunc() as f32, f.origin.y - (p[1] * ppu).trunc() as f32]).collect()).collect())
+                    .map(|Shape::Region(rr)| rr.iter().filter(|r| r.len() >= 3).map(|r| r.iter().map(|p| [f.origin.x + whole(p[0] * ppu) as f32, f.origin.y - whole(p[1] * ppu) as f32]).collect()).collect())
                     .collect()
             };
             if content.show_reset {
