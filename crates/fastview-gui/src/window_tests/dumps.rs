@@ -687,6 +687,134 @@ fn diagram_window_dump() {
     }
 }
 
+/// `FV_PLANE_DUMP=<folder>`: the circle and the differential diagram's window (#532) in every state of their layouts, at
+/// 100 % and 165 %, with synthetic channels: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…`
+/// the whole main window. `FV_PLANE_ONLY=<text>`: the states with that in their name.
+#[test]
+fn plane_window_dump() {
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    use testkit::PlaneChans;
+    let Ok(dir) = std::env::var("FV_PLANE_DUMP") else { return };
+    let only = std::env::var("FV_PLANE_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum At {
+        /// A window of its own, its content that large.
+        Own(f32, f32),
+        /// Docked at that edge, that deep.
+        Docked(Edge, f32),
+    }
+    /// What a state differs in.
+    #[derive(Clone, Copy)]
+    struct State {
+        name: &'static str,
+        pane: PaneId,
+        at: At,
+        n: PlaneChans,
+        readout: u8,
+        /// The characteristics beside a docked plane.
+        chars: bool,
+        /// The characteristics' block by its place in the library, 0 none.
+        block: usize,
+        list: Option<ListId>,
+        /// The zoom, and whether a rectangle left it.
+        zoom: Option<(f64, bool)>,
+    }
+    let (circle, diff) = (PaneId::CIRCLE, PaneId::DIFFERENTIAL);
+    let window = At::Own(1080.0, 680.0);
+    let docked = At::Docked(Edge::Right, 360.0);
+    let low = At::Docked(Edge::Bottom, 200.0);
+    let n = |ohms, powers, pairs| PlaneChans { ohms, powers, pairs };
+    let c = State { name: "", pane: circle, at: window, n: n(3, 0, 0), readout: 2, chars: false, block: 1, list: None, zoom: None };
+    let d = State { pane: diff, n: n(0, 0, 3), block: 1, ..c };
+    let states = [
+        State { name: "window-circle", ..c },
+        State { name: "window-circle-power", n: n(0, 2, 0), ..c },
+        State { name: "window-circle-both", n: n(1, 2, 0), ..c },
+        State { name: "window-circle-both-reim", n: n(1, 2, 0), readout: 1, ..c },
+        State { name: "window-circle-zoomed", zoom: Some((2.25, false)), ..c },
+        State { name: "window-circle-fitted", zoom: Some((3.0, true)), ..c },
+        State { name: "window-circle-many", n: n(6, 6, 0), ..c },
+        State { name: "window-circle-none", n: n(0, 0, 0), ..c },
+        State { name: "window-circle-values-off", readout: 0, ..c },
+        State { name: "window-circle-list-channels", n: n(6, 6, 0), list: Some(ListId::Channels), ..c },
+        State { name: "window-circle-list-visors", list: Some(ListId::Visor), ..c },
+        State { name: "window-circle-list-values", list: Some(ListId::Values), ..c },
+        State { name: "window-circle-narrow", at: At::Own(420.0, 600.0), ..c },
+        State { name: "window-circle-small", at: At::Own(220.0, 260.0), ..c },
+        State { name: "window-diff", ..d },
+        State { name: "window-diff-list-channels", list: Some(ListId::Channels), ..d },
+        State { name: "docked-circle", at: docked, readout: 1, ..c },
+        State { name: "docked-circle-both", at: docked, n: n(1, 2, 0), ..c },
+        State { name: "docked-circle-chars", at: At::Docked(Edge::Right, 660.0), readout: 1, chars: true, ..c },
+        State { name: "docked-circle-chars-narrow", at: At::Docked(Edge::Right, 460.0), chars: true, ..c },
+        State { name: "docked-circle-list-channels", at: docked, n: n(6, 6, 0), list: Some(ListId::Channels), ..c },
+        State { name: "docked-circle-many", at: docked, n: n(6, 6, 0), ..c },
+        State { name: "docked-circle-bottom", at: low, ..c },
+        State { name: "docked-circle-bottom-chars", at: low, chars: true, ..c },
+        State { name: "docked-circle-bottom-low", at: At::Docked(Edge::Bottom, 130.0), ..c },
+        State { name: "docked-diff", at: docked, ..d },
+        State { name: "docked-diff-chars", at: At::Docked(Edge::Right, 660.0), chars: true, ..d },
+        State { name: "docked-diff-bottom", at: low, ..d },
+    ];
+    let fonts = app_fonts();
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for st in states.iter().filter(|s| s.name.contains(&only)) {
+            for record in [true, false] {
+                if !record && st.name != "window-circle" && st.name != "docked-diff" {
+                    continue;
+                }
+                dpi::set(dpi);
+                let mut app = if record { testkit::plane_app(st.n) } else { App::new() };
+                app.chrome.own_caption = true;
+                let p = st.pane;
+                app.track_settings();
+                for q in [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY] {
+                    app.panes.set(q, q == p);
+                }
+                app.plane_mut(p).block_idx = st.block;
+                app.ensure_block_state(p);
+                let o = &mut app.insts[p].opts;
+                (o.circle_readout, o.diff_values, o.circle_between_cursors, o.diff_between) = (st.readout, st.readout != 0, true, true);
+                app.diag.chars_shown = st.chars;
+                if let Some((z, fit)) = st.zoom {
+                    let v = &mut app.insts[p].view;
+                    (v.z, v.ox, v.oy) = (z, -4, 5);
+                    v.fit = fit.then_some(diagram::Fit { upc: [0.613, 0.0], mag: z, sub: [0.3, -0.2] });
+                }
+                if let Some(id) = st.list {
+                    app.open_diag_menu(p, diagram_ui::MenuKind::List(id), Pos2::ZERO);
+                }
+                let size = match st.at {
+                    At::Own(w, h) => Vec2::new(dpi::s(w), dpi::s(h)),
+                    At::Docked(edge, deep) => {
+                        app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
+                        app.dock.docks[p].extent = Some(dpi::s(deep));
+                        Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                    }
+                };
+                let c = raster::render_input(size, 1.0, Some(&fonts), vec![vec![]; 6], |ctx| match st.at {
+                    At::Own(..) => {
+                        app.outside.drawing = Some(p);
+                        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_pane(ui, p));
+                        app.diagram_popup(ctx);
+                        app.outside.drawing = None;
+                    }
+                    At::Docked(..) => app.frame_ui(ctx),
+                });
+                dpi::set(96);
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                let name = if record { st.name.to_string() } else { format!("{}-norecord", st.name) };
+                std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+        }
+    }
+}
+
 /// `FV_TABLE_DUMP=<file.png>`: a diagram pane alone with its values table (#445): `FV_TABLE_PANE=vector` (default) or
 /// `circle` (the polar readout), the demo record's first three channels shown, В1 placed, `FV_WINDOW_SIZE` device
 /// pixels at `FV_WINDOW_NATIVE`, language `FV_WINDOW_LANG`.
@@ -726,7 +854,7 @@ fn diagram_table_dump() {
     let paint = |ctx: &egui::Context| {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::WHITE)).show(ctx, |ui| {
             if circle {
-                app.plane_ui(ui, PaneId::CIRCLE);
+                app.plane_page(ui, PaneId::CIRCLE);
             } else {
                 app.vector_page(ui, PaneId::VECTOR);
             }
@@ -773,7 +901,7 @@ fn diag_zoom_dumps() {
                 passes.extend(vec![vec![]; 3]);
             }
             let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| { app.plane_pane(ui, PaneId::CIRCLE); });
             });
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("circle-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
@@ -822,7 +950,7 @@ fn diff_pan_dumps() {
                 passes.extend(vec![vec![]; 3]);
             }
             let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, pane));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| { app.plane_pane(ui, pane); });
             });
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("diff-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();

@@ -17,7 +17,7 @@ fn a_clipped_characteristic_meets_the_frame_without_gap_or_false_border() {
         app.insts[PaneId::CIRCLE].view.z = 3.0;
         let size = Vec2::new(700.0 * native, 500.0 * native);
         let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE));
         });
         let px = |x: usize, y: usize| c.px[y * c.w + x];
         let borders: Vec<[u8; 3]> = crate::diagram::CHAR_PALETTE.iter().flat_map(|p| [crate::theme::rgb(egui::Color32::from_rgb(p[0].0, p[0].1, p[0].2)), crate::theme::rgb(egui::Color32::from_rgb(p[1].0, p[1].1, p[1].2))]).collect();
@@ -61,7 +61,7 @@ fn a_zoomed_planes_scroll_bar_is_the_system_width() {
         let mut app = demo(&[]);
         app.insts[PaneId::CIRCLE].view.z = 2.0;
         let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE));
         });
         let y = 250;
         let run = (0..c.w).rev().take_while(|&x| c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_TRACK) || c.px[y * c.w + x] == crate::theme::rgb(crate::theme::SCROLL_THUMB)).count();
@@ -86,7 +86,7 @@ fn a_page_on_a_planes_scroll_bar_leaves_its_thumb_where_the_command_put_it() {
     let size = Vec2::new(700.0, 320.0);
     let shot = |app: &mut App, passes: Vec<Vec<egui::Event>>| {
         raster::render_native(size, 1.0, |ctx| device_options_on(true, ctx, Some(1.0)), device_screen, Some(&fonts), passes, |ctx| {
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE));
         })
     };
     // The vertical bar's thumb: the rows of its middle column in the thumb's gray.
@@ -136,7 +136,7 @@ fn the_corner_where_a_planes_scroll_bars_meet_is_gray() {
         let mut app = demo(&[]);
         app.insts[PaneId::CIRCLE].view.z = 2.0;
         let c = raster::render_native(Vec2::new(700.0, 500.0), native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 3], |ctx| {
-            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE));
         });
         // The vertical bar's column, from the bottom up: the corner, then the bar's own gray.
         let x = c.w - bar / 2;

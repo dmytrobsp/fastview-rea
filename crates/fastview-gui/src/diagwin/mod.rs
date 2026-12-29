@@ -14,7 +14,7 @@
 //! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
 //! the docked arrangement until it is made wider.
 //!
-//! One file per diagram stands on them: `vector`. A window is built so: `App::diag_host` says where the pane is,
+//! One file per diagram stands on them: `vector`, `plane` (the circle and the differential diagram). A window is built so: `App::diag_host` says where the pane is,
 //! [`arrange`] and the toolbar's height give the [`areas`]; the toolbar's click is an [`Act`], run by `App::bar_act`; a
 //! list is named by a [`ListId`], and its rows are made in `App::diag_list` each time it is drawn, so a tick shows at
 //! once. The open list is `DiagState::menu` (as the context menus of the diagrams that still have one), so what closes a
@@ -24,6 +24,7 @@
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
+pub(crate) mod plane;
 pub(crate) mod table;
 pub(crate) mod toolbar;
 mod vector;
@@ -87,6 +88,11 @@ pub(crate) struct Areas {
 
 /// Lays `content` (what the toolbar left) out for tables of `rows` rows each.
 pub(crate) fn areas(arr: Arrangement, content: Rect, rows: &[usize]) -> Areas {
+    areas_least(arr, content, rows, s(DIAGRAM_LEAST))
+}
+
+/// [`areas`] where the diagram keeps `least` of the height over its tables.
+pub(crate) fn areas_least(arr: Arrangement, content: Rect, rows: &[usize], least: f32) -> Areas {
     let look = Look::of(arr);
     let some = rows.iter().filter(|&&r| r > 0).count();
     match arr {
@@ -110,7 +116,7 @@ pub(crate) fn areas(arr: Arrangement, content: Rect, rows: &[usize]) -> Areas {
             Areas { diagram: content.with_max_x(panel.left()), panel: Some(panel), tables }
         }
         Arrangement::Below => {
-            let room = content.with_min_y((content.top() + s(DIAGRAM_LEAST)).min(content.bottom()));
+            let room = content.with_min_y((content.top() + least).min(content.bottom()));
             let tables = table::stack(rows, room, &look, Some(table::DOCKED_ROWS));
             if tables.slots.is_empty() {
                 return Areas { diagram: content, panel: None, tables };
@@ -160,7 +166,6 @@ pub(crate) enum Sample {
     /// An arrow, dashed for a current: the vector diagram's.
     Arrow { color: Color32, dashed: bool },
     /// A plain line: the planes' and the frequency diagram's.
-    #[allow(dead_code)] // the frequency diagram's and the planes' windows
     Line(Color32),
     /// Visors: a short bar each.
     Visors([Option<Color32>; 2]),
@@ -213,6 +218,8 @@ pub(crate) enum ListId {
     /// The vector diagram's angle reference.
     Angle,
     Visor,
+    /// What the values are: the circle diagram's.
+    Values,
 }
 
 /// What a toolbar's button does.
@@ -221,6 +228,8 @@ pub(crate) enum Act {
     /// Drops that list, or closes it.
     List(ListId),
     Cmd(DiagCmd),
+    /// Shows or hides the characteristics beside a docked plane.
+    Characteristics,
 }
 
 /// The window of a diagram pulled out of the main one for the first time: its outer corner at `corner` and its client
@@ -268,6 +277,7 @@ impl App {
         match bar.clicked {
             None => {}
             Some((Act::Cmd(c), r)) => self.diag_cmd(p, c, r.left_bottom()),
+            Some((Act::Characteristics, _)) => self.diag.chars_shown = !self.diag.chars_shown,
             // The button of the open list closes it; the press alone does not (`droplist::show`), so press and release in
             // one pass do the same as in two.
             Some((Act::List(id), _)) if self.open_list(p) == Some(id) => self.diag.menu = None,
@@ -284,7 +294,7 @@ impl App {
 
     /// Tells the program where the parts of diagram `p`'s window are, once they are drawn: `bar` the toolbar, `content`
     /// all under it, `diagram` the diagram alone. A press on the diagram gives it the copy focus (`pane_canvas`), a press
-    /// on the toolbar or a table gives it to the pane.
+    /// on the toolbar or a table gives it to the pane, one on the characteristics to their grid (`pane_grid`).
     pub(crate) fn diag_frame(&mut self, ui: &egui::Ui, p: PaneId, bar: Rect, content: Rect, diagram: Rect) {
         self.geo.pane_canvas.push((p, diagram));
         let i = &mut self.insts[p];
@@ -293,7 +303,8 @@ impl App {
             return;
         }
         let Some(at) = ui.input(|i| if i.pointer.any_pressed() { crate::widgets::input::press_pos(i) } else { None }) else { return };
-        if bar.union(content).contains(at) && !diagram.contains(at) && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
+        let on_grid = self.geo.pane_grid.iter().any(|(q, r)| *q == p && r.contains(at));
+        if bar.union(content).contains(at) && !diagram.contains(at) && !on_grid && ui.ctx().layer_id_at(at) == Some(ui.layer_id()) {
             self.chrome.copy_focus = CopyFocus::Pane(self.dock.docks.host(p));
         }
     }

@@ -62,7 +62,6 @@ pub(crate) enum Item<'a, A> {
     #[allow(dead_code)] // the frequency diagram's number fields
     Field(f32),
     /// What follows stands at the right end.
-    #[allow(dead_code)] // the planes' characteristics toggle
     Spring,
 }
 

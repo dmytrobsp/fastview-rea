@@ -24,7 +24,9 @@ pub const LANE_BORDER: Color32 = TEXT;
 pub const ZERO_LINE: Color32 = Color32::from_rgb(200, 200, 200);
 /// The plot grid; the diagrams'.
 pub const GRID: Color32 = Color32::from_rgb(0xD8, 0xD8, 0xD8);
-/// The outer circle of the vector diagram.
+/// The lines of a plane's cells between its [`GRID`] ones, a line every fifth cell.
+pub const GRID_FINE: Color32 = Color32::from_rgb(0xEC, 0xEE, 0xF1);
+/// The outer circle of the vector diagram, a plane's axes.
 pub const OUTLINE: Color32 = Color32::from_rgb(0x8A, 0x92, 0x9D);
 /// The scale in the header of a diagram's table: black (the maintainer's word), unlike the other texts.
 pub const SCALE_TEXT: Color32 = Color32::BLACK;

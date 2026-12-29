@@ -61,7 +61,7 @@ impl Default for DiagOpts {
             vec_show_values: true,
             vec_names: true,
             vec_angle_ref: None,
-            circle_readout: 0,
+            circle_readout: 2,
             circle_between_cursors: false,
             circle_show_reset: true,
             circle_names: true,
@@ -147,6 +147,16 @@ impl VisorChoice {
             VisorChoice::One(k) if shown(k) => ((at(k), d.aux_cursor), true),
             VisorChoice::Pair(a, b) if shown(a) && shown(b) => ((at(a), at(b)), true),
             _ => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
+        }
+    }
+
+    /// The visors (0, 1, 2) a plane reads as its first and second one in record `d`: the chosen pair, or В1 and В2 where
+    /// the record lacks one of it, as [`VisorChoice::cursors`] does.
+    pub fn pair(self, d: Option<&Doc>) -> (u8, u8) {
+        let shown = |k: u8| d.is_some_and(|d| d.v_shown.get(usize::from(k)).copied().unwrap_or(false));
+        match self {
+            VisorChoice::Pair(a, b) if shown(a) && shown(b) => (a, b),
+            _ => (0, 1),
         }
     }
 }

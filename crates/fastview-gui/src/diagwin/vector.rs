@@ -79,7 +79,7 @@ fn widest_value(phasors: &[&Phasor]) -> String {
     phasors.iter().map(unit).max_by_key(|t| t.chars().count()).unwrap_or_default()
 }
 
-fn angle_text(rad: f64, radians: bool) -> String {
+pub(super) fn angle_text(rad: f64, radians: bool) -> String {
     let t = if radians { format!("{:.2}", rad / std::f64::consts::PI) } else { format!("{:.2}", rad.to_degrees()) };
     let t = if t.trim_start_matches(['-', '0', '.']).is_empty() { t.trim_start_matches('-').to_string() } else { t };
     t + if radians { "π" } else { "°" }
@@ -261,14 +261,6 @@ impl App {
         content
     }
 
-    /// The visors a diagram reads, in a word: «В1», or the record's own.
-    fn visor_short(&self, v: VisorChoice) -> String {
-        match v {
-            VisorChoice::One(k) => tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k.min(2))]),
-            _ => tr("dw-visor-record"),
-        }
-    }
-
     /// List `id` of vector diagram `p`.
     pub(crate) fn vector_list(&self, p: PaneId, id: ListId) -> droplist::List<DiagCmd> {
         use droplist::{List, Mark, Row};
@@ -294,7 +286,7 @@ impl App {
                     stay: false,
                 }
             }
-            ListId::Visor => self.visor_list(p),
+            _ => self.visor_list(p),
         }
     }
 }

@@ -75,6 +75,60 @@ pub fn phasor_app(chans: &[PhasorChan]) -> App {
     app
 }
 
+/// What [`plane_app`] adds to the synthetic record: impedances and powers for the circle diagram, pairs of currents for
+/// the differential one, up to six of each.
+#[derive(Clone, Copy, Default)]
+pub struct PlaneChans {
+    pub ohms: usize,
+    pub powers: usize,
+    pub pairs: usize,
+}
+
+/// The application with a synthetic record whose computed channels run on the circle and the differential plane, from
+/// the second visor (the load) to the first (the fault), both shown; three currents and voltages beside them.
+pub fn plane_app(n: PlaneChans) -> App {
+    use num_complex::Complex64;
+    let mut app = phasor_app(&phasor_chans(3, 3));
+    let d = &mut app.docs[0];
+    let len = d.osc.sample_count();
+    let (load, fault) = (250usize, 500usize);
+    // The share of the way done at sample `k`, slower at its ends.
+    let way = |k: usize| {
+        let t = ((k as f64 - load as f64) / (fault - load) as f64).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let bend = |t: f64, by: f64| by * (std::f64::consts::PI * t).sin();
+    let mut add = |name: String, unit: &str, color: usize, at: &dyn Fn(usize) -> Complex64, circle: bool| {
+        let z: Vec<Complex64> = (0..len).map(at).collect();
+        let mut c = crate::app::Computed::new(name, "Ua".into(), z.iter().map(|z| z.re).collect(), crate::theme::PHASE[color % 3]);
+        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z));
+        d.computed.push(c);
+    };
+    let phase = |k: usize| (["AB", "BC", "CA"][k % 3], k / 3 + 1);
+    for k in 0..n.ohms {
+        let ((p, l), far) = (phase(k), 1.0 + (k / 3) as f64 * 0.3);
+        let (from, to, by) = [((21.5, 6.5), (4.2, 4.9), 5.0), ((21.0, 5.2), (13.8, -4.0), 2.0), ((20.2, 7.4), (8.6, 16.7), 3.0)][k % 3];
+        add(format!("Z{p} Л-{l}"), "Ohm", k, &|s| { let t = way(s); far * Complex64::new(from.0 + (to.0 - from.0) * t + bend(t, by * 0.4), from.1 + (to.1 - from.1) * t + bend(t, by)) }, true);
+    }
+    for k in 0..n.powers {
+        let (p, l) = (["A", "B", "C"][k % 3], k / 3 + 1);
+        let to = [(210.0, 165.0), (140.0, -55.0), (-60.0, 120.0)][k % 3];
+        add(format!("S{p} Л-{l}"), "VA", k, &|s| { let t = way(s); Complex64::new(60.0 + (to.0 - 60.0) * t + bend(t, 20.0), 20.0 + (to.1 - 20.0) * t + bend(t, 12.0)) }, true);
+    }
+    for k in 0..n.pairs {
+        let (p, l) = (["A", "B", "C"][k % 3], if k < 3 { String::new() } else { format!(" {}", k / 3 + 1) });
+        let (dif, tor) = [(4.55, 5.3), (0.86, 4.9), (1.9, 3.7)][k % 3];
+        add(format!("Iд{p}{l}"), "nom", k, &|s| Complex64::new(0.05 + (dif - 0.05) * way(s).powf(0.8), 0.0), false);
+        add(format!("Iг{p}{l}"), "nom", k, &|s| Complex64::new(1.0 + (tor - 1.0) * way(s), 0.0), false);
+    }
+    for k in 0..n.pairs {
+        let (p, l) = (["A", "B", "C"][k % 3], if k < 3 { String::new() } else { format!(" {}", k / 3 + 1) });
+        d.dif_pairs.push(crate::diagram::ChanPair::new(format!("Iд{p}{l}"), format!("Iг{p}{l}")));
+    }
+    (d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (fault, load, [true, true, false], true);
+    app
+}
+
 /// The input events, with no modifier key unless one is given.
 pub mod event {
     use super::*;

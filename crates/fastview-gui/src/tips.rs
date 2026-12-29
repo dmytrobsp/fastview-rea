@@ -1,16 +1,13 @@
 //! Tooltips, flat (design §2, §4): after half a second over an element — a disabled one too — a white box with a 1 pt
-//! `line` border and radius 6, a bold title and a description wrapped near 210 px; a pane toolbar's tool shows its
-//! picture at the left. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
+//! `line` border and radius 6, a bold title and a description wrapped near 210 px. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
 //! pointer ([`pointer_tip`]).
 
 use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
 
-/// The image a tooltip shows: a toolbar tool's (its owner's painter of the glyph, given the 22 px cell and the ink), or
-/// none (a plain one-line tip, or title and description).
+/// The image a tooltip shows: none since the panes' toolbars went (#532).
 #[derive(Clone, Copy)]
-pub enum TipImage<'a> {
+pub enum TipImage {
     None,
-    Tool(&'a dyn Fn(&egui::Painter, Rect, Color32)),
 }
 
 /// A ribbon button's tooltip (design §2: a title and one sentence, from the language file), hanging under the button
@@ -163,13 +160,11 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold_font = crate::widgets::text::bold_id(ctx, size);
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x);
-    let plain = matches!(img, TipImage::None) && title.is_empty();
+    let TipImage::None = img;
+    let plain = title.is_empty();
     // A plain tip is one line, sized by `plain_layout`: no wrapping for it.
     let lines = if plain { Vec::new() } else { wrap(ctx, desc, &font, wrap_width()) };
-    let text_x = match img {
-        TipImage::Tool(_) => s(29.0),
-        TipImage::None => s(10.0),
-    };
+    let text_x = s(10.0);
     let title_font = if bold_title { &bold_font } else { &font };
     let screen = ctx.screen_rect();
     let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
@@ -184,10 +179,6 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
         let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter();
         painter.rect(r, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.line));
-        if let TipImage::Tool(t) = img {
-            // (the toolbar's 22 px cell, the glyph 4 px in)
-            t(painter, Rect::from_min_size(r.min + Vec2::new(s(5.0), s(2.0)), Vec2::splat(s(22.0))), p.icon);
-        }
         if let Some(l) = &plain_tip {
             painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font.clone(), p.text);
             return;

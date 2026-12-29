@@ -548,7 +548,8 @@ pub struct PlaneChart {
 pub fn read_plane_chart(sec: Option<&SetNode>, diff: bool) -> PlaneChart {
     let empty = SetNode::default();
     let s = sec.unwrap_or(&empty);
-    let vt = s.get_int("ViewChannelType", i32::from(diff));
+    // Missing: the values show, on the circle diagram as magnitude and angle.
+    let vt = s.get_int("ViewChannelType", if diff { 1 } else { 2 });
     PlaneChart {
         sights_only: s.get_bool("SightsOnly", true),
         show_off: s.get_bool("ShowOffCharacteristics", true),
@@ -894,7 +895,7 @@ mod tests {
         let f = read_frequency_chart(t.section("Frequency Chart"), 1200.0, 50.0);
         assert_eq!((f.num_periods, f.num_harmonics, f.show_persents, f.use_rms), (2, 24, 0, false));
         let p = read_plane_chart(t.section("Circle Chart"), false);
-        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 0, selected_block: String::new(), show_names: true });
+        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 2, selected_block: String::new(), show_names: true });
         assert!(read_plane_chart(None, true).view_type == 1);
         assert_eq!(read_view(t.section("View")), ViewRec { xscale: Some(0.25), ruler_state: 1, y_analog: 93, sells: true });
         // Three Channel attributes + name: i = 0, 1, 2; "bad" has no comma.

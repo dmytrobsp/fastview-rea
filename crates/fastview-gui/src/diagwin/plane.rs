@@ -1,0 +1,583 @@
+//! The circle and the differential diagram's window (#532): the plane with its cells, numbers and names, the foot under
+//! it (the value of a cell, the zoom and the moves), the characteristics' panel and the values' table. The model and the
+//! input of a plane — its scale, zoom and pans, what it shows — are `diagram_ui`'s and shared with its page and its
+//! copied picture, which have a painter of their own (`plane_page`).
+
+use super::table::{Col, Row, Table};
+use super::toolbar::{Button, Choice, Item, Kind};
+use super::{areas_least, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
+use crate::app::{App, Pane, PaneId};
+use crate::diaginst::VisorChoice;
+use crate::diagram::DiagCmd;
+use crate::diagram_ui::{fit_num, locus_names, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::dpi::{font, line, s};
+use crate::i18n::{tr, tr_args};
+use crate::oscgeom::PixelLines;
+use crate::theme;
+use crate::widgets::face::{button_face, FaceState};
+use crate::widgets::slimbar::{slim_bar, slim_w};
+use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+
+/// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take.
+pub(crate) const CHARS_W: f32 = 300.0;
+const CHARS_LEAST: f32 = 180.0;
+const PLANE_LEAST_W: f32 = 240.0;
+/// The room the values take beside a low plane, as narrow as that.
+const VALUES_LEAST_W: f32 = 180.0;
+/// The least height of a plane over its foot: in a lower pane the foot goes.
+const PLANE_LEAST_H: f32 = 76.0;
+/// The foot's buttons: their side, the room between two, between the zoom and the moves; the foot's width beside a plane.
+const FOOT_BUTTON: f32 = 28.0;
+const FOOT_GAP: f32 = 4.0;
+const FOOT_GROUPS: f32 = 14.0;
+const FOOT_W: f32 = 136.0;
+
+/// Where the parts of a plane's window lie under its toolbar ([`plane_areas`]). The characteristics' panel:
+/// - in a window of its own always, at the top of the side panel, over the values, which take their rows and at most half
+///   of the height;
+/// - docked (and in a narrow window) at the right of all the rest, the content's whole height, while it is shown: 300 wide,
+///   less where the plane would keep under 240. The toggle at the toolbar's right end shows it ([`Act::Characteristics`]);
+///   where not even 180 are left for it ([`chars_fit`]) the toggle is disabled.
+///
+/// A pane that grows for its panel gives a content that much wider: the plane keeps its width by itself.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlaneAreas {
+    /// The plane and its foot: a press here is on the diagram.
+    pub diagram: Rect,
+    /// The plane, the room round it for its sliders inside.
+    pub plane: Rect,
+    /// The value of a cell and the buttons; none in a pane too low for it.
+    pub foot: Option<Rect>,
+    /// The characteristics' panel, its margins inside.
+    pub chars: Option<Rect>,
+    /// The values' table.
+    pub tables: table::Placed,
+}
+
+/// Whether a docked plane's `content` has room for the characteristics' panel.
+pub(crate) fn chars_fit(content: Rect) -> bool {
+    content.width() >= s(PLANE_LEAST_W) + s(CHARS_LEAST)
+}
+
+/// Lays `content` (what the toolbar left) out for a values' table of `rows` rows, with the characteristics' panel or
+/// without (a window of its own always has it).
+pub(crate) fn plane_areas(arr: Arrangement, content: Rect, rows: usize, chars: bool) -> PlaneAreas {
+    let foot_h = s(if arr == Arrangement::Window { 46.0 } else { 40.0 });
+    let (diagram, chars, tables) = if arr == Arrangement::Window {
+        let panel = areas_least(arr, content, &[], 0.0);
+        let side = panel.panel.unwrap_or(Rect::NOTHING);
+        let tables = table::stack(&[rows], side.with_max_y(side.top() + (side.height() / 2.0).floor()), &Look::of(arr), None);
+        let y = if tables.slots.is_empty() { side.bottom() } else { (side.bottom() - (tables.bottom - side.top())).floor() };
+        (panel.diagram, Some(side.with_max_y(y)), tables.moved(vec2(0.0, y - side.top())))
+    } else {
+        let chars = (chars && chars_fit(content)).then(|| content.with_min_x((content.right() - s(CHARS_W).min(content.width() - s(PLANE_LEAST_W))).round()));
+        let rest = chars.map_or(content, |c| content.with_max_x(c.left()));
+        let beside = arr == Arrangement::Beside;
+        // Too narrow for a column of values beside the plane.
+        let rows = if beside && rest.width() < s(PLANE_LEAST_W) + s(VALUES_LEAST_W) { 0 } else { rows };
+        let a = areas_least(arr, rest, &[rows], s(120.0) + if beside { 0.0 } else { foot_h });
+        (a.diagram, chars, a.tables)
+    };
+    let (plane, foot) = if arr == Arrangement::Beside {
+        let x = (diagram.right() - s(FOOT_W)).round();
+        if diagram.width() >= s(PLANE_LEAST_W) + s(FOOT_W) && diagram.height() >= 2.0 * s(FOOT_BUTTON) + s(FOOT_GAP) { (diagram.with_max_x(x), Some(diagram.with_min_x(x))) } else { (diagram, None) }
+    } else {
+        let y = diagram.bottom() - foot_h;
+        if diagram.height() >= s(PLANE_LEAST_H) + foot_h { (diagram.with_max_y(y), Some(diagram.with_min_y(y))) } else { (diagram, None) }
+    };
+    PlaneAreas { diagram, plane, foot, chars, tables }
+}
+
+/// The plane's grid in the room it has: its sliders lie in the margins.
+fn plot_in(plane: Rect, arr: Arrangement) -> Rect {
+    let (side, top, foot) = match arr {
+        Arrangement::Window => (24.0, 16.0, 16.0),
+        Arrangement::Below => (20.0, 12.0, 14.0),
+        Arrangement::Beside => (16.0, 8.0, 14.0),
+    };
+    let r = Rect::from_min_max(plane.min + vec2(s(side), s(top)), plane.max - vec2(s(side), s(foot)));
+    Rect::from_min_size(r.min.round(), r.size().max(Vec2::ZERO).floor())
+}
+
+/// A text at the plane's axes: a number, or an axis' name.
+#[derive(Clone, Debug, PartialEq)]
+struct AxisText {
+    text: String,
+    at: Rect,
+    name: bool,
+}
+
+/// `r` moved along `way` (one of its parts is ±1, the other 0) until it is clear of `other`.
+fn aside(r: Rect, other: Rect, way: Vec2, gap: f32) -> Rect {
+    if !r.expand(gap / 2.0).intersects(other) {
+        return r;
+    }
+    let by = if way.x > 0.0 { other.right() + gap - r.left() } else if way.x < 0.0 { other.left() - gap - r.right() } else if way.y > 0.0 { other.bottom() + gap - r.top() } else { other.top() - gap - r.bottom() };
+    r.translate(if way.x != 0.0 { vec2(by, 0.0) } else { vec2(0.0, by) })
+}
+
+/// The axes' names at their ends and the numbers at every fifth line along them; `size_of` measures a text (a name, or a
+/// number). One scale stands below the horizontal axis and left of the vertical one; of two the ohms there and the power
+/// above and right. An axis out of view has its texts at the nearest edge. A number that would lie on a name or on
+/// another number, or not wholly on the plane, is left out.
+fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) -> Vec<AxisText> {
+    let frame = f.frame;
+    let inner = frame.shrink(s(2.0));
+    let mut out: Vec<AxisText> = Vec::new();
+    if inner.width() < s(90.0) || inner.height() < s(60.0) {
+        return out;
+    }
+    let axis = pos2(f.origin.x.clamp(frame.left(), frame.right()), f.origin.y.clamp(frame.top(), frame.bottom()));
+    let into_x = |r: Rect| r.translate(vec2((inner.left() - r.left()).max(0.0) + (inner.right() - r.right()).min(0.0), 0.0));
+    let into_y = |r: Rect| r.translate(vec2(0.0, (inner.top() - r.top()).max(0.0) + (inner.bottom() - r.bottom()).min(0.0)));
+    let both = !diff && f.ext.scales == [true, true];
+    let shown = (0..2usize).filter(|&k| f.ext.scales[k]);
+    // Each scale shown: five cells of it in its own prefix, the names of its axes, whether it is the second of two.
+    let scales: Vec<(f64, [String; 2], bool)> = shown
+        .map(|k| {
+            let five = 5.0 * f.sc.upc[k];
+            let (step, prefix) = if k == 1 { fvb_core::views::si(five) } else { (five, "") };
+            let prefix = fvb_core::views::prefix_text(prefix, &tr);
+            let [x, y] = if diff { [(tr("diag-axis-restraint"), "nom"), (tr("diag-axis-diff"), "nom")] } else if k == 1 { [("P".into(), "W"), ("Q".into(), "var")] } else { [("R".into(), "Ohm"), ("X".into(), "Ohm")] };
+            let name = |(axis, unit): (String, &str)| format!("{axis}, {prefix}{}", fvb_core::units::localise(unit, &tr));
+            (step, [name(x), name(y)], both && k == 1)
+        })
+        .collect();
+    // The names first: they are always there.
+    for (_, [x, y], second) in &scales {
+        let above = *second || !both;
+        let size = size_of(x, true);
+        let top = if above { axis.y - s(4.0) - size.y } else { axis.y + s(4.0) };
+        let r = into_y(Rect::from_min_size(pos2(frame.right() - s(6.0) - size.x, top), size));
+        let r = out.iter().fold(r, |r, o| aside(r, o.at, vec2(0.0, -1.0), s(2.0)));
+        out.push(AxisText { text: x.clone(), at: r, name: true });
+        let size = size_of(y, true);
+        let left = if above { axis.x + s(8.0) } else { axis.x - s(6.0) - size.x };
+        let r = into_x(Rect::from_min_size(pos2(left, frame.top() + s(5.0)), size));
+        let r = out.iter().fold(r, |r, o| aside(r, o.at, vec2(1.0, 0.0), s(2.0)));
+        out.push(AxisText { text: y.clone(), at: r, name: true });
+    }
+    let five = 5.0 * f.sc.cell_pt;
+    let range = |from: f32, to: f32, origin: f32| ((from - origin) / five).ceil() as i32..=((to - origin) / five).floor() as i32;
+    for (step, _, second) in scales.iter().filter(|s| s.0 > 0.0 && s.0.is_finite()) {
+        let mut add = |r: Rect, text: String, way: Vec2| {
+            // Beside the other scale's number at the same line, where both are pushed to an edge.
+            let r = out.iter().filter(|o| !o.name).fold(r, |r, o| if *second { aside(r, o.at, way, s(4.0)) } else { r });
+            if inner.expand(0.5).contains_rect(r) && out.iter().all(|o| !o.at.expand(s(2.0)).intersects(r)) {
+                out.push(AxisText { text, at: r, name: false });
+            }
+        };
+        for k in range(frame.left(), frame.right(), f.origin.x).filter(|k| *k != 0) {
+            let text = fit_num(f64::from(k) * step, *step);
+            let size = size_of(&text, false);
+            let x = f.origin.x + k as f32 * five - size.x / 2.0;
+            let y = if *second { axis.y - s(5.0) - size.y } else { axis.y + s(5.0) };
+            add(into_y(Rect::from_min_size(pos2(x, y), size)), text, vec2(0.0, -1.0));
+        }
+        for k in range(frame.top(), frame.bottom(), f.origin.y).filter(|k| *k != 0) {
+            let text = fit_num(f64::from(-k) * step, *step);
+            let size = size_of(&text, false);
+            let x = if *second { axis.x + s(6.0) } else { axis.x - s(5.0) - size.x };
+            add(into_x(Rect::from_min_size(pos2(x, f.origin.y + k as f32 * five - size.y / 2.0), size)), text, vec2(1.0, 0.0));
+        }
+    }
+    out
+}
+
+/// The value of a cell on every scale shown, each to its own precision: «2 Ом · 25 Вт»; none without a scale.
+fn cell_value(f: &PlaneFrame, diff: bool) -> Option<String> {
+    let one = |k: usize| {
+        let upc = f.sc.upc[k];
+        let (v, prefix) = if k == 1 { fvb_core::views::si(upc) } else { (upc, "") };
+        let unit = if diff { "nom" } else { ["Ohm", "W"][k] };
+        format!("{} {}{}", fit_num(v, v), fvb_core::views::prefix_text(prefix, &tr), fvb_core::units::localise(unit, &tr))
+    };
+    let some: Vec<String> = (0..2).filter(|&k| f.ext.scales[k] && f.sc.upc[k] > 0.0).map(one).collect();
+    (!some.is_empty()).then(|| some.join(" · "))
+}
+
+/// Paints the cells of the plane `f`, a darker line at every fifth, counted from the origin, and its frame.
+fn paint_grid(p: &egui::Painter, f: &PlaneFrame) {
+    let (frame, cell) = (f.frame, f.sc.cell_pt);
+    let clip = p.with_clip_rect(f.plot);
+    let lines = |from: f32, to: f32, origin: f32| (((from - origin) / cell).ceil() as i32..=((to - origin) / cell).floor() as i32).map(move |k| (k % 5 == 0, origin + k as f32 * cell));
+    for fifth in [false, true] {
+        let pen = Stroke::new(line(1.0), if fifth { theme::GRID } else { theme::GRID_FINE });
+        for (_, y) in lines(frame.top(), frame.bottom(), f.origin.y).filter(|l| l.0 == fifth) {
+            clip.px_hline(frame.x_range(), y, pen);
+        }
+        for (_, x) in lines(frame.left(), frame.right(), f.origin.x).filter(|l| l.0 == fifth) {
+            clip.px_vline(x, frame.y_range(), pen);
+        }
+    }
+    let (r, b) = (frame.right() - s(1.0), frame.bottom() - s(1.0));
+    p.px_hline(frame.left()..=r, frame.top(), f.frame_pen);
+    p.px_hline(frame.left()..=r, b, f.frame_pen);
+    p.px_vline(frame.left(), frame.top()..=b, f.frame_pen);
+    p.px_vline(r, frame.top()..=b, f.frame_pen);
+}
+
+/// Paints the axes with their names and numbers over the characteristics; gives back the places of the texts.
+fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec<Rect> {
+    let ctx = p.ctx();
+    let (name, number) = (bold_id(ctx, font(if look.wide { 12.5 } else { 11.5 })), FontId::monospace(look.label));
+    let pen = Stroke::new(line(1.0), theme::OUTLINE);
+    if f.frame.x_range().contains(f.origin.x) {
+        p.px_vline(f.origin.x, f.frame.y_range(), pen);
+    }
+    if f.frame.y_range().contains(f.origin.y) {
+        p.px_hline(f.frame.x_range(), f.origin.y, pen);
+    }
+    let texts = axis_texts(f, diff, |t, is_name| if is_name { vec2(font_w(ctx, t, &name), name.size * 1.1) } else { vec2(font_w(ctx, t, &number), number.size) });
+    let mut taken = Vec::new();
+    for t in texts {
+        let ground = t.at.expand2(vec2(s(2.0), 0.0));
+        p.rect_filled(ground, 0.0, theme::WINDOW);
+        let (face, ink) = if t.name { (&name, theme::TEXT) } else { (&number, theme::MUTED) };
+        p.text(t.at.center(), Align2::CENTER_CENTER, t.text, face.clone(), ink);
+        taken.push(ground);
+    }
+    taken
+}
+
+/// Paints the loci, then the marks of the visors `pair` at their points (an R / X pair has none).
+fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pair: (u8, u8)) {
+    let at = |v: &[f64; 2], ppu: f64| f.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
+    let scaled = || loci.iter().filter_map(|l| f.sc.ppu[usize::from(l.power && !diff)].map(|ppu| (l, ppu)));
+    for (l, ppu) in scaled() {
+        for run in l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| r.len() > 1) {
+            p.add(egui::Shape::line(run.iter().map(|v| at(v, ppu)).collect(), Stroke::new(1.8 * crate::dpi::k(), l.color)));
+        }
+    }
+    for (l, ppu) in scaled().filter(|(l, _)| l.markers) {
+        for (v, visor) in [(&l.c1, pair.0), (&l.c2, pair.1)] {
+            if v[0].is_finite() && v[1].is_finite() {
+                let (c, arm) = (at(v, ppu), s(5.0));
+                let pen = Stroke::new(line(2.0), theme::VISOR[usize::from(visor.min(2))]);
+                p.line_segment([c - vec2(arm, 0.0), c + vec2(arm, 0.0)], pen);
+                p.line_segment([c - vec2(0.0, arm), c + vec2(0.0, arm)], pen);
+            }
+        }
+    }
+}
+
+/// The foot's parts in `rect`: the six buttons (less, more, left, right, up, down) and the room of the cell's value. A row
+/// from `left` to `right` under the plane, the buttons at its end, narrower where they have no room; or beside a low
+/// plane a column, without the value in the lowest.
+fn foot_parts(rect: Rect, beside: bool, (left, right): (f32, f32)) -> ([Rect; 6], Rect) {
+    let side = s(FOOT_BUTTON);
+    if beside {
+        let rows = 2.0 * side + s(FOOT_GAP);
+        let value = if rect.height() >= rows + s(22.0) { s(22.0) } else { 0.0 };
+        let top = (rect.center().y - (value + rows) / 2.0).max(rect.top()).round();
+        let button = |k: usize| {
+            let (col, row) = if k < 2 { (k, 0.0) } else { (k - 2, 1.0) };
+            Rect::from_min_size(pos2(rect.left() + col as f32 * (side + s(FOOT_GAP)), top + value + row * (side + s(FOOT_GAP))), Vec2::splat(side))
+        };
+        return ([0, 1, 2, 3, 4, 5].map(button), Rect::from_min_size(pos2(rect.left(), top), vec2(if value > 0.0 { rect.width() - s(4.0) } else { 0.0 }, (value - s(4.0)).max(0.0))));
+    }
+    let whole = 6.0 * side + 4.0 * s(FOOT_GAP) + s(FOOT_GROUPS);
+    let k = ((right - left) / whole).min(1.0);
+    let top = (rect.center().y - side / 2.0).round();
+    let mut x = right - whole * k;
+    let buttons = [0, 1, 2, 3, 4, 5].map(|n| {
+        let r = Rect::from_min_size(pos2(x, top), vec2(side * k, side));
+        x = r.right() + k * s(if n == 1 { FOOT_GROUPS } else { FOOT_GAP });
+        r
+    });
+    (buttons, Rect::from_min_max(pos2(left, top), pos2((buttons[0].left() - s(6.0)).max(left), top + side)))
+}
+
+/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth.
+fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&str>) -> Option<DiagCmd> {
+    let (p, ctx, pal) = (ui.painter(), ui.ctx(), theme::palette());
+    let (buttons, room) = parts;
+    if let Some(value) = value {
+        // The square is a cell; the words go first when they do not fit.
+        let (side, f) = (s(13.0), mono_italic(ctx, font(12.0)));
+        let x = room.left() + side + s(7.0);
+        if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
+            let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
+            p.rect(square.shrink(0.5), 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
+            p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, text, f, theme::SCALE_TEXT);
+        }
+    }
+    type Draw = fn(&egui::Painter, Rect, egui::Color32);
+    let all: [(Draw, &str, DiagCmd); 6] = [
+        (icons::minus, "dtool-zoom-out", DiagCmd::Zoom(false)),
+        (icons::plus, "dtool-zoom-in", DiagCmd::Zoom(true)),
+        (|p, r, c| icons::way(p, r, c, -1.0, 0.0), "dtool-left", DiagCmd::Pan(true, -2)),
+        (|p, r, c| icons::way(p, r, c, 1.0, 0.0), "dtool-right", DiagCmd::Pan(true, 2)),
+        (|p, r, c| icons::way(p, r, c, 0.0, -1.0), "dtool-up", DiagCmd::Pan(false, -2)),
+        (|p, r, c| icons::way(p, r, c, 0.0, 1.0), "dtool-down", DiagCmd::Pan(false, 2)),
+    ];
+    let mut out = None;
+    for (r, (draw, name, cmd)) in buttons.into_iter().zip(all) {
+        let resp = ui.interact(r, id.with(name), Sense::click());
+        let state = if resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
+        button_face(p, r, &pal, state, false);
+        draw(p, Rect::from_center_size(r.center(), Vec2::splat(s(16.0))), pal.icon);
+        crate::tips::button_tip(ui, &resp, &tr(name), "");
+        if resp.clicked() {
+            out = Some(cmd);
+        }
+    }
+    out
+}
+
+/// A number of the table: three decimals, fewer where it would have more than `most` characters, so that every one fits
+/// the same column.
+fn digits(x: f64, most: usize) -> String {
+    let fits = |t: &String| t.len() <= most;
+    let t = (0..=3).rev().map(|d| format!("{x:.d$}")).find(fits).unwrap_or_else(|| format!("{x:.0e}"));
+    // A rounded zero has no sign.
+    if t.trim_start_matches(['-', '0', '.']).is_empty() { t.trim_start_matches('-').into() } else { t }
+}
+
+/// The most characters of a magnitude or of a part of R + jX (its sign aside), and of a current of a pair, whose two
+/// columns leave the pair's name less room.
+const DIGITS: usize = 7;
+const PAIR_DIGITS: usize = 6;
+
+/// What the values' table shows of a locus: 0 its name alone, 1 its parts, 2 its magnitude and angle, as
+/// `DiagOpts::circle_readout`; a pair of the differential diagram its two currents. None for a value that is no number.
+fn cells(l: &Locus, readout: u8) -> Vec<String> {
+    let [re, im] = l.c1;
+    if readout == 0 || !(re.is_finite() && im.is_finite()) {
+        return Vec::new();
+    }
+    let with = |t: String, unit: &str| format!("{t} {unit}").trim_end().to_string();
+    let one = |v: f64, unit: &fvb_core::units::Shown, most: usize| {
+        let (x, u) = fvb_core::views::si_scaled(v, unit, &tr);
+        with(digits(x, most), &u)
+    };
+    if let Some([dif, tor]) = &l.pair_units {
+        return vec![one(im, dif, PAIR_DIGITS), one(re, tor, PAIR_DIGITS)];
+    }
+    let z = re.hypot(im);
+    if readout == 2 {
+        return vec![one(z, &l.unit, DIGITS), super::vector::angle_text(im.atan2(re), false)];
+    }
+    let (x, u) = fvb_core::views::si_scaled(z, &l.unit, &tr);
+    let k = if z == 0.0 { 1.0 } else { x / z };
+    let part = |v: f64| digits(v.abs() * k, DIGITS);
+    let sign = |v: f64, plus: &str| if v < 0.0 { "-".to_string() } else { plus.to_string() };
+    vec![with(format!("{}{}{}j{}", sign(re, ""), part(re), sign(im, "+"), part(im)), &u)]
+}
+
+/// The values' table of `loci`, on the scales `scales`.
+fn values_table(loci: &[Locus], scales: [bool; 2], diff: bool, readout: u8) -> Table {
+    // The longest prefix, where a unit takes one.
+    let unit = |u: &fvb_core::units::Shown| fvb_core::views::si_scaled(1e-6, u, &tr).1;
+    let units: Vec<String> = loci.iter().flat_map(|l| match &l.pair_units { Some(p) => p.iter().map(unit).collect::<Vec<_>>(), None => vec![unit(&l.unit)] }).collect();
+    let widest = |t: &str| format!("{t} {}", units.iter().max_by_key(|u| u.chars().count()).map_or("", |u| u.as_str())).trim_end().to_string();
+    // What the numbers are goes by the scale: an impedance, a power, or either.
+    let of = |ohm: &str, power: &str| match scales {
+        [true, true] => format!("{ohm}, {power}"),
+        [false, true] => power.to_string(),
+        _ => ohm.to_string(),
+    };
+    let col = |head: String, widest: String| Col { head, widest };
+    let cols = match readout {
+        0 => Vec::new(),
+        _ if diff => ["diag-axis-diff", "diag-axis-restraint"].map(|k| col(tr(k), widest("99.999"))).to_vec(),
+        1 => vec![col(of("R + jX", "P + jQ"), widest("-999.999-j999.999"))],
+        _ => vec![col(of("Z", "S"), widest("999.999")), col("φ".into(), "-180.00°".into())],
+    };
+    let rows = loci.iter().map(|l| Row { sample: Sample::Line(l.color), name: l.label.clone(), cells: cells(l, readout) }).collect();
+    Table { key: "v", title: tr("dw-values"), scale: String::new(), cols, rows }
+}
+
+impl App {
+    /// The window of circle or differential diagram `p` in what `ui` has left. Gives back all under the toolbar, which
+    /// takes a channel drop.
+    pub(crate) fn plane_pane(&mut self, ui: &mut egui::Ui, p: PaneId) -> Rect {
+        let full = ui.available_rect_before_wrap();
+        // Taken whole, so that a press in it is this window's; a right click does nothing.
+        ui.allocate_rect(full, Sense::click());
+        let ctx = ui.ctx().clone();
+        let arr = arrange(self.diag_host(p), full.width());
+        let look = Look::of(arr);
+        let (doc, diff) = (self.active_doc().is_some(), p.kind == Pane::Differential);
+        let content_of = self.plane_reading(p);
+        let (between, reset, readout) = self.plane_opts(p);
+        let o = self.opts(p);
+        let names = if diff { o.diff_names } else { o.circle_names };
+        let uid = self.insts[p].uid;
+
+        let visor = self.insts[p].visor;
+        let pair = visor.pair(self.active_doc());
+        let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visors(p, r, c, pair, doc);
+        let button = |icon, name: &str, tip: &str, choice, kind, enabled, act| Item::Button(Button { icon, name: tr(name), choice, tip: tr(tip), kind, enabled, act });
+        let list = |icon, name: &str, tip: &str, choice, id| button(icon, name, tip, choice, Kind::Drop, doc, Act::List(id));
+        let mut items: Vec<Item<Act>> = vec![
+            list(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),
+            list(&visor_icon, "diag-visors", "dw-visors-tip", Some(Choice::Words(self.visor_short(visor))), ListId::Visor),
+        ];
+        if diff {
+            items.push(Item::Sep);
+            items.push(button(&icons::values, "dw-values", "dw-plane-values-tip", None, Kind::Toggle(doc && readout != 0), doc, Act::Cmd(DiagCmd::Readout(u8::from(readout == 0)))));
+        } else {
+            let now = ["dw-values-none", "dw-values-reim", "dw-values-polar"][usize::from(readout.min(2))];
+            items.push(list(&icons::values, "dw-values", "dw-plane-values-tip", Some(Choice::Words(tr(now))), ListId::Values));
+            items.push(Item::Sep);
+        }
+        items.push(button(&icons::between, "dw-between", "dw-between-tip", None, Kind::Toggle(doc && between), doc, Act::Cmd(DiagCmd::BetweenCursors)));
+        items.push(button(&icons::reset, "dw-reset", "dw-reset-tip", None, Kind::Toggle(reset), true, Act::Cmd(DiagCmd::ShowReset)));
+        items.push(button(&icons::names, "dw-names", "dw-plane-names-tip", None, Kind::Toggle(doc && names), doc, Act::Cmd(DiagCmd::ShowNames)));
+        // Docked the characteristics are shown on demand.
+        let fits = chars_fit(full);
+        let chars = self.diag.chars_shown && fits;
+        if arr != Arrangement::Window {
+            items.push(Item::Spring);
+            items.push(button(&icons::side_panel, "dw-chars", if fits { "dw-chars-tip" } else { "dw-chars-no-room" }, None, Kind::Toggle(chars), fits, Act::Characteristics));
+        }
+        let bar_rect = full.with_max_y((full.top() + toolbar::height(&ctx, look.wide, &items, full.width())).min(full.bottom()));
+        let content = full.with_min_y(bar_rect.bottom());
+
+        let table = values_table(&content_of.loci, content_of.ext.scales, diff, readout);
+        let a = plane_areas(arr, content, table.rows.len(), chars);
+        let painter = ui.painter_at(content);
+        painter.rect_filled(content, 0.0, theme::WINDOW);
+
+        // The plane, its sliders, the wheel and the drags.
+        let plot = plot_in(a.plane, arr);
+        self.insts[p].geom = None;
+        let mut foot_at = (plot.left(), plot.right());
+        let mut value = None;
+        if plot.width() >= s(40.0) && plot.height() >= s(40.0) {
+            let mut view = self.insts[p].view;
+            view.keep_quadrant(plot.width() as i32, plot.height() as i32);
+            let f = PlaneFrame::new(plot, PlaneLayout::Window, &mut view, content_of.ext, ctx.pixels_per_point());
+            let clip = painter.with_clip_rect(f.plot);
+            paint_grid(&painter, &f);
+            self.paint_plane_chars(&clip, p, &f, &content_of);
+            let mut taken = paint_axes(&clip, &f, &look, diff);
+            paint_loci(&clip, &f, &content_of.loci, diff, pair);
+            if content_of.names {
+                let bold = mono_bold(&ctx, look.name);
+                taken.retain(|r| f.plot.intersects(*r));
+                paint_locus_names(&clip, locus_names(&ctx, &f, &content_of.loci, diff, &bold, s(6.0), &taken), &bold);
+            }
+            // In a docked pane the buttons end with the tables, which leaves the value more room.
+            foot_at = (f.frame.left(), if look.wide { f.frame.right() } else { a.diagram.right() - look.side });
+            value = cell_value(&f, diff);
+            let bars = self.plane_sliders(ui, p, &f, &mut view);
+            self.plane_wheel(ui, a.diagram, p, &f, &mut view);
+            self.plane_drags(ui, &painter, |at| a.plane.contains(at) && !bars.iter().any(|b| b.contains(at)), p, &f, &mut view);
+            self.insts[p].view = view;
+            self.insts[p].geom = Some(f.geom());
+            self.plane_saw(&ctx, p, &f);
+        }
+        let cmd = a.foot.and_then(|r| foot(ui, egui::Id::new(("fv_plane_foot", uid)), foot_parts(r, arr == Arrangement::Beside, foot_at), value.as_deref()));
+
+        if let Some(r) = a.chars {
+            self.chars_panel(ui, p, r, &look);
+            painter.px_vline(r.left(), content.y_range(), Stroke::new(1.0f32, theme::LINE));
+        }
+        table::show(ui, uid, &a.tables, std::slice::from_ref(&table), &look);
+
+        let open = self.open_list(p).map(Act::List);
+        let bar = toolbar::show(ui, egui::Id::new(("fv_diag_bar", uid)), bar_rect, look.wide, &items, open.as_ref());
+        self.diag_frame(ui, p, bar_rect, content, a.diagram);
+        self.bar_act(&ctx, p, bar);
+        if let Some(c) = cmd {
+            self.diag_cmd(p, c, Pos2::ZERO);
+            ctx.request_repaint();
+        }
+        content
+    }
+
+    /// The sliders of a zoomed plane, right of its grid and under it; gives back where they are.
+    fn plane_sliders(&self, ui: &egui::Ui, p: PaneId, f: &PlaneFrame, view: &mut crate::diagram::PlaneView) -> Vec<Rect> {
+        let Some((page, m)) = f.bars else { return Vec::new() };
+        let (fr, w, gap) = (f.frame, slim_w(), s(4.0));
+        let tracks = [(true, Rect::from_min_size(pos2(fr.left(), fr.bottom() + gap), vec2(fr.width(), w)), f.lim.0), (false, Rect::from_min_size(pos2(fr.right() + gap, fr.top()), vec2(w, fr.height())), f.lim.1)];
+        for (x_axis, track, lim) in tracks {
+            let first = view.thumb_pos(x_axis, lim, m).clamp(0, m);
+            if let Some(to) = slim_bar(ui, egui::Id::new(("fv_plane_bar", self.insts[p].uid, x_axis)), track, first as usize, page as usize, (page + m) as usize) {
+                view.scroll_to(x_axis, to as i32, lim, m);
+                ui.ctx().request_repaint();
+            }
+        }
+        tracks.map(|t| t.1).to_vec()
+    }
+
+    /// The characteristics' panel of plane `p` in `r`: its title, the reload button and today's property grid.
+    ///
+    /// The unit that rebuilds the panel (#532, plane-panel) replaces what is under the title; the place is
+    /// [`plane_areas`]' and stays.
+    fn chars_panel(&mut self, ui: &mut egui::Ui, p: PaneId, r: Rect, look: &Look) {
+        let inner = Rect::from_min_max(r.min + vec2(look.side, look.top), r.max - vec2(look.side, s(8.0)));
+        let head = s(FOOT_BUTTON);
+        if inner.width() < s(60.0) || inner.height() < head {
+            return;
+        }
+        let reload = Rect::from_min_size(pos2(inner.right() - head, inner.top()), Vec2::splat(head));
+        let bold = bold_id(ui.ctx(), font(13.0));
+        let (title, _) = cut_in(ui.ctx(), &tr("dw-chars"), &bold, reload.left() - s(8.0) - inner.left());
+        ui.painter().text(pos2(inner.left(), reload.center().y), Align2::LEFT_CENTER, title, bold, theme::TEXT);
+        let pal = theme::palette();
+        let resp = ui.interact(reload, egui::Id::new(("fv_plane_reload", self.insts[p].uid)), Sense::click());
+        let state = if resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
+        button_face(ui.painter(), reload, &pal, state, false);
+        icons::reload(ui.painter(), Rect::from_center_size(reload.center(), Vec2::splat(s(16.0))), pal.icon);
+        crate::tips::button_tip(ui, &resp, &tr("dw-reload"), &tr("diag-reload"));
+        if resp.clicked() {
+            self.diag_cmd(p, DiagCmd::Reload, Pos2::ZERO);
+        }
+        let grid = inner.with_min_y(reload.bottom() + s(8.0));
+        if grid.height() >= s(40.0) {
+            self.char_window(ui, grid, p);
+        }
+    }
+
+    /// List `id` of plane `p`.
+    pub(crate) fn plane_list(&self, p: PaneId, id: ListId) -> droplist::List<DiagCmd> {
+        use droplist::{List, Mark, Row};
+        let diff = p.kind == Pane::Differential;
+        match id {
+            ListId::Visor => self.visor_list(p),
+            ListId::Values => {
+                let now = self.plane_opts(p).2;
+                let row = |key: &str, k: u8| Row::words(tr(key), Mark::Radio(now == k), Sample::None, DiagCmd::Readout(k));
+                List { fixed: vec![row("dw-values-hide", 0)], rows: vec![row("dw-values-polar-row", 2), row("dw-values-reim-row", 1)], stay: false }
+            }
+            _ => List {
+                fixed: vec![
+                    Row::command(tr(if diff { "dw-pair-diff" } else { "dw-pair-rx" }), DiagCmd::CreatePairs),
+                    Row::command(tr("diag-show-all"), DiagCmd::ShowAll(true)),
+                    Row::command(tr("diag-hide-all"), DiagCmd::ShowAll(false)),
+                ],
+                rows: self.diag_chans(p).into_iter().filter(|_| !diff).map(|c| Row::channel(c.name, Mark::Check(c.on), Sample::Line(c.color), DiagCmd::ToggleChan(c.idx))).chain(self.diag_pairs(p)).collect(),
+                stay: true,
+            },
+        }
+    }
+
+    /// The pairs of plane `p` in its «Канали» list, each with the line of its first channel.
+    fn diag_pairs(&self, p: PaneId) -> Vec<droplist::Row<DiagCmd>> {
+        let Some(sh) = self.shown(p) else { return Vec::new() };
+        let pairs = if p.kind == Pane::Differential { sh.dif_pairs() } else { sh.rx_pairs() };
+        let row = |(j, pair): (usize, &crate::diagram::ChanPair)| {
+            let line = crate::diagram_ui::chan_color(sh.d, &pair.a).map_or(Sample::None, Sample::Line);
+            droplist::Row::channel(pair.menu_label(), droplist::Mark::Check(pair.on), line, DiagCmd::TogglePair(j))
+        };
+        pairs.iter().enumerate().map(row).collect()
+    }
+
+    /// The visors a diagram reads, in a word: «В1», «В1 / В2», or the record's own.
+    pub(super) fn visor_short(&self, v: VisorChoice) -> String {
+        let name = |k: u8| tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k.min(2))]);
+        match v {
+            VisorChoice::One(k) => name(k),
+            VisorChoice::Pair(a, b) => format!("{} / {}", name(a), name(b)),
+            VisorChoice::Follow => tr("dw-visor-record"),
+        }
+    }
+}
+
+#[cfg(test)]
+#[path = "plane_tests.rs"]
+mod tests;
