@@ -471,7 +471,6 @@ menu-about = Про програму…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -604,6 +603,14 @@ status-library-error = Помилка завантаження .fvb: { $error }
 status-demo-error = Демо: { $error }
 
 error-read-file = Помилка читання файлу { $path }
+
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    Файл { $name } дуже великий.
+    Відліків на канал: { $samples }; каналів: аналогових { $analog }, дискретних { $digital }.
+    Щоб відкрити його, потрібно приблизно { $memory } ГБ пам’яті.
+    Якщо пам’яті не вистачить, програма завершиться і незбережені зміни буде втрачено.
+    Відкрити файл?
 
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Осцилограми (*.cfg, *.cff, *.sto)
@@ -820,6 +827,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = Вибрані канали мають різну частоту
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Границі відображення
+
+quantity-voltage = Напруга
+
+quantity-current = Струм
+
+quantity-none = Без одиниці виміру
+
+quantity-adc = Відліки АЦП
+
+limits-upper = Верхня границя
+
+limits-lower = Нижня границя
+
 # The channel context menu.
 cmenu-on-freq = Відображати на частотній діаграмі
 
@@ -844,6 +867,10 @@ cmenu-remove-dc = Видалити постійну складову
 cmenu-reset-zoom = Повернути до початкового розміру
 
 cmenu-rect-zoom = Прямокутне збільшення
+
+cmenu-limits = Змінити границі відображення…
+
+cmenu-limits-reset = Скинути границі відображення
 
 cmenu-level-line = Лінія рівня
 

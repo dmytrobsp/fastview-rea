@@ -23,7 +23,7 @@ fn find_from(hay: &str, needle: &str, from: usize) -> Option<usize> {
 /// `--- file type: <kind>` found in any letter case, the content from the next
 /// line (after CR LF or LF) to the next `--- file type:` (the end of the text
 /// without one). `None` if the header is absent.
-fn cff_section(text: &str, kind: &str) -> Option<String> {
+pub(super) fn cff_section(text: &str, kind: &str) -> Option<String> {
     // ASCII lower-casing keeps every byte offset.
     let low = text.to_ascii_lowercase();
     let p = low.find(&format!("--- file type: {}", kind.to_ascii_lowercase()))?;
@@ -38,6 +38,13 @@ fn cff_section(text: &str, kind: &str) -> Option<String> {
 /// after the line's CR LF (or LF, or CR) and runs for the byte count, or to the
 /// end of the file without one (`DAT ASCII ---`).
 fn cff_dat(bytes: &[u8]) -> Option<(&[u8], String)> {
+    let (from, count, word) = cff_dat_header(bytes)?;
+    let to = count.map_or(bytes.len(), |n| from.saturating_add(n).min(bytes.len()));
+    Some((&bytes[from..to], word))
+}
+
+/// The DAT section's header line: where its data begins, the byte count after the colon and the type word.
+pub(super) fn cff_dat_header(bytes: &[u8]) -> Option<(usize, Option<usize>, String)> {
     let marker = b"--- file type: dat";
     let mut pos = 0;
     while pos < bytes.len() {
@@ -62,8 +69,7 @@ fn cff_dat(bytes: &[u8]) -> Option<(&[u8], String)> {
             (Some(_), _) => pos + 1,
             (None, _) => pos,
         };
-        let to = count.map_or(bytes.len(), |n| from.saturating_add(n).min(bytes.len()));
-        return Some((&bytes[from..to], word));
+        return Some((from, count, word));
     }
     None
 }

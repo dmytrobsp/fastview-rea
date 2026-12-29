@@ -202,6 +202,51 @@ pub fn si(v: f64) -> (f64, &'static str) {
     }
 }
 
+/// [`si`] for the two ends of a range, which share one prefix: the larger end's.
+pub fn si_prefix(lo: f64, hi: f64) -> &'static str {
+    si(lo.abs().max(hi.abs())).1
+}
+
+/// `v` in the units of the prefix `key` ([`si`]).
+pub fn to_prefix(v: f64, key: &str) -> f64 {
+    match prefix_power(key) {
+        (k, false) => v * k,
+        (k, true) => v / k,
+    }
+}
+
+/// The inverse of [`to_prefix`].
+pub fn from_prefix(v: f64, key: &str) -> f64 {
+    match prefix_power(key) {
+        (k, false) => v / k,
+        (k, true) => v * k,
+    }
+}
+
+/// A prefix as a whole number, and whether it is a multiple (else a fraction), so that both ways round once.
+fn prefix_power(key: &str) -> (f64, bool) {
+    match key {
+        "prefix-nano" => (1e9, false),
+        "prefix-micro" => (1e6, false),
+        "prefix-milli" => (1e3, false),
+        "prefix-kilo" => (1e3, true),
+        "prefix-mega" => (1e6, true),
+        "prefix-giga" => (1e9, true),
+        "prefix-tera" => (1e12, true),
+        "prefix-peta" => (1e15, true),
+        _ => (1.0, true),
+    }
+}
+
+/// A range as a channel's header shows it: `[-0.12, 75] кВ`, one SI prefix for both ends; without a unit the brackets
+/// alone.
+pub fn range_text(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
+    let unit = unit.into();
+    let prefix = if si_unit(&unit.canon) { si_prefix(lo, hi) } else { "" };
+    let text = if unit.canon.to_lowercase() == "none" { String::new() } else { format!("{}{}", prefix_text(prefix, tr), unit.text(tr)) };
+    format!("[{}, {}] {text}", fmt_g(to_prefix(lo, prefix)), fmt_g(to_prefix(hi, prefix))).trim_end().to_owned()
+}
+
 /// The text of the prefix key [`si`] returns.
 pub fn prefix_text(key: &str, tr: crate::Tr) -> String {
     if key.is_empty() {
@@ -279,6 +324,23 @@ mod tests {
             }
         }
         assert_eq!(readout_text(70_710.2, crate::units::Shown::file("V", false), &uk), " 70.7102  кВ");
+    }
+
+    /// #533: a range's text has one prefix, the larger end's, which reads both ways exactly.
+    #[test]
+    fn a_range_has_one_prefix() {
+        assert_eq!(range_text(-120.0, 75_000.0, "V", &uk), "[-0.12, 75] кВ");
+        assert_eq!(range_text(-75_000.0, 120.0, crate::units::Shown::file("V", true), &en), "[-75, 0.12] kV/s");
+        assert_eq!(range_text(-0.0005, 0.0, "A", &uk), "[-500, 0] мкА");
+        assert_eq!(range_text(-1e5, 2.0, "", &uk), "[-100000, 2]");
+        assert_eq!(range_text(1.0, 2.0, crate::units::Shown::computed("None"), &uk), "[1, 2]");
+        assert_eq!(range_text(0.0, 30_000.0, "bar", &uk), "[0, 30000] bar", "only listed units get a prefix");
+        for v in [1e-8, 2e-5, 0.3, 0.0, 7.0, 1.2e4, -3.4e7, 5e10, 6e13, 7e17] {
+            let key = si_prefix(v, 0.0);
+            assert_eq!((to_prefix(v, key), key), si(v), "{v}");
+            assert!((from_prefix(to_prefix(v, key), key) - v).abs() <= v.abs() * 1e-15, "{v}");
+        }
+        assert_eq!((from_prefix(75.0, "prefix-kilo"), from_prefix(0.12, "prefix-kilo"), from_prefix(5.0, "prefix-milli")), (75_000.0, 120.0, 0.005));
     }
 
     #[test]

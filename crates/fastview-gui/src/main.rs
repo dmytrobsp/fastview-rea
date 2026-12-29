@@ -33,11 +33,14 @@ mod instance;
 #[cfg(test)]
 mod kept_bar;
 mod keytips;
+mod large_ui;
 mod sysclip;
 mod lanecmd;
 mod lanesize;
 mod laneheader;
 mod lanes;
+mod limits;
+mod limits_dlg;
 #[cfg(test)]
 mod layering;
 mod mdi;

@@ -21,6 +21,8 @@ pub struct DialogState {
     pub hdr_edit: Option<HdrEdit>,
     pub channels: Option<crate::chandlg::ChannelsDlg>,
     pub coef: Option<crate::chandlg::CoefDlg>,
+    /// «Границі відображення» (#533).
+    pub limits: Option<crate::limits_dlg::LimitsDlg>,
     /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
@@ -81,6 +83,7 @@ impl Default for DialogState {
             hdr_edit: None,
             channels: None,
             coef: None,
+            limits: None,
             alerts: Default::default(),
             alert_frames: 0,
             names_offers: Default::default(),
@@ -841,7 +844,7 @@ impl App {
     /// A dialog's default button and Cancel (IsDialogMessage): Enter = OK,
     /// Esc = Cancel — not while a message box is up (it takes them).
     pub fn dialog_keys(&self, ctx: &egui::Context) -> Option<bool> {
-        if !self.dlg.alerts.is_empty() {
+        if !self.dlg.alerts.is_empty() || self.large_record_up(ctx) {
             return None;
         }
         ctx.input(|i| if i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None })
@@ -866,6 +869,7 @@ impl App {
         self.hdr_comment_window(ctx);
         self.channels_window(ctx);
         self.coef_window(ctx);
+        self.limits_window(ctx);
         self.alert_window(ctx);
         self.names_offer_window(ctx);
     }

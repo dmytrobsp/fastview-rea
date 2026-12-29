@@ -470,7 +470,6 @@ menu-about = About…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -602,6 +601,14 @@ status-library-error = Error loading .fvb: { $error }
 status-demo-error = Demo: { $error }
 
 error-read-file = Error reading the file { $path }
+
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    The file { $name } is very large.
+    Samples per channel: { $samples }; channels: { $analog } analog, { $digital } digital.
+    Opening it needs about { $memory } GB of memory.
+    If the memory does not suffice, the program ends and unsaved changes are lost.
+    Open the file?
 
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Records (*.cfg, *.cff, *.sto)
@@ -818,6 +825,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = The selected channels have different sampling rates
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Display limits
+
+quantity-voltage = Voltage
+
+quantity-current = Current
+
+quantity-none = No unit
+
+quantity-adc = ADC counts
+
+limits-upper = Upper limit
+
+limits-lower = Lower limit
+
 # The channel context menu.
 cmenu-on-freq = Show on the frequency diagram
 
@@ -842,6 +865,10 @@ cmenu-remove-dc = Remove the DC component
 cmenu-reset-zoom = Restore the original size
 
 cmenu-rect-zoom = Rectangular zoom
+
+cmenu-limits = Change the display limits…
+
+cmenu-limits-reset = Reset the display limits
 
 cmenu-level-line = Level line
 
