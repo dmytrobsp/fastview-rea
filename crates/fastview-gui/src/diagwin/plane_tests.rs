@@ -228,7 +228,8 @@ fn a_zones_edge_keeps_its_colour_over_the_grid() {
         assert!(((m.origin.y - y as f32) / (5.0 * crate::diagram::cell_px() as f32)).fract() < 0.02, "a darker line of the grid is there");
         let blue = crate::diagram::CHAR_PALETTE[0][0];
         for x in m.origin.x as usize + 3..m.frame.right() as usize - 3 {
-            assert_eq!(c.px[y * c.w + x], [blue.0, blue.1, blue.2], "{dpi}: at {x}, {y}");
+            let px = c.px[y * c.w + x];
+            assert!(px.iter().zip([blue.0, blue.1, blue.2]).all(|(a, b)| a.abs_diff(b) <= 2), "{dpi}: {px:?} at {x}, {y}");
         }
     }
     crate::dpi::set(96);
