@@ -817,13 +817,9 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = The selected channels have different sampling rates
 
-# The display limits' window: its title, the line under it (how many channels are selected; with several the fields
-# start from the widest range), a quantity's heading (another one's is its unit) and the two fields under it.
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
 limits-title = Display limits
-
-limits-channels = Channels: { $count }
-
-limits-channels-widest = Channels: { $count } · the widest limits are shown
 
 quantity-voltage = Voltage
 

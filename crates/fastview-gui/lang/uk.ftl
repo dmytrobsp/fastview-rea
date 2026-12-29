@@ -819,13 +819,9 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = Вибрані канали мають різну частоту
 
-# The display limits' window: its title, the line under it (how many channels are selected; with several the fields
-# start from the widest range), a quantity's heading (another one's is its unit) and the two fields under it.
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
 limits-title = Границі відображення
-
-limits-channels = Канали: { $count }
-
-limits-channels-widest = Канали: { $count } · показано найширші границі
 
 quantity-voltage = Напруга
 

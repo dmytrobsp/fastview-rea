@@ -105,7 +105,5 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     heading("quantity-adc"),
     row("limits-upper", "label", LABEL, 166.0),
     row("limits-lower", "label", LABEL, 166.0),
-    Slot { args: &[("count", 888.0)], ..row("limits-channels", "label", LABEL, 328.0) },
-    Slot { args: &[("count", 888.0)], ..row("limits-channels-widest", "label", LABEL, 328.0) },
     row("settings-dst-folder", "label", LABEL, 607.5),
 ];

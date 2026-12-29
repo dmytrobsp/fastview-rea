@@ -3,7 +3,7 @@
 //! channel of the quantity in the limits given, as one undo step.
 
 use crate::app::{App, ChanKey, Doc};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr;
 use crate::limits::Quantity;
 use crate::widgets::text::bold_id;
 use eframe::egui;
@@ -15,8 +15,6 @@ use fvb_core::views::{fmt_g, from_prefix, prefix_text, si_prefix, si_unit, to_pr
 pub struct LimitsDlg {
     /// The document it is about ([`Doc::serial`]).
     doc: u64,
-    /// How many channels are selected.
-    count: usize,
     groups: Vec<Group>,
     /// Its first pass: the first field takes the focus.
     fresh: bool,
@@ -102,7 +100,6 @@ impl LimitsDlg {
             _ => 2,
         };
         found.sort_by_key(|(q, _)| place(q));
-        let count = found.iter().map(|f| f.1.len()).sum();
         let groups = found.into_iter().map(|(q, channels)| {
             // The widest range, in the quantity's unit; one with an infinite end only when there is no other.
             let width = |k: ChanKey| {
@@ -123,7 +120,7 @@ impl LimitsDlg {
             Group { heading: heading(&q), unit: text, prefix, channels, scale: doc.quantity_scale(from), upper: Field::of(hi, prefix), lower: Field::of(lo, prefix) }
         });
         let groups: Vec<Group> = groups.collect();
-        (!groups.is_empty()).then_some(LimitsDlg { doc: doc.serial, count, groups, fresh: true })
+        (!groups.is_empty()).then_some(LimitsDlg { doc: doc.serial, groups, fresh: true })
     }
 
     /// Whether every field holds a number and every upper limit is above its lower one.
@@ -147,7 +144,7 @@ impl LimitsDlg {
 
 /// The sizes of the window at 100 %: a quantity's height, and the client's with one quantity.
 const GROUP_H: f32 = 96.0;
-const CLIENT: (f32, f32) = (360.0, 183.0);
+const CLIENT: (f32, f32) = (360.0, 157.0);
 
 impl App {
     /// «Границі відображення». OK is off, and Enter does nothing, while a field holds no number or an upper limit is not
@@ -160,18 +157,15 @@ impl App {
         let mut left = None;
         let more = GROUP_H * (st.groups.len() - 1) as f32;
         crate::dialogs::dlg(ctx, tr("limits-title")).id(egui::Id::new("fv_limits")).margin(0.0).collapsible(false).resizable(false).open(&mut open).show(ctx, |ui| {
-            use crate::dialogs::{dp, dp_size, fit_dlg, win_button, win_button_en, win_edit_number, win_label, win_label_fit};
+            use crate::dialogs::{dp, dp_size, win_button, win_button_en, win_edit_number, win_label, win_label_fit};
             let (client, _) = ui.allocate_exact_size(dp_size(CLIENT.0, CLIENT.1 + more), egui::Sense::hover());
-            let line = if st.count > 1 { "limits-channels-widest" } else { "limits-channels" };
-            let (shown, font) = fit_dlg(ui, &tr_args(line, &[("count", st.count.into())]), crate::dpi::dlg_x(328.0));
-            ui.painter().text(dp(client, 16.0, 12.0, 0.0, 0.0).min, egui::Align2::LEFT_TOP, shown, font, crate::theme::MUTED);
             for (n, g) in st.groups.iter_mut().enumerate() {
                 let y = GROUP_H * n as f32;
                 let width = |t: &str, size: f32| ui.painter().layout_no_wrap(t.to_owned(), bold_id(ui.ctx(), size), crate::theme::TEXT).size().x;
                 let head = crate::i18n::fit::fit_with(width, &g.heading, crate::dpi::dlg_font(12.0), crate::dpi::dlg_x(328.0));
-                ui.painter().text(dp(client, 16.0, y + 38.0, 0.0, 0.0).min, egui::Align2::LEFT_TOP, head.text, bold_id(ui.ctx(), head.size), crate::theme::TEXT);
+                ui.painter().text(dp(client, 16.0, y + 12.0, 0.0, 0.0).min, egui::Align2::LEFT_TOP, head.text, bold_id(ui.ctx(), head.size), crate::theme::TEXT);
                 for (row, field, label) in [(0, &mut g.upper, "limits-upper"), (1, &mut g.lower, "limits-lower")] {
-                    let y = y + 60.0 + 34.0 * row as f32;
+                    let y = y + 34.0 + 34.0 * row as f32;
                     win_label_fit(ui, dp(client, 16.0, y + 7.0, 166.0, 14.0), &tr(label), false, true);
                     let edit = win_edit_number(ui, dp(client, 190.0, y, 130.0, 28.0), egui::Id::new(("fv_limits_field", n, row)), &mut field.text, st.fresh && n == 0 && row == 0);
                     left = left.or(edit.lost_focus().then_some(edit.id));
@@ -180,10 +174,10 @@ impl App {
             }
             st.fresh = false;
             let valid = st.valid();
-            if win_button_en(ui, dp(client, 154.0, 142.0 + more, 90.0, 28.0), &tr("btn-ok"), true, valid).clicked() {
+            if win_button_en(ui, dp(client, 154.0, 116.0 + more, 90.0, 28.0), &tr("btn-ok"), true, valid).clicked() {
                 result = Some(true);
             }
-            if win_button(ui, dp(client, 252.0, 142.0 + more, 92.0, 28.0), &tr("btn-cancel"), false).clicked() {
+            if win_button(ui, dp(client, 252.0, 116.0 + more, 92.0, 28.0), &tr("btn-cancel"), false).clicked() {
                 result = Some(false);
             }
         });
@@ -274,7 +268,7 @@ mod tests {
         d.set_shown_window(C, 0.0, 70_000.0);
         d.set_shown_window(ChanKey::Analog(3), -10.0, 30.0);
         let st = open(&app);
-        assert_eq!((st.count, groups(&st)), (4, vec![["Напруга", "75", "-0.12", "кВ"], ["Струм", "30", "-10", "А"]]));
+        assert_eq!(groups(&st), [["Напруга", "75", "-0.12", "кВ"], ["Струм", "30", "-10", "А"]]);
         assert!(st.valid());
         let d = app.active_doc_mut().unwrap();
         d.chans[0].adc_counts = true;
@@ -303,7 +297,7 @@ mod tests {
         d.set_shown_window(B, 0.0, 50.0);
         d.selection = [A].into();
         let st = open(&app);
-        assert_eq!((st.count, &groups(&st)[0][1..3]), (1, &["50", "0"][..]));
+        assert_eq!(groups(&st)[0][1..3], ["50", "0"]);
         st.apply(app.active_doc_mut().unwrap());
         assert_eq!(windows(&app)[..3], [Some((0.0, 50.0)), Some((0.0, 50.0)), None], "OK acts on the whole lane");
     }
