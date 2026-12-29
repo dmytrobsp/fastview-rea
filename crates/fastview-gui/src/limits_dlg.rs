@@ -129,7 +129,9 @@ impl LimitsDlg {
     }
 
     /// Draws every channel, with its combined lane, in the limits given.
-    fn apply(&self, doc: &mut Doc) {
+    pub(crate) fn apply(&self, doc: &mut Doc) {
+        let all: Vec<ChanKey> = self.groups.iter().flat_map(|g| doc.with_groups(&g.channels)).collect();
+        doc.settle_formula_limits(&all);
         for g in &self.groups {
             let Some((lo, hi)) = g.range() else { continue };
             for k in doc.with_groups(&g.channels) {

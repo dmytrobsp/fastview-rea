@@ -1176,7 +1176,7 @@ impl Doc {
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
-        d.settle_formula_limits(None);
+        d.settle_formula_limits(&[]);
         d.set.print = d.settings_print();
         alerts
     }

@@ -1414,7 +1414,7 @@ impl Doc {
     /// quick analysis asks, else they stay). Then the display limits of the channels with new values follow them.
     fn evaluate_formula_list_before(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
         let done = self.walk_formula_list(show_primary, new_names, create_loose, rollback);
-        self.settle_formula_limits(None);
+        self.settle_formula_limits(&[]);
         done
     }
 
@@ -3615,7 +3615,7 @@ impl App {
         };
         let d = &mut self.docs[ai];
         // A formula channel made anew since may have got its limits back.
-        d.settle_formula_limits(None);
+        d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 

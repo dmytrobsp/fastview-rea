@@ -6,6 +6,10 @@
 //! primary values or ADC counts, and coming back gives the numbers from before. A formula channel stores no samples: its
 //! range is in the values the formula has from the record's stored ones ([`Doc::settle_formula_limits`]).
 //!
+//! A formula over channels of different ratios has no one factor between its two sets of values: the factor is then the
+//! ratio of their largest magnitudes. It changes when a source is inverted, for example, so the limits show other
+//! numbers meanwhile; they are the same again when the source is as it was. This is accepted.
+//!
 //! A combined lane draws one range for all its channels, so its limits are the lane's.
 
 use crate::app::{display_k, flag_series, ChanKey, Computed, Def, Doc, ValueMode};
@@ -95,6 +99,12 @@ fn range((a, b): (f64, f64)) -> Option<(f64, f64)> {
     (a.is_finite() && b.is_finite() && a < b).then_some((a, b))
 }
 
+#[cfg(test)]
+thread_local! {
+    /// Formulas evaluated from the stored values on this thread ([`Doc::settle_formula_limits`]).
+    pub static STORED_EVALUATIONS: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Doc {
     /// How channel `k` shows its stored values; `None` for a discrete channel and a pasted lane not merged yet, which
     /// have no limits.
@@ -157,10 +167,11 @@ impl Doc {
 
     /// Sets the range of channel `k` to `lo .. hi` in the values it shows now; `false` (nothing changed) when that is no
     /// range or the channel takes none. The range it already has stays as it was kept.
+    ///
+    /// For several channels call [`Doc::settle_formula_limits`] with all of them first: it evaluates the formulas once
+    /// for the lot, this once for each channel.
     pub fn set_shown_window(&mut self, k: ChanKey, lo: f64, hi: f64) -> bool {
-        if let ChanKey::Computed(j) = k {
-            self.settle_formula_limits(Some(j));
-        }
+        self.settle_formula_limits(&[k]);
         // Ends that are out of order, or no numbers.
         if range((lo, hi)) != Some((lo, hi)) {
             return false;
@@ -238,16 +249,16 @@ impl Doc {
         members.iter().any(|&k| self.shown_window(k).is_some())
     }
 
-    /// Gives every formula channel that has limits (and the one at `also`) its factor [`Computed::raw_k`] while it has
+    /// Gives every formula channel that has limits (and those among `also`, about to get some) its factor [`Computed::raw_k`] while it has
     /// none: 1 while every channel shows its values as the record stores them, else by the formula's values from the
     /// stored ones. It is taken anew from the two sets of values each time, never carried over from the display before,
     /// so nothing that happened on the way is in it. Called where formula channels get new values or limits; it needs
     /// the shown values up to date.
-    pub fn settle_formula_limits(&mut self, also: Option<usize>) {
+    pub fn settle_formula_limits(&mut self, also: &[ChanKey]) {
         let open: Vec<usize> = (0..self.computed.len())
             .filter(|&j| {
                 let c = &self.computed[j];
-                c.raw_k.is_none() && crate::setfile::is_formula(c) && (c.window.is_some() || also == Some(j))
+                c.raw_k.is_none() && crate::setfile::is_formula(c) && (c.window.is_some() || also.contains(&ChanKey::Computed(j)))
             })
             .collect();
         if open.is_empty() {
@@ -280,6 +291,8 @@ impl Doc {
             }
             let c = &self.computed[j];
             let batch = [(c.def_name().to_string(), c.formula.clone())];
+            #[cfg(test)]
+            STORED_EVALUATIONS.with(|n| n.set(n.get() + 1));
             let new = fvb_core::quick::evaluate_batch_late(&self.flagged, Some(&series), late.clone(), fvb_core::freqcorr::of(&self.osc), &done, &batch, &[], primary);
             let Some(new) = new.ok().and_then(|mut v| v.pop()) else { break };
             // A later formula reads this one flagged, by its shown name and its definition's.
@@ -580,6 +593,56 @@ mod tests {
         assert_eq!(app.active_doc().unwrap().computed[0].samples, was);
         assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
         near(primary, 1200.0, "primary, out of ADC counts");
+    }
+
+    /// Limits given to many formula channels at once evaluate each formula from the stored values once, not once more for
+    /// every channel before it: from the window, by the rectangle zoom of a combined lane, by an undo. A reset, and the
+    /// display that shows the values as stored, evaluate none.
+    #[test]
+    fn limits_on_many_formula_channels_evaluate_each_formula_once() {
+        const N: usize = 6;
+        let mut app = scaled_app();
+        app.append_computed(&(0..N).map(|n| (format!("F{n}"), format!("Ua*{}", n + 2))).collect::<Vec<_>>()).unwrap();
+        let keys: Vec<ChanKey> = (0..N).map(ChanKey::Computed).collect();
+        let d = app.active_doc_mut().unwrap();
+        let unit = d.osc.analog[0].unit.clone();
+        d.computed.iter_mut().for_each(|c| c.unit = unit.clone());
+        let serial = d.serial;
+        let count = |app: &mut App, what: &mut dyn FnMut(&mut App)| {
+            super::STORED_EVALUATIONS.with(|n| n.set(0));
+            what(app);
+            super::STORED_EVALUATIONS.with(|n| n.get())
+        };
+        let set = |app: &App| keys.iter().filter(|&&k| app.active_doc().unwrap().shown_window(k).is_some()).count();
+        let mut seen = Vec::new();
+        // The window, with primary values shown.
+        app.dispatch(Command::SetPrimaryValues(true));
+        sel(&mut app, &keys);
+        seen.push(("window", count(&mut app, &mut |app| {
+            let st = crate::limits_dlg::LimitsDlg::of(app.active_doc().unwrap()).unwrap();
+            app.lane_step(serial, |d| st.apply(d));
+        }), N));
+        assert_eq!(set(&app), N);
+        seen.push(("reset", count(&mut app, &mut |app| app.lane_step(serial, |d| d.reset_limits_selected())), 0));
+        assert_eq!(set(&app), 0);
+        // New values while no channel has limits, then the limits back.
+        seen.push(("switch without limits", count(&mut app, &mut |app| {
+            app.dispatch(Command::SetPrimaryValues(false));
+            app.dispatch(Command::SetPrimaryValues(true));
+        }), 0));
+        seen.push(("undo", count(&mut app, &mut |app| app.dispatch(Command::Undo)), N));
+        assert_eq!(set(&app), N);
+        seen.push(("switch to the stored values", count(&mut app, &mut |app| app.dispatch(Command::SetPrimaryValues(false))), 0));
+        seen.push(("switch to primary values", count(&mut app, &mut |app| app.dispatch(Command::SetPrimaryValues(true))), N));
+        // A combined lane of the source and the formulas, their values new.
+        let d = app.active_doc_mut().unwrap();
+        d.selection = keys.iter().copied().chain([ChanKey::Analog(0)]).collect();
+        assert!(d.can_combine() && d.combine_selected());
+        app.recompute_doc(0);
+        seen.push(("rectangle zoom", count(&mut app, &mut |app| app.active_doc_mut().unwrap().apply_window_zoom(0, 0.25, 0.75)), N));
+        assert_eq!(set(&app), N);
+        let wrong: Vec<_> = seen.iter().filter(|(_, n, want)| n != want).collect();
+        assert!(wrong.is_empty(), "(what, evaluations, wanted): {wrong:?}");
     }
 
     /// A formula over another one, renamed, inverted and without its DC: evaluated from the stored values on the same way

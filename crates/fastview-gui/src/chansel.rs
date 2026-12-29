@@ -388,7 +388,11 @@ impl Doc {
     /// from the range the lane is drawn in, which they share; equal ends reset their zoom.
     pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
         let (lo, hi) = self.range_in_effect(ChanKey::Analog(chan));
-        for k in self.with_groups(&[ChanKey::Analog(chan)]) {
+        let members = self.with_groups(&[ChanKey::Analog(chan)]);
+        if a != b {
+            self.settle_formula_limits(&members);
+        }
+        for k in members {
             if a == b {
                 self.set_window_of(k, None);
                 continue;
