@@ -86,6 +86,15 @@ impl Win {
         w
     }
 
+    /// All that diagram `p`'s window shows under its caption: the toolbar with what is under it, or the diagram alone.
+    fn under_caption(&self, p: PaneId) -> Rect {
+        let i = &self.app.insts[p];
+        match (i.toolbar, i.content) {
+            (Some(bar), Some(content)) => bar.union(content),
+            _ => self.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).expect("the diagram drawn").1,
+        }
+    }
+
     /// [`Harness::frame`], by the name the window tests use.
     fn run(&mut self, events: Vec<egui::Event>) -> egui::CursorIcon {
         self.frame(events)
