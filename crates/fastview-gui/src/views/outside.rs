@@ -3103,7 +3103,8 @@ mod tests {
         w.open_list();
         w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
-        // A grid row (the circle diagram in front), right click: the pane's menu; a left click: the grid's focus.
+        // A grid row (the circle diagram in front), right click: nothing; a left click: the grid's focus.
+        w.app.diag.chars_shown = true;
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(2);
         let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
@@ -3111,9 +3112,7 @@ mod tests {
         w.child(vec![egui::Event::PointerMoved(row)]);
         w.child(both(row, egui::PointerButton::Secondary));
         w.child(vec![]);
-        assert!(w.app.dock.pane_menu.is_some(), "the grid row's pane menu");
-        w.child(vec![event::key(egui::Key::Escape)]);
-        w.idle(1);
+        assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none());
         w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
@@ -3435,8 +3434,8 @@ mod tests {
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
     }
 
-    /// A diagram menu open in the main window does not stop a one-pass right click in an outside window: the
-    /// menu moves there, as with two passes.
+    /// A diagram's list open in the main window does not stop a one-pass right click in an outside window: the
+    /// menu opens there, as with two passes.
     #[test]
     fn a_one_pass_right_click_outside_with_a_menu_open_in_the_main_window() {
         let sec = egui::PointerButton::Secondary;
@@ -3444,10 +3443,10 @@ mod tests {
         w.double_click_caption(PaneId::FREQUENCY);
         w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the docked circle diagram").1;
-        let m = main.center();
-        w.frame(vec![egui::Event::PointerMoved(m), event::button(m, sec, true)]);
-        w.frame(vec![event::button(m, sec, false)]);
+        let pri = egui::PointerButton::Primary;
+        let m = w.app.insts[PaneId::CIRCLE].toolbar.expect("the docked circle diagram").left_top() + egui::vec2(30.0, 20.0);
+        w.frame(vec![egui::Event::PointerMoved(m), event::button(m, pri, true)]);
+        w.frame(vec![event::button(m, pri, false)]);
         w.idle(1);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::CIRCLE), "open in the main window");
         let a = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY).center();

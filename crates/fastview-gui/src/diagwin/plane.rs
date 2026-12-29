@@ -97,7 +97,8 @@ fn plot_in(plane: Rect, arr: Arrangement) -> Rect {
         Arrangement::Beside => (16.0, 8.0, 14.0),
     };
     let r = Rect::from_min_max(plane.min + vec2(s(side), s(top)), plane.max - vec2(s(side), s(foot)));
-    Rect::from_min_size(r.min.round(), r.size().max(Vec2::ZERO).floor())
+    // An even number of points each way: its middle, about which it zooms, is a whole one.
+    Rect::from_min_size(r.min.round(), 2.0 * (r.size().max(Vec2::ZERO) / 2.0).floor())
 }
 
 /// A text at the plane's axes: a number, or an axis' name.
@@ -108,14 +109,27 @@ struct AxisText {
     name: bool,
 }
 
-/// `r` moved along `way` (one of its parts is ±1, the other 0) until it is clear of `other`.
-fn aside(r: Rect, other: Rect, way: Vec2, gap: f32) -> Rect {
-    if !r.expand(gap / 2.0).intersects(other) {
-        return r;
-    }
-    let by = if way.x > 0.0 { other.right() + gap - r.left() } else if way.x < 0.0 { other.left() - gap - r.right() } else if way.y > 0.0 { other.bottom() + gap - r.top() } else { other.top() - gap - r.bottom() };
-    r.translate(if way.x != 0.0 { vec2(by, 0.0) } else { vec2(0.0, by) })
+/// `r` where it is, or moved the first of `ways` (one part of each is ±1, the other 0) that takes it clear of `taken` by
+/// `gap` and leaves it in `inner`; none when no way does.
+fn clear_of(r: Rect, taken: &[AxisText], inner: Rect, ways: &[Vec2], gap: f32) -> Option<Rect> {
+    let meets = |r: &Rect| taken.iter().map(|t| t.at).find(|t| t.expand(gap - 0.01).intersects(*r));
+    let ok = |r: &Rect| inner.expand(0.5).contains_rect(*r) && meets(r).is_none();
+    let moved = |way: &Vec2| {
+        let mut r = r;
+        for _ in taken {
+            let Some(t) = meets(&r) else { break };
+            let by = |to: f32, from: f32, after: f32, before: f32, d: f32| if d > 0.0 { after + gap - from } else if d < 0.0 { before - gap - to } else { 0.0 };
+            r = r.translate(vec2(by(r.right(), r.left(), t.right(), t.left(), way.x), by(r.bottom(), r.top(), t.bottom(), t.top(), way.y)));
+        }
+        r
+    };
+    std::iter::once(r).chain(ways.iter().map(moved)).find(ok)
 }
+
+const UP: Vec2 = Vec2 { x: 0.0, y: -1.0 };
+const DOWN: Vec2 = Vec2 { x: 0.0, y: 1.0 };
+const LEFT: Vec2 = Vec2 { x: -1.0, y: 0.0 };
+const RIGHT: Vec2 = Vec2 { x: 1.0, y: 0.0 };
 
 /// The axes' names at their ends and the numbers at every fifth line along them; `size_of` measures a text (a name, or a
 /// number). One scale stands below the horizontal axis and left of the vertical one; of two the ohms there and the power
@@ -150,22 +164,21 @@ fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) 
         let size = size_of(x, true);
         let top = if above { axis.y - s(4.0) - size.y } else { axis.y + s(4.0) };
         let r = into_y(Rect::from_min_size(pos2(frame.right() - s(6.0) - size.x, top), size));
-        let r = out.iter().fold(r, |r, o| aside(r, o.at, vec2(0.0, -1.0), s(2.0)));
+        let r = clear_of(r, &out, inner, &[UP, DOWN, LEFT], s(2.0)).unwrap_or(r);
         out.push(AxisText { text: x.clone(), at: r, name: true });
         let size = size_of(y, true);
         let left = if above { axis.x + s(8.0) } else { axis.x - s(6.0) - size.x };
         let r = into_x(Rect::from_min_size(pos2(left, frame.top() + s(5.0)), size));
-        let r = out.iter().fold(r, |r, o| aside(r, o.at, vec2(1.0, 0.0), s(2.0)));
+        let r = clear_of(r, &out, inner, &[RIGHT, LEFT, DOWN], s(2.0)).unwrap_or(r);
         out.push(AxisText { text: y.clone(), at: r, name: true });
     }
     let five = 5.0 * f.sc.cell_pt;
     let range = |from: f32, to: f32, origin: f32| ((from - origin) / five).ceil() as i32..=((to - origin) / five).floor() as i32;
     for (step, _, second) in scales.iter().filter(|s| s.0 > 0.0 && s.0.is_finite()) {
+        // The second scale's are pushed aside where an axis out of view has both at one edge; the others are left out.
         let mut add = |r: Rect, text: String, way: Vec2| {
-            // Beside the other scale's number at the same line, where both are pushed to an edge.
-            let r = out.iter().filter(|o| !o.name).fold(r, |r, o| if *second { aside(r, o.at, way, s(4.0)) } else { r });
-            if inner.expand(0.5).contains_rect(r) && out.iter().all(|o| !o.at.expand(s(2.0)).intersects(r)) {
-                out.push(AxisText { text, at: r, name: false });
+            if let Some(at) = clear_of(r, &out, inner, if *second { std::slice::from_ref(&way) } else { &[] }, s(3.0)) {
+                out.push(AxisText { text, at, name: false });
             }
         };
         for k in range(frame.left(), frame.right(), f.origin.x).filter(|k| *k != 0) {
@@ -173,13 +186,13 @@ fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) 
             let size = size_of(&text, false);
             let x = f.origin.x + k as f32 * five - size.x / 2.0;
             let y = if *second { axis.y - s(5.0) - size.y } else { axis.y + s(5.0) };
-            add(into_y(Rect::from_min_size(pos2(x, y), size)), text, vec2(0.0, -1.0));
+            add(into_y(Rect::from_min_size(pos2(x, y), size)), text, UP);
         }
         for k in range(frame.top(), frame.bottom(), f.origin.y).filter(|k| *k != 0) {
             let text = fit_num(f64::from(-k) * step, *step);
             let size = size_of(&text, false);
             let x = if *second { axis.x + s(6.0) } else { axis.x - s(5.0) - size.x };
-            add(into_x(Rect::from_min_size(pos2(x, f.origin.y + k as f32 * five - size.y / 2.0), size)), text, vec2(1.0, 0.0));
+            add(into_x(Rect::from_min_size(pos2(x, f.origin.y + k as f32 * five - size.y / 2.0), size)), text, RIGHT);
         }
     }
     out
@@ -330,7 +343,8 @@ fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&st
 /// the same column.
 fn digits(x: f64, most: usize) -> String {
     let fits = |t: &String| t.len() <= most;
-    let t = (0..=3).rev().map(|d| format!("{x:.d$}")).find(fits).unwrap_or_else(|| format!("{x:.0e}"));
+    let plain = (0..=3).rev().map(|d| format!("{x:.d$}"));
+    let t = plain.chain((0..=2).rev().map(|d| format!("{x:.d$e}"))).find(fits).unwrap_or_else(|| format!("{x:.0e}"));
     // A rounded zero has no sign.
     if t.trim_start_matches(['-', '0', '.']).is_empty() { t.trim_start_matches('-').into() } else { t }
 }

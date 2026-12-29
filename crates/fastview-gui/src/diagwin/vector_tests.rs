@@ -4,26 +4,12 @@ use super::*;
 use crate::app::{Command, CopyFocus};
 use crate::diagram_ui::MenuKind;
 use crate::docking::{Edge, Spot};
+use super::super::rig::Rig;
 use crate::popmenu::area_id;
 use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Frame, Harness};
 use eframe::egui::{Event, PointerButton};
 
 const P: PaneId = PaneId::VECTOR;
-
-/// The window's content alone: in an outside window's pass, or docked where the application has it.
-struct Alone(bool);
-
-impl Frame for Alone {
-    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
-        app.geo.pane_canvas.clear();
-        app.outside.drawing = self.0.then_some(P);
-        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.vector_pane(ui, P));
-        app.diagram_popup(ctx);
-        app.outside.drawing = None;
-    }
-}
-
-type Rig = Harness<Alone>;
 
 /// A window of its own, `size` large, with that many currents and voltages.
 fn window(size: Vec2, i: usize, u: usize) -> Rig {
@@ -38,84 +24,11 @@ fn docked(size: Vec2, i: usize, u: usize) -> Rig {
 }
 
 fn rig(app: App, size: Vec2, outside: bool) -> Rig {
-    let mut r = Harness::of(app, size, Alone(outside));
-    r.ctx.set_fonts(crate::app_fonts());
-    r.idle(3);
-    r
+    Rig::new(app, P, size, outside)
 }
 
 const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
 const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
-
-impl Rig {
-    /// The texts painted, each with its rectangle.
-    fn texts(&mut self) -> Vec<(String, Rect)> {
-        self.idle(1);
-        self.shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => {
-                    let r = Rect::from_min_size(t.pos, t.galley.size());
-                    c.clip_rect.intersects(r).then(|| (t.galley.text().to_string(), r))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn has(&mut self, t: &str) -> bool {
-        self.texts().iter().any(|(s, _)| s == t)
-    }
-
-    /// The place of the button whose tooltip is titled `title`, found by resting on every place along the toolbar.
-    fn button(&mut self, title: &str) -> Pos2 {
-        let bar = self.app.insts[P].toolbar.expect("the toolbar drawn");
-        let mut y = bar.top() + 20.0;
-        while y < bar.bottom() {
-            let mut x = bar.left() + 14.0;
-            while x < bar.right() {
-                let at = pos2(x, y);
-                self.frame(vec![Event::PointerMoved(at)]);
-                self.t += 1.0;
-                self.idle(2);
-                if self.texts().iter().any(|(t, r)| r.top() > bar.bottom() - 6.0 && t.starts_with(title) && r.left() < x + 60.0) && self.tip_is(title) {
-                    return at;
-                }
-                x += 24.0;
-            }
-            y += 34.0;
-        }
-        panic!("no button «{title}»");
-    }
-
-    /// The tooltip's own layer has a text that starts with `title`.
-    fn tip_is(&self, title: &str) -> bool {
-        let Some(tip) = self.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))) else { return false };
-        self.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if tip.contains(t.pos) && t.galley.text().starts_with(title)))
-    }
-
-    fn click(&mut self, at: Pos2) {
-        self.arrive_and_click(at, PointerButton::Primary, Default::default());
-        self.idle(2);
-    }
-
-    /// The press and the release in one pass.
-    fn click_one_pass(&mut self, at: Pos2) {
-        self.frame(vec![Event::PointerMoved(at)]);
-        self.frame(vec![event::primary(at, true), event::primary(at, false)]);
-        self.idle(2);
-    }
-
-    fn open(&self) -> Option<ListId> {
-        self.app.open_list(P)
-    }
-
-    /// The row of the open list with that text.
-    fn row(&mut self, text: &str) -> Pos2 {
-        let list = self.ctx.memory(|m| m.area_rect(area_id("fv_diag_menu", self.app.diag.serial))).expect("a list open");
-        self.texts().iter().find(|(t, r)| t == text && list.contains(r.center())).unwrap_or_else(|| panic!("no row «{text}»")).1.center()
-    }
-}
 
 /// Every command of the context menu that was: from the toolbar, in a window and in a docked pane, by the pointer alone.
 #[test]

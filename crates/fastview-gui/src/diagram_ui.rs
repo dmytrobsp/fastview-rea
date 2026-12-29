@@ -263,7 +263,9 @@ impl PlaneFrame {
         let plot = plot_clip(frame, client, frame_pen.width, ppp, dpx(1.0));
         let unzoomed = {
             let (r1, p1, _) = layout.place(full);
-            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps)
+            let half = (frame.size() / (2.0 * sc.cell_pt)).max(Vec2::ZERO);
+            let rest = [half.x - sc.half_cells.0 as f32, half.y - sc.half_cells.1 as f32].map(f64::from);
+            dg::Unzoomed::of(r1.width() as i32, r1.height() as i32, p1, max, ps, if matches!(layout, PlaneLayout::Window) { rest } else { [0.0; 2] })
         };
         let lim = dg::pan_limits(view.z, pan, &sc, Some(unzoomed));
         PlaneFrame { full, client, bars, layout, rect, w, h, pan, table, ext, ps, fitted: view.fit.is_some(), sc, c, oc, origin, frame, grid_pen, frame_pen, axes_pen, plot, unzoomed, lim }
@@ -4821,6 +4823,7 @@ mod tests {
             crate::dpi::set(dpi);
             let mut app = demo_app();
             app.docs[0].print_ticks = [true; 5];
+            app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
             if rich {
                 let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
                 for c in &mut app.docs[0].chans[..3] {
@@ -4931,7 +4934,9 @@ mod tests {
     /// table's lone top rule is gone). The circle and differential pages at 300 dpi changed in diff-pan by one grey
     /// level on a few dozen text pixels: the edge labels and the scale's value are laid out to be measured before they
     /// are painted; their texts and places are unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were
-    /// re-made: each is now its 96 dpi twin.
+    /// re-made: each is now its 96 dpi twin. In 0.11.0 (#532) the circle page, the third, on which nothing is shown,
+    /// gives its edges and its cell in ohms alone, no more in watts and vars beside them (the filled one, which has both
+    /// scales, is as it was).
     ///
     /// The pages with every diagram filled (`GOLDEN_RICH`, see `page_hashes`) were made on the milestone tip d1703e4
     /// (the circle and differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text
@@ -5013,43 +5018,43 @@ mod tests {
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
     (96, 110, true, 1, 6249004196838408498),
     (96, 110, true, 2, 11535502309521546083),
-    (96, 110, true, 3, 8651213763621141187),
+    (96, 110, true, 3, 15860875685999074180),
     (96, 110, true, 4, 17211578997050649264),
     (96, 150, false, 1, 2090805391101425069),
     (96, 150, false, 2, 17357797001796820817),
-    (96, 150, false, 3, 15176202087960519957),
+    (96, 150, false, 3, 7770567433562560536),
     (96, 150, false, 4, 1181439644249389048),
     (96, 300, false, 1, 6027757247220426794),
     (96, 300, false, 2, 13603460489670233203),
-    (96, 300, false, 3, 9977956597857596794),
+    (96, 300, false, 3, 2609020823713417124),
     (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),
-    (120, 110, true, 3, 8651213763621141187),
+    (120, 110, true, 3, 15860875685999074180),
     (120, 110, true, 4, 17211578997050649264),
     (120, 150, false, 1, 2090805391101425069),
     (120, 150, false, 2, 17357797001796820817),
-    (120, 150, false, 3, 15176202087960519957),
+    (120, 150, false, 3, 7770567433562560536),
     (120, 150, false, 4, 1181439644249389048),
     (120, 300, false, 1, 6027757247220426794),
     (120, 300, false, 2, 13603460489670233203),
-    (120, 300, false, 3, 9977956597857596794),
+    (120, 300, false, 3, 2609020823713417124),
     (120, 300, false, 4, 13120135967502545371),
     (158, 110, true, 1, 6249004196838408498),
     (158, 110, true, 2, 11535502309521546083),
-    (158, 110, true, 3, 8651213763621141187),
+    (158, 110, true, 3, 15860875685999074180),
     (158, 110, true, 4, 17211578997050649264),
     (158, 150, false, 1, 2090805391101425069),
     (158, 150, false, 2, 17357797001796820817),
-    (158, 150, false, 3, 15176202087960519957),
+    (158, 150, false, 3, 7770567433562560536),
     (158, 150, false, 4, 1181439644249389048),
     (192, 110, true, 1, 6249004196838408498),
     (192, 110, true, 2, 11535502309521546083),
-    (192, 110, true, 3, 8651213763621141187),
+    (192, 110, true, 3, 15860875685999074180),
     (192, 110, true, 4, 17211578997050649264),
     (192, 150, false, 1, 2090805391101425069),
     (192, 150, false, 2, 17357797001796820817),
-    (192, 150, false, 3, 15176202087960519957),
+    (192, 150, false, 3, 7770567433562560536),
     (192, 150, false, 4, 1181439644249389048),
     ];
 

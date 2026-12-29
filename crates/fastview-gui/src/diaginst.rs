@@ -896,7 +896,7 @@ mod tests {
         // The copy: its own block, zoom, pan and readout.
         app.plane_mut(c).block_idx = b2;
         app.ensure_block_state(c);
-        app.opts_mut(c).circle_readout = 2;
+        app.opts_mut(c).circle_readout = 0;
         (app.insts[c].view.z, app.insts[c].view.ox) = (1.5, 2);
         frames(&mut app, &ctx, 3);
         let painted = |app: &App, p: PaneId| app.geo.pane_canvas.iter().any(|(q, _)| *q == p);
@@ -905,24 +905,16 @@ mod tests {
         assert_ne!(char_max(&app, PaneId::CIRCLE), char_max(&app, c), "each painted its own block's characteristics");
         let copy_state = |app: &App| (app.plane(c).block_idx, app.opts(c).circle_readout, app.insts[c].view.z, app.insts[c].view.ox, char_max(app, c));
         let mine = copy_state(&app);
-        assert_eq!((mine.0, mine.1, mine.2, mine.3), (b2, 2, 1.5, 2));
-        // Record A: the first diagram takes A's (none: «Немає», no readout); the copy keeps its own.
+        assert_eq!((mine.0, mine.1, mine.2, mine.3), (b2, 0, 1.5, 2));
+        // Record A: the first diagram takes A's (none: «Немає», the readout as it is without settings); the copy keeps its own.
         activate_record(&mut app, &ctx, 0);
-        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (0, 0));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (0, 2));
         assert_eq!(copy_state(&app), mine, "the copy's state stays across the switch");
         // Back to B: its block and readout again.
         activate_record(&mut app, &ctx, 1);
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (b1, 1));
         assert_eq!(copy_state(&app), mine);
         assert_eq!(app.insts[PaneId::CIRCLE].view.z, 1.0, "the first one's zoom is its own");
-        // Each paints with its own readout (both a values table now): the first one's off gives it the legend
-        // (a plane of another height), the copy keeps its table.
-        let h = |app: &App, p: PaneId| app.insts[p].geom.expect("painted").h;
-        let (h0, hc) = (h(&app, PaneId::CIRCLE), h(&app, c));
-        app.opts_mut(PaneId::CIRCLE).circle_readout = 0;
-        frames(&mut app, &ctx, 2);
-        assert_ne!(h(&app, PaneId::CIRCLE), h0, "the first one's legend");
-        assert_eq!(h(&app, c), hc, "the copy's table");
     }
 
     /// The names of the vector diagram `p` draws (its legend or table), painted alone.
@@ -1261,25 +1253,16 @@ mod tests {
         assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "kept by the refresh");
     }
 
-    /// #426: a diagram's grid keeps its own height when its number changes (its egui state is keyed by the diagram,
-    /// not its number).
+    /// #426: a diagram's grid keeps its rows' state when its number changes (it is keyed by the diagram, not its
+    /// number).
     #[test]
     fn a_renumbered_diagram_keeps_its_grid() {
-        use egui::containers::panel::PanelState;
         let ctx = egui::Context::default();
         let (mut app, c2) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let c3 = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
-        for (p, h) in [(c2, 90.0), (c3, 130.0)] {
-            let id = crate::views::char_grid_id(app.insts[p].uid);
-            let mut st = PanelState::load(&ctx, id).expect("its grid");
-            st.rect.max.y = st.rect.min.y + h;
-            ctx.data_mut(|d| d.insert_persisted(id, st));
-        }
-        frames(&mut app, &ctx, 2);
-        let grid = |app: &App, p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
         // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c3).block_idx = b;
@@ -1312,7 +1295,6 @@ mod tests {
         app.remove_diagram(c2);
         frames(&mut app, &ctx, 2);
         assert_eq!(app.insts[c2].uid, u3);
-        assert_eq!(grid(&app, c2), 130.0, "the former №3's own height");
         assert_eq!(count(&mut app), collapsed, "its group still collapsed");
         assert_eq!(sel(&app, c2), selected, "its row still selected");
     }
@@ -1586,29 +1568,24 @@ mod tests {
         assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
     }
 
-    /// Review of #156, Important 1: only the first diagram writes the type's stored grid height; a copy's grid
-    /// keeps its own height under its own panel, and frames without a change save nothing.
+    /// The grid is as high as its panel: the height once saved for it, behind its splitter, is neither read nor written.
     #[test]
-    fn only_the_first_diagram_stores_the_grid_height() {
-        use egui::containers::panel::PanelState;
+    fn the_saved_height_of_the_grid_is_left_alone() {
         let key = "Circle Diagram\\Properties Height";
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         app.persist = true;
-        app.store.view.insert(key.into(), "200".into());
-        frames(&mut app, &ctx, 2);
-        // The copy's splitter dragged up: its grid 120 px.
-        let id = crate::views::char_grid_id(app.insts[c].uid);
-        let mut st = PanelState::load(&ctx, id).expect("the copy's grid");
-        st.rect.max.y = st.rect.min.y + 120.0;
-        ctx.data_mut(|d| d.insert_persisted(id, st));
-        frames(&mut app, &ctx, 1);
+        app.store.view.insert(key.into(), "90".into());
         let saves = crate::persist::SAVES.with(std::cell::Cell::get);
         frames(&mut app, &ctx, 3);
-        let grid = |p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
-        assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
-        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
+        for p in [PaneId::CIRCLE, c] {
+            let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1;
+            assert!(grid.height() > 300.0, "{p:?}: {grid:?}");
+        }
+        assert_eq!(app.store.view.get(key).map(String::as_str), Some("90"));
+        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved");
+        assert!(app.persist);
     }
 
     /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
@@ -1687,6 +1664,7 @@ mod tests {
     fn a_click_in_a_copys_grid_leaves_the_record_alone() {
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c).block_idx = b;
         app.ensure_block_state(c);

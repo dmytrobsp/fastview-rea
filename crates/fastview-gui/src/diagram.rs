@@ -233,13 +233,17 @@ pub fn max_pan(span: i32, z: f64) -> i32 {
 pub struct Unzoomed {
     pub upc: [f64; 2],
     pub far: [f64; 2],
+    /// What the frame shows past its whole half cells, per axis, in cells: a window's frame is all of its plot, a page's
+    /// is whole cells.
+    pub rest: [f64; 2],
 }
 
 impl Unzoomed {
-    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's.
-    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32) -> Unzoomed {
+    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's; the
+    /// frame shows `rest` past its whole half cells.
+    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32, rest: [f64; 2]) -> Unzoomed {
         let sc = plane_scale_s(w, h, 1.0, max, s);
-        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)] }
+        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)], rest }
     }
 }
 
@@ -259,7 +263,7 @@ pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<U
     let ok = |u: f64| u > 0.0 && u.is_finite();
     let Some(u) = unzoomed.filter(|_| z > 1.0) else { return base };
     let Some(m) = (0..2).filter(|&k| ok(u.upc[k]) && ok(sc.upc[k])).map(|k| u.upc[k] / sc.upc[k]).reduce(f64::max) else { return base };
-    let need = |k: usize, half: i32| (m * u.far[k] - f64::from(half) + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
+    let need = |k: usize, half: i32| (m * (u.far[k] + u.rest[k]) - f64::from(half) - u.rest[k] + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
     (base.0.max(need(0, sc.half_cells.0)), base.1.max(need(1, sc.half_cells.1)))
 }
 
@@ -944,16 +948,6 @@ mod tests {
         assert_eq!(flat_bar_pen(1, 0), None, "and a bar with no height draws nothing there");
     }
 
-    fn labels(m: &[Entry<DiagCmd>]) -> Vec<String> {
-        m.iter()
-            .map(|e| match e {
-                Entry::Item { label, .. } => label.clone(),
-                Entry::Sub { label, .. } => format!("{label} ▸"),
-                Entry::Sep => "─".into(),
-            })
-            .collect()
-    }
-
     #[test]
     fn vector_layout_clears_the_header() {
         // 400 × 300, legend band: b = 300 − (6 + 14); the header corner
@@ -1127,7 +1121,7 @@ mod tests {
                 let omega = 0.05 * 10f64.powf(f64::from(i) / 60.0);
                 for power in [0.0, 0.37, 13.0, 4100.0] {
                     let max = [omega, power];
-                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0);
+                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0, [0.0; 2]);
                     let round = [1.5, 2.25, 3.375, 5.0625].map(|z| (z, plane_scale(spans.0, spans.1, z, max)));
                     let fitted = [1.001, 1.6, 7.3, 40.0].map(|f| {
                         let mut sc = plane_scale(spans.0, spans.1, f, max);
@@ -1157,7 +1151,7 @@ mod tests {
         assert!(checked[0] > 50_000 && checked[1] > 30_000, "{checked:?}");
         // Up to z = 1 (and without a scale) the plain limit.
         let sc = plane_scale(600, 400, 1.0, [10.0, 0.0]);
-        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0);
+        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0, [0.0; 2]);
         assert_eq!(pan_limits(1.0, (600, 400), &sc, Some(u)), (max_pan(600, 1.0), max_pan(400, 1.0)));
         assert_eq!(pan_limits(0.5, (600, 400), &sc, Some(u)), (max_pan(600, 0.5), max_pan(400, 0.5)));
         assert_eq!(pan_limits(3.0, (600, 400), &plane_scale(600, 400, 3.0, [0.0; 2]), Some(u)), (max_pan(600, 3.0), max_pan(400, 3.0)));
@@ -1171,7 +1165,7 @@ mod tests {
     fn a_round_step_that_shrinks_the_cell_more_than_z_still_reaches() {
         crate::dpi::set(96);
         let (w, h) = (300, 300);
-        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0);
+        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0, [0.0; 2]);
         assert_eq!(u.upc[0], 2.0);
         let spans = (w - 16, h - 16);
         let sc = plane_scale(spans.0, spans.1, 1.5, [7.2, 0.0]);
@@ -1193,7 +1187,7 @@ mod tests {
         crate::dpi::set(96);
         let (w, h) = (300, 300);
         let max = [0.06, 0.2];
-        let u = Unzoomed::of(w, h, (w, h), max, 1.0);
+        let u = Unzoomed::of(w, h, (w, h), max, 1.0, [0.0; 2]);
         let spans = (w - 16, h - 16);
         let sc = plane_scale(spans.0, spans.1, 3.375, max);
         for (k, (a, b)) in [(0.009, 0.003), (0.03, 0.009)].into_iter().enumerate() {

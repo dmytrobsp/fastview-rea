@@ -240,19 +240,17 @@ fn the_pane_menu_floats_and_docks() {
     assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
 }
 
-/// A property grid leaves the right-click to its pane: the pane's menu
-/// opens there («Плаваюче / Закріплене / …» over «Тип блоку»).
+/// A right click on the characteristics' grid opens nothing, as anywhere in a diagram's window (#532).
 #[test]
-fn a_right_click_on_the_property_grid_opens_its_panes_menu() {
+fn a_right_click_on_the_property_grid_opens_nothing() {
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
     w.idle(2);
     let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
     let at = Pos2::new(grid.left() + 40.0, grid.bottom() - 20.0);
     w.press(egui::PointerButton::Secondary, at, at);
-    let (_, pane, _, menu) = w.app.dock.pane_menu.expect("the pane menu opens");
-    assert_eq!(pane, app::PaneId::CIRCLE);
-    assert_eq!(menu.pos, at, "at the pointer");
+    assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none());
 }
 
 /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
@@ -314,6 +312,7 @@ fn copy_pictures_the_view_or_the_focused_diagram() {
     w.app.dispatch(app::Command::Copy);
     assert!(w.app.clip.get().is_some());
     // The circle diagram's property grid: the document, no picture.
+    w.app.diag.chars_shown = true;
     w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
     w.idle(2);
     let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
@@ -323,7 +322,7 @@ fn copy_pictures_the_view_or_the_focused_diagram() {
     w.app.dispatch(app::Command::Copy);
     assert_eq!(w.app.clip.picture(), None, "no picture with the grid focused");
     assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
-    // A press in the diagram below the grid gives the pane the focus.
+    // A press in the diagram beside the grid gives the pane the focus.
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
     w.press(Primary, canvas.center(), canvas.center());
     assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));

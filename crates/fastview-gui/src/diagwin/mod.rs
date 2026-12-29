@@ -27,6 +27,8 @@ pub(crate) mod names;
 pub(crate) mod plane;
 pub(crate) mod table;
 pub(crate) mod toolbar;
+#[cfg(test)]
+mod rig;
 mod vector;
 
 use crate::app::{App, CopyFocus, PaneId};

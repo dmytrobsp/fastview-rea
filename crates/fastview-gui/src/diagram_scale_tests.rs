@@ -127,7 +127,10 @@ fn the_plane_draws_its_grid_and_loci_in_whole_pixel_pens() {
 fn the_plane_layout_follows_the_display() {
     // The legend band: its swatch squares are 10 px at 100 %, with a 1 px black pen.
     let swatches = |dpi| {
-        let sh = shapes_at(Pane::Circle, dpi, flag_all);
+        let sh = shapes_at(Pane::Circle, dpi, |a| {
+            flag_all(a);
+            a.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+        });
         let sizes: Vec<(f32, f32)> = sh
             .iter()
             .filter_map(|c| match &c.shape {
@@ -262,13 +265,14 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
 
 /// The copied picture of each diagram (Ctrl+C on it), its pixels' hash per (display dpi, diagram, filled): the page's
 /// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
-/// flagged, a pair of each kind, the readouts on, the first visor placed. `FV_GOLDEN=1` prints the rows.
+/// flagged, a pair of each kind, the readouts on, the first visor placed; the planes without their names (new in 0.11.0,
+/// #532). The empty circle changed there: ohms alone where watts stood beside them. `FV_GOLDEN=1` prints the rows.
 #[test]
 fn the_copied_pictures_are_unchanged() {
     const GOLDEN: &[(u32, usize, bool, u64)] = &[
         (96, 0, false, 8724991825277460438),
         (96, 0, true, 7775405942895369303),
-        (96, 1, false, 15772447035612941132),
+        (96, 1, false, 2314199872657860816),
         (96, 1, true, 13600092675142501120),
         (96, 2, false, 11317224928657620196),
         (96, 2, true, 6651447215360514364),
@@ -276,7 +280,7 @@ fn the_copied_pictures_are_unchanged() {
         (96, 3, true, 9412575528316233584),
         (158, 0, false, 1125056549686310697),
         (158, 0, true, 12452875890135298125),
-        (158, 1, false, 15466308554167348432),
+        (158, 1, false, 7416411915286340190),
         (158, 1, true, 209346435780350318),
         (158, 2, false, 8806022549479678957),
         (158, 2, true, 9385052263864564002),
@@ -289,6 +293,8 @@ fn the_copied_pictures_are_unchanged() {
             for filled in [false, true] {
                 crate::dpi::set(dpi);
                 let mut app = demo_app();
+                app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+                (app.insts[PaneId::CIRCLE].opts.circle_names, app.insts[PaneId::DIFFERENTIAL].opts.diff_names) = (false, false);
                 if filled {
                     flag_all(&mut app);
                     let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
@@ -425,6 +431,11 @@ fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
 /// The shipped «Ohm» block on the circle plane at `dpi`, zoomed to `z`, painted for three frames in a 1000 × 700 area (`events` on
 /// the last frame): the app and the last frame's shapes.
 fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<ClippedShape>) {
+    zoomed(dpi, z, events, |app, ui| app.plane_page(ui, PaneId::CIRCLE))
+}
+
+/// [`zoomed_circle`] painted by `paint`.
+fn zoomed(dpi: u32, z: f64, events: Vec<egui::Event>, paint: impl Fn(&mut App, &mut egui::Ui)) -> (App, Vec<ClippedShape>) {
     crate::dpi::set(dpi);
     let mut app = demo_app();
     app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
@@ -443,7 +454,7 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), events, modifiers, ..Default::default() };
         out = ctx
             .run(raw, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE));
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| paint(&mut app, ui));
             })
             .shapes;
     }
@@ -481,7 +492,9 @@ fn the_mouse_wheel_zoom_reads_the_display_scale() {
     // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
     let wheel = |dpi| {
         let ev = event::wheel(1.0, egui::Modifiers::CTRL);
-        zoomed_circle(dpi, 1.5, vec![ev]).0.insts[PaneId::CIRCLE].view.z
+        zoomed(dpi, 1.5, vec![ev], |app, ui| {
+            app.plane_pane(ui, PaneId::CIRCLE);
+        }).0.insts[PaneId::CIRCLE].view.z
     };
     assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
 }
