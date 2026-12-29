@@ -1348,6 +1348,45 @@ mod tests {
         assert_eq!(app.merge.as_ref().unwrap().ch1, Some(ChanKey::Analog(0)));
     }
 
+    /// #547: a record longer than 2³¹ µs (35.8 min) and than 2³² µs (71.6 min) copied, pasted and merged keeps its
+    /// samples' times: the pasted lane ends where the source does, and so does the merged channel.
+    #[test]
+    fn a_long_record_is_pasted_and_merged_at_its_times() {
+        for minutes in [40usize, 90] {
+            let n = minutes * 60 * 50;
+            let mut osc = crate::testkit::demo_record_app().active_doc().unwrap().osc.clone();
+            osc.time = (0..n).map(|i| i as f64 / 50.0).collect();
+            (osc.sample_rate, osc.rate_r, osc.rate_segs) = (50.0, 50.0, vec![(50.0, n)]);
+            osc.analog.truncate(1);
+            osc.digital.truncate(0);
+            osc.analog[0].samples = (0..n).map(|i| (i % 1009) as f64).collect();
+            osc.analog[0].missing.clear();
+            osc.rebuild_freq_track();
+            let mut app = App::new();
+            app.add_doc(Doc::new(osc, "long".into()));
+            app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+            let d = app.active_doc().unwrap();
+            let end = (n - 1) as f64 / 50.0;
+            assert_eq!(d.pending[0].pasted.times.len(), n, "{minutes} min");
+            assert_eq!(d.pending[0].pasted.times.last(), Some(&end), "{minutes} min: the pasted lane's end");
+            let lane = d.computed.iter().find(|c| c.formula == PENDING).unwrap();
+            assert_eq!(lane.samples.last(), Some(&d.osc.analog[0].samples[n - 1]), "{minutes} min: the lane's last value");
+            app.merge_records();
+            let d = app.active_doc().unwrap();
+            let m = d.osc.time.len();
+            assert!(n - m <= 5, "{minutes} min: merged {m} of {n}");
+            assert_eq!(d.osc.time.last(), Some(&((m - 1) as f64 / 50.0)), "{minutes} min");
+            for i in [0, m / 2, m - 1] {
+                let want = (i % 1009) as f64;
+                for c in &d.osc.analog {
+                    assert!((c.samples[i] - want).abs() < 1e-6, "{minutes} min, {}: sample {i} is {}, not {want}", c.id, c.samples[i]);
+                }
+            }
+        }
+    }
+
     /// Paste does not mark the document modified; «Об’єднати» does.
     #[test]
     fn paste_leaves_the_document_unmodified() {

@@ -6,8 +6,9 @@
 //! root with the record's time base and header, one `channel` child per
 //! copied channel. Numbers keep C printf formats, quirks
 //! included: `num_values` is `%g` (10⁶ samples print `1e+06`, read back by
-//! `_wtoi` as 1), `times` are µs printed `%i` (only the low 32 bits), the
-//! samples `%f,` with a trailing comma.
+//! `_wtoi` as 1), `times` are whole µs written in full (64-bit: a record may
+//! be longer than the 35.8 minutes 32 bits hold, #547), the samples `%f,` with
+//! a trailing comma.
 
 use crate::settree::Node;
 use crate::views::fmt_g;
@@ -111,7 +112,7 @@ impl ClipRecord {
         root.set("num_values", &self.num_values);
         root.set("time_multiplier", &fmt_g(self.time_multiplier));
         root.set("discr_frequency", &format!("{}", self.rate as i32));
-        root.set("times", &join(&self.times_us, |&t| format!("{}", t as i32)));
+        root.set("times", &join(&self.times_us, i64::to_string));
         root.set("net_frequency", &join(&self.net_frequency, |&f| fmt_g(f)));
         root.set("stationID", &self.station_id);
         root.set("blockID", &self.block_id);
@@ -332,12 +333,21 @@ mod tests {
         big.num_values = fmt_g(1e6);
         assert_eq!(big.num_values, "1e+006");
         assert_eq!(ClipRecord::parse(&big.to_text()).unwrap().times_us, [0]);
-        // Times above 2³¹ µs keep only the low 32 bits.
-        big.times_us = vec![(1i64 << 31) + 5];
-        assert!(big.to_text().contains("times=\"-2147483643\""));
         // Another root tag: no channels.
         let other = ClipRecord::parse("<other num_values=\"1\"><channel name=\"x\"/></other>").unwrap();
         assert!(!other.valid && other.channels.is_empty());
+    }
+
+    /// #547: a time is written whole, not cut to 32 bits: past 2³¹ µs (35.8 min) and 2³² µs (71.6 min) it reads back
+    /// as it was, and a time that fits 32 bits is written as it always was.
+    #[test]
+    fn long_times_round_trip_whole() {
+        let mut r = sample();
+        r.times_us = vec![-1000, i64::from(i32::MAX), 1 << 31, (1 << 32) + 5, 5_400_000_000];
+        r.num_values = "5".into();
+        let t = r.to_text();
+        assert!(t.contains("times=\"-1000,2147483647,2147483648,4294967301,5400000000\""), "{t}");
+        assert_eq!(ClipRecord::parse(&t).unwrap().times_us, r.times_us);
     }
 
     /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).
