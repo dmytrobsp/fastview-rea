@@ -9,8 +9,8 @@
 //! - **Lane order**: the channels dragged by the header (as to combine them) and dropped near a lane border (not on a
 //!   lane's middle, which combines) move there; the insertion line shows where. The order is kept as a place number
 //!   per channel (`LaneOrder`, saved in `.set`); a record whose channels have none keeps its own order.
-//! - **Undo** (#394): each finished height drag, double-click reset, lane move, change of the display limits (#533) and vertical zoom step (on the selected
-//!   lanes, or with none selected on the document's height), and each finished panel-width drag or reset, is one step
+//! - **Undo** (#394): each finished height drag, double-click reset, lane move, change of the display limits (#533) and
+//!   vertical zoom step (on the selected lanes, or with none selected on the document's height), and each finished panel-width drag or reset, is one step
 //!   of the document's undo history ([`ViewStep`]).
 //!
 //! The geometry is plain functions of the lane rectangles so that the painting, the hit tests and the tests read the

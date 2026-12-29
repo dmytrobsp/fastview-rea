@@ -157,7 +157,8 @@ impl Doc {
     /// Sets the range of channel `k` to `lo .. hi` in the values it shows now; `false` (nothing changed) when that is no
     /// range or the channel takes none. The range it already has stays as it was kept.
     pub fn set_shown_window(&mut self, k: ChanKey, lo: f64, hi: f64) -> bool {
-        if !(lo < hi) {
+        // Ends that are out of order, or no numbers.
+        if range((lo, hi)) != Some((lo, hi)) {
             return false;
         }
         if self.shown_window(k) == Some((lo, hi)) {

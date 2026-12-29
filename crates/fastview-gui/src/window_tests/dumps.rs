@@ -458,7 +458,7 @@ fn window_dump() {
             app.lane_menu_serial += 1;
             app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc: app.active_doc().unwrap().serial, pos: at, kind: lanes::LaneMenuKind::Channels });
         } else if limits != "limits" {
-            app.dlg.limits = app.active_doc().and_then(|d| limits_dlg::LimitsDlg::of(d));
+            app.dlg.limits = app.active_doc().and_then(limits_dlg::LimitsDlg::of);
         }
     }
     // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).

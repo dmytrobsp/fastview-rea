@@ -3,7 +3,8 @@
 //! An analog lane's header is a column of 20-high rows in Roboto Mono 15.7 — the name with the value at vertical
 //! visor 1 and its unit, then the RMS / H1 / Min / Max rows of the stat rows that are on — and, pinned to the
 //! lane's bottom, the marker row: the display limits of a lane that has some (`[lower, upper] unit`, one for a combined
-//! lane; #533), the state chips and the per-channel markers -DC, -1 and RMS (24 × 24, outlined, unfilled). A marker is shown only while its function is on
+//! lane; #533), the state chips and the per-channel markers -DC, -1 and RMS (24 × 24, outlined, unfilled). A marker is
+//! shown only while its function is on
 //! for the channel and a click on it switches the function off; the row stays reserved when none is shown, so the
 //! lanes do not change height when a marker appears. A group lane stacks its members' name / value lines and stat rows
 //! and has one marker row that acts on all members (a marker shows while it is on for any member, and a click turns
