@@ -3557,13 +3557,14 @@ impl App {
     }
 
     /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
-    /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
-    /// press to the release, which a step put in between would join.
+    /// Nothing happens in a document while a lane or panel grip pressed in it is held: the drag's step is the change from
+    /// the press to the release, which a step put in between would join. Other documents do not wait.
     fn step_history(&mut self, back: bool) {
-        if self.drags.lane_resize.is_some() || self.drags.panel_resize.is_some() {
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let serial = self.docs[ai].serial;
+        if self.drags.lane_resize.as_ref().is_some_and(|r| r.doc == serial) || self.drags.panel_resize.as_ref().is_some_and(|r| r.doc == serial) {
             return;
         }
-        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
         let other = match step {
@@ -4717,9 +4718,9 @@ mod tests {
         assert!(!st.visible);
         assert_eq!(app.plane(PaneId::CIRCLE).block_text, None);
         // A saved name the library lacks: block 0, the cell shows the name.
-        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Неизвестный");
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Невідомий");
         app.refresh_blocks();
-        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Неизвестный")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Невідомий")));
     }
 
     /// The shown factor: a «P» record shown in secondary values (the

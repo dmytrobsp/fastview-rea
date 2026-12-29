@@ -226,7 +226,7 @@ fn there_is_no_help_ui() {
         .collect();
     assert!(app.page_setup_is_up(), "Page Setup is up");
     assert!(texts.iter().any(|t| *t == crate::i18n::tr("btn-cancel")), "its buttons are drawn: {texts:?}");
-    assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Довідка")), "no «Довідка»: {texts:?}");
 }
 
 /// A dialog taller than the work area hangs from its top
