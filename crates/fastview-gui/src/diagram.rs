@@ -1,8 +1,7 @@
 //! Pure model of the diagram windows:
 //! the circle / differential plane's zoom-pan state and scale,
 //! the characteristic palette, diagram eligibility
-//! by unit, the context-menu contents
-//! (circle / differential / vector / frequency) and the vector / frequency layout rules.
+//! by unit, the frequency diagram's context menu and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
 use crate::i18n::tr;

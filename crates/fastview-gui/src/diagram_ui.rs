@@ -950,6 +950,9 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
         p.add(egui::Shape::mesh(mesh));
     }
+    if frame == Color32::TRANSPARENT {
+        return;
+    }
     let mut mesh = egui::Mesh::default();
     for (y, a, b) in dg::frame_runs(&spans) {
         let r = Rect::from_min_max(Pos2::new(a as f32, y as f32), Pos2::new(b as f32 + pen - 1.0, y as f32 + pen)).intersect(clip);
@@ -958,6 +961,22 @@ fn paint_region(p: &egui::Painter, rings: &[Vec<[f32; 2]>], fill: Option<Color32
         }
     }
     p.add(egui::Shape::mesh(mesh));
+}
+
+/// Paints the edge of a region in a plane's window: a line of `width` points at 100 % along its rings, smooth where it
+/// slopes; a level or an upright one (not a short piece of a curve) on the pixels of the grid's line at the same value,
+/// which it covers.
+fn paint_region_edge(p: &egui::Painter, rings: &[Vec<[f32; 2]>], width: f32, color: Color32) {
+    for ring in rings {
+        let points: Vec<Pos2> = ring.iter().map(|q| Pos2::new(q[0], q[1])).collect();
+        for (a, b) in points.iter().zip(points.iter().cycle().skip(1)) {
+            if (a.x == b.x || a.y == b.y) && a.distance(*b) > 20.0 * dk() {
+                p.px_segment([*a, *b], stroke(dline(1.0), color));
+            } else {
+                p.line_segment([*a, *b], stroke(width * dk(), color));
+            }
+        }
+    }
 }
 
 /// How one of the plane's texts — an edge label or the scale's value — is written (diff-pan, 0.9.0).
@@ -1908,9 +1927,17 @@ impl App {
                 .flatten();
             let (d_op, d_rs) = fine.as_ref().map_or((&d.op, &d.rs), |g| (&g.operate.shapes, &g.reset.shapes));
             // Polygon's whole-pixel points: on the page the scaled offsets
-            // truncated (so the slopes fall on the same pixels as GDI's); in the window rounded, so that an edge at a
-            // line of the grid covers it and does not lie beside it by a rounding error.
-            let whole = |v: f64| if matches!(f.layout, PlaneLayout::Window) { v.round() } else { v.trunc() };
+            // truncated (so the slopes fall on the same pixels as GDI's); in the window to a 16th, free of the
+            // rounding errors that would put an edge beside the grid's line at its value.
+            let window = matches!(f.layout, PlaneLayout::Window);
+            let whole = |v: f64| if window { (v * 16.0).round() / 16.0 } else { v.trunc() };
+            // The window's edges are lines of their own over the fill.
+            let region = |r: &[Vec<[f32; 2]>], fill: Option<Color32>, edge: Color32, width: f32| {
+                paint_region(clip, r, fill, if window { Color32::TRANSPARENT } else { edge }, f.plot);
+                if window {
+                    paint_region_edge(clip, r, width, edge);
+                }
+            };
             let rings = |shapes: &[Shape]| -> Vec<Vec<Vec<[f32; 2]>>> {
                 shapes
                     .iter()
@@ -1919,13 +1946,13 @@ impl App {
             };
             if content.show_reset {
                 for r in rings(d_rs) {
-                    paint_region(clip, &r, None, rgb(rs), f.plot);
+                    region(&r, None, rgb(rs), 1.0);
                 }
             }
             let (r, g, bb) = fl;
-            let fill = if matches!(f.layout, PlaneLayout::Window) { dg::WINDOW_FILL_ALPHA } else { dg::FILL_ALPHA };
+            let fill = if window { dg::WINDOW_FILL_ALPHA } else { dg::FILL_ALPHA };
             for r_ in rings(d_op) {
-                paint_region(clip, &r_, Some(crate::theme::alpha(r, g, bb, fill)), rgb(op), f.plot);
+                region(&r_, Some(crate::theme::alpha(r, g, bb, fill)), rgb(op), 1.4);
             }
         }
     }
