@@ -603,6 +603,14 @@ status-demo-error = Demo: { $error }
 
 error-read-file = Error reading the file { $path }
 
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    The file { $name } is very large.
+    Samples per channel: { $samples }; channels: { $analog } analog, { $digital } digital.
+    Opening it needs about { $memory } GB of memory.
+    If the memory does not suffice, the program ends and unsaved changes are lost.
+    Open the file?
+
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Records (*.cfg, *.cff, *.sto)
 
