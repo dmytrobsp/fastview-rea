@@ -78,6 +78,8 @@ pub struct SetUi {
     /// What the answer to a prompt about the channels goes on with, and the file picked for a Save As that asks.
     then: Then,
     target: Option<std::path::PathBuf>,
+    /// The channels the question about an angle names ([`Doc::complex_names`]), told once: that takes the values of all.
+    pub names: [String; 2],
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -1704,7 +1706,9 @@ impl App {
     /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        if !(self.docs[ai].complex_formulas().is_empty() && self.docs[ai].orphans().is_empty()) {
+        let names = self.docs[ai].complex_names();
+        if !names[0].is_empty() {
+            self.setfile.names = names;
             self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
             self.setfile.then = Then(Some(Box::new(then)));
             self.setfile.target = Some(path.to_path_buf());
@@ -1975,7 +1979,7 @@ impl App {
             return;
         };
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
-        let [names, lost] = if p.about == About::Complex { d.complex_names() } else { Default::default() };
+        let [names, lost] = self.setfile.names.clone();
         let mut answer: Option<Option<bool>> = None;
         crate::dialogs::modal_backdrop(ctx, "fv_save_prompt_block", egui::Order::Middle);
         crate::dialogs::dlg(ctx, crate::app::APP_TITLE)
@@ -1993,7 +1997,7 @@ impl App {
                 };
                 let buttons = buttons.map(crate::i18n::tr);
                 let mut text = crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]);
-                if !lost.is_empty() {
+                if p.about == About::Complex && !lost.is_empty() {
                     text = format!("{text}\n\n{}", crate::i18n::tr_args("prompt-complex-lost", &[("names", lost.as_str().into())]));
                 }
                 match crate::dialogs::message_box(ui, icon, &text, &buttons.each_ref().map(String::as_str)) {

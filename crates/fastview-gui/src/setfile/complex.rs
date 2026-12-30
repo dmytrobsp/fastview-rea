@@ -64,12 +64,20 @@ pub(super) struct Worked {
     pub complex: Vec<Complex64>,
 }
 
+#[cfg(test)]
+thread_local! {
+    /// How many times a channel's phasors were compared with those of its samples on this thread.
+    pub(super) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
 impl Doc {
     /// The computed channels whose complex value is not the phasor of their samples, but for the rounding.
     pub(super) fn complex_formulas(&self) -> Vec<usize> {
         let own = |j: usize| {
             let c = &self.computed[j];
             let Some(z) = c.raw_phasors.as_ref().filter(|_| c.formula != PENDING) else { return false };
+            #[cfg(test)]
+            COMPARED.with(|n| n.set(n.get() + 1));
             let of_samples = freqcorr::sliding_phasors(self.computed_corr(j), freqcorr::OTHER, &c.raw, self.computed_period(j));
             let peak = z.iter().chain(&of_samples).map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
             z.iter().zip(&of_samples).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * peak)
@@ -112,7 +120,7 @@ impl Doc {
 
     /// The names of the channels the question of Save As is about, a few of them, and of those that lose their angle as
     /// one channel.
-    pub(super) fn complex_names(&self) -> [String; 2] {
+    pub(crate) fn complex_names(&self) -> [String; 2] {
         const MOST: usize = 8;
         let computed = |list: Vec<usize>| list.into_iter().map(|j| self.computed[j].name.clone()).collect::<Vec<_>>();
         let own: Vec<String> = self.orphans().into_iter().map(|i| self.osc.analog[i].id.clone()).collect();
