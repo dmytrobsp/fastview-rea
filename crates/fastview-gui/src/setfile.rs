@@ -1368,11 +1368,9 @@ impl App {
         d.set.tree = t;
         // A failing write of the `.set` is silent.
         let _ = std::fs::write(recset::set_path(target), d.set.tree.to_file_bytes());
-        // The record's own file left as it is becomes the document's when that was the `.dat`, no file to save onto.
-        if !same || d.path.as_ref().is_some_and(|p| save_kind(p).is_none()) {
-            d.path = Some(target.to_path_buf());
-            d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        }
+        // The document is the file saved to, whether its record had to be written or not.
+        d.path = Some(target.to_path_buf());
+        d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         d.set.modified = false;
         d.set.print = d.settings_print();
         Ok(())

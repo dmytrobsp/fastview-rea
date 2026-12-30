@@ -507,6 +507,32 @@ fn a_record_opened_by_its_dat_has_its_settings() {
     assert_eq!(app.docs[0].osc.analog[0].id, "Q1");
 }
 
+/// After a Save As the document is the file it was saved to, the one it was opened from too, whose record is left as it
+/// is: the title, the next save and its settings go there, and a merge after it asks.
+#[test]
+fn a_save_as_back_onto_the_original_makes_it_the_documents_file() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = write_record(dir.path(), "rec", kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let mut app = new_app();
+        open(&mut app, &rec);
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        assert_eq!((app.docs[0].title(), app.docs[0].name.as_str()), ("other.cfg".to_string(), "other"));
+        app.save_doc_to(0, &rec).unwrap();
+        assert_eq!((app.docs[0].title(), app.docs[0].name.as_str()), (format!("rec.{kind}"), "rec"));
+        assert_eq!(app.save_path_of(0).as_ref(), Some(&rec), "{kind}: the next save");
+        let set = |stem: &str| std::fs::read(dir.path().join(format!("{stem}.set"))).unwrap();
+        let (own, other) = (set("rec"), set("other"));
+        crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Q1").unwrap();
+        assert!(app.save_active());
+        assert!(set("rec") != own && set("other") == other, "{kind}: its settings");
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the record as it was");
+        merge(&mut app);
+        assert_eq!(app.save_path_of(0), None, "{kind}: a merge asks");
+    }
+}
+
 /// The box of a save that failed and could not put the old samples back: what failed and where first, then a line of its
 /// own for the file left behind.
 #[test]
