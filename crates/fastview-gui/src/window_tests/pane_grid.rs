@@ -304,6 +304,43 @@ fn grid_keys_move_edit_and_fold() {
     assert_eq!(w.app.plane(C).selected_char, Some(1), "the closed group's parameters are skipped");
 }
 
+/// Space ticks and unticks the selected characteristic, once however long it is held, and marks the document modified; on
+/// a parameter's row and in its edit it ticks nothing.
+#[test]
+fn space_ticks_the_selected_characteristic() {
+    let mut w = opened(full_block());
+    let b = w.app.plane(C).block_idx;
+    let vis = |w: &Win| [0, 1].map(|g| w.app.plane(C).chars[&(b, g)].visible);
+    // (egui takes a press without a release before it for the key held down.)
+    let key = |pressed| egui::Event::Key { key: egui::Key::Space, physical_key: None, pressed, repeat: false, modifiers: egui::Modifiers::NONE };
+    let space = |w: &mut Win, held: bool| {
+        if !held {
+            w.run(vec![key(false)]);
+        }
+        w.run(vec![key(true), egui::Event::Text(" ".into())]);
+        w.idle(1);
+    };
+    assert_eq!(vis(&w), [true, true]);
+    let name = |w: &Win| Pos2::new(row(w, 0).left() + 60.0, row(w, 0).center().y);
+    let at = name(&w);
+    w.press(Primary, at, at);
+    w.app.active_doc_mut().unwrap().set.modified = false;
+    space(&mut w, false);
+    assert_eq!((vis(&w), w.app.active_doc().unwrap().set.modified), ([false, true], true));
+    space(&mut w, true);
+    assert_eq!(vis(&w), [false, true], "held down");
+    space(&mut w, false);
+    assert_eq!(vis(&w), [true, true], "and back");
+    // On a parameter's row, then in its edit.
+    w.key(egui::Key::ArrowDown);
+    space(&mut w, false);
+    w.key(egui::Key::Enter);
+    assert!(w.ctx.memory(|m| m.focused().is_some()), "the edit is open");
+    space(&mut w, false);
+    assert_eq!(vis(&w), [true, true]);
+    w.key(egui::Key::Escape);
+}
+
 /// A click in a field opens its edit; Enter evaluates the block with the new text and marks the document modified. The
 /// text stands at the field's right end.
 #[test]

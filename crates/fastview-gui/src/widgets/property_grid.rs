@@ -114,6 +114,8 @@ pub(crate) struct GroupCheck {
 pub(crate) enum GridKey {
     /// A key selected this group.
     Selected(usize),
+    /// Space on this group's row: its check box.
+    Toggled(usize),
     /// `text` was typed on row `row` of group `group`: it replaces the row's text, and the caller opens the row's
     /// edit with the text it had ([`PropertyGrid::begin_edit`]).
     Typed { edit: egui::Id, group: usize, row: usize, text: String },
@@ -403,7 +405,7 @@ impl PropertyGrid {
 
     /// The grid's keys while it has the focus and no edit is
     /// open (nor `blocked`: a dialog is up): ↑ / ↓ / Home / End move the selection;
-    /// on a group Enter toggles it, + / → open and − / ← close it; on a
+    /// on a group Enter opens or closes it, + / → open and − / ← close it, Space ticks its check box; on a
     /// text row F4 or Enter opens its edit, a typed character opens it
     /// with that character in place of the text.
     pub(crate) fn keys(&mut self, ui: &egui::Ui, blocked: bool, choice: Choice) -> Option<GridKey> {
@@ -419,6 +421,8 @@ impl PropertyGrid {
             ([k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::Home), k(egui::Key::End), k(egui::Key::Enter), k(egui::Key::F4), k(egui::Key::ArrowRight) || k(egui::Key::Plus), k(egui::Key::ArrowLeft) || k(egui::Key::Minus)], typed)
         });
         let [up, down, home, end, enter, f4, open_key, close_key] = keys;
+        // (Held down it ticks once.)
+        let space = ui.input(|i| i.events.iter().any(|e| matches!(e, egui::Event::Key { key: egui::Key::Space, pressed: true, repeat: false, modifiers, .. } if !modifiers.any())));
         let last = self.order.len().saturating_sub(1);
         // PgUp / PgDn: the selection and the window both move
         // by a page, P - 1 rows (P: the rows in view), kept inside the
@@ -472,6 +476,7 @@ impl PropertyGrid {
                     let want = if enter { !open } else { open_key };
                     ui.data_mut(|d| d.insert_temp(open_id, want));
                 }
+                GridRow::Group(.., group) if space => return Some(GridKey::Toggled(group)),
                 GridRow::Param(edit, ..) if enter || f4 => ui.memory_mut(|m| m.request_focus(edit)),
                 GridRow::Param(edit, group, row) => return typed.filter(|t| !t.trim().is_empty()).map(|text| GridKey::Typed { edit, group, row, text }),
                 // F4 on the choice row does nothing (the list drops

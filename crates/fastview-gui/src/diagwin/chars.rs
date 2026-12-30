@@ -167,6 +167,13 @@ impl App {
         }
         match grid.keys(ui, self.slots.modal_up, Choice { names: &names, current: b, text: &mut self.plane_mut(p).block_text }) {
             Some(GridKey::Selected(ci)) => self.plane_mut(p).selected_char = Some(ci),
+            Some(GridKey::Toggled(ci)) => {
+                if let Some(st) = self.plane_mut(p).chars.get_mut(&(b, ci)) {
+                    st.visible = !st.visible;
+                    (vis_changed, touched) = (true, true);
+                    ui.ctx().request_repaint();
+                }
+            }
             Some(GridKey::Typed { edit, group: ci, row, text }) => {
                 let name = groups.iter().find(|g| g.0 == ci).and_then(|g| g.2.get(row)).cloned();
                 if let (Some(name), Some(st)) = (name, self.plane_mut(p).chars.get_mut(&(b, ci))) {
