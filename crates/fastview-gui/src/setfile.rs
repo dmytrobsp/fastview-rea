@@ -1488,6 +1488,7 @@ impl App {
     /// not have, and stays modified.
     fn save_settings(&mut self, di: usize) -> Result<(), String> {
         let Some(file) = self.save_path_of(di) else { return Err(crate::i18n::tr("status-no-record-save")) };
+        self.keep_open_edits(di);
         let d = &self.docs[di];
         let whole = !d.unlike_file().any();
         if whole && !record_there(&file) {
