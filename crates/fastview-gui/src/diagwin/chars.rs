@@ -209,7 +209,7 @@ impl App {
     /// A grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) leaves nothing open: its
     /// block's list closes, and its edit is committed, as when the focus leaves it: else its text would show later with
     /// the zone of the old one.
-    pub(crate) fn leave_undrawn_chars(&mut self) {
+    pub(crate) fn leave_undrawn_chars(&mut self, ctx: &egui::Context) {
         let doc = self.active_doc().map(|d| d.serial);
         for p in self.plane_panes() {
             if std::mem::take(&mut self.insts[p].chars_drawn) {
@@ -222,6 +222,8 @@ impl App {
             if c.block_idx == e.block && now.is_some_and(|t| *t != e.before) {
                 self.recompute_block(p);
                 self.save_block(p);
+                // The plane was drawn in this pass with the old zone.
+                ctx.request_repaint();
             }
         }
     }

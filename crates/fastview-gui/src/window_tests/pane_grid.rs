@@ -502,6 +502,26 @@ fn the_blocks_list_closes_with_the_panel() {
     }
 }
 
+/// The commit of an edit left by a hidden panel asks for one more pass: the plane was drawn before it, with the old zone.
+#[test]
+fn a_left_edits_commit_draws_the_plane_again() {
+    for typed in [true, false] {
+        let mut w = opened(full_block());
+        let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+        w.press(Primary, at, at);
+        if typed {
+            w.run(vec![egui::Event::Text("7".into())]);
+        }
+        w.idle(2);
+        w.app.diag.chars_shown = false;
+        w.run(vec![]);
+        // The next pass lists who asked for it.
+        w.run(vec![]);
+        let asked = w.ctx.repaint_causes().iter().any(|c| c.file.ends_with("chars.rs"));
+        assert_eq!(asked, typed);
+    }
+}
+
 /// Esc puts back the text of its own row, never one that an edit of another block's row left there.
 #[test]
 fn esc_puts_back_the_rows_own_text() {
