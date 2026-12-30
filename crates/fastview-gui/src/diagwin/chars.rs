@@ -222,7 +222,7 @@ impl App {
     fn block_list(&mut self, ui: &egui::Ui, p: PaneId, button: Rect, grid: &mut PropertyGrid, names: &[String]) -> Option<usize> {
         let menu = self.insts[p].block_list.take();
         if !grid.list_open() || self.slots.modal_up {
-            grid.close_list();
+            grid.close_list(true);
             return None;
         }
         let current = self.plane(p).block_idx;
@@ -233,7 +233,7 @@ impl App {
         let rows = names.iter().enumerate().map(|(k, n)| Row::words(n.clone(), Mark::Radio(k == current), Sample::None, k)).collect();
         let out = droplist::show(ui.ctx(), "fv_block_list", &mut menu, button, &List { fixed: Vec::new(), rows, stay: false });
         if out.close {
-            grid.close_list();
+            grid.close_list(out.eat);
             ui.ctx().request_repaint();
         } else {
             self.insts[p].block_list = Some(menu);

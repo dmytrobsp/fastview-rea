@@ -202,6 +202,39 @@ fn the_drop_down_picks_a_block() {
     assert_eq!((w.app.plane(C).block_idx, open(&w)), (3, false));
 }
 
+/// The grid keeps the keyboard after a block is picked, with the press and the release in one pass as in two; a press
+/// outside the list, off the grid, takes it away.
+#[test]
+fn a_picked_block_leaves_the_grid_its_keys() {
+    for at_once in [true, false] {
+        let mut w = circle(0);
+        let at = block(&w).center();
+        w.press(Primary, at, at);
+        let list = w.ctx.memory(|m| m.area_rect(crate::popmenu::area_id("fv_block_list", w.app.insts[C].uid))).expect("the list");
+        let second = Pos2::new(list.center().x, list.top() + 6.0 + 1.5 * 27.0);
+        w.run(vec![egui::Event::PointerMoved(second)]);
+        if at_once {
+            w.run(vec![event::primary(second, true), event::primary(second, false)]);
+        } else {
+            w.run(vec![event::primary(second, true)]);
+            w.run(vec![event::primary(second, false)]);
+        }
+        w.idle(2);
+        assert_eq!((w.app.plane(C).block_idx, w.app.insts[C].block_list.is_some()), (1, false), "{at_once}");
+        w.key(egui::Key::ArrowDown);
+        assert_eq!(w.app.plane(C).selected_char, Some(0), "at once: {at_once}");
+        // Opened again and left by a press on the plane.
+        w.press(Primary, at, at);
+        let plane = w.app.geo.pane_canvas.iter().find(|c| c.0 == C).expect("the plane").1.left_bottom() + Vec2::new(30.0, -30.0);
+        w.run(vec![egui::Event::PointerMoved(plane)]);
+        w.run(vec![event::primary(plane, true), event::primary(plane, false)]);
+        w.idle(2);
+        w.app.plane_mut(C).selected_char = None;
+        w.key(egui::Key::ArrowDown);
+        assert_eq!((w.app.insts[C].block_list.is_some(), w.app.plane(C).selected_char), (false, None), "at once: {at_once}");
+    }
+}
+
 /// Without a block («Немає») the drop-down is the only row: F4 drops nothing; ↓ steps its value in an in-place edit, Enter
 /// keeps the text without loading the block, Esc puts it back.
 #[test]

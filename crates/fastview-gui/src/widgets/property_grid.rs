@@ -138,6 +138,8 @@ pub(crate) struct PropertyGrid {
     type_edit_id: egui::Id,
     /// The drop-down's list is open.
     list: bool,
+    /// It closed in this pass, not by a press outside it.
+    list_done: bool,
     look: GridLook,
     /// The selected row as the pass began, and the one this pass selects.
     selected: egui::Id,
@@ -163,6 +165,7 @@ impl PropertyGrid {
             focus_id,
             type_edit_id,
             list,
+            list_done: false,
             look,
             // At first the choice row.
             selected: ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type")),
@@ -212,8 +215,9 @@ impl PropertyGrid {
         self.list
     }
 
-    /// The drop-down's list has closed.
-    pub(crate) fn close_list(&mut self) {
+    /// The drop-down's list has closed; `outside`: by a press outside it.
+    pub(crate) fn close_list(&mut self, outside: bool) {
+        self.list_done = self.list && !outside;
         self.list = false;
     }
 
@@ -498,7 +502,8 @@ impl PropertyGrid {
         // The grid has the focus after a press inside it (or on its list), until one outside.
         // A press ends the choice's in-place edit, its text kept.
         if let Some(q) = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.interact_pos()).flatten()) {
-            let on = self.list || area.contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id());
+            // (A row of the list can be pressed and picked in one pass.)
+            let on = self.list || self.list_done || area.contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id());
             ui.data_mut(|d| d.insert_temp(self.focus_id, on));
             ui.data_mut(|d| d.remove::<Option<String>>(self.type_edit_id));
         }
