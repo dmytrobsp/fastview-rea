@@ -120,19 +120,33 @@ pub fn axis_ticks(zero: Option<f64>, first: usize, f: f64, left: f32, right: f32
         .collect()
 }
 
-/// Where the labels start: `labels` holds each one's tick x, its width and whether it is the zero's. A label is centred
-/// on its tick, moved into `left ..= right` at an edge, and left out where it would come nearer than `gap` to another;
-/// the zero's is placed first.
-pub fn place_labels(labels: &[(f32, f32, bool)], left: f32, right: f32, gap: f32) -> Vec<Option<f32>> {
+/// A label to place: its tick's x, its width, whether it is the zero's, and the columns `(from, to)` of a visor's line on
+/// that tick, which would go through it.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Label {
+    pub x: f32,
+    pub w: f32,
+    pub zero: bool,
+    pub line: Option<(f32, f32)>,
+}
+
+/// Where the labels start. A label is centred on its tick, moved into `left ..= right` at an edge, and left out where it
+/// would come nearer than `gap` to another; the zero's is placed first. One with a visor's line on its tick stands `gap`
+/// to the right of the line, or to the left of it where there is no room.
+pub fn place_labels(labels: &[Label], left: f32, right: f32, gap: f32) -> Vec<Option<f32>> {
     let mut out = vec![None; labels.len()];
     let mut taken: Vec<(f32, f32)> = Vec::new();
-    let order = (0..labels.len()).filter(|&i| labels[i].2).chain((0..labels.len()).filter(|&i| !labels[i].2));
+    let order = (0..labels.len()).filter(|&i| labels[i].zero).chain((0..labels.len()).filter(|&i| !labels[i].zero));
     for i in order {
-        let (x, w, _) = labels[i];
+        let Label { x, w, line, .. } = labels[i];
         if w > right - left {
             continue;
         }
-        let l = (x - w / 2.0).clamp(left, right - w);
+        let l = match line {
+            Some((_, to)) if to + gap + w <= right => to + gap,
+            Some((from, _)) if from - gap - w >= left => from - gap - w,
+            _ => (x - w / 2.0).clamp(left, right - w),
+        };
         if taken.iter().all(|&(a, b)| l >= b + gap || l + w + gap <= a) {
             taken.push((l, l + w));
             out[i] = Some(l);
@@ -395,7 +409,12 @@ impl OscView<'_> {
         }
         let (font, ink) = (crate::lanes::ruler_font(), crate::theme::TEXT);
         let labels: Vec<_> = ticks.iter().filter(|t| t.labelled).map(|t| (t, p.layout_no_wrap(doc.axis_label(a, origin, t), font.clone(), ink))).collect();
-        let sizes: Vec<_> = labels.iter().map(|(t, l)| (t.x, l.size().x, t.n == 0)).collect();
+        // The line of the visor the axis counts from, while it is shown.
+        let line = match a.zero {
+            AxisZero::Visor(k) if origin.is_some() && doc.v_shown[k] => Some(self.vizir_x(doc.cursor(k))).map(|x| (x, x + w)),
+            _ => None,
+        };
+        let sizes: Vec<Label> = labels.iter().map(|(t, l)| Label { x: t.x, w: l.size().x, zero: t.n == 0, line: line.filter(|_| t.n == 0) }).collect();
         let edge = z(4.0);
         for (at, (_, l)) in place_labels(&sizes, self.left + edge, self.right - edge, edge).into_iter().zip(labels) {
             if let Some(x) = at {
@@ -538,11 +557,17 @@ mod tests {
     #[test]
     fn labels_stay_inside_the_plot_and_apart() {
         // Centred; the first and the last moved in.
-        assert_eq!(place_labels(&[(0.0, 20.0, false), (50.0, 20.0, false), (100.0, 20.0, false)], 4.0, 96.0, 4.0), vec![Some(4.0), Some(40.0), Some(76.0)]);
+        let place = |labels: &[(f32, f32, bool)], left: f32, right: f32| place_labels(&labels.iter().map(|&(x, w, zero)| Label { x, w, zero, line: None }).collect::<Vec<_>>(), left, right, 4.0);
+        assert_eq!(place(&[(0.0, 20.0, false), (50.0, 20.0, false), (100.0, 20.0, false)], 4.0, 96.0), vec![Some(4.0), Some(40.0), Some(76.0)]);
         // The zero's stands where it is; a neighbour that would touch it is left out.
-        assert_eq!(place_labels(&[(20.0, 30.0, false), (40.0, 30.0, true), (90.0, 30.0, false)], 0.0, 100.0, 4.0), vec![None, Some(25.0), Some(70.0)]);
+        assert_eq!(place(&[(20.0, 30.0, false), (40.0, 30.0, true), (90.0, 30.0, false)], 0.0, 100.0), vec![None, Some(25.0), Some(70.0)]);
         // Wider than the plot: none.
-        assert_eq!(place_labels(&[(5.0, 30.0, true)], 0.0, 10.0, 4.0), vec![None]);
+        assert_eq!(place(&[(5.0, 30.0, true)], 0.0, 10.0), vec![None]);
+        // On a visor's line: right of it, left of it without room there, its neighbour left out where they would touch.
+        let zero = |x: f32| Label { x, w: 20.0, zero: true, line: Some((x, x + 1.0)) };
+        assert_eq!(place_labels(&[zero(50.0)], 0.0, 100.0, 4.0), vec![Some(55.0)]);
+        assert_eq!(place_labels(&[zero(80.0)], 0.0, 100.0, 4.0), vec![Some(56.0)]);
+        assert_eq!(place_labels(&[zero(0.0), Label { x: 30.0, w: 20.0, zero: false, line: None }], 0.0, 100.0, 4.0), vec![Some(5.0), None]);
     }
 
     /// An axis follows its visor; when the visor is hidden, or moved while hidden, it stays where the visor was last.

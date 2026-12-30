@@ -3008,6 +3008,28 @@ mod dump {
         assert!(texts(1).iter().any(|t| t.0 == zero && (30.0..64.0).contains(&t.1)));
     }
 
+    /// #357: on the page too the «0» of a visor's axis stands beside the visor's line.
+    #[test]
+    fn the_printed_zero_of_a_visors_axis_stands_beside_the_visors_line() {
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [crate::app::ChanKey::Analog(0)].into();
+        (d.xscale, d.aux_cursor, d.v_shown) = (Some(0.25), 40, [false, true, false]);
+        d.add_axis("Axis", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(1), true);
+        let setup = PageSetup::default();
+        let plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let top = lanes::lane_layout_with(&app.docs[0], plan.lane_factors)[0].h;
+        let out = egui::Context::default().run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        let label = out.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == zero && (top..top + 64.0).contains(&t.pos.y)).then(|| t.pos.x + t.galley.rect.left()) } else { None }).expect("the label");
+        let line = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::VISOR[1]) => Some(points[0].x),
+            _ => None,
+        }).expect("the line");
+        assert!((1.0..8.0).contains(&(label - line)), "the line at {line}, the label from {label}");
+    }
+
     /// The number of pages `setup` prints the channel area on.
     fn app_pages(app: &App, setup: PageSetup) -> usize {
         app.print_job(0, Device::sheet(&setup, 96.0), setup).plan.pages

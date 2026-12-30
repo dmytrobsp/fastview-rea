@@ -9628,6 +9628,47 @@ ASCII
         assert_eq!(h.doc().v_shown, [true, true, false]);
     }
 
+    /// The «0» of an axis that counts from a visor stands beside the visor's line, which would go through it: to the right,
+    /// at the plot's right edge to the left. While the visor is not shown it is centred on its tick, as every value.
+    #[test]
+    fn the_zero_of_a_visors_axis_stands_beside_the_visors_line() {
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let zero = format!("0 {}", tr("unit-ms"));
+        let client = h.app.geo.view_rects.unwrap().1;
+        for v in 0..3 {
+            let d = h.app.active_doc_mut().unwrap();
+            (d.xscale, d.first, d.v_shown) = (Some(0.25), 0, [false; 3]);
+            d.v_shown[v] = true;
+            d.set_axis_zero(id, crate::timeaxis::AxisZero::Visor(v));
+            // In the middle, and ten points from the right edge.
+            let left = client.left() + h.app.geo.view_left;
+            let last = ((client.right() - 10.0 - left) / 6.25) as usize;
+            for (k, right) in [(40, true), (last, false)] {
+                let d = h.app.active_doc_mut().unwrap();
+                *[&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor][v] = k;
+                h.idle(2);
+                let line = h.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::VISOR[v]) && points[0].x == points[1].x => Some(points[0].x),
+                    _ => None,
+                });
+                let line = line.expect("the visor's line");
+                let row = border_y(&h, 1) - 64.0..border_y(&h, 1);
+                let label = |h: &Harness| h.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == zero && row.contains(&t.pos.y)).then(|| t.galley.rect.translate(t.pos.to_vec2())) } else { None }).expect("the zero's label");
+                let r = label(&h);
+                let gap = if right { r.left() - line } else { line - r.right() };
+                assert!((1.0..8.0).contains(&gap), "visor {v} at {k}: the line at {line}, the label {r:?}");
+                assert!(r.right() <= client.right());
+                if right {
+                    h.app.active_doc_mut().unwrap().toggle_vizir(v, 1000.0, 100.0);
+                    h.idle(2);
+                    assert!((label(&h).center().x - line).abs() <= 1.0);
+                    h.app.active_doc_mut().unwrap().toggle_vizir(v, 1000.0, 100.0);
+                }
+            }
+        }
+    }
+
     /// The menu's commands, each one undo step; the unit and the zero it has already are none.
     #[test]
     fn the_added_axis_menu_sets_its_unit_and_zero_and_renames_hides_and_deletes_it() {
