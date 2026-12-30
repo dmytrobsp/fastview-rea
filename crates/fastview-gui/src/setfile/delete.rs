@@ -869,8 +869,10 @@ impl App {
         if dependents {
             dead.append(&mut over.chans);
         }
-        let mut removed = d.take_channels(&dead, &over.chans, &over.rows);
+        let lane = self.synced_lane(ai);
+        let mut removed = self.docs[ai].take_channels(&dead, &over.chans, &over.rows);
         (removed.diagrams, removed.synced) = self.take_from_diagrams(ai, &dead, &removed.computed);
+        self.sync_with(ai, lane);
         self.rebuilt(ai);
         DeleteStep { chans, dependents, grid: self.docs[ai].own_grid.clone(), removed: Some(Box::new(removed)) }
     }
@@ -879,9 +881,26 @@ impl App {
         self.drop_view_edits();
         let (diagrams, synced, names) = (std::mem::take(&mut r.diagrams), r.synced, r.names.clone());
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
+        let lane = self.synced_lane(ai);
         let formulas = self.docs[ai].put_channels_back(r);
+        self.sync_with(ai, lane);
         self.give_to_diagrams(ai, (diagrams, synced), &names, &shift, &formulas);
         self.rebuilt(ai);
+    }
+
+    /// The pasted lane «Канал 2» of the merge bar is, which knows it by its place among them.
+    pub(super) fn synced_lane(&self, ai: usize) -> Option<u64> {
+        let bar = self.merge.as_ref().filter(|_| self.active == Some(ai))?;
+        Some(self.docs[ai].pending.get(bar.ch2?)?.lane)
+    }
+
+    /// «Канал 2» is the pasted lane `lane` still; without it the first there is.
+    pub(super) fn sync_with(&mut self, ai: usize, lane: Option<u64>) {
+        let pending = &self.docs[ai].pending;
+        let at = pending.iter().position(|p| Some(p.lane) == lane).or_else(|| pending.iter().position(|p| p.pasted.channel.is_ok()));
+        if let Some(bar) = self.merge.as_mut().filter(|_| self.active == Some(ai)) {
+            bar.ch2 = at;
+        }
     }
 
     /// What is typed or dragged on a lane names it by its place.
@@ -920,7 +939,6 @@ impl App {
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
             synced = bar.ch1.filter(|k| dead.contains(k)).and_then(chan);
             bar.ch1 = bar.ch1.and_then(|k| after(dead, k));
-            bar.ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
         }
         let mut out = Vec::new();
         for i in self.insts.values_mut() {
@@ -956,7 +974,6 @@ impl App {
         };
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
             bar.ch1 = bar.ch1.map(back).or(synced.and_then(|c| d.key_of_chan(c)));
-            bar.ch2 = bar.ch2.or(d.pending.iter().position(|p| p.pasted.channel.is_ok()));
         }
         for c in self.insts.values_mut().filter_map(|i| i.chosen.as_mut()).filter(|c| c.at.0 == d.serial) {
             c.at.1 = back(c.at.1);

@@ -36,7 +36,7 @@ pub(super) fn record(dir: &Path, stem: &str) -> PathBuf {
     path
 }
 
-fn open(app: &mut App, path: &Path) {
+pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
     for _ in 0..2000 {

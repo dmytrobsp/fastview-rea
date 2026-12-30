@@ -263,11 +263,9 @@ struct New {
 impl App {
     /// «Дублювати канал»: a copy of each of the channels `keys` of document `ai`, one step of its history together.
     pub fn duplicate_channels(&mut self, ai: usize, keys: &[ChanKey]) {
-        let Some(d) = self.docs.get_mut(ai) else { return };
-        let keys = d.channels_of(keys);
-        if keys.is_empty() {
-            return;
-        }
+        let Some(keys) = self.docs.get(ai).map(|d| d.channels_of(keys)).filter(|k| !k.is_empty()) else { return };
+        let lane = self.synced_lane(ai);
+        let d = &mut self.docs[ai];
         d.ensure_name_raw();
         let (mut new, mut names) = (New::default(), Vec::new());
         for k in crate::chandlg::rows(d).into_iter().filter(|k| keys.contains(k)) {
@@ -303,6 +301,7 @@ impl App {
         d.redo.clear();
         d.drop_bar_position();
         d.set.modified = true;
+        self.sync_with(ai, lane);
         self.new_places_on_diagrams(ai, &analog, &computed);
     }
 }

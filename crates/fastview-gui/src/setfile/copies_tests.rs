@@ -462,3 +462,40 @@ fn other_copies_before_a_save_as_are_another_record() {
         assert_eq!(names(&app.docs[0]), of_file);
     }
 }
+
+/// The merge bar's channels stay the ones chosen, though copies come in before them, go and come back.
+#[test]
+fn the_merge_bars_channels_stay() {
+    let (mut app, dir) = opened();
+    open_other_and_copy(&mut app, dir.path());
+    let chosen = |app: &App| {
+        let (d, b) = (&app.docs[0], app.merge.as_ref().unwrap());
+        (b.ch1.map(|k| d.key_name(k)), b.ch2.map(|i| d.pending[i].name().to_string()))
+    };
+    let bar = app.merge.as_mut().unwrap();
+    (bar.ch1, bar.ch2) = (Some(Analog(2)), Some(1));
+    let was = chosen(&app);
+    assert_eq!(was, (Some("Uc".into()), Some("Ub (вст.)".into())));
+    copy(&mut app, &["Ua (вст.)", "Ub"]);
+    assert_eq!(chosen(&app), was);
+    app.undo();
+    assert_eq!(chosen(&app), was);
+    app.redo();
+    assert_eq!(chosen(&app), was);
+    delete(&mut app, &["Ua (вст.)"], true);
+    assert_eq!(chosen(&app), was);
+    delete(&mut app, &["Ub (вст.)"], true);
+    assert_eq!(chosen(&app).1.as_deref(), Some("Ua (вст.) (2)"));
+}
+
+/// Two analog channels of another record pasted.
+fn open_other_and_copy(app: &mut App, dir: &std::path::Path) {
+    let path = record(dir, "other");
+    super::delete_tests::open(app, &path);
+    app.docs[1].selection = [Analog(0), Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.close_doc_now(1);
+    app.active = Some(0);
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+}
