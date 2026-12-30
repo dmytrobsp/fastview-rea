@@ -2085,6 +2085,60 @@ mod tests {
         }
     }
 
+    /// #357: a rename is no step: a channel renamed between the undo and the redo of a merge is the same one, and the axis
+    /// below it stays there, above the channel merged in at its place; among discrete channels of one name too, and among
+    /// the analog ones, whose places go with their heights.
+    #[test]
+    fn a_rename_between_the_undo_and_the_redo_of_a_merge_moves_no_axis() {
+        use crate::timeaxis::AxisZero;
+        let state = |app: &App| {
+            let d = app.active_doc().unwrap();
+            let rows: Vec<ChanKey> = crate::lanes::lane_layout(d).into_iter().map(|r| r.key).collect();
+            (rows, d.chans.iter().map(|c| c.height).collect::<Vec<_>>())
+        };
+        let mut failed = Vec::new();
+        // (one name for the discrete channels, the row the axis is moved to, the channel copied, where it is pasted, the renamed)
+        for (same, slot, copied, at, renamed) in [
+            (false, 8, ChanKey::Digital(0), ChanKey::Digital(2), ChanKey::Digital(1)),
+            (true, 8, ChanKey::Digital(0), ChanKey::Digital(2), ChanKey::Digital(1)),
+            (false, 2, ChanKey::Analog(4), ChanKey::Analog(2), ChanKey::Analog(1)),
+        ] {
+            let mut app = demo_app();
+            let d = app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 3 {
+                let mut c = d.osc.digital[0].clone();
+                if !same {
+                    c.id = format!("D{}", d.osc.digital.len() + 1);
+                }
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            d.init_set_keys();
+            d.selection.clear();
+            let x = ChanKey::Axis(d.add_axis("x", crate::app::TimeUnit::Milli, AxisZero::Start, false));
+            assert!(d.move_lanes(&[x], slot));
+            d.set_lane_heights(&[vec![ChanKey::Analog(1)]], 150.0);
+            d.selection = [copied].into();
+            app.copy_channels_for_merge();
+            app.active_doc_mut().unwrap().selection = [at].into();
+            app.paste_channels_for_merge();
+            app.active_doc_mut().unwrap().main_cursor = 5;
+            app.merge_records();
+            let merged = state(&app);
+            while !app.active_doc().unwrap().undo.is_empty() {
+                app.undo();
+            }
+            crate::chandlg::rename(app.active_doc_mut().unwrap(), renamed, "Renamed").unwrap();
+            while !app.active_doc().unwrap().redo.is_empty() {
+                app.redo();
+            }
+            if state(&app) != merged {
+                failed.push((same, renamed, merged, state(&app)));
+            }
+        }
+        assert!(failed.is_empty(), "(names, renamed, merged, redone): {failed:#?}");
+    }
+
     /// An undo or redo of a merge changes the channel list: the lanes' heights and places go back by the channels'
     /// ids, not by index (which would give every channel after the paste point its neighbour's).
     #[test]

@@ -220,7 +220,8 @@ pub struct LaneViewState {
     computed: Vec<(String, LaneView)>,
     /// The added time axes' places, by id.
     axes: Vec<(u32, AxisPlace)>,
-    /// The discrete channels' ids, by which an axis among them finds its place again after a merge.
+    /// The discrete channels' names in the file ([`Doc::file_key`]), which a rename leaves, by which an axis among them finds
+    /// its place again after a merge.
     digital: Vec<String>,
 }
 
@@ -446,6 +447,11 @@ impl Doc {
         true
     }
 
+    fn digital_keys(&self) -> Vec<String> {
+        let na = self.osc.analog.len();
+        (0..self.osc.digital.len()).map(|i| self.file_key(na + i)).collect()
+    }
+
     /// Every lane's height, place and display limits. An undo of a record step must not take them back (they change by lane steps
     /// only), so they are read before the snapshot is put in and given again after it (computed channels by name); a
     /// lane step keeps this state, cut down, from before and after its change ([`ViewStep::lanes`]).
@@ -455,7 +461,7 @@ impl Doc {
             chans: self.chans.iter().map(|c| Some(LaneView::of(c.height, c.order, c.window))).collect(),
             computed: self.computed.iter().map(|c| (c.name.clone(), LaneView::of(c.height, c.order, c.window))).collect(),
             axes: self.axes.iter().map(|a| (a.id, a.place)).collect(),
-            digital: self.osc.digital.iter().map(|d| d.id.clone()).collect(),
+            digital: self.digital_keys(),
         }
     }
 
@@ -492,19 +498,18 @@ impl Doc {
         }
         // The axes' places. A step across a merge has them in this document's numbers (`a.place`, as the record's side of the
         // step left it) and in the other list's (`s`); the second is taken only for what can be told from it.
-        let now: Vec<&str> = self.osc.digital.iter().map(|d| d.id.as_str()).collect();
-        let was: Vec<&str> = s.digital.iter().map(String::as_str).collect();
-        let (same_list, known) = (was.len() == now.len(), unique(&now) && unique(&was));
+        let (now, was) = (self.digital_keys(), &s.digital);
+        let same_list = was.len() == now.len();
         for a in &mut self.axes {
             let Some(&(_, place)) = s.axes.iter().find(|p| p.0 == a.id) else { continue };
             match place {
                 // Its number counts among the channels' ones: without those it means nothing.
                 AxisPlace::Analog(_) if ranked => a.place = place,
                 AxisPlace::Discrete { .. } if same_list => a.place = place,
-                AxisPlace::Discrete { before, order } if known => {
+                AxisPlace::Discrete { before, order } => {
                     // Merged channels come in below an axis at their place: one under the same channel has not been moved.
-                    let above = |list: &[&str], before: usize| before.checked_sub(1).and_then(|i| list.get(i)).map(|id| id.to_string());
-                    let stayed = matches!(a.place, AxisPlace::Discrete { before: b, .. } if above(&now, b.min(now.len())) == above(&was, before.min(was.len())));
+                    let above = |list: &[String], before: usize| before.checked_sub(1).and_then(|i| list.get(i)).cloned();
+                    let stayed = matches!(a.place, AxisPlace::Discrete { before: b, .. } if above(&now, b.min(now.len())) == above(was, before.min(was.len())));
                     if !stayed {
                         // Before the same channel; the end stays the end.
                         let before = was.get(before).map_or(now.len(), |id| now.iter().position(|n| n == id).unwrap_or(before.min(now.len())));
