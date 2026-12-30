@@ -105,7 +105,8 @@ rate raises the record's; undo starts anew after a Save As that made channels.
   0.11.0 (unit merge-time), in the function that «Об'єднати» and Save As share.
 
 1. A pasted record that begins before the own one or ends after it: the record is made longer, as «Об'єднати» does. The own
-   samples stay; the added time is marked missing (0 at revision 1991); the start time moves with the first sample.
+   samples stay; the added time is stored as 0, as it is shown (a missing
+   mark would come back as the last value held flat); the start time moves with the first sample.
 2. «Лише параметри» in the question at closing: the close goes on.
 3. The settings of a closed or empty diagram are left out of the file and stay in the tab. Open: its pane is shown, also behind
    another tab, hidden at the edge or outside. Empty: no channel and no pair drawn. A channel's own marks "on the vector /
