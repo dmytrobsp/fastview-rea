@@ -633,3 +633,73 @@ fn too_many_copies() {
     let (analog, digital, alert) = load(&mut app, fvb_core::comtrade::LARGE_RECORD_ANALOG_VALUES);
     assert_eq!((analog, digital, alert), (5 + 21, 4 + 19, None));
 }
+
+/// What a copy does to the rest of the document: the redo goes, an open edit on a lane ends, the names of deleted channels
+/// and of the editor's rows are taken, the settings of a deleted copy go; a copy makes the record another one for Save As.
+#[test]
+fn what_a_copy_does_beside() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    app.undo();
+    assert_eq!(app.docs[0].redo.len(), 1);
+    app.drags.rename_edit = Some((3, "typed".into()));
+    assert!(!app.docs[0].is_new_record());
+    app.docs[0].loose_defs = vec![("Ua (2)".into(), "Ub".into())];
+    copy(&mut app, &["Ua"]);
+    assert!(app.docs[0].redo.is_empty() && app.drags.rename_edit.is_none());
+    assert_eq!(names(&app.docs[0])[..2], ["Ua", "Ua (3)"]);
+    assert!(app.docs[0].is_new_record() && !app.docs[0].unlike_file().any());
+    assert_eq!(app.docs[0].names_without_copies(), ["Ua", "Ub", "Uc", "Ia", "F"]);
+    // The settings of a copy go with it.
+    app.docs[0].loose_defs.clear();
+    assert!(app.save_active());
+    assert!(app.docs[0].set.tree.section("Ua (3)").is_some());
+    delete(&mut app, &["Ua (3)"], true);
+    assert!(app.docs[0].set.tree.section("Ua (3)").is_none());
+    assert!(app.save_active());
+    assert!(set(dir.path(), "own").section("Ua (3)").is_none());
+    // A channel called so that is only in the file.
+    app.docs[0].osc.analog[1].id = "Ua (2)".into();
+    app.docs[0].ensure_name_raw();
+    delete(&mut app, &["Ua (2)"], true);
+    copy(&mut app, &["Ua"]);
+    assert_eq!(names(&app.docs[0])[..2], ["Ua", "Ua (3)"]);
+}
+
+/// After Save As nothing in the history is a copy any more: a step back over the view of the lanes or the formats does not
+/// make one.
+#[test]
+fn no_copies_in_the_history_after_a_save_as() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    app.docs[0].selection = [Analog(0)].into();
+    app.toggle_name_part(0, crate::app::NamePart::Bold);
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    assert_eq!(app.docs[0].undo.len(), 1, "the format");
+    app.undo();
+    let d = &app.docs[0];
+    assert_eq!(names(d).len(), 10);
+    assert!(d.record_channels().all(|k| d.copying(k) == Default::default()));
+    assert!(d.dependents(&[Analog(1)].into()).is_empty());
+}
+
+/// The names a loaded set gives go to the diagrams, as many copies as it brings or takes away.
+#[test]
+fn the_diagrams_follow_a_loaded_name_past_the_copies() {
+    let (mut app, dir) = opened();
+    assert!(app.save_active());
+    let mut t = set(dir.path(), "own");
+    t.section_mut("Ia").set_str("AliasName", "Current");
+    std::fs::write(dir.path().join("alias.set"), t.to_file_bytes()).unwrap();
+    copy(&mut app, &["Ub"]);
+    let serial = app.docs[0].serial;
+    let pane = crate::paneid::PaneId::FREQUENCY;
+    app.insts[pane].chosen = Some(crate::diaginst::ChosenChart { name: "Ia".into(), nth: 0, at: (serial, at(&app.docs[0], "Ia")) });
+    let chosen = |app: &App| app.insts[pane].chosen.as_ref().map(|c| c.name.clone());
+    app.load_settings_from(0, &dir.path().join("alias.set"));
+    assert_eq!(chosen(&app).as_deref(), Some("Current"));
+    app.undo();
+    assert_eq!(chosen(&app).as_deref(), Some("Ia"));
+    app.redo();
+    assert_eq!(chosen(&app).as_deref(), Some("Current"));
+}
