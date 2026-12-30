@@ -49,14 +49,14 @@ fn shown(w: &Win, p: PaneId) -> (usize, usize) {
     (w.app.opts(p).freq_periods, w.app.opts(p).freq_harmonics)
 }
 
-/// Another record becomes the active one: by a command (a file handed over), by a click on its tab in one pass, with the
-/// diagram drawn or hidden meanwhile. The number is the first record's, which is modified; the second is not touched. A
-/// number the field does not take changes nothing.
+/// Another record becomes the active one: by a command, by a click on its tab in one pass, by a load that is over (which
+/// the pass sees after it has drawn the diagrams). The number is the first record's, which is modified; the second is not
+/// touched. A number the field does not take changes nothing.
 #[test]
 fn a_typed_number_stays_with_its_record() {
-    for how in ["command", "tab", "hidden"] {
+    for how in ["command", "tab", "loaded"] {
         for (k, text, want) in [(0, "3", (3, 10)), (1, "7", (1, 7)), (0, "0", (1, 10))] {
-            let mut w = over(2, F);
+            let mut w = over(if how == "loaded" { 1 } else { 2 }, F);
             type_in(&mut w, F, k, text);
             assert_eq!((shown(&w, F), w.app.docs[0].set.modified), ((1, 10), false), "only typed");
             match how {
@@ -67,8 +67,8 @@ fn a_typed_number_stays_with_its_record() {
                     w.run(vec![event::primary(at, true), event::primary(at, false)]);
                 }
                 _ => {
-                    w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
-                    w.app.dispatch(app::Command::ActivateDoc(1));
+                    let doc = app::Doc::new(w.app.docs[0].osc.clone(), "loaded".into());
+                    w.app.test_hold_loading().send(Ok(Box::new(doc))).unwrap();
                 }
             }
             w.idle(3);
