@@ -429,6 +429,23 @@ fn a_mark_in_the_added_time_comes_back_with_the_redo() {
     assert_eq!(app.active_doc().unwrap().main_cursor, 15);
 }
 
+/// Marks without text in the added time all stand at the first sample after the undo; each comes back to its own place, also
+/// when one of them was deleted.
+#[test]
+fn marks_alike_come_back_to_their_own_places() {
+    let mut app = pasted(even(1, 1000, 400), even(2, 1000, 400), -0.05);
+    app.merge_records();
+    app.active_doc_mut().unwrap().comments = [10, 20, 30].into_iter().map(|pos| Comment::new(CommentKind::Moment { pos })).collect();
+    app.undo();
+    app.undo();
+    let d = app.active_doc_mut().unwrap();
+    assert!(d.comments.iter().all(|c| c.kind == CommentKind::Moment { pos: 0 }));
+    d.comments.remove(0);
+    app.redo();
+    app.redo();
+    assert_eq!(app.active_doc().unwrap().comments, [20, 30].map(|pos| Comment::new(CommentKind::Moment { pos })));
+}
+
 /// A mark on the merged channel goes with it at the undo and comes back with it at the redo, at its place on the merged
 /// record.
 #[test]

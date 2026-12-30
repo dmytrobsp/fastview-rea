@@ -3,20 +3,18 @@
 //! the rate, its undo and its redo) each goes to the sample at its moment (#577).
 
 use crate::app::Doc;
-use crate::comments::{Comment, CommentKind};
+use crate::comments::{CommentKind, MarkId};
 use fvb_core::recset::CommentKindRec;
 
-/// The sample numbers of a mark, from and to, and the kind they are of.
-fn span(k: &CommentKind) -> (u8, usize, usize) {
+/// The sample numbers of a mark, from and to.
+fn span(k: &CommentKind) -> (usize, usize) {
     let at = |v: i32| v.max(0) as usize;
     match k {
-        CommentKind::Moment { pos } => (0, *pos, *pos),
-        CommentKind::Level { from, to, .. } => (1, *from, *to),
-        CommentKind::Area { from, to, .. } => (2, *from, *to),
+        CommentKind::Moment { pos } => (*pos, *pos),
+        CommentKind::Level { from, to, .. } | CommentKind::Area { from, to, .. } => (*from, *to),
         CommentKind::Kept(r) => match r.kind {
-            CommentKindRec::Moment { position } => (3, at(position), at(position)),
-            CommentKindRec::Level { from, to, .. } => (4, at(from), at(to)),
-            CommentKindRec::Area { from, to, .. } => (5, at(from), at(to)),
+            CommentKindRec::Moment { position } => (at(position), at(position)),
+            CommentKindRec::Level { from, to, .. } | CommentKindRec::Area { from, to, .. } => (at(from), at(to)),
         },
     }
 }
@@ -38,19 +36,7 @@ struct Places {
     cursors: [usize; 3],
     last: [Option<usize>; 3],
     first: usize,
-    marks: Vec<Mark>,
-}
-
-#[derive(Debug, Clone, PartialEq)]
-struct Mark {
-    span: (u8, usize, usize),
-    text: String,
-}
-
-impl Mark {
-    fn of(c: &Comment) -> Mark {
-        Mark { span: span(&c.kind), text: c.text.clone() }
-    }
+    marks: Vec<(MarkId, (usize, usize))>,
 }
 
 /// The places on both sides of a change of the time grid, kept with the history's step over it. The grid gone to may have
@@ -68,7 +54,7 @@ impl Doc {
             cursors: [self.main_cursor, self.aux_cursor, self.v3_cursor],
             last: self.visor_last.map(|v| v.at),
             first: self.first,
-            marks: self.comments.iter().map(Mark::of).collect(),
+            marks: self.comments.iter().map(|c| (c.id, span(&c.kind))).collect(),
         }
     }
 
@@ -93,22 +79,11 @@ impl Doc {
         if self.first > 0 {
             self.first = one(self.first, pair(&|p| p.first));
         }
-        // A mark has no number of its own: it is known by its kind, place and text, or without the text, which may have been
-        // typed since.
-        let mut left: Vec<(&Mark, &Mark)> = back.map_or_else(Vec::new, |b| b.to.marks.iter().zip(&b.from.marks).collect());
-        let known: Vec<Option<(usize, usize)>> = [true, false].into_iter().fold(vec![None; self.comments.len()], |mut found, by_text| {
-            for (c, found) in self.comments.iter().zip(&mut found).filter(|(_, f)| f.is_none()) {
-                let m = Mark::of(c);
-                if let Some(i) = left.iter().position(|(to, _)| to.span == m.span && (!by_text || to.text == m.text)) {
-                    let (_, a, b) = left.remove(i).1.span;
-                    *found = Some((a, b));
-                }
-            }
-            found
-        });
-        for (c, known) in self.comments.iter_mut().zip(known) {
-            let (_, a, b) = span(&c.kind);
-            set_span(&mut c.kind, known.unwrap_or_else(|| (f(a), f(b))));
+        for c in &mut self.comments {
+            let now = span(&c.kind);
+            let of = |p: &Places| p.marks.iter().find(|m| m.0.same(c.id)).map(|m| m.1);
+            let known = back.and_then(|b| of(&b.from).filter(|_| of(&b.to) == Some(now)));
+            set_span(&mut c.kind, known.unwrap_or_else(|| (f(now.0), f(now.1))));
         }
         Carried { from, to: self.places() }
     }

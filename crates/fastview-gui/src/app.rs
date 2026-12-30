@@ -5196,7 +5196,7 @@ mod tests {
             locked: false,
             visible: true,
         };
-        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Kept(Box::new(kept)), text: String::new(), locked: false, hidden: false }];
+        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Kept(Box::new(kept)), text: String::new(), locked: false, hidden: false, id: Default::default() }];
         d.comment_hot = Some(0);
         d.computed[0].formula = "Нет*2".into();
         let g = fvb_core::quick::Generated { channels: vec![("Y".into(), "Ub*2".into())], ..Default::default() };
@@ -5208,7 +5208,7 @@ mod tests {
         // Nothing added, nothing deleted: no sweep.
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
-        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false }];
+        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false, id: Default::default() }];
         d.comment_hot = Some(0);
         app.apply_quick(&fvb_core::quick::Generated::default());
         assert_eq!(app.active_doc().unwrap().comment_hot, Some(0));

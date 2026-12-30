@@ -2588,7 +2588,7 @@ ASCII
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(crate::diagram::ChanPair::new(a, b));
             }),
-            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false })),
+            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false, id: Default::default() })),
             ("a frequency vector", |d| {
                 let n = d.osc.time.len();
                 d.osc.analog[0].own_freq = vec![49.9; n];

@@ -6109,7 +6109,7 @@ mod menu_tests {
         let key = |k| event::key(k);
         let mut h = Harness::new();
         let d = h.app.active_doc_mut().unwrap();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         d.comment_hot = Some(0);
         d.set.modified = false;
         let value = |h: &Harness| match h.doc().comments[0].kind {
@@ -6527,7 +6527,7 @@ mod menu_tests {
         };
         {
             let d = h.app.active_doc_mut().unwrap();
-            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
             d.comment_hot = Some(0);
             d.set.modified = false;
         }
@@ -6640,7 +6640,7 @@ mod menu_tests {
         let enter = || event::key(egui::Key::Enter);
         let mut h = Harness::new();
         let old = h.doc().osc.analog[0].id.clone();
-        h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         h.app.drags.rename_edit = Some((0, "Новое".to_string()));
         h.frame(vec![]);
         h.frame(vec![enter()]);
