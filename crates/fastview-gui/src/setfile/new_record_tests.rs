@@ -373,6 +373,44 @@ fn a_new_name_is_proposed_for_another_record() {
     }
 }
 
+/// The new record's comment file holds the comment the user typed, the one it came with when none was; with the record all
+/// of its files are written or none.
+#[test]
+fn the_new_record_has_its_comment() {
+    for (typed, ext, want) in [(None, "cfg", Some("came with it")), (Some("typed, two\nlines"), "cfg", Some("typed, two\r\nlines")), (Some("typed"), "cff", Some("typed")), (Some(""), "cfg", None)] {
+        for formula in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let path = record(dir.path(), "BINARY", 2013);
+            std::fs::write(path.with_extension("hdr"), "came with it").unwrap();
+            let mut app = again(&path);
+            if let Some(t) = typed {
+                app.docs[0].type_record_comment(t);
+            }
+            if formula {
+                app.append_computed(&[("Sum".into(), "Ua+1".into())]).unwrap();
+            }
+            let to = dir.path().join(format!("rec_new.{ext}"));
+            // A folder where the comment file should be: nothing is written.
+            if let (Some(_), "cfg") = (want, ext) {
+                std::fs::create_dir(to.with_extension("hdr")).unwrap();
+                assert!(app.save_doc_to(0, &to).is_err());
+                assert!(!to.exists() && !to.with_extension("dat").exists() && !to.with_extension("set").exists());
+                assert_eq!(app.docs[0].title(), "rec.cfg");
+                std::fs::remove_dir(to.with_extension("hdr")).unwrap();
+            }
+            app.save_doc_to(0, &to).unwrap();
+            let got = if ext == "cfg" {
+                std::fs::read_to_string(to.with_extension("hdr")).ok()
+            } else {
+                fvb_core::comtrade::parse_cff(&std::fs::read(&to).unwrap(), fvb_core::comtrade::Encoding::Cp1251).unwrap().1.hdr
+            };
+            assert_eq!(got.as_deref(), want, "{typed:?} {ext} {formula}");
+            assert_eq!(std::fs::read_to_string(path.with_extension("hdr")).unwrap(), "came with it");
+            assert_eq!(again(&to).docs[0].hdr.as_deref().unwrap_or_default().replace("\r\n", "\n"), typed.unwrap_or("came with it"));
+        }
+    }
+}
+
 /// A new file that cannot be read leaves the document as it was.
 #[test]
 fn an_unreadable_new_record_leaves_the_document() {

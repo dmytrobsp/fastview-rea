@@ -601,8 +601,12 @@ impl Doc {
     /// The `.hdr` file to write beside a saved `.cfg` (CRLF lines, in the
     /// comment's code page), if the record has a comment.
     pub fn hdr_file_bytes(&self) -> Option<Vec<u8>> {
-        let t = self.hdr.as_ref().filter(|t| !t.is_empty())?;
-        Some(comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
+        self.comment_bytes(self.hdr.clone()?)
+    }
+
+    /// A `.hdr` file's bytes with the comment `t`; `None` when it is empty.
+    pub fn comment_bytes(&self, t: String) -> Option<Vec<u8>> {
+        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
     }
 
     /// Recompute every derived series after a coefficient, primary/secondary

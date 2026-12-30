@@ -1512,6 +1512,9 @@ impl App {
         if let Some((rec, names, no)) = record {
             if kind == ".cff" {
                 let mut sections = d.cff_sections();
+                if let Some(t) = d.new_comment() {
+                    sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
+                }
                 // Without a comment section the next open reads the `.hdr` beside the file. When that is a summary
                 // left by a save as `.cfg`, an empty section says that this record has no comment (#522); the
                 // `.hdr` stays, as it belongs to that `.cfg`.
@@ -1524,15 +1527,20 @@ impl App {
                 files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
             }
         }
+        let hdr = target.with_extension("hdr");
+        if let Some(b) = d.new_comment_bytes().filter(|b| kind == ".cfg" && !std::fs::read(&hdr).is_ok_and(|f| f == *b)) {
+            // (The record itself goes last.)
+            files.insert(0, (hdr.clone(), b));
+        }
         // All or none: a record there stays whole when they cannot be written.
         crate::recfiles::write_all(&files).map_err(|e| e.to_string())?;
         if kind == ".cfg" {
-            self.docs[di].save_hdr(&target.with_extension("hdr"))?;
+            self.docs[di].save_hdr(&hdr)?;
         } else if !same {
             // The comment went into the `.cff`.
             self.docs[di].hdr_saved = self.docs[di].hdr_file_bytes();
         } else {
-            self.docs[di].save_hdr_of_own_cff(&target.with_extension("hdr"))?;
+            self.docs[di].save_hdr_of_own_cff(&hdr)?;
         }
         let d = &mut self.docs[di];
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
@@ -2135,7 +2143,7 @@ impl Doc {
                 out.push(dat);
             }
             let kept = |b: Vec<u8>| std::fs::read(&hdr).is_ok_and(|f| f == b);
-            if hdr.exists() && self.hdr_file_bytes().is_some_and(|b| !kept(b)) && !self.wrote_summary(&hdr) {
+            if hdr.exists() && self.new_comment_bytes().is_some_and(|b| !kept(b)) && !self.wrote_summary(&hdr) {
                 out.push(hdr);
             }
         }
@@ -2147,19 +2155,30 @@ impl Doc {
         out
     }
 
-    /// Writes the record comment to the `.hdr` file `file`. A record without one writes nothing, but takes back a summary
-    /// found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since, #519), else the next open would read it
-    /// as the record's comment; a file with anything else in it stays.
+    /// The comment a new record gets (`.hdr` text): the one the user typed, else the record's (the summary of two records
+    /// after a paste).
+    fn new_comment(&self) -> Option<String> {
+        let typed = self.set.tree.section("Comments").and_then(|c| c.attrs.get("UserData")).cloned();
+        typed.or_else(|| self.hdr.clone())
+    }
+
+    /// The bytes of the `.hdr` file with [`Doc::new_comment`]; `None` without a comment.
+    fn new_comment_bytes(&self) -> Option<Vec<u8>> {
+        self.comment_bytes(self.new_comment()?)
+    }
+
+    /// The `.hdr` file `file` once the record is saved, with the comment in it when there is one ([`App::write_record`]). A
+    /// record without one takes back a summary found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since,
+    /// #519), else the next open would read it as the record's comment; a file with anything else in it stays.
     fn save_hdr(&mut self, file: &std::path::Path) -> Result<(), String> {
         let now = self.hdr_file_bytes();
-        if let Some(b) = &now {
-            std::fs::write(file, b).map_err(|e| e.to_string())?;
-            if self.hdr_pasted && !self.hdr_summaries.contains(b) {
+        if let Some(b) = &self.new_comment_bytes() {
+            if self.new_comment() == self.hdr && self.hdr_pasted && !self.hdr_summaries.contains(b) {
                 self.hdr_summaries.push(b.clone());
             }
         } else if self.wrote_summary(file) {
             // A comment that is there but empty (an empty `.hdr`, or an empty `Comments/UserData`) leaves an empty file.
-            let back = if self.hdr.is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
+            let back = if self.new_comment().is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
             back.map_err(|e| e.to_string())?;
         }
         self.hdr_saved = now;
@@ -2172,6 +2191,9 @@ impl Doc {
     /// stays.
     fn save_hdr_of_own_cff(&mut self, file: &std::path::Path) -> Result<(), String> {
         if self.cff.hdr.is_none() && self.wrote_summary(file) {
+            if let Some(b) = self.new_comment_bytes() {
+                std::fs::write(file, b).map_err(|e| e.to_string())?;
+            }
             return self.save_hdr(file);
         }
         // Only a paste changes the comment, and its summary is not written here.
