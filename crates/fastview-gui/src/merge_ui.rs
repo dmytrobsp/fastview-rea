@@ -747,7 +747,7 @@ impl Doc {
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true, ..Default::default() };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);

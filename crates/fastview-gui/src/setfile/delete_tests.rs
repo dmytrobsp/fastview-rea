@@ -14,7 +14,7 @@ use ChanKey::{Analog, Computed, Digital};
 
 /// A record of 400 samples at 1000 Hz: Ua, Ub, Uc, Ia and a frequency channel F, and the discrete D0 to D3; each channel
 /// has values of its own.
-fn record(dir: &Path, stem: &str) -> PathBuf {
+pub(super) fn record(dir: &Path, stem: &str) -> PathBuf {
     let mut cfg = "S,D,1999\n9,5A,4D\n".to_string();
     for (i, (name, unit)) in [("Ua", "V"), ("Ub", "V"), ("Uc", "V"), ("Ia", "A"), ("F", "Hz")].into_iter().enumerate() {
         cfg += &format!("{},{name},,,{unit},0.5,0,0,-32768,32767,1,1,S\n", i + 1);
@@ -51,7 +51,7 @@ fn open(app: &mut App, path: &Path) {
 }
 
 /// The application with [`record`] open, and its folder.
-fn opened() -> (App, tempfile::TempDir) {
+pub(super) fn opened() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new();
     app.persist = false;
@@ -60,21 +60,21 @@ fn opened() -> (App, tempfile::TempDir) {
     (app, dir)
 }
 
-fn at(d: &Doc, name: &str) -> ChanKey {
+pub(super) fn at(d: &Doc, name: &str) -> ChanKey {
     d.key_by_name(name).unwrap_or_else(|| panic!("no channel {name}"))
 }
 
-fn names(d: &Doc) -> Vec<String> {
+pub(super) fn names(d: &Doc) -> Vec<String> {
     crate::chandlg::rows(d).into_iter().map(|k| d.key_name(k)).collect()
 }
 
-fn delete(app: &mut App, gone: &[&str], dependents: bool) {
+pub(super) fn delete(app: &mut App, gone: &[&str], dependents: bool) {
     let keys: Vec<ChanKey> = gone.iter().map(|n| at(&app.docs[0], n)).collect();
     app.delete_channels(0, &keys, dependents);
 }
 
 /// All of a document and of the diagrams that a deletion may touch, as text.
-fn all_of(app: &App) -> String {
+pub(super) fn all_of(app: &App) -> String {
     let d = &app.docs[0];
     let analog: Vec<_> = d.osc.analog.iter().zip(&d.chans).map(|(a, v)| (&a.id, a.samples[37], a.samples.len(), format!("{v:?}"))).collect();
     let digital: Vec<_> = d.osc.digital.iter().enumerate().map(|(i, c)| (&c.id, &c.samples, d.digital_visible[i], d.dig(i))).collect();
@@ -108,7 +108,7 @@ fn all_of(app: &App) -> String {
 
 /// The two texts of [`all_of`] are the same; else the first line that differs.
 #[track_caller]
-fn same(now: &str, was: &str) {
+pub(super) fn same(now: &str, was: &str) {
     if let Some((a, b)) = now.lines().zip(was.lines()).find(|(a, b)| a != b) {
         let at = a.char_indices().zip(b.chars()).find(|((_, x), y)| x != y).map_or(0, |((i, _), _)| i);
         let from = |s: &str| s.chars().skip(a[..at].chars().count().saturating_sub(60)).take(200).collect::<String>();
@@ -195,7 +195,7 @@ fn what_names_a_deleted_channel_goes_and_comes_back() {
     assert_eq!((d.analysis.u_abc, d.analysis.i_abc), ([Some(0), None, Some(1)], [Some(2), None, None]));
     assert_eq!(d.chans[1].color, Color32::from_rgb(1, 2, 3));
     assert_eq!((d.digital_visible.clone(), d.dig(2).invert), (vec![true, false, true], true));
-    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>(), [(1, 0), (1, 1), (3, 2)].map(|(before, order)| AxisPlace::Discrete { before, order }));
+    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>(), [(1, 0), (1, 1), (3, 0)].map(|(before, order)| AxisPlace::Discrete { before, order }));
     assert_eq!((d.set.keys.len(), d.name_raw.len()), (7, 9));
     assert_eq!((d.file_key(1), d.file_key(5)), ("Uc".to_string(), "D2".to_string()));
     assert_eq!((d.osc.freq_sel, d.correction_name()), (1, Some("F".to_string())));
@@ -271,7 +271,7 @@ fn a_record_keeps_a_channel() {
 
 /// Three channels computed from Ua (one by way of another, one complex), a row of the editor over them, and one that has
 /// nothing to do with it.
-fn with_formulas() -> (App, tempfile::TempDir) {
+pub(super) fn with_formulas() -> (App, tempfile::TempDir) {
     let (mut app, dir) = opened();
     app.append_computed(&[("X".into(), "ua*2".into()), ("Y".into(), "\"X\"+Ub".into()), ("Z".into(), "i1:(Ua, Ub, Uc)/i1:(Ia, Ub, Uc) [Ohm]".into()), ("W".into(), "Ub*3".into())]).unwrap();
     app.docs[0].loose_defs = vec![("R".into(), "Y-1".into()), ("S".into(), "Uc".into())];
@@ -373,7 +373,7 @@ fn dependents_go_with_the_channel() {
 }
 
 /// Every channel of another record, 100 ms later, pasted into the document 0.
-fn paste(app: &mut App, dir: &Path) {
+pub(super) fn paste(app: &mut App, dir: &Path) {
     let path = record(dir, "other");
     let n = app.docs.len();
     open(app, &path);
@@ -467,17 +467,17 @@ fn pasted_lanes_can_go() {
     same(&all_of(&app), &before);
 }
 
-fn set(dir: &Path, stem: &str) -> SetTree {
+pub(super) fn set(dir: &Path, stem: &str) -> SetTree {
     let mut t = SetTree::default();
     assert!(t.load_path(&dir.join(format!("{stem}.set"))));
     t
 }
 
-fn bytes(dir: &Path, stem: &str) -> Vec<Vec<u8>> {
+pub(super) fn bytes(dir: &Path, stem: &str) -> Vec<Vec<u8>> {
     ["cfg", "dat"].iter().map(|e| std::fs::read(dir.join(format!("{stem}.{e}"))).unwrap()).collect()
 }
 
-fn reopened(dir: &Path, stem: &str) -> App {
+pub(super) fn reopened(dir: &Path, stem: &str) -> App {
     let mut app = App::new();
     app.persist = false;
     open(&mut app, &dir.join(format!("{stem}.cfg")));
@@ -719,7 +719,7 @@ fn long_lists_of_names_are_cut() {
 
 /// Every channel has a value for each sample of the record, and every list goes with the channels.
 #[track_caller]
-fn whole(app: &App) {
+pub(super) fn whole(app: &App) {
     let d = &app.docs[0];
     let (n, na, nd) = (d.osc.time.len(), d.osc.analog.len(), d.osc.digital.len());
     let analog = d.osc.analog.iter().map(|a| (&a.id, a.samples.len()));

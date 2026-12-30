@@ -1,0 +1,376 @@
+//! Copies of channels (#591, [`super::copies`]).
+
+use super::delete_tests::{all_of, at, bytes, delete, names, opened, paste, record, reopened, same, set, whole, with_formulas};
+use super::ComplexAs;
+use crate::app::{App, ChanKey, Doc, ValueMode};
+use crate::timeaxis::{AxisPlace, AxisZero};
+use eframe::egui::Context;
+use ChanKey::{Analog, Computed, Digital};
+
+fn copy(app: &mut App, of: &[&str]) {
+    let keys: Vec<ChanKey> = of.iter().map(|n| at(&app.docs[0], n)).collect();
+    app.duplicate_channels(0, &keys);
+}
+
+fn analog(d: &Doc, name: &str) -> usize {
+    if let Analog(i) = at(d, name) { i } else { panic!("{name} is no analog channel") }
+}
+
+/// The lanes from top to bottom, without the axes.
+fn lanes(d: &Doc) -> Vec<String> {
+    crate::lanes::lane_layout(d).iter().filter(|r| r.key.is_channel()).map(|r| d.key_name(r.key)).collect()
+}
+
+/// A copy has the samples of the file, however the original is shown, and is shown as that one is, for itself from then on;
+/// it stands below it, under its name with a number, in a lane of its own.
+#[test]
+fn a_copy_of_a_channel_of_the_record() {
+    let (mut app, _dir) = opened();
+    let d = &mut *app.docs[0];
+    let v = &mut d.chans[1];
+    (v.invert, v.remove_dc, v.adc_counts, v.mode, v.height, v.on_vector) = (true, true, true, ValueMode::Rms, Some(1.5), true);
+    d.dig_mut(1).invert = true;
+    d.make_group(&[Analog(1), Analog(2)]);
+    app.recompute_doc(0);
+    copy(&mut app, &["Ub", "D1", "D3"]);
+    whole(&app);
+    let d = &app.docs[0];
+    assert_eq!(names(d), ["Ua", "Ub", "Ub (2)", "Uc", "Ia", "F", "D0", "D1", "D1 (2)", "D2", "D3", "D3 (2)"]);
+    assert_eq!(lanes(d), ["Ua", "Ub", "Ub (2)", "Ia", "F", "D0", "D1", "D1 (2)", "D2", "D3", "D3 (2)"]);
+    assert_eq!(d.selection.iter().map(|&k| d.key_name(k)).collect::<Vec<_>>(), ["Ub (2)", "D1 (2)", "D3 (2)"]);
+    assert_eq!((&d.osc.analog[2].samples, d.osc.analog[2].a), (&d.osc.analog[1].samples, 0.5));
+    assert_eq!(d.osc.digital[2].samples, d.osc.digital[1].samples);
+    let view = |i: usize| (d.chans[i].invert, d.chans[i].remove_dc, d.chans[i].adc_counts, d.chans[i].mode, d.chans[i].height, d.chans[i].on_vector);
+    assert_eq!(view(2), view(1));
+    assert_eq!((d.dig(2).invert, d.dig(1).invert), (true, true));
+    assert!(d.group_of(Analog(2)).is_none() && d.group_of(Analog(1)).is_some() && d.group_of(Analog(3)).is_some());
+    // One quantity in two ways at once.
+    let d = &mut *app.docs[0];
+    (d.chans[2].invert, d.chans[2].remove_dc, d.chans[2].adc_counts) = (false, false, false);
+    app.recompute_doc(0);
+    let d = &app.docs[0];
+    assert_eq!(d.shown_samples(2)[37], d.osc.analog[1].samples[37]);
+    assert_ne!(d.shown_samples(1)[37], d.shown_samples(2)[37]);
+    // A copy of a copy is one of the original; the numbers go on.
+    copy(&mut app, &["Ub (2)"]);
+    assert_eq!(names(&app.docs[0])[1..5], ["Ub", "Ub (2)", "Ub (3)", "Uc"]);
+    delete(&mut app, &["Ub (2)"], true);
+    copy(&mut app, &["Ub"]);
+    assert_eq!(names(&app.docs[0])[1..5], ["Ub", "Ub (3)", "Ub (2)", "Uc"]);
+    assert!(!app.docs[0].unlike_file().any());
+}
+
+/// The undo takes the copies away and leaves all as it was, the redo brings them back as they were.
+#[test]
+fn undo_and_redo() {
+    let (mut app, dir) = with_formulas();
+    paste(&mut app, dir.path());
+    let d = &mut *app.docs[0];
+    for (before, order) in [(1, 0), (2, 0), (4, 0)] {
+        let id = d.add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        d.axis_mut(id).unwrap().place = AxisPlace::Discrete { before, order };
+    }
+    d.undo.clear();
+    d.selection.clear();
+    let places = |d: &Doc| d.axes.iter().map(|a| if let AxisPlace::Discrete { before, .. } = a.place { before } else { 9 }).collect::<Vec<_>>();
+    // (The number a channel's copies know it by stays, and the places the lanes were given, which are those they had.)
+    let text = |app: &App| {
+        let mut s = all_of(app);
+        for what in ["mark", "order"] {
+            while let Some(i) = s.find(&format!("{what}: Some(")) {
+                let end = i + s[i..].find(')').unwrap() + 1;
+                s.replace_range(i..end, &format!("{what}: None"));
+            }
+        }
+        format!("{s}\n{:?}", lanes(&app.docs[0]))
+    };
+    let before = text(&app);
+    copy(&mut app, &["Ua", "X", "D1", "Ua (вст.)", "F"]);
+    whole(&app);
+    assert_eq!(places(&app.docs[0]), [1, 3, 5]);
+    assert_eq!(app.docs[0].correction_name().as_deref(), Some("F"));
+    let after = text(&app);
+    for _ in 0..2 {
+        app.undo();
+        whole(&app);
+        same(&text(&app), &before);
+        app.redo();
+        whole(&app);
+        same(&text(&app), &after);
+    }
+}
+
+/// A computed channel is copied with its formula, one that has only its values with these, a pasted lane with its samples:
+/// none of them depends on its original.
+#[test]
+fn copies_of_computed_and_pasted_channels() {
+    let (mut app, dir) = with_formulas();
+    app.docs[0].loose_defs.clear();
+    delete(&mut app, &["Ub"], false);
+    app.append_computed(&[("P".into(), "Ua*5".into()), ("Last".into(), "Uc".into())]).unwrap();
+    paste(&mut app, dir.path());
+    copy(&mut app, &["P", "W", "Ua (вст.)", "D0 (вст.)"]);
+    let d = &app.docs[0];
+    let of = |n: &str| if let Computed(j) = at(d, n) { &d.computed[j] } else { unreachable!() };
+    assert_eq!((of("P (2)").formula.as_str(), &of("P (2)").samples), ("Ua*5", &of("P").samples));
+    assert!(of("W (2)").kept && of("W (2)").samples == of("W").samples);
+    assert_eq!(d.pending.iter().map(|p| p.name().to_string()).collect::<Vec<_>>(), ["Ua (вст.)", "Ua (вст.) (2)", "D0 (вст.)", "D0 (вст.) (2)"]);
+    // (The pasted lanes keep their place at the end of the analog ones.)
+    let drawn: Vec<String> = lanes(d).into_iter().filter(|n| !n.starts_with("Ua (")).collect();
+    let below = |n: &str| drawn[drawn.iter().position(|l| l == n).unwrap() + 1].clone();
+    assert_eq!((below("P"), below("W")), ("P (2)".to_string(), "W (2)".to_string()));
+    assert_eq!(below("D0 (вст.)"), "D0 (вст.) (2)");
+    delete(&mut app, &["P", "Ua (вст.)"], true);
+    assert!(app.dlg.delete.is_none());
+    let left = names(&app.docs[0]);
+    assert!(["P (2)", "Ua (вст.) (2)"].iter().all(|n| left.contains(&n.to_string())));
+    app.merge_records();
+    whole(&app);
+    let d = &app.docs[0];
+    let merged = &d.osc.analog[analog(d, "Ua (вст.) (2)")];
+    assert_eq!(merged.samples[137], d.osc.analog[0].samples[37], "100 ms later");
+}
+
+/// Save writes which channel each copy is of, and no samples: an open makes it again, shown as it was, for the formulas over
+/// it too; no question is asked and no record is written.
+#[test]
+fn save_keeps_a_copy_as_a_parameter() {
+    let (mut app, dir) = opened();
+    let files = bytes(dir.path(), "own");
+    copy(&mut app, &["Ub", "D1"]);
+    copy(&mut app, &["Ub"]);
+    let d = &mut *app.docs[0];
+    let i = analog(d, "Ub (3)");
+    (d.chans[i].invert, d.chans[i].height, d.chans[i].mode) = (true, Some(1.5), ValueMode::Rms);
+    crate::chandlg::rename(d, Analog(i), "Другий").unwrap();
+    d.dig_mut(2).invert = true;
+    let id = d.add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+    d.axis_mut(id).unwrap().place = AxisPlace::Discrete { before: 3, order: 0 };
+    app.recompute_doc(0);
+    app.append_computed(&[("X".into(), "\"Другий\"*2".into())]).unwrap();
+    assert!(!app.docs[0].unlike_file().any());
+    assert!(app.save_active() && app.setfile.prompt.is_none() && !app.docs[0].set.modified);
+    assert_eq!(bytes(dir.path(), "own"), files);
+    assert!(std::fs::metadata(dir.path().join("own.set")).unwrap().len() < 20_000, "no samples");
+    let again = reopened(dir.path(), "own");
+    whole(&again);
+    let (d, r) = (&app.docs[0], &again.docs[0]);
+    assert!(again.dlg.alert().is_none() && !r.set.modified, "{:?}", again.dlg.alert());
+    assert_eq!(names(r), ["Ua", "Ub", "Ub (2)", "Другий", "Uc", "Ia", "F", "X", "D0", "D1", "D1 (2)", "D2", "D3"]);
+    assert_eq!((names(r), lanes(r)), (names(d), lanes(d)));
+    assert_eq!((r.chans[3].invert, r.chans[3].height, r.chans[3].mode, r.chans[1].invert), (true, Some(1.5), ValueMode::Rms, false));
+    assert_eq!((r.dig(2).invert, r.dig(1).invert), (true, false));
+    assert_eq!((&r.osc.analog[3].samples, r.shown_samples(3)[37]), (&r.osc.analog[1].samples, -r.osc.analog[1].samples[37]));
+    assert_eq!(r.computed[0].samples, d.computed[0].samples);
+    assert_eq!(r.axes[0].place, d.axes[0].place);
+    // They are copies there too.
+    assert_eq!(r.dependents(&[Analog(1)].into()).chans.len(), 3);
+    // Two channels of one name are told apart.
+    let mut app = again;
+    app.docs[0].set.keys[1] = "Ua".into();
+    copy(&mut app, &["Ub"]);
+    let mut view = fvb_core::recset::SetNode::default();
+    app.docs[0].write_copies(&mut view, false);
+    assert_eq!(view.child("Copies").unwrap().child("1").unwrap().get_int("Nth", 0), 1);
+}
+
+/// Copies of what is not in the file are left out: a damaged or a foreign parameter set makes none.
+#[test]
+fn a_parameter_set_of_another_record() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub", "D1"]);
+    assert!(app.save_active());
+    let mut t = set(dir.path(), "own");
+    let copies = t.section_mut("View").child_mut("Copies");
+    copies.child_mut("1").set_str("File", "Nothing");
+    copies.child_mut("2").set_str("Name", "D2");
+    std::fs::write(dir.path().join("own.set"), t.to_file_bytes()).unwrap();
+    assert_eq!(names(&reopened(dir.path(), "own").docs[0]), ["Ua", "Ub", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
+}
+
+/// «Завантажити набір параметрів…» brings its own copies in place of those there are, and the undo gives these back.
+#[test]
+fn a_loaded_parameter_set_has_its_own_copies() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    assert!(app.save_active());
+    std::fs::copy(dir.path().join("own.set"), dir.path().join("one.set")).unwrap();
+    app.undo();
+    copy(&mut app, &["Ua", "D0"]);
+    let d = &mut *app.docs[0];
+    d.analysis.u_abc = [Some(0), Some(2), Some(3)];
+    d.comments = vec![crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: Analog(1), value: 1.0, from: 3, to: 9 })];
+    d.comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan: Analog(3), value: 2.0, from: 3, to: 9 }));
+    let was = (names(&app.docs[0]), app.docs[0].comments.clone());
+    app.load_settings_from(0, &dir.path().join("one.set"));
+    whole(&app);
+    let d = &app.docs[0];
+    assert_eq!(names(d), ["Ua", "Ub", "Ub (2)", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
+    assert_eq!((d.analysis.u_abc, d.comments.len()), ([Some(0), Some(1), Some(3)], 1));
+    app.undo();
+    whole(&app);
+    let d = &app.docs[0];
+    assert_eq!((names(d), d.comments.clone(), d.analysis.u_abc), (was.0, was.1, [Some(0), Some(2), Some(3)]));
+    app.redo();
+    assert_eq!(app.docs[0].analysis.u_abc, [Some(0), Some(1), Some(3)]);
+}
+
+/// Save As writes a copy as a channel: the new file has it with its samples, and it is no copy any more; the history starts
+/// there, and the original is another record.
+#[test]
+fn save_as_makes_it_a_channel() {
+    for formula in [false, true] {
+        let (mut app, dir) = opened();
+        let files = bytes(dir.path(), "own");
+        if formula {
+            app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        }
+        copy(&mut app, &["Ub", "D1"]);
+        app.docs[0].chans[2].invert = true;
+        app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+        for app in [&app, &reopened(dir.path(), "new")] {
+            whole(app);
+            let d = &app.docs[0];
+            let x: &[&str] = if formula { &["X"] } else { &[] };
+            assert_eq!(names(d), [&["Ua", "Ub", "Ub (2)", "Uc", "Ia", "F"][..], x, &["D0", "D1", "D1 (2)", "D2", "D3"]].concat());
+            assert!(d.dependents(&[Analog(1), Digital(1)].into()).is_empty() && !d.set.modified && !d.unlike_file().any());
+            assert_eq!((&d.osc.analog[2].samples, d.chans[2].invert), (&d.osc.analog[1].samples, true));
+        }
+        assert!(set(dir.path(), "new").section("View").unwrap().child("Copies").is_none());
+        app.undo();
+        assert_eq!(names(&app.docs[0]).len(), if formula { 12 } else { 11 }, "the file has them");
+        assert_eq!(bytes(dir.path(), "own"), files);
+        // Back onto the original it is written there.
+        app.save_doc_to(0, &dir.path().join("own.cfg")).unwrap();
+        assert_ne!(bytes(dir.path(), "own"), files);
+        assert_eq!(names(&reopened(dir.path(), "own").docs[0]), names(&app.docs[0]));
+    }
+}
+
+/// The original deleted, its copies are asked about with the channels computed from it. Kept, a copy is a channel that no
+/// file has, but for the parameters alone, with which the original is there again.
+#[test]
+fn a_copy_of_a_deleted_channel() {
+    let ctx = Context::default();
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    app.append_computed(&[("X".into(), "\"Ub (2)\"*2".into())]).unwrap();
+    app.docs[0].undo.clear();
+    app.ask_delete(0, &[Analog(1)]);
+    let b = app.dlg.delete.clone().expect("the question");
+    assert_eq!((b.gone, b.over), (vec!["Ub".to_string()], vec!["Ub (2)".to_string(), "X".into()]));
+    let before = names(&app.docs[0]);
+    app.answer_delete(Some(false));
+    assert_eq!(names(&app.docs[0]), ["Ua", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
+    app.undo();
+    assert_eq!(names(&app.docs[0]), before);
+    delete(&mut app, &["Ub"], false);
+    whole(&app);
+    let d = &app.docs[0];
+    assert!(d.unlike_file().added && d.unlike_file().deleted);
+    // What is computed from the copy goes on being computed.
+    assert!(!d.computed[0].kept);
+    assert_eq!(d.computed[0].samples[37], d.osc.analog[1].samples[37] * 2.0);
+    // A copy of it is of the same original.
+    copy(&mut app, &["Ub (2)"]);
+    assert_eq!(names(&app.docs[0])[..3], ["Ua", "Ub (2)", "Ub (3)"]);
+    app.undo();
+    assert!(!app.save_active());
+    app.answer_unlike_file(&ctx, Some(false));
+    let again = reopened(dir.path(), "own");
+    assert_eq!(names(&again.docs[0]), before);
+    assert_eq!(again.docs[0].computed[0].samples, app.docs[0].computed[0].samples);
+    assert!(again.docs[0].dependents(&[Analog(1)].into()).chans.contains(&Analog(2)));
+    app.undo();
+    assert!(!app.docs[0].unlike_file().any() && app.docs[0].dependents(&[Analog(1)].into()).chans.contains(&Analog(2)));
+    app.redo();
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    assert!(!app.docs[0].unlike_file().any() && !app.docs[0].set.modified);
+    assert_eq!(names(&reopened(dir.path(), "new").docs[0])[..3], ["Ua", "Ub (2)", "Uc"]);
+    // A copy is not what is left of a record.
+    let (mut app, _dir) = opened();
+    copy(&mut app, &["Ua"]);
+    let all: Vec<ChanKey> = [0, 2, 3, 4, 5].map(Analog).into_iter().chain((0..4).map(Digital)).collect();
+    assert!(!app.docs[0].can_delete(&all) && app.docs[0].can_delete(&all[1..]) && app.docs[0].can_delete(&[Analog(1)]));
+}
+
+/// Copies go through a merge with their originals; the parameters alone after it have them, and none of the other record's.
+#[test]
+fn copies_go_through_a_merge() {
+    let ctx = Context::default();
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub", "D1", "D2"]);
+    let was = names(&app.docs[0]);
+    let id = app.docs[0].add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+    app.docs[0].axis_mut(id).unwrap().place = AxisPlace::Discrete { before: 5, order: 0 };
+    paste(&mut app, dir.path());
+    app.merge_records();
+    whole(&app);
+    copy(&mut app, &["Ua (вст.)", "Ua"]);
+    whole(&app);
+    let d = &app.docs[0];
+    assert_eq!(d.osc.analog[analog(d, "Ub (2)")].samples, d.osc.analog[analog(d, "Ub")].samples);
+    delete(&mut app, &["D1"], false);
+    app.save_active();
+    app.answer_unlike_file(&ctx, Some(false));
+    let again = reopened(dir.path(), "own");
+    whole(&again);
+    let mut want = was.clone();
+    want.insert(1, "Ua (2)".into());
+    assert_eq!(names(&again.docs[0]), want);
+    assert_eq!(again.docs[0].axes[0].place, AxisPlace::Discrete { before: 5, order: 0 }, "after the copy of D2");
+    while !app.docs[0].undo.is_empty() {
+        app.undo();
+        whole(&app);
+    }
+    assert!(!app.docs[0].unlike_file().any());
+}
+
+/// The record gone from the disk, Save writes it again as it was, the copies in the settings.
+#[test]
+fn a_record_written_again_has_no_copies() {
+    let (mut app, dir) = opened();
+    let was = (names(&app.docs[0]), app.docs[0].osc.analog[2].samples.clone());
+    copy(&mut app, &["Ub", "D1"]);
+    std::fs::remove_file(dir.path().join("own.cfg")).unwrap();
+    std::fs::remove_file(dir.path().join("own.dat")).unwrap();
+    assert!(app.save_active(), "{:?}", app.dlg.alert());
+    let again = reopened(dir.path(), "own");
+    assert_eq!(names(&again.docs[0]), names(&app.docs[0]));
+    std::fs::remove_file(dir.path().join("own.set")).unwrap();
+    let plain = reopened(dir.path(), "own");
+    assert_eq!((names(&plain.docs[0]), plain.docs[0].osc.analog[2].samples.clone()), was);
+}
+
+/// The complex value of a channel of the record, which its samples do not give, is its copy's too, in a new file as well.
+#[test]
+fn a_copy_of_a_complex_channel() {
+    let (mut app, dir) = with_formulas();
+    app.docs[0].loose_defs.clear();
+    app.save_doc_as(0, &dir.path().join("new.cfg"), ComplexAs::One).unwrap();
+    let known = |app: &App, n: &str| app.docs[0].osc.analog[analog(&app.docs[0], n)].known_phasors().map(|z| z[137]);
+    let z = known(&app, "Z").expect("a complex value");
+    copy(&mut app, &["Z"]);
+    assert_eq!(known(&app, "Z (2)"), Some(z));
+    assert!(app.save_active());
+    let mut again = reopened(dir.path(), "new");
+    assert_eq!((known(&again, "Z"), known(&again, "Z (2)")), (Some(z), Some(z)));
+    again.save_doc_as(0, &dir.path().join("more.cfg"), ComplexAs::One).unwrap();
+    let more = reopened(dir.path(), "more");
+    let near = |a: Option<num_complex::Complex64>| a.is_some_and(|a| (a - z).norm() < 1e-3 * z.norm());
+    assert!(near(known(&more, "Z")) && near(known(&more, "Z (2)")), "{:?} {:?}", known(&more, "Z"), known(&more, "Z (2)"));
+}
+
+/// Records with copies saved in the settings open on the loader's thread like any others, large sets of them too.
+#[test]
+fn every_channel_copied() {
+    let (mut app, dir) = opened();
+    let all: Vec<ChanKey> = (0..5).map(Analog).chain((0..4).map(Digital)).collect();
+    app.duplicate_channels(0, &all);
+    app.duplicate_channels(0, &(0..10).map(Analog).chain((0..8).map(Digital)).collect::<Vec<_>>());
+    whole(&app);
+    assert_eq!(names(&app.docs[0])[..5], ["Ua", "Ua (2)", "Ua (3)", "Ua (4)", "Ub"]);
+    assert!(app.save_active());
+    let _ = record(dir.path(), "other");
+    assert_eq!(names(&reopened(dir.path(), "own").docs[0]), names(&app.docs[0]));
+}

@@ -348,6 +348,17 @@ pub struct ChanView {
     pub name_style: NameStyle,
     /// A merge brought the channel in: it is not in the document's file ([`Doc::unlike_file`]).
     pub foreign: bool,
+    /// Whether it is a copy of another channel, and what its own copies know it by.
+    pub copying: Copying,
+}
+
+/// How a channel of the record and its copies know of each other (#591): by a number that is the original's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Copying {
+    /// An original's number, once it has been copied.
+    pub mark: Option<u64>,
+    /// The number of the original this one is a copy of. A copy is not in the document's file.
+    pub of: Option<u64>,
 }
 
 /// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
@@ -457,6 +468,7 @@ impl ChanView {
             name_color: None,
             name_style: NameStyle::default(),
             foreign: false,
+            copying: Copying::default(),
         }
     }
 }
@@ -602,6 +614,12 @@ impl Computed {
             name_style: NameStyle::default(),
             kept: false,
         }
+    }
+
+    /// The channel once more, as a new one called `name`, in a lane of its own.
+    pub fn anew(&self, name: String) -> Computed {
+        let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Computed { name, key: None, seq, group: None, order: None, ..self.clone() }
     }
 
     /// New evaluation results; the flags apply at the next
@@ -1972,6 +1990,8 @@ pub struct DigFlags {
     pub name_style: NameStyle,
     /// As [`ChanView::foreign`].
     pub foreign: bool,
+    /// As [`ChanView::copying`].
+    pub copying: Copying,
 }
 
 /// One entry of a document's undo / redo history.
@@ -3677,6 +3697,9 @@ impl App {
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let view = if s.places { view.without_places() } else { view };
+        // The channels taken for the phases: another list may have other channels before them.
+        let count = d.osc.analog.len();
+        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(d.osc.analog.get(i?)?.id.clone())));
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
@@ -3684,6 +3707,15 @@ impl App {
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
+        let now = |i: Option<usize>, name: Option<String>| {
+            let (i, name) = (i?, name?);
+            let there = d.osc.analog.get(i).is_some_and(|a| a.id == name);
+            // (With as many channels as before a name that is not there has been changed.)
+            if there { Some(i) } else { d.osc.analog.iter().position(|a| a.id == name).or(Some(i).filter(|_| d.osc.analog.len() == count)) }
+        };
+        let [u, i] = phases;
+        let (u, i) = (std::array::from_fn(|n| now(d.analysis.u_abc[n], u[n].clone())), std::array::from_fn(|n| now(d.analysis.i_abc[n], i[n].clone())));
+        (d.analysis.u_abc, d.analysis.i_abc) = (u, i);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a

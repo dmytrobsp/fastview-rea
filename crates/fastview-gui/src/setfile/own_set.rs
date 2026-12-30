@@ -26,8 +26,11 @@ pub struct GoneChannel {
     key: String,
     /// Its name as it was shown, which the formulas over it use.
     name: String,
-    /// A discrete channel's place among the file's ones.
-    digital: Option<usize>,
+    /// Whether it is a discrete one, and its place among the file's ones of its kind.
+    digital: bool,
+    at: usize,
+    /// What its copies know it by.
+    mark: Option<u64>,
     /// The computed values were corrected by it.
     corrected: bool,
 }
@@ -35,6 +38,11 @@ pub struct GoneChannel {
 impl GoneChannel {
     pub(super) fn key(&self) -> &String {
         &self.key
+    }
+
+    /// The name it was shown by.
+    pub(super) fn name(&self) -> &str {
+        &self.name
     }
 }
 
@@ -117,9 +125,10 @@ fn restore(now: &mut SetNode, was: Option<&SetNode>, attr: &str) {
 
 impl Doc {
     /// How the document differs from the record in its file, pasted channels not merged yet and channels that have only
-    /// their values ([`Computed::kept`]) included.
+    /// their values ([`Computed::kept`]), as copies of a deleted channel do, included.
     pub fn unlike_file(&self) -> RecDiff {
-        RecDiff { added: self.rec_diff.added || !self.pending.is_empty() || self.computed.iter().any(|c| c.kept), ..self.rec_diff }
+        let added = !self.pending.is_empty() || self.computed.iter().any(|c| c.kept) || self.has_lone_copy();
+        RecDiff { added: self.rec_diff.added || added, ..self.rec_diff }
     }
 
     /// The document's settings for the record in its file: without the channels of other records and what depends on
@@ -130,6 +139,7 @@ impl Doc {
         let mut t = was.clone();
         let (foreign, names) = self.foreign_channels();
         self.store_settings_but(&mut t, false, &foreign);
+        self.write_copies(t.section_mut("View"), true);
         let ours = |n: &str| !names.iter().any(|f| f == n);
         let defs: Vec<_> = self.file_definitions().into_iter().filter(|(n, _)| ours(n)).collect();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &defs);
@@ -165,7 +175,10 @@ impl Doc {
         for a in view.children.get_mut(super::KEY_AXES).into_iter().flat_map(|n| n.children.values_mut()) {
             a.set_int("Sample", self.own_sample(a.get_int("Sample", 0)).0);
             if let Ok(before) = usize::try_from(a.get_int("Before", -1)) {
-                a.set_int("Before", self.file_digital(before.min(self.osc.digital.len())) as i32);
+                // (An open makes the copies first.)
+                let before = before.min(self.osc.digital.len());
+                let copies = (0..before).filter(|&i| self.dig(i).copying.of.is_some() && !self.dig(i).foreign).count();
+                a.set_int("Before", (self.file_place(ChanKey::Digital(before)) + copies) as i32);
             }
         }
         self.own_visors(view, &ours, |k| self.own_sample(k).0);
@@ -179,14 +192,15 @@ impl Doc {
         let mut now = None;
         let correction = self.correction_channel();
         for &k in dead {
-            let (i, name, foreign, digital) = match k {
-                ChanKey::Analog(i) => (i, &self.osc.analog[i].id, self.chans[i].foreign, None),
-                ChanKey::Digital(i) => (na + i, &self.osc.digital[i].id, self.dig(i).foreign, Some(self.file_digital(i))),
+            let (i, name, digital) = match k {
+                ChanKey::Analog(i) => (i, &self.osc.analog[i].id, false),
+                ChanKey::Digital(i) => (na + i, &self.osc.digital[i].id, true),
                 _ => continue,
             };
-            if foreign {
+            if !self.in_file(k) {
                 continue;
             }
+            let (at, mark) = (self.file_place(k), self.copying(k).mark);
             let (key, name) = (self.file_key(i), name.clone());
             let now = now.get_or_insert_with(|| {
                 let mut t = self.set.tree.clone();
@@ -200,17 +214,51 @@ impl Doc {
                 }
                 *self.set.tree.section_mut(&key) = s;
             }
-            self.gone.push(GoneChannel { key, name, digital, corrected: correction == Some(k) });
+            self.gone.push(GoneChannel { key, name, digital, at, mark, corrected: correction == Some(k) });
             self.rec_diff.deleted = true;
         }
     }
 
-    /// The place among the file's discrete channels of the document's one at `i`; past the last one, their number.
-    fn file_digital(&self, i: usize) -> usize {
-        let mut gone: Vec<usize> = self.gone.iter().filter_map(|g| g.digital).collect();
+    /// Whether the channel `k` of the record is one of the file's.
+    fn in_file(&self, k: ChanKey) -> bool {
+        let foreign = match k {
+            ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.foreign),
+            ChanKey::Digital(i) => self.dig(i).foreign,
+            ChanKey::Computed(_) | ChanKey::Axis(_) => true,
+        };
+        !foreign && self.copying(k).of.is_none()
+    }
+
+    /// The place among the file's channels of its kind of the document's one `k`; past the last one, their number.
+    fn file_place(&self, k: ChanKey) -> usize {
+        let (i, digital) = match k {
+            ChanKey::Analog(i) => (i, false),
+            ChanKey::Digital(i) => (i, true),
+            ChanKey::Computed(_) | ChanKey::Axis(_) => return 0,
+        };
+        let mut gone: Vec<usize> = self.gone.iter().filter(|g| g.digital == digital).map(|g| g.at).collect();
         gone.sort_unstable();
-        let foreign = (0..i.min(self.osc.digital.len())).filter(|&k| self.dig(k).foreign).count();
-        gone.iter().fold(i - foreign, |i, g| if *g <= i { i + 1 } else { i })
+        let of = |i| if digital { ChanKey::Digital(i) } else { ChanKey::Analog(i) };
+        let i = (0..i).filter(|&i| self.in_file(of(i))).count();
+        gone.iter().fold(i, |i, g| if *g <= i { i + 1 } else { i })
+    }
+
+    /// The channel of the file that has the number `mark`, deleted or not: its section's key, and how many channels before
+    /// it have the same.
+    pub(super) fn place_in_file(&self, mark: u64) -> Option<(String, i32)> {
+        let na = self.osc.analog.len();
+        let present = self.record_channels().filter(|&k| self.in_file(k)).map(|k| {
+            let (digital, i) = match k {
+                ChanKey::Digital(i) => (true, na + i),
+                ChanKey::Analog(i) => (false, i),
+                _ => (false, 0),
+            };
+            (digital, self.file_place(k), self.file_key(i), self.copying(k).mark)
+        });
+        let all: Vec<_> = present.chain(self.gone.iter().map(|g| (g.digital, g.at, g.key.clone(), g.mark))).collect();
+        let (digital, at, key, _) = all.iter().find(|c| c.3 == Some(mark))?;
+        let before = all.iter().filter(|c| c.2 == *key && (c.0, c.1) < (*digital, *at)).count();
+        Some((key.clone(), before as i32))
     }
 
     /// The channels that are not in the file, the formula channels over them (also by way of another formula) included,

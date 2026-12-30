@@ -909,6 +909,7 @@ impl Doc {
             t.section_mut(k).child_mut("Selected Block");
         }
         write_axes(t.section_mut("View"), self, print);
+        self.write_copies(t.section_mut("View"), false);
         self.write_view_state(t, print, but);
         // The calculation manager's list (kill-active's rows and their order included).
         let calc = self.definition_pairs();
@@ -1141,6 +1142,8 @@ impl Doc {
                 d.cp_raw = None;
             }
         }
+        // The copies are channels of the record like the others.
+        swept.extend(d.read_copies());
         // File channels.
         let na = d.osc.analog.len();
         for i in 0..na + d.osc.digital.len() {
@@ -1182,7 +1185,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, foreign: d.dig(k).foreign };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -1221,6 +1224,7 @@ impl Doc {
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
         d.read_complex();
+        d.copies_have_angles();
         SettingsPass { comment_recs, calc, late, used, swept }
     }
 
@@ -1383,12 +1387,12 @@ impl App {
         }
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
-        let names = d.chan_names().0;
+        let names = d.names_without_copies();
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
         let d = &self.docs[di];
-        let (after, pairs) = (d.chan_names().0, (d.dif_pairs.clone(), d.rx_pairs.clone()));
+        let (after, pairs) = (d.names_without_copies(), (d.dif_pairs.clone(), d.rx_pairs.clone()));
         self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
@@ -1430,7 +1434,7 @@ impl App {
     fn save_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool) -> Result<(), String> {
         let d = &self.docs[di];
         let new = d.new_record(complex);
-        let same = new.as_before() && d.record_in_place(target);
+        let same = new.as_before() && d.copies().is_empty() && d.record_in_place(target);
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         let record = (!same).then(|| new.record(d));
         self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment())?;
@@ -1441,6 +1445,7 @@ impl App {
             self.docs[di].saved();
         } else {
             let d = &mut self.docs[di];
+            d.copies_are_channels();
             d.is_file_now(target);
             d.names_are_the_files(&new);
             // The channels as the file has them.
@@ -1483,6 +1488,15 @@ impl App {
         for k in 0..rec.digital.len() {
             if let Some(n) = d.original_name(ChanKey::Digital(k)) {
                 rec.digital[k].id = n;
+            }
+        }
+        // The copies are in the settings.
+        let copies = d.copies();
+        for &k in copies.iter().rev() {
+            match k {
+                ChanKey::Analog(i) => drop(rec.analog.remove(i)),
+                ChanKey::Digital(i) => drop(rec.digital.remove(i)),
+                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
             }
         }
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
@@ -2194,15 +2208,15 @@ impl App {
     /// and the view's values as they were. The diagrams re-read the document, which is marked modified.
     pub(crate) fn put_settings(&mut self, di: usize, s: SettingsSnapshot, redo: bool) -> Vec<DroppedComment> {
         let d = &mut self.docs[di];
-        let names = d.chan_names();
+        let names = d.names_without_copies();
         d.codepage = s.codepage;
         d.cp_raw = s.cp_raw;
         let dropped = App::restore_with(d, s.record, Some(redo));
         d.put_lane_view_state(&s.lanes);
-        let after = d.chan_names();
+        let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
         // other side is another channel); the pairs are the side's own.
-        self.carry_restored_names(di, (names.0, Vec::new()), (after.0, Vec::new()));
+        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
@@ -2229,6 +2243,7 @@ pub struct DroppedComment {
 }
 
 mod complex;
+mod copies;
 mod delete;
 mod new_record;
 mod own_set;
@@ -2239,6 +2254,8 @@ pub(crate) use delete::RecordComment;
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
+#[cfg(test)]
+mod copies_tests;
 #[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
