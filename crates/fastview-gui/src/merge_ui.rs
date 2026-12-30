@@ -427,10 +427,10 @@ impl Doc {
 }
 
 impl Doc {
-    /// The rates of the formula channels present: they count in the merged rate with their own ones, else the
-    /// record's.
-    fn formula_rates(&self) -> Vec<f64> {
-        self.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect()
+    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the formula channels, which are
+    /// computed again on the merged record: the arguments of [`merge::merge`].
+    fn merge_input(&self) -> (Vec<&Pasted>, f64, usize) {
+        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, self.computed.iter().filter(|c| c.formula != PENDING).count())
     }
 
     /// Why «Об’єднати» is refused: the merged record would not fit into memory ([`merge::MERGE_LIMIT_BYTES`]).
@@ -440,7 +440,8 @@ impl Doc {
         if !has_pending_paste(self) {
             return None;
         }
-        let size = merge::merge_size(&self.osc, self.pending.iter().map(|p| &p.pasted), self.merge_offset, &self.formula_rates());
+        let (pasted, offset, formulas) = self.merge_input();
+        let size = merge::merge_size(&self.osc, &pasted, offset, formulas);
         if size.fits() {
             return None;
         }
@@ -481,8 +482,6 @@ pub const PENDING: &str = "\u{1}merge-pending";
 
 /// What a merge («Об’єднати») takes from the document, read before anything changes.
 struct MergePlan {
-    /// What is resampled onto the merged grid.
-    input: merge::MergeInput,
     /// The pending analog and digital channels, in the pending order.
     pend_a: Vec<Pend>,
     pend_d: Vec<Pend>,
@@ -553,10 +552,6 @@ impl MergePlan {
             let (a, dg): (Vec<&ClipChan>, Vec<&ClipChan>) = d.pending.iter().partition(|p| p.pasted.channel.is_ok());
             (a.into_iter().map(|p| Pend::of(d, p)).collect(), dg.into_iter().map(|p| Pend::of(d, p)).collect())
         };
-        // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
-        // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
-        let pasted = d.pending.iter().map(|p| p.pasted.clone()).collect();
-        let input = merge::MergeInput { base: d.osc.clone(), pasted, offset: d.merge_offset, formula_rates: d.formula_rates() };
         let old_rate = d.osc.sample_rate;
         let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let anchor = |digital: bool| {
@@ -567,7 +562,7 @@ impl MergePlan {
             })
         };
         let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
-        MergePlan { input, pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
+        MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
     }
 }
 
@@ -576,15 +571,17 @@ impl Doc {
     /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
     /// the first undo only reverts the rate and a second one the paste.
-    fn apply_merge(&mut self, plan: MergePlan, merged: fvb_core::Oscillogram) -> Option<String> {
-        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, .. } = plan;
+    fn apply_merge(&mut self, plan: MergePlan, merged: merge::Merged) -> Option<String> {
+        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate } = plan;
         let d = self;
-        d.osc = merged;
-        // Before the undo snapshot below, which holds the merged channels too.
-        d.rec_changed = true;
-        // The formula channels present get the merged rate too.
+        let own_rate = merged.own_rate;
+        d.osc = merged.osc;
+        // Before the undo snapshot below, which holds the merged channels too. With nothing pasted the record is still the
+        // file's.
+        d.rec_changed |= !d.pending.is_empty();
+        // The formula channels present get the channels' rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
-            c.own_rate = d.osc.sample_rate;
+            c.own_rate = own_rate;
         }
         for (i, p) in (nb..d.osc.analog.len()).zip(&pend_a) {
             let mut v = ChanView::new(&d.osc.analog[i], i);
@@ -938,17 +935,16 @@ impl App {
         }
     }
 
-    /// «Об’єднати»: the record and the pending channels
-    /// resampled onto one grid: the plan is read from the document, its channels resampled
-    /// ([`merge::MergeInput::resample`]), the result put in place ([`Doc::apply_merge`], which keeps the undo order).
+    /// «Об’єднати»: the record and the pending channels on one grid: the plan is read from the document, a merged copy of
+    /// its record made ([`merge::merge`]) and put in place ([`Doc::apply_merge`], which keeps the undo order).
     /// Visors, comments and the view keep their sample indices; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
         let d: &mut Doc = &mut self.docs[ai];
         // «Об’єднати» with nothing pending runs the whole routine (it leaves early only for a record with
-        // no channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
-        // the record is marked and the bar is hidden (#261).
+        // no channels): the record keeps its samples and times, the batch runs, the record is marked and the bar is
+        // hidden (#261).
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
@@ -958,7 +954,11 @@ impl App {
             return;
         }
         let plan = MergePlan::of(d);
-        let merged = plan.input.resample();
+        // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
+        // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
+        let (pasted, offset, formulas) = d.merge_input();
+        // Its own refusal is the one asked about above.
+        let Ok(merged) = merge::merge(&d.osc, &pasted, offset, formulas) else { return };
         let failed = d.apply_merge(plan, merged);
         if let Some(m) = failed {
             self.push_batch_alert(ai, m);
@@ -1111,6 +1111,8 @@ impl App {
 
 #[cfg(test)]
 mod values_tests;
+#[cfg(test)]
+mod time_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2352,7 +2354,7 @@ mod tests {
         let max = (fvb_core::merge::MERGE_LIMIT_BYTES / bytes).floor();
         let mut app = pasted_over((max + 100.0) / rate, 1.0);
         let d = app.active_doc().unwrap();
-        let samples = fvb_core::merge::merge_size(&d.osc, d.pending.iter().map(|p| &p.pasted), 0.0, &[]).samples;
+        let samples = fvb_core::merge::merge_size(&d.osc, &d.merge_input().0, 0.0, 0).samples;
         assert!(samples > max && samples < max + 110.0, "{samples} just over {max}");
         let text = refused(&mut app);
         for part in [merge_number(samples), merge_number(max), format!("{} Гц", merge_number(rate)), "1 Гц".into()] {
@@ -2426,8 +2428,9 @@ mod tests {
     fn a_merge_with_nothing_pending_is_not_refused() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.osc.analog[0].own_rate = 1e12;
-        assert!(!fvb_core::merge::merge_size(&d.osc, [], 0.0, &[]).fits());
+        // As many samples as do not fit; none of them read.
+        d.osc.time = vec![0.0; fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).max_samples() as usize + 1];
+        assert!(!fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).fits());
         assert_eq!(d.merge_refusal(), None);
     }
 

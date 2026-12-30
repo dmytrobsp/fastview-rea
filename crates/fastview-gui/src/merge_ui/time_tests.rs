@@ -1,0 +1,218 @@
+//! «Об’єднати» keeps every sample of the records it is made from (#578).
+
+use super::{has_pending_paste, PENDING};
+use crate::app::{App, ChanKey, Doc};
+use fvb_core::comtrade::{Encoding, Oscillogram};
+
+/// The value of sample `k` of the record `tag`: another one for each sample.
+fn code(tag: u32, k: usize) -> f64 {
+    f64::from(tag * 10_000) + k as f64
+}
+
+fn lit(tag: u32, k: usize) -> bool {
+    k % (5 + tag as usize) < 2
+}
+
+/// A record whose sample `k` holds `code(tag, k)`; `rates` are its rate lines, `stamps` the times of the samples, µs, which
+/// count where there is no rate.
+fn record(tag: u32, rates: &str, stamps: &[u32], start: &str, trigger: &str) -> Oscillogram {
+    let mut cfg = format!("S{tag},D,1999\n2,1A,1D\n1,U{tag},A,,V,1,0,0,-99999,99999,1,1,S\n1,D{tag},,,0\n50\n{rates}{start}\n{trigger}\nASCII\n1\n");
+    cfg.push('\n');
+    let dat: String = stamps.iter().enumerate().map(|(k, t)| format!("{},{t},{},{}\n", k + 1, code(tag, k), u8::from(lit(tag, k)))).collect();
+    fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+}
+
+const START: &str = "04/03/2024,10:20:30.500000";
+
+/// One rate, whole or not in µs.
+fn even(tag: u32, rate: u32, n: usize) -> Oscillogram {
+    even_at(tag, rate, n, START, "04/03/2024,10:20:30.550000")
+}
+
+fn even_at(tag: u32, rate: u32, n: usize, start: &str, trigger: &str) -> Oscillogram {
+    let t: Vec<u32> = (0..n).map(|k| (k as f64 * 1e6 / f64::from(rate)).round() as u32).collect();
+    record(tag, &format!("1\n{rate},{n}\n"), &t, start, trigger)
+}
+
+/// `from`'s two channels pasted into `base`, `offset` seconds after its start.
+fn pasted(base: Oscillogram, from: Oscillogram, offset: f64) -> App {
+    let mut app = App::new();
+    app.add_doc(Doc::new(base, "a".into()));
+    app.add_doc(Doc::new(from, "b".into()));
+    app.active = Some(1);
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0), ChanKey::Digital(0)].into();
+    app.copy_channels_for_merge();
+    app.active = Some(0);
+    app.active_doc_mut().unwrap().selection.clear();
+    app.paste_channels_for_merge();
+    let d = app.active_doc_mut().unwrap();
+    d.set_merge_offset(offset);
+    assert_eq!(d.merge_offset, offset);
+    app
+}
+
+fn merged(base: Oscillogram, from: Oscillogram, offset: f64) -> App {
+    let mut app = pasted(base, from, offset);
+    app.merge_records();
+    assert!(app.dlg.alert().is_none() && !has_pending_paste(app.active_doc().unwrap()));
+    app
+}
+
+/// Where the own channel holds sample 0 of its record.
+fn front(d: &Doc) -> usize {
+    d.osc.analog[0].samples.iter().position(|&v| v == code(1, 0)).expect("the first own sample")
+}
+
+/// The record's own samples stand in `d` one after another, all of them, at their own times; the added ones are 0, off and
+/// marked as missing.
+fn own_kept(own: &Oscillogram, d: &Doc, what: &str) {
+    let (n, nf) = (own.time.len(), front(d));
+    let a = &d.osc.analog[0];
+    assert!(a.samples.len() >= nf + n, "{what}: {n} samples became {} after {nf} added", a.samples.len());
+    assert_eq!(a.samples[nf..nf + n], own.analog[0].samples[..], "{what}: analog");
+    assert_eq!(d.osc.digital[0].samples[nf..nf + n], own.digital[0].samples[..], "{what}: discrete");
+    for k in 0..n {
+        let (was, is) = (own.time[k] - own.time[0], d.osc.time[nf + k] - d.osc.time[nf]);
+        assert!((was - is).abs() < 1e-9, "{what}: sample {k} at {was} s was, at {is} s is");
+    }
+    assert!(d.osc.time.windows(2).all(|w| w[0] < w[1]), "{what}: the times go on");
+    for k in (0..nf).chain(nf + n..a.samples.len()) {
+        assert!(a.samples[k] == 0.0 && !d.osc.digital[0].samples[k], "{what}: sample {k} is before or after the record");
+        assert!(a.missing[k], "{what}: sample {k} is marked");
+    }
+    assert!((nf..nf + n).all(|k| a.missing.get(k) != Some(&true)), "{what}: an own sample is marked");
+}
+
+/// Every sample of the pasted record is in `d` at its time: as it was where the record has a sample then, else between two
+/// that hold its neighbours.
+fn pasted_kept(from: &Oscillogram, d: &Doc, start: f64, what: &str) {
+    let (a, t) = (&d.osc.analog[1].samples, &d.osc.time);
+    for (k, v) in from.analog[0].samples.iter().enumerate() {
+        let at = start + from.time[k];
+        let i = t.partition_point(|&s| s < at - 1.1e-6);
+        assert!(i < t.len(), "{what}: pasted sample {k} at {at} s is after the end, {} s", t[t.len() - 1]);
+        if (t[i] - at).abs() <= 1.1e-6 {
+            assert_eq!(a[i], *v, "{what}: pasted sample {k}");
+        } else {
+            assert!(i > 0, "{what}: pasted sample {k} at {at} s is before the start");
+            assert!(a[i - 1] <= v + 1e-6 && a[i] >= v - 1e-6, "{what}: pasted sample {k}: {v} between {} and {}", a[i - 1], a[i]);
+        }
+    }
+}
+
+/// No rate of the pasted record is higher: the record keeps its times and samples to the last, and gets samples in front
+/// and behind only where the pasted one goes on.
+#[test]
+fn every_sample_is_in_the_merged_record() {
+    for rate in [1000, 1200, 2400] {
+        let step = 1.0 / f64::from(rate);
+        for (pasted_rate, n) in [(rate, 400), (rate, 300), (rate, 500), (rate / 2, 200), (rate / 2, 260), (rate / 3 * 2, 270)] {
+            for offset in [0.0, 10.0 * step, -10.0 * step, 10.5 * step, -10.5 * step, 0.0333, -0.0333, 0.13, -0.1] {
+                let what = format!("{rate} Hz, pasted {n} at {pasted_rate} Hz, {offset} s");
+                let (own, from) = (even(1, rate, 400), even(2, pasted_rate, n));
+                let app = merged(own.clone(), from.clone(), offset);
+                let d = app.active_doc().unwrap();
+                own_kept(&own, d, &what);
+                let nf = front(d);
+                let len = d.osc.time.len();
+                assert_eq!(nf, ((-offset / step) - 1e-3).ceil().max(0.0) as usize, "{what}: added in front");
+                let past = offset + from.time[n - 1] - own.time[399];
+                assert_eq!(len - nf - 400, (past / step - 3e-3).ceil().max(0.0) as usize, "{what}: added behind");
+                assert!(d.osc.analog[1].samples.len() == len && d.osc.digital[1].samples.len() == len, "{what}");
+                let start = offset + d.osc.time[nf] - d.osc.time[0];
+                if pasted_rate == rate {
+                    pasted_kept(&from, d, start, &what);
+                }
+                // Saved and opened again: the same samples at the same times.
+                let (cfg, dat) = fvb_core::comtrade::write(&d.osc, Encoding::Cp1251);
+                let back = fvb_core::comtrade::parse(&String::from_utf8_lossy(&cfg), &dat).unwrap();
+                assert_eq!(back.time.len(), len, "{what}");
+                assert!(back.time.iter().zip(&d.osc.time).all(|(a, b)| (a - b).abs() < 1.1e-6), "{what}: the times read back");
+                assert_eq!(back.analog[0].samples[nf..nf + 400], own.analog[0].samples[..], "{what}: read back");
+                assert_eq!(back.analog[0].missing, d.osc.analog[0].missing, "{what}: the missing marks read back");
+            }
+        }
+    }
+}
+
+/// Rate sections, and a record timed by its stamps, uneven ones: its times and rate lines stay.
+#[test]
+fn the_times_of_sections_and_stamps_stay() {
+    let sections = |tag| {
+        let mut t: Vec<u32> = (0..300).map(|k| k * 250).collect();
+        t.extend((1..=200).map(|k| 299 * 250 + k * 1000));
+        record(tag, "2\n4000,300\n1000,500\n", &t, START, START)
+    };
+    let uneven: Vec<u32> = (0..400u32).map(|k| k * 1000 + [0, 40, 90, 10][k as usize % 4]).collect();
+    let stamped = |tag| record(tag, "0\n0,400\n", &uneven, START, START);
+    for (what, own, from) in [("sections", sections(1), sections(2)), ("stamps", stamped(1), stamped(2)), ("stamps, pasted even", stamped(1), even(2, 1000, 400)), ("sections, pasted slow", sections(1), even(2, 500, 100))] {
+        assert!(own.time.len() >= 400, "{what}");
+        let app = merged(own.clone(), from.clone(), 0.0);
+        let d = app.active_doc().unwrap();
+        own_kept(&own, d, what);
+        assert_eq!(d.osc.time, own.time, "{what}");
+        assert_eq!((&d.osc.rate_segs, d.osc.rate_r), (&own.rate_segs, own.rate_r), "{what}");
+        // The pasted one begins earlier and ends later.
+        let app = merged(own.clone(), from.clone(), -0.01);
+        own_kept(&own, app.active_doc().unwrap(), &format!("{what}, 10 ms earlier"));
+        // A quick section of the pasted one over a slow one raises the rate: not here.
+        let from = if what == "sections" { even(2, 500, 100) } else { from };
+        let end = own.time[own.time.len() - 1] - from.time[from.time.len() - 1];
+        let app = merged(own.clone(), from.clone(), end + 0.01);
+        let d = app.active_doc().unwrap();
+        own_kept(&own, d, &format!("{what}, ends 10 ms later"));
+        assert_eq!(d.osc.time.len() - own.time.len(), 10, "{what}: the last section's step");
+    }
+}
+
+/// A pasted record at a higher rate raises the record's: no sample of either is lost, the last ones too.
+#[test]
+fn a_higher_rate_keeps_every_sample_too() {
+    for (rate, higher) in [(1000, 2000), (1000, 4000), (1200, 2400)] {
+        for offset in [0.0, 0.05, -0.05, 0.0333, -0.0333] {
+            let what = format!("{rate} and {higher} Hz, {offset} s");
+            let (own, from) = (even(1, rate, 400), even(2, higher, 700));
+            let app = merged(own.clone(), from.clone(), offset);
+            let d = app.active_doc().unwrap();
+            assert_eq!(d.osc.sample_rate, f64::from(higher), "{what}");
+            let (nf, each) = (front(d), (higher / rate) as usize);
+            for k in 0..400 {
+                assert_eq!((d.osc.analog[0].samples[nf + k * each], d.osc.digital[0].samples[nf + k * each]), (code(1, k), lit(1, k)), "{what}: own sample {k}");
+            }
+            pasted_kept(&from, d, offset + d.osc.time[nf], &what);
+        }
+    }
+    // The record is quick at its beginning only, the pasted one all along.
+    let mut t: Vec<u32> = (0..300).map(|k| k * 250).collect();
+    t.extend((1..=200).map(|k| 299 * 250 + k * 1000));
+    let own = record(1, "2\n4000,300\n1000,500\n", &t, START, START);
+    let from = even(2, 2000, 500);
+    let app = merged(own.clone(), from.clone(), 0.0);
+    let d = app.active_doc().unwrap();
+    pasted_kept(&from, d, 0.0, "in the slow section");
+    for (k, at) in own.time.iter().enumerate() {
+        let i = d.osc.time.iter().position(|s| (s - at).abs() < 1.1e-6).unwrap_or_else(|| panic!("no sample at {at} s"));
+        assert_eq!(d.osc.analog[0].samples[i], code(1, k), "own sample {k}");
+    }
+}
+
+/// What is read from the record's own channels does not change where its samples do not.
+#[test]
+fn an_own_channel_reads_the_same_after_the_merge() {
+    let mut own = even(1, 1000, 400);
+    for (k, v) in own.analog[0].samples.iter_mut().enumerate() {
+        *v = (500.0 * (std::f64::consts::TAU * k as f64 / 20.0).sin()).round();
+    }
+    for f in [50.0, 60.0] {
+        own.line_freq = f;
+        let mut app = pasted(own.clone(), even(2, 1000, 400), 0.05);
+        let read = |app: &App| {
+            let d = app.active_doc().unwrap();
+            (0..400).map(|k| (d.stat_rms(0, k), d.stat_a1(0, k))).collect::<Vec<_>>()
+        };
+        let before = read(&app);
+        app.merge_records();
+        assert_eq!(read(&app), before, "{f} Hz");
+        assert!(app.active_doc().unwrap().computed.iter().all(|c| c.formula != PENDING));
+    }
+}

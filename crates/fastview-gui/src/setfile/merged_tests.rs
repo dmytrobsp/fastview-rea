@@ -718,21 +718,16 @@ fn the_save_follows_the_undo_and_redo_of_a_merge() {
     }
 }
 
-/// «Об’єднати» with nothing pasted builds the record's time grid anew: the file's record is another one, so the save
-/// asks too.
+/// «Об’єднати» with nothing pasted leaves the record as it is in the file (#578): the save is the plain one.
 #[test]
-fn a_merge_with_nothing_pasted_is_saved_to_a_new_file_too() {
+fn a_merge_with_nothing_pasted_is_saved_as_before() {
     let dir = tempfile::tempdir().unwrap();
-    let ctx = ctx();
     let mut app = new_app();
     open(&mut app, &write_record(dir.path(), "rec", "cfg"));
+    let before = record_bytes(dir.path(), "rec", "cfg");
     app.merge_records();
-    let (_guard, tx) = testing::gate();
-    app.dispatch(Command::Save);
-    assert!(app.sysdlg_busy());
-    let (path, take) = proposed();
-    answer(&mut app, &ctx, &tx, take);
-    assert_holds(&path, app.active_doc().unwrap());
+    assert!(app.save_active() && !app.sysdlg_busy());
+    assert_eq!(record_bytes(dir.path(), "rec", "cfg"), before);
 }
 
 /// A paste not merged yet changes no record: the save is the plain one, as before.

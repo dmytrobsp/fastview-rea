@@ -223,27 +223,15 @@ pub fn sync_by_prefault(c1: &SyncChan, c2: &SyncChan, cur1: usize, cur2: i64, f_
     Ok((delta - median(&diffs) / (f_net * 360.0), msg))
 }
 
-/// «Об’єднати»: the common rate, the highest one rounded to a multiple of
-/// the network frequency.
-pub fn merged_rate(rates: &[f64], f_net: f64) -> f64 {
-    let r = rates.iter().cloned().fold(0.0, f64::max);
-    if f_net > 0.0 {
-        ((r / f_net).round() * f_net).max(f_net)
-    } else {
-        r
-    }
-}
-
-/// A channel prepared for the resampling: its
-/// sample times relative to its first (padded) sample, its own step, and
-/// its sub-sample shift (padded at the front only).
-struct Lane {
-    t: Vec<f64>,
+/// A channel prepared for the resampling: its sample times, its own step, and what is added to its times to have them on
+/// the grid's.
+struct Lane<'a> {
+    t: &'a [f64],
     step: f64,
     shift: f64,
 }
 
-impl Lane {
+impl Lane<'_> {
     /// The time of sample `k`, extrapolated past the end at the own step.
     fn at(&self, k: usize) -> f64 {
         match self.t.get(k) {
@@ -252,84 +240,48 @@ impl Lane {
         }
     }
 
-    /// The first sample from index 1 whose time plus the shift reaches `t`
-    /// (no cap — past the end the samples read 0).
-    fn after(&self, t: f64) -> usize {
-        let n = self.t.len();
-        if n < 2 {
-            return 1;
+    /// The first sample from index `from` (1 or later) whose time plus the shift reaches `t`
+    /// (no cap past the end). The grid's times ascend, so each is looked for from the one before.
+    fn after(&self, t: f64, from: usize) -> usize {
+        let mut j = from;
+        while self.t.get(j).is_some_and(|&s| s + self.shift < t) {
+            j += 1;
         }
-        1 + self.t[1..].partition_point(|&s| s + self.shift < t)
+        j
     }
 
-    /// The channel's own sample at grid time `t`, when there is one. A file gives its times in whole µs, and so are the
-    /// padded ones, while the grid's are exact: two times up to 1 µs apart are the same one (a tenth of the step where
-    /// that is less, in a record timed in ns).
-    fn own(&self, t: f64) -> Option<usize> {
-        let (j, u) = (self.after(t), t - self.shift);
-        let near = 1.001e-6f64.min(self.step / 10.0);
-        [j - 1, j].into_iter().filter(|&k| k < self.t.len()).find(|&k| (self.t[k] - u).abs() <= near)
-    }
-}
-
-/// Times in whole µs, as the padding stores them: rounded as every loader does, an exact tie up
-/// (toward +∞), so −2.5 µs is −2 µs (#212).
-fn us(t: f64) -> f64 {
-    crate::comtrade::round_fv(t * 1e6) / 1e6
-}
-
-/// The padder shifts and pads a channel's own frequency vector
-/// with its samples when it has one: n copies of the base
-/// record's nominal frequency in front or behind.
-fn pad_own(mut own: Vec<f64>, n: usize, front: bool, f_nom: f64) -> Vec<f64> {
-    if !own.is_empty() && n > 0 {
-        if front {
-            own.splice(0..0, std::iter::repeat_n(f_nom, n));
-        } else {
-            own.extend(std::iter::repeat_n(f_nom, n));
-        }
-    }
-    own
-}
-
-/// `n` zero samples before (`front`) or after the channel at
-/// its own step; the times relative to the new first sample.
-fn pad<T: Copy + Default>(t: &mut Vec<f64>, x: &mut Vec<T>, n: usize, step: f64, front: bool) {
-    if n == 0 {
-        return;
-    }
-    if front {
-        let first = t.first().copied().unwrap_or(0.0);
-        let mut nt: Vec<f64> = (0..n).map(|i| us(first - (n - i) as f64 * step)).collect();
-        nt.extend_from_slice(t);
-        let t0 = nt[0];
-        *t = nt.into_iter().map(|v| v - t0).collect();
-        let mut nx = vec![T::default(); n];
-        nx.extend_from_slice(x);
-        *x = nx;
-    } else {
-        let last = t.last().copied().unwrap_or(0.0);
-        t.extend((1..=n).map(|i| us(last + i as f64 * step)));
-        x.extend(std::iter::repeat_n(T::default(), n));
+    /// The channel's own sample at grid time `t`, `j` being [`Lane::after`] of it, when there is one. A file gives its
+    /// times in whole µs, and so are the added ones, while an even grid's are exact: two times up to 1 µs apart are the same
+    /// one ([`near`]). So a pasted record less than that off the grid is put on it: an offset between the records of up to
+    /// 1 µs is dropped.
+    fn own(&self, t: f64, j: usize) -> Option<usize> {
+        let u = t - self.shift;
+        [j - 1, j].into_iter().filter(|&k| k < self.t.len()).find(|&k| (self.t[k] - u).abs() <= near(self.step))
     }
 }
 
-/// The analog value at grid time `t`: the channel's own sample when it has one then ([`Lane::own`]), else the quadratic through
-/// samples j − 1, j, j + 1 — j the first from index 1 at or after `t` with
-/// the shift — over the times without the shift, evaluated at t − shift; a
-/// sample past the end reads 0 at an extrapolated time.
-fn fit_at(l: &Lane, x: &[f64], t: f64) -> f64 {
-    if let Some(&v) = l.own(t).and_then(|k| x.get(k)) {
+/// The analog value at grid time `t` (`j`: [`Lane::after`] of it), inside the channel's times: the channel's own sample when it has one then
+/// ([`Lane::own`]), else the quadratic through three samples, the one before `t`, the one after it and the next (at the
+/// end the last three).
+fn fit_at(l: &Lane, x: &[f64], t: f64, j: usize) -> f64 {
+    if let Some(&v) = l.own(t, j).and_then(|k| x.get(k)) {
         return v;
     }
-    let j = l.after(t);
+    let n = l.t.len();
+    let j = j.min(n.saturating_sub(2).max(1));
     let p = |k: usize| (l.at(k), x.get(k).copied().unwrap_or(0.0));
-    let ((t0, y0), (t1, y1), (t2, y2)) = (p(j - 1), p(j), p(j + 1));
     let u = t - l.shift;
-    let l0 = (u - t1) * (u - t2) / ((t0 - t1) * (t0 - t2));
-    let l1 = (u - t0) * (u - t2) / ((t1 - t0) * (t1 - t2));
-    let l2 = (u - t0) * (u - t1) / ((t2 - t0) * (t2 - t1));
-    let v = y0 * l0 + y1 * l1 + y2 * l2;
+    let ((t0, y0), (t1, y1)) = (p(j - 1), p(j));
+    // Two samples: the line between them.
+    let v = if n < 3 {
+        y0 + (y1 - y0) * (u - t0) / (t1 - t0)
+    } else {
+        let (t2, y2) = p(j + 1);
+        let l0 = (u - t1) * (u - t2) / ((t0 - t1) * (t0 - t2));
+        let l1 = (u - t0) * (u - t2) / ((t1 - t0) * (t1 - t2));
+        let l2 = (u - t0) * (u - t1) / ((t2 - t0) * (t2 - t1));
+        y0 * l0 + y1 * l1 + y2 * l2
+    };
     if v.is_finite() {
         v
     } else {
@@ -337,10 +289,10 @@ fn fit_at(l: &Lane, x: &[f64], t: f64) -> f64 {
     }
 }
 
-/// The discrete value at grid time `t`: the sample nearest to it, with the shift as for the fit; the earlier one of two
+/// The discrete value at grid time `t` (`j` as for [`fit_at`]): the sample nearest to it, with the shift as for the fit; the earlier one of two
 /// as near. Past the end false.
-fn pick_at(l: &Lane, x: &[bool], t: f64) -> bool {
-    let (j, u) = (l.after(t), t - l.shift);
+fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
+    let u = t - l.shift;
     let k = if u - l.at(j - 1) <= l.at(j) - u { j - 1 } else { j };
     x.get(k).copied().unwrap_or(false)
 }
@@ -353,166 +305,458 @@ pub struct Pasted {
     pub rate: f64,
 }
 
-/// «Об’єднати»: every channel on one uniform grid at the
-/// merged rate R. With the pasted record `offset` seconds after the
-/// document, the later side is padded at its front with ceil(r·|offset|)
-/// zero samples at its own rate r and shifted by −(1/R − |fmod(offset,
-/// 1/R)|) — the base channels when the offset is negative, the pasted
-/// ones when positive (exact only when r = R and the offset is not a
-/// multiple of 1/R); every channel shorter than the
-/// longest padded span is padded at its back; the grid has
-/// round(R·span) − 4 samples, its times stored in whole µs.
-///
-/// The samples are the channels' stored ones, so a zero sample is a stored 0 (in the channel's unit, not in ADC counts),
-/// off for a digital channel: no signal, where the record has none.
-pub fn merge(base: &Oscillogram, pasted: &[Pasted], offset: f64) -> Oscillogram {
-    merge_with(base, pasted, offset, &[])
+impl Pasted {
+    fn len(&self) -> usize {
+        match &self.channel {
+            Ok(a) => a.samples.len(),
+            Err(d) => d.samples.len(),
+        }
+        .min(self.times.len())
+    }
 }
 
-/// [`merge`] with the rates of the formula channels present (`formula_rates`,
-/// each its own rate, else 0): the loop over the document's
-/// channels counts them in R like any other channel.
+/// A merged copy of a record ([`merge`]).
+#[derive(Debug, Clone)]
+pub struct Merged {
+    /// The record's channels, then the pasted ones, analog and digital, in their order.
+    pub osc: Oscillogram,
+    /// The time put in front of the record's first sample, s; its start stamp is as much earlier.
+    pub front: f64,
+    /// The rate its channels have as their own ([`AnalogChannel::own_rate`]); a formula channel's too. 0: the record's.
+    pub own_rate: f64,
+    /// How many samples were put in front, where the record's own ones stay as they are.
+    shift: Option<usize>,
+}
+
+impl Merged {
+    /// The sample of the merged record for sample `k` of the record it was made from, whose times are `old`: the same one,
+    /// or on a grid of a higher rate the nearest to its moment.
+    pub fn place(&self, old: &[f64], k: usize) -> usize {
+        match self.shift {
+            Some(n) => (k + n).min(self.osc.time.len().saturating_sub(1)),
+            None => place_in(old, 0.0, &self.osc.time, self.front, k),
+        }
+    }
+}
+
+/// The sample of the times `to` nearest to the moment of sample `k` of the times `from` (the last for one past it), each
+/// with the time put in front of the same record's first sample ([`Merged::front`]); at a moment that several samples
+/// share, the one in the same place among them.
+pub fn place_in(from: &[f64], from_front: f64, to: &[f64], to_front: f64, k: usize) -> usize {
+    let (Some(&a0), Some(&b0)) = (from.first(), to.first()) else { return 0 };
+    let k = k.min(from.len() - 1);
+    let at = from[k] - a0 - from_front + to_front + b0;
+    let j = to.partition_point(|&t| t < at);
+    let near = to[if j == 0 || (j < to.len() && to[j] - at < at - to[j - 1]) { j } else { j - 1 }];
+    let nth = k.saturating_sub(from.partition_point(|&t| t < from[k]));
+    let (first, past) = (to.partition_point(|&t| t < near), to.partition_point(|&t| t <= near));
+    (first + nth).min(past.max(1) - 1)
+}
+
+/// Samples in a run by which the rate of a stretch of a channel is told ([`Grid::sparser`], [`top_rate`]).
+const RUN: usize = 64;
+
+/// The runs of [`RUN`] samples of a channel (one shorter run for fewer samples): each run's samples, first and last time.
+fn runs(times: &[f64]) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
+    let step = RUN.min(times.len().saturating_sub(1));
+    let count = if step == 0 { 0 } else { (times.len() - 1).div_ceil(step) };
+    // The last run ends at the last sample.
+    (0..count).map(move |i| ((i + 1) * step).min(times.len() - 1)).map(move |end| (step, times[end - step], times[end])).filter(|(_, a, b)| b > a)
+}
+
+/// A channel's rate: `rate`, or for none (a record of a sample a minute, or timed by its stamps) the mean one of its times.
+fn rate_or_mean(rate: f64, times: &[f64]) -> f64 {
+    let span = times.last().copied().unwrap_or(0.0) - times.first().copied().unwrap_or(0.0);
+    if rate > 0.0 {
+        rate
+    } else if span > 0.0 {
+        (times.len() - 1) as f64 / span
+    } else {
+        0.0
+    }
+}
+
+/// The highest rate of a stretch of the times.
+fn quickest(times: &[f64]) -> f64 {
+    runs(times).map(|(n, a, b)| n as f64 / (b - a)).fold(0.0, f64::max)
+}
+
+/// A pasted channel's rate. A record timed by its stamps has the one of its first step, which may be over that of all the
+/// others; one more than twice as high is damaged, and stays, so that the merge is refused.
+fn pasted_rate(p: &Pasted) -> f64 {
+    let times = &p.times[..p.len()];
+    let (rate, quick) = (rate_or_mean(p.rate, times), quickest(times));
+    if rate <= 2.0 * quick { rate.min(quick) } else { rate }
+}
+
+/// The rate of a channel where it is highest: `rate`, unless a stretch of its times is over a tenth quicker (rate sections).
+fn top_rate(rate: f64, times: &[f64]) -> f64 {
+    Some(quickest(times)).filter(|q| *q > 1.1 * rate).unwrap_or(rate)
+}
+
+/// Two rates up to this much apart are the same one: a nominal rate is a rounded one, a recorder's clock drifts.
+const SAME_RATE: f64 = 1.005;
+
+/// The rate of a new grid: `rate` as a multiple of the network frequency, not lower than it (but for [`SAME_RATE`]).
+pub fn merged_rate(rate: f64, f_net: f64) -> f64 {
+    if !rate.is_finite() || f_net <= 0.0 {
+        return rate;
+    }
+    let k = (rate / f_net).round().max(1.0);
+    f_net * if k * f_net * SAME_RATE >= rate { k } else { (rate / f_net).ceil() }
+}
+
+/// The merged record's times, worked out from the records' without allocating anything, in floating point, so that no
+/// rate or time, however damaged, overflows.
+#[derive(Debug, Clone, Copy)]
+struct Grid<'a> {
+    /// The record's own times.
+    time: &'a [f64],
+    /// The own samples stay as they are, with `front` samples before and `back` after them; else (a pasted channel has a
+    /// higher rate) `front` samples of the new grid stand before the own first one and `back` from it to the end.
+    own: bool,
+    front: f64,
+    back: f64,
+    front_step: f64,
+    back_step: f64,
+    /// The highest rate of the record's channels, or the new grid's.
+    rate: f64,
+    /// Fractions of a second the times are whole in.
+    per_s: f64,
+}
+
+/// Two times this near are the same one: a file gives its times in whole µs, and two of them may be rounded apart (a tenth
+/// of the step where that is less, in a record timed in ns).
+fn near(step: f64) -> f64 {
+    1.001e-6f64.min(step / 10.0)
+}
+
+/// The steps of `step` that cover `span`.
+fn steps(span: f64, step: f64) -> f64 {
+    ((span - near(step)) / step).ceil().max(0.0)
+}
+
+/// `t` as a whole number of 1 / `per_s` s, rounded as every loader does: an exact tie up (toward +∞), so −2.5 µs is
+/// −2 µs (#212).
+fn whole(t: f64, per_s: f64) -> f64 {
+    crate::comtrade::round_fv(t * per_s) / per_s
+}
+
+impl<'a> Grid<'a> {
+    fn of(base: &'a Oscillogram, pasted: &[&Pasted], offset: f64) -> Grid<'a> {
+        let time = &base.time[..];
+        let t0 = time.first().copied().unwrap_or(0.0);
+        let end = time.last().map_or(0.0, |t| t - t0);
+        // Not under the mean rate of its times, for a record timed by stamps.
+        let rate = base_rate(base).max(rate_or_mean(0.0, time));
+        let (mut lo, mut hi, mut higher) = (0.0f64, end, false);
+        for p in pasted.iter().filter(|p| p.len() > 0) {
+            let times = &p.times[..p.len()];
+            lo = lo.min(offset);
+            hi = hi.max(offset + times[times.len() - 1] - times[0]);
+            higher |= pasted_rate(p) > rate * SAME_RATE;
+        }
+        // The first and the last step: the rate section's where the times follow it, else the mean of a few.
+        let edge = |rate: Option<f64>, times: &[f64]| {
+            let mean = (times.last().copied().unwrap_or(0.0) - times.first().copied().unwrap_or(0.0)) / times.len().saturating_sub(1) as f64;
+            let line = 1.0 / rate.unwrap_or(0.0);
+            if (line - mean).abs() <= (mean / 100.0).max(1.001e-6) { line } else { mean }
+        };
+        let n = time.len();
+        let few = n.min(5);
+        let (front_step, back_step) = if n > 1 {
+            (edge(base.rate_segs.first().map(|s| s.0), &time[..few]), edge(base.rate_segs.last().map(|s| s.0), &time[n - few..]))
+        } else {
+            (1.0 / rate, 1.0 / rate)
+        };
+        let step_ok = |s: f64| s > 0.0 && s.is_finite();
+        let grid = Grid { time, own: true, front: steps(-lo, front_step), back: steps(hi - end, back_step), front_step, back_step, rate, per_s: base.stamp_per_second() };
+        let stands = pasted.is_empty() || (n > 0 && !higher && (lo == 0.0 || step_ok(front_step)) && (hi == end || step_ok(back_step)) && !pasted.iter().any(|p| grid.sparser(p, offset)));
+        if stands {
+            return grid;
+        }
+        let top = pasted.iter().map(|p| top_rate(pasted_rate(p), &p.times[..p.len()])).fold(top_rate(rate, time), f64::max);
+        let rate = Some(merged_rate(top, base.line_freq)).filter(|r| *r > 0.0).unwrap_or(1.0);
+        let step = 1.0 / rate;
+        Grid { own: false, front: steps(-lo, step), back: steps(hi, step), front_step: step, back_step: step, rate, ..grid }
+    }
+
+    /// How many samples there are.
+    fn len(&self) -> f64 {
+        self.front + self.back + if self.own { self.time.len() as f64 } else { 1.0 }
+    }
+
+    /// The samples up to the time `t` after the record's own first one, where the own ones stay.
+    fn up_to(&self, t: f64) -> f64 {
+        let t0 = self.time.first().copied().unwrap_or(0.0);
+        let end = self.time.last().map_or(0.0, |v| v - t0);
+        if t < -near(self.front_step) {
+            (self.front - ((-t - near(self.front_step)) / self.front_step).ceil() + 1.0).max(0.0)
+        } else {
+            let after = if t > end && self.back_step > 0.0 { ((t - end + near(self.back_step)) / self.back_step).floor().min(self.back) } else { 0.0 };
+            self.front + self.time.partition_point(|v| v - t0 <= t + 1.001e-6) as f64 + after
+        }
+    }
+
+    /// Does a stretch of the pasted channel have over a tenth more samples than the grid there: a rate section quicker
+    /// than the record's at that time?
+    fn sparser(&self, p: &Pasted, offset: f64) -> bool {
+        let times = &p.times[..p.len()];
+        let t0 = times.first().copied().unwrap_or(0.0);
+        runs(times).any(|(n, a, b)| (self.up_to(b - t0 + offset) - self.up_to(a - t0 + offset) + 1.0) * 1.1 < n as f64)
+    }
+
+    /// The times, s after the record's own first sample; those of the samples put in are whole µs (or ns), as a file
+    /// has them.
+    fn times(&self) -> Vec<f64> {
+        let t0 = self.time.first().copied().unwrap_or(0.0);
+        let (front, back) = (self.front as usize, self.back as usize);
+        let before = (1..=front).rev().map(|i| -(i as f64) * self.front_step);
+        let after = (1..=back).map(|i| i as f64 * self.back_step);
+        if self.own {
+            let end = self.time.last().map_or(0.0, |t| t - t0);
+            before.map(|t| whole(t, self.per_s)).chain(self.time.iter().map(|t| t - t0)).chain(after.map(|t| end + whole(t, self.per_s))).collect()
+        } else {
+            before.chain([0.0]).chain(after).collect()
+        }
+    }
+}
+
+/// The highest rate of the record's channels: a channel's own, else the record's integer rate.
+fn base_rate(base: &Oscillogram) -> f64 {
+    let own = base.analog.iter().map(|c| c.own_rate).chain(base.digital.iter().map(|c| c.own_rate));
+    let rec = base.int_rate_hz();
+    own.map(|r| if r > 0.0 { r } else { rec }).reduce(f64::max).unwrap_or(rec)
+}
+
+/// Where a grid time falls on a channel.
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Spot {
+    /// Between its first and its last sample, or on one of them.
+    In,
+    /// Less than a step of the grid before its first or after its last sample `.0`, which no other time of the grid has.
+    Edge(usize),
+    /// Before its record's start or after its end.
+    Out,
+}
+
+impl Lane<'_> {
+    fn spot(&self, grid: &[f64], i: usize) -> Spot {
+        let n = self.t.len();
+        if n == 0 {
+            return Spot::Out;
+        }
+        let near = near(self.step);
+        let (first, last) = (self.t[0] + self.shift, self.t[n - 1] + self.shift);
+        if grid[i] < first - near {
+            if grid.get(i + 1).is_some_and(|&t| t > first + near) { Spot::Edge(0) } else { Spot::Out }
+        } else if grid[i] > last + near {
+            if i > 0 && grid[i - 1] < last - near { Spot::Edge(n - 1) } else { Spot::Out }
+        } else {
+            Spot::In
+        }
+    }
+}
+
+/// «Об’єднати»: a copy of the record with the pasted channels in it, `offset` seconds after its start. It holds every
+/// sample of both ([`Grid`]):
 ///
-/// Every channel — analog, digital, formula, pasted — has a rate of its own
-/// here: its own rate when it has one, else the record's integer rate
-/// R is the
-/// highest of them, the front pad is ceil(rate·|offset|) and the back pad
-/// counted in the channel's own periods; so a record whose rate was changed
-/// in «Параметри файлу» after a merge merges again at its channels' rates,
-/// not at the record's new one.
-pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, formula_rates: &[f64]) -> Oscillogram {
+/// - No pasted channel has a higher rate: the record's own samples and times stay exactly as they are, the missing marks
+///   too, and a pasted channel is resampled to them. Where a pasted one begins earlier or ends later, samples are added at
+///   the rate of the record's first or last section.
+/// - One has: every channel goes onto an even grid at the highest rate, a multiple of the network frequency, on which the
+///   record's first sample is one. This counts in every stretch of a channel, so a quick rate section over a slow one of
+///   the record raises the rate too.
+///
+/// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
+/// and a digital one the nearest. In the time outside a channel's record there is no signal: a stored 0 (in the channel's
+/// unit, not in ADC counts), marked as missing where the revision has such a mark, and off for a digital channel. The
+/// start stamp goes back with the first sample ([`Merged::front`]), the trigger's stays.
+///
+/// The record is not touched. Refused, before anything is allocated, when the result would not fit into memory
+/// ([`merge_size`]; `formulas` as there); never with nothing pasted.
+pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usize) -> Result<Merged, MergeSize> {
+    let g = Grid::of(base, pasted, offset);
+    if !pasted.is_empty() {
+        let size = size_on(&g, base, pasted, formulas);
+        if !size.fits() {
+            return Err(size);
+        }
+    }
+    let grid = g.times();
     let t0 = base.time.first().copied().unwrap_or(0.0);
-    let base_t: Vec<f64> = base.time.iter().map(|t| t - t0).collect();
-    let rec_rate = base.int_rate_hz();
-    let own = |rate: f64| if rate > 0.0 { rate } else { rec_rate };
-    let a_rate = |c: &AnalogChannel| own(c.own_rate);
-    let d_rate = |c: &DigitalChannel| own(c.own_rate);
-    let mut rates: Vec<f64> = base.analog.iter().map(a_rate).chain(base.digital.iter().map(d_rate)).collect();
-    rates.extend(formula_rates.iter().map(|&r| own(r)));
-    rates.extend(pasted.iter().map(|p| own(p.rate)));
-    if rates.is_empty() {
-        rates.push(rec_rate);
-    }
-    let r = merged_rate(&rates, base.line_freq);
-    let g = 1.0 / r;
-    let shift = -(g - (offset % g).abs());
-    // The lanes with their values, base analog / digital, then pasted.
-    enum Vals {
-        A(Vec<f64>),
-        D(Vec<bool>),
-    }
-    // Each lane with its source's own frequency vector.
-    let mut lanes: Vec<(Lane, Vals, Vec<f64>)> = Vec::new();
-    let front = |rate: f64, base_side: bool| if (base_side && offset < 0.0) || (!base_side && offset > 0.0) { (own(rate) * offset.abs()).ceil() as usize } else { 0 };
-    for c in &base.analog {
-        let (rate, mut t, mut x) = (a_rate(c), base_t.clone(), c.samples.clone());
-        let (step, nb) = (1.0 / rate, front(rate, true));
-        pad(&mut t, &mut x, nb, step, true);
-        lanes.push((Lane { t, step, shift: if nb > 0 { shift } else { 0.0 } }, Vals::A(x), pad_own(c.own_freq.clone(), nb, true, base.line_freq)));
-    }
-    for c in &base.digital {
-        let (rate, mut t, mut x) = (d_rate(c), base_t.clone(), c.samples.clone());
-        let (step, nb) = (1.0 / rate, front(rate, true));
-        pad(&mut t, &mut x, nb, step, true);
-        lanes.push((Lane { t, step, shift: if nb > 0 { shift } else { 0.0 } }, Vals::D(x), Vec::new()));
+    let marks = crate::comtrade::Rules::of(base.rev_year).missing;
+    let front = whole(-grid.first().copied().unwrap_or(0.0), g.per_s);
+    let mut out = base.clone();
+    let own_rate = if g.own { kept_own_rate(base) } else { g.rate };
+    // A lane's times are the grid's: seconds after the record's own first sample.
+    let rate = |r: f64| if r > 0.0 { r } else { g.rate };
+    let analog = |l: &Lane, a: &AnalogChannel| -> AnalogChannel {
+        // A sample that is no number is none.
+        let nan = a.samples.iter().any(|v| v.is_nan());
+        let clean: std::borrow::Cow<[f64]> = if nan { a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { *v }).collect::<Vec<_>>().into() } else { (&a.samples[..]).into() };
+        let gone: std::borrow::Cow<[bool]> = if nan { a.samples.iter().enumerate().map(|(k, v)| v.is_nan() || a.missing.get(k) == Some(&true)).collect::<Vec<_>>().into() } else { (&a.missing[..]).into() };
+        let (mut samples, mut own_freq) = (Vec::with_capacity(grid.len()), Vec::with_capacity(grid.len()));
+        let mut missing = Vec::with_capacity(if marks { grid.len() } else { 0 });
+        // Its own frequency at a sample: its own vector, else the record's track, else 0.
+        let freq = |j: usize| a.own_freq.get(j).or(base.freq_track.get(j)).copied().unwrap_or(0.0);
+        let mut j = 1;
+        for (i, &t) in grid.iter().enumerate() {
+            j = l.after(t, j);
+            let (v, f, none) = match l.spot(&grid, i) {
+                Spot::In => (fit_at(l, &clean, t, j), freq(j), !gone.is_empty() && pick_at(l, &gone, t, j)),
+                Spot::Edge(k) => (clean[k], freq(k), gone.get(k) == Some(&true)),
+                Spot::Out => (0.0, base.line_freq, true),
+            };
+            samples.push(v);
+            own_freq.push(f);
+            if marks {
+                missing.push(none);
+            }
+        }
+        let missing = if missing.contains(&true) { missing } else { Vec::new() };
+        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, ..emptied(a) }
+    };
+    let digital = |l: &Lane, d: &DigitalChannel| -> DigitalChannel {
+        let mut j = 1;
+        let samples = (0..grid.len())
+            .map(|i| {
+                j = l.after(grid[i], j);
+                match l.spot(&grid, i) {
+                    Spot::In => pick_at(l, &d.samples, grid[i], j),
+                    Spot::Edge(k) => d.samples[k],
+                    Spot::Out => false,
+                }
+            })
+            .collect();
+        DigitalChannel { samples, own_rate, index: d.index, id: d.id.clone(), phase: d.phase.clone(), normal: d.normal }
+    };
+    if g.own {
+        extend_own(&mut out, g.front as usize, g.back as usize, own_rate, marks);
+    } else {
+        let lane = |r: f64, n: usize| Lane { t: &base.time[..n.min(base.time.len())], step: 1.0 / rate(r), shift: -t0 };
+        for (dst, c) in out.analog.iter_mut().zip(&base.analog) {
+            *dst = analog(&lane(c.own_rate, c.samples.len()), c);
+        }
+        for (dst, c) in out.digital.iter_mut().zip(&base.digital) {
+            *dst = digital(&lane(c.own_rate, c.samples.len()), c);
+        }
+        out.sample_rate = g.rate;
+        // One section, the merged grid's own: a save writes it and a reader times the record by it (#465); the rate as an
+        // integer, then the track over the grid.
+        out.rate_segs = vec![(g.rate, grid.len())];
+        out.rate_r = f64::from(crate::comtrade::round_fv(g.rate) as i32);
     }
     for p in pasted {
-        let step = 1.0 / own(p.rate);
-        let n = front(p.rate, false);
-        let t0 = p.times.first().copied().unwrap_or(0.0);
-        let mut t: Vec<f64> = p.times.iter().map(|v| v - t0).collect();
-        let sh = if n > 0 { shift } else { 0.0 };
+        let times = &p.times[..p.len()];
+        let l = Lane { t: times, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - times.first().copied().unwrap_or(0.0) };
         match &p.channel {
-            Ok(a) => {
-                let mut x: Vec<f64> = a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { *v }).collect();
-                pad(&mut t, &mut x, n, step, true);
-                lanes.push((Lane { t, step, shift: sh }, Vals::A(x), pad_own(a.own_freq.clone(), n, true, base.line_freq)));
+            Ok(a) => out.analog.push(analog(&l, a)),
+            Err(d) => out.digital.push(digital(&l, d)),
+        }
+    }
+    let shift = g.own.then_some(g.front as usize);
+    if !g.own {
+        out.time = grid.iter().map(|&t| whole(t - grid[0], g.per_s)).collect();
+        out.rebuild_freq_track();
+    } else if grid.len() > base.time.len() {
+        // Whole µs (or ns) stay so; a time that is none is not rounded.
+        out.time = grid
+            .iter()
+            .map(|&t| {
+                let t = t + t0 + front;
+                let r = whole(t, g.per_s);
+                if (t - r).abs() < 1e-10 { r } else { t }
+            })
+            .collect();
+    }
+    drop(grid);
+    let mut merged = Merged { osc: out, front, own_rate, shift };
+    if base.trigger_sample > 0 {
+        merged.osc.trigger_sample = merged.place(&base.time, base.trigger_sample);
+    }
+    Ok(merged)
+}
+
+/// The channel without its samples.
+fn emptied(a: &AnalogChannel) -> AnalogChannel {
+    AnalogChannel {
+        samples: Vec::new(),
+        own_freq: Vec::new(),
+        missing: Vec::new(),
+        id: a.id.clone(),
+        phase: a.phase.clone(),
+        ccbm: a.ccbm.clone(),
+        unit: a.unit.clone(),
+        raw_unit: a.raw_unit.clone(),
+        primary_tok: a.primary_tok.clone(),
+        secondary_tok: a.secondary_tok.clone(),
+        ..*a
+    }
+}
+
+/// The own rate the channels of a record get by a merge that leaves its samples: the one they have from a merge before,
+/// else the record's, so that a rate typed in «Параметри файлу» later does not change what they read (#71). 0 where a
+/// channel with it would read other values than now: with several rate sections, or away from 50 Hz.
+fn kept_own_rate(base: &Oscillogram) -> f64 {
+    let own = base.analog.iter().map(|c| c.own_rate).chain(base.digital.iter().map(|c| c.own_rate)).fold(0.0, f64::max);
+    let rec = base.int_rate_hz();
+    if own > 0.0 {
+        own
+    } else if base.rate_segs.len() <= 1 && rec > 0.0 && base.period_of(rec) == base.samples_per_cycle() {
+        rec
+    } else {
+        0.0
+    }
+}
+
+/// `front` samples before and `back` after the record's own ones, which stay: no signal (0 and off, marked as missing with
+/// `marks`), at the network frequency.
+fn extend_own(out: &mut Oscillogram, front: usize, back: usize, own_rate: f64, marks: bool) {
+    fn around<T: Copy>(v: &mut Vec<T>, front: usize, back: usize, a: T, b: T) {
+        let mut all = Vec::with_capacity(front + v.len() + back);
+        all.extend(std::iter::repeat_n(a, front));
+        all.extend_from_slice(v);
+        all.extend(std::iter::repeat_n(b, back));
+        *v = all;
+    }
+    let added = front + back > 0;
+    for a in &mut out.analog {
+        if a.own_rate == 0.0 {
+            a.own_rate = own_rate;
+        }
+        if added {
+            if marks {
+                a.missing.resize(a.samples.len(), false);
+                around(&mut a.missing, front, back, true, true);
             }
-            Err(d) => {
-                let mut x = d.samples.clone();
-                pad(&mut t, &mut x, n, step, true);
-                lanes.push((Lane { t, step, shift: sh }, Vals::D(x), Vec::new()));
+            around(&mut a.samples, front, back, 0.0, 0.0);
+            if !a.own_freq.is_empty() {
+                around(&mut a.own_freq, front, back, out.line_freq, out.line_freq);
+                a.own_freq_gen = crate::comtrade::next_freq_gen();
             }
         }
     }
-    // The trailing pads up to the longest padded span.
-    let span = |l: &Lane| l.t.last().copied().unwrap_or(0.0);
-    let maxdur = lanes.iter().map(|(l, _, _)| span(l)).fold(0.0, f64::max);
-    for (l, v, own) in &mut lanes {
-        let n = ((maxdur - span(l)) / l.step).abs().ceil() as usize;
-        match v {
-            Vals::A(x) => {
-                pad(&mut l.t, x, n, l.step, false);
-                *own = pad_own(std::mem::take(own), n, false, base.line_freq);
-            }
-            Vals::D(x) => pad(&mut l.t, x, n, l.step, false),
+    for d in &mut out.digital {
+        if d.own_rate == 0.0 {
+            d.own_rate = own_rate;
+        }
+        if added {
+            around(&mut d.samples, front, back, false, false);
         }
     }
-    let count = ((r * maxdur).round() as i64 - 4).max(0) as usize;
-    let grid: Vec<f64> = (0..count).map(|i| i as f64 / r).collect();
-    let base_track = base.freq_track.clone();
-    let mut out = base.clone();
-    out.time = grid.iter().map(|&t| us(t)).collect();
-    out.sample_rate = r;
-    // One section, the merged grid's own (rate r, `count` samples): a save
-    // writes it and a reader times the record by it (#465); R as an integer,
-    // then the track over the grid.
-    out.rate_segs = vec![(r, count)];
-    out.rate_r = f64::from(crate::comtrade::round_fv(r) as i32);
-    out.rebuild_freq_track();
-    let (na, nd) = (base.analog.len(), base.digital.len());
-    let mut it = lanes.into_iter();
-    // An analog channel's values and its own frequency at the fit's source
-    // sample j: its own vector, else the record's track, else 0.
-    let analog = |(l, v, own): (Lane, Vals, Vec<f64>)| -> (Vec<f64>, Vec<f64>) {
-        match v {
-            Vals::A(x) => (
-                grid.iter().map(|&t| fit_at(&l, &x, t)).collect(),
-                grid.iter().map(|&t| {
-                    let j = l.after(t);
-                    own.get(j).or(base_track.get(j)).copied().unwrap_or(0.0)
-                }).collect(),
-            ),
-            Vals::D(_) => (Vec::new(), Vec::new()),
+    if added {
+        // The first section begins earlier, the last one ends later.
+        let n = front + out.time.len() + back;
+        let count = out.rate_segs.len();
+        for (i, s) in out.rate_segs.iter_mut().enumerate() {
+            s.1 = if i + 1 == count && back > 0 { n } else { s.1 + front };
         }
-    };
-    let digital = |(l, v, _): (Lane, Vals, Vec<f64>)| match v {
-        Vals::D(x) => grid.iter().map(|&t| pick_at(&l, &x, t)).collect(),
-        Vals::A(_) => Vec::new(),
-    };
-    for dst in out.analog.iter_mut().take(na) {
-        (dst.samples, dst.own_freq) = it.next().map(analog).unwrap_or_default();
-        dst.own_freq_gen = crate::comtrade::next_freq_gen();
-        dst.own_rate = r;
-    }
-    for dst in out.digital.iter_mut().take(nd) {
-        dst.samples = it.next().map(digital).unwrap_or_default();
-        dst.own_rate = r;
-    }
-    for (p, lane) in pasted.iter().zip(it) {
-        match &p.channel {
-            Ok(a) => {
-                let mut c = a.clone();
-                (c.samples, c.own_freq) = analog(lane);
-                c.own_freq_gen = crate::comtrade::next_freq_gen();
-                c.own_rate = r;
-                out.analog.push(c);
-            }
-            Err(d) => {
-                let mut c = d.clone();
-                c.samples = digital(lane);
-                c.own_rate = r;
-                out.digital.push(c);
-            }
+        let (a, b) = (out.freq_track.first().copied().unwrap_or(out.line_freq), out.freq_track.last().copied().unwrap_or(out.line_freq));
+        if !out.freq_track.is_empty() {
+            around(&mut out.freq_track, front, back, a, b);
         }
     }
-    // Every channel is resampled onto the merged grid: a sample read as
-    // missing has no place there any more (its held value stays, as an
-    // ordinary sample).
-    for a in out.analog.iter_mut() {
-        a.missing.clear();
-    }
-    out
 }
 
 /// The most memory a merge may take ([`MergeSize::bytes`]): 4 GiB. A fixed number, not the machine's free memory, so
@@ -541,8 +785,7 @@ pub struct MergeSize {
     pub rate: f64,
     /// The merged record's duration, s.
     pub seconds: f64,
-    /// Samples of each channel: the merged grid, or the longest padded channel of the resampling. Infinite when a
-    /// damaged rate or time gives no finite length.
+    /// Samples of each channel of the merged record. Infinite when a damaged rate or time gives no finite length.
     pub samples: f64,
     /// The memory one sample of every channel takes.
     pub sample_bytes: f64,
@@ -565,87 +808,26 @@ impl MergeSize {
     }
 }
 
-/// The size of [`merge_with`] on the same arguments (`formula_rates` as there). It follows its arithmetic in floating
-/// point, so that no rate or time, however damaged, overflows.
-pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a Pasted>, offset: f64, formula_rates: &[f64]) -> MergeSize {
-    let rec_rate = base.int_rate_hz();
-    let own = |rate: f64| if rate > 0.0 { rate } else { rec_rate };
-    let t0 = base.time.first().copied().unwrap_or(0.0);
-    let base_end = base.time.last().map_or(0.0, |t| t - t0);
-    // Each resampled channel: its rate, samples, last time, and whether it is on the later side.
-    let base_lane = |rate: f64, len: usize| (own(rate), len, base_end, offset < 0.0);
-    let mut lanes: Vec<(f64, usize, f64, bool)> = base.analog.iter().map(|c| base_lane(c.own_rate, c.samples.len())).collect();
-    lanes.extend(base.digital.iter().map(|c| base_lane(c.own_rate, c.samples.len())));
-    let n_base = lanes.len();
-    let mut pasted_analog = 0;
-    let mut pasted_digital = 0;
-    // The pasted rates as named to the user: a slow record's clipboard rate is 0, its times give it.
-    let mut named_rate = 0.0_f64;
-    for p in pasted {
-        let len = match &p.channel {
-            Ok(a) => {
-                pasted_analog += 1;
-                a.samples.len()
-            }
-            Err(d) => {
-                pasted_digital += 1;
-                d.samples.len()
-            }
-        };
-        let end = p.times.last().copied().unwrap_or(0.0) - p.times.first().copied().unwrap_or(0.0);
-        lanes.push((own(p.rate), len, end, offset > 0.0));
-        named_rate = named_rate.max(if p.rate == 0.0 && len > 1 && end > 0.0 { (len - 1) as f64 / end } else { own(p.rate) });
-    }
-    let highest = |l: &[(f64, usize, f64, bool)]| l.iter().map(|l| l.0).fold(0.0, f64::max);
-    let base_rate = if n_base > 0 { highest(&lanes[..n_base]) } else { rec_rate };
-    let mut rates: Vec<f64> = lanes.iter().map(|l| l.0).chain(formula_rates.iter().map(|&r| own(r))).collect();
-    if rates.is_empty() {
-        rates.push(rec_rate);
-    }
-    let rate = merged_rate(&rates, base.line_freq);
-    // Front pads and the padded spans, then the back pads up to the longest span ([`merge_with`]).
-    let front = |l: &(f64, usize, f64, bool)| if l.3 { (l.0 * offset.abs()).ceil() } else { 0.0 };
-    let span = |l: &(f64, usize, f64, bool)| if front(l) > 0.0 { l.2 + front(l) / l.0 } else { l.2 };
-    let maxdur = lanes.iter().map(span).fold(0.0, f64::max);
-    let count = ((rate * maxdur).round() - 4.0).max(0.0);
-    let longest = lanes
-        .iter()
-        .map(|l| {
-            // A NaN pads nothing, as `as usize` reads it.
-            let back = ((maxdur - span(l)) * l.0).abs().ceil().max(0.0);
-            l.1 as f64 + front(l).max(0.0) + back
-        })
-        .fold(count, f64::max);
-    let finite = rate.is_finite() && maxdur.is_finite();
-    let analog = base.analog.len() + formula_rates.len() + pasted_analog;
-    let digital = base.digital.len() + pasted_digital;
+/// The size of [`merge`] on the same arguments; `formulas`: the formula channels that will be computed on the merged
+/// record, which take memory like the others.
+pub fn merge_size(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usize) -> MergeSize {
+    size_on(&Grid::of(base, pasted, offset), base, pasted, formulas)
+}
+
+fn size_on(g: &Grid, base: &Oscillogram, pasted: &[&Pasted], formulas: usize) -> MergeSize {
+    let samples = g.len();
+    let finite = samples.is_finite() && (g.own || g.rate.is_finite());
+    let pasted_analog = pasted.iter().filter(|p| p.channel.is_ok()).count();
+    let analog = base.analog.len() + formulas + pasted_analog;
+    let digital = base.digital.len() + pasted.len() - pasted_analog;
+    let own = if g.own { base.duration() } else { 0.0 };
     MergeSize {
-        base_rate,
-        pasted_rate: named_rate,
-        rate,
-        seconds: maxdur,
-        samples: if finite { longest } else { f64::INFINITY },
+        base_rate: base_rate(base),
+        pasted_rate: pasted.iter().map(|p| rate_or_mean(p.rate, &p.times[..p.len()])).fold(0.0, f64::max),
+        rate: g.rate,
+        seconds: g.front * g.front_step + own + g.back * g.back_step,
+        samples: if finite { samples } else { f64::INFINITY },
         sample_bytes: TIME_SAMPLE_BYTES + ANALOG_SAMPLE_BYTES * analog as f64 + DIGITAL_SAMPLE_BYTES * digital as f64,
-    }
-}
-
-/// What one merge resamples: [`merge_with`]'s arguments, collected before the document changes.
-#[derive(Debug, Clone)]
-pub struct MergeInput {
-    /// The record, its channels read through the accessor.
-    pub base: Oscillogram,
-    /// The pasted channels, on their own grid.
-    pub pasted: Vec<Pasted>,
-    /// The pasted record's start after the document's, s.
-    pub offset: f64,
-    /// The formula channels' own rates.
-    pub formula_rates: Vec<f64>,
-}
-
-impl MergeInput {
-    /// The merged record ([`merge_with`]).
-    pub fn resample(&self) -> Oscillogram {
-        merge_with(&self.base, &self.pasted, self.offset, &self.formula_rates)
     }
 }
 
@@ -662,9 +844,10 @@ mod tests {
             .collect()
     }
 
-    /// #212: the padding's µs rounding takes a tie up like the loaders', a negative one too.
+    /// #212: the µs rounding of the added times takes a tie up like the loaders', a negative one too.
     #[test]
-    fn padding_times_round_a_us_tie_up() {
+    fn added_times_round_a_us_tie_up() {
+        let us = |t| whole(t, 1e6);
         assert_eq!(us(-2.5e-6), -2e-6, "a negative tie goes toward +infinity, not away from zero");
         assert_eq!(us(-0.5e-6), 0.0);
         assert_eq!(us(2.5e-6), 3e-6);
@@ -746,39 +929,42 @@ mod tests {
 
     #[test]
     fn merge_rate_and_resampling() {
-        assert_eq!(merged_rate(&[1000.0, 1200.0], 50.0), 1200.0);
-        assert_eq!(merged_rate(&[1210.0], 50.0), 1200.0);
-        // The fit is exact on a parabola; past the end the samples read 0.
-        let l = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: 0.0 };
+        assert_eq!(merged_rate(1200.0, 50.0), 1200.0);
+        assert_eq!(merged_rate(1210.0, 50.0), 1250.0, "not lower: a sample would have no place of its own");
+        assert_eq!(merged_rate(4166.6667, 50.0), 4150.0, "a rate that rounds to its nominal one");
+        assert_eq!((merged_rate(20.0, 50.0), merged_rate(1234.5, 0.0)), (50.0, 1234.5));
+        // The fit is exact on a parabola, up to the last sample.
+        let l = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: 0.0 };
         let x = [0.0, 1.0, 4.0, 9.0];
-        assert!((fit_at(&l, &x, 1.5) - 2.25).abs() < 1e-12);
-        // 2.5: j = 3, so samples 2, 3 and a zero past the end at 4 — not
-        // the parabola (no clamp at the end).
-        assert!((fit_at(&l, &x, 2.5) - 8.25).abs() < 1e-12);
+        assert!((fit_at(&l, &x, 1.5, l.after(1.5, 1)) - 2.25).abs() < 1e-12);
+        assert!((fit_at(&l, &x, 2.5, l.after(2.5, 1)) - 6.25).abs() < 1e-12);
+        // Two samples: the line between them.
+        let two = Lane { t: &[0.0, 1.0], step: 1.0, shift: 0.0 };
+        assert_eq!(fit_at(&two, &[2.0, 4.0], 0.5, two.after(0.5, 1)), 3.0);
         // The pick: the nearest sample, the earlier one half way.
         let d = [false, true, false, true];
         for (t, k) in [(0.0, 0), (0.4, 0), (0.5, 0), (0.6, 1), (1.0, 1), (1.6, 2), (1.9, 2), (3.0, 3)] {
-            assert_eq!(pick_at(&l, &d, t), d[k], "{t}: sample {k}");
+            assert_eq!(pick_at(&l, &d, t, l.after(t, 1)), d[k], "{t}: sample {k}");
         }
-        assert!(!pick_at(&l, &d, 3.9), "past the end");
+        assert!(!pick_at(&l, &d, 3.9, l.after(3.9, 1)), "past the end");
         // The shift moves the samples, as it does for the fit.
-        let sh = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
-        assert!(pick_at(&sh, &d, 0.5) && !pick_at(&sh, &d, 1.5));
-        assert!((fit_at(&sh, &x, 0.5) - 1.0).abs() < 1e-12);
+        let sh = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
+        assert!(pick_at(&sh, &d, 0.5, sh.after(0.5, 1)) && !pick_at(&sh, &d, 1.5, sh.after(1.5, 1)));
+        assert!((fit_at(&sh, &x, 0.5, sh.after(0.5, 1)) - 1.0).abs() < 1e-12);
     }
 
     /// A time off by the rounding to whole µs is the sample's own; in a record timed in ns the next sample is not.
     #[test]
     fn a_time_rounded_to_a_microsecond_is_the_samples_own() {
-        let l = Lane { t: vec![0.0, 417e-6, 833e-6, 1250e-6], step: 1.0 / 2400.0, shift: 0.0 };
+        let l = Lane { t: &[0.0, 417e-6, 833e-6, 1250e-6], step: 1.0 / 2400.0, shift: 0.0 };
         let x = [5.0, -5.0, 5.0, -5.0];
         for k in 0..4 {
-            assert_eq!(l.own(k as f64 / 2400.0), Some(k));
-            assert_eq!(fit_at(&l, &x, k as f64 / 2400.0), x[k]);
+            assert_eq!(l.own(k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), Some(k));
+            assert_eq!(fit_at(&l, &x, k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), x[k]);
         }
-        assert_eq!(l.own(0.5 / 2400.0), None);
-        let ns = Lane { t: vec![0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0 };
-        assert_eq!((ns.own(1e-6), ns.own(1.5e-6)), (Some(1), None));
+        assert_eq!(l.own(0.5 / 2400.0, l.after(0.5 / 2400.0, 1)), None);
+        let ns = Lane { t: &[0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0 };
+        assert_eq!((ns.own(1e-6, ns.after(1e-6, 1)), ns.own(1.5e-6, ns.after(1.5e-6, 1))), (Some(1), None));
     }
 
     /// A record of 100 samples at 1 kHz and one analog channel, and the channel pasted from it with 100 samples at
@@ -793,17 +979,30 @@ mod tests {
         (base, pasted)
     }
 
+    fn done(base: &Oscillogram, pasted: &[Pasted], offset: f64) -> Merged {
+        merge(base, &pasted.iter().collect::<Vec<_>>(), offset, 0).unwrap()
+    }
+
+    fn size(base: &Oscillogram, pasted: &[Pasted], offset: f64) -> MergeSize {
+        merge_size(base, &pasted.iter().collect::<Vec<_>>(), offset, 0)
+    }
+
+    /// The places of a mask that are set.
+    fn set(mask: &[bool]) -> Vec<usize> {
+        (0..mask.len()).filter(|&i| mask[i]).collect()
+    }
+
     /// #527: the length the size works out is the merge's own.
     #[test]
     fn merge_size_follows_the_merge() {
-        for (rate, offset) in [(1000.0, 0.0), (1000.0, 0.0025), (2000.0, -0.0125), (10.0, 0.5), (0.0, 0.05)] {
+        for (rate, offset) in [(1000.0, 0.0), (1000.0, 0.0025), (1000.0, -0.05), (2000.0, -0.0125), (2000.0, 0.0333), (10.0, 0.5), (0.0, 0.05)] {
             let end = 99.0 / if rate > 0.0 { rate } else { 1000.0 };
             let (base, pasted) = size_pair(rate, end);
-            let size = merge_size(&base, &pasted, offset, &[]);
-            let m = merge(&base, &pasted, offset);
+            let size = size(&base, &pasted, offset);
+            let m = done(&base, &pasted, offset).osc;
             assert_eq!(size.rate, m.sample_rate, "{rate} {offset}");
-            let n = m.time.len() as f64;
-            assert!(size.samples >= n && size.samples <= n + 8.0, "{rate} {offset}: {} for {n}", size.samples);
+            assert_eq!(size.samples, m.time.len() as f64, "{rate} {offset}");
+            assert!((size.seconds - m.duration()).abs() < 1e-9, "{rate} {offset}: {} s", size.seconds);
         }
     }
 
@@ -811,20 +1010,23 @@ mod tests {
     #[test]
     fn merge_size_at_the_limit() {
         let (base, pasted) = size_pair(1.0, 99.0);
-        let max = merge_size(&base, &pasted, 0.0, &[]).max_samples();
+        let max = size(&base, &pasted, 0.0).max_samples();
         assert_eq!(max, (MERGE_LIMIT_BYTES / 264.0).floor(), "two analog channels: 64 + 2 × 100 bytes a sample");
-        // The longest channel: the record's own, padded to the pasted one's end at 1 kHz.
+        // The record's own samples, and more at 1 kHz to the pasted one's end.
         let at = |samples: f64| {
             let (base, pasted) = size_pair(1.0, 0.099 + (samples - 100.0) / 1000.0 - 1e-7);
-            merge_size(&base, &pasted, 0.0, &[])
+            size(&base, &pasted, 0.0)
         };
         assert_eq!(at(max).samples, max);
         assert!(at(max).fits());
         assert_eq!(at(max + 1.0).samples, max + 1.0);
         assert!(!at(max + 1.0).fits());
+        // The merge itself refuses, with the size.
+        let (base, pasted) = size_pair(1.0, 1e9);
+        assert!(!merge(&base, &[&pasted[0]], 0.0, 0).unwrap_err().fits());
         // Formula channels and discrete ones count too.
         let (base, pasted) = size_pair(1000.0, 0.099);
-        assert_eq!(merge_size(&base, &pasted, 0.0, &[0.0]).sample_bytes, 364.0);
+        assert_eq!(merge_size(&base, &[&pasted[0]], 0.0, 1).sample_bytes, 364.0);
     }
 
     /// #527: a damaged rate or time gives a refusal, not an overflow.
@@ -833,109 +1035,113 @@ mod tests {
         for (rate, end) in [(f64::INFINITY, 99.0), (1e12, 99.0), (1e300, 1e300), (1000.0, 1e300), (1e-9, 99e9)] {
             let (base, pasted) = size_pair(rate, end);
             for offset in [0.0, 1.0, -1.0] {
-                let size = merge_size(&base, &pasted, offset, &[]);
+                let size = size(&base, &pasted, offset);
                 assert!(!size.fits(), "{rate} {end} {offset}: {size:?}");
             }
         }
-        let (mut base, pasted) = size_pair(1000.0, 0.099);
+        // The record's own times are good whatever its rate says: they are what the merge takes, unless the pasted channel
+        // is quicker than they are.
+        let (mut base, mut pasted) = size_pair(1000.0, 0.099);
         base.analog[0].own_rate = f64::INFINITY;
-        assert_eq!(merge_size(&base, &pasted, 0.0, &[]).samples, f64::INFINITY);
+        assert_eq!(done(&base, &pasted, 0.0).osc.time, base.time);
+        pasted[0].times.iter_mut().for_each(|t| *t /= 2.0);
+        assert_eq!(size(&base, &pasted, 0.0).samples, f64::INFINITY);
     }
 
-    /// The later record padded at its front at its
-    /// own rate and shifted by −(1/R − |fmod(offset, 1/R)|); the span the
-    /// longest padded one; the count round(R·span) − 4; µs times.
+    /// The record's own samples stay; the pasted ones are resampled to them; the time outside a record is 0, off and marked
+    /// as missing, at the network frequency.
     #[test]
-    fn merge_pads_and_shifts_the_later_record() {
-        let mut cfg = String::from("S,D,1999\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1000,100\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
-        cfg.push('\n');
-        let dat: String = (0..100).map(|k| format!("{},{},{k}\n", k + 1, k * 1000)).collect();
-        let base = crate::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
-        let mut b_ch = base.analog[0].clone();
-        b_ch.samples = vec![5.0; 100];
-        let pasted = [Pasted { channel: Ok(b_ch), times: (0..100).map(|k| k as f64 / 1000.0).collect(), rate: 1000.0 }];
-        // 2.5 ms later: 3 zero samples in front, shift −0.5 ms; the span
-        // 0.102 s, so round(102) − 4 samples.
-        let m = merge(&base, &pasted, 0.0025);
-        assert_eq!(m.time.len(), 98);
-        assert!((m.analog[0].samples[10] - 10.0).abs() < 1e-9, "the base on the grid");
-        let b = &m.analog[1].samples;
-        assert_eq!(b[0], 0.0, "the padding");
-        assert!(b[1] < 0.0, "the fit runs across the zeros into the values");
-        assert!((b[4] - 5.0).abs() < 1e-9, "the pasted values from 3.5 ms");
-        // The merged record has one section, its grid's (#465): the nominal
-        // track covers the whole grid (it used to stop at the base's `end`).
-        let m = merge(&base, &pasted, 0.05);
-        assert_eq!(m.rate_segs, [(1000.0, m.time.len())]);
-        assert!(m.time.len() > 101);
-        assert_eq!((m.freq_track[100], m.freq_track[101], m.freq_track.len()), (50.0, 50.0, m.time.len()));
-        // Every merged analog channel gets its own frequency at the fit's
-        // source sample: its own vector, else the base record's track.
-        let mut own = pasted[0].clone();
-        if let Ok(a) = &mut own.channel {
+    fn a_merge_at_an_equal_rate() {
+        let (base, mut pasted) = size_pair(1000.0, 0.099);
+        if let Ok(a) = &mut pasted[0].channel {
+            a.samples = (0..100).map(|k| 5.0 + f64::from(k)).collect();
+        }
+        // 2.5 ms later: the pasted samples lie half way between the own ones.
+        let m = done(&base, &pasted, 0.0025);
+        assert_eq!((m.front, m.osc.time.len(), m.osc.rate_segs.clone()), (0.0, 103, vec![(1000.0, 103)]));
+        assert_eq!((&m.osc.time[..100], &m.osc.analog[0].samples[..100]), (&base.time[..], &base.analog[0].samples[..]));
+        let b = &m.osc.analog[1];
+        assert_eq!((b.samples[1], b.samples[2]), (0.0, 5.0), "before it, and the step it begins in");
+        assert!((3..102).all(|i| (b.samples[i] - (i as f64 + 2.5)).abs() < 1e-9), "{:?}", b.samples);
+        assert_eq!(b.samples[102], 104.0, "the step it ends in");
+        assert_eq!((set(&b.missing), set(&m.osc.analog[0].missing)), (vec![0, 1], vec![100, 101, 102]));
+        // 50 ms earlier: the track covers the added time too (#465).
+        let m = done(&base, &pasted, -0.05);
+        assert_eq!((m.osc.time.len(), m.osc.rate_segs.clone(), m.front), (150, vec![(1000.0, 150)], 0.05));
+        assert_eq!((m.osc.freq_track[0], m.osc.freq_track[149], m.osc.freq_track.len()), (50.0, 50.0, 150));
+        assert_eq!([0, 99].map(|k| m.place(&base.time, k)), [50, 149]);
+        // The pasted channel's own frequency: its own vector, the network's outside its record.
+        if let Ok(a) = &mut pasted[0].channel {
             a.own_freq = vec![50.5; 100];
         }
-        let m = merge(&base, &[own], 0.0025);
-        assert_eq!(m.analog[0].own_freq[50], 50.0, "the base channel: the record's track");
-        assert_eq!(m.analog[1].own_freq[50], 50.5, "the pasted one: its own");
-        // Front-padded with the base's nominal frequency.
-        assert_eq!(m.analog[1].own_freq[0], base.line_freq, "the padding reads f_nom");
-        // A digital channel's padding is off, whatever its own samples are.
+        let m = done(&base, &pasted, 0.05);
+        assert_eq!((m.osc.analog[1].own_freq[0], m.osc.analog[1].own_freq[100]), (50.0, 50.5));
+        assert!(m.osc.analog[0].own_freq.is_empty(), "the record's channel reads the record's");
+        // Revision 1991 has no mark for a missing sample.
+        let mut old = base.clone();
+        old.rev_year = 1991;
+        assert!(done(&old, &pasted, 0.05).osc.analog.iter().all(|a| a.missing.is_empty() && a.samples.len() == 150));
+        // A discrete channel is off outside its record, whatever its samples are.
         let dig = Pasted {
-            channel: Err(crate::comtrade::DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![true; 100], own_rate: 0.0 }),
-            times: (0..100).map(|k| k as f64 / 1000.0).collect(),
-            rate: 1000.0,
+            channel: Err(DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![true; 100], own_rate: 0.0 }),
+            ..pasted[0].clone()
         };
-        let m = merge(&base, &[dig], 0.0025);
-        let d = &m.digital.last().unwrap().samples;
-        assert!(!d[0] && d[10], "the front padding off, the samples on");
+        let d = done(&base, &[dig], 0.05).osc;
+        assert_eq!((set(&d.digital[0].samples), d.digital[0].own_rate), ((50..150).collect(), 1000.0));
+        // A pasted sample that is no number is none.
+        if let Ok(a) = &mut pasted[0].channel {
+            a.samples[7] = f64::NAN;
+        }
+        let m = done(&base, &pasted, 0.0);
+        assert_eq!((m.osc.analog[1].samples[7], set(&m.osc.analog[1].missing)), (0.0, vec![7]));
     }
 
-    /// #101: R, the front
-    /// pad and the step of the pads take each channel's own rate, else the
-    /// record's integer rate — not the first rate line.
+    /// Which grid: the rate of a channel is its own, else the record's; one up to half a percent higher is the same; a
+    /// quick stretch of a pasted channel counts by its times. The record keeps the rate typed in «Параметри файлу».
     #[test]
-    fn merge_takes_each_channels_own_rate_else_the_records_integer_rate() {
-        let cfg = String::from(
-            "S,D,1999\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1250,100\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n",
-        );
-        let dat: String = (0..100).map(|k| format!("{},{},{k}\n", k + 1, k * 800)).collect();
-        let mut base = crate::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
-        let mut ch = base.analog[0].clone();
-        ch.samples = vec![5.0; 100];
-        let times: Vec<f64> = (0..100).map(|k| k as f64 * 0.0008).collect();
-        let pasted = |rate: f64| [Pasted { channel: Ok(ch.clone()), times: times.clone(), rate }];
-        // The record's rate changed in «Параметри файлу» (the integer rate only):
-        // the channels without an own rate follow it.
-        assert_eq!(base.sample_rate, 1250.0);
+    fn a_higher_rate_is_one_that_would_lose_samples() {
+        let (mut base, pasted) = size_pair(1000.0, 0.099);
+        let kept = |base: &Oscillogram, p: &Pasted| merge(base, &[p], 0.0, 0).unwrap().osc.time.starts_with(&base.time);
+        assert!(kept(&base, &pasted[0]));
+        let at = |rate: f64, step: f64, n: usize| Pasted { times: (0..n).map(|k| k as f64 * step).collect(), rate, channel: pasted[0].channel.clone().map(|a| AnalogChannel { samples: vec![1.0; n], ..a }) };
+        assert!(kept(&base, &at(1004.0, 1.0 / 1004.0, 100)), "a drifting clock");
+        assert!(!kept(&base, &at(1050.0, 1.0 / 1050.0, 100)));
+        assert!(kept(&base, &at(0.0, 0.01, 10)), "a slow record has no rate");
+        assert!(!kept(&base, &at(0.0, 0.0005, 100)), "a quick one without a rate line");
+        assert!(!kept(&base, &at(1000.0, 0.0005, 100)), "a rate that is not that of its times");
+        // The same quick section at the same time and at another one.
+        let sections = |shift: usize| -> Vec<f64> {
+            let mut t = vec![0.0];
+            t.extend((0..499).scan(0.0, |t, k| {
+                *t += if (100 + shift..300 + shift).contains(&k) { 0.00025 } else { 0.001 };
+                Some(*t)
+            }));
+            t
+        };
+        let mut two = base.clone();
+        two.time = sections(0);
+        two.analog[0].samples = vec![1.0; 500];
+        (two.rate_segs, two.rate_r) = (vec![(1000.0, 101), (4000.0, 301), (1000.0, 500)], 2400.0);
+        let p = |shift: usize| Pasted { times: sections(shift), ..at(2400.0, 0.001, 500) };
+        assert!(kept(&two, &p(0)));
+        assert_eq!(merge(&two, &[&p(100)], 0.0, 0).unwrap().osc.sample_rate, 4000.0);
+        // The rate typed for the record.
         base.set_rate_r(1450.0);
-        let m = merge(&base, &pasted(1250.0), 0.0);
-        assert_eq!(m.sample_rate, 1450.0, "R from the integer rate");
-        assert_eq!(m.rate_r, 1450.0);
-        // A channel with an own rate keeps it, whatever the record says; the
-        // highest of the channels rules.
-        base.analog[0].own_rate = 1250.0;
-        let m = merge(&base, &pasted(1250.0), 0.0);
-        assert_eq!(m.sample_rate, 1250.0);
-        assert!(m.analog.iter().all(|c| c.own_rate == 1250.0));
-        // A formula channel without an own rate counts at the record's rate.
-        let m = merge_with(&base, &pasted(1250.0), 0.0, &[0.0]);
-        assert_eq!(m.sample_rate, 1450.0);
-        // The front pad is ceil(rate·|offset|) at the channel's own rate.
-        base.set_rate_r(1450.0);
-        base.analog[0].own_rate = 900.0;
-        let m = merge(&base, &pasted(1250.0), -0.0125);
-        // The base is the later one: ceil(900·0.0125) = 12 zero samples in
-        // front, each 1/900 s apart; the grid at 1250 Hz.
-        let b = &m.analog[0].samples;
-        assert_eq!(b.len(), m.time.len());
-        assert!(b.iter().take(2).all(|v| v.abs() < 1e-9), "padding at the start");
-        let lead = b.iter().take_while(|v| v.abs() < 1e-9).count();
-        assert!((15..=17).contains(&lead), "12 samples at 1/900 s are 13.3 ms, 16.7 grid samples: {lead}");
-        // Digital channels carry the rate too.
-        let mut d = base.clone();
-        d.digital.push(crate::comtrade::DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![false; 100], own_rate: 0.0 });
-        let m = merge(&d, &pasted(1250.0), 0.0);
-        assert_eq!(m.digital[0].own_rate, m.sample_rate);
+        let m = merge(&base, &[&pasted[0]], 0.0, 0).unwrap();
+        assert_eq!((m.osc.rate_r, m.osc.sample_rate, m.own_rate), (1450.0, 1000.0, 1450.0));
+        assert!(m.osc.analog.iter().all(|c| c.own_rate == 1450.0));
+        // A channel with a rate of its own from a merge before keeps it, and the pasted one gets it.
+        base.analog[0].own_rate = 1000.0;
+        let m = merge(&base, &[&pasted[0]], 0.0, 0).unwrap();
+        assert!(m.osc.analog.iter().all(|c| c.own_rate == 1000.0));
+    }
+
+    /// A place on another grid: the nearest in time, the same one among samples of one time, the ends for a moment outside.
+    #[test]
+    fn a_place_is_a_moment() {
+        let (a, b) = ([0.0, 0.001, 0.001, 0.002], [0.0, 0.01, 0.011, 0.011, 0.012]);
+        assert_eq!([0, 1, 2, 3, 9].map(|k| place_in(&a, 0.0, &b, 0.01, k)), [1, 2, 3, 4, 4]);
+        assert_eq!([0, 1, 2, 3, 4].map(|k| place_in(&b, 0.01, &a, 0.0, k)), [0, 0, 1, 2, 3]);
+        assert_eq!(place_in(&[], 0.0, &b, 0.0, 3), 0);
     }
 }

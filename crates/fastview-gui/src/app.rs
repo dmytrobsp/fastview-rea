@@ -4464,21 +4464,20 @@ mod tests {
         assert!(d.chans[3].group.is_some() && d.chans[3].group == d.chans[4].group);
     }
 
-    /// «Об’єднати» takes each channel's own rate, else the record's integer
-    /// rate, for R and the pads (#101):
-    /// a record whose rate was changed in «Параметри файлу» before the merge
-    /// merges at the new one; a second merge after a rate change keeps the
-    /// channels' own rate.
+    /// «Об’єднати» gives the channels the record's integer rate as their own, else the one they have (#101): a record
+    /// whose rate was changed in «Параметри файлу» before the merge gives the new one; a second merge after a rate
+    /// change keeps the channels' own rate. The samples stay at their times (#578).
     #[test]
     fn a_merge_after_a_rate_change_takes_the_records_integer_rate_then_the_own_rates() {
         let mut app = demo_record_app();
+        let time = app.docs[0].osc.time.clone();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
         app.paste_channels_for_merge();
         app.merge_records();
         let d = &app.docs[0];
-        assert_eq!(d.osc.sample_rate, 2450.0, "R from the record's integer rate, not the first rate line");
+        assert_eq!((d.osc.rate_r, &d.osc.time), (2450.0, &time), "the record's integer rate, not the first rate line");
         assert!(d.osc.analog.iter().all(|c| c.own_rate == 2450.0));
         // Another rate change, then another merge: the channels keep theirs.
         assert_eq!(app.apply_file_rate(0, "1250"), Ok(()));
@@ -4487,7 +4486,7 @@ mod tests {
         app.paste_channels_for_merge();
         app.merge_records();
         let d = &app.docs[0];
-        assert_eq!(d.osc.sample_rate, 2450.0, "the own rates, not the record's new 1250");
+        assert_eq!((d.osc.rate_r, &d.osc.time), (1250.0, &time), "the record keeps its rate");
         assert!(d.osc.analog.iter().all(|c| c.own_rate == 2450.0));
     }
 
@@ -4527,7 +4526,7 @@ mod tests {
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
-        assert_eq!(n, 475, "the merged grid");
+        assert_eq!(n, 480, "the record's samples");
         let limits = crate::diagram_ui::FreqLimits::of(n, r, f);
         assert_eq!((limits.periods, limits.harmonics(1), limits.harmonics(9)), (9, 24, 216));
     }
