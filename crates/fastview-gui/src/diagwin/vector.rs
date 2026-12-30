@@ -19,7 +19,7 @@ use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Stroke, Vec2};
 /// 1.5, 0.35), so a fifth of it is a whole number there and each circle's value has two digits at most, 120 for one three.
 const RINGS: usize = 5;
 /// The room beside the scales' texts in their frame, over and under them, and a row of them.
-const SCALE_PAD: Vec2 = vec2(10.0, 5.0);
+const SCALE_PAD: Vec2 = vec2(8.0, 5.0);
 const SCALE_ROW: f32 = 18.0;
 
 /// A circle that would be smaller with its angle labels gives them up.

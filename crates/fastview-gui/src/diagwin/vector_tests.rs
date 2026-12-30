@@ -541,6 +541,8 @@ fn the_scales_frame_keeps_its_width() {
         r.app.docs[0].main_cursor = 399;
         let was = frames(&mut r);
         assert!(r.has("U макс 0.0 В"));
+        // As in the layout: in a pane of the usual width two columns of names have room beside the frame.
+        assert!(size.x != 360.0 || size.y < 600.0 || (was[1].top() == was[0].top() && was[1].right() < was[0].left()), "{was:?}");
         r.app.docs[0].main_cursor = 401;
         assert_eq!(frames(&mut r), was, "{size:?}");
         assert!(r.texts().iter().any(|t| t.0.starts_with("U макс 1") && t.0.ends_with(".0 кВ")), "{:?}", r.texts());

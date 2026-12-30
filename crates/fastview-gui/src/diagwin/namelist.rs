@@ -19,6 +19,8 @@ use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Stroke, Vec2};
 /// The room between the list, or the scales' frame, and the edges of the vector diagram; of a plane.
 pub(crate) const MARGIN: f32 = 12.0;
 pub(crate) const PLANE_MARGIN: f32 = 10.0;
+/// The room between the list and the scales' frame.
+const APART: f32 = 6.0;
 /// The list's room at its left and right, over the first and under the last row, the room after a name, between the two
 /// groups beside and under each other, and beside the slider.
 const PAD: f32 = 10.0;
@@ -243,7 +245,7 @@ pub(crate) fn plan(need: &Need, before: Option<&Plan>) -> Plan {
                 let stay = stays(&grid, upper);
                 // Another than the one there is needs a little more room than it takes.
                 let more = if was.is_some() && stay == 0.0 { s(STAY_WORTH) } else { 0.0 };
-                if !inner.expand(0.5).contains_rect(rect.expand2(vec2(more, more) / 2.0).translate(vec2(more, if upper { more } else { -more }) / 2.0)) || scales.is_some_and(|q| q.expand(s(8.0) + more).intersects(rect)) {
+                if !inner.expand(0.5).contains_rect(rect.expand2(vec2(more, more) / 2.0).translate(vec2(more, if upper { more } else { -more }) / 2.0)) || scales.is_some_and(|q| q.expand(s(APART) + more).intersects(rect)) {
                     continue;
                 }
                 let size = largest(need, area, &taken(Some(rect)));
