@@ -99,9 +99,11 @@ pub struct DiagramInst {
     /// A circle / differential diagram's characteristics (none for the vector and frequency diagrams).
     pub chars: Option<PlaneChars>,
     /// The parameter whose edit is open in its characteristics' grid, as last drawn, and whether this pass drew the grid
-    /// ([`crate::app::App::commit_left_edits`]).
+    /// ([`crate::app::App::leave_undrawn_chars`]).
     pub char_edit: Option<crate::diagwin::chars::OpenEdit>,
     pub chars_drawn: bool,
+    /// The open list of the characteristics' blocks.
+    pub block_list: Option<crate::popmenu::PopMenu>,
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
     /// record's own).
     pub chans: HashMap<u64, ChanChoice>,
@@ -123,7 +125,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
     }
 }
 

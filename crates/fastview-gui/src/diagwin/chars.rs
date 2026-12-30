@@ -103,15 +103,15 @@ impl App {
     /// The property grid of plane `p`: the block's drop-down, then the characteristics and their parameters.
     fn chars_grid(&mut self, ui: &mut egui::Ui, p: PaneId, area: Rect, at: &Parts, sizes: GridLook) {
         // The rows' state by the diagram's own grid: a renumbered diagram keeps it (#426).
-        let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes);
+        let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes, self.insts[p].block_list.is_some());
         let prev = self.plane(p).block_idx;
         let names: Vec<String> = self.plane(p).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
-        let hit = grid.choice(ui, at.block, &tr("pane-block-type"), Choice { names: &names, current: prev, text: &mut self.plane_mut(p).block_text });
-        if let Some(b) = self.block_list(ui, p, at.block, hit.open, &grid, &names) {
+        let clicked = grid.choice(ui, at.block, &tr("pane-block-type"), Choice { names: &names, current: prev, text: &mut self.plane_mut(p).block_text });
+        if let Some(b) = self.block_list(ui, p, at.block, &mut grid, &names) {
             self.plane_mut(p).block_idx = b;
         }
         // A click on a check box or the drop-down marks the document modified.
-        let mut touched = hit.clicked;
+        let mut touched = clicked;
         if self.plane(p).block_idx != prev {
             self.plane_mut(p).selected_char = None;
             // The rebuild evaluates, then saves.
@@ -185,7 +185,7 @@ impl App {
         // its text (stepped to another block's name, Enter, a click and ↓ give the next one's).
         if self.plane(p).block_idx != prev {
             self.plane_mut(p).block_text = None;
-        } else if hit.clicked {
+        } else if clicked {
             self.save_block(p);
         }
         // A parameter commit re-evaluates, then the block is
@@ -198,14 +198,16 @@ impl App {
         }
     }
 
-    /// An edit left open by a grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) is
-    /// committed, as when the focus leaves it: else its text would show later with the zone of the old one.
-    pub(crate) fn commit_left_edits(&mut self) {
+    /// A grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) leaves nothing open: its
+    /// block's list closes, and its edit is committed, as when the focus leaves it: else its text would show later with
+    /// the zone of the old one.
+    pub(crate) fn leave_undrawn_chars(&mut self) {
         let doc = self.active_doc().map(|d| d.serial);
         for p in self.plane_panes() {
             if std::mem::take(&mut self.insts[p].chars_drawn) {
                 continue;
             }
+            self.insts[p].block_list = None;
             let Some(e) = self.insts[p].char_edit.take().filter(|e| e.doc == doc) else { continue };
             let c = self.plane(p);
             let now = c.chars.get(&(e.block, e.characteristic)).and_then(|s| s.settings.get(&e.param));
@@ -216,27 +218,25 @@ impl App {
         }
     }
 
-    /// The list of the blocks under the drop-down at `button`, while it is `open`: the block picked in it.
-    fn block_list(&mut self, ui: &egui::Ui, p: PaneId, button: Rect, open: bool, grid: &PropertyGrid, names: &[String]) -> Option<usize> {
-        let id = egui::Id::new(("fv_block_list", self.insts[p].uid));
-        if !open || self.slots.modal_up {
-            if open {
-                grid.close_list(ui);
-            }
-            ui.data_mut(|d| d.remove::<PopMenu>(id));
+    /// The list of the blocks under the drop-down at `button`, while it is open: the block picked in it.
+    fn block_list(&mut self, ui: &egui::Ui, p: PaneId, button: Rect, grid: &mut PropertyGrid, names: &[String]) -> Option<usize> {
+        let menu = self.insts[p].block_list.take();
+        if !grid.list_open() || self.slots.modal_up {
+            grid.close_list();
             return None;
         }
         let current = self.plane(p).block_idx;
-        let mut menu = ui.data(|d| d.get_temp::<PopMenu>(id)).unwrap_or_else(|| {
+        let mut menu = menu.unwrap_or_else(|| {
             // The keys start from the block there is.
             PopMenu { hot: Some(current), ..PopMenu::new(self.insts[p].uid, button.left_bottom()) }
         });
         let rows = names.iter().enumerate().map(|(k, n)| Row::words(n.clone(), Mark::Radio(k == current), Sample::None, k)).collect();
         let out = droplist::show(ui.ctx(), "fv_block_list", &mut menu, button, &List { fixed: Vec::new(), rows, stay: false });
-        ui.data_mut(|d| d.insert_temp(id, menu));
         if out.close {
-            grid.close_list(ui);
+            grid.close_list();
             ui.ctx().request_repaint();
+        } else {
+            self.insts[p].block_list = Some(menu);
         }
         self.diag.menu_eat |= out.eat;
         out.chosen

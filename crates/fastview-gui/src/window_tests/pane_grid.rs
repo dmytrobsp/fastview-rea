@@ -160,7 +160,7 @@ fn a_right_click_on_the_characteristics_opens_nothing() {
         w.press(egui::PointerButton::Secondary, at, at);
         w.idle(2);
         assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none(), "{at:?}");
-        assert!(!w.ctx.data(|d| d.get_temp::<bool>(crate::widgets::property_grid::grid_id(w.app.insts[C].uid).with("fv_grid_type_list"))).unwrap_or(false), "{at:?}: no list");
+        assert!(w.app.insts[C].block_list.is_none(), "{at:?}: no list");
     }
 }
 
@@ -172,7 +172,7 @@ fn the_drop_down_picks_a_block() {
     let names: Vec<String> = w.app.plane(C).library.blocks.iter().map(|b| app::block_label(&b.name)).collect();
     let at = block(&w).center();
     let area = |w: &Win| w.ctx.memory(|m| m.area_rect(crate::popmenu::area_id("fv_block_list", w.app.insts[C].uid)));
-    let open = |w: &Win| w.ctx.data(|d| d.get_temp::<bool>(crate::widgets::property_grid::grid_id(w.app.insts[C].uid).with("fv_grid_type_list"))).unwrap_or(false);
+    let open = |w: &Win| w.app.insts[C].block_list.is_some();
     w.press(Primary, at, at);
     assert!(open(&w));
     let list = area(&w).expect("the list");
@@ -410,6 +410,28 @@ fn an_edit_is_committed_when_the_panel_vanishes() {
         w.idle(2);
         assert!(w.app.geo.pane_grid.is_empty(), "no room");
         assert_eq!((w.app.docs[0].set.modified, w.app.docs[0].set.tree != tree), (typed, typed));
+    }
+}
+
+/// The list of the blocks closes with the panel that vanishes, and is closed when the panel is back.
+#[test]
+fn the_blocks_list_closes_with_the_panel() {
+    let mut w = narrow();
+    let at = block(&w).center();
+    for hide in [true, false] {
+        w.press(Primary, at, at);
+        assert!(w.app.insts[C].block_list.is_some());
+        if hide {
+            w.size = Vec2::new(600.0, 860.0);
+        } else {
+            w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+        }
+        w.idle(2);
+        assert!(w.app.geo.pane_grid.is_empty());
+        w.size = Vec2::new(1320.0, 860.0);
+        w.app.dispatch(app::Command::ActivatePane(C));
+        w.idle(3);
+        assert!(!w.app.geo.pane_grid.is_empty() && w.app.insts[C].block_list.is_none(), "hidden for room: {hide}");
     }
 }
 

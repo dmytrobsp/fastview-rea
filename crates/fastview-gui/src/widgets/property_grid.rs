@@ -123,14 +123,6 @@ pub(crate) struct Choice<'a> {
     pub text: &'a mut Option<String>,
 }
 
-/// What the pass did to the drop-down.
-pub(crate) struct ChoiceHit {
-    /// It was clicked.
-    pub clicked: bool,
-    /// Its list is open: the caller shows it ([`PropertyGrid::close_list`] when it closes).
-    pub open: bool,
-}
-
 /// The rows of one pass. The selected row is filled `CHECKED` with the focus, `SUNKEN` without; the drop-down, a row like
 /// the others for the keys, has an `ACCENT` outline.
 ///
@@ -144,7 +136,8 @@ pub(crate) struct PropertyGrid {
     sel_id: egui::Id,
     focus_id: egui::Id,
     type_edit_id: egui::Id,
-    list_id: egui::Id,
+    /// The drop-down's list is open.
+    list: bool,
     look: GridLook,
     /// The selected row as the pass began, and the one this pass selects.
     selected: egui::Id,
@@ -157,7 +150,8 @@ pub(crate) struct PropertyGrid {
 }
 
 impl PropertyGrid {
-    pub(crate) fn begin(ui: &egui::Ui, key: u64, look: GridLook) -> PropertyGrid {
+    /// `list`: the drop-down's list is open, as the last pass left it (the owner keeps it, so that it can close it).
+    pub(crate) fn begin(ui: &egui::Ui, key: u64, look: GridLook, list: bool) -> PropertyGrid {
         let gid = grid_id(key);
         let sel_id = gid.with("fv_grid_sel");
         let focus_id = gid.with("fv_grid_focus");
@@ -168,7 +162,7 @@ impl PropertyGrid {
             sel_id,
             focus_id,
             type_edit_id,
-            list_id: gid.with("fv_grid_type_list"),
+            list,
             look,
             // At first the choice row.
             selected: ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type")),
@@ -180,16 +174,16 @@ impl PropertyGrid {
     }
 
     /// The drop-down at `r`: its text, a click opens and closes its list. `name`: what is chosen, its tooltip's title.
-    pub(crate) fn choice(&mut self, ui: &egui::Ui, r: Rect, name: &str, choice: Choice) -> ChoiceHit {
+    /// Whether it was clicked.
+    pub(crate) fn choice(&mut self, ui: &egui::Ui, r: Rect, name: &str, choice: Choice) -> bool {
         let key = self.sel_id.with("type");
         self.order.push((key, GridRow::Choice));
         let resp = ui.interact(r, self.gid.with("fv_grid_type_value"), egui::Sense::click());
         if resp.clicked() {
             self.select = Some(key);
-            let open = !self.list_open(ui);
-            ui.data_mut(|d| d.insert_temp(self.list_id, open));
+            self.list = !self.list;
         }
-        let open = self.list_open(ui);
+        let open = self.list;
         let state = if open || resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
         let (p, pal) = (ui.painter(), theme::palette());
         button_face(p, r, &pal, state, false);
@@ -210,16 +204,17 @@ impl PropertyGrid {
         if !open {
             crate::tips::button_tip(ui, &resp, name, &shown);
         }
-        ChoiceHit { clicked: resp.clicked(), open }
+        resp.clicked()
     }
 
-    fn list_open(&self, ui: &egui::Ui) -> bool {
-        ui.data(|d| d.get_temp::<bool>(self.list_id).unwrap_or(false))
+    /// The drop-down's list is open: the owner shows it ([`Self::close_list`] when it closes).
+    pub(crate) fn list_open(&self) -> bool {
+        self.list
     }
 
     /// The drop-down's list has closed.
-    pub(crate) fn close_list(&self, ui: &egui::Ui) {
-        ui.data_mut(|d| d.insert_temp(self.list_id, false));
+    pub(crate) fn close_list(&mut self) {
+        self.list = false;
     }
 
     /// The window of the rows in `area`, scrolled by whole rows: the wheel (three rows a notch), the slider at its right
@@ -401,7 +396,7 @@ impl PropertyGrid {
     /// text row F4 or Enter opens its edit, a typed character opens it
     /// with that character in place of the text.
     pub(crate) fn keys(&mut self, ui: &egui::Ui, blocked: bool, choice: Choice) -> Option<GridKey> {
-        let editing = ui.memory(|m| m.focused().is_some() || m.any_popup_open()) || self.list_open(ui);
+        let editing = ui.memory(|m| m.focused().is_some() || m.any_popup_open()) || self.list;
         if !self.focused || editing || blocked {
             return None;
         }
@@ -503,7 +498,7 @@ impl PropertyGrid {
         // The grid has the focus after a press inside it (or on its list), until one outside.
         // A press ends the choice's in-place edit, its text kept.
         if let Some(q) = ui.input(|i| i.pointer.any_pressed().then_some(i.pointer.interact_pos()).flatten()) {
-            let on = self.list_open(ui) || area.contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id());
+            let on = self.list || area.contains(q) && ui.ctx().layer_id_at(q) == Some(ui.layer_id());
             ui.data_mut(|d| d.insert_temp(self.focus_id, on));
             ui.data_mut(|d| d.remove::<Option<String>>(self.type_edit_id));
         }

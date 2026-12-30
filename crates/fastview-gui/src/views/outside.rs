@@ -1341,7 +1341,7 @@ impl App {
         self.outside.lists.push(mine);
     }
 
-    /// The pane menu and the diagram menu of the windows of groups `heads` close.
+    /// The pane menu, the diagram menu and the lists of blocks of the windows of groups `heads` close.
     fn outside_close_menus(&mut self, heads: &[PaneId]) {
         let in_group = |app: &App, p: PaneId| app.dock.docks.ids().any(|u| u == p) && heads.contains(&app.dock.docks.host(p));
         if self.dock.pane_menu.is_some_and(|m| in_group(self, m.0)) {
@@ -1349,6 +1349,9 @@ impl App {
         }
         if self.diag.menu.is_some_and(|m| in_group(self, m.pane)) {
             self.diag.menu = None;
+        }
+        for p in self.dock.docks.ids().filter(|&p| in_group(self, p)).collect::<Vec<_>>() {
+            self.insts[p].block_list = None;
         }
     }
 
@@ -3282,6 +3285,30 @@ mod tests {
         w.stand_in(PaneId::VECTOR).3.events.push(egui::ViewportEvent::Close);
         w.idle(2);
         assert!(!w.app.panes.visible(PaneId::VECTOR));
+    }
+
+    /// The list of the characteristics' blocks closes as a menu does: when its window loses the focus, and when it goes.
+    #[test]
+    fn the_blocks_list_closes_with_its_windows_focus() {
+        for lost in [true, false] {
+            let mut w = W::new(true, true);
+            w.double_click_caption(PaneId::VECTOR);
+            w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+            w.idle(2);
+            let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
+            let at = crate::diagwin::chars::places(grid, true, 0).0.center();
+            w.child(vec![egui::Event::PointerMoved(at)]);
+            w.child(vec![event::primary(at, true), event::primary(at, false)]);
+            w.child(vec![]);
+            assert!(w.app.insts[PaneId::CIRCLE].block_list.is_some(), "open");
+            if lost {
+                w.stand_in(PaneId::VECTOR).3.focused = Some(false);
+            } else {
+                w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
+            }
+            w.idle(1);
+            assert!(w.app.insts[PaneId::CIRCLE].block_list.is_none(), "focus lost: {lost}");
+        }
     }
 
     /// A menu open in an outside window closes when the window goes (docked back by its title bar, which egui
