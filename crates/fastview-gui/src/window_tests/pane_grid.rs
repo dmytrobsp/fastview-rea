@@ -221,6 +221,8 @@ fn a_picked_block_leaves_the_grid_its_keys() {
         }
         w.idle(2);
         assert_eq!((w.app.plane(C).block_idx, w.app.insts[C].block_list.is_some()), (1, false), "{at_once}");
+        // (A new block comes with its first characteristic chosen.)
+        w.app.plane_mut(C).selected_char = None;
         w.key(egui::Key::ArrowDown);
         assert_eq!(w.app.plane(C).selected_char, Some(0), "at once: {at_once}");
         // Opened again and left by a press on the plane.
