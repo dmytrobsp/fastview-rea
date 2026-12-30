@@ -541,8 +541,6 @@ fn the_scales_frame_keeps_its_width() {
         r.app.docs[0].main_cursor = 399;
         let was = frames(&mut r);
         assert!(r.has("U макс 0.0 В"));
-        // As in the layout: in a pane of the usual width two columns of names have room beside the frame.
-        assert!(size.x != 360.0 || size.y < 600.0 || (was[1].top() == was[0].top() && was[1].right() < was[0].left()), "{was:?}");
         r.app.docs[0].main_cursor = 401;
         assert_eq!(frames(&mut r), was, "{size:?}");
         assert!(r.texts().iter().any(|t| t.0.starts_with("U макс 1") && t.0.ends_with(".0 кВ")), "{:?}", r.texts());
@@ -575,4 +573,22 @@ fn the_names_at_the_arrows_keep_off_the_scales() {
         }
     }
     assert!(near > 0, "none came near");
+}
+
+/// As in the layout: in a pane of the usual width two columns of names have room beside the frame of the scales, at 100 % and
+/// at 165 %, in both languages.
+#[test]
+fn two_columns_of_names_stand_beside_the_scales() {
+    for lang in ["uk", "en"] {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language(lang));
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut r = docked(vec2(360.0, 610.0) * crate::dpi::k(), 10, 10);
+            (r.app.insts[P].opts.vec_show_values, r.app.insts[P].opts.vec_names) = (false, false);
+            let at = frames(&mut r);
+            crate::dpi::set(96);
+            assert!(at.len() == 2 && at[1].top() == at[0].top() && at[1].right() < at[0].left(), "{lang} {dpi}: {at:?}");
+        }
+    }
 }

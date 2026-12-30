@@ -245,7 +245,7 @@ pub(crate) fn plan(need: &Need, before: Option<&Plan>) -> Plan {
                 let stay = stays(&grid, upper);
                 // Another than the one there is needs a little more room than it takes.
                 let more = if was.is_some() && stay == 0.0 { s(STAY_WORTH) } else { 0.0 };
-                if !inner.expand(0.5).contains_rect(rect.expand2(vec2(more, more) / 2.0).translate(vec2(more, if upper { more } else { -more }) / 2.0)) || scales.is_some_and(|q| q.expand(s(APART) + more).intersects(rect)) {
+                if !inner.expand(0.5).contains_rect(rect.expand2(vec2(more, more) / 2.0).translate(vec2(more, if upper { more } else { -more }) / 2.0)) || scales.is_some_and(|q| q.expand(s(APART) + more - 0.5).intersects(rect)) {
                     continue;
                 }
                 let size = largest(need, area, &taken(Some(rect)));
