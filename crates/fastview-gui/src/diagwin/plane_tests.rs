@@ -724,38 +724,50 @@ fn seen(app: &App, p: PaneId) -> [f64; 4] {
 }
 
 /// Copying or printing a zoomed plane leaves its window as it is, though the picture, as large as the whole window, is
-/// larger than the plane; and the picture is zoomed as the window: the same place in its middle, about as much round it.
+/// larger than the plane. The picture shows all that the window shows, about the same middle, and more round it: of a
+/// view of the wheel and of one a rectangle left, docked and in a window of its own, whose picture has the table below.
 #[test]
-fn a_copied_picture_leaves_the_window_zoomed_and_is_zoomed_as_it() {
+fn a_copied_picture_leaves_the_window_zoomed_and_shows_all_of_it() {
     let _g = crate::i18n::isolate();
-    for size in [vec2(480.0, 690.0), vec2(540.0, 690.0), vec2(560.0, 760.0), vec2(700.0, 690.0), OWN] {
-        let mut r = docked(CIRCLE, chans(3, 0, 0), size);
-        r.app.diag.chars_shown = true;
-        r.idle(2);
-        for _ in 0..8 {
-            r.app.diag_cmd(CIRCLE, DiagCmd::Zoom(true));
-            r.idle(1);
+    let docked_at = |w: f32| (vec2(w, 690.0), false);
+    for p in [CIRCLE, DIFF] {
+        for (size, own) in [docked_at(540.0), docked_at(600.0), docked_at(660.0), (OWN, true)] {
+            for steps in 0..=3 {
+                let mut r = if own { window(p, chans(3, 0, 3)) } else { docked(p, chans(3, 0, 3), size) };
+                r.app.diag.chars_shown = true;
+                r.app.insts[p].opts.diff_values = true;
+                r.idle(2);
+                if steps == 0 {
+                    // A rectangle's view.
+                    let c = r.app.insts[p].geom.and_then(|g| g.map).unwrap().frame.center();
+                    r.frame(vec![Event::PointerMoved(c)]);
+                    r.frame(vec![event::button(c, PointerButton::Secondary, true)]);
+                    r.frame(vec![Event::PointerMoved(c + vec2(60.0, 45.0))]);
+                    r.frame(vec![event::button(c + vec2(60.0, 45.0), PointerButton::Secondary, false)]);
+                }
+                for _ in 0..steps {
+                    r.app.diag_cmd(p, DiagCmd::Zoom(true));
+                    r.idle(1);
+                }
+                r.app.diag_cmd(p, DiagCmd::Pan(true, -2));
+                r.idle(2);
+                let (before, w) = (r.view(), seen(&r.app, p));
+                let what = format!("{p:?} {size:?}, {steps} steps, {before:?}");
+                assert!(before.z > 1.0 && before.fit.is_some() == (steps == 0), "{what}");
+                r.app.diagram_picture(p).expect("the picture");
+                assert_eq!(r.view(), before, "{what}: the copied picture");
+                let content = r.app.insts[p].content.unwrap().size();
+                let (c, _) = page(&mut r.app, p, content);
+                // The page's edges are written to three digits of a cell.
+                let slack = 0.02 * r.app.insts[p].geom.and_then(|g| g.map).unwrap().upc[0];
+                assert!((0..2).all(|k| c[k] <= w[k] + slack && c[k + 2] >= w[k + 2] - slack), "{what}: {c:?} does not hold {w:?}");
+                assert!((0..2).all(|k| ((c[k] + c[k + 2]) - (w[k] + w[k + 2])).abs() <= 2.0 * slack), "{what}: the middle of {c:?}, of {w:?}");
+                // A print too leaves the view.
+                let _ = crate::diagram_ui::with_print_scale(Some(3.0), None, || page(&mut r.app, p, content));
+                r.idle(2);
+                assert_eq!(r.view(), before, "{what}: printed and painted again");
+            }
         }
-        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2));
-        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(false, 4));
-        r.idle(1);
-        let (before, window) = (r.view(), seen(&r.app, CIRCLE));
-        assert!(before.z > 1.0, "{size:?}: {before:?}");
-        r.app.diagram_picture(CIRCLE).expect("the picture");
-        assert_eq!(r.view(), before, "{size:?}: the copied picture");
-        let content = r.app.insts[CIRCLE].content.unwrap().size();
-        let (picture, _) = page(&mut r.app, CIRCLE, content);
-        assert_eq!(r.view(), before, "{size:?}: the page");
-        let cell = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().upc[0];
-        for k in 0..2 {
-            let (a, b) = ((window[k] + window[k + 2]) / 2.0, (picture[k] + picture[k + 2]) / 2.0);
-            assert!((a - b).abs() <= 1.5 * cell, "{size:?} axis {k}: the middle {b} of {picture:?}, the window's {a} of {window:?}");
-        }
-        let least = |v: [f64; 4]| (v[2] - v[0]).min(v[3] - v[1]);
-        let ratio = least(picture) / least(window);
-        assert!((0.5..=2.0).contains(&ratio), "{size:?}: {picture:?} of {window:?}");
-        r.idle(2);
-        assert_eq!(r.view(), before, "{size:?}: painted again");
     }
 }
 
@@ -897,7 +909,7 @@ fn plane_page_dump() {
         std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     };
     for (p, name) in [(CIRCLE, "circle-zoomed"), (DIFF, "diff")] {
-        let mut r = docked(p, chans(3, 0, 3), vec2(700.0, 690.0));
+        let mut r = docked(p, chans(3, 0, 3), vec2(540.0, 690.0));
         r.app.diag.chars_shown = true;
         r.app.print.fonts = crate::app_fonts();
         r.idle(2);
@@ -905,6 +917,11 @@ fn plane_page_dump() {
             r.app.diag_cmd(p, DiagCmd::Zoom(true));
             r.idle(1);
         }
+        let fonts = crate::app_fonts();
+        let window = crate::raster::render_input(r.size, 1.0, Some(&fonts), vec![vec![]; 3], |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| r.app.plane_pane(ui, p));
+        });
+        save(&format!("copied-from-{name}"), window);
         save(&format!("copied-{name}"), r.app.diagram_picture(p).expect("the picture"));
         use crate::printout::{Device, PageKind, PageSetup};
         r.app.docs[0].print_ticks = [true; 5];

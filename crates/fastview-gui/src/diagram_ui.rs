@@ -1993,9 +1993,17 @@ impl App {
             view.keep_quadrant(rect.width() as i32, rect.height() as i32);
             return view;
         }
+        // A copied picture of a zoomed plane has the window's units per cell and so shows all the window does and more
+        // round it; where its grid is the smaller one, as many more units a cell as that takes.
+        let live = self.insts[pane].geom.and_then(|g| g.map);
+        if let (true, Some(m)) = (print_s().is_none() && view.z > 1.0, live) {
+            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, 1.0);
+            let of = |window: f32, half: i32| f64::from(window / (2.0 * sc.cell_pt)) / f64::from(half.max(1));
+            return view.at_scale(m.upc, of(m.frame.width(), sc.half_cells.0).max(of(m.frame.height(), sc.half_cells.1)).max(1.0));
+        }
         let k = dg::zoom_scale(max);
         let page = view.scale(rect.width() as i32, rect.height() as i32, max, print_s().unwrap_or(1.0)).upc[k];
-        let window = self.insts[pane].geom.and_then(|g| g.map).map_or(0.0, |m| m.upc[k]);
+        let window = live.map_or(0.0, |m| m.upc[k]);
         if view.fit.is_none() && page > 0.0 && window > 0.0 {
             let to = |o: i32| (f64::from(o) * window / page).round() as i32;
             (view.ox, view.oy) = (to(view.ox), to(view.oy));
