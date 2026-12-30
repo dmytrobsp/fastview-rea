@@ -252,21 +252,22 @@ impl Lane {
         }
     }
 
-    /// The first sample from index 1 whose time plus the shift reaches `t`
-    /// (no cap — past the end the samples read 0).
-    fn after(&self, t: f64) -> usize {
-        let n = self.t.len();
-        if n < 2 {
-            return 1;
+    /// The first sample from index `from` (1 or later) whose time plus the shift reaches `t`
+    /// (no cap — past the end the samples read 0). The grid's times ascend, so each is looked for from the one before.
+    fn after(&self, t: f64, from: usize) -> usize {
+        let mut j = from;
+        while self.t.get(j).is_some_and(|&s| s + self.shift < t) {
+            j += 1;
         }
-        1 + self.t[1..].partition_point(|&s| s + self.shift < t)
+        j
     }
 
-    /// The channel's own sample at grid time `t`, when there is one. A file gives its times in whole µs, and so are the
-    /// padded ones, while the grid's are exact: two times up to 1 µs apart are the same one (a tenth of the step where
-    /// that is less, in a record timed in ns).
-    fn own(&self, t: f64) -> Option<usize> {
-        let (j, u) = (self.after(t), t - self.shift);
+    /// The channel's own sample at grid time `t`, `j` being [`Lane::after`] of it, when there is one. A file gives its
+    /// times in whole µs, and so are the padded ones, while the grid's are exact: two times up to 1 µs apart are the same
+    /// one (a tenth of the step where that is less, in a record timed in ns). So a pasted record less than that off the
+    /// grid is put on it: an offset between the records of up to 1 µs is dropped.
+    fn own(&self, t: f64, j: usize) -> Option<usize> {
+        let u = t - self.shift;
         let near = 1.001e-6f64.min(self.step / 10.0);
         [j - 1, j].into_iter().filter(|&k| k < self.t.len()).find(|&k| (self.t[k] - u).abs() <= near)
     }
@@ -316,13 +317,12 @@ fn pad<T: Copy + Default>(t: &mut Vec<f64>, x: &mut Vec<T>, n: usize, step: f64,
 
 /// The analog value at grid time `t`: the channel's own sample when it has one then ([`Lane::own`]), else the quadratic through
 /// samples j − 1, j, j + 1 — j the first from index 1 at or after `t` with
-/// the shift — over the times without the shift, evaluated at t − shift; a
+/// the shift ([`Lane::after`]) — over the times without the shift, evaluated at t − shift; a
 /// sample past the end reads 0 at an extrapolated time.
-fn fit_at(l: &Lane, x: &[f64], t: f64) -> f64 {
-    if let Some(&v) = l.own(t).and_then(|k| x.get(k)) {
+fn fit_at(l: &Lane, x: &[f64], t: f64, j: usize) -> f64 {
+    if let Some(&v) = l.own(t, j).and_then(|k| x.get(k)) {
         return v;
     }
-    let j = l.after(t);
     let p = |k: usize| (l.at(k), x.get(k).copied().unwrap_or(0.0));
     let ((t0, y0), (t1, y1), (t2, y2)) = (p(j - 1), p(j), p(j + 1));
     let u = t - l.shift;
@@ -337,10 +337,10 @@ fn fit_at(l: &Lane, x: &[f64], t: f64) -> f64 {
     }
 }
 
-/// The discrete value at grid time `t`: the sample nearest to it, with the shift as for the fit; the earlier one of two
+/// The discrete value at grid time `t` (`j` as for [`fit_at`]): the sample nearest to it, with the shift as for the fit; the earlier one of two
 /// as near. Past the end false.
-fn pick_at(l: &Lane, x: &[bool], t: f64) -> bool {
-    let (j, u) = (l.after(t), t - l.shift);
+fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
+    let u = t - l.shift;
     let k = if u - l.at(j - 1) <= l.at(j) - u { j - 1 } else { j };
     x.get(k).copied().unwrap_or(false)
 }
@@ -466,18 +466,28 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, formula_ra
     // sample j: its own vector, else the record's track, else 0.
     let analog = |(l, v, own): (Lane, Vals, Vec<f64>)| -> (Vec<f64>, Vec<f64>) {
         match v {
-            Vals::A(x) => (
-                grid.iter().map(|&t| fit_at(&l, &x, t)).collect(),
-                grid.iter().map(|&t| {
-                    let j = l.after(t);
-                    own.get(j).or(base_track.get(j)).copied().unwrap_or(0.0)
-                }).collect(),
-            ),
+            Vals::A(x) => {
+                let mut j = 1;
+                grid.iter()
+                    .map(|&t| {
+                        j = l.after(t, j);
+                        (fit_at(&l, &x, t, j), own.get(j).or(base_track.get(j)).copied().unwrap_or(0.0))
+                    })
+                    .unzip()
+            }
             Vals::D(_) => (Vec::new(), Vec::new()),
         }
     };
     let digital = |(l, v, _): (Lane, Vals, Vec<f64>)| match v {
-        Vals::D(x) => grid.iter().map(|&t| pick_at(&l, &x, t)).collect(),
+        Vals::D(x) => {
+            let mut j = 1;
+            grid.iter()
+                .map(|&t| {
+                    j = l.after(t, j);
+                    pick_at(&l, &x, t, j)
+                })
+                .collect()
+        }
         Vals::A(_) => Vec::new(),
     };
     for dst in out.analog.iter_mut().take(na) {
@@ -632,7 +642,7 @@ pub fn merge_size<'a>(base: &Oscillogram, pasted: impl IntoIterator<Item = &'a P
 /// What one merge resamples: [`merge_with`]'s arguments, collected before the document changes.
 #[derive(Debug, Clone)]
 pub struct MergeInput {
-    /// The record, its channels read through the accessor.
+    /// The record, its channels with their stored samples.
     pub base: Oscillogram,
     /// The pasted channels, on their own grid.
     pub pasted: Vec<Pasted>,
@@ -751,20 +761,20 @@ mod tests {
         // The fit is exact on a parabola; past the end the samples read 0.
         let l = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: 0.0 };
         let x = [0.0, 1.0, 4.0, 9.0];
-        assert!((fit_at(&l, &x, 1.5) - 2.25).abs() < 1e-12);
+        assert!((fit_at(&l, &x, 1.5, l.after(1.5, 1)) - 2.25).abs() < 1e-12);
         // 2.5: j = 3, so samples 2, 3 and a zero past the end at 4 — not
         // the parabola (no clamp at the end).
-        assert!((fit_at(&l, &x, 2.5) - 8.25).abs() < 1e-12);
+        assert!((fit_at(&l, &x, 2.5, l.after(2.5, 1)) - 8.25).abs() < 1e-12);
         // The pick: the nearest sample, the earlier one half way.
         let d = [false, true, false, true];
         for (t, k) in [(0.0, 0), (0.4, 0), (0.5, 0), (0.6, 1), (1.0, 1), (1.6, 2), (1.9, 2), (3.0, 3)] {
-            assert_eq!(pick_at(&l, &d, t), d[k], "{t}: sample {k}");
+            assert_eq!(pick_at(&l, &d, t, l.after(t, 1)), d[k], "{t}: sample {k}");
         }
-        assert!(!pick_at(&l, &d, 3.9), "past the end");
+        assert!(!pick_at(&l, &d, 3.9, l.after(3.9, 1)), "past the end");
         // The shift moves the samples, as it does for the fit.
         let sh = Lane { t: vec![0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
-        assert!(pick_at(&sh, &d, 0.5) && !pick_at(&sh, &d, 1.5));
-        assert!((fit_at(&sh, &x, 0.5) - 1.0).abs() < 1e-12);
+        assert!(pick_at(&sh, &d, 0.5, sh.after(0.5, 1)) && !pick_at(&sh, &d, 1.5, sh.after(1.5, 1)));
+        assert!((fit_at(&sh, &x, 0.5, sh.after(0.5, 1)) - 1.0).abs() < 1e-12);
     }
 
     /// A time off by the rounding to whole µs is the sample's own; in a record timed in ns the next sample is not.
@@ -773,12 +783,12 @@ mod tests {
         let l = Lane { t: vec![0.0, 417e-6, 833e-6, 1250e-6], step: 1.0 / 2400.0, shift: 0.0 };
         let x = [5.0, -5.0, 5.0, -5.0];
         for k in 0..4 {
-            assert_eq!(l.own(k as f64 / 2400.0), Some(k));
-            assert_eq!(fit_at(&l, &x, k as f64 / 2400.0), x[k]);
+            assert_eq!(l.own(k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), Some(k));
+            assert_eq!(fit_at(&l, &x, k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), x[k]);
         }
-        assert_eq!(l.own(0.5 / 2400.0), None);
+        assert_eq!(l.own(0.5 / 2400.0, l.after(0.5 / 2400.0, 1)), None);
         let ns = Lane { t: vec![0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0 };
-        assert_eq!((ns.own(1e-6), ns.own(1.5e-6)), (Some(1), None));
+        assert_eq!((ns.own(1e-6, ns.after(1e-6, 1)), ns.own(1.5e-6, ns.after(1.5e-6, 1))), (Some(1), None));
     }
 
     /// A record of 100 samples at 1 kHz and one analog channel, and the channel pasted from it with 100 samples at

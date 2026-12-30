@@ -128,13 +128,15 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
             ChanKey::Analog(i) if i < d.osc.analog.len() => {
                 let (a, v) = (&d.osc.analog[i], &d.chans[i]);
                 rec.channels.push(ClipChannel {
+                    // The values, the scale and the offset are in the unit without its prefix.
                     dimension: a.unit.clone(),
+                    file_unit: a.file_unit().to_string(),
                     // `desc2` / `desc3` ← ph / ccbm.
                     desc2: a.phase.clone(),
                     desc3: a.ccbm.clone(),
                     primary_values: a.is_primary,
                     primary_mode: v.primary,
-                    mul: a.a,
+                    mul: a.a * a.unit_mult,
                     offset: a.b,
                     primary_value: a.primary,
                     secondary_value: a.secondary,
@@ -194,18 +196,28 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
             let channel = if c.discrete {
                 Err(fvb_core::comtrade::DigitalChannel { index: 0, id: c.name.clone(), phase: c.desc2.clone(), normal: 0, samples: c.data.iter().map(|&v| v != 0.0).collect(), own_rate: 0.0 })
             } else {
+                // The channel's own unit and scale (#582); one that is not the values' unit is not taken.
+                let values = fvb_core::units::normalize(&c.dimension);
+                let own = Some(fvb_core::units::normalize(&c.file_unit)).filter(|u| !c.file_unit.is_empty() && u.unit == values.unit);
+                // The clip's values are in base units already: without a unit of its own the scale is, too.
+                let (raw_unit, unit, unit_mult) = match own {
+                    Some(u) => {
+                        let mult = u.mult;
+                        (&c.file_unit, u, mult)
+                    }
+                    None => (&c.dimension, values, 1.0),
+                };
                 Ok(fvb_core::comtrade::AnalogChannel {
                     index: 0,
                     id: c.name.clone(),
                     // ph / ccbm from `desc2` / `desc3`.
                     phase: c.desc2.clone(),
                     ccbm: c.desc3.clone(),
-                    // The clip's values are already in base units.
-                    unit: fvb_core::units::normalize(&c.dimension).unit,
-                    raw_unit: c.dimension.clone(),
-                    unit_mult: 1.0,
-                    per_second: fvb_core::units::normalize(&c.dimension).per_second,
-                    a: c.mul,
+                    unit: unit.unit,
+                    raw_unit: raw_unit.clone(),
+                    unit_mult,
+                    per_second: unit.per_second,
+                    a: c.mul / unit_mult,
                     b: c.offset,
                     skew: 0.0,
                     primary: c.primary_value,
