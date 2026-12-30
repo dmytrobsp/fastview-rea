@@ -519,8 +519,9 @@ impl<'a> Grid<'a> {
             later = later.max(offset + end_of(times) - begin_of(times));
             higher |= pasted_rate(p) > rate * SAME_RATE;
         }
-        // The step at the first or the last samples `few`, whose rate line is `line`: the line's where the times follow it,
-        // else the mean of the steps, but for those far from the usual one. The rate's step where the stamps there give none.
+        // The step at the first or the last samples `few`, whose rate line is `line`: the line's, or that of the record's integer
+        // rate (by which a revision 1991 binary record is timed), where the times follow it; else the mean of the steps, but
+        // for those far from the usual one. The rate's step where the stamps there give none.
         let edge = |line: f64, few: &[f64], step: f64| {
             if by_sections && (1.0 / line - step).abs() <= 1.001e-6 {
                 return 1.0 / line;
@@ -528,7 +529,7 @@ impl<'a> Grid<'a> {
             let usual = usual_step(few);
             let (sum, count) = few.windows(2).map(|w| w[1] - w[0]).filter(|s| (s - usual).abs() <= usual / 10.0).fold((0.0, 0), |(a, n), s| (a + s, n + 1));
             let mean = if usual > 0.0 { sum / f64::from(count) } else { 1.0 / rate };
-            let lines = [1.0 / line];
+            let lines = [1.0 / line, base.time_mult / base.rate_r, 1.0 / base.rate_r];
             let near = lines.into_iter().filter(|l| (l - mean).abs() <= 0.3 / base.stamp_per_second()).min_by(|a, b| (a - mean).abs().total_cmp(&(b - mean).abs()));
             near.unwrap_or(mean)
         };
@@ -1165,8 +1166,7 @@ mod tests {
                     let what = format!("{name}, kind {kind}, offset {offset}");
                     let m = done(&base, &both(&sound, &sound.time), offset);
                     let o = &m.osc;
-                    assert!(m.shift.is_some_and(|f| f.abs_diff(front) <= 1), "{what}: the own grid stands, with the samples in front");
-                    let front = m.shift.unwrap_or(front);
+                    assert_eq!(m.shift, Some(front), "{what}: the own grid stands, with the samples in front");
                     assert_eq!((&o.analog[0].samples[front..front + 400], &o.digital[0].samples[front..front + 400]), (&base.analog[0].samples[..], &base.digital[0].samples[..]), "{what}");
                     assert!(o.time.len() <= front + 400 + back.max(1) + 400, "{what}: {} samples", o.time.len());
                     let from = o.time[front] - base.time[0];
@@ -1204,6 +1204,27 @@ mod tests {
             let m = done(&bad, &quick, 0.0).osc;
             let wrong: Vec<usize> = (0..400).filter(|&k| m.analog[0].samples.get(2 * k) != Some(&bad.analog[0].samples[k])).collect();
             assert!(wrong.iter().all(|k| k.abs_diff(at) <= 1), "own, sample {at} at {t} µs: {} are wrong, from {:?}", wrong.len(), wrong.first());
+        }
+    }
+
+    /// Samples in front of a revision 1991 BINARY record with two rate lines, which is timed by its one integer rate: the
+    /// file read again has them where they were put.
+    #[test]
+    fn a_1991_binary_record_reads_back_at_its_times() {
+        let cfg = "S,D\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767\n50\n2\n1000,200\n4000,400\n01/01/90,00:00:10.000000\n01/01/90,00:00:10.000000\nBINARY\n";
+        let dat: Vec<u8> = (0..400i32).flat_map(|k| [(k + 1).to_le_bytes().to_vec(), (k * 7).to_le_bytes().to_vec(), (k as i16).to_le_bytes().to_vec()].concat()).collect();
+        let base = crate::comtrade::parse(cfg, &dat).unwrap();
+        assert_eq!((base.rate_r, base.time[1]), (2400.0, 0.000417));
+        let (_, [pasted]) = size_pair(1000.0, 0.099);
+        for (offset, back) in [(-0.02, 0.0), (-2.0, 0.0), (0.0, 3.0)] {
+            let mut p = pasted.clone();
+            p.times.iter_mut().for_each(|t| *t += if back > 0.0 && *t > 0.09 { back } else { 0.0 });
+            let m = done(&base, &[p], offset).osc;
+            let (c, d) = crate::comtrade::write(&m, crate::comtrade::Encoding::Cp1251);
+            let again = crate::comtrade::parse(&String::from_utf8_lossy(&c), &d).unwrap();
+            assert_eq!(again.time.len(), m.time.len());
+            let off = again.time.iter().zip(&m.time).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
+            assert!(off < 1.1e-6, "{offset} s: {} µs off", off * 1e6);
         }
     }
 
