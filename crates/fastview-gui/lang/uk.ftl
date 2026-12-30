@@ -941,7 +941,7 @@ kmenu-hide = Приховати коментар
 
 kmenu-edit-level = Змінити рівень
 
-# The diagram menus.
+# The rows of the diagrams' lists, and names on their toolbars.
 diag-show-all = Показати всі
 
 diag-hide-all = Приховати всі
@@ -954,8 +954,8 @@ diag-abs-angle = Абсолютний кут
 
 diag-dir-only = Лише напрямок
 
-# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
-# record's own visors, the default).
+# The button of the visors a plane reads («Візири»), and the first row of its list (the record's own visors, the default),
+# which the lists of the vector and the frequency diagram have too.
 diag-visors = Візири
 diag-visors-record = Візири запису
 
@@ -971,6 +971,9 @@ dw-visor-tip = За яким візиром читаються вектори
 # The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
 # record's view shows.
 dw-visor-record = як у записі
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «В3», «В2, В3»):
+# the diagram reads the record's own ($read: «В1», on a plane «В1 / В2»).
+dw-visor-hidden = { $tip }. У записі приховано: { $hidden }; діаграма читає { $read }
 dw-values = Значення
 dw-values-tip = Діючі значення та кути в таблицях
 dw-names = Назви

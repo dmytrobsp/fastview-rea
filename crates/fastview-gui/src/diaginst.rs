@@ -62,12 +62,12 @@ impl Default for DiagOpts {
             vec_names: true,
             vec_angle_ref: None,
             circle_readout: 2,
-            circle_between_cursors: false,
+            circle_between_cursors: true,
             circle_show_reset: true,
             circle_names: true,
-            diff_between: false,
+            diff_between: true,
             diff_show_reset: true,
-            diff_values: false,
+            diff_values: true,
             diff_names: true,
             freq_periods: 1,
             freq_harmonics: 10,
@@ -99,15 +99,22 @@ pub struct DiagramInst {
     /// A circle / differential diagram's characteristics (none for the vector and frequency diagrams).
     pub chars: Option<PlaneChars>,
     /// The parameter whose edit is open in its characteristics' grid, as last drawn, and whether this pass drew the grid
-    /// ([`crate::app::App::leave_undrawn_chars`]).
+    /// ([`crate::app::App::leave_undrawn_edits`]).
     pub char_edit: Option<crate::diagwin::chars::OpenEdit>,
     pub chars_drawn: bool,
+    /// A commit of that edit while it stayed open: the grid takes its text as the one before it
+    /// ([`crate::app::App::keep_open_edits`]).
+    pub char_edit_kept: bool,
+    /// The number typed in a field of a frequency diagram and not applied yet, as last drawn, and whether this pass drew
+    /// the fields.
+    pub freq_edit: Option<crate::diagwin::frequency::TypedNumber>,
+    pub freq_drawn: bool,
     /// The open list of the characteristics' blocks.
     pub block_list: Option<crate::popmenu::PopMenu>,
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
     /// record's own).
     pub chans: HashMap<u64, ChanChoice>,
-    /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
+    /// The visors it reads (decision 16; chosen in its «Візир» list).
     pub visor: VisorChoice,
     /// The frequency diagram's channel whose harmonics its table lists, clicked last.
     pub chosen: Option<ChosenChart>,
@@ -150,7 +157,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, char_edit_kept: false, freq_edit: None, freq_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
     }
 }
 
@@ -169,24 +176,32 @@ pub enum VisorChoice {
 }
 
 impl VisorChoice {
+    /// What is read of it in record `d`: itself, or the record's own visors where `d` does not show it, or one of its pair.
+    pub fn read(self, d: &Doc) -> VisorChoice {
+        let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
+        match self {
+            VisorChoice::One(k) if !shown(k) => VisorChoice::Follow,
+            VisorChoice::Pair(a, b) if !(shown(a) && shown(b)) => VisorChoice::Follow,
+            c => c,
+        }
+    }
+
     /// The positions read in record `d` as (cursor 1, cursor 2), and whether cursor 1 has been placed (the vector
     /// table's values wait for В1 to be placed once; a fixed visor shows).
     pub fn cursors(self, d: &Doc) -> ((usize, usize), bool) {
         let at = |k: u8| [d.main_cursor, d.aux_cursor, d.v3_cursor][usize::from(k)];
-        let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
-        match self {
-            VisorChoice::One(k) if shown(k) => ((at(k), d.aux_cursor), true),
-            VisorChoice::Pair(a, b) if shown(a) && shown(b) => ((at(a), at(b)), true),
-            _ => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
+        match self.read(d) {
+            VisorChoice::One(k) => ((at(k), d.aux_cursor), true),
+            VisorChoice::Pair(a, b) => ((at(a), at(b)), true),
+            VisorChoice::Follow => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
         }
     }
 
     /// The visors (0, 1, 2) a plane reads as its first and second one in record `d`: the chosen pair, or В1 and В2 where
     /// the record lacks one of it, as [`VisorChoice::cursors`] does.
     pub fn pair(self, d: Option<&Doc>) -> (u8, u8) {
-        let shown = |k: u8| d.is_some_and(|d| d.v_shown.get(usize::from(k)).copied().unwrap_or(false));
-        match self {
-            VisorChoice::Pair(a, b) if shown(a) && shown(b) => (a, b),
+        match d.map_or(VisorChoice::Follow, |d| self.read(d)) {
+            VisorChoice::Pair(a, b) => (a, b),
             _ => (0, 1),
         }
     }
@@ -194,7 +209,7 @@ impl VisorChoice {
 
 /// A copy's choice of what it shows of one record: its channels by name (an analog channel's id, a formula
 /// channel's name — the names the pair lists use too) and its own pair lists. A channel it has not seen yet is not
-/// chosen ([`ChanChoice::take_new`]) until its menu or lists choose it.
+/// chosen ([`ChanChoice::take_new`]) until its lists or the lane menu choose it.
 /// Keyed by name (accepted, review of #156): two channels of one record with the same name share one entry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChanChoice {
@@ -1545,6 +1560,32 @@ mod tests {
         assert!(app.dock.docks.ids().all(|p| !matches!(app.dock.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
         assert_eq!(app.add_copy(Pane::Vector).n, 1, "N + 1 again");
         assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
+    }
+
+    /// A second diagram shows its values, and a plane only the part between the visors, as the first one does on a record
+    /// without settings.
+    #[test]
+    fn a_second_diagram_starts_as_the_first() {
+        let mut app = demo_app();
+        app.track_settings();
+        for kind in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency] {
+            let c = app.add_copy(kind);
+            let values = |app: &App, p: PaneId| {
+                let o = app.opts(p);
+                match kind {
+                    Pane::Vector => (u8::from(o.vec_show_values), o.vec_names),
+                    Pane::Circle => (o.circle_readout, o.circle_names),
+                    Pane::Differential => (u8::from(o.diff_values), o.diff_names),
+                    Pane::Frequency => (u8::from(o.freq_percent), o.freq_use_rms),
+                }
+            };
+            assert_eq!(values(&app, c), values(&app, PaneId::first(kind)), "{kind:?}");
+            assert_ne!(values(&app, c).0, 0, "{kind:?}: on");
+            let between = |app: &App, p: PaneId| app.plane_opts(p).0;
+            if matches!(kind, Pane::Circle | Pane::Differential) {
+                assert_eq!((between(&app, c), between(&app, PaneId::first(kind))), (true, true), "{kind:?}: between the visors");
+            }
+        }
     }
 
     /// #156: channels dropped on a copy go on the copy's own choice (the same test of the channel as the record's

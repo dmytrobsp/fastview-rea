@@ -15,6 +15,7 @@ mod frame_size;
 mod language;
 mod menus;
 mod merge_bar;
+mod open_edits;
 mod pane_grid;
 mod plane_bars;
 mod plane_chars;

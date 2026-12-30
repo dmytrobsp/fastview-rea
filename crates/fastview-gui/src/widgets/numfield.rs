@@ -49,6 +49,11 @@ pub(crate) fn width(ctx: &egui::Context, label: &str, max: usize) -> f32 {
     (2.5 * s(PAD) + font_w(ctx, label, &FontId::proportional(font(12.5))) + font_w(ctx, &digits, &mono_bold(ctx, font(12.5))) + s(ARROWS)).ceil()
 }
 
+/// The good number typed in field `id` and not applied yet, as [`show`] left it in this pass.
+pub(crate) fn typed(ctx: &egui::Context, id: egui::Id, f: &NumberField) -> Option<usize> {
+    ctx.data(|d| d.get_temp::<String>(id.with("typed"))).and_then(|t| f.parse(&t)).filter(|v| *v != f.value)
+}
+
 /// Paints the field in `r` and follows it; the new number, once there is one.
 pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) -> Option<usize> {
     let (ctx, p) = (&ui.ctx().clone(), ui.painter_at(r.expand(1.0)));

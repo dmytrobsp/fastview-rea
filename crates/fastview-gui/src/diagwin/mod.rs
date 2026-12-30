@@ -30,14 +30,16 @@ pub(crate) mod names;
 mod rig;
 pub(crate) mod table;
 pub(crate) mod toolbar;
-mod frequency;
+pub(crate) mod frequency;
 pub(crate) mod plane;
 mod vector;
 
-use crate::app::{App, CopyFocus, PaneId};
+use crate::app::{App, CopyFocus, Pane, PaneId};
+use crate::diaginst::VisorChoice;
 use crate::diagram::DiagCmd;
 use crate::docking::{Edge, Place};
 use crate::dpi::{font, s};
+use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, pos2, vec2, Color32, Pos2, Rect, Stroke, Vec2};
 
 /// Where a diagram's window is.
@@ -237,6 +239,25 @@ pub(crate) enum Act {
     Characteristics,
 }
 
+/// Vertical visor `k`'s name: «В1».
+pub(crate) fn visor_name(k: u8) -> String {
+    tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k.min(2))])
+}
+
+/// The «Візир» / «Візири» button of a diagram's toolbar ([`App::visor_button`]).
+pub(crate) struct VisorButton {
+    label: String,
+    /// The visor read, on a plane both: the picture's colours.
+    pub read: (u8, u8),
+    tip: String,
+}
+
+impl VisorButton {
+    pub fn item<'a>(self, icon: icons::Icon<'a>, name: &str, enabled: bool) -> toolbar::Item<'a, Act> {
+        toolbar::Item::Button(toolbar::Button { icon, name: tr(name), choice: Some(toolbar::Choice::Words(self.label)), tip: self.tip, kind: toolbar::Kind::Drop, enabled, act: Act::List(ListId::Visor) })
+    }
+}
+
 /// The window of a diagram pulled out of the main one for the first time: its outer corner at `corner` and its client
 /// 1080 × 720 at 100 %, inside the work area `work` (none known: as it is). `frame` is what the window's own frame takes
 /// at its left and top.
@@ -260,6 +281,32 @@ impl App {
         } else {
             Host::Docked(docks.edge(unit))
         }
+    }
+
+    /// The visor button of diagram `p` names what the diagram reads. A chosen visor that the record hides (one of a pair
+    /// too) is not read ([`VisorChoice::read`]): the tooltip, `tip` else, says so, and the list keeps its mark on it.
+    pub(crate) fn visor_button(&self, p: PaneId, tip: &str) -> VisorButton {
+        let (chosen, d) = (self.insts[p].visor, self.active_doc());
+        let read = match chosen {
+            VisorChoice::One(k) if d.is_some_and(|d| chosen.read(d) == chosen) => (k.min(2), 1),
+            _ => chosen.pair(d),
+        };
+        let one = !matches!(p.kind, Pane::Circle | Pane::Differential);
+        let named = |v: VisorChoice| match v {
+            VisorChoice::Follow => tr("dw-visor-record"),
+            VisorChoice::One(k) => visor_name(k),
+            VisorChoice::Pair(a, b) => format!("{} / {}", visor_name(a), visor_name(b)),
+        };
+        let Some(d) = d.filter(|d| chosen.read(d) != chosen) else { return VisorButton { label: named(chosen), read, tip: tr(tip) } };
+        let label = named(if one { VisorChoice::One(read.0) } else { VisorChoice::Pair(read.0, read.1) });
+        let of = match chosen {
+            VisorChoice::Follow => Vec::new(),
+            VisorChoice::One(k) => vec![k],
+            VisorChoice::Pair(a, b) => vec![a, b],
+        };
+        let hidden: Vec<String> = of.into_iter().filter(|k| !d.v_shown.get(usize::from(*k)).copied().unwrap_or(false)).map(visor_name).collect();
+        let tip = tr_args("dw-visor-hidden", &[("tip", tr(tip).into()), ("hidden", hidden.join(", ").into()), ("read", label.as_str().into())]);
+        VisorButton { label, read, tip }
     }
 
     /// The list of diagram `p` that is open, if one is.

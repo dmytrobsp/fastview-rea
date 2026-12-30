@@ -1402,6 +1402,7 @@ impl App {
     /// the record since, #537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the
     /// modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+        self.keep_open_edits(di);
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         // The record's files are not written again where they hold it as it is: that would round the samples of an
@@ -1668,6 +1669,29 @@ impl App {
         }
     }
 
+    /// The diagram windows' settings that are no more `old` go into record `di`, which is modified then; what they are now.
+    fn store_view_options(&mut self, di: usize, old: &ViewSnap) -> Option<ViewSnap> {
+        let now = self.view_snap();
+        if now == *old {
+            return None;
+        }
+        let t = &mut self.docs[di].set.tree;
+        if now.circle != old.circle {
+            recset::write_plane_chart(t.section_mut("Circle Chart"), &old.circle, &now.circle);
+        }
+        if now.diff != old.diff {
+            recset::write_plane_chart(t.section_mut("Diff Chart"), &old.diff, &now.diff);
+        }
+        if now.vector != old.vector {
+            recset::write_vector_chart(t.section_mut("Vector Chart"), &old.vector, &now.vector);
+        }
+        if now.freq != old.freq {
+            recset::write_frequency_chart(t.section_mut("Frequency Chart"), &now.freq);
+        }
+        self.docs[di].set.modified = true;
+        Some(now)
+    }
+
     /// Every frame: the diagram windows' settings follow the active document
     /// (read from its tree when it becomes active, written into it — and the
     /// document marked modified — when a toggle changes them); any other
@@ -1680,26 +1704,16 @@ impl App {
         };
         match self.setfile.sync.clone() {
             Some((di, old)) if di == ai => {
-                let now = self.view_snap();
-                if now != old {
-                    let t = &mut self.docs[ai].set.tree;
-                    if now.circle != old.circle {
-                        recset::write_plane_chart(t.section_mut("Circle Chart"), &old.circle, &now.circle);
-                    }
-                    if now.diff != old.diff {
-                        recset::write_plane_chart(t.section_mut("Diff Chart"), &old.diff, &now.diff);
-                    }
-                    if now.vector != old.vector {
-                        recset::write_vector_chart(t.section_mut("Vector Chart"), &old.vector, &now.vector);
-                    }
-                    if now.freq != old.freq {
-                        recset::write_frequency_chart(t.section_mut("Frequency Chart"), &now.freq);
-                    }
-                    self.docs[ai].set.modified = true;
+                if let Some(now) = self.store_view_options(ai, &old) {
                     self.setfile.sync = Some((ai, now));
                 }
             }
-            _ => {
+            before => {
+                // What was set in the very pass that made another record the active one is the one's before.
+                self.keep_numbers_before(self.docs[ai].serial);
+                if let Some((di, old)) = before.filter(|b| b.0 < self.docs.len()) {
+                    self.store_view_options(di, &old);
+                }
                 self.setfile.watched = None;
                 let s = Self::read_view_snap(&self.docs[ai]);
                 self.apply_view_snap(&s);
@@ -1726,6 +1740,7 @@ impl App {
 
     /// «Закрити» / the tab's ✕: the save question when it is needed, else the document closes at once.
     pub fn request_close(&mut self, i: usize) {
+        self.keep_open_edits(i);
         if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
         } else {
@@ -1747,6 +1762,9 @@ impl App {
         }
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
+        }
+        if let Some(ai) = self.active {
+            self.keep_open_edits(ai);
         }
         let queue: Vec<usize> = if self.setfile.exit_ok { Vec::new() } else { (0..self.docs.len()).filter(|&i| needs_save_prompt(&self.docs[i])).collect() };
         if queue.is_empty() {
@@ -2986,16 +3004,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The circle's readout after a save that has nothing to do with it: a new record's «Z, φ» stays; an older file, whose
-    /// section lacks the key, opens with the values off and stays so.
+    /// The circle's readout and the vector diagram's values after a save that has nothing to do with them: a new record's
+    /// stay on; an older file, whose sections lack the keys, opens with them off and stays so. The differential diagram's
+    /// values are on either way.
     #[test]
-    fn the_circles_readout_survives_a_save_of_something_else() {
+    fn the_diagrams_values_survive_a_save_of_something_else() {
         for (old, want) in [(false, 2), (true, 0)] {
             let dir = temp_dir("circle_readout");
             let cfg = write_record(&dir);
             if old {
                 let mut t = recset::SetTree::default();
-                t.sections.entry("Circle Chart".into()).or_default().set_bool("SightsOnly", false);
+                for k in ["Circle Chart", "Diff Chart", "Vector Chart"] {
+                    t.sections.entry(k.into()).or_default().set_bool("SightsOnly", false);
+                }
                 std::fs::write(dir.join("rec.set"), t.to_file_bytes()).unwrap();
             }
             for _ in 0..3 {
@@ -3004,6 +3025,7 @@ mod tests {
                 open(&mut app, &cfg);
                 app.track_settings();
                 assert_eq!(app.opts(PaneId::CIRCLE).circle_readout, want, "old {old}");
+                assert_eq!((app.opts(PaneId::VECTOR).vec_show_values, app.opts(PaneId::DIFFERENTIAL).diff_values), (!old, true), "old {old}");
                 app.track_settings();
                 assert!(!app.docs[0].set.modified, "old {old}");
                 app.docs[0].v1_placed = true;
@@ -3013,8 +3035,8 @@ mod tests {
         }
     }
 
-    /// The diagrams' options are saved with the record and survive an edit of a characteristic; a file without the keys
-    /// (an older one) shows the names and the vector diagram's values.
+    /// The diagrams' options are saved with the record and survive an edit of a characteristic; a record without
+    /// saved ones shows the names and the values.
     #[test]
     fn the_diagrams_options_survive_a_characteristics_edit_and_a_reopen() {
         let dir = temp_dir("diag_opts");

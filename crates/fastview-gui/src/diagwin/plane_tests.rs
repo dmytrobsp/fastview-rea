@@ -5,6 +5,7 @@ use super::*;
 use crate::app::{Command, CopyFocus, Doc};
 use crate::diagram::{ChanPair, Fit, PlaneView};
 use crate::diagram_ui::PlaneExtents;
+use crate::diaginst::VisorChoice;
 use crate::docking::{Edge, Spot};
 use crate::testkit::{demo_app, event, plane_app, Harness, PlaneChans};
 use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
@@ -108,7 +109,7 @@ fn every_command_of_the_old_menus_is_on_the_toolbar() {
             // The values: a list on the circle, a toggle on the differential diagram.
             if diff {
                 let at = r.button("Значення");
-                for want in [true, false] {
+                for want in [false, true] {
                     r.click(at);
                     assert_eq!(r.app.opts(p).diff_values, want, "{what}");
                 }
@@ -949,10 +950,7 @@ fn a_chosen_pair_of_visors_has_its_colours_and_its_name() {
             assert_eq!((lines(&r, k, plane), lines(&r, k, bar)), (if used { 2 } else { 0 }, if used { 3 } else { 0 }), "{shown:?}: visor {k}");
         }
         for name in ["Значення", "Назви"] {
-            r.button(name);
-            // The tooltip's lines, as it wraps them.
-            let tip = r.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))).expect("a tooltip");
-            let t = r.texts().into_iter().filter(|(_, q)| tip.contains_rect(*q)).map(|t| t.0).collect::<Vec<_>>().join(" ");
+            let t = r.tip(name);
             assert!(t.contains(&format!("візира {first}")), "{name}, {first}: {t}");
         }
     }
@@ -1000,4 +998,12 @@ fn a_record_without_settings_shows_the_values_and_the_names() {
     app.dispatch(Command::ActivatePane(CIRCLE));
     app.track_settings();
     assert_eq!((app.opts(CIRCLE).circle_readout, app.opts(CIRCLE).circle_names, app.opts(DIFF).diff_names), (2, true, true));
+}
+
+/// A chosen visor that the record hides: the button names the one that is read.
+#[test]
+fn the_visor_button_names_what_is_read() {
+    for r in [window(CIRCLE, chans(1, 0, 0)), docked(CIRCLE, chans(1, 0, 0), PANE), window(DIFF, chans(0, 0, 1)), docked(DIFF, chans(0, 0, 1), PANE)] {
+        r.visor_button_names_what_is_read();
+    }
 }
