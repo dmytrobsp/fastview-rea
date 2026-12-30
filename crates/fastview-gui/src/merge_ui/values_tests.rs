@@ -1,7 +1,7 @@
 //! «Об’єднати» changes no value of a channel (#570): it stores the samples a channel has in its own file, however the
 //! channel is shown, and the way it is shown stays a way of showing it.
 
-use super::{has_pending_paste, PENDING};
+use super::{has_pending_paste, scale_in, PENDING};
 use crate::app::{App, ChanKey, Doc, ValueMode};
 use crate::lanes::mode_raw;
 use fvb_core::comtrade::Oscillogram;
@@ -347,7 +347,7 @@ fn a_copy_takes_the_files_values_and_the_view() {
 /// scale and offset, its ADC counts and its values, in every data format, small steps too.
 #[test]
 fn a_channel_with_a_prefix_stays_whole() {
-    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
+    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("kV", 2.7407232, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
         for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
             let what = format!("{unit} {a} {format}");
             let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},{a},{b},0,-32768,32767,100,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
@@ -384,4 +384,18 @@ fn a_channel_with_a_prefix_stays_whole() {
             }
         }
     }
+}
+
+/// #582: a scale of the file comes back as it was, to the bit, though its product with the unit's factor is rounded: the
+/// `.cfg` of the merged record has the number the channel's own file has.
+#[test]
+fn a_scale_comes_back_as_the_file_has_it() {
+    for unit in ["kV", "mA", "MW", "V"] {
+        let mult = fvb_core::units::normalize(unit).mult;
+        for k in 0..20_000 {
+            let a = f64::from(k * 7919 + 1) / 1e7;
+            assert_eq!(scale_in(a * mult, mult), a, "{unit}");
+        }
+    }
+    assert_eq!(scale_in(2.7407232 * 1000.0, 1000.0), 2.7407232);
 }
