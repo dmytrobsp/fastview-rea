@@ -7,6 +7,7 @@
 //! - `toolbar`: the row of buttons, toggles and fields; wraps, never cuts;
 //! - `droplist`: the list a button drops: fixed commands, then rows that scroll;
 //! - `table`: tables of whole rows under a header, sharing a height;
+//! - `namelist`: the framed list of names of a diagram without values, and the room it leaves the diagram;
 //! - `names`: where the channels' names stand so that they do not cover each other;
 //! - `icons`: the toolbar's pictures;
 //! - `chars`: the characteristics' panel of the circle and the differential diagram.
@@ -25,6 +26,7 @@
 pub(crate) mod chars;
 pub(crate) mod droplist;
 pub(crate) mod icons;
+pub(crate) mod namelist;
 pub(crate) mod names;
 #[cfg(test)]
 mod rig;
