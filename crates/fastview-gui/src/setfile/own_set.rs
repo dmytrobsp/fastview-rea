@@ -1,7 +1,7 @@
 //! The settings of a document whose record is no longer the one in its file: what a `.set` beside that file can say about
 //! it (#574). A pasted or merged channel is not in the file, and a merge has given the document other times.
 
-use crate::app::{Computed, Doc};
+use crate::app::{ChanKey, Computed, Doc};
 use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
@@ -111,19 +111,10 @@ impl Doc {
     pub(super) fn own_settings(&self) -> SetTree {
         let was = &self.set.tree;
         let mut t = was.clone();
-        self.store_settings(&mut t, false);
-        let (names, sections) = self.foreign_channels();
-        for key in &sections {
-            match was.section(key) {
-                // Of another channel of that name, before the paste.
-                Some(s) => *t.section_mut(key) = s.clone(),
-                None => {
-                    t.sections.remove(key);
-                }
-            }
-        }
+        let (foreign, names) = self.foreign_channels();
+        self.store_settings_but(&mut t, false, &foreign);
         let ours = |n: &str| !names.iter().any(|f| f == n);
-        let defs: Vec<_> = self.definition_pairs().into_iter().filter(|(n, _)| !sections.contains(n)).collect();
+        let defs: Vec<_> = self.definition_pairs().into_iter().filter(|(n, _)| ours(n)).collect();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &defs);
         let marks: Vec<CommentRec> = self.comments.iter().filter_map(|c| self.own_mark(self.comment_rec(c), &ours)).collect();
         let c = t.section_mut("Comments");
@@ -137,8 +128,9 @@ impl Doc {
         }
         for (section, attr) in [("Vector Chart", "AngleChannelName"), ("Oscillogram", "FrequencyChannel")] {
             let s = t.section_mut(section);
+            // (The tree itself has the choice as last made.)
             if !ours(&s.get_str(attr, "")) {
-                restore(s, was.section(section), attr);
+                s.attrs.remove(attr);
             }
         }
         if let Some(own) = &self.own_grid {
@@ -161,30 +153,28 @@ impl Doc {
         t
     }
 
-    /// The shown names of the channels that are not in the file, those of the formula channels over them (also by way of
-    /// another formula) included, and the settings' sections of all of them.
-    fn foreign_channels(&self) -> (Vec<String>, Vec<String>) {
-        let na = self.osc.analog.len();
-        let id = |i: usize| if i < na { &self.osc.analog[i].id } else { &self.osc.digital[i - na].id };
-        let file = (0..na).filter(|&i| self.chans[i].foreign).chain((0..self.osc.digital.len()).filter(|&k| self.dig(k).foreign).map(|k| na + k));
-        let (mut names, mut sections): (Vec<String>, Vec<String>) = file.map(|i| (id(i).clone(), self.file_key(i))).unzip();
-        for c in self.computed.iter().filter(|c| c.formula == PENDING) {
-            names.push(c.name.clone());
-            sections.push(pending_key(c));
-        }
+    /// The channels that are not in the file, the formula channels over them (also by way of another formula) included,
+    /// and the names that stand for them: those shown and those of the definitions.
+    fn foreign_channels(&self) -> (Vec<ChanKey>, Vec<String>) {
+        let analog = (0..self.osc.analog.len()).filter(|&i| self.chans[i].foreign).map(|i| (ChanKey::Analog(i), self.osc.analog[i].id.clone()));
+        let digital = (0..self.osc.digital.len()).filter(|&k| self.dig(k).foreign).map(|k| (ChanKey::Digital(k), self.osc.digital[k].id.clone()));
+        let pasted = (0..self.computed.len()).filter(|&j| self.computed[j].formula == PENDING).map(|j| (ChanKey::Computed(j), self.computed[j].name.clone()));
+        let (mut keys, mut names): (Vec<ChanKey>, Vec<String>) = analog.chain(digital).chain(pasted).unzip();
         let defs = self.definition_pairs();
         loop {
             let found = names.len();
             for (name, formula) in &defs {
-                if sections.contains(name) || !matches!(Expr::parse_channels_guarded(formula, &AnyChannel, name, &names), Err(ExprError::NotDefined { .. })) {
+                if names.contains(name) || !matches!(Expr::parse_channels_guarded(formula, &AnyChannel, name, &names), Err(ExprError::NotDefined { .. })) {
                     continue;
                 }
-                sections.push(name.clone());
                 names.push(name.clone());
-                names.extend(self.computed.iter().filter(|c| c.key.as_ref() == Some(name)).map(|c| c.name.clone()));
+                if let Some(j) = self.computed.iter().position(|c| super::is_formula(c) && c.def_name() == name) {
+                    keys.push(ChanKey::Computed(j));
+                    names.push(self.computed[j].name.clone());
+                }
             }
             if names.len() == found {
-                return (names, sections);
+                return (keys, names);
             }
         }
     }

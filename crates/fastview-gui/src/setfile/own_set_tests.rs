@@ -175,6 +175,7 @@ fn the_parameters_alone_fit_the_file() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = pasted(dir.path(), earlier);
         let before = files(dir.path(), "own");
+        let page = app.docs[0].set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned());
         if merged {
             app.merge_records();
         }
@@ -206,13 +207,27 @@ fn the_parameters_alone_fit_the_file() {
         d.dif_pairs = vec![pair("U1", "I1"), pair("U1", &their)];
         d.rx_pairs = vec![pair("G", "U1"), pair("F", "I1")];
         (d.main_cursor, d.v_shown[0]) = (b, true);
+        // An axis from В1 in front of the own discrete channel, which the pasted one may stand before.
+        d.selection = [at(d, "D1")].into();
+        d.add_axis("T", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(0), true);
+        // The vector diagram's angles from the other record's channel, as the frame writes the choice down.
+        app.active = Some(0);
+        app.track_settings();
+        app.opts_mut(crate::app::PaneId::VECTOR).vec_angle_ref = Some(their.clone());
+        app.track_settings();
+        let d = &mut app.docs[0];
+        assert!(d.set.tree.section("Vector Chart").is_some_and(|s| s.get_str("AngleChannelName", "") == their));
         d.hviz = [HVizir { shown: true, chan: Some(t), value: 1.0 }, HVizir { shown: true, chan: Some(f), value: 2.0 }];
         let ctx = egui::Context::default();
         app.dispatch(Command::Save);
         app.answer_unlike_file(&ctx, Some(false));
         assert!(app.dlg.alert().is_none());
         assert_eq!(files(dir.path(), "own"), before, "{what}: the record and its comment");
-        let text = set(dir.path(), "own").to_xml();
+        let t = set(dir.path(), "own");
+        assert_eq!(t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()), page, "{what}: not the summary's code page");
+        let axis = t.section("View").and_then(|v| v.child("TimeAxes")).and_then(|a| a.child("0")).cloned().expect("the axis");
+        assert_eq!((axis.get_int("Sample", -1), axis.get_int("Before", -1)), (200, 1), "{what}: behind the own discrete channel");
+        let text = t.to_xml();
         assert!(!text.contains("U2") && !text.contains("I2") && !text.contains("D2"), "{what}: {text}");
         let mut again = new_app();
         open(&mut again, &dir.path().join("own.cfg"));
@@ -244,4 +259,61 @@ fn the_two_shortcuts() {
     let mut app = new_app();
     assert_eq!(app.accel_commands(&[press(false)], (0, 0), true), [Command::Save]);
     assert_eq!(app.accel_commands(&[press(true)], (0, 0), false), [Command::SaveAs]);
+}
+
+/// A channel of the file's own under a name that a pasted one could get: the pasted one gets another, and «Лише
+/// параметри» keeps the own one's settings.
+#[test]
+fn a_pasted_name_is_not_that_of_a_channel_in_the_file() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = pasted(dir.path(), 0.0);
+    let name = app.docs[0].osc.analog.iter().map(|a| a.id.clone()).chain(app.docs[0].computed.iter().map(|c| c.name.clone())).find(|n| n.starts_with("U2")).unwrap();
+    app.merge_records();
+    app.save_doc_to(0, &dir.path().join("made.cfg")).unwrap();
+    let mut app = new_app();
+    open(&mut app, &dir.path().join("made.cfg"));
+    let d = &mut app.docs[0];
+    let ChanKey::Analog(i) = at(d, &name) else { panic!() };
+    crate::chandlg::rename(d, ChanKey::Analog(i), "Mine").unwrap();
+    d.chans[i].invert = true;
+    d.recompute_signals();
+    open(&mut app, &dir.path().join("other.cfg"));
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.close_doc_now(1);
+    app.active = Some(0);
+    app.paste_channels_for_merge();
+    assert_ne!(app.docs[0].computed[0].name, name);
+    app.dispatch(Command::Save);
+    app.answer_unlike_file(&egui::Context::default(), Some(false));
+    let mut again = new_app();
+    open(&mut again, &dir.path().join("made.cfg"));
+    let d = &again.docs[0];
+    assert!(d.osc.analog[i].id == "Mine" && d.chans[i].invert);
+}
+
+/// One of the record's two files is gone: the other is not written over unasked, the save asks where to. (Both gone:
+/// `a_record_gone_from_the_disk_is_written_again`.)
+#[test]
+fn half_a_record_is_not_written_over() {
+    for gone in ["cfg", "dat"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = new_app();
+        let path = record(dir.path(), "own", 1000, 400, "1");
+        open(&mut app, &path);
+        std::fs::remove_file(path.with_extension(gone)).unwrap();
+        let before = files(dir.path(), "own");
+        let (_guard, answer) = crate::sysdlg::testing::gate();
+        app.dispatch(Command::Save);
+        assert!(app.sysdlg_busy(), "{gone}");
+        answer.send(None).unwrap();
+        for _ in 0..2000 {
+            app.poll_sysdlg(&egui::Context::default());
+            if !app.sysdlg_busy() {
+                break;
+            }
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert_eq!(files(dir.path(), "own"), before, "{gone}");
+    }
 }

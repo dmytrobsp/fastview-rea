@@ -375,6 +375,11 @@ fn same_grid(a: &Option<std::sync::Arc<OwnGrid>>, b: &Option<std::sync::Arc<OwnG
     }
 }
 
+/// Whether nothing of the record `p` is on the disk any more: neither file of a `.cfg` one.
+fn gone(p: &std::path::Path) -> bool {
+    !p.exists() && (save_kind(p) != Some(".cfg") || !["dat", "DAT", "Dat"].iter().any(|e| p.with_extension(e).exists()))
+}
+
 /// Whether the record file `p` is on the disk: a `.cfg` with its `.dat`, found as the reader finds them.
 fn record_there(p: &std::path::Path) -> bool {
     if save_kind(p) == Some(".cfg") { comtrade::sibling_paths(p).is_ok() } else { p.exists() }
@@ -901,6 +906,11 @@ impl Doc {
     /// the discrete show / hide commands change without marking the document, and pending
     /// channels left out).
     pub fn store_settings(&self, t: &mut SetTree, print: bool) {
+        self.store_settings_but(t, print, &[]);
+    }
+
+    /// [`Doc::store_settings`] without the sections of the channels `but`, which stay as they are.
+    fn store_settings_but(&self, t: &mut SetTree, print: bool, but: &[ChanKey]) {
         // Sections and subtrees the readers get or create
         // (the block load's too) are saved even empty.
         for k in ["Frequency Chart", "Vector Chart", "View"] {
@@ -910,13 +920,13 @@ impl Doc {
             t.section_mut(k).child_mut("Selected Block");
         }
         write_axes(t.section_mut("View"), self, print);
-        self.write_view_state(t, print);
+        self.write_view_state(t, print, but);
         // The calculation manager's list (kill-active's rows and their order included).
         let calc = self.definition_pairs();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &calc);
         let mask = if print { !flag::VISIBLE } else { u32::MAX };
         let known_a = (1 << 13) - 1;
-        for i in 0..self.osc.analog.len() {
+        for i in (0..self.osc.analog.len()).filter(|&i| !but.contains(&ChanKey::Analog(i))) {
             let key = self.file_key(i);
             let a = &self.osc.analog[i];
             let rec = ChannelRec {
@@ -936,7 +946,7 @@ impl Doc {
             }
         }
         let na = self.osc.analog.len();
-        for k in 0..self.osc.digital.len() {
+        for k in (0..self.osc.digital.len()).filter(|&k| !but.contains(&ChanKey::Digital(k))) {
             let key = self.file_key(na + k);
             let known_d = flag::VISIBLE | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
             let (primary_mul, secondary_mul) = Self::kept_ratios(t, &key);
@@ -951,7 +961,7 @@ impl Doc {
             write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
-            if print && !is_formula(c) {
+            if print && !is_formula(c) || but.contains(&ChanKey::Computed(j)) {
                 continue;
             }
             let known_c = flag::VISIBLE | flag::VECTOR | flag::CIRCLE | flag::MINMAX | flag::A1 | flag::RMS_ROW | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
@@ -1490,7 +1500,7 @@ impl App {
         self.keep_open_edits(di);
         let d = &self.docs[di];
         let whole = !d.unlike_file().any();
-        if whole && !record_there(&file) {
+        if whole && gone(&file) {
             return self.save_doc_to(di, &file);
         }
         let t = if whole {
@@ -1534,11 +1544,14 @@ impl App {
     /// The save as far as it goes without an answer: whether it was saved and `then` back, or `None` while the user is
     /// asked, `then` kept for the answer.
     fn start_save<F: FnOnce(&mut App, &egui::Context, bool) + 'static>(&mut self, ai: usize, then: F) -> Option<(bool, F)> {
-        if self.save_path_of(ai).is_none() {
+        let file = self.save_path_of(ai);
+        let unlike = self.docs[ai].unlike_file().any();
+        // Half of the record is gone from the disk: the other half is not written over unasked.
+        if file.is_none_or(|p| !unlike && !record_there(&p) && !gone(&p)) {
             self.ask_save_as(ai, then);
             return None;
         }
-        if self.docs[ai].unlike_file().any() {
+        if unlike {
             self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, unlike_file: true });
             self.setfile.then = Then(Some(Box::new(then)));
             return None;

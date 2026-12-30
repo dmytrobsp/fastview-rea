@@ -812,8 +812,10 @@ impl App {
         let at_digital = d.selection.iter().find_map(|k| matches!(k, ChanKey::Digital(_)).then_some(*k)).unwrap_or(ChanKey::Digital(d.osc.digital.len()));
         d.selection.clear();
         for mut c in clip {
+            // A channel of the file that is shown under another name keeps its own in the settings.
             let taken = |n: &str, d: &Doc| {
-                d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
+                let mut file = (0..d.osc.analog.len()).map(ChanKey::Analog).chain((0..d.osc.digital.len()).map(ChanKey::Digital));
+                file.any(|k| d.original_name(k).is_some_and(|o| o == n)) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();

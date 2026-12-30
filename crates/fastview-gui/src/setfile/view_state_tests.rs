@@ -132,7 +132,7 @@ fn the_visors_are_kept_and_moving_one_asks_nothing() {
         let d = &mut app.docs[0];
         (d.main_cursor, d.aux_cursor, d.v3_cursor) = (120, 40, 7);
         (d.v_shown, d.v1_placed, d.diff_band) = ([true, false, true], true, false);
-        d.hviz = [HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 12.5 }, HVizir { shown: false, chan: Some(ChanKey::Analog(4)), value: f64::NAN }];
+        d.hviz = [HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 12.5 }, HVizir { shown: false, chan: Some(ChanKey::Analog(4)), value: 3.5 }];
         d.chans[4].color = eframe::egui::Color32::RED;
         app.track_settings();
         assert!(!app.docs[0].set.modified, "no question about a visor");
@@ -141,7 +141,7 @@ fn the_visors_are_kept_and_moving_one_asks_nothing() {
     assert_eq!((d.main_cursor, d.aux_cursor, d.v3_cursor), (120, 40, 7));
     assert_eq!((d.v_shown, d.v1_placed, d.diff_band), ([true, false, true], true, false));
     assert_eq!(d.hviz[0], HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 12.5 });
-    assert!(!d.hviz[1].shown && d.hviz[1].chan == Some(ChanKey::Analog(4)) && d.hviz[1].value.is_nan());
+    assert_eq!(d.hviz[1], HVizir { shown: false, chan: Some(ChanKey::Analog(4)), value: 3.5 });
 }
 
 /// Settings without the keys (an older version's), and damaged ones: every one as in a new document. Loaded over an open
@@ -158,12 +158,12 @@ fn settings_without_the_keys_change_nothing() {
     for text in [
         "<settings><category name=\"View\" RulerState=\"1\"/></settings>",
         "<settings><category name=\"Ua\" LaneGroup=\"3\" PrimaryValues=\"x\"/><category name=\"Oscillogram\" FrequencyChannel=\"gone\"/>\
-         <category name=\"View\" LaneGroups=\"1\"><category name=\"Visors\" Sample1=\"-4\" Channel1=\"gone\" Value1=\"1\" Channel2=\"Ua\" Value2=\"?\"/></category></settings>",
+         <category name=\"View\" LaneGroups=\"1\"><category name=\"Visors\" Sample1=\"-4\" Channel1=\"Ua\" Value1=\"inf\" Channel2=\"Ua\" Value2=\"?\"/></category></settings>",
     ] {
-        std::fs::write(&set, text).unwrap();
+        std::fs::write(&set, fvb_core::settree::utf16le_crlf(text)).unwrap();
         fresh(&open(&path).docs[0]);
     }
-    std::fs::write(&set, "<settings><category name=\"View\" RulerState=\"1\"/></settings>").unwrap();
+    std::fs::write(&set, fvb_core::settree::utf16le_crlf("<settings><category name=\"View\" RulerState=\"1\"/></settings>")).unwrap();
     let other = dir.path().join("other.set");
     std::fs::copy(&set, &other).unwrap();
     let mut app = open(&path);
@@ -171,6 +171,7 @@ fn settings_without_the_keys_change_nothing() {
     combine(&mut app.docs[0], &[ChanKey::Analog(3), ChanKey::Analog(4)]);
     (app.docs[0].osc.freq_sel, app.docs[0].main_cursor, app.docs[0].v_shown[0]) = (2, 50, true);
     app.load_settings_from(0, &other);
+    assert!(app.dlg.alert().is_none());
     let d = &app.docs[0];
     assert!(d.chans[0].primary && d.group_of(ChanKey::Analog(3)).is_some());
     assert_eq!((d.osc.freq_sel, d.main_cursor, d.v_shown[0]), (2, 50, true));

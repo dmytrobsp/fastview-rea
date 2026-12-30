@@ -44,10 +44,10 @@ impl Doc {
     }
 
     /// Writes the keys. `print`: for the change detector, which the visors do not concern: moving one is no change to be
-    /// asked about, and is saved with the next save.
-    pub(super) fn write_view_state(&self, t: &mut SetTree, print: bool) {
+    /// asked about, and is saved with the next save. The channels `but` are left out.
+    pub(super) fn write_view_state(&self, t: &mut SetTree, print: bool, but: &[ChanKey]) {
         let mut numbers: Vec<u32> = Vec::new();
-        let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed));
+        let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed)).filter(|k| !but.contains(k));
         for (k, key) in keys.filter_map(|k| Some((k, self.state_key(k)?))) {
             let sec = t.section_mut(&key);
             if let ChanKey::Analog(i) = k {
@@ -114,7 +114,8 @@ impl Doc {
         self.v1_placed = v.get_bool("Placed", false) || self.v_shown[0];
         self.diff_band = v.get_bool("Band", true);
         for (n, h) in late.levels.iter_mut().enumerate() {
-            let value = v.get_str(&format!("Value{}", n + 1), "").parse().ok();
+            // (NaN is a visor just switched on, before its value is worked out.)
+            let value = v.get_str(&format!("Value{}", n + 1), "").parse().ok().filter(|x: &f64| x.is_finite());
             *h = v.attrs.get(&format!("Channel{}", n + 1)).zip(value).map(|(c, value)| (c.clone(), value, v.get_bool(&format!("Level{}", n + 1), false)));
         }
         late

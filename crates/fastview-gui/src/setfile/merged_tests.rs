@@ -182,6 +182,7 @@ fn a_save_after_a_merge_writes_a_new_file() {
         assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the original as it was");
 
         std::fs::remove_file(&path).unwrap();
+        let _ = std::fs::remove_file(path.with_extension("dat"));
         assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: Save writes it again, gone from the disk");
         assert_holds(&path, app.active_doc().unwrap());
         // The new file is the document's own: another merge asks again, and leaves it as it is (#574).
@@ -596,6 +597,9 @@ fn a_record_gone_from_the_disk_is_written_again() {
             }
             if elsewhere {
                 app.save_doc_to(0, &rec).unwrap();
+            } else if gone.len() == 1 && kind == "cfg" {
+                // Half of it is there: the save asks where to (`half_a_record_is_not_written_over`).
+                continue;
             } else {
                 assert!(app.save_active() && !app.sysdlg_busy());
             }
