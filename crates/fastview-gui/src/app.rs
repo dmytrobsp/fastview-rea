@@ -4719,7 +4719,7 @@ mod tests {
     }
 
     /// Invert / DC / modes on a digital channel: enabled by a digital selection alone; invert flips the
-    /// displayed state; the merge bakes it and keeps the flag.
+    /// displayed state; the merge keeps the samples and the flag (#570).
     #[test]
     fn digital_channels_carry_the_value_flags() {
         let mut app = demo_record_app();
@@ -4736,15 +4736,15 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.dig(0).mode, ValueMode::Rms);
         assert!(d.mode_state(ValueMode::Rms).checked, "the bits are kept for the check");
-        // «Об’єднати»: the inverted values baked, the flag kept — shown
-        // as the raw record again.
+        // «Об’єднати»: the samples as they were, the flag kept — shown inverted still. (The first merged sample is
+        // another one: `merge::pick_at`.)
         app.active_doc_mut().unwrap().selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert!(d.dig(0).invert);
-        assert!(d.osc.digital[0].samples.iter().zip(&raw).take(10).all(|(m, r)| *m != *r), "baked");
+        assert!(d.osc.digital[0].samples.iter().zip(&raw).skip(1).all(|(m, r)| *m == *r), "the record's own states");
     }
 
     #[test]
