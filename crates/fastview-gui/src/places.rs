@@ -89,8 +89,8 @@ impl Doc {
             _ => f(now),
         };
         let pair = |g: &dyn Fn(&Places) -> usize| back.map(|b| (g(&b.to), g(&b.from)));
-        let shown = self.v_shown;
-        for (i, c) in [&mut self.main_cursor, &mut self.aux_cursor, &mut self.v3_cursor].into_iter().enumerate().filter(|(i, c)| shown[*i] || **c > 0) {
+        let unplaced = [0, 1, 2].map(|k| self.visor_unplaced(k));
+        for (i, c) in [&mut self.main_cursor, &mut self.aux_cursor, &mut self.v3_cursor].into_iter().enumerate().filter(|(i, _)| !unplaced[*i]) {
             *c = one(*c, pair(&|p| p.cursors[i]));
         }
         for (i, v) in self.visor_last.iter_mut().enumerate() {

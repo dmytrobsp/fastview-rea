@@ -1739,12 +1739,13 @@ impl Doc {
     /// else it flips.
     pub fn toggle_vizir(&mut self, k: usize, width: f32, left: f32) {
         if k < 3 {
+            let unplaced = self.visor_unplaced(k);
             let s = match k {
                 0 => &mut self.main_cursor,
                 1 => &mut self.aux_cursor,
                 _ => &mut self.v3_cursor,
             };
-            if !self.v_shown[k] && *s == 0 {
+            if unplaced {
                 let f = self.xscale.unwrap_or(1.0);
                 let x = left + (((width - left) as i32 / 4) * (k as i32 + 1)) as f32;
                 let n = self.osc.sample_count().max(1);

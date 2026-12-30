@@ -490,6 +490,29 @@ fn a_visor_never_shown_is_not_carried() {
     assert_eq!(d.main_cursor, 36, "a quarter of the plot");
 }
 
+/// A visor hidden in the added time stands at the first sample after the undo, which is no sign that it was never shown: the
+/// redo brings it back, and shown again it stays where it is.
+#[test]
+fn a_hidden_visor_in_the_added_time_comes_back() {
+    let mut app = pasted(even(1, 1000, 400), even(2, 1000, 400), -0.05);
+    app.merge_records();
+    let d = app.active_doc_mut().unwrap();
+    (d.main_cursor, d.v_shown[0], d.xscale) = (15, true, Some(0.25));
+    d.toggle_vizir(0, 1000.0, 100.0);
+    assert!(!d.v_shown[0]);
+    app.undo();
+    app.undo();
+    assert_eq!(app.active_doc().unwrap().main_cursor, 0);
+    app.redo();
+    app.redo();
+    assert_eq!(app.active_doc().unwrap().main_cursor, 15, "redone");
+    app.undo();
+    app.undo();
+    let d = app.active_doc_mut().unwrap();
+    d.toggle_vizir(0, 1000.0, 100.0);
+    assert_eq!((d.main_cursor, d.v_shown[0]), (0, true), "shown again");
+}
+
 /// A merge that raises the rate leaves the same stretch of time in view, at the same width; so do its undo and its redo. A
 /// view not zoomed since gets its scale back exactly, a scale over the largest becomes the largest.
 #[test]
