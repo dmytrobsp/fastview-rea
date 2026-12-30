@@ -1449,7 +1449,7 @@ impl App {
             let anew: Vec<_> = record.into_iter().flat_map(|(r, anew)| anew.into_iter().map(|i| (i, r.analog[i].clone())).collect::<Vec<_>>()).collect();
             let changed = !anew.is_empty() || !new.orphans.is_empty();
             for (i, c) in anew {
-                d.osc.analog[i] = comtrade::AnalogChannel { id: d.osc.analog[i].id.clone(), ..c };
+                d.has_from_file(i, c);
             }
             for &i in &new.orphans {
                 d.osc.analog[i].angle = comtrade::Angle::Unknown;

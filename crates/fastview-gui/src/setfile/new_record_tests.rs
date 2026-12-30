@@ -538,6 +538,50 @@ fn an_older_file_of_the_other_type_does_not_take_the_settings() {
     }
 }
 
+/// A merge at a fraction of a sample gives values between the steps of the file, and time in front of a missing first
+/// sample, which holds the value before it then. After the save the tab has what the file has, a channel with an angle too,
+/// and so it has it after an undo within that record; through three saves and two merges.
+#[test]
+fn a_merged_record_is_in_the_tab_as_in_its_file() {
+    for (format, rev) in [("ASCII", 1999), ("BINARY", 1999), ("BINARY32", 2013), ("FLOAT32", 2013)] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = record(dir.path(), "ASCII", rev);
+        let dat = std::fs::read_to_string(path.with_extension("dat")).unwrap();
+        let rows = dat.split_once('\n').unwrap().1;
+        std::fs::write(path.with_extension("dat"), format!("1,0,99999,99999,99999,0,0\n{rows}")).unwrap();
+        let mut app = again(&path);
+        app.docs[0].osc.format = format.into();
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+        app.save_doc_to(0, &dir.path().join("first.cfg")).unwrap();
+        for (stem, earlier) in [("second", 0.0503), ("third", 0.0107)] {
+            app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+            app.copy_channels_for_merge();
+            app.docs[0].selection.clear();
+            app.paste_channels_for_merge();
+            app.docs[0].set_merge_offset(-earlier);
+            app.merge_records();
+            assert!(app.docs[0].osc.time.len() > N);
+            app.save_doc_to(0, &dir.path().join(format!("{stem}.cfg"))).unwrap();
+            let file = again(&dir.path().join(format!("{stem}.cfg")));
+            let same = |app: &App, tag: &str| {
+                let (d, f) = (&app.docs[0], &file.docs[0]);
+                assert_eq!(d.osc.analog.len(), f.osc.analog.len());
+                for (a, b) in d.osc.analog.iter().zip(&f.osc.analog) {
+                    let other = a.samples.iter().zip(&b.samples).position(|(x, y)| x != y);
+                    assert!(other.is_none() && a.samples.len() == b.samples.len(), "{format} {stem} {tag}: {} at {other:?}: {:?}", a.id, other.map(|k| (a.samples[k], b.samples[k], a.b)));
+                    assert_eq!((a.missing.contains(&true), a.a, a.b), (b.missing.contains(&true), b.a, b.b), "{format} {stem} {tag}: {}", a.id);
+                }
+            };
+            same(&app, "saved");
+            assert!(!app.docs[0].undo.is_empty(), "the history of the record goes on");
+            while !app.docs[0].undo.is_empty() {
+                app.undo();
+                same(&app, "undone");
+            }
+        }
+    }
+}
+
 /// The new record's comment file holds the comment the user typed, the one it came with when none was; with the record all
 /// of its files are written or none.
 #[test]
