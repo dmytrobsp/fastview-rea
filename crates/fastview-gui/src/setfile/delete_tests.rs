@@ -929,3 +929,25 @@ fn the_phases_chosen_since_stay() {
     app.undo();
     assert_eq!(app.docs[0].analysis.u_abc, [None, Some(2), Some(0)]);
 }
+
+/// A formula channel whose name another one has by now comes back under a free one, and what named it names it so.
+#[test]
+fn a_name_taken_since() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into()), ("Y".into(), "X+1".into())]).unwrap();
+    app.docs[0].rx_pairs = vec![ChanPair::new("X", "Ua")];
+    delete(&mut app, &["X"], true);
+    app.append_computed(&[("X".into(), "Ua*5".into())]).unwrap();
+    app.undo();
+    app.recompute_doc(0);
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &app.docs[0];
+    assert_eq!(names(d)[5..8], ["X_2", "Y", "X"].map(String::from));
+    let value = |n: &str| if let Computed(j) = at(d, n) { d.computed[j].samples[37] } else { unreachable!() };
+    let (ua, ub) = (d.osc.analog[0].samples[37], d.osc.analog[1].samples[37]);
+    assert_eq!((value("X_2"), value("Y"), value("X")), (ub * 2.0, ub * 2.0 + 1.0, ua * 5.0));
+    assert_eq!(d.rx_pairs[0].a, "X_2");
+    // Gone and back again, it is the same one.
+    app.redo();
+    assert_eq!(names(&app.docs[0])[5..], ["X", "D0", "D1", "D2", "D3"].map(String::from));
+}

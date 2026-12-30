@@ -529,8 +529,15 @@ impl Doc {
                 }
             }
         }
-        // The formula channels may have become fewer since.
-        for (at, c) in r.computed {
+        // The formula channels, which change outside the history, may have become fewer since, or have one of the names.
+        for (at, mut c) in r.computed {
+            if c.formula != PENDING {
+                let taken: Vec<String> = fvb_core::quick::taken_names(&self.osc, self.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(self.loose_defs.iter().map(|l| l.0.as_str())));
+                if taken.contains(&c.name) {
+                    c.name = fvb_core::quick::unique_name(&c.name, &taken);
+                }
+                c.key = c.key.map(|k| if taken.contains(&k) { fvb_core::quick::unique_name(&k, &taken) } else { k });
+            }
             let at = at.min(self.computed.len());
             computed.push(at);
             self.computed.insert(at, c);
