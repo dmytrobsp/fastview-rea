@@ -79,17 +79,13 @@ impl App {
         while !serials.is_empty() {
             let s = serials.remove(0);
             let Some(i) = self.doc_by_serial(s) else { continue };
-            if self.save_path_of(i).is_none() {
-                self.ask_save_as(i, move |app, ctx, _| app.save_serials_then(ctx, serials));
-                return;
-            }
-            self.save_active_at(i);
+            // It may ask first, then the rest waits.
+            return self.save_doc_then(ctx, i, move |app, ctx, _| app.save_serials_then(ctx, serials));
         }
         if let Some(mut d) = self.slots.windows_dlg.take() {
             self.select_active_window(&mut d);
             self.slots.windows_dlg = Some(d);
         }
-        let _ = ctx;
     }
 
     /// The rows: every document's title, sorted as LBS_SORT does (ignoring

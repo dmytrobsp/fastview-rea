@@ -103,11 +103,17 @@ tip-redo-title = Redo (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Redo the last undone action.
 
-# Tooltip title: Save.
-tip-save-title = Save
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Save (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Save the active record to its file.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Save the record's parameter set to the .set file beside it. The record itself does not change.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Save as… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Make a new record together with its parameter set .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Vector diagram
@@ -429,7 +435,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Open…
 menu-save = Save
 menu-save-as = Save as…
@@ -437,7 +443,7 @@ menu-explorer = Explorer
 menu-print = Print
 menu-file-params = File parameters…
 menu-comments = Comments
-menu-load-settings = Load settings…
+menu-load-settings = Load parameter set…
 menu-settings = Settings
 menu-close = Close
 menu-extras = More
@@ -1271,6 +1277,15 @@ status-no-record-save = No record to save.
 error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to keep them,
+    save a new record.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Parameters only
 
 # Save As: files the save would replace and the file dialog has not asked about; $name lists them.
 prompt-replace-file =

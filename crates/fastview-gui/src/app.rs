@@ -346,6 +346,8 @@ pub struct ChanView {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name in its header (default plain).
     pub name_style: NameStyle,
+    /// A merge brought the channel in: it is not in the document's file ([`Doc::unlike_file`]).
+    pub foreign: bool,
 }
 
 /// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
@@ -454,6 +456,7 @@ impl ChanView {
             order: None,
             name_color: None,
             name_style: NameStyle::default(),
+            foreign: false,
         }
     }
 }
@@ -877,8 +880,7 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
 }
 
 /// A horizontal visor: shown, the analog-kind channel (a record channel or a computed one,
-/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
-/// saved in `.set`.
+/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HVizir {
     pub shown: bool,
@@ -952,13 +954,19 @@ pub struct Doc {
     /// Source file path (for re-opening with a different encoding) — the
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from, the `.cfg` that was read when that was its `.dat`: a save
-    /// onto that file, however its name is spelled, does not write the record again while it is there and no merge
-    /// changed it (`Doc::record_in_place`). A save elsewhere does not update it; `None` once a save has written a
-    /// merged record over that file, which is then a file as any other (#537).
+    /// The document's record file: the one it was opened from, the `.cfg` that was read when that was its `.dat`, or was
+    /// last saved to (#574).
     pub rec_path: Option<std::path::PathBuf>,
-    /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
-    pub rec_changed: bool,
+    /// The file the record was opened from, while it is the document's record still: a save there, however its name is
+    /// spelled, does not write it again (`Doc::record_in_place`).
+    pub opened_from: Option<std::path::PathBuf>,
+    /// How the record differs from the one in `rec_path` (#537, #574).
+    pub rec_diff: crate::setfile::RecDiff,
+    /// The times of the record in `rec_path` when the document's are others, to take the marks back to them.
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    /// The settings as they were before the paste that is not merged yet, when nothing was to be saved then: its undo
+    /// leaves the document unmodified again.
+    pub before_paste: Option<String>,
     /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical visor 2 — "cursor 2".
@@ -1188,7 +1196,10 @@ impl Doc {
             name,
             path: None,
             rec_path: None,
-            rec_changed: false,
+            opened_from: None,
+            rec_diff: Default::default(),
+            own_grid: None,
+            before_paste: None,
             main_cursor: 0,
             aux_cursor: 0,
             v3_cursor: 0,
@@ -1912,6 +1923,8 @@ pub struct DigFlags {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name (default plain).
     pub name_style: NameStyle,
+    /// As [`ChanView::foreign`].
+    pub foreign: bool,
 }
 
 /// One entry of a document's undo / redo history.
@@ -1945,8 +1958,9 @@ impl UndoStep {
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
-    /// [`Doc::rec_changed`] of this record (#537).
-    pub rec_changed: bool,
+    /// [`Doc::rec_diff`] of this record, and [`Doc::own_grid`].
+    pub rec_diff: crate::setfile::RecDiff,
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
@@ -1985,7 +1999,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -2006,9 +2020,9 @@ impl DocSnapshot {
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _, hdr_summaries: _,
+            hdr_saved: _, hdr_summaries: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
-            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
@@ -2025,7 +2039,8 @@ impl DocSnapshot {
         } = d;
         DocSnapshot {
             osc: osc.clone(),
-            rec_changed: *rec_changed,
+            rec_diff: *rec_diff,
+            own_grid: own_grid.clone(),
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
@@ -2051,12 +2066,13 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
-        d.rec_changed = rec_changed;
+        d.rec_diff = rec_diff;
+        d.own_grid = own_grid;
         d.chans = chans;
         d.computed = computed;
         d.pending = pending;
@@ -2111,8 +2127,8 @@ pub enum Command {
     Open,          // Ctrl+O
     Save,          // onto the document's file, else Save As
     /// «Зберегти як…».
-    SaveAs,        // Ctrl+S
-    /// «Налаштування з файлу…».
+    SaveAs,        // Ctrl+Shift+S
+    /// «Завантажити набір параметрів…».
     LoadSettings,
     Print,         // Ctrl+P: the print dialog
     PrintPreview,  // the print preview
@@ -2593,7 +2609,7 @@ impl App {
     // ---------- command dispatch ----------
     /// A command chosen in a menu: one that opens a system file dialog
     /// waits for the next pass, so the menu is gone from the window behind
-    /// the dialog («Налаштування з файлу…» from the application menu, say).
+    /// the dialog («Завантажити набір параметрів…» from the application menu, say).
     pub fn dispatch_from_menu(&mut self, ctx: &egui::Context, cmd: Command) {
         if matches!(cmd, Command::Open | Command::SaveAs | Command::LoadSettings | Command::ExportCsv | Command::Archive | Command::OpenFvb | Command::ExportImage) {
             self.deferred.push((cmd, ctx.cumulative_pass_nr()));
@@ -2710,7 +2726,7 @@ impl App {
         // Nearly every command ends in the views' refresh, which sets the horizontal bar from
         // the first sample again (`lanes::hscroll_page`).
         // Copy (it returns before the refresh) and the commands that only
-        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Налаштування з файлу…», the exports)
+        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Завантажити набір параметрів…», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
         // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
         // commands (#258): each drops it where its handler reaches the views' refresh, which is
@@ -2966,8 +2982,8 @@ impl App {
     pub fn keymap() -> [(egui::Key, Command); 7] {
         [
             (egui::Key::O, Command::Open),
-            // Ctrl+S is «Зберегти як…».
-            (egui::Key::S, Command::SaveAs),
+            // With Shift it is «Зберегти як…» ([`App::accel_commands`]).
+            (egui::Key::S, Command::Save),
             (egui::Key::P, Command::Print),
             (egui::Key::C, Command::Copy),
             (egui::Key::V, Command::Paste),
@@ -3029,6 +3045,7 @@ impl App {
                         cmds.push(c);
                     }
                 }
+                egui::Event::Key { key: egui::Key::S, pressed: true, modifiers: m, .. } if (m.command || m.ctrl) && m.shift && !m.alt => cmds.push(Command::SaveAs),
                 egui::Event::Copy if plain => cmds.push(Command::Copy),
                 egui::Event::Paste(_) if plain => {
                     self.paste_announced = true;
@@ -3051,6 +3068,7 @@ impl App {
             Command::Paste => self.clip.available() && !crate::merge_ui::has_pending_paste(d),
             Command::Undo => !d.undo.is_empty(),
             Command::Redo => !d.redo.is_empty(),
+            Command::Save => self.can_save(),
             _ => true,
         }
     }
@@ -3674,12 +3692,13 @@ impl App {
                 let mut cur = Self::snapshot_of_doc(d);
                 cur.places = snap.places;
                 let before = d.chan_names();
-                d.set.modified |= d.rec_changed != snap.rec_changed;
+                d.set.modified |= d.rec_diff != snap.rec_diff;
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
                 let d = &mut self.docs[ai];
-                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved;
+                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
+                d.forget_undone_paste();
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(v) => {
@@ -4036,7 +4055,7 @@ mod tests {
         assert_eq!(km.len(), 7);
         let has = |k: egui::Key, c: Command| km.iter().any(|(kk, cc)| *kk == k && *cc == c);
         assert!(has(egui::Key::O, Command::Open));
-        assert!(has(egui::Key::S, Command::SaveAs));
+        assert!(has(egui::Key::S, Command::Save));
         assert!(has(egui::Key::P, Command::Print));
         assert!(has(egui::Key::C, Command::Copy));
         assert!(has(egui::Key::V, Command::Paste));
@@ -4733,7 +4752,7 @@ mod tests {
     }
 
     /// Invert / DC / modes on a digital channel: enabled by a digital selection alone; invert flips the
-    /// displayed state; the merge bakes it and keeps the flag.
+    /// displayed state; the merge keeps the samples and the flag (#570).
     #[test]
     fn digital_channels_carry_the_value_flags() {
         let mut app = demo_record_app();
@@ -4750,15 +4769,14 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.dig(0).mode, ValueMode::Rms);
         assert!(d.mode_state(ValueMode::Rms).checked, "the bits are kept for the check");
-        // «Об’єднати»: the inverted values baked, the flag kept — shown
-        // as the raw record again.
+        // «Об’єднати»: the samples as they were, the flag kept — shown inverted still.
         app.active_doc_mut().unwrap().selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert!(d.dig(0).invert);
-        assert!(d.osc.digital[0].samples.iter().zip(&raw).take(10).all(|(m, r)| *m != *r), "baked");
+        assert!(d.osc.digital[0].samples.iter().zip(&raw).all(|(m, r)| m == r), "the record's own states");
     }
 
     #[test]
@@ -5847,9 +5865,10 @@ mod undo_gap_tests {
         (d.hdr.clone(), d.hdr_cp, d.hdr_pasted)
     }
 
-    /// The files a save writes for the record comment: the `.hdr`, the `.set`'s `Comments/Codepage`.
+    /// The files a Save As onto the record's own file writes for the record comment: the `.hdr`, the `.set`'s
+    /// `Comments/Codepage`. (Save writes no `.hdr`, #574.)
     fn saved(app: &mut App, dir: &Path) -> (Option<Vec<u8>>, Option<String>) {
-        assert!(app.save_active() && app.dlg.alert().is_none());
+        app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
         let mut t = fvb_core::recset::SetTree::default();
         assert!(t.load_path(&dir.join("rec.set")));
         (std::fs::read(dir.join("rec.hdr")).ok(), t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()))
@@ -5999,7 +6018,7 @@ mod undo_gap_tests {
             let mut app = opened(dir.path(), own.as_deref());
             assert!(!close_asks(&mut app), "{tag}: opened");
             paste(&mut app, A0, A1);
-            assert!(!close_asks(&mut app), "{tag}: a paste not merged");
+            assert!(close_asks(&mut app), "{tag}: a paste not merged (#574)");
             app.undo();
             assert!(!close_asks(&mut app), "{tag}: undone without a save");
             paste(&mut app, A0, A1);
@@ -6081,13 +6100,12 @@ mod undo_gap_tests {
         app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
         let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
         assert_ne!(read("one.hdr"), read("two.hdr"));
+        // The merged record saved is the file's: the undo goes back to it, and its comment is the first summary.
         while !doc(&app).undo.is_empty() {
             app.undo();
         }
-        for n in ["two", "one"] {
-            app.save_doc_to(0, &dir.path().join(n).with_extension("cfg")).unwrap();
-            assert!(!dir.path().join(n).with_extension("hdr").exists(), "{n}");
-        }
+        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
+        assert_eq!(read("one.hdr"), read("two.hdr"), "the second summary gone");
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), None);
@@ -6337,7 +6355,7 @@ mod undo_gap_tests {
             for round in 1..=3 {
                 assert!(app.save_active() && app.dlg.alert().is_none());
                 let files = (std::fs::read(dir.path().join("rec.hdr")).unwrap(), std::fs::read(dir.path().join("rec.set")).unwrap());
-                assert_eq!(files.0, b"one\r\ntwo", "{tag}, round {round}");
+                assert_eq!(files.0, hdr, "{tag}, round {round}: Save leaves the `.hdr` (#574)");
                 assert_eq!(&files, first.get_or_insert_with(|| files.clone()), "{tag}, round {round}");
                 app.close_doc_now(0);
                 open(&mut app, &dir.path().join("rec.cfg"));
@@ -6403,10 +6421,8 @@ mod undo_gap_tests {
             app.active_doc_mut().unwrap().osc.rev_year = 2013;
             let text = doc(&app).hdr_text();
             paste(&mut app, A0, A1);
-            app.merge_records();
             let summary = doc(&app).hdr_file_bytes().unwrap();
             save_as(&mut app, dir.path(), "out.cfg");
-            app.undo();
             app.undo();
             assert!(!doc(&app).hdr_pasted && close_asks(&mut app), "{tag}: undone");
             save_as(&mut app, dir.path(), "out.cff");
@@ -6486,8 +6502,7 @@ mod undo_gap_tests {
         }
     }
 
-    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary, and that one goes in
-    /// its turn. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
+    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
     /// (#537); the `.hdr` stays the `.cfg`'s.
     #[test]
     fn a_save_onto_the_records_own_cff_follows_each_paste() {
@@ -6502,11 +6517,6 @@ mod undo_gap_tests {
         app.undo();
         save_as(&mut app, dir.path(), "rec.cff");
         assert_eq!(comment_of_file(dir.path(), "rec.cff"), first, "the second undone");
-        app.undo();
-        app.undo();
-        assert!(close_asks(&mut app));
-        save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(comment_of_file(dir.path(), "rec.cff"), "", "both undone");
         assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), second, "the .cfg keeps its comment");
     }
 

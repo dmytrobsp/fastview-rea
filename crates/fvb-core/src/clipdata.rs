@@ -11,6 +11,8 @@
 //! (64-bit: a record may be longer than the 35.8 minutes 32 bits hold, #547),
 //! the samples `%f,` with a trailing comma.
 
+use crate::comtrade::fmt_exact;
+use crate::recset::flag;
 use crate::settree::Node;
 use crate::views::fmt_g;
 
@@ -46,7 +48,11 @@ pub struct ClipRecord {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipChannel {
     pub name: String,
+    /// The canonical unit, without a prefix: the unit of the `data`, `mul` and `offset`.
     pub dimension: String,
+    /// `file_unit`: the unit as the channel's file has it («кВ», "kV/s"), only while that is not the `dimension`. A paste
+    /// gives the channel its own scale in it back; an older release does not read it and keeps the canonical unit.
+    pub file_unit: String,
     pub discrete: bool,
     pub desc2: String,
     pub desc3: String,
@@ -69,17 +75,23 @@ pub struct ClipChannel {
     /// `name_format`: the name's format (1 bold, 2 italic, 4 underline), only while not plain; a value that is not a
     /// whole number 0–7 reads as plain.
     pub name_format: i32,
+    /// `show_flags`: how the channel shows its values, by the bits of a `.set`'s `ShowFlags` ([`VIEW_FLAGS`] of them),
+    /// only while not plain. The `data` are the file's values all the same.
+    pub show_flags: u32,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
     pub data: Vec<f64>,
 }
 
+/// The bits of [`ClipChannel::show_flags`]: RMS, first harmonic, without the DC part, inverted, ADC counts.
+pub const VIEW_FLAGS: u32 = flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::ADC;
+
 fn join<T>(v: &[T], f: impl Fn(&T) -> String) -> String {
     v.iter().map(f).collect::<Vec<_>>().join(",")
 }
 
-fn flag(b: bool) -> &'static str {
+fn yes(b: bool) -> &'static str {
     if b {
         "true"
     } else {
@@ -147,14 +159,15 @@ impl ClipRecord {
             let mut n = Node::new("channel");
             n.set("name", &c.name);
             n.set("dimension", &c.dimension);
+            if !c.file_unit.is_empty() && c.file_unit != c.dimension {
+                n.set("file_unit", &c.file_unit);
+            }
             n.set("type", if c.discrete { "discret" } else { "analog" });
             n.set("desc2", &c.desc2);
             n.set("desc3", &c.desc3);
             n.set("values_type", if c.primary_values { "primary" } else { "secondary" });
-            n.set("primary_mode", flag(c.primary_mode));
+            n.set("primary_mode", yes(c.primary_mode));
             for (k, v) in [
-                ("mul", c.mul),
-                ("offset", c.offset),
                 ("timeShift", c.time_shift),
                 ("primary_value", c.primary_value),
                 ("secondary_value", c.secondary_value),
@@ -163,9 +176,12 @@ impl ClipRecord {
             ] {
                 n.set(k, &fmt_g(v));
             }
+            // The scale is written whole: what a merged record is saved with.
+            n.set("mul", &fmt_exact(c.mul));
+            n.set("offset", &fmt_exact(c.offset));
             n.set("normal_state", &c.normal_state.to_string());
             n.set("values_count", &c.data.len().to_string());
-            n.set("custom_color_set", flag(c.color.is_some()));
+            n.set("custom_color_set", yes(c.color.is_some()));
             n.set("color_custom", &c.color.unwrap_or(0).to_string());
             if let Some(col) = c.name_color {
                 n.set("name_color", &col.to_string());
@@ -173,10 +189,16 @@ impl ClipRecord {
             if c.name_format != 0 {
                 n.set("name_format", &c.name_format.to_string());
             }
+            if c.show_flags & VIEW_FLAGS != 0 {
+                n.set("show_flags", &(c.show_flags & VIEW_FLAGS).to_string());
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
-            n.set("data", &c.data.iter().map(|v| format!("{v:.6},")).collect::<String>());
+            // Six decimals, and more for a channel of small steps: a thousandth of one.
+            let step = c.mul.abs();
+            let decimals = if step > 0.0 && step < 1e-3 { (3.0 - step.log10().floor()).min(17.0) as usize } else { 6 };
+            n.set("data", &c.data.iter().map(|v| format!("{v:.decimals$},")).collect::<String>());
             root.children.push(n);
         }
         // The document starts with the declaration line (seen
@@ -228,6 +250,7 @@ impl ClipRecord {
             rec.channels.push(ClipChannel {
                 name: g("name"),
                 dimension: g("dimension"),
+                file_unit: g("file_unit"),
                 discrete: g("type") == "discret",
                 desc2: g("desc2"),
                 desc3: g("desc3"),
@@ -244,6 +267,7 @@ impl ClipRecord {
                 color: (g("custom_color_set") == "true").then(|| wtoi(&g("color_custom")) as u32),
                 name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
                 name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
+                show_flags: g("show_flags").trim().parse::<u32>().unwrap_or(0) & VIEW_FLAGS,
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
@@ -345,6 +369,40 @@ mod tests {
         for bad in ["-1", "8", "3.5", "x"] {
             let t = r.to_text().replace("name_format=\"5\"", &format!("name_format=\"{bad}\""));
             assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].name_format, 0, "{bad}");
+        }
+    }
+
+    /// #582: the unit of the channel's file goes with it when it is not the values' own, the scale in full, and the values
+    /// of small steps with the decimals they need. An older release reads the rest: the values, scale and offset in the
+    /// unit without a prefix.
+    #[test]
+    fn the_files_unit_and_a_small_step_round_trip() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("file_unit"), "absent while it is the dimension");
+        let c = &mut r.channels[0];
+        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.5);
+        c.data = vec![1.23456789e-7 * 3.0, -0.004, 12.0];
+        let text = r.to_text();
+        assert!(text.contains("dimension=\"V\"") && text.contains("file_unit=\"mV\""));
+        let back = &ClipRecord::parse(&text).unwrap().channels[0];
+        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.5));
+        assert!(back.data.iter().zip(&r.channels[0].data).all(|(a, b)| (a - b).abs() < 1.3e-10), "a thousandth of a step: {:?}", back.data);
+        r.channels[0].mul = 0.01;
+        assert!(r.to_text().contains(" data=\"0.000000,-0.004000,12.000000,\""), "six decimals else");
+    }
+
+    /// #570: how a channel is shown goes with it, absent while plain; bits that say no view, and text, read as none.
+    #[test]
+    fn the_view_round_trips() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("show_flags"), "absent while plain");
+        r.channels[0].show_flags = flag::INVERT | flag::ADC | flag::VISIBLE;
+        let text = r.to_text();
+        assert!(text.contains("show_flags=\"6144\""));
+        assert_eq!(ClipRecord::parse(&text).unwrap().channels[0].show_flags, flag::INVERT | flag::ADC);
+        for bad in ["-1", "x", "", "32769"] {
+            let t = text.replace("show_flags=\"6144\"", &format!("show_flags=\"{bad}\""));
+            assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].show_flags, 0, "{bad}");
         }
     }
 

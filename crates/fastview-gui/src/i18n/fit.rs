@@ -84,7 +84,7 @@ const PREVIEWBTN: &str = "the print preview ribbon, label of a big button";
 const SMALL: (f32, f32) = (26.0, 12.5);
 /// The application menu: an item's text room (the item column less the icon), the size, and the right column's
 /// header room.
-const MENU: (f32, f32, f32) = (140.0, 12.0, 260.0);
+const MENU: (f32, f32, f32) = (202.0, 12.0, 260.0);
 const MENUITEM: &str = "the application menu, an item of the left column";
 const MENUHEAD: &str = "the application menu, the right column's header";
 const COLLAPSED: &str = "the ribbon, label of the group collapsed into one big button (narrow window)";

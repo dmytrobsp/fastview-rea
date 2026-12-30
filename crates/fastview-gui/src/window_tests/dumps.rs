@@ -275,6 +275,16 @@ fn window_dump() {
 другий рядок".into() });
         }
     }
+    // `FV_WINDOW_STATE=unlikefile`: the save's question about channels the record's file does not have (#574).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "unlikefile") {
+        if let Some(d) = app.active_doc_mut() {
+            d.path = Some("/x/rec_7316.cfg".into());
+            d.selection = [app::ChanKey::Analog(0)].into();
+        }
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.dispatch(app::Command::Save);
+    }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "analysis") && std::env::var("FV_WINDOW_RECORD").is_err() {
         app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("P".into(), "Ua*Ia [W]".into())]);

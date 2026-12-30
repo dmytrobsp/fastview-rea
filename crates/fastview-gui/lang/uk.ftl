@@ -104,11 +104,17 @@ tip-redo-title = Повернути (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Повторити останню скасовану дію.
 
-# Tooltip title: Save.
-tip-save-title = Зберегти
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Зберегти (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Зберегти активний запис у його файл.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Зберегти набір параметрів осцилограми у файл .set поруч із нею. Сама осцилограма не змінюється.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Зберегти як… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Створити нову осцилограму разом з її набором параметрів .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Векторна діаграма
@@ -430,7 +436,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Відкрити…
 menu-save = Зберегти
 menu-save-as = Зберегти як…
@@ -438,7 +444,7 @@ menu-explorer = Провідник
 menu-print = Друк
 menu-file-params = Параметри файлу…
 menu-comments = Коментарі
-menu-load-settings = Налаштування з файлу…
+menu-load-settings = Завантажити набір параметрів…
 menu-settings = Налаштування
 menu-close = Закрити
 menu-extras = Додатково
@@ -1269,6 +1275,15 @@ status-no-record-save = Немає осцилограми для збереже�
 error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх,
+    збережіть нову осцилограму.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Лише параметри
 
 # Save As: files the save would replace and the file dialog has not asked about; $name lists them.
 prompt-replace-file =

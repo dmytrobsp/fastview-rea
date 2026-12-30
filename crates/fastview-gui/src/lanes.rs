@@ -4505,7 +4505,7 @@ mod menu_tests {
 
     /// #232: the commands that only open a dialog keep the Shift+wheel position while the dialog is up and when it
     /// is cancelled; a confirmed one is the views' refresh and drops it. One run per command: Save As,
-    /// «Налаштування з файлу…», the exports and Save on a record with no file of its own.
+    /// «Завантажити набір параметрів…», the exports and Save on a record with no file of its own.
     #[test]
     fn the_kept_bar_position_waits_for_the_dialog_of_save_as_load_settings_and_the_exports() {
         let dir = std::env::temp_dir().join(format!("fv_kept_bar_{}", std::process::id()));
