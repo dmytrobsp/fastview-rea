@@ -414,7 +414,7 @@ fn tab_goes_from_field_to_field() {
         w.key(egui::Key::Tab);
         w.idle(2);
         assert_eq!(open(&w), Some((*g, name.clone())), "step {k}");
-        assert_eq!(w.app.active_doc().unwrap().set.modified, true, "the first one's edit committed");
+        assert!(w.app.active_doc().unwrap().set.modified, "the first one's edit committed");
         // The row of the field: the names of the characteristics count too.
         let (first, _, shown) = scroll(&w);
         let r = 1 + k + g;
