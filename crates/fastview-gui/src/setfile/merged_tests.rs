@@ -656,7 +656,8 @@ fn the_files_beside_a_new_record_are_asked_about() {
     }
 }
 
-/// The record's own `.set`, and a summary the document itself wrote, are no reason to ask.
+/// The record's own `.set`, while it is that record that is saved, and a summary the document itself wrote are no reason to
+/// ask.
 #[test]
 fn the_documents_own_files_are_not_asked_about() {
     let dir = tempfile::tempdir().unwrap();
@@ -664,8 +665,13 @@ fn the_documents_own_files_are_not_asked_about() {
     std::fs::write(dir.path().join("rec.set"), "").unwrap();
     let mut app = new_app();
     open(&mut app, &rec);
-    merge(&mut app);
     assert!(!asks_about_companions(&mut app, dir.path().join("rec.cfg")), "its own .set");
+    for ext in ["cfg", "dat"] {
+        std::fs::remove_file(dir.path().join(format!("rec.{ext}"))).unwrap();
+    }
+    merge(&mut app);
+    assert!(asks_about_companions(&mut app, dir.path().join("rec.cfg")), "the .set of the record without the merge");
+    app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
     for ext in ["cfg", "dat"] {
         std::fs::remove_file(dir.path().join(format!("rec.{ext}"))).unwrap();
     }
