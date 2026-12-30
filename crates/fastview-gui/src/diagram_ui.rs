@@ -2084,7 +2084,7 @@ impl App {
 
     /// The view plane `pane` has on a page `full` for the extents `max`: its window's zoom, moved so that the middle is
     /// the window's too, though the page's grid has another size and so another round scale (a view a zoom rectangle left
-    /// brings its own scale, and with it its middle).
+    /// brings its own scale, and with it its middle). The differential's initial view starts at quadrant I there too.
     fn page_view(&self, pane: PaneId, layout: &PlaneLayout, full: Rect, max: [f64; 2]) -> PlaneView {
         let mut view = self.insts[pane].view;
         let (rect, pan, _) = layout.place(layout.client(full, dg::scroll_range(view.z).is_some()));
@@ -2094,6 +2094,11 @@ impl App {
             if print_s().is_none() {
                 view.push_lower_left(dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
             }
+            return view;
+        }
+        // Not moved yet: quadrant I on the page's own grid.
+        if view.at_home() {
+            view.keep_quadrant(rect.width() as i32, rect.height() as i32);
             return view;
         }
         let k = dg::zoom_scale(max);

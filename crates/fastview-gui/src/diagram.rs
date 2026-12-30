@@ -487,12 +487,16 @@ impl PlaneView {
         self.home = Some((self.ox, self.oy));
     }
 
+    /// The view still has the pans of the differential window's initial one, and no zoom.
+    pub fn at_home(&self) -> bool {
+        self.home == Some((self.ox, self.oy)) && self.z == 1.0 && self.fit.is_none()
+    }
+
     /// The differential window's initial view in a grid `w` × `h`: the origin two cells from its left and its foot, so
     /// that quadrant I shows with its axes and their numbers. Set on the first paint, and again when the window's size
     /// changes, until the view is moved or zoomed (#532).
     pub fn keep_quadrant(&mut self, w: i32, h: i32) {
-        let untouched = self.home == Some((self.ox, self.oy)) && self.z == 1.0 && self.fit.is_none();
-        if self.initial_pending || untouched {
+        if self.initial_pending || self.at_home() {
             let half = |span: i32| (span / 2 / cell_px() - 2).max(0);
             (self.ox, self.oy) = (-half(w), half(h));
             (self.home, self.initial_pending) = (Some((self.ox, self.oy)), false);

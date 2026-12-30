@@ -767,6 +767,34 @@ fn a_copied_picture_leaves_the_window_zoomed_and_is_zoomed_as_it() {
     }
 }
 
+/// The picture and the printed page of a differential diagram whose window has been seen show quadrant I as the window
+/// does, though their grids are larger: the axes stand at the left and at the foot, with no empty cells before them. Once
+/// the view is moved they show what the window does.
+#[test]
+fn a_differentials_page_starts_at_quadrant_one() {
+    let _g = crate::i18n::isolate();
+    for (size, own, chars) in [(OWN, true, false), (PANE, false, false), (vec2(700.0, 690.0), false, true)] {
+        let mut r = if own { window(DIFF, chans(0, 0, 3)) } else { docked(DIFF, chans(0, 0, 3), size) };
+        r.app.diag.chars_shown = chars;
+        r.idle(2);
+        let content = r.app.insts[DIFF].content.unwrap().size();
+        for print in [None, Some(3.0)] {
+            let before = r.view();
+            let ([left, bottom, right, top], t) = crate::diagram_ui::with_print_scale(print, None, || page(&mut r.app, DIFF, content));
+            let cell: f64 = t.iter().find(|t| t.ends_with(" ном") && !t.contains(':')).and_then(|t| t.trim().split(' ').next()?.parse().ok()).expect("a cell's value");
+            let what = format!("{size:?} print {print:?}: {left}..{right} by {bottom}..{top}, a cell {cell}");
+            assert!((-3.0 * cell..=0.0).contains(&left) && (-3.0 * cell..=0.0).contains(&bottom), "{what}");
+            assert_eq!(r.view(), before, "{what}");
+        }
+        // Moved: the middle is the window's.
+        r.app.diag_cmd(DIFF, DiagCmd::Pan(true, 2), Pos2::ZERO);
+        r.idle(1);
+        let (w, (p, _)) = (seen(&r.app, DIFF), page(&mut r.app, DIFF, content));
+        let cell = r.app.insts[DIFF].geom.and_then(|g| g.map).unwrap().upc[0];
+        assert!((0..2).all(|k| ((w[k] + w[k + 2]) - (p[k] + p[k + 2])).abs() <= 3.0 * cell), "{size:?}: {p:?} of {w:?}");
+    }
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {
