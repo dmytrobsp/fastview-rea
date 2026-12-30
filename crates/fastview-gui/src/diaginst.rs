@@ -62,10 +62,10 @@ impl Default for DiagOpts {
             vec_names: true,
             vec_angle_ref: None,
             circle_readout: 2,
-            circle_between_cursors: false,
+            circle_between_cursors: true,
             circle_show_reset: true,
             circle_names: true,
-            diff_between: false,
+            diff_between: true,
             diff_show_reset: true,
             diff_values: true,
             diff_names: true,
@@ -1562,9 +1562,10 @@ mod tests {
         assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
     }
 
-    /// A second diagram shows its values as the first one does on a record without settings.
+    /// A second diagram shows its values, and a plane only the part between the visors, as the first one does on a record
+    /// without settings.
     #[test]
-    fn a_second_diagram_starts_with_its_values_on() {
+    fn a_second_diagram_starts_as_the_first() {
         let mut app = demo_app();
         app.track_settings();
         for kind in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency] {
@@ -1580,6 +1581,10 @@ mod tests {
             };
             assert_eq!(values(&app, c), values(&app, PaneId::first(kind)), "{kind:?}");
             assert_ne!(values(&app, c).0, 0, "{kind:?}: on");
+            let between = |app: &App, p: PaneId| app.plane_opts(p).0;
+            if matches!(kind, Pane::Circle | Pane::Differential) {
+                assert_eq!((between(&app, c), between(&app, PaneId::first(kind))), (true, true), "{kind:?}: between the visors");
+            }
         }
     }
 

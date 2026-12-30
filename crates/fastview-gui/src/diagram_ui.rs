@@ -4717,6 +4717,8 @@ mod tests {
             app.docs[0].print_ticks = [true; 5];
             app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
             app.insts[PaneId::DIFFERENTIAL].opts.diff_values = false;
+            // The whole trajectories: no visor is placed.
+            (app.insts[PaneId::CIRCLE].opts.circle_between_cursors, app.insts[PaneId::DIFFERENTIAL].opts.diff_between) = (false, false);
             if rich {
                 let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
                 for c in &mut app.docs[0].chans[..3] {

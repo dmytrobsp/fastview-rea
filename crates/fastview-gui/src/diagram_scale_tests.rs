@@ -296,6 +296,8 @@ fn the_copied_pictures_are_unchanged() {
                 let mut app = demo_app();
                 app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
                 app.insts[PaneId::DIFFERENTIAL].opts.diff_values = false;
+                // The whole trajectories: no visor is placed.
+                (app.insts[PaneId::CIRCLE].opts.circle_between_cursors, app.insts[PaneId::DIFFERENTIAL].opts.diff_between) = (false, false);
                 (app.insts[PaneId::CIRCLE].opts.circle_names, app.insts[PaneId::DIFFERENTIAL].opts.diff_names) = (false, false);
                 if filled {
                     flag_all(&mut app);
@@ -569,6 +571,7 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::from_rgb(1, 2, 3));
     (z.unit, z.on_circle) = ("Ohm".into(), true);
     d.computed.push(z);
+    app.insts[PaneId::CIRCLE].opts.circle_between_cursors = false;
     app.insts[PaneId::CIRCLE].view.z = 4.0;
     let ctx = egui::Context::default();
     let mut shapes = Vec::new();
