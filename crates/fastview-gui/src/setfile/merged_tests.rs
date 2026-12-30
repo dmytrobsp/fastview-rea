@@ -656,7 +656,8 @@ fn the_files_beside_a_new_record_are_asked_about() {
     }
 }
 
-/// The record's own `.set`, and a summary the document itself wrote, are no reason to ask.
+/// The record's own `.set` is no reason to ask while the record is the same one; with another channel in it the `.set` is the
+/// original's, which would lose it.
 #[test]
 fn the_documents_own_files_are_not_asked_about() {
     let dir = tempfile::tempdir().unwrap();
@@ -664,12 +665,12 @@ fn the_documents_own_files_are_not_asked_about() {
     std::fs::write(dir.path().join("rec.set"), "").unwrap();
     let mut app = new_app();
     open(&mut app, &rec);
-    merge(&mut app);
     assert!(!asks_about_companions(&mut app, dir.path().join("rec.cfg")), "its own .set");
     for ext in ["cfg", "dat"] {
         std::fs::remove_file(dir.path().join(format!("rec.{ext}"))).unwrap();
     }
-    assert!(!asks_about_companions(&mut app, dir.path().join("rec.cfg")), "the summary it wrote");
+    merge(&mut app);
+    assert!(asks_about_companions(&mut app, dir.path().join("rec.cfg")), "the original's .set");
 }
 
 /// The case of the review (#537): a `.cff` with a comment section of its own, a note of the user's as the `.hdr` beside
