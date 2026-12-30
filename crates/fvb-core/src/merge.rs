@@ -234,12 +234,13 @@ struct Lane<'a> {
     rough: bool,
 }
 
-/// Whether some step of the times is over twice the one beside it.
+/// Whether some step of the times is over twice the one beside it; that of two samples counts as such.
 fn rough(t: &[f64]) -> bool {
-    t.windows(3).any(|w| {
-        let (a, b) = (w[1] - w[0], w[2] - w[1]);
-        a > 2.0 * b || b > 2.0 * a
-    })
+    t.len() == 2
+        || t.windows(3).any(|w| {
+            let (a, b) = (w[1] - w[0], w[2] - w[1]);
+            a > 2.0 * b || b > 2.0 * a
+        })
 }
 
 impl Lane<'_> {
@@ -865,10 +866,11 @@ impl Lane<'_> {
 ///   record's first sample is one.
 ///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
-/// and a digital one the nearest. Outside a channel's record and in a pause of its recorder there is no signal: a stored 0 (in the channel's
-/// unit, not in ADC counts), and off for a digital channel. It is not marked as missing: a file read again holds the last
-/// value over missing samples, which would look like a steady signal. The start stamp goes back with the first sample
-/// ([`Merged::front`]), the trigger's stays.
+/// and a digital one the nearest, the earlier where its steps differ (a list of events). Outside a channel's record there is
+/// no signal: a stored 0 (in the channel's unit, not in ADC counts), and off for a digital channel; an analog one has none in
+/// a pause of its recorder either. It is not marked as missing: a file read again holds the last value over missing samples,
+/// which would look like a steady signal. The start stamp goes back with the first sample ([`Merged::front`]), the
+/// trigger's stays.
 ///
 /// The record is not touched. Refused, before anything is allocated, when the result would not fit into memory
 /// ([`merge_size`]; `formulas` as there); never with nothing pasted.
@@ -1030,8 +1032,16 @@ fn analog_at(l: &Lane, (x, gone): (&[f64], &[bool]), grid: &[f64], i: usize, j: 
     }
 }
 
-/// A digital channel at the time `i` of the grid, as [`analog_at`].
+/// A digital channel at the time `i` of the grid, as [`analog_at`]. In one whose steps
+/// differ ([`rough`]), over a pause too, the earlier sample holds until the later one: a list of events has a stamp only
+/// where something changes.
 fn digital_at(l: &Lane, x: &[bool], grid: &[f64], i: usize, j: usize) -> bool {
+    if l.rough && (1..l.t.len()).contains(&j) {
+        let near = near(l.step);
+        if grid[i] > l.t[j - 1] + l.shift + near && grid[i] < l.t[j] + l.shift - near {
+            return x[j - 1];
+        }
+    }
     match l.spot(grid, i, j) {
         Spot::In => pick_at(l, x, grid[i], j),
         Spot::Edge(k) => x[k],
@@ -1039,8 +1049,8 @@ fn digital_at(l: &Lane, x: &[bool], grid: &[f64], i: usize, j: usize) -> bool {
     }
 }
 
-/// The samples `puts` among the record's own ones, which stay: outside the record and in a pause no signal (0 and off, at the
-/// network frequency), over a slower step as on an even grid.
+/// The samples `puts` among the record's own ones, which stay: outside the record no signal (0 and off, at the network
+/// frequency), in a pause none of an analog channel, over a slower step as on an even grid.
 fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_rate: f64) {
     for r in out.analog.iter_mut().map(|a| &mut a.own_rate).chain(out.digital.iter_mut().map(|d| &mut d.own_rate)).filter(|r| **r == 0.0) {
         *r = own_rate;
@@ -1050,13 +1060,14 @@ fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_r
     }
     let f_net = out.line_freq;
     let n = g.time.len();
-    // The own sample after each of the samples put in; none where the record has no signal.
-    let after = || {
-        puts.iter().flat_map(|p| {
-            let inside = p.after > 0 && p.after < n && !paused(g.time, p.after);
+    // The own sample after each of the samples put in; none outside the record, nor, without `pauses`, in a pause.
+    let around = |pauses: bool| {
+        puts.iter().flat_map(move |p| {
+            let inside = p.after > 0 && p.after < n && (pauses || !paused(g.time, p.after));
             std::iter::repeat_n(inside.then_some(p.after), p.count as usize)
         })
     };
+    let after = || around(false);
     let lane = Lane { t: g.time, step: g.step, shift: -g.begin, rough: true };
     for a in &mut out.analog {
         let x = std::mem::take(&mut a.samples);
@@ -1077,8 +1088,8 @@ fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_r
     }
     for d in &mut out.digital {
         let x = std::mem::take(&mut d.samples);
-        let mut it = after();
-        d.samples = spread(&x, puts, |i| it.next().flatten().is_some_and(|j| pick_at(&lane, &x, grid[i], j)));
+        let mut it = around(true);
+        d.samples = spread(&x, puts, |i| it.next().flatten().is_some_and(|j| digital_at(&lane, &x, grid, i, j)));
     }
     // A rate line ends that much later; the first begins earlier, the last goes on to the end.
     let total = grid.len();
@@ -1441,7 +1452,9 @@ mod tests {
         for (i, _) in own.iter().enumerate().filter(|(_, own)| !**own) {
             let j = base.time.partition_point(|t| t + m.front < o.time[i]);
             if j == 0 || j == base.time.len() || paused(&base.time, j) {
-                assert!(o.analog[0].samples[i] == 0.0 && !o.digital[0].samples[i], "{what}: no signal at {} s", o.time[i]);
+                assert!(o.analog[0].samples[i] == 0.0, "{what}: no signal at {} s", o.time[i]);
+                let held = j > 0 && j < base.time.len() && base.digital[0].samples[j - 1];
+                assert_eq!(o.digital[0].samples[i], held, "{what}: the earlier state holds at {} s", o.time[i]);
             }
         }
         let (c, d) = crate::comtrade::write(o, crate::comtrade::Encoding::Cp1251);
@@ -1498,6 +1511,63 @@ mod tests {
         assert!(o.analog[1].samples.windows(2).all(|w| w[0] != 0.0 || w[1] != 0.0), "no pause in it");
     }
 
+    /// A list of events: a discrete channel stamped only where something changes, with an analog one (its values are not asked).
+    /// `on`: the stamps, ms, at which it is on.
+    fn events(kind: usize, stamps: &[u32], on: &[u32]) -> Oscillogram {
+        let mut o = stamped(kind, &stamps.iter().map(|t| t * 1000).collect::<Vec<_>>());
+        o.digital[0].samples = stamps.iter().map(|t| on.contains(t)).collect();
+        o
+    }
+
+    /// Between two samples of a discrete channel the earlier one holds, however long: in a pasted list of events, in the
+    /// record's own, at an equal rate and at a higher one; outside its record the channel is off.
+    #[test]
+    fn a_list_of_events_holds_its_state() {
+        let sound = |step: f64| both(&stamped(0, &(0..400).map(EVEN).collect::<Vec<_>>()), &(0..400).map(|k| f64::from(k) * step).collect::<Vec<_>>());
+        // (stamps, those that are on): the runs in which it is on are from one of these to the next that is not.
+        let lists: [(&[u32], &[u32]); 5] = [
+            (&[0, 100, 101, 103, 180, 181, 300], &[100, 101, 103, 180]),
+            (&[0, 4, 150, 151, 390], &[4, 150]),
+            (&[0, 4, 9, 10, 30, 31, 390], &[4, 10, 31]),
+            (&[20, 200], &[20]),
+            (&[0, 5, 6, 390], &[0, 6, 390]),
+        ];
+        for (stamps, on) in lists {
+            let last = f64::from(*stamps.last().unwrap()) / 1e3;
+            let first = f64::from(stamps[0]) / 1e3;
+            for kind in 0..3 {
+                let list = events(kind, stamps, on);
+                let state = |t: f64| -> bool {
+                    let ms = (t * 1e3 + 1e-3).floor();
+                    t > first - 1e-6 && t < last + 1e-6 && stamps.iter().rfind(|s| f64::from(**s) <= ms).is_some_and(|s| on.contains(s))
+                };
+                let check = |m: &Merged, c: usize, at: f64, what: &str| {
+                    for (i, t) in m.osc.time.iter().enumerate() {
+                        assert_eq!(m.osc.digital[c].samples[i], state(t - at), "{stamps:?}, kind {kind}, {what}: at {} s", t - at);
+                    }
+                };
+                // Pasted into 1 and 2 kHz, sections and stamps.
+                for step in [0.001, 0.0005] {
+                    for own in 0..3 {
+                        let mut base = stamped(own, &(0..800).map(|k| (f64::from(k) * step * 1e6) as u32).collect::<Vec<_>>());
+                        (base.rate_segs, base.rate_r, base.sample_rate) = if own == 2 { (vec![(0.0, 800)], base.rate_r, 0.0) } else { (vec![(1.0 / step, 800)], 1.0 / step, 1.0 / step) };
+                        for offset in [0.0, 0.05, -0.05] {
+                            let m = done(&base, &both(&list, &list.time).map(|p| Pasted { rate: 0.0, ..p }), offset);
+                            check(&m, 1, m.front + offset - first, &format!("pasted into {step} s, {own}, {offset} s"));
+                        }
+                    }
+                }
+                // The record's own, with a record of 1 and 2 kHz pasted into it.
+                for step in [0.001, 0.0005] {
+                    for offset in [0.0, 0.05, -0.05] {
+                        let m = done(&list, &sound(step).map(|p| Pasted { rate: 1.0 / step, ..p }), offset);
+                        check(&m, 0, m.front - first, &format!("own, {step} s pasted, {offset} s"));
+                    }
+                }
+            }
+        }
+    }
+
     /// A higher rate, of the pasted record or of a stretch of it: the even grid goes over the pauses of both, each sample is at
     /// its moment in it, and there is no signal in a pause.
     #[test]
@@ -1518,7 +1588,7 @@ mod tests {
                     let signal = |c: usize, times: &[f64], at: f64, i: usize| -> bool {
                         let j = times.partition_point(|t| t + at < o.time[i] - 1e-6);
                         let on = j < times.len() && (times[j] + at - o.time[i]).abs() < 1e-6;
-                        on || (j > 0 && j < times.len() && !paused(times, j)) || (o.analog[c].samples[i] == 0.0 && !o.digital[c].samples[i])
+                        on || (j > 0 && j < times.len() && !paused(times, j)) || (o.analog[c].samples[i] == 0.0 && o.digital[c].samples[i] == (j > 0 && j < times.len() && [&base, &p][c].digital[0].samples[j - 1]))
                     };
                     for i in 0..o.time.len() {
                         assert!(signal(0, &base.time, m.front, i) && signal(1, &p.time, offset + m.front, i), "{what}: a signal in a pause, at {} s", o.time[i]);
