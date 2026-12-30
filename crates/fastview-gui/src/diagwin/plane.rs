@@ -264,6 +264,15 @@ fn locus_runs(f: &PlaneFrame, l: &Locus, diff: bool) -> Vec<Vec<Pos2>> {
     l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| !r.is_empty()).map(|r| r.iter().map(at).collect()).collect()
 }
 
+/// What the corner of a plane's list of names goes by: the record, the plane's size, its view, the names, and whether only
+/// the part between the visors shows.
+type CornerNeed = (Option<u64>, Vec2, (f64, i32, i32, Option<crate::diagram::Fit>), Vec<String>, bool);
+
+/// Under which it is kept for diagram `uid`.
+fn corner_id(uid: u64) -> egui::Id {
+    egui::Id::new(("fv_names_corner", uid))
+}
+
 /// The face of the axes' names.
 fn axis_font(ctx: &egui::Context, look: &Look) -> FontId {
     bold_id(ctx, font(if look.wide { 12.5 } else { 11.5 }))
@@ -493,6 +502,10 @@ impl App {
             // Without the values the list stands in for the names that cannot stand at the curves.
             let (crowd, lost) = if table.is_none() && names { self.lost_names(&ctx, p, &f, &content_of.loci, content_of.names, &look) } else { (false, false) };
             let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look) } else { None };
+            if list.is_none() {
+                // When it is back its corner is chosen anew: the curves have moved meanwhile.
+                namelist::forget::<CornerNeed, usize>(&ctx, corner_id(uid));
+            }
             if content_of.names && !crowd {
                 let bold = mono_bold(&ctx, look.name);
                 taken.extend(list.iter().map(|(l, _)| l.rect));
@@ -567,8 +580,8 @@ impl App {
             return None;
         }
         let v = self.insts[p].view;
-        let need = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
-        let k = namelist::kept(ctx, egui::Id::new(("fv_names_corner", self.insts[p].uid)), need, |_, _| {
+        let need: CornerNeed = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
+        let k = namelist::kept(ctx, corner_id(self.insts[p].uid), need, |_, _| {
             let runs: Vec<Vec<Pos2>> = loci.iter().flat_map(|l| locus_runs(f, l, diff)).collect();
             let hidden: Vec<usize> = corners.iter().map(|c| namelist::hidden(c.rect, runs.iter().map(Vec::as_slice))).collect();
             // The first that hides nothing, else the one that hides the least.

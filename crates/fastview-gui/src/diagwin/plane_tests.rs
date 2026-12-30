@@ -1168,3 +1168,56 @@ fn the_list_stands_in_for_a_name_that_is_not_there() {
     r.app.insts[CIRCLE].opts.circle_readout = 2;
     assert!(!listed(&mut r));
 }
+
+/// The differential diagram without its values and names, visor В1 at sample `k`, in `view`.
+fn listed_at(k: usize, view: PlaneView) -> Rig {
+    let mut r = window(DIFF, chans(0, 0, 3));
+    r.app.docs[0].main_cursor = k;
+    r.app.insts[DIFF].view = view;
+    without_values(r, false)
+}
+
+/// Whether the list of `r` lies over a point of a curve.
+fn hides(r: &mut Rig) -> bool {
+    let p = r.own.pane;
+    let (list, g) = (frames(r).0[0], r.app.insts[p].geom.and_then(|g| g.map).unwrap());
+    let ppu = g.ppu[0].expect("its scale");
+    let at = |v: &[f64; 2]| g.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
+    r.app.plane_reading(p).loci.iter().any(|l| l.pts.iter().any(|v| list.contains(at(v))))
+}
+
+/// A view in which the whole curves come to the lower right corner, and those of the first samples do not.
+fn corner_view() -> PlaneView {
+    let views = [2.0, 3.0, 4.0, 5.0].into_iter().flat_map(|z| (-30..=0).step_by(3).flat_map(move |ox| [6, 9, 12].map(move |oy| PlaneView { z, ox, oy, ..PlaneView::default() })));
+    let corner = |k: usize, v: PlaneView| frames(&mut listed_at(k, v)).0[0];
+    views.into_iter().find(|v| corner(260, *v).center().x > 400.0 && corner(260, *v).center().y > 340.0 && corner(500, *v) != corner(260, *v)).expect("such a view")
+}
+
+/// The list that comes back, after the values or after «Назви», has the corner it would have had at first: a visor may have
+/// moved the curves under the old one meanwhile.
+#[test]
+fn a_list_that_comes_back_chooses_its_corner_anew() {
+    let view = corner_view();
+    let samples = [260, 380, 500];
+    let want = samples.map(|k| frames(&mut listed_at(k, view)).0[0]);
+    assert!(want[0] != want[2], "{want:?}");
+    for (k, back) in [(260, 500), (500, 260), (380, 500), (500, 380), (260, 260)] {
+        for by_names in [false, true] {
+            let mut r = listed_at(k, view);
+            let hide = |r: &mut Rig, on: bool| {
+                let o = &mut r.app.insts[DIFF].opts;
+                if by_names { o.diff_names = on } else { o.diff_values = on }
+                r.idle(1);
+            };
+            hide(&mut r, true);
+            r.app.docs[0].main_cursor = back;
+            r.idle(1);
+            // (With «Назви» on the list may stand in for a name that is off the plane: it has not gone.)
+            let gone = frames(&mut r).0.is_empty();
+            hide(&mut r, false);
+            let at = samples.iter().position(|s| *s == back).unwrap();
+            assert!(!gone || frames(&mut r).0 == [want[at]], "{k} to {back}, by the names {by_names}: {:?}", frames(&mut r).0);
+            assert!(gone || by_names);
+        }
+    }
+}
