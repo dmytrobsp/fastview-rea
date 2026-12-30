@@ -30,7 +30,7 @@ pub(crate) mod names;
 mod rig;
 pub(crate) mod table;
 pub(crate) mod toolbar;
-mod frequency;
+pub(crate) mod frequency;
 pub(crate) mod plane;
 mod vector;
 

@@ -580,6 +580,35 @@ fn an_open_edit_stays_with_its_record() {
     }
 }
 
+/// A save while a parameter is being edited has its text, evaluated; the edit stays open. Enter or Esc then changes nothing
+/// more: the text before the edit is the saved one.
+#[test]
+fn a_save_takes_an_open_edit() {
+    let dir = std::env::temp_dir().join(format!("fv_grid_save_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for end in [egui::Key::Enter, egui::Key::Escape] {
+        let mut w = opened(full_block());
+        let b = w.app.plane(C).block_idx;
+        let (ch, p0) = (w.app.plane(C).library.blocks[b].characteristics[0].id.clone(), w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone());
+        w.app.save_block(C);
+        w.app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
+        let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+        w.press(Primary, at, at);
+        w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+        w.run(vec![egui::Event::Text("7".into())]);
+        w.app.dispatch(app::Command::Save);
+        let mut t = fvb_core::recset::SetTree::default();
+        assert!(t.load_path(&dir.join("rec.set")));
+        let saved = fvb_core::recset::saved_char(t.section("Circle Chart"), &ch).and_then(|c| c.child(&p0)).map(|p| p.get_str("value", ""));
+        assert_eq!(saved.as_deref(), Some("7"), "{end:?}: in the file");
+        w.idle(1);
+        w.key(end);
+        w.idle(2);
+        assert_eq!((w.app.plane(C).chars[&(b, 0)].settings[&p0].as_str(), w.app.docs[0].set.modified), ("7", false), "{end:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The list of the blocks closes with the panel that vanishes, and is closed when the panel is back.
 #[test]
 fn the_blocks_list_closes_with_the_panel() {

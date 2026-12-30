@@ -301,6 +301,23 @@ impl FreqLimits {
         FreqLimits { periods: (n as u32 / a_period).max(1) as usize, per_period: ((r / f * 0.5) as i32).max(0) as usize }
     }
 
+    pub fn of_record(d: &Doc) -> FreqLimits {
+        FreqLimits::of(d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq)
+    }
+
+    /// The commands of the number fields, inside the limits.
+    pub fn apply(&self, cmd: &DiagCmd, o: &mut crate::diaginst::DiagOpts) {
+        match *cmd {
+            DiagCmd::FreqPeriods(n) => {
+                o.freq_periods = n.clamp(1, self.periods);
+                // Fewer periods have fewer harmonics.
+                o.freq_harmonics = o.freq_harmonics.min(self.harmonics(o.freq_periods));
+            }
+            DiagCmd::FreqHarmonics(n) => o.freq_harmonics = n.clamp(1, self.harmonics(o.freq_periods)),
+            _ => {}
+        }
+    }
+
     /// The most harmonics of a window of `periods` periods.
     pub fn harmonics(&self, periods: usize) -> usize {
         self.per_period.saturating_mul(periods).max(1)
@@ -1548,13 +1565,7 @@ impl App {
         let o = self.opts_mut(pane);
         match cmd {
             DiagCmd::FreqValues(v) => v.set(o),
-            DiagCmd::FreqPeriods(n) => {
-                o.freq_periods = n.clamp(1, limits.periods);
-                // Fewer periods have fewer harmonics.
-                o.freq_harmonics = o.freq_harmonics.min(limits.harmonics(o.freq_periods));
-            }
-            DiagCmd::FreqHarmonics(n) => o.freq_harmonics = n.clamp(1, limits.harmonics(o.freq_periods)),
-            _ => {}
+            cmd => limits.apply(&cmd, o),
         }
     }
 

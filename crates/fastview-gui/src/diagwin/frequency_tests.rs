@@ -541,9 +541,11 @@ fn a_typed_number_stays_with_its_record() {
     write(&mut r, "6");
     let other = crate::app::Doc::new(r.app.docs[0].osc.clone(), "other".into());
     r.app.add_doc(other);
-    let before = numbers(&r);
     r.idle(3);
-    assert_eq!((numbers(&r), r.ctx.memory(|m| m.focused())), (before, None));
+    r.app.track_settings();
+    assert_eq!((numbers(&r), r.ctx.memory(|m| m.focused())), ((1, 10), None));
+    let first = r.app.docs[0].set.tree.section("Frequency Chart").expect("the first record's");
+    assert_eq!((first.get_int("NumPeriods", 0), r.app.docs[1].set.modified), (6, false));
 }
 
 /// Without a record the toolbar is disabled and nothing is drawn under it; without a shown channel nothing either.

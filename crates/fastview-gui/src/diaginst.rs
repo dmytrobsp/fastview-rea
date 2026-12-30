@@ -99,9 +99,16 @@ pub struct DiagramInst {
     /// A circle / differential diagram's characteristics (none for the vector and frequency diagrams).
     pub chars: Option<PlaneChars>,
     /// The parameter whose edit is open in its characteristics' grid, as last drawn, and whether this pass drew the grid
-    /// ([`crate::app::App::leave_undrawn_chars`]).
+    /// ([`crate::app::App::leave_undrawn_edits`]).
     pub char_edit: Option<crate::diagwin::chars::OpenEdit>,
     pub chars_drawn: bool,
+    /// A commit of that edit while it stayed open: the grid takes its text as the one before it
+    /// ([`crate::app::App::keep_open_edits`]).
+    pub char_edit_kept: bool,
+    /// The number typed in a field of a frequency diagram and not applied yet, as last drawn, and whether this pass drew
+    /// the fields.
+    pub freq_edit: Option<crate::diagwin::frequency::TypedNumber>,
+    pub freq_drawn: bool,
     /// The open list of the characteristics' blocks.
     pub block_list: Option<crate::popmenu::PopMenu>,
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
@@ -150,7 +157,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, char_edit_kept: false, freq_edit: None, freq_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
     }
 }
 

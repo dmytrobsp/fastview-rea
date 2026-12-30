@@ -8,7 +8,7 @@
 
 use super::droplist::{self, List, Mark, Row};
 use super::{icons, Look, Sample};
-use crate::app::{App, PaneId};
+use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
 use crate::dpi::{font, s};
 use crate::i18n::tr;
@@ -134,6 +134,7 @@ impl App {
     fn chars_grid(&mut self, ui: &mut egui::Ui, p: PaneId, area: Rect, at: &Parts, sizes: GridLook) {
         // The rows' state by the diagram's own grid: a renumbered diagram keeps it (#426).
         let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes, self.plane(p).bound, self.insts[p].block_list.is_some());
+        grid.kept = std::mem::take(&mut self.insts[p].char_edit_kept);
         let prev = self.plane(p).block_idx;
         let names: Vec<String> = self.plane(p).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let clicked = grid.choice(ui, at.block, &tr("pane-block-type"), Choice { names: &names, current: prev, text: &mut self.plane_mut(p).block_text });
@@ -237,8 +238,13 @@ impl App {
 
     /// A grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) leaves nothing open: its
     /// block's list closes, and its edit is committed, as when the focus leaves it: else its text would show later with
-    /// the zone of the old one.
-    pub(crate) fn leave_undrawn_chars(&mut self, ctx: &egui::Context) {
+    /// the zone of the old one. So is a number typed in a frequency diagram that is not drawn any more.
+    pub(crate) fn leave_undrawn_edits(&mut self, ctx: &egui::Context) {
+        for p in self.pane_ids(Pane::Frequency) {
+            if !std::mem::take(&mut self.insts[p].freq_drawn) {
+                self.keep_typed_number(p);
+            }
+        }
         for p in self.plane_panes() {
             if std::mem::take(&mut self.insts[p].chars_drawn) {
                 continue;
@@ -258,6 +264,22 @@ impl App {
     pub(crate) fn keep_edit_before(&mut self, p: PaneId, next: u64) {
         if self.plane(p).bound != Some(next) && self.take_changed_edit(p) {
             self.save_block(p);
+        }
+    }
+
+    /// Record `di` is about to be saved or closed: what is typed in its diagrams' fields and not applied yet — a parameter of
+    /// a characteristic, a number of the frequency diagram — goes into it. The edits stay open.
+    pub(crate) fn keep_open_edits(&mut self, di: usize) {
+        let Some(serial) = self.docs.get(di).map(|d| d.serial) else { return };
+        if self.active == Some(di) {
+            self.keep_typed_number(PaneId::FREQUENCY);
+        }
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            if self.plane(p).bound == Some(serial) && self.take_changed_edit(p) {
+                self.recompute_block(p);
+                self.save_block(p);
+                self.insts[p].char_edit_kept = true;
+            }
         }
     }
 

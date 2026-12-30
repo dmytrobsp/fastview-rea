@@ -5,7 +5,7 @@
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::{areas, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
-use crate::app::{App, PaneId};
+use crate::app::{App, Pane, PaneId};
 use crate::diaginst::ChosenChart;
 use crate::diagram::{freq_x_label, DiagCmd, FreqValues};
 use crate::diagram_ui::{FreqLimits, FreqReading, Spectrum};
@@ -17,6 +17,7 @@ use crate::widgets::numfield::{self, NumberField};
 use crate::widgets::slimbar::{slim_bar, slim_w, wheel_first};
 use crate::widgets::text::{cut_in, font_w, mono_bold};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use fvb_core::recset;
 
 /// A chart's least width (a narrower pane has one column all the same) and its least height, which gives way to the room
 /// of a low pane.
@@ -237,11 +238,51 @@ fn harmonics_table(r: &FreqReading, c: &Spectrum) -> Table {
 
 /// Number field `k` of diagram `uid` (0 «Періодів», 1 «Гармонік»). It is the record's: what is typed for one is never applied to
 /// another.
-fn field_id(uid: u64, doc: Option<u64>, k: usize) -> egui::Id {
+pub(crate) fn field_id(uid: u64, doc: Option<u64>, k: usize) -> egui::Id {
     egui::Id::new(("fv_freq_field", uid, doc, k))
 }
 
+/// A good number typed in a field of a frequency diagram and not applied yet.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TypedNumber {
+    /// The record it is typed for.
+    doc: u64,
+    /// What applies it.
+    cmd: DiagCmd,
+}
+
 impl App {
+    /// The number typed in a field of frequency diagram `p` is applied, as when the focus leaves the field, for the record
+    /// it was typed for: another one may be active already, and then the diagram's options are about to be that one's.
+    pub(crate) fn keep_typed_number(&mut self, p: PaneId) {
+        let Some(TypedNumber { doc, cmd }) = self.insts.get_mut(p).and_then(|i| i.freq_edit.take()) else { return };
+        let Some(di) = self.doc_by_serial(doc) else { return };
+        let limits = FreqLimits::of_record(&self.docs[di]);
+        limits.apply(&cmd, self.opts_mut(p));
+        // (A copy's options are its own, whatever record shows.)
+        if p.n == 0 {
+            let numbers = (self.opts(p).freq_periods as i32, self.opts(p).freq_harmonics as i32);
+            let d = &mut self.docs[di];
+            let mut c = recset::read_frequency_chart(d.set.tree.section("Frequency Chart"), d.osc.sample_rate, d.osc.line_freq);
+            (c.num_periods, c.num_harmonics) = numbers;
+            recset::write_frequency_chart(d.set.tree.section_mut("Frequency Chart"), &c);
+            d.set.modified = true;
+            // Written already: the settings' watch finds nothing more to write.
+            if let Some((_, seen)) = self.setfile.sync.as_mut().filter(|s| s.0 == di) {
+                seen.freq = c;
+            }
+        }
+    }
+
+    /// Record `now` (its serial) takes the active one's place: the numbers typed for others are applied to those.
+    pub(crate) fn keep_numbers_before(&mut self, now: u64) {
+        for p in self.pane_ids(Pane::Frequency) {
+            if self.insts[p].freq_edit.as_ref().is_some_and(|e| e.doc != now) {
+                self.keep_typed_number(p);
+            }
+        }
+    }
+
     /// The window of frequency diagram `p` in what `ui` has left. Gives back all under the toolbar, which takes a channel
     /// drop.
     pub(crate) fn frequency_pane(&mut self, ui: &mut egui::Ui, p: PaneId) -> Rect {
@@ -252,6 +293,10 @@ impl App {
         let arr = arrange(self.diag_host(p), full.width());
         let look = Look::of(arr);
         let doc = self.active_doc().map(|d| d.serial);
+        // Another record's fields are drawn from here on.
+        if self.insts[p].freq_edit.as_ref().is_some_and(|e| Some(e.doc) != doc) {
+            self.keep_typed_number(p);
+        }
         let o = self.opts(p).clone();
         let _ = self.choice_mut(p);
         let reading = self.freq_reading(p);
@@ -316,17 +361,21 @@ impl App {
         let open = self.open_list(p).map(Act::List);
         let bar = toolbar::show(ui, egui::Id::new(("fv_diag_bar", uid)), bar_rect, look.wide, &items, open.as_ref());
         let texts = [("dw-periods", "dw-periods-tip", o.freq_periods), ("dw-harmonics-count", "dw-harmonics-tip", harmonics)];
-        let mut set = [None; 2];
+        let (mut set, mut typed) = ([None; 2], None);
+        let cmds: [fn(usize) -> DiagCmd; 2] = [DiagCmd::FreqPeriods, DiagCmd::FreqHarmonics];
         for (k, (title, tip, value)) in texts.into_iter().enumerate() {
             let tip = if doc.is_some() { tr_args("dw-field-range", &[("tip", tr(tip).into()), ("max", (most[k] as i64).into())]) } else { tr(tip) };
             let field = NumberField { label: &labels[k], value, max: most[k], enabled: doc.is_some(), tip: (&tr(title), &tip) };
             set[k] = numfield::show(&mut ui.new_child(egui::UiBuilder::new().max_rect(bar_rect)), field_id(uid, doc, k), bar.fields[k], &field);
+            typed = typed.or_else(|| numfield::typed(&ctx, field_id(uid, doc, k), &field).map(cmds[k]));
         }
         self.diag_frame(ui, p, bar_rect, content, a.diagram);
         self.bar_act(&ctx, p, bar);
-        for cmd in [set[0].map(DiagCmd::FreqPeriods), set[1].map(DiagCmd::FreqHarmonics)].into_iter().flatten() {
+        for cmd in (0..2).filter_map(|k| set[k].map(cmds[k])) {
             self.diag_cmd(p, cmd);
         }
+        let i = &mut self.insts[p];
+        (i.freq_edit, i.freq_drawn) = (doc.zip(typed).map(|(doc, cmd)| TypedNumber { doc, cmd }), true);
         content
     }
 
@@ -340,7 +389,7 @@ impl App {
 
     /// What the numbers of the frequency diagrams may be for the active record.
     pub(crate) fn freq_limits(&self) -> FreqLimits {
-        self.active_doc().map_or(FreqLimits::of(usize::MAX, 0.0, 50.0), |d| FreqLimits::of(d.osc.sample_count(), d.osc.rate_r, d.osc.line_freq))
+        self.active_doc().map_or(FreqLimits::of(usize::MAX, 0.0, 50.0), FreqLimits::of_record)
     }
 
     /// List `id` of frequency diagram `p`.

@@ -1402,6 +1402,7 @@ impl App {
     /// the record since, #537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the
     /// modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+        self.keep_open_edits(di);
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         // The record's files are not written again where they hold it as it is: that would round the samples of an
@@ -1668,6 +1669,29 @@ impl App {
         }
     }
 
+    /// The diagram windows' settings that are no more `old` go into record `di`, which is modified then; what they are now.
+    fn store_view_options(&mut self, di: usize, old: &ViewSnap) -> Option<ViewSnap> {
+        let now = self.view_snap();
+        if now == *old {
+            return None;
+        }
+        let t = &mut self.docs[di].set.tree;
+        if now.circle != old.circle {
+            recset::write_plane_chart(t.section_mut("Circle Chart"), &old.circle, &now.circle);
+        }
+        if now.diff != old.diff {
+            recset::write_plane_chart(t.section_mut("Diff Chart"), &old.diff, &now.diff);
+        }
+        if now.vector != old.vector {
+            recset::write_vector_chart(t.section_mut("Vector Chart"), &old.vector, &now.vector);
+        }
+        if now.freq != old.freq {
+            recset::write_frequency_chart(t.section_mut("Frequency Chart"), &now.freq);
+        }
+        self.docs[di].set.modified = true;
+        Some(now)
+    }
+
     /// Every frame: the diagram windows' settings follow the active document
     /// (read from its tree when it becomes active, written into it — and the
     /// document marked modified — when a toggle changes them); any other
@@ -1680,26 +1704,16 @@ impl App {
         };
         match self.setfile.sync.clone() {
             Some((di, old)) if di == ai => {
-                let now = self.view_snap();
-                if now != old {
-                    let t = &mut self.docs[ai].set.tree;
-                    if now.circle != old.circle {
-                        recset::write_plane_chart(t.section_mut("Circle Chart"), &old.circle, &now.circle);
-                    }
-                    if now.diff != old.diff {
-                        recset::write_plane_chart(t.section_mut("Diff Chart"), &old.diff, &now.diff);
-                    }
-                    if now.vector != old.vector {
-                        recset::write_vector_chart(t.section_mut("Vector Chart"), &old.vector, &now.vector);
-                    }
-                    if now.freq != old.freq {
-                        recset::write_frequency_chart(t.section_mut("Frequency Chart"), &now.freq);
-                    }
-                    self.docs[ai].set.modified = true;
+                if let Some(now) = self.store_view_options(ai, &old) {
                     self.setfile.sync = Some((ai, now));
                 }
             }
-            _ => {
+            before => {
+                // What was set in the very pass that made another record the active one is the one's before.
+                self.keep_numbers_before(self.docs[ai].serial);
+                if let Some((di, old)) = before.filter(|b| b.0 < self.docs.len()) {
+                    self.store_view_options(di, &old);
+                }
                 self.setfile.watched = None;
                 let s = Self::read_view_snap(&self.docs[ai]);
                 self.apply_view_snap(&s);
@@ -1726,6 +1740,7 @@ impl App {
 
     /// «Закрити» / the tab's ✕: the save question when it is needed, else the document closes at once.
     pub fn request_close(&mut self, i: usize) {
+        self.keep_open_edits(i);
         if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
             self.setfile.prompt = Some(SavePrompt { doc: i, exit: false });
         } else {
@@ -1747,6 +1762,9 @@ impl App {
         }
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
+        }
+        if let Some(ai) = self.active {
+            self.keep_open_edits(ai);
         }
         let queue: Vec<usize> = if self.setfile.exit_ok { Vec::new() } else { (0..self.docs.len()).filter(|&i| needs_save_prompt(&self.docs[i])).collect() };
         if queue.is_empty() {
