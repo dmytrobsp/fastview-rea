@@ -428,6 +428,7 @@ impl Doc {
                 d.chans[i].custom_color |= d.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
             }
         }
+        d.keep_digital_colours(&(0..self.osc.digital.len()).map(|i| self.color_of(ChanKey::Digital(i))).collect::<Vec<_>>());
 
         let read = |b: &[u8]| crate::recdlg::decode_name(b, self.read_enc, cp);
         let ids = d.osc.analog.iter().map(|c| &c.id).chain(d.osc.digital.iter().map(|c| &c.id));

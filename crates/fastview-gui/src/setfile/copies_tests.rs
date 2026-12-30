@@ -521,3 +521,33 @@ fn a_copy_stands_below_a_computed_channel() {
     assert!(app.save_active());
     assert_eq!(names(&reopened(dir.path(), "own").docs[0])[5..8], ["X", "X (2)", "Y"]);
 }
+
+/// A copy has its original's colour as one of its own, and the others keep the ones they have by their places, in the file
+/// too, and when the copies are channels.
+#[test]
+fn copies_change_no_colours() {
+    let (mut app, dir) = opened();
+    app.append_computed(&[("Q".into(), "Ua".into()), ("P".into(), "Ub".into())]).unwrap();
+    let colours = |d: &Doc| names(d).into_iter().map(|n| (n.clone(), d.color_of(at(d, &n)))).collect::<Vec<_>>();
+    let was = colours(&app.docs[0]);
+    copy(&mut app, &["Ua", "F", "D0", "Q"]);
+    let check = |d: &Doc| {
+        let now = colours(d);
+        for (n, c) in &now {
+            let of = n.strip_suffix(" (2)").unwrap_or(n);
+            assert_eq!(Some(c), was.iter().find(|w| w.0 == of).map(|w| &w.1), "{n}");
+        }
+        assert_eq!(now.len(), was.len() + 4);
+    };
+    check(&app.docs[0]);
+    app.docs[0].channels_changed();
+    check(&app.docs[0]);
+    assert!(app.save_active());
+    check(&reopened(dir.path(), "own").docs[0]);
+    delete(&mut app, &["Q", "Q (2)", "P"], true);
+    let shown = colours(&app.docs[0]);
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    app.docs[0].channels_changed();
+    assert_eq!(colours(&app.docs[0]), shown);
+    assert_eq!(colours(&reopened(dir.path(), "new").docs[0]), shown);
+}

@@ -184,6 +184,9 @@ const KEY_NAME_FORMAT: &str = "NameFormat";
 /// the ones without it after the ones that have it).
 const KEY_LANE_ORDER: &str = "LaneOrder";
 
+/// Set for a formula channel made as a copy of the one before it (#591).
+const KEY_COPY: &str = "Copy";
+
 fn write_view_extras(sec: &mut SetNode, height: Option<f32>, name: Option<egui::Color32>, style: NameStyle, order: Option<i32>) {
     match order {
         Some(o) => sec.set_int(KEY_LANE_ORDER, o),
@@ -974,6 +977,12 @@ impl Doc {
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
             write_limits(t.section_mut(&key), c.window);
+            match c.is_copy() {
+                true => t.section_mut(&key).set_int(KEY_COPY, 1),
+                false => {
+                    t.section_mut(&key).attrs.remove(KEY_COPY);
+                }
+            }
         }
         let o = t.section_mut("Oscillogram");
         // The stored value as loaded while «Кодування» was not used since
@@ -1187,7 +1196,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref).or(d.dig(k).color.filter(|_| d.copied(ChanKey::Digital(k)))), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -1264,6 +1273,7 @@ impl Doc {
             let Some(sec) = d.set.tree.section(d.computed[j].def_name()).cloned() else { continue };
             let cur = ChannelRec { show_flags: d.computed_flags(j), primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None };
             let r = recset::read_channel(&sec, &cur);
+            let above = j.checked_sub(1).map_or(0, |a| d.computed[a].place);
             let c = &mut d.computed[j];
             c.visible = r.show_flags & flag::VISIBLE != 0;
             c.on_freq = r.show_flags & flag::FREQUENCY != 0;
@@ -1282,6 +1292,9 @@ impl Doc {
             }
             (c.height, c.name_color, c.name_style, c.order) = read_view_extras(&sec);
             c.window = read_limits(&sec);
+            if sec.get_int(KEY_COPY, 0) != 0 {
+                c.place = above;
+            }
             // A non-empty AliasName becomes the shown name (the same for a formula
             // channel as for a file one; #256), the definition's name kept as its key. Nothing refuses a
             // name another channel has: the reader compares only with the empty string.
@@ -1289,6 +1302,10 @@ impl Doc {
                 c.key = Some(std::mem::replace(&mut c.name, r.alias));
             }
             d.reflag_computed(j);
+        }
+        // The copies among them give no places for the colours.
+        if d.computed.iter().any(|c| c.is_copy()) {
+            d.recolor();
         }
         alerts.extend(d.read_view_state_late(&late, used));
         if let Some(recs) = comment_recs {

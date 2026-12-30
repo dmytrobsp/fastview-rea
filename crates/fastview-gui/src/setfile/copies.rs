@@ -50,6 +50,11 @@ impl Doc {
         (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital))
     }
 
+    /// Whether the channel `k` of the record has been made as a copy.
+    pub(crate) fn copied(&self, k: ChanKey) -> bool {
+        self.copying(k).of.is_some()
+    }
+
     /// The channel the copies with the number `mark` are of; `None` once it has been deleted.
     fn original_of(&self, mark: u64) -> Option<ChanKey> {
         self.record_channels().find(|&k| self.copying(k).mark == Some(mark))
@@ -138,13 +143,13 @@ impl Doc {
             (ChanKey::Analog(i), Some(ChanKey::Analog(at))) => {
                 let mut chan = self.osc.analog[i].clone();
                 chan.id = name;
-                let view = crate::app::ChanView { copying, group: None, order: None, ..self.chans[i].clone() };
+                let view = crate::app::ChanView { copying, group: None, order: None, custom_color: true, ..self.chans[i].clone() };
                 new.analog.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             (ChanKey::Digital(i), Some(ChanKey::Digital(at))) => {
                 let mut chan = self.osc.digital[i].clone();
                 chan.id = name;
-                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, ..self.dig(i) });
+                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, color: Some(self.color_of(k)), ..self.dig(i) });
                 new.digital.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             _ => {}
@@ -216,6 +221,14 @@ impl Doc {
         (2..).map(|n| format!("{base} ({n})")).find(|n| !low.contains(&n.to_lowercase())).expect("a free number")
     }
 
+    /// The first discrete channels keep the colours `was`, as their own where their places give others now.
+    pub(super) fn keep_digital_colours(&mut self, was: &[eframe::egui::Color32]) {
+        let other: Vec<usize> = (0..was.len()).filter(|&i| self.color_of(ChanKey::Digital(i)) != was[i]).collect();
+        for i in other {
+            self.dig_mut(i).color = Some(was[i]);
+        }
+    }
+
     /// The document is a new record's file now, with the copies as channels of it: they are none any more, and the history
     /// begins where the document got the channels it has.
     pub(super) fn copies_are_channels(&mut self) {
@@ -246,8 +259,17 @@ impl Doc {
                 r.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
             }
         }
+        let digital: Vec<_> = (0..self.osc.digital.len()).map(|i| self.color_of(ChanKey::Digital(i))).collect();
         self.chans.iter_mut().for_each(|c| c.copying = Copying::default());
         self.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
+        // They count among the places the colours come from now: the ones shown stay, as the file's settings have them.
+        for (place, k) in crate::chandlg::rows(self).into_iter().enumerate() {
+            if let ChanKey::Analog(i) = k {
+                let a = &self.osc.analog[i];
+                self.chans[i].custom_color |= self.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
+            }
+        }
+        self.keep_digital_colours(&digital);
     }
 }
 

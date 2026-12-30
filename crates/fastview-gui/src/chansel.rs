@@ -598,11 +598,16 @@ impl Doc {
             ChanKey::Analog(i) => self.chans[i].color,
             ChanKey::Computed(j) => self.computed[j].color,
             ChanKey::Digital(i) => self.dig(i).color.unwrap_or_else(|| {
-                let place = crate::chandlg::rows(self).iter().position(|&r| r == k);
+                let place = self.colour_rows().position(|r| r == k);
                 place.map_or(eframe::egui::Color32::BLACK, crate::app::table_color)
             }),
             ChanKey::Axis(_) => crate::app::NAME_COLOR,
         }
+    }
+
+    /// The channels whose places give the colours: a copy has a colour of its own and changes no others'.
+    pub(crate) fn colour_rows(&self) -> impl Iterator<Item = ChanKey> + '_ {
+        crate::chandlg::rows(self).into_iter().filter(|&k| !matches!(k, ChanKey::Computed(j) if self.computed[j].is_copy()) && !self.copied(k))
     }
 
     /// The colours without a custom one follow the records' current places
@@ -610,7 +615,7 @@ impl Doc {
     /// name class for an analog-kind record, else the table by place mod
     /// 10 — a pasted digital lane is kind 1, never classed.
     pub fn recolor(&mut self) {
-        for (place, k) in crate::chandlg::rows(self).into_iter().enumerate() {
+        for (place, k) in self.colour_rows().enumerate().collect::<Vec<_>>() {
             match k {
                 ChanKey::Analog(i) if !self.chans[i].custom_color => {
                     let a = &self.osc.analog[i];
