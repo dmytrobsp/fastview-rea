@@ -78,6 +78,9 @@ impl NewRecord {
                 if own {
                     (c.raw_unit, c.decimals) = (made.raw_unit, false);
                     c.angle = Angle::Series(std::sync::Arc::new(w.complex));
+                    // The document gets it as the file has it.
+                    let read = comtrade::as_written(&osc, &osc.analog[w.at]);
+                    osc.analog[w.at].samples = read;
                     anew.push(w.at);
                 }
             }

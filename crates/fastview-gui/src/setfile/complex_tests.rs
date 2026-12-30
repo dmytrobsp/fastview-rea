@@ -397,7 +397,7 @@ fn a_merged_records_angle_is_saved() {
         for (d, tag) in [(&app.docs[0], "tab"), (&file.docs[0], "file")] {
             let i = d.osc.analog.iter().position(|c| c.id == "Z").unwrap();
             assert!(d.osc.analog[i].known_phasors().is_some(), "{formula} {tag}");
-            assert_eq!(d.osc.analog[i].samples, file.docs[0].osc.analog[i].samples.iter().zip(&d.osc.analog[i].samples).map(|(f, t)| if (f - t).abs() <= d.osc.analog[i].a { *t } else { *f }).collect::<Vec<_>>(), "{formula} {tag}");
+            assert!(d.osc.analog[i].samples == file.docs[0].osc.analog[i].samples, "{formula} {tag}: the values of the file");
         }
     }
 }
