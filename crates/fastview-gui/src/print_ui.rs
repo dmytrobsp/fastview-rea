@@ -879,7 +879,7 @@ impl App {
             });
         }
         // The frame's shortcuts stay live over the preview
-        // (Ctrl+P shows the print dialog over it, Ctrl+S «Зберегти як…» and
+        // (Ctrl+P shows the print dialog over it, Ctrl+Shift+S «Зберегти як…» and
         // Ctrl+O «Відкрити…» their dialogs, the preview staying under them).
         // The preview reads all seven of its keys (P, S, O, C, V, Z, Y) from the same events here through
         // `accel_commands` (Ctrl+C
@@ -1597,9 +1597,10 @@ mod tests {
         let mut app = App::new();
         let mut accel = |e: Vec<egui::Event>| app.accel_commands(&e, (0, 0), true).into_iter().next();
         assert!(matches!(accel(ev(egui::Key::P, false)), Some(Command::Print)));
-        assert!(matches!(accel(ev(egui::Key::S, false)), Some(Command::SaveAs)));
+        assert!(matches!(accel(ev(egui::Key::S, false)), Some(Command::Save)));
         assert!(matches!(accel(ev(egui::Key::O, false)), Some(Command::Open)));
-        assert!(accel(ev(egui::Key::S, true)).is_none(), "Ctrl+Shift+S is not in the table");
+        assert!(matches!(accel(ev(egui::Key::S, true)), Some(Command::SaveAs)));
+        assert!(accel(ev(egui::Key::O, true)).is_none(), "Shift with no other key of the table");
         assert!(accel(ev(egui::Key::X, false)).is_none());
     }
 

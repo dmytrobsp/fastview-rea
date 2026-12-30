@@ -145,14 +145,31 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
   not divided; a `timemult` of 0 is written as 1). A binary stamp that would pass 32 bits raises `timemult` by a
   whole factor, so the last one fits.
-- The data file has the record's type at every revision: ASCII rows of whole ADC codes; BINARY int16, BINARY32
+- The data file has the record's type at every revision: ASCII rows of whole ADC codes, or for a channel whose
+  file had samples with decimals (`12.7739`) of those numbers again, with the digits they had; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
   `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float
   next to the most negative one; an ASCII 99999 is written 99998). FLOAT32 values stay within ±f32::MAX (never
   ±inf). The binary time stamp is then unsigned and stops short of 0xFFFFFFFF.
 - Every type at 1999 and 2013 reads back with the same times, the same missing samples and the same values, as
-  `.cfg` / `.dat` and as `.cff` — the values as the file type holds them: whole ADC codes for ASCII, BINARY and
+  `.cfg` / `.dat` and as `.cff` — the values as the file type holds them: ADC codes for ASCII, whole ones for BINARY and
   BINARY32 (saturated at the type's range), single precision for FLOAT32.
+
+### A new record («Зберегти як…»)
+
+«Зберегти» writes the parameter set (`.set`) only; «Зберегти як…» makes a record of what the document shows:
+
+- The record's own channels keep their stored samples and their `.cfg` fields, whatever is set for them (inversion, no
+  DC part, RMS, hidden): those are in the `.set`. A renamed channel has its new name in the `.cfg`; a text the
+  code page or a line of the `.cfg` cannot hold is there as near as it can be, and in full in the `.set`. Names that 866
+  cannot hold and 1251 can go out in 1251.
+- Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses the
+  whole range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32) with zero on a whole
+  step; a constant channel has `a` = 1 and `b` = its value. What is no number is a missing sample, at 1991 a 0.
+- Pasted channels go in as «Об’єднати» puts them.
+- A channel with a complex value (an impedance) has no angle in a COMTRADE file: its formula goes into the `.set`, or
+  the record gets its two parts as channels, as the user chooses.
+- The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
 
 ## `.cff` (2013)
 
@@ -175,11 +192,8 @@ A `.cff` is one file with sections in this order:
   HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
   the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 - **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, if there is one.
-  When a record without a comment is saved beside a `.hdr` that CASTOR wrote for a paste undone since, its HDR
-  section is written empty, so that file is not read. A save onto the `.cff` the record was opened from does not
-  rewrite it: if it has no HDR section, such a `.hdr` beside it gets the record's own comment back, or is removed when
-  there is none. A `.cfg` of the same name, saved earlier with the pasted channels, then loses its summary, as both
-  read that one file.
+  A save onto the `.cff` the record was opened from, when it is still that record, does not rewrite it and leaves such
+  a `.hdr` alone.
 
 ## Text
 

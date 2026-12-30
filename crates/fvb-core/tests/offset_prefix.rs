@@ -103,3 +103,69 @@ fn other_channels_have_the_same_bits() {
         }
     }
 }
+
+/// A record of `kind` with one channel for each (unit, a, b) and the numbers `rows` (`None`: missing) in every one.
+fn one_kind(kind: &str, channels: &[(&str, f64, f64)], rows: &[Option<&str>]) -> Oscillogram {
+    let n = channels.len();
+    let mut cfg = format!("S,D,1999\r\n{n},{n}A,0D\r\n");
+    for (i, (unit, a, b)) in channels.iter().enumerate() {
+        cfg += &format!("{},X{i},A,,{unit},{a},{b},0,-32767,32767,1,1,S\r\n", i + 1);
+    }
+    cfg += &format!("50\r\n1\r\n1000,{}\r\n01/02/2024,00:00:00.000000\r\n01/02/2024,00:00:00.000000\r\nASCII\r\n1\r\n", rows.len());
+    let dat: String = rows.iter().enumerate().map(|(k, x)| format!("{},{}{}\r\n", k + 1, k * 1000, format!(",{}", x.unwrap_or("99999")).repeat(n))).collect();
+    let mut rec = comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+    rec.format = kind.into();
+    rec
+}
+
+const PREFIXED: [(&str, f64, f64); 6] = [("kV", 0.01, 0.5), ("kA", 0.0025, -2.25), ("mV", 0.5, 100.0), ("MW", 0.125, -7.0), ("kV", -0.01, 0.5), ("V", 0.01, 0.5)];
+
+/// The decimals of an ASCII channel in kV with an offset are written as they came (#571), and read back as the same
+/// samples.
+#[test]
+fn decimals_of_a_channel_in_kv_with_an_offset() {
+    let rows = ["12.7739", "-0.0004", "3.813154e-7", "-70.7168", "1234567.25", "7", "0.1"].map(Some);
+    let rec = one_kind("ASCII", &PREFIXED, &rows);
+    let (cfg, dat) = comtrade::write(&rec, Encoding::Cp1251);
+    for (line, x) in std::str::from_utf8(&dat).unwrap().lines().zip(rows) {
+        for ((unit, a, b), field) in PREFIXED.iter().zip(line.split(", ").skip(1)) {
+            // To the last digit that the sample has beside the offset.
+            let near = 2.0 * f64::EPSILON * (b / a).abs();
+            assert!((field.parse::<f64>().unwrap() - x.unwrap().parse::<f64>().unwrap()).abs() <= near, "{unit} {a} {b}: {field}");
+        }
+    }
+    let back = comtrade::parse(std::str::from_utf8(&cfg).unwrap(), &dat).unwrap();
+    assert!(back.analog.iter().zip(&rec.analog).all(|(x, y)| x.samples == y.samples));
+}
+
+/// What a file will hold ([`comtrade::as_written`]) is what is read back from it, the first sample missing too, and for
+/// samples between the file's steps.
+#[test]
+fn as_written_is_what_is_read_back() {
+    let rows = [None, Some("120"), Some("-2927.25"), None, Some("7"), Some("30000")];
+    for kind in KINDS {
+        for moved in [0.0, 0.3] {
+            let mut rec = one_kind(kind, &PREFIXED, &rows);
+            for c in &mut rec.analog {
+                let by = moved * c.step();
+                c.samples.iter_mut().for_each(|v| *v += by);
+            }
+            let (cfg, dat) = comtrade::write(&rec, Encoding::Cp1251);
+            let back = comtrade::parse(std::str::from_utf8(&cfg).unwrap(), &dat).unwrap();
+            for ((c, r), (unit, a, b)) in rec.analog.iter().zip(&back.analog).zip(PREFIXED) {
+                assert_eq!(comtrade::as_written(&rec, c), r.samples, "{kind} {moved}: {unit} {a} {b}");
+                assert_eq!(r.samples[0], r.offset(), "{kind}: {unit} {a} {b}: the value of 0 for a missing first sample");
+            }
+        }
+    }
+}
+
+/// The least and the greatest value of the `.cfg` line are the lowest and the highest count of the channel.
+#[test]
+fn the_extremes_of_the_line_are_counts() {
+    let rec = one_kind("BINARY", &PREFIXED, &["120", "-2927", "7", "30000"].map(Some));
+    let (cfg, _) = comtrade::write(&rec, Encoding::Cp1251);
+    for (line, (unit, a, b)) in String::from_utf8(cfg).unwrap().lines().skip(2).zip(PREFIXED) {
+        assert_eq!(line.split(',').skip(8).take(2).collect::<Vec<_>>(), ["-2927", "30000"], "{unit} {a} {b}: {line}");
+    }
+}

@@ -275,6 +275,31 @@ fn window_dump() {
 другий рядок".into() });
         }
     }
+    // `FV_WINDOW_STATE=unlikefile`: the save's question about channels the record's file does not have (#574).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "unlikefile") {
+        if let Some(d) = app.active_doc_mut() {
+            d.path = Some("/x/rec_7316.cfg".into());
+            d.selection = [app::ChanKey::Analog(0)].into();
+        }
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.dispatch(app::Command::Save);
+    }
+    // `FV_WINDOW_STATE=complexchannels`: the question of Save As about channels with a complex value (#574).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "complexchannels") {
+        app.append_computed(&["Zab", "Zbc", "Zca"].map(|n| (n.to_string(), format!("Ua/{}[Ohm]", if n == "Zca" { "Ib" } else { "Ia" }))));
+        // `FV_WINDOW_LOST=1`: with one whose formula is gone.
+        if std::env::var_os("FV_WINDOW_LOST").is_some() {
+            app.delete_channels(0, &[app::ChanKey::Analog(4)], false);
+        }
+        app.setfile.names = app.docs[0].complex_names();
+        app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Complex });
+    }
+    // `deletebox`: the question about the channels computed from those to be deleted (#584).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "deletebox") {
+        app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("Uca".into(), "Uc-Ua".into()), ("P".into(), "Ua*Ia [W]".into())]);
+        app.ask_delete(0, &[app::ChanKey::Analog(0), app::ChanKey::Analog(1)]);
+    }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "analysis") && std::env::var("FV_WINDOW_RECORD").is_err() {
         app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("P".into(), "Ua*Ia [W]".into())]);

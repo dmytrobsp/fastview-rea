@@ -134,7 +134,7 @@ impl Doc {
                 Some(Scale { mode: v.mode, mul, div, off, invert: v.invert, extra })
             }
             ChanKey::Computed(j) => {
-                let c = self.computed.get(j).filter(|c| crate::setfile::is_formula(c))?;
+                let c = self.computed.get(j).filter(|c| c.formula != crate::merge_ui::PENDING)?;
                 Some(Scale { mode: c.mode, mul: c.raw_k.unwrap_or(1.0), div: 1.0, off: 0.0, invert: c.invert, extra: 0.0 })
             }
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,

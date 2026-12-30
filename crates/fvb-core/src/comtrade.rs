@@ -12,15 +12,17 @@ mod cff;
 mod cfg;
 mod dat;
 mod encoding;
+mod made;
 mod size;
 mod startback;
 mod write;
 
-pub use cff::{parse_cff, parse_cff_progress, write_cff, write_cff_numbered, CffRevisionError, CffSections};
+pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
 pub use cfg::read_int;
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
+pub use made::{field, made_channel};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
-pub use write::{fmt_exact, write, write_numbered, Numbers};
+pub use write::{as_written, fmt_exact, write};
 use cfg::{parse_cfg, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
@@ -114,9 +116,63 @@ pub struct AnalogChannel {
     /// is shown and analysed), and a save writes the marker back. Empty when
     /// no sample is missing. A merge resamples every channel and clears it.
     pub missing: Vec<bool>,
+    /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
+    pub decimals: bool,
+    /// Where the channel's phasor comes from.
+    pub angle: Angle,
+}
+
+/// Where the phasor of an analog channel comes from: what the diagrams draw of it and a formula reads as its complex value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Angle {
+    /// Its samples, as any measured channel's.
+    #[default]
+    Samples,
+    /// It is known at every sample: the channel's samples are values worked out of others (the magnitude of an impedance),
+    /// which say nothing of the angle.
+    Series(std::sync::Arc<Vec<num_complex::Complex64>>),
+    /// The samples do not give it and nothing else does: the channel has none to be drawn.
+    Unknown,
 }
 
 impl AnalogChannel {
+    /// The channel's phasors when they are not those of its samples ([`Angle::Series`]).
+    pub fn known_phasors(&self) -> Option<&[num_complex::Complex64]> {
+        match &self.angle {
+            Angle::Series(s) => Some(s),
+            Angle::Samples | Angle::Unknown => None,
+        }
+    }
+
+    /// The channel without its samples.
+    pub fn header(&self) -> AnalogChannel {
+        AnalogChannel {
+            index: self.index,
+            id: self.id.clone(),
+            phase: self.phase.clone(),
+            ccbm: self.ccbm.clone(),
+            unit: self.unit.clone(),
+            raw_unit: self.raw_unit.clone(),
+            unit_mult: self.unit_mult,
+            per_second: self.per_second,
+            a: self.a,
+            b: self.b,
+            skew: self.skew,
+            primary: self.primary,
+            secondary: self.secondary,
+            primary_tok: self.primary_tok.clone(),
+            secondary_tok: self.secondary_tok.clone(),
+            is_primary: self.is_primary,
+            samples: Vec::new(),
+            own_freq: self.own_freq.clone(),
+            own_freq_gen: self.own_freq_gen,
+            own_rate: self.own_rate,
+            missing: Vec::new(),
+            decimals: self.decimals,
+            angle: self.angle.clone(),
+        }
+    }
+
     /// The unit as the readouts show it.
     pub fn shown_unit(&self) -> crate::units::Shown {
         crate::units::Shown::file(&self.unit, self.per_second)
@@ -315,6 +371,33 @@ impl Rules {
 }
 
 impl Oscillogram {
+    /// The record without its samples and times.
+    pub fn header(&self) -> Oscillogram {
+        Oscillogram {
+            station: self.station.clone(),
+            device: self.device.clone(),
+            rev_year: self.rev_year,
+            rev_text: self.rev_text.clone(),
+            format: self.format.clone(),
+            line_freq: self.line_freq,
+            time: Vec::new(),
+            analog: self.analog.iter().map(AnalogChannel::header).collect(),
+            digital: self.digital.iter().map(|c| DigitalChannel { index: c.index, id: c.id.clone(), phase: c.phase.clone(), normal: c.normal, samples: Vec::new(), own_rate: c.own_rate }).collect(),
+            sample_rate: self.sample_rate,
+            harmonic1_gain: self.harmonic1_gain,
+            stamps: self.stamps.clone(),
+            rate_segs: self.rate_segs.clone(),
+            rate_r: self.rate_r,
+            time_mult: self.time_mult,
+            freq_track: Vec::new(),
+            trigger_sample: self.trigger_sample,
+            freq_sel: self.freq_sel,
+            extra_freq: Vec::new(),
+            text_enc: self.text_enc,
+            text_bom: self.text_bom,
+        }
+    }
+
     pub fn sample_count(&self) -> usize {
         self.time.len()
     }

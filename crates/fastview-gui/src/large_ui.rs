@@ -61,7 +61,7 @@ fn question(path: &Path, size: RecordSize) -> String {
 impl App {
     /// There is a question to draw. It waits while another box is up (each would take the focus from the other).
     fn large_record_due(&self) -> bool {
-        !self.large.asking.is_empty() && self.dlg.alerts.is_empty() && self.dlg.names_offers.is_empty() && self.setfile.prompt.is_none()
+        !self.large.asking.is_empty() && self.dlg.alerts.is_empty() && self.dlg.names_offers.is_empty() && self.dlg.delete.is_none() && self.setfile.prompt.is_none()
     }
 
     /// The question is on the screen, drawn in the last pass: it takes Enter and Esc. One still waiting takes nothing.
@@ -323,7 +323,7 @@ mod tests {
             assert!(crate::i18n::set_language(lang));
             let dir = tempfile::tempdir().unwrap();
             let mut app = open_and_ask(dir.path());
-            app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false });
+            app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Changes });
             let ctx = egui::Context::default();
             for _ in 0..3 {
                 run_frame(&mut app, &ctx, vec![]);

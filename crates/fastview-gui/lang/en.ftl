@@ -103,11 +103,17 @@ tip-redo-title = Redo (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Redo the last undone action.
 
-# Tooltip title: Save.
-tip-save-title = Save
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Save (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Save the active record to its file.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Save the record's parameter set to the .set file beside it. The record itself does not change.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Save as… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Make a new record: computed and pasted channels become its own, the rest goes into its parameter set .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Vector diagram
@@ -429,7 +435,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Open…
 menu-save = Save
 menu-save-as = Save as…
@@ -437,7 +443,7 @@ menu-explorer = Explorer
 menu-print = Print
 menu-file-params = File parameters…
 menu-comments = Comments
-menu-load-settings = Load settings…
+menu-load-settings = Load parameter set…
 menu-settings = Settings
 menu-close = Close
 menu-extras = More
@@ -647,6 +653,9 @@ status-image-error = Error saving the image: { $error }
 
 # Message box: a rename to a name another channel has.
 chan-name-taken = This channel name is already in use.
+
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Formulas use this channel, so its name cannot have a quote mark (") or a bracket left open ([).
 
 chan-no-rename-computed = Renaming calculated channels is not allowed.
 
@@ -892,6 +901,35 @@ cmenu-name-underline = Underline
 cmenu-name-color = Name colour…
 
 cmenu-plot-color = Plot colour…
+
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Delete channel
+       *[other] Delete channels ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Other channels are calculated from those to be deleted.
+
+    To be deleted:
+    { $gone }
+
+    Calculated from them:
+    { $over }
+
+    If you keep them, they become channels of their own:
+    their values stay, the formulas do not.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … and { $count } more
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Keep
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Delete them too
 
 # The time ruler context menu.
 rmenu-microseconds = Microseconds
@@ -1259,6 +1297,9 @@ settings-encoding-note = Note: after the encoding is changed, the change takes e
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Save the record as
+
 # Save-as filters.
 filter-save-cfg = COMTRADE records (*.cfg)
 
@@ -1271,6 +1312,40 @@ status-no-record-save = No record to save.
 error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
+
+# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+prompt-complex-channels =
+    The channels { $names } have an angle besides their curve, which a COMTRADE file does not hold.
+    “One channel”: the file has the curve, the parameter set (.set) has the formula.
+    Without it, and in other programs, the circle and vector diagrams do not show them right.
+    “Two channels”: the file has two parts (R and X, P and Q or Re and Im).
+    The curve of the channel itself is not in it, nor the levels and limits set on it.
+
+# Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
+prompt-complex-lost =
+    There is no formula any more for { $names }: channels they were computed from have been deleted.
+    With “One channel” the angle of these is lost.
+
+# The buttons of prompt-complex-channels.
+btn-one-channel = One channel
+btn-two-channels = Two channels
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to keep them,
+    save a new record.
+
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to save them
+    without the deleted ones, save a new record.
+    With the parameters only, the deleted channels stay
+    in the file and are there again when it is opened.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Parameters only
 
 # Save As: files the save would replace and the file dialog has not asked about; $name lists them.
 prompt-replace-file =
@@ -1662,6 +1737,8 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+# Save As: $error is the reason in a few words. The program adds the file to the line.
+error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

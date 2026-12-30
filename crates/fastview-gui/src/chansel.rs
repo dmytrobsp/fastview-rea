@@ -517,16 +517,23 @@ impl Doc {
         let members = self.with_groups(&self.selected_visible_kind0());
         // The old groups are dissolved first.
         self.dissolve_groups(&members);
+        self.make_group(&members);
+        for &k in &members {
+            self.set_window_of(k, None);
+        }
+        self.set_mode_selected(ValueMode::Instant);
+        true
+    }
+
+    /// The channels `members`, in no group, become one.
+    pub(crate) fn make_group(&mut self, members: &[ChanKey]) {
         let g = self.next_group;
         self.next_group += 1;
-        for &k in &members {
+        for &k in members {
             self.set_group(k, Some(g));
-            self.set_window_of(k, None);
         }
         let names = members.iter().map(|&k| self.member_name(k)).collect();
         self.group_names.insert(g, names);
-        self.set_mode_selected(ValueMode::Instant);
-        true
     }
 
     /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.

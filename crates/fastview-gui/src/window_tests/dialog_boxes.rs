@@ -44,6 +44,11 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
             let size = fvb_core::comtrade::RecordSize { samples: 3_000_000, analog: 96, digital: 64 };
             a.large.asking.push_back((std::path::PathBuf::from("a-long-enough-record-name.cfg"), size));
         }),
+        ("delete channels", |a, _| {
+            a.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            a.ask_delete(0, &[app::ChanKey::Analog(0)]);
+            assert!(a.dlg.delete.is_some());
+        }),
         ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
         ("pair", |a, _| {
             let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();

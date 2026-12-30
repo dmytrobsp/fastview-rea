@@ -1031,6 +1031,7 @@ fn emptied(a: &AnalogChannel) -> AnalogChannel {
         raw_unit: a.raw_unit.clone(),
         primary_tok: a.primary_tok.clone(),
         secondary_tok: a.secondary_tok.clone(),
+        angle: a.angle.clone(),
         ..*a
     }
 }

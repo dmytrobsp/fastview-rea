@@ -202,7 +202,7 @@ fn read_ascii_rows(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Option
         let get = |i: usize| f.get(i).copied().unwrap_or(b"");
         stamps.push(ascii_stamp(get(1), rules));
         for (i, ch) in rec.analog.iter_mut().enumerate() {
-            push_sample(ch, ascii_value(get(2 + i), rules));
+            push_ascii(ch, ascii_value(get(2 + i), rules));
         }
         for (j, ch) in rec.digital.iter_mut().enumerate() {
             ch.samples.push(int_field(trim_blanks(get(2 + na + j))) != 0);
@@ -238,7 +238,7 @@ fn read_ascii_fields(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Opti
         // value = mult·a·raw + b; fields past the end
         // read as 0.
         for ch in rec.analog.iter_mut() {
-            push_sample(ch, ascii_value(sc.field(), rules));
+            push_ascii(ch, ascii_value(sc.field(), rules));
         }
         for ch in rec.digital.iter_mut() {
             ch.samples.push(sc.int() != 0);
@@ -392,6 +392,12 @@ fn trim_blanks(f: &[u8]) -> &[u8] {
     let s = f.iter().position(|c| !matches!(c, 9 | 32)).unwrap_or(f.len());
     let e = f.iter().rposition(|c| !matches!(c, 9 | 32)).map_or(s, |e| e + 1);
     &f[s..e]
+}
+
+/// [`push_sample`] of an ASCII value, which may have decimals.
+fn push_ascii(ch: &mut AnalogChannel, raw: Option<f64>) {
+    ch.decimals |= raw.is_some_and(|x| x.fract() != 0.0);
+    push_sample(ch, raw);
 }
 
 /// An analog sample from its raw value ([`AnalogChannel::value`]); a missing one

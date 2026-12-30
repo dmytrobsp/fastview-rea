@@ -26,22 +26,7 @@ use super::{rate_times, round_fv, AnalogChannel, Oscillogram, Rules};
 /// out in UTF-8 is written all in UTF-8, with the BOM it came with, so it
 /// reads back as it was.
 pub fn write(osc: &Oscillogram, names: Encoding) -> (Vec<u8>, Vec<u8>) {
-    write_numbered(osc, names, &Numbers::default())
-}
-
-/// The numbers the channel lines carry when records left out of the file
-/// (pasted lanes) still count in them: `analog[i]` /
-/// `digital[i]` for channel i, empty = its place among those written.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Numbers {
-    pub analog: Vec<usize>,
-    pub digital: Vec<usize>,
-}
-
-/// [`write`] with the channels' numbers given: channels left out of the
-/// record still count in the numbering.
-pub fn write_numbered(osc: &Oscillogram, names: Encoding, nums: &Numbers) -> (Vec<u8>, Vec<u8>) {
-    let (cfg, dat) = write_rows(osc, names, nums, written_format(osc));
+    let (cfg, dat) = write_rows(osc, names, written_format(osc));
     let bom = if utf8_file(osc, names) && needs_bom(osc, &cfg, false) { UTF8_BOM } else { b"" };
     ([bom, cfg.as_slice()].concat(), dat)
 }
@@ -82,8 +67,65 @@ pub fn fmt_exact(v: f64) -> String {
     (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
 }
 
+/// The value of `ch`'s sample `v` in the file's steps as the shortest number that is read back as that sample: with the
+/// digits it came with. `None` when that is a whole number.
+fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
+    let x = ch.number(v);
+    if !x.is_finite() {
+        return None;
+    }
+    let to = |digits: usize| format!("{x:.*e}", digits - 1).parse::<f64>().unwrap_or(x);
+    // The fewest digits that do; all 17 where no number of steps gives the value to the last bit.
+    let (mut few, mut most) = (1, 17);
+    while few < most {
+        let mid = (few + most) / 2;
+        if ch.value(to(mid)) == v { most = mid } else { few = mid + 1 }
+    }
+    let y = to(most);
+    (y.fract() != 0.0).then(|| if y.abs() < 1e-9 { format!("{y:e}") } else { y.to_string() })
+}
+
+/// The number of the data file for the value `v` of `ch`, as the data's kind holds it. Where the revision has a marker of
+/// missing samples, a value never lands on it.
+fn coded(ch: &AnalogChannel, v: f64, kind: DataFormat, missing: bool) -> f64 {
+    let x = ch.number(v);
+    match kind {
+        // An integer, but for a channel whose file had decimals (#571): a value rounding to −0 is written «0»;
+        // where 99999 is the missing marker, a value of 99999 is written 99998.
+        DataFormat::Ascii => {
+            if let Some(t) = ch.decimals.then(|| decimal(ch, v)).flatten().and_then(|t| t.parse().ok()) {
+                return t;
+            }
+            let v = round_fv(x) + 0.0;
+            if missing && v == 99999.0 { 99998.0 } else { v }
+        }
+        DataFormat::Float32 => {
+            // Finite at both ends (a cast past f32::MAX would be
+            // ±inf); where −f32::MAX is the marker, one step short of it.
+            let lowest = if missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
+            f64::from(if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 })
+        }
+        // (The casts saturate, one step short of the marker.)
+        DataFormat::Int32 => f64::from((if missing { round_fv(x).max(-f64::from(i32::MAX)) } else { round_fv(x) }) as i32),
+        DataFormat::Int16 => f64::from((if missing { round_fv(x).max(-f64::from(i16::MAX)) } else { round_fv(x) }) as i16),
+    }
+}
+
+/// The samples of `ch`, a channel of `osc`, as they are read back from the file [`write`] makes of it.
+pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
+    let (kind, missing) = (written_format(osc), Rules::of(osc.rev_year).missing);
+    let mut last = ch.offset();
+    let one = |(k, &v): (usize, &f64)| {
+        if !(missing && ch.missing.get(k) == Some(&true)) {
+            last = ch.value(coded(ch, v, kind, missing));
+        }
+        last
+    };
+    ch.samples.iter().enumerate().map(one).collect()
+}
+
 /// The writer with the data's kind chosen.
-pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     let rules = Rules::of(osc.rev_year);
     // Names are wrapped in \u{1} … \u{2} and encoded on their own below.
     let nm = |s: &str| format!("\u{1}{s}\u{2}");
@@ -106,10 +148,12 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
     for (i, ch) in osc.analog.iter().enumerate() {
         // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.offset()) / ch.a) };
+        // (A negative scale turns them round.)
+        let (lo, hi) = if ch.samples.is_empty() { (0.0, 0.0) } else { (raw(ch, lo), raw(ch, hi)) };
+        let (lo, hi) = if lo > hi { (hi, lo) } else { (lo, hi) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
-            nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
+            i + 1, nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), lo, hi,
         ));
         if rev {
             // The token as read while it still reads as the value (its own
@@ -121,7 +165,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
         cfg.push_str("\r\n");
     }
     for (i, ch) in osc.digital.iter().enumerate() {
-        let no = nums.digital.get(i).copied().unwrap_or(i + 1);
+        let no = i + 1;
         if rev {
             cfg.push_str(&format!("{},{},,,{}\r\n", no, nm(&ch.id), ch.normal));
         } else {
@@ -184,10 +228,13 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                     text.push_str(", 99999");
                     continue;
                 }
-                // An integer: a value rounding to −0 is written «0»; where
-                // 99999 is the missing marker, a value of 99999 is written 99998.
-                let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0;
-                let v = if rules.missing && v == 99999.0 { 99998.0 } else { v };
+                // (See [`coded`].)
+                if let Some(t) = ch.samples.get(k).filter(|_| ch.decimals).and_then(|&v| decimal(ch, v)) {
+                    text.push_str(", ");
+                    text.push_str(&t);
+                    continue;
+                }
+                let v = ch.samples.get(k).map_or(0.0, |&v| coded(ch, v, kind, rules.missing));
                 text.push_str(&format!(", {v}"));
             }
             for ch in &osc.digital {
@@ -220,25 +267,11 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                     }
                     continue;
                 }
+                let v = ch.samples.get(k).map_or(0.0, |&v| coded(ch, v, kind, rules.missing));
                 match kind {
-                    DataFormat::Float32 => {
-                        // Finite at both ends (a cast past f32::MAX would be
-                        // ±inf); where −f32::MAX is the marker, one step short of it.
-                        let lowest = if rules.missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
-                        let x = ch.samples.get(k).map_or(0.0, |&v| ch.number(v));
-                        let x = if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 };
-                        dat.extend_from_slice(&x.to_le_bytes());
-                    }
-                    DataFormat::Int32 => {
-                        let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v));
-                        let v = if rules.missing { v.max(-f64::from(i32::MAX)) } else { v };
-                        dat.extend_from_slice(&(v as i32).to_le_bytes());
-                    }
-                    _ => {
-                        let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v));
-                        let v = if rules.missing { v.max(-f64::from(i16::MAX)) } else { v };
-                        dat.extend_from_slice(&(v as i16).to_le_bytes());
-                    }
+                    DataFormat::Float32 => dat.extend_from_slice(&(v as f32).to_le_bytes()),
+                    DataFormat::Int32 => dat.extend_from_slice(&(v as i32).to_le_bytes()),
+                    _ => dat.extend_from_slice(&(v as i16).to_le_bytes()),
                 }
             }
             for w in 0..nd.div_ceil(16) {

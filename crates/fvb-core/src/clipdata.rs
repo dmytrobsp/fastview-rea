@@ -53,6 +53,8 @@ pub struct ClipChannel {
     /// `file_unit`: the unit as the channel's file has it («кВ», "kV/s"), only while that is not the `dimension`. A paste
     /// gives the channel its own scale in it back; an older release does not read it and keeps the canonical unit.
     pub file_unit: String,
+    /// `angle` = `none`: the values do not give a phasor ([`crate::comtrade::Angle`]); an older release does not read it.
+    pub no_angle: bool,
     pub discrete: bool,
     pub desc2: String,
     pub desc3: String,
@@ -162,6 +164,9 @@ impl ClipRecord {
             if !c.file_unit.is_empty() && c.file_unit != c.dimension {
                 n.set("file_unit", &c.file_unit);
             }
+            if c.no_angle {
+                n.set("angle", "none");
+            }
             n.set("type", if c.discrete { "discret" } else { "analog" });
             n.set("desc2", &c.desc2);
             n.set("desc3", &c.desc3);
@@ -262,6 +267,7 @@ impl ClipRecord {
                 name: g("name"),
                 dimension: g("dimension"),
                 file_unit: g("file_unit"),
+                no_angle: g("angle") == "none",
                 discrete: g("type") == "discret",
                 desc2: g("desc2"),
                 desc3: g("desc3"),

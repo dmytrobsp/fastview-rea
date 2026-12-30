@@ -67,7 +67,7 @@ impl Analysis {
     /// [`Analysis::compute_with`] with the phasors taken over `series` (one per
     /// analog channel) instead of the channels' own samples: the values as the
     /// accessor returns them, the display factor already applied
-    /// per sample.
+    /// per sample. A channel whose phasors are known ([`crate::comtrade::Angle::Series`]) keeps those.
     pub fn compute_over(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>) -> Analysis {
         let n = osc.samples_per_cycle().max(2);
         // Each channel at its own period (else the record's).
@@ -75,7 +75,10 @@ impl Analysis {
         let phasors: Vec<Phasors> = series
             .iter()
             .enumerate()
-            .map(|(i, x)| crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)))
+            .map(|(i, x)| match osc.analog.get(i).and_then(|c| c.known_phasors()) {
+                Some(p) => p.to_vec(),
+                None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)),
+            })
             .collect();
 
         let mut u_abc = [None, None, None];

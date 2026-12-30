@@ -26,11 +26,11 @@ type MainItem = (&'static str, bool, Option<Command>, Option<AppSub>);
 
 /// The menu panel's width and its item column's, in design points at 100 %.
 fn main_w() -> f32 {
-    s(490.0)
+    s(552.0)
 }
 
 fn main_left_w() -> f32 {
-    s(190.0)
+    s(252.0)
 }
 
 fn main_right_w() -> f32 {
@@ -130,6 +130,15 @@ fn key_row(ui: &mut egui::Ui, key: &str) -> egui::Response {
     plain_row(ui, &tr(key))
 }
 
+/// The tooltip of the left column's item `label`, for the two whose difference their names do not tell.
+fn main_tip(label: &str) -> Option<(&'static str, &'static str)> {
+    match label {
+        "menu-save" => Some(("tip-save-title", "tip-save-desc")),
+        "menu-save-as" => Some(("tip-save-as-title", "tip-save-as-desc")),
+        _ => None,
+    }
+}
+
 impl App {
     /// The left column's ten items: (label key, enabled, command, sub-items). The one table a click and a keytip share.
     pub(crate) fn main_items(&self) -> [MainItem; 10] {
@@ -218,6 +227,9 @@ impl App {
                                 menu_rects.push((crate::keytips::Target::AppItem(k), r.rect, enabled));
                             } else {
                                 menu_rects.push((crate::keytips::Target::Extras, r.rect, true));
+                            }
+                            if let Some((title, desc)) = main_tip(label) {
+                                crate::tips::pointer_tip(ui, &r, &tr(title), &tr(desc), true);
                             }
                             if r.hovered() {
                                 sub = opens;

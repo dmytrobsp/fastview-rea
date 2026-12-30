@@ -161,6 +161,8 @@ fn the_merge_bar_with_a_pending_paste_outlives_the_document_switch_and_close() {
     w.idle(3);
     assert!(w.app.merge.is_some() && !w.app.docs[0].pending.is_empty());
     // The pasted-into record closes with its paste pending: the bar stays.
+    // «Ні» to the save question the paste brings (#574).
+    w.app.docs[0].set.modified = false;
     w.app.dispatch(app::Command::CloseDoc(0));
     w.idle(3);
     assert_eq!(w.app.docs.len(), 1, "the pasted record is closed");
@@ -187,6 +189,8 @@ fn the_merge_bar_with_no_document_keeps_its_buttons_enabled_and_inert() {
     w.app.copy_channels_for_merge();
     w.app.paste_channels_for_merge();
     w.idle(3);
+    // «Ні» to the save question the paste brings (#574).
+    w.app.docs[0].set.modified = false;
     w.app.dispatch(app::Command::CloseDoc(0));
     w.idle(3);
     assert!(w.app.docs.is_empty() && w.app.merge.is_some(), "no document, the bar stays");

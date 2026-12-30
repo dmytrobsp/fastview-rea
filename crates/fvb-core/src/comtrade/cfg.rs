@@ -131,6 +131,8 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
             own_freq_gen: 0,
             own_rate: 0.0,
             missing: Vec::new(),
+            decimals: false,
+            angle: Default::default(),
         });
     }
 

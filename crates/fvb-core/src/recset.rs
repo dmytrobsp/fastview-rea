@@ -396,7 +396,6 @@ pub mod flag {
     pub const INVERT: u32 = 1 << 11;
     pub const ADC: u32 = 1 << 12;
     pub const COMPUTED: u32 = 1 << 13;
-    pub const PENDING: u32 = 1 << 14;
 }
 
 /// A channel's section (written and read), keyed by the

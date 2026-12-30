@@ -104,11 +104,17 @@ tip-redo-title = Повернути (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Повторити останню скасовану дію.
 
-# Tooltip title: Save.
-tip-save-title = Зберегти
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Зберегти (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Зберегти активний запис у його файл.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Зберегти набір параметрів осцилограми у файл .set поруч із нею. Сама осцилограма не змінюється.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Зберегти як… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Створити нову осцилограму: розрахункові та вставлені канали стають її власними, решта записується в набір параметрів .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Векторна діаграма
@@ -430,7 +436,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Відкрити…
 menu-save = Зберегти
 menu-save-as = Зберегти як…
@@ -438,7 +444,7 @@ menu-explorer = Провідник
 menu-print = Друк
 menu-file-params = Параметри файлу…
 menu-comments = Коментарі
-menu-load-settings = Налаштування з файлу…
+menu-load-settings = Завантажити набір параметрів…
 menu-settings = Налаштування
 menu-close = Закрити
 menu-extras = Додатково
@@ -649,6 +655,9 @@ status-image-error = Помилка збереження зображення: {
 
 # Message box: a rename to a name another channel has.
 chan-name-taken = Таке ім’я каналу вже використовується.
+
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Цей канал є у формулах, тож його назва не може містити лапок (") чи незакритої дужки ([).
 
 chan-no-rename-computed = Перейменовувати розрахункові канали заборонено.
 
@@ -894,6 +903,35 @@ cmenu-name-underline = Підкреслений
 cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
+
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Видалити канал
+       *[other] Видалити канали ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Із каналів, які буде видалено, обчислено інші.
+
+    Буде видалено:
+    { $gone }
+
+    Обчислено з них:
+    { $over }
+
+    Якщо їх залишити, вони стануть самостійними каналами:
+    значення збережуться, а формул уже не буде.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … і ще { $count }
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Залишити
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Видалити і їх
 
 # The time ruler context menu.
 rmenu-microseconds = Мікросекунди
@@ -1257,6 +1295,9 @@ settings-encoding-note = Увага! Нове кодування застосо�
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Зберегти осцилограму як
+
 # Save-as filters.
 filter-save-cfg = Осцилограми COMTRADE (*.cfg)
 
@@ -1269,6 +1310,40 @@ status-no-record-save = Немає осцилограми для збереже�
 error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
+
+# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+prompt-complex-channels =
+    Канали { $names } мають не лише криву, а й кут, якого файл COMTRADE не містить.
+    «Один канал»: у файлі буде крива, а формула — у наборі параметрів (.set).
+    Без нього та в інших програмах кругова й векторна діаграми їх правильно не покажуть.
+    «Два канали»: у файлі будуть дві складові (R і X, P і Q або Re та Im).
+    Кривої самого каналу в ньому не буде, а з нею рівнів і меж, заданих на ній.
+
+# Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
+prompt-complex-lost =
+    Для { $names } формули вже немає: канали, з яких їх обчислено, видалено.
+    Якщо вибрати «Один канал», кут цих каналів буде втрачено.
+
+# The buttons of prompt-complex-channels.
+btn-one-channel = Один канал
+btn-two-channels = Два канали
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх,
+    збережіть нову осцилограму.
+
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх
+    без видалених, збережіть нову осцилограму.
+    Якщо зберегти лише параметри, видалені канали залишаться
+    у файлі й з’являться знову, коли його буде відкрито.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Лише параметри
 
 # Save As: files the save would replace and the file dialog has not asked about; $name lists them.
 prompt-replace-file =
@@ -1657,6 +1732,8 @@ record-local-time = Місцевий час
 # File errors.
 error-bad-file-format = Неправильний формат файлу
 error-cff-revision = У форматі .cff можна зберігати лише осцилограми стандарту COMTRADE'13 і новіші
+# Save As: $error is the reason in a few words. The program adds the file to the line.
+error-new-record-unread = Файли нової осцилограми записано, але прочитати її не вдалося ({ $error }). У вкладці лишилася попередня осцилограма.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

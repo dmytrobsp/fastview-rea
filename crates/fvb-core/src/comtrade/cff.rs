@@ -3,7 +3,7 @@
 use super::cfg::{format_name, parse_cfg, DataFormat};
 use super::dat::parse_dat;
 use super::encoding::{cfg_utf8, decode_text_enc, to_cp1251, Encoding, UTF8_BOM};
-use super::write::{needs_bom, utf8_file, write_rows, written_format, Numbers};
+use super::write::{needs_bom, utf8_file, write_rows, written_format};
 use super::{check_samples, ComtradeError, Oscillogram, Progress};
 
 /// The non-CFG/DAT text sections of a `.cff` (re-emitted when saving).
@@ -137,18 +137,13 @@ impl CffRevisionError {
 /// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in CP1251 (all UTF-8, BOM as read, for a
 /// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
 pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Result<Vec<u8>, CffRevisionError> {
-    write_cff_numbered(osc, sections, names, &Numbers::default())
-}
-
-/// [`write_cff`] with the digital channels' numbers (see [`write_numbered`](super::write_numbered)).
-pub fn write_cff_numbered(osc: &Oscillogram, sections: &CffSections, names: Encoding, nums: &Numbers) -> Result<Vec<u8>, CffRevisionError> {
     if osc.rev_year < 2013 {
         return Err(CffRevisionError);
     }
     // The `.cfg` writer's bytes (cp1251, CR LF, the revision and format
     // line as read) and the data in the record's type.
     let kind = written_format(osc);
-    let (cfg, dat) = write_rows(osc, names, nums, kind);
+    let (cfg, dat) = write_rows(osc, names, kind);
     let utf8 = utf8_file(osc, names);
     let text = |t: &str| if utf8 { t.as_bytes().to_vec() } else { to_cp1251(t) };
     let mut out = text("--- file type: CFG ---\r\n");

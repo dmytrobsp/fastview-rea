@@ -32,7 +32,7 @@ pub enum Job {
     Outside(Box<dyn FnOnce() -> bool + Send>),
     /// A save dialog that reports the chosen file type: `filters` are (description, extension), `filter` the one chosen
     /// at first.
-    SaveTyped { filters: Vec<(String, String)>, filter: usize, dir: Option<String>, name: String, owner: isize },
+    SaveTyped { filters: Vec<(String, String)>, filter: usize, dir: Option<String>, name: String, title: String, owner: isize },
 }
 
 /// The dialog in progress and what runs when it ends.
@@ -80,14 +80,14 @@ pub fn run(job: Job) -> Picked {
         Job::Save(d) => d.save_file().map(|p| (p, None)),
         Job::Folder(d) => d.pick_folder().map(|p| (p, None)),
         Job::Task(f) | Job::Outside(f) => f().then(|| (PathBuf::new(), None)),
-        Job::SaveTyped { filters, filter, dir, name, owner } => save_typed(&filters, filter, dir, &name, owner),
+        Job::SaveTyped { filters, filter, dir, name, title, owner } => save_typed(&filters, filter, dir, &name, &title, owner),
     }
 }
 
 /// comdlg32's save dialog on Windows, which reports the chosen file type
 /// (OPENFILENAME's nFilterIndex); elsewhere rfd's, which does not.
 #[cfg_attr(test, allow(dead_code))]
-fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, name: &str, owner: isize) -> Picked {
+fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, name: &str, title: &str, owner: isize) -> Picked {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
@@ -104,6 +104,7 @@ fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, 
         let n = wide(name);
         file[..n.len().min(1023)].copy_from_slice(&n[..n.len().min(1023)]);
         let dir_w: Option<Vec<u16>> = dir.map(|d| wide(&d).into_iter().chain(Some(0)).collect());
+        let title_w: Vec<u16> = wide(title).into_iter().chain(Some(0)).collect();
         // SAFETY: every pointer outlives the call; the file buffer's size is
         // given.
         unsafe {
@@ -116,6 +117,7 @@ fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, 
             ofn.lpstrFile = file.as_mut_ptr();
             ofn.nMaxFile = file.len() as u32;
             ofn.lpstrInitialDir = dir_w.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+            ofn.lpstrTitle = title_w.as_ptr();
             ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
             if GetSaveFileNameW(&mut ofn) == 0 {
                 return None;
@@ -127,7 +129,7 @@ fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, 
     #[cfg(not(windows))]
     {
         let _ = owner;
-        let mut dlg = crate::dialogs::file_dialog();
+        let mut dlg = crate::dialogs::file_dialog().set_title(title);
         // The first one added is the one chosen at first.
         for (desc, ext) in filters.iter().skip(filter).chain(&filters[..filter]) {
             dlg = dlg.add_filter(desc.as_str(), &[ext.as_str()]);
@@ -288,7 +290,8 @@ impl App {
         let in_frame_ok = !matches!(job, Job::Outside(_));
         #[cfg(test)]
         let runner: Box<dyn FnOnce() -> Picked + Send> = {
-            if let Job::SaveTyped { filters, filter, dir, name, .. } = &job {
+            if let Job::SaveTyped { filters, filter, dir, name, title, .. } = &job {
+                assert_eq!(*title, crate::i18n::tr("dialog-save-record"));
                 testing::PROPOSED.set(Some((dir.clone(), name.clone(), filters[*filter].1.clone())));
             }
             drop(job);

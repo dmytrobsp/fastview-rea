@@ -4,11 +4,13 @@
 //! component or pre-fault mode, a pending lane can be dragged in time, and
 //! «Об’єднати» resamples everything onto one grid.
 
-use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
+use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, UndoStep, ValueMode};
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
+use fvb_core::comtrade::Angle;
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
 use fvb_core::recset::flag;
+use num_complex::Complex64;
 
 /// A channel on the merge clipboard: its data with its own times, the
 /// colour, and its record's start time and network frequency.
@@ -131,6 +133,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     // The values, the scale and the offset are in the unit without its prefix.
                     dimension: a.unit.clone(),
                     file_unit: a.file_unit().to_string(),
+                    no_angle: a.angle != Angle::Samples,
                     // `desc2` / `desc3` ← ph / ccbm.
                     desc2: a.phase.clone(),
                     desc3: a.ccbm.clone(),
@@ -236,11 +239,17 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     secondary_tok: fvb_core::views::fmt_g(c.secondary_value),
                     is_primary: c.primary_values,
                     samples: c.data.clone(),
+                    angle: if c.no_angle { Angle::Unknown } else { Angle::Samples },
                     // The clip's net_frequency becomes the channel's own frequency track.
                     own_freq: net_freq.clone(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
                     missing: Vec::new(),
+                    // Between the steps of the scale: an ASCII record's own decimals.
+                    decimals: c.mul != 0.0 && c.data.iter().any(|v| {
+                        let x = (v - c.offset) / c.mul;
+                        (x - x.round()).abs() > 1e-3
+                    }),
                 })
             };
             ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
@@ -447,40 +456,132 @@ impl Doc {
 }
 
 impl Doc {
-    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the formula channels, which are
-    /// computed again on the merged record: the arguments of [`merge::merge`].
+    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the series that go through it
+    /// with the record's channels ([`Doc::series`]), the formula channels' among them: the arguments of
+    /// [`merge::merge_size`].
     fn merge_input(&self) -> (Vec<&Pasted>, f64, usize) {
-        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, self.computed.iter().filter(|c| c.formula != PENDING).count())
+        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, self.series_count())
+    }
+
+    /// The series that go to the merged record's times beside its channels: the values of the computed channels with their
+    /// two complex parts, and those of the record's channels that have a complex value. A formula gives its channel's anew
+    /// then; one that has none any more ([`Computed::kept`]), or fails, leaves it with these.
+    fn series(&self) -> Vec<(Series, Vec<f64>, f64)> {
+        let mut all = Vec::new();
+        let mut parts = |of: Series, z: &[Complex64], rate: f64| all.extend([(of, z.iter().map(|z| z.re).collect(), rate), (of, z.iter().map(|z| z.im).collect(), rate)]);
+        let computed = || self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING);
+        for (j, c) in computed() {
+            if let Some(z) = &c.raw_phasors {
+                parts(Series::Phasors(j), z, c.own_rate);
+            }
+        }
+        for (i, c) in self.osc.analog.iter().enumerate() {
+            if let Some(z) = c.known_phasors() {
+                parts(Series::Angle(i), z, c.own_rate);
+            }
+        }
+        all.extend(computed().map(|(j, c)| (Series::Values(j), c.raw.clone(), c.own_rate)));
+        all
+    }
+
+    /// How many series [`Doc::series`] gives.
+    fn series_count(&self) -> usize {
+        let computed: usize = self.computed.iter().filter(|c| c.formula != PENDING).map(|c| if c.raw_phasors.is_some() { 3 } else { 1 }).sum();
+        computed + 2 * self.osc.analog.iter().filter(|c| c.known_phasors().is_some()).count()
+    }
+
+    /// The record with [`Doc::series`] as analog channels after its own; `None` without any.
+    fn with_series(&self) -> Option<fvb_core::Oscillogram> {
+        let series = self.series();
+        if series.is_empty() {
+            return None;
+        }
+        let mut osc = self.osc.clone();
+        osc.analog.extend(series.into_iter().map(|(_, samples, rate)| {
+            let (mut c, _) = fvb_core::comtrade::made_channel(&self.osc, "", "", &[]);
+            (c.samples, c.own_rate) = (samples, rate);
+            c
+        }));
+        Some(osc)
+    }
+
+    /// Takes the series back out of the merged record, where they stand after the `nb` own channels.
+    fn take_series(&mut self, merged: &mut fvb_core::Oscillogram, nb: usize) {
+        let what: Vec<Series> = self.series().into_iter().map(|s| s.0).collect();
+        let channels: Vec<_> = merged.analog.drain(nb..nb + what.len()).collect();
+        // What was no number is none again.
+        let values = |c: &fvb_core::comtrade::AnalogChannel| -> Vec<f64> { c.samples.iter().enumerate().map(|(k, v)| if c.missing.get(k) == Some(&true) { f64::NAN } else { *v }).collect() };
+        let complex = |i: usize| -> Vec<Complex64> { values(&channels[i]).into_iter().zip(values(&channels[i + 1])).map(|(re, im)| Complex64::new(re, im)).collect() };
+        for (i, s) in what.iter().enumerate().filter(|(i, s)| matches!(s, Series::Values(_)) || what[..*i].iter().filter(|p| p == s).count() == 0) {
+            match *s {
+                Series::Angle(a) => merged.analog[a].angle = Angle::Series(std::sync::Arc::new(complex(i))),
+                Series::Phasors(j) => self.computed[j].raw_phasors = Some(complex(i)),
+                Series::Values(j) => {
+                    let c = &mut self.computed[j];
+                    let (k, z) = (c.raw_k, c.raw_phasors.take());
+                    c.set_values(values(&channels[i]), z);
+                    c.raw_k = k;
+                }
+            }
+        }
     }
 
     /// Why «Об’єднати» is refused: the merged record would not fit into memory ([`merge::MERGE_LIMIT_BYTES`]).
     /// Asked before anything of the merge is allocated: running out of memory ends the program (#527).
-    fn merge_refusal(&self) -> Option<String> {
+    pub(crate) fn merge_refusal(&self) -> Option<String> {
         // With nothing pasted «Об’єднати» is never refused.
         if !has_pending_paste(self) {
             return None;
         }
         let (pasted, offset, formulas) = self.merge_input();
         let size = merge::merge_size(&self.osc, &pasted, offset, formulas);
-        if size.fits() {
-            return None;
-        }
-        let number = merge_number;
-        let (base, pasted) = (number(size.base_rate), number(size.pasted_rate));
-        Some(if size.bytes() < 1e18 {
-            let args = [
-                ("samples", number(size.samples).into()),
-                ("seconds", number(size.seconds).into()),
-                ("rate", number(size.rate).into()),
-                ("max", number(size.max_samples()).into()),
-                ("base", base.into()),
-                ("pasted", pasted.into()),
-            ];
-            crate::i18n::tr_args("merge-too-large", &args)
-        } else {
-            crate::i18n::tr_args("merge-bad-rate", &[("base", base.into()), ("pasted", pasted.into())])
-        })
+        (!size.fits()).then(|| too_large(&size))
     }
+
+    /// Puts the pending channels into the record: the plan is read from the document, a merged copy of its record made
+    /// ([`merge::merge`]) and put in place ([`Doc::apply_merge`], which keeps the undo order). The failure of the
+    /// definitions, or the refusal, which leaves the document as it is.
+    pub(crate) fn merge_pending(&mut self) -> Result<Option<String>, String> {
+        if let Some(why) = self.merge_refusal() {
+            return Err(why);
+        }
+        let plan = MergePlan::of(self);
+        // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
+        // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
+        let (pasted, offset, _) = self.merge_input();
+        // (The series are channels of the record here.)
+        let merged = merge::merge(self.with_series().as_ref().unwrap_or(&self.osc), &pasted, offset, 0).map_err(|size| too_large(&size))?;
+        Ok(self.apply_merge(plan, merged))
+    }
+}
+
+/// The refusal of a merge of the size `size`.
+fn too_large(size: &merge::MergeSize) -> String {
+    let number = merge_number;
+    let (base, pasted) = (number(size.base_rate), number(size.pasted_rate));
+    if size.bytes() < 1e18 {
+        let args = [
+            ("samples", number(size.samples).into()),
+            ("seconds", number(size.seconds).into()),
+            ("rate", number(size.rate).into()),
+            ("max", number(size.max_samples()).into()),
+            ("base", base.into()),
+            ("pasted", pasted.into()),
+        ];
+        crate::i18n::tr_args("merge-too-large", &args)
+    } else {
+        crate::i18n::tr_args("merge-bad-rate", &[("base", base.into()), ("pasted", pasted.into())])
+    }
+}
+
+/// What a series that goes through a merge is of ([`Doc::series`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+enum Series {
+    /// The complex value of the record's channel.
+    Angle(usize),
+    /// The complex value and the values of the computed channel.
+    Phasors(usize),
+    Values(usize),
 }
 
 /// A number of the refusal: the thousands grouped, up to four decimals, a value under 1 (a slow record's rate) by
@@ -590,20 +691,33 @@ impl Doc {
     /// Puts the merged record in the document's place, the pending channels into the record's channels with their
     /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
-    /// the first undo only reverts the rate and a second one the paste.
-    fn apply_merge(&mut self, plan: MergePlan, merged: merge::Merged) -> Option<String> {
+    /// the first undo only reverts the rate and a second one the paste (the merge, when channels were deleted in between).
+    fn apply_merge(&mut self, plan: MergePlan, mut merged: merge::Merged) -> Option<String> {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate } = plan;
         let d = self;
+        // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
+        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else).
+        let deleted = matches!(d.undo.iter().rev().find(|s| !matches!(s, UndoStep::View(_))), Some(UndoStep::Delete(_)));
+        let unmerged = deleted.then(|| App::snapshot_of_doc(d));
         let own_rate = merged.own_rate;
+        d.take_series(&mut merged.osc, nb);
         // The visors, the marks and the view stay at their moment in time (#577).
         let longer = crate::places::longer(&d.osc, &merged.osc);
         let time = std::mem::take(&mut d.osc.time);
         d.carry_places(|k| merged.place(&time, k), longer, None);
         d.front += merged.front;
-        d.osc = merged.osc;
         // Before the undo snapshot below, which holds the merged channels too. With nothing pasted the record is still the
-        // file's.
-        d.rec_changed |= !d.pending.is_empty();
+        // file's; else the times it has there are kept from the first merge on.
+        if !d.pending.is_empty() {
+            let retimed = d.rec_diff.retimed || time != merged.osc.time;
+            d.rec_diff = crate::setfile::RecDiff { added: true, retimed, ..d.rec_diff };
+            let own = match &d.own_grid {
+                Some(g) => crate::setfile::OwnGrid { time: g.time.clone(), shift: g.shift + merged.front, rate_r: g.rate_r },
+                None => crate::setfile::OwnGrid { time, shift: merged.front, rate_r: d.osc.rate_r },
+            };
+            d.own_grid = Some(std::sync::Arc::new(own));
+        }
+        d.osc = merged.osc;
         // The formula channels present get the channels' rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
             c.own_rate = own_rate;
@@ -626,13 +740,14 @@ impl Doc {
             // Pasted at the block's end or before a formula channel: the
             // merged channel stays there, among the formula channels.
             v.merged_after = p.after.clone();
+            v.foreign = true;
             d.chans.push(v);
         }
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -723,6 +838,9 @@ impl Doc {
         d.recolor();
         d.channels_changed();
         d.merge_offset = 0.0;
+        if let Some(s) = unmerged {
+            App::push_undo(d, s);
+        }
         let mut snap = App::snapshot_of_doc(d);
         snap.osc.sample_rate = old_rate;
         App::push_undo(d, snap);
@@ -796,6 +914,8 @@ impl App {
         if rec.channels.is_empty() {
             return;
         }
+        let clean = !self.docs[ai].set.modified;
+        self.docs[ai].before_paste = clean.then(|| self.docs[ai].settings_print());
         self.snapshot_undo();
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
@@ -807,8 +927,10 @@ impl App {
         let at_digital = d.selection.iter().find_map(|k| matches!(k, ChanKey::Digital(_)).then_some(*k)).unwrap_or(ChanKey::Digital(d.osc.digital.len()));
         d.selection.clear();
         for mut c in clip {
+            // A channel of the file that is shown under another name keeps its own in the settings.
             let taken = |n: &str, d: &Doc| {
-                d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
+                let mut file = (0..d.osc.analog.len()).map(ChanKey::Analog).chain((0..d.osc.digital.len()).map(ChanKey::Digital));
+                file.any(|k| d.original_name(k).is_some_and(|o| o == n)) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();
@@ -872,6 +994,8 @@ impl App {
         // to their first entry; the method and the status text untouched.
         let ch1 = d.base_channels().first().copied();
         let ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
+        // The pasted channels are nowhere but in the document.
+        d.set.modified = true;
         let kept = self.merge.take().unwrap_or_default();
         self.merge = Some(MergeBar { ch1, ch2, ..kept });
     }
@@ -973,20 +1097,11 @@ impl App {
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
-        // Refused: the box only, the paste stays pending and the document as it is.
-        if let Some(why) = d.merge_refusal() {
-            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
-            return;
-        }
-        let plan = MergePlan::of(d);
-        // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
-        // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
-        let (pasted, offset, formulas) = d.merge_input();
-        // Its own refusal is the one asked about above.
-        let Ok(merged) = merge::merge(&d.osc, &pasted, offset, formulas) else { return };
-        let failed = d.apply_merge(plan, merged);
-        if let Some(m) = failed {
-            self.push_batch_alert(ai, m);
+        match d.merge_pending() {
+            Ok(None) => {}
+            Ok(Some(m)) => self.push_batch_alert(ai, m),
+            // Refused: the box only, the paste stays pending and the document as it is.
+            Err(why) => return self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error),
         }
         self.merge = None;
         // MessageBeep(MB_OK) when done.
@@ -1112,12 +1227,22 @@ impl App {
         self.merge = Some(bar);
         if close {
             self.merge = None;
-            if self.active_doc().is_some_and(has_pending_paste) {
-                self.dispatch(crate::app::Command::Undo);
-            }
+            self.drop_paste();
             return;
         }
         self.merge_bar_buttons(sync, join);
+    }
+
+    /// The bar closed: a paste that is not merged goes. While it is the last step it is undone; one with others after it,
+    /// which are not to be undone, goes as deleted lanes do.
+    pub(crate) fn drop_paste(&mut self) {
+        let Some(ai) = self.active.filter(|&a| self.docs.get(a).is_some_and(|d| has_pending_paste(d))) else { return };
+        let d = &self.docs[ai];
+        if matches!(d.undo.last(), Some(UndoStep::Record(r)) if r.pending.is_empty()) {
+            return self.dispatch(crate::app::Command::Undo);
+        }
+        let lanes: Vec<ChanKey> = (0..d.computed.len()).filter(|&j| d.computed[j].formula == PENDING).map(ChanKey::Computed).collect();
+        self.delete_channels(ai, &lanes, true);
     }
 
     /// The bar's «Синхронізація» and «Об’єднати»: both end in the
@@ -1520,9 +1645,10 @@ mod tests {
         assert_eq!(pasted.channel.as_ref().unwrap().own_freq.len(), 1000);
     }
 
-    /// Paste does not mark the document modified; «Об’єднати» does.
+    /// A paste marks the document modified (#574: the pasted channels are in no file); its undo alone takes the mark
+    /// back, the redo brings it again. With another change since the paste, or before it, the mark stays.
     #[test]
-    fn paste_leaves_the_document_unmodified() {
+    fn a_paste_marks_the_document_and_its_undo_does_not() {
         let mut app = demo_app();
         app.track_settings();
         app.active_doc_mut().unwrap().set.modified = false;
@@ -1532,7 +1658,22 @@ mod tests {
         app.track_settings();
         let d = app.active_doc().unwrap();
         assert!(has_pending_paste(d));
-        assert!(!d.set.modified, "paste does not mark");
+        assert!(d.set.modified, "the paste marks");
+        let undone = |app: &mut App| {
+            app.undo();
+            app.track_settings();
+            assert!(!has_pending_paste(app.active_doc().unwrap()));
+            app.active_doc().unwrap().set.modified
+        };
+        assert!(!undone(&mut app), "nothing to save");
+        app.redo();
+        assert!(app.active_doc().unwrap().set.modified, "redone");
+        app.active_doc_mut().unwrap().set_y_analog(150.0);
+        assert!(undone(&mut app), "another change");
+        app.active_doc_mut().unwrap().set.modified = true;
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.dispatch(crate::app::Command::Paste);
+        assert!(undone(&mut app), "modified before the paste");
     }
 
     #[test]
