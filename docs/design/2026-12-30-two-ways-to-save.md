@@ -89,11 +89,20 @@ from the text above, the answer holds.
 **Agreed by the maintainer** (2026-12-30): the box when Save meets pasted or merged channels; a pasted channel with a higher
 rate raises the record's; undo starts anew after a Save As that made channels.
 
-**Asked, waiting**: how a complex computed channel is kept (one channel with its formula in the `.set`, or two channels R and X);
-Ctrl+S (today Save As; recommended: Ctrl+S is Save, Ctrl+Shift+S is Save As); samples with decimals in an ASCII file
-([#571](https://github.com/dmytrobsp/fastview-rea/issues/571)); the faults of the merge that Save As would inherit
-([#576](https://github.com/dmytrobsp/fastview-rea/issues/576), [#577](https://github.com/dmytrobsp/fastview-rea/issues/577),
-[#578](https://github.com/dmytrobsp/fastview-rea/issues/578)).
+**The maintainer's last answers** (2026-12-30):
+
+- **Complex computed channels: the user chooses at the save** («давай дамо вибір на такий випадок»). When the record has such channels
+  (answer 9 says which), Save As asks after the file is chosen, naming them: «Один канал» (default: the curve in the file, the
+  formula in the `.set`, as in Save As 5), «Два канали» or «Скасувати». One answer for all of them. Two channels: the real and the
+  imaginary part, named by the channel with «R» / «X» for ohms, «P» / «Q» for power, «Re» / «Im» for the rest; ohms become an
+  R/X pair of the circle diagram. The box says in a sentence each what is lost: with one channel other programs and a file without its
+  `.set` have no circle diagram; with two the curve of the channel itself is not in the file.
+- **Ctrl+S is Save, Ctrl+Shift+S is Save As.**
+- **Samples with decimals of an ASCII file are written as they were** ([#571](https://github.com/dmytrobsp/fastview-rea/issues/571)):
+  the record's own channels keep their decimals; a file that came with whole numbers stays with whole numbers.
+- **The merge's faults** ([#576](https://github.com/dmytrobsp/fastview-rea/issues/576),
+  [#577](https://github.com/dmytrobsp/fastview-rea/issues/577), [#578](https://github.com/dmytrobsp/fastview-rea/issues/578)) are fixed in
+  0.11.0 (unit merge-time), in the function that «Об'єднати» and Save As share.
 
 1. A pasted record that begins before the own one or ends after it: the record is made longer, as «Об'єднати» does. The own
    samples stay; the added time is marked missing (0 at revision 1991); the start time moves with the first sample.
