@@ -1299,3 +1299,16 @@ fn a_value_that_is_no_number_changes_no_list() {
         assert!(listed(&mut r), "{k}");
     }
 }
+
+/// The names at the curves keep off the list that stands in for one of them, also where a curve ends right beside it.
+#[test]
+fn the_names_at_the_curves_keep_off_the_list() {
+    let mut r = without_values(window(CIRCLE, chans(6, 0, 0)), true);
+    for (ox, oy) in [(-22, 14), (-16, 14), (-16, 16), (-16, 18)] {
+        r.app.insts[CIRCLE].view = PlaneView { z: 3.0, ox, oy, ..PlaneView::default() };
+        r.idle(2);
+        let list = frames(&mut r).0[0];
+        let names: Vec<Rect> = r.on_plane().into_iter().filter(|t| t.0.starts_with('Z') && !list.contains_rect(t.1)).map(|t| t.1).collect();
+        assert!(!names.is_empty() && names.iter().all(|n| !list.intersects(n.shrink(2.0))), "{ox} {oy}: {names:?} on {list:?}");
+    }
+}
