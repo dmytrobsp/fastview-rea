@@ -325,14 +325,15 @@ mod tests {
     /// The panel is as high as its rows need, with whole rows where they do not fit, and its parts then hold just those.
     #[test]
     fn the_panel_is_as_high_as_its_rows() {
-        for wide in [true, false] {
+        for (dpi, wide) in [(96u32, true), (96, false), (158, true), (158, false)] {
+            crate::dpi::set(dpi);
             for rows in [0usize, 1, 2, 4, 41] {
                 for room in 60..900 {
-                    let room = room as f32;
+                    let room = s(room as f32);
                     let h = height(wide, rows, room);
-                    let p = parts(Rect::from_min_size(Pos2::ZERO, vec2(340.0, h)), wide, rows);
+                    let p = parts(Rect::from_min_size(Pos2::ZERO, vec2(s(340.0), h)), wide, rows);
                     let shown = p.rows.height() / row_height(wide);
-                    let what = format!("{wide} {rows} rows in {room}: {h}");
+                    let what = format!("{dpi}: {wide} {rows} rows in {room}: {h}");
                     assert!(h <= room && (shown - shown.round()).abs() < 0.01 && shown <= rows as f32 + 0.01, "{what}");
                     let whole = height(wide, rows, 1e6);
                     assert_eq!(h == whole, room >= whole, "{what}");
@@ -341,6 +342,7 @@ mod tests {
                 }
             }
         }
+        crate::dpi::set(96);
     }
 
     /// The parts stay in the panel; a low one gives its title up for the rows.

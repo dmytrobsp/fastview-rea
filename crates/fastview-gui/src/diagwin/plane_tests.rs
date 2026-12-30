@@ -458,48 +458,56 @@ fn the_foot_fits_every_width() {
 /// plane would have under 240, and none where 180 are not left.
 #[test]
 fn the_parts_share_the_window() {
-    for arr in [Arrangement::Window, Arrangement::Below, Arrangement::Beside] {
-        for (w, h) in [(1080.0, 632.0), (660.0, 640.0), (640.0, 200.0), (480.0, 135.0), (420.0, 640.0), (360.0, 640.0), (200.0, 200.0), (1320.0, 135.0), (1320.0, 63.0), (500.0, 90.0)] {
-            if arr == Arrangement::Window && w < 640.0 {
-                continue;
-            }
-            for rows in [0usize, 3, 12] {
-                for (chars, char_rows) in [(false, 4), (true, 4), (true, 41), (true, 0)] {
-                    let c = Rect::from_min_size(pos2(5.0, 45.0), vec2(w, h));
-                    let a = plane_areas(arr, c, rows, chars, char_rows);
-                    let what = format!("{arr:?} {w}x{h} {rows} rows, chars {chars} {char_rows}: {a:?}");
-                    let mut parts = vec![a.plane];
-                    parts.extend(a.foot);
-                    parts.extend(a.chars);
-                    parts.extend(a.tables.slots.iter().map(|s| s.rect));
-                    for (i, p) in parts.iter().enumerate() {
-                        assert!(c.expand(0.01).contains_rect(*p), "{what}");
-                        assert!(parts[i + 1..].iter().all(|q| { let x = p.intersect(*q); x.width() < 0.01 || x.height() < 0.01 }), "{what}");
-                    }
-                    assert!(a.diagram.contains_rect(a.plane), "{what}");
-                    if arr == Arrangement::Window {
-                        let (panel, table) = (a.chars.expect("always there"), a.tables.slots.first());
-                        assert_eq!(panel.width(), 340.0, "{what}");
-                        // The table right under the characteristics; these are whole, or have about half of the height.
-                        assert!(table.is_none_or(|t| (t.rect.top() - panel.bottom() - 12.0).abs() < 1.0), "{what}");
-                        let whole = 38.0 + 28.0 + 6.0 + 28.0 * char_rows as f32 + 8.0;
-                        assert!(panel.height() >= whole.min(h / 2.0 - 30.0 - 28.0) - 1.0, "{what}");
-                        // The table has its rows whole, or about half.
-                        assert!(rows == 0 || table.is_some_and(|t| t.shown == rows || t.rect.height() >= h / 2.0 - 12.0 - 12.0 - 30.0 - 1.0) || h < 250.0, "{what}");
-                    } else {
-                        assert_eq!(a.chars.is_some(), chars && w >= 420.0, "{what}");
-                        if let Some(p) = a.chars {
-                            assert_eq!((p.width(), p.height()), ((w - 240.0).min(300.0), h), "{what}");
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        for arr in [Arrangement::Window, Arrangement::Below, Arrangement::Beside] {
+            for (w, h) in [(1080.0, 632.0), (660.0, 640.0), (640.0, 200.0), (480.0, 135.0), (420.0, 640.0), (360.0, 640.0), (200.0, 200.0), (1320.0, 135.0), (1320.0, 63.0), (500.0, 90.0)] {
+                if arr == Arrangement::Window && w < 640.0 {
+                    continue;
+                }
+                for rows in [0usize, 3, 12] {
+                    for (chars, char_rows) in [(false, 4), (true, 4), (true, 41), (true, 0)] {
+                        let c = Rect::from_min_size(pos2(5.0, 45.0), vec2(s(w), s(h)));
+                        let a = plane_areas(arr, c, rows, chars, char_rows);
+                        let what = format!("{dpi}: {arr:?} {w}x{h} {rows} rows, chars {chars} {char_rows}: {a:?}");
+                        let mut parts = vec![a.plane];
+                        parts.extend(a.foot);
+                        parts.extend(a.chars);
+                        parts.extend(a.tables.slots.iter().map(|s| s.rect));
+                        for (i, p) in parts.iter().enumerate() {
+                            assert!(c.expand(0.01).contains_rect(*p), "{what}");
+                            assert!(parts[i + 1..].iter().all(|q| { let x = p.intersect(*q); x.width() < 0.01 || x.height() < 0.01 }), "{what}");
                         }
-                        assert!(a.diagram.width() >= w.min(240.0) - 0.01 || arr == Arrangement::Beside && a.diagram.width() >= 200.0, "{what}");
-                        if arr == Arrangement::Below {
-                            assert!(a.plane.height() >= h.min(76.0) - 0.01 && (a.tables.slots.is_empty() || a.plane.height() >= 120.0), "{what}");
+                        assert!(a.diagram.contains_rect(a.plane), "{what}");
+                        if arr == Arrangement::Window {
+                            let (panel, table) = (a.chars.expect("always there"), a.tables.slots.first());
+                            assert_eq!(panel.width(), s(340.0), "{what}");
+                            // The table right under the characteristics; these are whole, or have about half of the height.
+                            assert!(table.is_none_or(|t| (t.rect.top() - panel.bottom() - s(12.0)).abs() < 1.0), "{what}");
+                            let whole = s(38.0) + s(28.0) + s(6.0) + s(28.0) * char_rows as f32 + s(8.0);
+                            assert!(panel.height() >= whole.min(s(h / 2.0 - 30.0 - 28.0)) - 2.0, "{what}");
+                            // The table has every row there is room for: what the characteristics leave of their half goes to it.
+                            assert!(table.is_none_or(|t| t.shown == rows || c.bottom() - t.rect.bottom() - s(12.0) < s(30.0)), "{what}: a row more would fit");
+                            assert!(table.is_some() || rows == 0 || h < 250.0, "{what}");
+                            if (h, rows, char_rows) == (632.0, 12, 4) {
+                                assert_eq!(table.map(|t| t.shown), Some(12), "{what}");
+                            }
+                        } else {
+                            assert_eq!(a.chars.is_some(), chars && w >= 420.0, "{what}");
+                            if let Some(p) = a.chars {
+                                assert!((p.width() - s((w - 240.0).min(300.0))).abs() <= 1.0 && p.height() == s(h), "{what}");
+                            }
+                            assert!(a.diagram.width() >= s(w.min(240.0)) - 1.0 || arr == Arrangement::Beside && a.diagram.width() >= s(200.0), "{what}");
+                            if arr == Arrangement::Below {
+                                assert!(a.plane.height() >= s(h.min(76.0)) - 1.0 && (a.tables.slots.is_empty() || a.plane.height() >= s(120.0) - 1.0), "{what}");
+                            }
                         }
                     }
                 }
             }
         }
     }
+    crate::dpi::set(96);
 }
 
 /// In a window of its own the values stand right under the characteristics: no gap while these are closed, and with many of
