@@ -533,7 +533,7 @@ fn window_dump() {
         app.ensure_block_state(PaneId::CIRCLE);
         app.insts[PaneId::VECTOR].opts.vec_angle_ref = Some("Ua".into());
         if let Some(d) = app.active_doc_mut() {
-            d.chans.iter_mut().take(4).for_each(|c| c.on_vector = true);
+            d.chans.iter_mut().for_each(|c| c.on_vector = true);
             d.computed[0].visible = false;
             d.computed[1].on_circle = true;
             d.recompute_signals();
