@@ -38,7 +38,7 @@ fn cff_round_trip() {
     assert!(text.contains("\r\n--- file type: INF ---\r\n[Public Record_Information]\r\n--- file type: HDR ---\r\n"), "the standard's order");
     assert!(text.contains("\r\n--- file type: DAT ASCII ---\r\n1,0, "));
     let (back, secs) = parse_cff(&bytes, Encoding::Cp1251).unwrap();
-    // The same samples as the record saved as .cfg / .dat (both write the ADC codes).
+    // The same samples as the record saved as .cfg / .dat, which has its decimals (#571).
     let plain = saved(&osc);
     assert_eq!(back.analog.len(), osc.analog.len());
     assert!(osc.analog.iter().zip(&back.analog).zip(&plain.analog).all(|((a, b), c)| b.samples == c.samples && b.samples.len() == a.samples.len()));
@@ -69,6 +69,8 @@ fn an_older_builds_cff_of_an_ascii_record_reads() {
     file.extend(format!("--- file type: DAT BINARY: {}---\r\n", rows.len()).into_bytes());
     file.extend(&rows);
     let (back, _) = parse_cff(&file, Encoding::Cp1251).unwrap();
+    // The ADC codes.
+    osc.analog.iter_mut().for_each(|c| c.decimals = false);
     let plain = saved(&osc);
     assert!(back.analog.iter().zip(&plain.analog).all(|(b, c)| b.samples == c.samples && !b.samples.is_empty()));
     assert_eq!(back.digital[0].samples, osc.digital[0].samples);
@@ -80,10 +82,11 @@ fn saved(osc: &comtrade::Oscillogram) -> comtrade::Oscillogram {
     comtrade::parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap()
 }
 
-/// The ASCII data writes integers: a value rounding to −0 is «0».
+/// The ASCII data writes integers where the file had them: a value rounding to −0 is «0».
 #[test]
 fn ascii_data_writes_minus_zero_as_zero() {
-    let osc = demo();
+    let mut osc = demo();
+    osc.analog.iter_mut().for_each(|c| c.decimals = false);
     let (_, dat) = comtrade::write(&osc, comtrade::Encoding::Cp1251);
     let text = String::from_utf8(dat).unwrap();
     assert!(!text.contains(", -0,") && !text.contains(", -0\r"));
@@ -357,4 +360,38 @@ fn a_record_without_samples_with_a_formula_gives_empty_channels() {
     let out = fvb_core::quick::evaluate_batch(&rec, &[], &[("X".into(), format!("{id}*2")), ("Y".into(), format!("{id}[кВ]"))], false).unwrap();
     let got: Vec<_> = out.iter().map(|c| (c.name.as_str(), c.unit.as_str(), c.samples.len())).collect();
     assert_eq!(got, [("X", unit.as_str(), 0), ("Y", "кВ", 0)]);
+}
+
+/// #571: an ASCII file whose samples have decimals is saved with them, in every revision and as `.cff`; a file of whole
+/// numbers stays one, whatever a merge has worked out for its channels.
+#[test]
+fn ascii_decimals_are_written_as_they_came() {
+    let samples = [["12.7739", "7"], ["-0.0004", "-8"], ["99999.5", "0"], ["-70.7168", "32767"], ["1234567.25", "5"], ["0.1", "6"], ["3", "7"]];
+    for rev in ["", ",1999", ",2013"] {
+        for (unit, a, b) in [("V", "1.0", "0.0"), ("kV", "0.0123", "0.5"), ("A", "3.05176e-05", "-17.25")] {
+            let tail = if rev == ",2013" { "1\r\n0,0\r\nB,3\r\n" } else { "1\r\n" };
+            let ch = |n: u32| format!("{n},X{n},,,{unit},{a},{b},0,-99999,99998{}\r\n", if rev.is_empty() { "" } else { ",1,1,S" });
+            let cfg = format!("S,D{rev}\r\n2,2A,0D\r\n{}{}50\r\n1\r\n1000,7\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n{tail}", ch(1), ch(2));
+            let dat: String = samples.iter().enumerate().map(|(k, [x, y])| format!("{},{},{x},{y}\r\n", k + 1, k * 1000)).collect();
+            let mut rec = comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+            assert!(rec.analog[0].decimals && !rec.analog[1].decimals);
+            let written = |rec: &comtrade::Oscillogram| {
+                let (cfg, dat) = comtrade::write(rec, Encoding::Cp1251);
+                (comtrade::parse(std::str::from_utf8(&cfg).unwrap(), &dat).unwrap(), String::from_utf8(dat).unwrap())
+            };
+            let (again, text) = written(&rec);
+            for (line, [x, y]) in text.lines().zip(samples) {
+                assert_eq!(line.split(", ").skip(1).collect::<Vec<_>>(), [x, y], "{rev} {unit}");
+            }
+            assert_eq!((&again.analog[0].samples, &again.analog[1].samples), (&rec.analog[0].samples, &rec.analog[1].samples), "{rev} {unit}");
+            if rev == ",2013" {
+                let cff = write_cff(&rec, &CffSections::default(), Encoding::Cp1251).unwrap();
+                assert_eq!(parse_cff(&cff, Encoding::Cp1251).unwrap().0.analog[0].samples, rec.analog[0].samples);
+            }
+            // Worked out for other times: still whole numbers in a file of those.
+            let step = rec.analog[1].unit_mult * rec.analog[1].a;
+            rec.analog[1].samples.iter_mut().for_each(|v| *v += 0.3 * step);
+            assert!(written(&rec).1.lines().zip(samples).all(|(line, [_, y])| line.ends_with(&format!(", {y}"))), "{rev} {unit}");
+        }
+    }
 }

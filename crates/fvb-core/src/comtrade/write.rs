@@ -82,6 +82,22 @@ pub fn fmt_exact(v: f64) -> String {
     (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
 }
 
+/// The value of `ch`'s sample `v` in the file's steps, in plain decimals: twelve significant digits, or as many as the
+/// arithmetic of its scale and offset has kept of those it was read with. `None` when that is a whole number.
+fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
+    let step = ch.unit_mult * ch.a;
+    let x = (v - ch.b) / step;
+    let whole = x.abs().max(1.0).log10() as i32 + 1;
+    let sure = -(8.0 * f64::EPSILON * v.abs().max(ch.b.abs()) / step.abs()).log10().floor();
+    let digits = (12 - whole).min(sure as i32 - 1);
+    if !x.is_finite() || digits <= 0 {
+        return None;
+    }
+    let t = format!("{x:.*}", digits as usize);
+    let t = t.trim_end_matches('0');
+    (!t.ends_with('.')).then(|| t.to_string())
+}
+
 /// The writer with the data's kind chosen.
 pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     let rules = Rules::of(osc.rev_year);
@@ -184,8 +200,13 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                     text.push_str(", 99999");
                     continue;
                 }
-                // An integer: a value rounding to −0 is written «0»; where
-                // 99999 is the missing marker, a value of 99999 is written 99998.
+                // An integer, but for a channel whose file had decimals (#571): a value rounding to −0 is written «0»;
+                // where 99999 is the missing marker, a value of 99999 is written 99998.
+                if let Some(t) = ch.samples.get(k).filter(|_| ch.decimals).and_then(|&v| decimal(ch, v)) {
+                    text.push_str(", ");
+                    text.push_str(&t);
+                    continue;
+                }
                 let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0;
                 let v = if rules.missing && v == 99999.0 { 99998.0 } else { v };
                 text.push_str(&format!(", {v}"));

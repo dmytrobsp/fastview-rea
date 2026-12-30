@@ -111,6 +111,8 @@ pub struct AnalogChannel {
     /// is shown and analysed), and a save writes the marker back. Empty when
     /// no sample is missing. A merge resamples every channel and clears it.
     pub missing: Vec<bool>,
+    /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
+    pub decimals: bool,
 }
 
 impl AnalogChannel {

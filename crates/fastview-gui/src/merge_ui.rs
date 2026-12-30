@@ -233,6 +233,11 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
                     own_rate: 0.0,
                     missing: Vec::new(),
+                    // Between the steps of the scale: an ASCII record's own decimals.
+                    decimals: c.mul != 0.0 && c.data.iter().any(|v| {
+                        let x = (v - c.offset) / c.mul;
+                        (x - x.round()).abs() > 1e-3
+                    }),
                 })
             };
             ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
