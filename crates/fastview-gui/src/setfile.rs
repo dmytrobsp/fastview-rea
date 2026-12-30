@@ -1315,15 +1315,15 @@ impl App {
     }
 
     /// Save document `di` to `target`: write the record when the target is not
-    /// the file it was opened from, or when it is but a merge changed the record since
-    /// (#537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the modified flag.
+    /// the file it was opened from, or when it is but no longer holds the record (gone from the disk, or a merge changed
+    /// the record since, #537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the
+    /// modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        // The record path (case-sensitive
-        // `wcscmp`) — the same file names the record's files are not
-        // rewritten; the `.hdr` is written either way.
-        let same = d.rec_path.as_ref().is_some_and(|p| p.to_string_lossy() == target.to_string_lossy()) && !d.rec_changed;
+        // The record's files are not written again where they hold it as it is: that would round the samples of an
+        // ASCII one. The `.hdr` is written either way.
+        let same = d.record_in_place(target);
         if !same {
             let files = match kind {
                 ".cff" => {
@@ -1820,6 +1820,14 @@ impl Doc {
         self.set.modified = true;
     }
 
+    /// `target` is the file the record was opened from, and holds it still: both files of a `.cfg` record are there, found
+    /// as the reader finds them, and no merge changed the record. The file goes by itself, not by the spelling of its
+    /// name; one gone from the disk has only its name to go by, but is written in any case.
+    fn record_in_place(&self, target: &std::path::Path) -> bool {
+        let there = || if save_kind(target) == Some(".cfg") { comtrade::sibling_paths(target).is_ok() } else { target.exists() };
+        !self.rec_changed && self.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) && there()
+    }
+
     /// A merge changed the record, and the document's file is still the one it was opened from (#537).
     fn unsaved_merge(&self) -> bool {
         // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in. A path that no
@@ -2113,8 +2121,8 @@ mod tests {
 
     /// The same-file test uses the path the record
     /// was opened from, which a Save As elsewhere never updates — saving onto the
-    /// opened file writes only its `.set`, but after a Save As every save
-    /// to the new name writes the record again.
+    /// opened file, while it is there, writes only its `.set`, but after a Save As
+    /// every save to the new name writes the record again.
     #[test]
     fn the_record_path_is_never_updated() {
         let dir = temp_dir("recpath");
@@ -2122,9 +2130,9 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
-        std::fs::remove_file(dir.join("rec.dat")).unwrap();
+        std::fs::write(dir.join("rec.dat"), "marked").unwrap();
         app.save_doc_to(di, &cfg).unwrap();
-        assert!(!dir.join("rec.dat").exists(), "the opened file: only the .set");
+        assert_eq!(std::fs::read(dir.join("rec.dat")).unwrap(), b"marked", "the opened file: only the .set");
         let other = dir.join("other.cfg");
         app.save_doc_to(di, &other).unwrap();
         std::fs::remove_file(dir.join("other.dat")).unwrap();

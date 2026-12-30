@@ -533,6 +533,55 @@ fn a_save_as_back_onto_the_original_makes_it_the_documents_file() {
     }
 }
 
+/// An upper-case pair saved under its own name in lower case, as the dialog proposes it on Windows: nothing changed, so
+/// neither file is written again (the samples would be rounded to whole numbers). Where case counts it is another file.
+#[test]
+fn an_unchanged_record_is_not_written_again_in_another_case() {
+    for by in ["REC.DAT", "REC.CFG"] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        std::fs::write(dir.path().join("REC.CFG"), DEMO_CFG).unwrap();
+        std::fs::write(dir.path().join("REC.DAT"), DEMO_DAT).unwrap();
+        let mut app = new_app();
+        open(&mut app, &dir.path().join(by));
+        let (_guard, tx) = testing::gate();
+        app.dispatch(Command::SaveAs);
+        let folder = testing::PROPOSED.take().unwrap().0.unwrap();
+        answer(&mut app, &ctx, &tx, Some((Path::new(&folder).join("rec.cfg"), Some(0))));
+        assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{by}: saved");
+        assert!(dir.path().join("rec.set").exists());
+        assert_eq!(app.docs[0].title(), "rec.cfg");
+        assert!(std::fs::read(dir.path().join("REC.CFG")).unwrap() == DEMO_CFG.as_bytes(), "{by}: the .CFG");
+        assert!(std::fs::read(dir.path().join("REC.DAT")).unwrap() == DEMO_DAT, "{by}: the .DAT");
+    }
+}
+
+/// The original gone from the disk, whole or only its `.dat`: a save onto it writes the record, by Save and by Save As.
+#[test]
+fn a_record_gone_from_the_disk_is_written_again() {
+    for (kind, gone) in [("cfg", &["cfg", "dat"][..]), ("cfg", &["dat"]), ("cfg", &["cfg"]), ("cff", &["cff"])] {
+        for elsewhere in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let rec = write_record(dir.path(), "rec", kind);
+            let mut app = new_app();
+            open(&mut app, &rec);
+            if elsewhere {
+                app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+            }
+            for ext in gone {
+                std::fs::remove_file(rec.with_extension(ext)).unwrap();
+            }
+            if elsewhere {
+                app.save_doc_to(0, &rec).unwrap();
+            } else {
+                assert!(app.save_active() && !app.sysdlg_busy());
+            }
+            assert!(rec.exists() && (kind == "cff" || rec.with_extension("dat").exists()), "{gone:?} {elsewhere}: written");
+            assert_holds(&rec, &app.docs[0]);
+        }
+    }
+}
+
 /// The box of a save that failed and could not put the old samples back: what failed and where first, then a line of its
 /// own for the file left behind.
 #[test]

@@ -597,7 +597,7 @@ fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
     }
 }
 
-/// The `.cfg` and the `.dat` that a record opened by `path`, either of them, is read from.
+/// The `.cfg` and the `.dat` that a record opened by `path`, either of them, is read from; an error when one is not there.
 pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
     let stem = path
         .file_stem()
