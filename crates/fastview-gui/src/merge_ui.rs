@@ -1162,12 +1162,22 @@ impl App {
         self.merge = Some(bar);
         if close {
             self.merge = None;
-            if self.active_doc().is_some_and(has_pending_paste) {
-                self.dispatch(crate::app::Command::Undo);
-            }
+            self.drop_paste();
             return;
         }
         self.merge_bar_buttons(sync, join);
+    }
+
+    /// The bar closed: a paste that is not merged goes. While it is the last step it is undone; one with others after it,
+    /// which are not to be undone, goes as deleted lanes do.
+    pub(crate) fn drop_paste(&mut self) {
+        let Some(ai) = self.active.filter(|&a| self.docs.get(a).is_some_and(|d| has_pending_paste(d))) else { return };
+        let d = &self.docs[ai];
+        if matches!(d.undo.last(), Some(crate::app::UndoStep::Record(r)) if r.pending.is_empty()) {
+            return self.dispatch(crate::app::Command::Undo);
+        }
+        let lanes: Vec<ChanKey> = (0..d.computed.len()).filter(|&j| d.computed[j].formula == PENDING).map(ChanKey::Computed).collect();
+        self.delete_channels(ai, &lanes, true);
     }
 
     /// The bar's «Синхронізація» and «Об’єднати»: both end in the

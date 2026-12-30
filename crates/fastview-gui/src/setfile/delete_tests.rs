@@ -226,6 +226,11 @@ fn the_channel_of_the_correction() {
     assert_eq!(app.docs[0].correction_name(), Some("G".into()));
     app.undo();
     assert_eq!(app.docs[0].correction_name(), Some("F".into()));
+    app.docs[0].osc.freq_sel = 2;
+    delete(&mut app, &["F"], true);
+    assert_eq!((app.docs[0].osc.freq_sel, app.docs[0].correction_name()), (1, Some("G".into())));
+    app.undo();
+    assert_eq!(app.docs[0].correction_name(), Some("G".into()));
     app.docs[0].osc.freq_sel = 0;
     delete(&mut app, &["Uc"], true);
     assert_eq!(app.docs[0].osc.freq_sel, 0);
@@ -619,6 +624,20 @@ fn the_parameters_alone_after_a_merge() {
     let d = &again.docs[0];
     assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
     assert_eq!((names(d), d.correction_name(), d.osc.time.len()), (was, Some("F".into()), 400));
+}
+
+/// The merge bar's ✕ takes the paste away, not what was done after it: a channel deleted since stays deleted.
+#[test]
+fn closing_the_merge_bar_after_a_deletion() {
+    let (mut app, dir) = opened();
+    paste(&mut app, dir.path());
+    app.drop_paste();
+    assert_eq!((names(&app.docs[0]).len(), app.docs[0].redo.len()), (9, 1), "the paste undone");
+    app.redo();
+    delete(&mut app, &["Ub"], true);
+    app.drop_paste();
+    assert_eq!(names(&app.docs[0]), ["Ua", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
+    assert!(app.docs[0].pending.is_empty() && app.docs[0].hdr.is_none());
 }
 
 /// The question comes only when something is computed from the channels, and has one answer for all of it.
