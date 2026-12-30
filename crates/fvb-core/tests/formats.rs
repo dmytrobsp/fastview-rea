@@ -396,6 +396,40 @@ fn ascii_decimals_are_written_as_they_came() {
     }
 }
 
+/// #571: a sample is written with the digits it came with, wherever the first of them stands; one that no text of the
+/// file's steps gives exactly (a merge has worked it out) with as many as a number has.
+#[test]
+fn ascii_decimals_keep_their_digits_at_any_size() {
+    let texts = ["3.813154e-7", "0.000000123456789", "-2.5e-12", "1.0000001", "123456.789012", "-0.1", "1e-30", "99999.00001", "4096", "0.333333333333333", "7"];
+    for (a, b, unit) in [("1", "0", "V"), ("0.001", "0", "kV"), ("1.7e-05", "0", "A"), ("0.25", "-3.5", "V")] {
+        let cfg = format!("S,D,1999\r\n1,1A,0D\r\n1,X,,,{unit},{a},{b},0,-99999,99998,1,1,S\r\n50\r\n1\r\n1000,{}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n", texts.len());
+        let dat: String = texts.iter().enumerate().map(|(k, t)| format!("{},{},{t}\r\n", k + 1, k * 1000)).collect();
+        let mut rec = comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+        for worked in [false, true] {
+            if worked {
+                rec.analog[0].samples.iter_mut().for_each(|v| *v = *v / 3.0 + 1e-9);
+            }
+            let (cfg, dat) = comtrade::write(&rec, Encoding::Cp1251);
+            let back = comtrade::parse(std::str::from_utf8(&cfg).unwrap(), &dat).unwrap();
+            let text = String::from_utf8(dat).unwrap();
+            for (k, (line, t)) in text.lines().zip(texts).enumerate() {
+                let (x, y) = (rec.analog[0].samples[k], back.analog[0].samples[k]);
+                let field = line.rsplit(", ").next().unwrap();
+                if worked {
+                    // (The offset may leave no number of steps that gives just this one.)
+                    assert!((x - y).abs() <= 4.0 * f64::EPSILON * (x.abs() + rec.analog[0].b.abs()), "{a} {b} {t}: {y} for {x}");
+                } else {
+                    assert_eq!(y, x, "{a} {b}: {field} for {t}");
+                    if b == "0" {
+                        assert_eq!(field.parse::<f64>().unwrap(), t.parse::<f64>().unwrap(), "{a}: {field}");
+                    }
+                }
+                assert!(field.len() <= 28, "{field}");
+            }
+        }
+    }
+}
+
 /// The least and the greatest value of the analog line are the data file's numbers, for a unit with a prefix too.
 #[test]
 fn the_extremes_of_a_channel_with_a_prefix_are_the_files() {

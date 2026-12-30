@@ -234,6 +234,7 @@ fn save_as_asks_about_them() {
     let (_guard, _) = testing::gate();
     let ctx = eframe::egui::Context::default();
     for (answer, analog) in [(Some(true), 7), (Some(false), 9), (None, 3)] {
+        super::complex::COMPARED.with(|n| n.set(0));
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), "BINARY", 1999);
         with_impedance(&mut app);
@@ -248,8 +249,14 @@ fn save_as_asks_about_them() {
             app.poll_sysdlg(&ctx);
         }
         assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::Complex));
-        assert_eq!(app.docs[0].complex_names(), ["Z, S".to_string(), String::new()]);
         assert!(done.get().is_none() && !to.exists());
+        // The channels are told once, not at every pass of the box.
+        let compared = super::complex::COMPARED.with(|n| n.replace(0));
+        assert_eq!(compared, app.docs[0].computed.len());
+        for _ in 0..5 {
+            let _ = ctx.run(Default::default(), |ctx| app.save_prompt_window(ctx));
+        }
+        assert_eq!((super::complex::COMPARED.with(|n| n.get()), app.setfile.names[0].as_str()), (0, "Z, S"));
         app.answer_complex(&ctx, answer);
         assert_eq!(done.get(), Some(answer.is_some()));
         assert_eq!((to.exists(), app.docs[0].osc.analog.len(), app.docs[0].set.modified), (answer.is_some(), analog, answer.is_none()));

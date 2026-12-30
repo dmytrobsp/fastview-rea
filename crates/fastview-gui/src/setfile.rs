@@ -78,6 +78,8 @@ pub struct SetUi {
     /// What the answer to a prompt about the channels goes on with, and the file picked for a Save As that asks.
     then: Then,
     target: Option<std::path::PathBuf>,
+    /// The channels the question about an angle names ([`Doc::complex_names`]), told once: that takes the values of all.
+    pub names: [String; 2],
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -1510,7 +1512,7 @@ impl App {
 
     /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
     /// record's `comment`, all of them or none.
-    fn write_record(&mut self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>) -> Result<(), String> {
+    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>) -> Result<(), String> {
         let d = &self.docs[di];
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         let mut files = Vec::new();
@@ -1534,13 +1536,7 @@ impl App {
             }
         }
         // All or none: a record there stays whole when they cannot be written.
-        crate::recfiles::write_all(&files).map_err(|e| e.to_string())?;
-        let d = &mut self.docs[di];
-        d.hdr_saved = d.hdr_file_bytes();
-        // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
-        // or not they wrote the record.
-        d.osc.trigger_sample = 0;
-        Ok(())
+        crate::recfiles::write_all(&files).map_err(|e| e.to_string())
     }
 
     /// `Command::Save`: the document's parameters into the `.set` beside its file, nothing else (#574): not the `.hdr`,
@@ -1718,7 +1714,9 @@ impl App {
     /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        if !(self.docs[ai].complex_formulas().is_empty() && self.docs[ai].orphans().is_empty()) {
+        let names = self.docs[ai].complex_names();
+        if !names[0].is_empty() {
+            self.setfile.names = names;
             self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
             self.setfile.then = Then(Some(Box::new(then)));
             self.setfile.target = Some(path.to_path_buf());
@@ -1989,7 +1987,7 @@ impl App {
             return;
         };
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
-        let [names, lost] = if p.about == About::Complex { d.complex_names() } else { Default::default() };
+        let [names, lost] = self.setfile.names.clone();
         let mut answer: Option<Option<bool>> = None;
         crate::dialogs::modal_backdrop(ctx, "fv_save_prompt_block", egui::Order::Middle);
         crate::dialogs::dlg(ctx, crate::app::APP_TITLE)
@@ -2007,7 +2005,7 @@ impl App {
                 };
                 let buttons = buttons.map(crate::i18n::tr);
                 let mut text = crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]);
-                if !lost.is_empty() {
+                if p.about == About::Complex && !lost.is_empty() {
                     text = format!("{text}\n\n{}", crate::i18n::tr_args("prompt-complex-lost", &[("names", lost.as_str().into())]));
                 }
                 match crate::dialogs::message_box(ui, icon, &text, &buttons.each_ref().map(String::as_str)) {
@@ -2111,6 +2109,9 @@ impl Doc {
     fn is_file_now(&mut self, target: &std::path::Path) {
         self.path = Some(target.to_path_buf());
         self.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        self.hdr_saved = self.hdr_file_bytes();
+        // No COMTRADE file says which sample the trigger's is.
+        self.osc.trigger_sample = 0;
         self.rec_path = Some(target.to_path_buf());
         if !self.rec_diff.any() {
             return;
@@ -2165,8 +2166,8 @@ impl Doc {
     }
 
     /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
-    /// record's `.dat`, a `.hdr` with another comment, a `.set` that is not this
-    /// document's own.
+    /// record's `.dat`, a `.hdr` with another comment, a `.set` that is not this document's own. When another record is
+    /// saved than the one in the document's file, that one's `.set` is none of its own either.
     fn replaced_beside(&self, target: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
         if save_kind(target) == Some(".cfg") {
@@ -2181,7 +2182,7 @@ impl Doc {
         }
         let set = recset::set_path(target);
         let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::set_path(p), &set));
-        if set.exists() && !own {
+        if set.exists() && (!own || self.is_new_record()) {
             out.push(set);
         }
         out
