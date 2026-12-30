@@ -255,7 +255,7 @@ fn the_toggles_show_and_hide_their_texts() {
     r.app.insts[P].opts.vec_names = false;
     assert_eq!(count(&mut r, "IA Л-1"), 1, "the table's");
     r.app.insts[P].opts.vec_show_values = false;
-    assert_eq!((count(&mut r, "IA Л-1"), count(&mut r, "3.840 А"), count(&mut r, "I макс 4.0 А")), (1, 0, 1));
+    assert_eq!((count(&mut r, "IA Л-1"), count(&mut r, "3.840 А"), framed(&mut r)), (1, 0, vec!["I макс 4.0 А".to_string(), "U макс 60.0 В".to_string()]));
     r.app.insts[P].opts.vec_direction_only = true;
     assert_eq!(count(&mut r, "3.2 А"), 0, "no values at the circles");
     // The cells wait for the first visor.
@@ -365,6 +365,19 @@ fn frames(r: &mut Rig) -> Vec<Rect> {
     r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.fill == theme::WINDOW && q.stroke.color == theme::BORDER && d.contains_rect(q.rect)).then_some(q.rect) } else { None }).collect()
 }
 
+/// The rows of the scales' frame, each with its texts from the left and their places.
+fn scale_rows(r: &mut Rig) -> Vec<Vec<(String, Rect)>> {
+    let Some(at) = frames(r).first().copied() else { return Vec::new() };
+    let mut texts: Vec<(String, Rect)> = r.texts().into_iter().filter(|t| at.contains_rect(t.1)).collect();
+    texts.sort_by(|a, b| (a.1.top().round(), a.1.left()).partial_cmp(&(b.1.top().round(), b.1.left())).unwrap());
+    texts.chunk_by(|a, b| a.1.top().round() == b.1.top().round()).map(<[_]>::to_vec).collect()
+}
+
+/// These rows in words: «I макс 4.0 А».
+fn framed(r: &mut Rig) -> Vec<String> {
+    scale_rows(r).iter().map(|row| row.iter().map(|t| t.0.as_str()).collect::<Vec<_>>().join(" ")).collect()
+}
+
 /// #586: with «Значення» off no table stands anywhere, the diagram has its room and the scales stand in a frame in the upper
 /// right corner. «Назви» on: the names at the arrows alone. Off: each once, in a framed list at the left.
 #[test]
@@ -389,9 +402,7 @@ fn without_values_there_is_no_table() {
             assert_eq!(frames.len(), if at_arrows { 1 } else { 2 }, "{what}: {frames:?}");
             let texts = r.texts();
             let of = |t: &str| texts.iter().filter(|(s, _)| s == t).map(|t| t.1).collect::<Vec<_>>();
-            for scale in ["I макс 4.0 А", "U макс 60.0 В"] {
-                assert!(matches!(of(scale)[..], [q] if frames[0].contains_rect(q)), "{what}: {scale}");
-            }
+            assert_eq!(framed(&mut r), ["I макс 4.0 А", "U макс 60.0 В"], "{what}");
             assert!((frames[0].right() - (content.right() - 12.5)).abs() < 1.0 && (frames[0].top() - (content.top() + 12.5)).abs() < 1.0, "{what}: {frames:?} in {content:?}");
             for n in &names {
                 let seen = of(n);
@@ -408,7 +419,7 @@ fn without_values_there_is_no_table() {
     // Only what has channels.
     let mut r = window(OWN, 0, 3);
     (r.app.insts[P].opts.vec_show_values, r.app.insts[P].opts.vec_names) = (false, false);
-    assert!(r.has("U макс 60.0 В") && !r.texts().iter().any(|t| t.0.starts_with("I макс")));
+    assert_eq!(framed(&mut r), ["U макс 60.0 В"]);
     let mut r = window(OWN, 0, 0);
     r.app.insts[P].opts.vec_show_values = false;
     assert!(frames(&mut r).is_empty(), "no channel, no frame");
@@ -467,10 +478,10 @@ fn the_arrangement_is_kept_until_it_must_change() {
     // Every current a hundred times as large, the voltages in primary values; no voltage at all, and hardly one.
     let voltages = |r: &mut Rig, by: f64| r.app.docs[0].analysis.phasors.iter_mut().skip(10).flatten().for_each(|z| *z *= by);
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].analysis.phasors.iter_mut().take(10).flatten().for_each(|z| *z *= 100.0)), 0, "the scale");
-    assert!(r.has("I макс 400.0 А") && r.has("U макс 150.0 В"), "{:?}", r.texts());
+    assert_eq!(framed(&mut r), ["I макс 400.0 А", "U макс 150.0 В"]);
     for (by, want) in [(1e3, "U макс 150.0 кВ"), (1e-9, "U макс 150.0 мкВ"), (1e-9, "U макс 0.0 нВ"), (1e18, "U макс 150.0 кВ"), (0.0, "U макс 0.0 В")] {
         assert_eq!(plans(&mut r, &|r| voltages(r, by)), 0, "{want}");
-        assert!(r.has(want), "{want}: {:?}", r.texts());
+        assert_eq!(framed(&mut r)[1], want);
         assert_eq!(frames(&mut r), was, "{want}");
     }
     assert_eq!(plans(&mut r, &|r| r.size = OWN - vec2(1.0, 0.0)), 1, "the size");
@@ -540,10 +551,10 @@ fn the_scales_frame_keeps_its_width() {
         }
         r.app.docs[0].main_cursor = 399;
         let was = frames(&mut r);
-        assert!(r.has("U макс 0.0 В"));
+        assert_eq!(framed(&mut r)[1], "U макс 0.0 В");
         r.app.docs[0].main_cursor = 401;
         assert_eq!(frames(&mut r), was, "{size:?}");
-        assert!(r.texts().iter().any(|t| t.0.starts_with("U макс 1") && t.0.ends_with(".0 кВ")), "{:?}", r.texts());
+        assert!(framed(&mut r)[1].starts_with("U макс 1") && framed(&mut r)[1].ends_with(".0 кВ"), "{:?}", framed(&mut r));
         let z = r.app.docs[0].analysis.phasors[12][401];
         r.app.docs[0].analysis.phasors[12][401] *= 1e19;
         let wide = frames(&mut r);
@@ -610,9 +621,43 @@ fn a_scale_has_its_prefix_everywhere() {
         let mut r = window(OWN, 3, 3);
         r.app.insts[P].opts.vec_show_values = values;
         r.app.docs[0].analysis.phasors.iter_mut().skip(3).flatten().for_each(|z| *z *= 1100.0);
-        for t in ["U макс 65.0 кВ", "I макс 4.0 А", "52 кВ", "39", "26", "13", "3.2 А", "2.4"] {
+        let scales = ["I макс 4.0 А", "U макс 65.0 кВ"];
+        assert!(if values { scales.iter().all(|t| r.has(t)) } else { framed(&mut r) == scales }, "values {values}: {:?}", r.texts());
+        for t in ["52 кВ", "39", "26", "13", "3.2 А", "2.4"] {
             assert_eq!(r.texts().iter().filter(|q| q.0 == t).count(), 1, "values {values}: {t} in {:?}", r.texts());
         }
         assert!(!r.texts().iter().any(|t| t.0.contains("000")), "values {values}: {:?}", r.texts());
+    }
+}
+
+/// The scales in their frame stand as in a table: the names begin in one line, the numbers' points stand under each other,
+/// the units begin in one line. No value the visor brings moves a column, and the frame has no more room than they need.
+#[test]
+fn the_scales_stand_in_columns() {
+    for lang in ["uk", "en"] {
+        let _g = crate::i18n::isolate();
+        assert!(crate::i18n::set_language(lang));
+        for dpi in [96u32, 158] {
+            crate::dpi::set(dpi);
+            let mut r = docked(PANE * crate::dpi::k(), 3, 3);
+            r.app.insts[P].opts.vec_show_values = false;
+            let mut edges = Vec::new();
+            for (i, u) in [(1.0, 1.0), (1e-6, 1100.0), (100.0, 1e-5), (0.0, 1e4), (30.0, 0.0)] {
+                let was = r.app.docs[0].analysis.phasors.clone();
+                r.app.docs[0].analysis.phasors.iter_mut().enumerate().for_each(|(k, z)| z.iter_mut().for_each(|z| *z *= if k < 3 { i } else { u }));
+                let rows = scale_rows(&mut r);
+                assert!(rows.len() == 2 && rows.iter().all(|row| row.len() == 3), "{rows:?}");
+                for row in rows {
+                    edges.push(([row[0].1.left(), row[1].1.right(), row[2].1.left()].map(f32::round), row[2].1.right()));
+                    assert!(row[0].1.right() < row[1].1.left() && row[1].1.right() < row[2].1.left(), "{row:?}");
+                }
+                r.app.docs[0].analysis.phasors = was;
+            }
+            let frame = frames(&mut r)[0];
+            crate::dpi::set(96);
+            assert!(edges.iter().all(|e| e.0 == edges[0].0), "{lang} {dpi}: {edges:?}");
+            let widest = edges.iter().map(|e| e.1).fold(0.0, f32::max);
+            assert!((frame.right() - widest - (edges[0].0[0] - frame.left())).abs() < 2.5, "{lang} {dpi}: {frame:?} {edges:?}");
+        }
     }
 }

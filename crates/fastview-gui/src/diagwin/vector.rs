@@ -55,13 +55,18 @@ fn scale_of(r: &VectorReading, current: bool) -> f64 {
     if current { r.i_scale } else { r.u_scale }
 }
 
-/// The scale `v` of the currents or of the voltages, in its table's header and in the frame, its unit with a prefix as the
-/// values in the tables: «U макс 150.0 кВ».
-fn scale_text(current: bool, v: f64) -> String {
+/// The scale `v` of the currents or of the voltages: its name, the number and the unit, with a prefix as the values in the
+/// tables have it.
+fn scale_parts(current: bool, v: f64) -> [String; 3] {
     let (name, unit) = if current { ("diag-header-imax", "A") } else { ("diag-header-umax", "V") };
     // (A scale has two digits. A hair more than it is: 1000 is 1 with the next prefix, so before it are three digits at most.)
     let (v, unit) = fvb_core::views::si_scaled(v * (1.0 + 1e-9), unit, &tr);
-    format!("{} {v:.1} {unit}", tr(name))
+    [tr(name), format!("{v:.1}"), unit]
+}
+
+/// The scale as its table's header has it: «U макс 150.0 кВ».
+fn scale_text(current: bool, v: f64) -> String {
+    scale_parts(current, v).join(" ")
 }
 
 /// The values of the circles from 1 (the innermost) to [`RINGS`] − 1 at the scale `v`, all with the prefix that the outermost
@@ -77,30 +82,53 @@ fn ring_values(current: bool, v: f64) -> [String; RINGS - 1] {
     })
 }
 
-/// The scales of the groups shown, and the size of their frame in diagram `uid`. It does not follow a scale as a visor
-/// moves: it has room for the widest one, and else only grows while the record `doc` is active.
-fn scales(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> (Vec<String>, Option<Vec2>) {
-    let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
-    let texts: Vec<String> = some.iter().map(|c| scale_text(*c, scale_of(r, *c))).collect();
-    let f = mono_italic(ctx, font(12.0));
-    let widest = |texts: &mut dyn Iterator<Item = String>| texts.map(|t| font_w(ctx, &t, &f)).fold(0.0, f32::max);
-    // The most digits, and the longest prefix.
-    let room = widest(&mut some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_text(*c, v))));
-    let id = egui::Id::new(("fv_scales_w", uid));
-    let was = ctx.data(|d| d.get_temp::<(Option<u64>, f32, f32)>(id)).filter(|w| (w.0, w.1) == (doc, room)).map_or(room, |w| w.2);
-    let w = widest(&mut texts.iter().cloned()).max(was);
-    ctx.data_mut(|d| d.insert_temp(id, (doc, room, w)));
-    let size = (!texts.is_empty()).then(|| vec2(w + 2.0 * s(SCALE_PAD.x), texts.len() as f32 * s(SCALE_ROW) + 2.0 * s(SCALE_PAD.y)).ceil());
-    (texts, size)
+/// The scales in their frame, as a table without lines: a row for each group, the names, the numbers and the units in
+/// columns.
+struct Scales {
+    rows: Vec<[String; 3]>,
+    /// The widths of the columns, and the room between two.
+    cols: [f32; 3],
+    gap: f32,
 }
 
-/// Paints the scales in their frame `at`.
-fn paint_scales(p: &egui::Painter, at: Rect, texts: &[String]) {
-    namelist::frame(p, at);
-    let f = mono_italic(p.ctx(), font(12.0));
-    for (k, t) in texts.iter().enumerate() {
-        let y = at.top() + s(SCALE_PAD.y) + (k as f32 + 0.5) * s(SCALE_ROW);
-        p.text(pos2(at.right() - s(SCALE_PAD.x), y), Align2::RIGHT_CENTER, t, f.clone(), theme::SCALE_TEXT);
+impl Scales {
+    /// Of the groups shown in diagram `uid`. The columns do not follow a scale as a visor moves: each has room for the widest
+    /// text, and else only grows while the record `doc` is active.
+    fn of(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> Scales {
+        let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
+        let rows: Vec<[String; 3]> = some.iter().map(|c| scale_parts(*c, scale_of(r, *c))).collect();
+        let f = mono_italic(ctx, font(12.0));
+        let widths = |rows: &[[String; 3]]| rows.iter().fold([0.0f32; 3], |w, row| std::array::from_fn(|k| w[k].max(font_w(ctx, &row[k], &f))));
+        // The most digits, and the longest prefix.
+        let room = widths(&some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_parts(*c, v))).collect::<Vec<_>>());
+        let id = egui::Id::new(("fv_scales_w", uid));
+        type Kept = (Option<u64>, [f32; 3], [f32; 3]);
+        let was = ctx.data(|d| d.get_temp::<Kept>(id)).filter(|w| (w.0, w.1) == (doc, room)).map_or(room, |w| w.2);
+        let now = widths(&rows);
+        let cols = std::array::from_fn(|k| was[k].max(now[k]));
+        ctx.data_mut(|d| d.insert_temp::<Kept>(id, (doc, room, cols)));
+        Scales { rows, cols, gap: font_w(ctx, " ", &f) }
+    }
+
+    /// The size of the frame; none without a scale.
+    fn size(&self) -> Option<Vec2> {
+        let w = self.cols.iter().sum::<f32>() + 2.0 * self.gap + 2.0 * s(SCALE_PAD.x);
+        (!self.rows.is_empty()).then(|| vec2(w, self.rows.len() as f32 * s(SCALE_ROW) + 2.0 * s(SCALE_PAD.y)).ceil())
+    }
+
+    /// Paints them in their frame `at`: the names and the units from the left, the numbers to the right, so that their points
+    /// stand under each other.
+    fn paint(&self, p: &egui::Painter, at: Rect) {
+        namelist::frame(p, at);
+        let f = mono_italic(p.ctx(), font(12.0));
+        let name = at.left() + s(SCALE_PAD.x);
+        let number = name + self.cols[0] + self.gap + self.cols[1];
+        for (k, row) in self.rows.iter().enumerate() {
+            let y = at.top() + s(SCALE_PAD.y) + (k as f32 + 0.5) * s(SCALE_ROW);
+            for (text, x, side) in [(&row[0], name, Align2::LEFT_CENTER), (&row[1], number, Align2::RIGHT_CENTER), (&row[2], number + self.gap, Align2::LEFT_CENTER)] {
+                p.text(pos2(x, y), side, text, f.clone(), theme::SCALE_TEXT);
+            }
+        }
     }
 }
 
@@ -252,7 +280,7 @@ fn arrow_name(ctx: &egui::Context, look: &Look, area: Rect, v: &Phasor) -> (Stri
 /// enough to have one. (A single arrow of no length has no name, and no list for it: it comes and goes with the visor.)
 fn vector_alone(ui: &egui::Ui, (uid, doc): (u64, Option<u64>), area: Rect, look: &Look, r: &VectorReading, names: bool) {
     let (p, ctx) = (&ui.painter_at(area), ui.ctx());
-    let (texts, size) = scales(ctx, uid, doc, r);
+    let scales = Scales::of(ctx, uid, doc, r);
     let bold = mono_bold(ctx, namelist::text_size(look.wide));
     // The arrangement with a list of `names`; one without is another, kept apart.
     let plan = |names: &[&Phasor]| {
@@ -262,7 +290,7 @@ fn vector_alone(ui: &egui::Ui, (uid, doc): (u64, Option<u64>), area: Rect, look:
             wide: look.wide,
             names: [currents, names.len() - currents],
             widest: names.iter().map(|p| font_w(ctx, &p.name, &bold)).fold(0.0, f32::max),
-            scales: size,
+            scales: scales.size(),
             label: label_size(ctx, look, r.radians),
             labelled: labelled_least(look),
             k: crate::dpi::k(),
@@ -284,7 +312,7 @@ fn vector_alone(ui: &egui::Ui, (uid, doc): (u64, Option<u64>), area: Rect, look:
     let framed = plan.scales.map(|r| r.translate(by));
     paint(p, area, look, r, round, names, framed);
     if let Some(at) = framed {
-        paint_scales(p, at, &texts);
+        scales.paint(p, at);
     }
     if let Some(list) = plan.list {
         let names: Vec<(Sample, String)> = listed.iter().map(|p| (sample(p.color, p.is_current()), p.name.clone())).collect();
