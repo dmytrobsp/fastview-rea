@@ -76,7 +76,7 @@ fn all_of(app: &App) -> String {
     let d = &app.docs[0];
     let analog: Vec<_> = d.osc.analog.iter().zip(&d.chans).map(|(a, v)| (&a.id, a.samples[37], a.samples.len(), format!("{v:?}"))).collect();
     let digital: Vec<_> = d.osc.digital.iter().enumerate().map(|(i, c)| (&c.id, &c.samples, d.digital_visible[i], d.dig(i))).collect();
-    let computed: Vec<_> = d.computed.iter().map(|c| (&c.name, &c.formula, c.kept, c.raw[37], c.group.is_some(), c.color, c.before, c.seq)).collect();
+    let computed: Vec<_> = d.computed.iter().map(|c| (&c.name, &c.formula, c.kept, c.raw.get(37), c.group.is_some(), c.color, c.before, c.seq)).collect();
     let members: Vec<_> = (0..d.chans.len()).map(Analog).chain((0..d.computed.len()).map(Computed)).filter(|&k| d.group_of(k).is_some()).collect();
     let of_doc = format!(
         "{analog:?}\n{digital:?}\n{computed:?}\n{members:?} {:?}\n{:?}\n{:?}\n{:?} {:?}\n{:?} {:?} {}\n{:?}\n{:?} {:?}\n{:?}\n{:?} {:?} {:?}\n{:?} {}",
@@ -102,6 +102,17 @@ fn all_of(app: &App) -> String {
     // The groups are told by who is in them: a combined lane made again has another number.
     let of_doc = regex_group(&of_doc);
     format!("{of_doc}\n{insts:?}")
+}
+
+/// The two texts of [`all_of`] are the same; else the first line that differs.
+#[track_caller]
+fn same(now: &str, was: &str) {
+    if let Some((a, b)) = now.lines().zip(was.lines()).find(|(a, b)| a != b) {
+        let at = a.char_indices().zip(b.chars()).find(|((_, x), y)| x != y).map_or(0, |((i, _), _)| i);
+        let from = |s: &str| s.chars().skip(a[..at].chars().count().saturating_sub(60)).take(200).collect::<String>();
+        panic!("now: …{}\nwas: …{}", from(a), from(b));
+    }
+    assert_eq!(now.len(), was.len());
 }
 
 /// `group: Some(<n>)` without the number.
@@ -192,9 +203,9 @@ fn what_names_a_deleted_channel_goes_and_comes_back() {
     assert_eq!(d.rms.len(), 4);
     for _ in 0..2 {
         app.undo();
-        assert_eq!(all_of(&app), before);
+        same(&all_of(&app), &before);
         app.redo();
-        assert_eq!(all_of(&app), after);
+        same(&all_of(&app), &after);
     }
 }
 
@@ -330,7 +341,7 @@ fn kept_channels_have_their_values() {
     assert_eq!(d.definition_pairs().len(), 6);
     d.computed.truncate(4);
     d.loose_defs = vec![("R".into(), "Y-1".into()), ("S".into(), "Uc".into())];
-    assert_eq!(all_of(&app), before);
+    same(&all_of(&app), &before);
     app.docs[0].chans[0].invert = true;
     app.recompute_doc(0);
     assert_eq!(app.docs[0].computed[0].samples[37], -was[0].1[37], "computed again");
@@ -348,8 +359,103 @@ fn dependents_go_with_the_channel() {
     let after = all_of(&app);
     for _ in 0..2 {
         app.undo();
-        assert_eq!(all_of(&app), before);
+        same(&all_of(&app), &before);
         app.redo();
-        assert_eq!(all_of(&app), after);
+        same(&all_of(&app), &after);
     }
+}
+
+/// Every channel of another record, 100 ms later, pasted into the document 0.
+fn paste(app: &mut App, dir: &Path) {
+    let path = record(dir, "other");
+    let n = app.docs.len();
+    open(app, &path);
+    app.docs[n].selection = [Analog(0), Digital(0)].into();
+    app.copy_channels_for_merge();
+    app.close_doc_now(n);
+    app.active = Some(0);
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    app.docs[0].set_merge_offset(0.1);
+}
+
+/// A merge takes the kept channels along: they have a value for each sample of the merged record, the same ones at the same
+/// times; the undos go back to the record with every channel.
+#[test]
+fn kept_channels_go_through_a_merge() {
+    let (mut app, dir) = with_formulas();
+    app.docs[0].loose_defs.clear();
+    let start = all_of(&app);
+    delete(&mut app, &["Ua"], false);
+    let was: Vec<(f64, Option<num_complex::Complex64>)> = app.docs[0].computed.iter().map(|c| (c.samples[137], c.phasors.as_ref().map(|z| z[137]))).collect();
+    let deleted = all_of(&app);
+    paste(&mut app, dir.path());
+    let pasted = names(&app.docs[0]);
+    app.merge_records();
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &app.docs[0];
+    let n = d.osc.time.len();
+    assert!(n > 480, "{n} samples");
+    assert_eq!(names(d), pasted);
+    assert_eq!(d.computed.len(), 4);
+    for (c, was) in d.computed.iter().zip(&was) {
+        assert_eq!((c.samples.len(), c.phasors.as_ref().map_or(n, Vec::len)), (n, n), "{}", c.name);
+        assert_eq!((c.samples[137], c.phasors.as_ref().map(|z| z[137])), *was, "{}", c.name);
+    }
+    assert!(d.computed[0].samples[450].abs() < 1e-12, "no signal after the record's end");
+    // A channel the merge brought in is not in the file: it can go without a trace of that.
+    let merged = d.osc.analog.iter().find(|a| a.id.starts_with("Ua")).unwrap().id.clone();
+    let gone = d.gone.clone();
+    delete(&mut app, &[&merged, "D3"], true);
+    assert_eq!((app.docs[0].gone.len(), app.docs[0].rec_diff.added), (gone.len() + 1, true));
+    let left = names(&app.docs[0]);
+    app.undo();
+    assert_eq!(names(&app.docs[0]), pasted);
+    app.redo();
+    assert_eq!(names(&app.docs[0]), left);
+    // The deletion, the merge and the paste.
+    for _ in 0..3 {
+        app.undo();
+    }
+    same(&all_of(&app), &deleted);
+    app.undo();
+    same(&all_of(&app), &start);
+    while !app.docs[0].redo.is_empty() {
+        app.redo();
+    }
+    assert_eq!(names(&app.docs[0]), left);
+}
+
+/// A pasted lane goes like any channel; with the last one goes the comment the paste made, and the document has nothing to
+/// be saved again.
+#[test]
+fn pasted_lanes_can_go() {
+    let (mut app, dir) = opened();
+    app.docs[0].hdr = Some("own".into());
+    app.docs[0].hdr_saved = app.docs[0].hdr_file_bytes();
+    let clean = all_of(&app);
+    paste(&mut app, dir.path());
+    let pasted = all_of(&app);
+    let lanes = names(&app.docs[0]).into_iter().filter(|n| n.contains('(')).collect::<Vec<_>>();
+    assert_eq!(lanes.len(), 2);
+    delete(&mut app, &[&lanes[0]], true);
+    let d = &app.docs[0];
+    assert_eq!((d.pending.len(), d.merge_offset, d.set.modified), (1, 0.1, true));
+    assert_ne!(d.hdr.as_deref(), Some("own"));
+    delete(&mut app, &[&lanes[1]], true);
+    same(&all_of(&app), &clean);
+    assert!(!app.docs[0].set.modified);
+    app.undo();
+    assert!(app.docs[0].set.modified);
+    app.undo();
+    same(&all_of(&app), &pasted);
+    // A pasted lane and a channel of the record in one go, with a lane left in front of the next channel.
+    app.docs[0].computed[0].before = Some(Analog(1));
+    app.docs[0].channels_changed();
+    let before = all_of(&app);
+    delete(&mut app, &["Ub", "D0"], true);
+    assert_eq!(app.docs[0].computed[0].before, Some(Analog(1)));
+    assert_eq!(names(&app.docs[0])[..3], ["Ua".to_string(), lanes[0].clone(), "Uc".into()]);
+    app.undo();
+    same(&all_of(&app), &before);
 }
