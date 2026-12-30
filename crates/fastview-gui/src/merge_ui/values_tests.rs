@@ -187,7 +187,7 @@ fn a_merge_keeps_each_channels_values_and_view() {
                 assert_eq!((d.dig(i).invert, d.dig(i).mode), (view.invert, view.mode), "{state}: discrete {i}");
             }
             for (k, was) in lanes(d).into_iter().zip(&before) {
-                same(&was, &shown(d, k), &format!("{view:?}, {state}: shown {k:?}"));
+                same(was, &shown(d, k), &format!("{view:?}, {state}: shown {k:?}"));
             }
         }
     }
