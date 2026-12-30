@@ -985,7 +985,7 @@ dw-voltages = Напруги
 # The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Значення: Z, φ»), then
 # the rows of the list.
 dw-visors-tip = Між якими візирами будується траєкторія
-dw-plane-values-tip = Значення каналів біля візира В1 у таблиці
+dw-plane-values-tip = Значення каналів біля візира { $visor } у таблиці
 dw-values-none = немає
 dw-values-polar = Z, φ
 dw-values-reim = R + jX
@@ -996,7 +996,7 @@ dw-between = Між візирами
 dw-between-tip = Лише ділянка траєкторії між візирами
 dw-reset = Повернення
 dw-reset-tip = Показувати й характеристики повернення
-dw-plane-names-tip = Назви каналів біля візира В1
+dw-plane-names-tip = Назви каналів біля візира { $visor }
 dw-pair-rx = Створити пару R / X…
 dw-pair-diff = Створити пару Iдиф / Iгальм…
 # The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.

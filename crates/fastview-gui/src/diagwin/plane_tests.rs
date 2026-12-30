@@ -865,14 +865,14 @@ fn a_rounded_zero_has_no_sign_in_the_parts() {
     assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
 }
 
-/// A chosen pair of visors gives the marks and the button's picture their colours; a pair the record lacks is read as
-/// В1 and В2.
+/// A chosen pair of visors gives the marks and the button's picture their colours and the tooltips its first one's name;
+/// a pair the record lacks is read as В1 and В2.
 #[test]
-fn a_chosen_pair_of_visors_has_its_colours() {
+fn a_chosen_pair_of_visors_has_its_colours_and_its_name() {
     let _g = crate::i18n::isolate();
     let mut r = window(CIRCLE, chans(1, 0, 0));
     r.app.insts[CIRCLE].visor = VisorChoice::Pair(1, 2);
-    for (shown, pair) in [([true, true, false], [0usize, 1]), ([true; 3], [1, 2])] {
+    for (shown, pair, first) in [([true, true, false], [0usize, 1], "В1"), ([true; 3], [1, 2], "В2")] {
         r.app.docs[0].v_shown = shown;
         r.idle(2);
         let bar = r.app.insts[CIRCLE].toolbar.unwrap();
@@ -884,6 +884,13 @@ fn a_chosen_pair_of_visors_has_its_colours() {
         for k in 0..3 {
             let used = pair.contains(&k);
             assert_eq!((lines(&r, k, plane), lines(&r, k, bar)), (if used { 2 } else { 0 }, if used { 3 } else { 0 }), "{shown:?}: visor {k}");
+        }
+        for name in ["Значення", "Назви"] {
+            r.button(name);
+            // The tooltip's lines, as it wraps them.
+            let tip = r.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))).expect("a tooltip");
+            let t = r.texts().into_iter().filter(|(_, q)| tip.contains_rect(*q)).map(|t| t.0).collect::<Vec<_>>().join(" ");
+            assert!(t.contains(&format!("візира {first}")), "{name}, {first}: {t}");
         }
     }
 }

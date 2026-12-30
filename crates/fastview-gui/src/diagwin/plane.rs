@@ -428,7 +428,9 @@ impl App {
         let visor = self.insts[p].visor;
         let pair = visor.pair(self.active_doc());
         let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visors(p, r, c, pair, doc);
-        let button = |icon, name: &str, tip: &str, choice, kind, enabled, act| Item::Button(Button { icon, name: tr(name), choice, tip: tr(tip), kind, enabled, act });
+        // The first of the visors read: the values and the names are at it.
+        let first = self.visor_short(VisorChoice::One(pair.0));
+        let button = |icon, name: &str, tip: &str, choice, kind, enabled, act| Item::Button(Button { icon, name: tr(name), choice, tip: tr_args(tip, &[("visor", first.as_str().into())]), kind, enabled, act });
         let list = |icon, name: &str, tip: &str, choice, id| button(icon, name, tip, choice, Kind::Drop, doc, Act::List(id));
         let mut items: Vec<Item<Act>> = vec![
             list(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),

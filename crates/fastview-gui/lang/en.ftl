@@ -983,7 +983,7 @@ dw-voltages = Voltages
 # The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Values: Z, φ»), then
 # the rows of the list.
 dw-visors-tip = The visors the trajectory runs between
-dw-plane-values-tip = The channels' values at visor V1 in the table
+dw-plane-values-tip = The channels' values at visor { $visor } in the table
 dw-values-none = none
 dw-values-polar = Z, φ
 dw-values-reim = R + jX
@@ -994,7 +994,7 @@ dw-between = Between visors
 dw-between-tip = Only the part of the trajectory between the visors
 dw-reset = Reset
 dw-reset-tip = Show the reset characteristics too
-dw-plane-names-tip = The channels' names at visor V1
+dw-plane-names-tip = The channels' names at visor { $visor }
 dw-pair-rx = Create an R / X pair…
 dw-pair-diff = Create an Idiff / Ires pair…
 # The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
