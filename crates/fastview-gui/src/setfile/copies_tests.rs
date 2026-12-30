@@ -551,3 +551,33 @@ fn copies_change_no_colours() {
     assert_eq!(colours(&app.docs[0]), shown);
     assert_eq!(colours(&reopened(dir.path(), "new").docs[0]), shown);
 }
+
+/// The bytes of a copy's name are its original's with the number after them: a letter that the code page shown has not is
+/// not lost, for a pasted lane neither.
+#[test]
+fn the_bytes_of_a_copys_name() {
+    use fvb_core::comtrade::{encode_text, Encoding};
+    let dir = tempfile::tempdir().unwrap();
+    let path = record(dir.path(), "own");
+    let cfg = std::fs::read_to_string(&path).unwrap().replace("Ub", "Іб").replace("Ua", "Ша");
+    std::fs::write(&path, encode_text(&cfg, Encoding::Cp1251)).unwrap();
+    let mut app = reopened(dir.path(), "own");
+    app.apply_codepage(0, Encoding::Cp1251);
+    crate::chandlg::rename(&mut app.docs[0], Analog(0), "Alias").unwrap();
+    paste(&mut app, dir.path());
+    let lane = app.docs[0].pending[0].name().to_string();
+    app.apply_codepage(0, Encoding::Cp866);
+    let second = app.docs[0].osc.analog[1].id.clone();
+    assert_ne!(second, "Іб");
+    app.duplicate_channels(0, &[Analog(0), Analog(1), Computed(0)]);
+    let d = &app.docs[0];
+    let bytes = |s: &str| encode_text(s, Encoding::Cp1251);
+    let raw = |k: ChanKey| if let Analog(i) = k { &d.name_raw[2 + i] } else { unreachable!() };
+    assert_eq!((&raw(Analog(1)).bytes, d.osc.analog[1].id.as_str()), (&bytes("Ша (2)"), "Alias (2)"));
+    assert_eq!((&raw(Analog(3)).bytes, d.osc.analog[3].id.clone()), (&bytes("Іб (2)"), format!("{second} (2)")));
+    assert_eq!((d.file_key(1), d.file_key(3)), ("Ша (2)".to_string(), "Іб (2)".to_string()));
+    assert_eq!(d.computed[1].name_raw.as_ref().unwrap().bytes, [d.computed[0].name_raw.as_ref().unwrap().bytes.clone(), b" (2)".to_vec()].concat());
+    app.apply_codepage(0, Encoding::Cp1251);
+    let d = &app.docs[0];
+    assert_eq!((d.osc.analog[1].id.as_str(), d.osc.analog[3].id.as_str(), d.computed[1].name.clone()), ("Alias (2)", "Іб (2)", format!("{lane} (2)")));
+}

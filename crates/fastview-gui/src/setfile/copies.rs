@@ -204,8 +204,9 @@ impl Doc {
         (made.into_iter().chain(digital.iter().map(|&i| ChanKey::Digital(i))).collect(), analog, computed)
     }
 
-    /// The name of a copy of the channel `k`: « (2)» after the original's, or the first number that is free.
-    fn copy_name(&self, k: ChanKey, new: &[String]) -> String {
+    /// The name of a copy of the channel `k`: « (2)» after the original's, or the first number that is free; and the name's
+    /// bytes, which are the original's own with the same after them, where its name is known by them.
+    fn copy_name(&self, k: ChanKey, new: &[String]) -> (String, crate::app::RawName) {
         let name = &self.key_name(k);
         let shown: Vec<String> = crate::chandlg::rows(self).into_iter().map(|k| self.key_name(k)).collect();
         let mut taken: Vec<String> = self.record_channels().filter_map(|k| self.original_name(k)).collect();
@@ -218,7 +219,32 @@ impl Doc {
         let copy = |s: &str| self.copying(k).of.is_some() || shown.iter().any(|n| n == s);
         let base = stem(name).filter(|s| copy(s)).unwrap_or(name);
         let low: BTreeSet<String> = taken.iter().map(|t| t.to_lowercase()).collect();
-        (2..).map(|n| format!("{base} ({n})")).find(|n| !low.contains(&n.to_lowercase())).expect("a free number")
+        let na = self.osc.analog.len();
+        let raw = match k {
+            ChanKey::Computed(j) => self.computed[j].name_raw.as_ref(),
+            ChanKey::Analog(i) => self.name_raw.get(2 + i),
+            ChanKey::Digital(i) => self.name_raw.get(2 + na + i),
+            ChanKey::Axis(_) => None,
+        };
+        // (Told apart in 1251, where every byte is a letter.)
+        let file = raw.map(|r| comtrade::decode_bytes(&r.bytes, Encoding::Cp1251));
+        let file = file.map(|f| if base == name { f } else { stem(&f).map_or(f.clone(), String::from) });
+        let free = |n: &String| !low.contains(&n.to_lowercase());
+        (2..)
+            .find_map(|n| {
+                let shown = format!("{base} ({n})");
+                let raw = match &file {
+                    Some(f) => {
+                        let key = format!("{f} ({n})");
+                        let bytes = comtrade::encode_text(&key, Encoding::Cp1251);
+                        let seen = crate::recdlg::decode_name(&bytes, self.read_enc, self.codepage);
+                        free(&key).then(|| crate::app::RawName { alias: seen != shown, bytes, seen })?
+                    }
+                    None => crate::recdlg::added_name(&shown, crate::recdlg::shown_bytes_of(&shown, self.read_enc, self.codepage), self.read_enc, self.codepage),
+                };
+                free(&shown).then_some((shown, raw))
+            })
+            .expect("a free number")
     }
 
     /// The first discrete channels keep the colours `was`, as their own where their places give others now.
@@ -291,11 +317,9 @@ impl App {
         d.ensure_name_raw();
         let (mut new, mut names) = (New::default(), Vec::new());
         for k in crate::chandlg::rows(d).into_iter().filter(|k| keys.contains(k)) {
-            let name = d.copy_name(k, &names);
-            names.push(name.clone());
-            let bytes = crate::recdlg::shown_bytes_of(&name, d.read_enc, d.codepage);
-            let key = comtrade::decode_bytes(&bytes, Encoding::Cp1251);
-            let raw = crate::recdlg::added_name(&name, bytes, d.read_enc, d.codepage);
+            let (name, raw) = d.copy_name(k, &names);
+            let key = comtrade::decode_bytes(&raw.bytes, Encoding::Cp1251);
+            names.extend([name.clone(), key.clone()]);
             let ChanKey::Computed(j) = k else {
                 d.copy_of_record(k, name, raw, key, &mut new);
                 continue;
