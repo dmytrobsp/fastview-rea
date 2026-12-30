@@ -384,7 +384,7 @@ fn a_name_with_a_unit_in_brackets_is_known_in_formulas() {
     let mut file = new_app();
     open(&mut file, &dir.path().join("own.cfg"));
     assert!(file.dlg.alert().is_none(), "{:?}", file.dlg.alert());
-    assert_eq!(file.docs[0].computed.iter().map(|c| c.raw.clone()).collect::<Vec<_>>(), [raw.clone()]);
+    assert!(file.docs[0].computed.len() == 1 && file.docs[0].computed[0].raw == raw);
     app.undo();
     assert!(!app.docs[0].computed[0].kept && app.docs[0].computed[0].formula == "\"I1 [A]\"*2");
     // And the source of a channel with an angle.
