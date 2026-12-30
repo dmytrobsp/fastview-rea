@@ -2004,7 +2004,7 @@ mod tests {
         d.init_set_keys();
         d.osc.analog[1].id = "Другой".into();
         for i in [3, 1] {
-            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         }
         d.dif_pairs.push(crate::diagram::ChanPair::new("IA ДОМНА 6", "IB ДОМНА 6"));
         app.analysis_tab = AnalysisTab::Zero;
@@ -2060,7 +2060,7 @@ mod tests {
         d.osc.analog[3].id = "Ток линии В".into();
         d.osc.analog[4].id = "Ток линии С".into();
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(4), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(4), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert!(app.append_computed(&[("X".into(), "\"Ток линии С\"*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let before = d.computed[0].samples.clone();
@@ -2227,7 +2227,7 @@ mod tests {
         d.osc.analog[0].id = "Uл√3".into();
         d.init_record_text(Encoding::Cp1251);
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert!(app.append_computed(&[("X".into(), "\"Uл√3\"*2".into())]).is_some());
         let formula = |app: &App| app.active_doc().unwrap().computed.iter().find(|c| c.name == "X").unwrap().formula.clone();
         let d = app.active_doc_mut().unwrap();

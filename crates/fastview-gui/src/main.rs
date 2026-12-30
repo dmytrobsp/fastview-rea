@@ -56,6 +56,7 @@ mod oscgeom;
 mod paneid;
 mod pdfout;
 mod persist;
+mod places;
 mod popmenu;
 mod print_ui;
 mod printout;

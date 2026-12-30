@@ -1039,7 +1039,7 @@ impl Doc {
             }),
         };
         let kind = kind.unwrap_or_else(|| CommentKind::Kept(Box::new(r.clone())));
-        Comment { kind, text: r.text.clone(), locked: r.locked, hidden: !r.visible }
+        Comment { kind, text: r.text.clone(), locked: r.locked, hidden: !r.visible, id: Default::default() }
     }
 
     /// The change detector's view of the saved state.
@@ -1056,7 +1056,7 @@ impl Doc {
 }
 
 /// The display-mode bits 7–9.
-fn mode_bits(m: ValueMode) -> u32 {
+pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
         ValueMode::Instant => flag::MODE_INSTANT,
         ValueMode::Rms => flag::MODE_RMS,
@@ -1064,7 +1064,7 @@ fn mode_bits(m: ValueMode) -> u32 {
     }
 }
 
-fn mode_of(f: u32) -> ValueMode {
+pub(crate) fn mode_of(f: u32) -> ValueMode {
     if f & flag::MODE_RMS != 0 {
         ValueMode::Rms
     } else if f & flag::MODE_HARMONIC != 0 {
@@ -2297,7 +2297,7 @@ mod tests {
             d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n], egui::Color32::RED));
         }
         d.channels_changed();
-        let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false };
+        let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() };
         let kept = CommentRec {
             kind: CommentKindRec::Level { channel: "Нет".into(), y: 0.0, from: 0, to: 1 },
             text: String::new(),
@@ -3764,7 +3764,7 @@ mod tests {
         assert_eq!(d.computed[0].name, "U0");
         assert_eq!(d.xscale, Some(0.125));
         assert_eq!((d.y_analog, d.time_unit, d.show_grid), (121.0, TimeUnit::Samples, false));
-        assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true }]);
+        assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true, id: Default::default() }]);
         assert!(!d.set.modified);
 
         // `Command::LoadSettings` reads another file without its comments and marks the
@@ -4221,11 +4221,11 @@ mod tests {
         let set = write_loaded_set(&dir);
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let j = app.docs[di].computed.iter().position(|c| c.name == "X").unwrap();
-        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false };
+        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false, id: Default::default() };
         let on_x = level(ChanKey::Computed(j), "on X");
-        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false };
+        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false, id: Default::default() };
         let rec = CommentRec { kind: CommentKindRec::Level { channel: "nowhere".into(), y: 0.0, from: 1, to: 2 }, text: "kept".into(), locked: false, visible: true };
-        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false };
+        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false, id: Default::default() };
         let pre = vec![on_x.clone(), moment.clone(), kept.clone()];
         app.docs[di].comments = pre.clone();
         app.load_settings_from(di, &set);

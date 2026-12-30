@@ -8,6 +8,7 @@ use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
+use fvb_core::recset::flag;
 
 /// A channel on the merge clipboard: its data with its own times, the
 /// colour, and its record's start time and network frequency.
@@ -29,6 +30,8 @@ pub struct ClipChan {
     /// The copied channel's name colour (its own, if it had one) and name format: the pasted lane shows them.
     pub name_color: Option<egui::Color32>,
     pub name_style: crate::app::NameStyle,
+    /// How the copied channel showed its values ([`ClipChannel::show_flags`]): the pasted lane shows its own so (#570).
+    pub show_flags: u32,
 }
 
 impl ClipChan {
@@ -83,8 +86,14 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
+/// A channel's view as [`ClipChannel::show_flags`] has it.
+fn view_flags(invert: bool, remove_dc: bool, adc_counts: bool, mode: ValueMode) -> u32 {
+    let bit = |on: bool, b: u32| if on { b } else { 0 };
+    (crate::setfile::mode_bits(mode) & fvb_core::clipdata::VIEW_FLAGS) | bit(invert, flag::INVERT) | bit(remove_dc, flag::REMOVE_DC) | bit(adc_counts, flag::ADC)
+}
+
 /// The clipboard document of the selected file channels (one entry per
-/// channel).
+/// channel): the values of the channels' own files, however they are shown, and how they are shown (#570).
 pub fn clip_record(d: &Doc) -> ClipRecord {
     let s = &d.osc.stamps;
     let n = d.osc.time.len();
@@ -119,13 +128,15 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
             ChanKey::Analog(i) if i < d.osc.analog.len() => {
                 let (a, v) = (&d.osc.analog[i], &d.chans[i]);
                 rec.channels.push(ClipChannel {
+                    // The values, the scale and the offset are in the unit without its prefix.
                     dimension: a.unit.clone(),
+                    file_unit: a.file_unit().to_string(),
                     // `desc2` / `desc3` ← ph / ccbm.
                     desc2: a.phase.clone(),
                     desc3: a.ccbm.clone(),
                     primary_values: a.is_primary,
                     primary_mode: v.primary,
-                    mul: a.a,
+                    mul: a.a * a.unit_mult,
                     offset: a.b,
                     primary_value: a.primary,
                     secondary_value: a.secondary,
@@ -135,6 +146,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     color: v.custom_color.then(|| colorref(v.color)),
                     name_color: v.name_color.map(colorref),
                     name_format: v.name_style.bits(),
+                    show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
                     data: a.samples.clone(),
                     ..common(&a.id)
                 });
@@ -148,6 +160,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     color: d.dig(i).color.map(colorref),
                     name_color: d.dig(i).name_color.map(colorref),
                     name_format: d.dig(i).name_style.bits(),
+                    show_flags: view_flags(d.dig(i).invert, d.dig(i).remove_dc, false, d.dig(i).mode),
                     data: x.samples.iter().map(|&b| f64::from(u8::from(b))).collect(),
                     ..common(&x.id)
                 });
@@ -156,6 +169,14 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
         }
     }
     rec
+}
+
+/// The scale `mul` of the values in a unit `unit_mult` times theirs: the shortest number that gives `mul` back when
+/// multiplied. The quotient alone may be one bit off the number the channel's file has (2.7407232000000006).
+fn scale_in(mul: f64, unit_mult: f64) -> f64 {
+    let a = mul / unit_mult;
+    let rounded = (0..17usize).filter_map(|digits| format!("{a:.digits$e}").parse().ok());
+    rounded.chain([a.next_down(), a.next_up()]).find(|x| x * unit_mult == mul).unwrap_or(a)
 }
 
 /// The pasted channels of a clipboard document: times
@@ -183,18 +204,28 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
             let channel = if c.discrete {
                 Err(fvb_core::comtrade::DigitalChannel { index: 0, id: c.name.clone(), phase: c.desc2.clone(), normal: 0, samples: c.data.iter().map(|&v| v != 0.0).collect(), own_rate: 0.0 })
             } else {
+                // The channel's own unit and scale (#582); one that is not the values' unit is not taken.
+                let values = fvb_core::units::normalize(&c.dimension);
+                let own = Some(fvb_core::units::normalize(&c.file_unit)).filter(|u| !c.file_unit.is_empty() && u.unit == values.unit);
+                // The clip's values are in base units already: without a unit of its own the scale is, too.
+                let (raw_unit, unit, unit_mult) = match own {
+                    Some(u) => {
+                        let mult = u.mult;
+                        (&c.file_unit, u, mult)
+                    }
+                    None => (&c.dimension, values, 1.0),
+                };
                 Ok(fvb_core::comtrade::AnalogChannel {
                     index: 0,
                     id: c.name.clone(),
                     // ph / ccbm from `desc2` / `desc3`.
                     phase: c.desc2.clone(),
                     ccbm: c.desc3.clone(),
-                    // The clip's values are already in base units.
-                    unit: fvb_core::units::normalize(&c.dimension).unit,
-                    raw_unit: c.dimension.clone(),
-                    unit_mult: 1.0,
-                    per_second: fvb_core::units::normalize(&c.dimension).per_second,
-                    a: c.mul,
+                    unit: unit.unit,
+                    raw_unit: raw_unit.clone(),
+                    unit_mult,
+                    per_second: unit.per_second,
+                    a: scale_in(c.mul, unit_mult),
                     b: c.offset,
                     skew: 0.0,
                     primary: c.primary_value,
@@ -212,7 +243,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     missing: Vec::new(),
                 })
             };
-            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, pad: 0.0 }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format) }
+            ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
         })
         .collect()
 }
@@ -416,10 +447,10 @@ impl Doc {
 }
 
 impl Doc {
-    /// The rates of the formula channels present: they count in the merged rate with their own ones, else the
-    /// record's.
-    fn formula_rates(&self) -> Vec<f64> {
-        self.computed.iter().filter(|c| c.formula != PENDING).map(|c| c.own_rate).collect()
+    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the formula channels, which are
+    /// computed again on the merged record: the arguments of [`merge::merge`].
+    fn merge_input(&self) -> (Vec<&Pasted>, f64, usize) {
+        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, self.computed.iter().filter(|c| c.formula != PENDING).count())
     }
 
     /// Why «Об’єднати» is refused: the merged record would not fit into memory ([`merge::MERGE_LIMIT_BYTES`]).
@@ -429,7 +460,8 @@ impl Doc {
         if !has_pending_paste(self) {
             return None;
         }
-        let size = merge::merge_size(&self.osc, self.pending.iter().map(|p| &p.pasted), self.merge_offset, &self.formula_rates());
+        let (pasted, offset, formulas) = self.merge_input();
+        let size = merge::merge_size(&self.osc, &pasted, offset, formulas);
         if size.fits() {
             return None;
         }
@@ -470,8 +502,6 @@ pub const PENDING: &str = "\u{1}merge-pending";
 
 /// What a merge («Об’єднати») takes from the document, read before anything changes.
 struct MergePlan {
-    /// What is resampled onto the merged grid.
-    input: merge::MergeInput,
     /// The pending analog and digital channels, in the pending order.
     pend_a: Vec<Pend>,
     pend_d: Vec<Pend>,
@@ -490,7 +520,8 @@ struct MergePlan {
 /// k-th new channel of a kind is the k-th pending one of that kind —
 /// names may coincide.
 struct Pend {
-    flags: Option<(bool, bool, ValueMode)>,
+    /// How its values are shown: inverted, without the DC part, in ADC counts, the display mode.
+    flags: Option<(bool, bool, bool, ValueMode)>,
     color: Option<(egui::Color32, bool)>,
     // The pasted channels' display modes (`primary_mode`).
     mode: bool,
@@ -521,7 +552,7 @@ impl Pend {
             at.map(|at| (at, c.seq))
         });
         Pend {
-            flags: c.map(|c| (c.invert, c.remove_dc, c.mode)),
+            flags: c.map(|c| (c.invert, c.remove_dc, c.adc_counts, c.mode)),
             color: c.map(|c| (c.color, c.custom_color)),
             mode: p.primary_mode,
             after,
@@ -537,82 +568,10 @@ impl Pend {
 impl MergePlan {
     /// Only reads the document.
     fn of(d: &Doc) -> MergePlan {
-        // Pending channels are read through the accessor too: their flags
-        // baked in (k = 1), and kept on the merged channels (`apply_merge`) — so they
-        // apply a second time (kept so on purpose).
-        let lane_of = |p: &ClipChan| d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane);
-        let pasted: Vec<Pasted> = d
-            .pending
-            .iter()
-            .map(|p| {
-                let mut q = p.pasted.clone();
-                if let Some(c) = lane_of(p).filter(|c| !c.pending_own.is_empty()) {
-                    // The accessor's reading of a zero sample: −DC, negated.
-                    let sign = if c.invert { -1.0 } else { 1.0 };
-                    // The lane's own values back from the shown ones (÷k).
-                    let k = p.display_k();
-                    let k = if k != 0.0 { k } else { 1.0 };
-                    match &mut q.channel {
-                        Ok(a) => {
-                            let x0 = a.samples.first().copied().filter(|v| !v.is_nan()).unwrap_or(0.0);
-                            q.pad = c.pending_own[0] / k - sign * x0;
-                            a.samples = c.pending_own.iter().map(|v| v / k).collect();
-                        }
-                        Err(dch) => {
-                            q.pad = f64::from(u8::from(c.invert));
-                            dch.samples = c.pending_own.iter().map(|v| *v != 0.0).collect();
-                        }
-                    }
-                }
-                q
-            })
-            .collect();
         let (pend_a, pend_d): (Vec<Pend>, Vec<Pend>) = {
             let (a, dg): (Vec<&ClipChan>, Vec<&ClipChan>) = d.pending.iter().partition(|p| p.pasted.channel.is_ok());
             (a.into_iter().map(|p| Pend::of(d, p)).collect(), dg.into_iter().map(|p| Pend::of(d, p)).collect())
         };
-        // Every channel is resampled as the accessor reads it (the
-        // ADC code, minus the DC, inverted, ×k, NaN as 0), then divided by
-        // k: the flags' transforms are baked into the data
-        // while the flags stay set. The flagged series has the DC and
-        // the invert but not ×k, so a value comes back as it is; only an
-        // ADC-mode code (which the accessor does not scale) ends ÷k. (A
-        // plain ÷k would multiply a channel shown secondary by its ratio:
-        // after a merge such a channel must come out at the value it
-        // showed.)
-        let unscale = |i: usize, v: f64| {
-            let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
-            if !v.is_finite() {
-                0.0
-            } else if d.chans[i].adc_counts && k != 0.0 {
-                v / k
-            } else {
-                v
-            }
-        };
-        let mut src = d.osc.clone();
-        for (i, a) in src.analog.iter_mut().enumerate() {
-            a.samples = d.flagged.analog[i].samples.iter().map(|&v| unscale(i, v)).collect();
-        }
-        // Digital channels are picked through the accessor too:
-        // an inverted one is baked in, its flag stays.
-        for (i, dch) in src.digital.iter_mut().enumerate() {
-            if d.dig(i).invert {
-                dch.samples.iter_mut().for_each(|v| *v = !*v);
-            }
-        }
-        // The padding's zeros are read through the accessor too.
-        let pads: Vec<f64> = (0..d.osc.analog.len())
-            .map(|i| {
-                let k = crate::app::display_k(&d.osc.analog[i], d.chans[i].primary);
-                let mut z = d.osc.analog[i].clone();
-                z.samples = vec![0.0];
-                unscale(i, crate::app::flag_series(&z, &d.chans[i], d.dc_mean[i], k)[0])
-            })
-            .collect();
-        let dig_pads: Vec<bool> = (0..d.osc.digital.len()).map(|i| d.dig(i).invert).collect();
-        let formula_rates = d.formula_rates();
-        let input = merge::MergeInput { base: src, pasted, offset: d.merge_offset, base_pads: pads, dig_pads, formula_rates };
         let old_rate = d.osc.sample_rate;
         let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let anchor = |digital: bool| {
@@ -623,7 +582,7 @@ impl MergePlan {
             })
         };
         let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
-        MergePlan { input, pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
+        MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
     }
 }
 
@@ -632,23 +591,30 @@ impl Doc {
     /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
     /// the first undo only reverts the rate and a second one the paste.
-    fn apply_merge(&mut self, plan: MergePlan, merged: fvb_core::Oscillogram) -> Option<String> {
-        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, .. } = plan;
+    fn apply_merge(&mut self, plan: MergePlan, merged: merge::Merged) -> Option<String> {
+        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate } = plan;
         let d = self;
-        d.osc = merged;
-        // Before the undo snapshot below, which holds the merged channels too.
-        d.rec_changed = true;
-        // The formula channels present get the merged rate too.
+        let own_rate = merged.own_rate;
+        // The visors, the marks and the view stay at their moment in time (#577).
+        let longer = crate::places::longer(&d.osc, &merged.osc);
+        let time = std::mem::take(&mut d.osc.time);
+        d.carry_places(|k| merged.place(&time, k), longer, None);
+        d.front += merged.front;
+        d.osc = merged.osc;
+        // Before the undo snapshot below, which holds the merged channels too. With nothing pasted the record is still the
+        // file's.
+        d.rec_changed |= !d.pending.is_empty();
+        // The formula channels present get the channels' rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
-            c.own_rate = d.osc.sample_rate;
+            c.own_rate = own_rate;
         }
         for (i, p) in (nb..d.osc.analog.len()).zip(&pend_a) {
             let mut v = ChanView::new(&d.osc.analog[i], i);
             if let Some((color, custom)) = p.color {
                 (v.color, v.custom_color) = (color, custom);
             }
-            if let Some((inv, dc, mode)) = p.flags {
-                (v.invert, v.remove_dc, v.mode) = (inv, dc, mode);
+            if let Some((inv, dc, adc, mode)) = p.flags {
+                (v.invert, v.remove_dc, v.adc_counts, v.mode) = (inv, dc, adc, mode);
             }
             v.primary = p.mode;
             if let Some([freq, vector, circle]) = p.bits {
@@ -664,7 +630,7 @@ impl Doc {
         }
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
-            if let Some((invert, remove_dc, mode)) = p.flags {
+            if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
                 *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
             }
@@ -865,8 +831,10 @@ impl App {
             // A colour the clipboard carries stays the lane's own; so do its name's colour and format.
             lane.custom_color = c.color != egui::Color32::TRANSPARENT;
             (lane.name_color, lane.name_style) = (c.name_color, c.name_style);
+            (lane.invert, lane.remove_dc, lane.mode) = (c.show_flags & flag::INVERT != 0, c.show_flags & flag::REMOVE_DC != 0, crate::setfile::mode_of(c.show_flags));
             if let Ok(a) = &c.pasted.channel {
                 lane.unit = a.unit.clone();
+                lane.adc_counts = c.show_flags & flag::ADC != 0;
             }
             lane.before = if c.pasted.channel.is_ok() { at_analog } else { Some(at_digital) };
             c.lane = lane.seq;
@@ -992,17 +960,16 @@ impl App {
         }
     }
 
-    /// «Об’єднати»: the record and the pending channels
-    /// resampled onto one grid: the plan is read from the document, its channels resampled
-    /// ([`merge::MergeInput::resample`]), the result put in place ([`Doc::apply_merge`], which keeps the undo order).
-    /// Visors, comments and the view keep their sample indices; then the modified
+    /// «Об’єднати»: the record and the pending channels on one grid: the plan is read from the document, a merged copy of
+    /// its record made ([`merge::merge`]) and put in place ([`Doc::apply_merge`], which keeps the undo order).
+    /// Visors, comments and the view keep their moments in time; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
         let d: &mut Doc = &mut self.docs[ai];
         // «Об’єднати» with nothing pending runs the whole routine (it leaves early only for a record with
-        // no channels): the time grid is rebuilt (the record shortens as after any merge), the batch runs,
-        // the record is marked and the bar is hidden (#261).
+        // no channels): the record keeps its samples and times, the batch runs, the record is marked and the bar is
+        // hidden (#261).
         if d.osc.analog.is_empty() && d.osc.digital.is_empty() {
             return;
         }
@@ -1012,7 +979,11 @@ impl App {
             return;
         }
         let plan = MergePlan::of(d);
-        let merged = plan.input.resample();
+        // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
+        // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
+        let (pasted, offset, formulas) = d.merge_input();
+        // Its own refusal is the one asked about above.
+        let Ok(merged) = merge::merge(&d.osc, &pasted, offset, formulas) else { return };
         let failed = d.apply_merge(plan, merged);
         if let Some(m) = failed {
             self.push_batch_alert(ai, m);
@@ -1162,6 +1133,11 @@ impl App {
         }
     }
 }
+
+#[cfg(test)]
+mod values_tests;
+#[cfg(test)]
+mod time_tests;
 
 #[cfg(test)]
 mod tests {
@@ -1750,8 +1726,8 @@ mod tests {
 
     /// A pending lane's flags (the recompute's bit-14 branch):
     /// invert / DC over its own samples, shown before the merge; the merge
-    /// reads it through the accessor (baked) and the merged channel keeps
-    /// the flag — so it shows un-inverted again.
+    /// stores the samples as copied and the merged channel keeps
+    /// the flag — so it shows inverted still (#570).
     #[test]
     fn pending_lanes_carry_their_flags_into_the_merge() {
         use crate::chansel::ChanFlag;
@@ -1774,8 +1750,8 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.osc.analog.len(), n0 + 1);
         let m = d.chans.iter().position(|c| c.invert).expect("the merged channel keeps the flag");
-        let dot: f64 = d.osc.analog[m].samples.iter().zip(&raw0).map(|(a, b)| a * b).sum();
-        assert!(dot < 0.0, "the data baked inverted");
+        assert!(d.osc.analog[m].samples.iter().zip(&raw0).all(|(a, b)| (a - b).abs() < 1e-6), "the data as copied");
+        assert!((0..20).all(|k| (crate::lanes::mode_raw(d, m, k) + own[k]).abs() < 1e-6), "shown inverted");
     }
 
     /// Review of #453, Minor 2: a copied channel's name colour and name format go through the clipboard onto the
@@ -2403,7 +2379,7 @@ mod tests {
         let max = (fvb_core::merge::MERGE_LIMIT_BYTES / bytes).floor();
         let mut app = pasted_over((max + 100.0) / rate, 1.0);
         let d = app.active_doc().unwrap();
-        let samples = fvb_core::merge::merge_size(&d.osc, d.pending.iter().map(|p| &p.pasted), 0.0, &[]).samples;
+        let samples = fvb_core::merge::merge_size(&d.osc, &d.merge_input().0, 0.0, 0).samples;
         assert!(samples > max && samples < max + 110.0, "{samples} just over {max}");
         let text = refused(&mut app);
         for part in [merge_number(samples), merge_number(max), format!("{} Гц", merge_number(rate)), "1 Гц".into()] {
@@ -2477,8 +2453,9 @@ mod tests {
     fn a_merge_with_nothing_pending_is_not_refused() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.osc.analog[0].own_rate = 1e12;
-        assert!(!fvb_core::merge::merge_size(&d.osc, [], 0.0, &[]).fits());
+        // As many samples as do not fit; none of them read.
+        d.osc.time = vec![0.0; fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).max_samples() as usize + 1];
+        assert!(!fvb_core::merge::merge_size(&d.osc, &[], 0.0, 0).fits());
         assert_eq!(d.merge_refusal(), None);
     }
 
@@ -2612,7 +2589,7 @@ ASCII
                 let (a, b) = (d.osc.analog[0].id.clone(), d.osc.analog[1].id.clone());
                 d.dif_pairs.push(crate::diagram::ChanPair::new(a, b));
             }),
-            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false })),
+            ("a comment", |d| d.comments.push(crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 7 }, text: "t".into(), locked: false, hidden: false, id: Default::default() })),
             ("a frequency vector", |d| {
                 let n = d.osc.time.len();
                 d.osc.analog[0].own_freq = vec![49.9; n];

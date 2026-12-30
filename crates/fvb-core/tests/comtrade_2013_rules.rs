@@ -557,14 +557,14 @@ fn missing_samples_survive_a_save() {
     assert!(rec.analog[0].missing.is_empty());
 }
 
-/// A merge resamples every channel onto a new grid: the missing marks are dropped there (the held values stay).
+/// A merge leaves the record's own samples, their missing marks and the values held there too.
 #[test]
-fn a_merge_drops_the_missing_marks() {
+fn a_merge_keeps_the_missing_marks() {
     let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..40).map(|k| (k * 1000, vec![if k == 3 { -32768.0 } else { k as f64 }], vec![])).collect();
     let rec = parse(&cfg("2013", 1, 0, &one_rate(40), "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap();
     assert!(rec.analog[0].missing[3]);
-    let merged = fvb_core::merge::merge(&rec, &[], 0.0, &[0.0], &[]);
-    assert!(merged.analog[0].missing.is_empty());
+    let merged = merge(&rec, &[]);
+    assert_eq!((&merged.analog[0].missing, &merged.analog[0].samples), (&rec.analog[0].missing, &rec.analog[0].samples));
 }
 
 // ---- Round 2: the stamps' unit, timemult on write, robustness -----------------------------------------------------
@@ -667,7 +667,7 @@ fn a_time_code_without_a_local_code() {
 fn a_digital_only_record_merges() {
     let rows: Vec<(u32, Vec<f64>, Vec<bool>)> = (0..40).map(|k| (k * 1000, vec![], vec![k % 3 == 0])).collect();
     let rec = parse(&cfg("2013", 0, 1, &one_rate(40), "BINARY", TAIL_2013), &binary("BINARY", 1, &rows)).unwrap();
-    let merged = fvb_core::merge::merge(&rec, &[], 0.0, &[], &[false]);
+    let merged = merge(&rec, &[]);
     assert!(merged.analog.is_empty() && !merged.digital[0].samples.is_empty());
     assert!(merged.time.iter().all(|t| t.is_finite()));
 }
@@ -703,8 +703,12 @@ fn same_times(rec: &Oscillogram, what: &str) {
     }
 }
 
+fn merge(base: &Oscillogram, pasted: &[&fvb_core::merge::Pasted]) -> Oscillogram {
+    fvb_core::merge::merge(base, pasted, 0.0, 0).unwrap().osc
+}
+
 /// A merged record saved at 1999 / 2013 reads back on its own time axis: a base merged with a faster pasted channel,
-/// and a two-rate base merged alone (ASCII and BINARY). The merge gives the record one section, its grid's.
+/// and a two-rate base merged alone, which keeps its sections (ASCII and BINARY).
 #[test]
 fn a_merged_record_saves_and_reads_back_on_its_time_axis() {
     for (rev, tail) in [("1999", "1\r\n"), ("2013", TAIL_2013)] {
@@ -715,8 +719,8 @@ fn a_merged_record_saves_and_reads_back_on_its_time_axis() {
             let base = parse(&cfg(rev, 1, 0, &one_rate(100), ft, tail), &dat).unwrap();
             let mut ch = base.analog[0].clone();
             ch.samples = (0..200).map(|k| (k % 9) as f64).collect();
-            let pasted = [fvb_core::merge::Pasted { channel: Ok(ch), times: (0..200).map(|k| k as f64 / 2000.0).collect(), rate: 2000.0, pad: 0.0 }];
-            let m = fvb_core::merge::merge(&base, &pasted, 0.0, &[0.0], &[]);
+            let pasted = fvb_core::merge::Pasted { channel: Ok(ch), times: (0..200).map(|k| k as f64 / 2000.0).collect(), rate: 2000.0 };
+            let m = merge(&base, &[&pasted]);
             assert_eq!(m.rate_segs.len(), 1, "one section");
             same_times(&m, &format!("{rev} {ft} pasted"));
             // (b) two rates (4000 Hz to sample 1000, 1000 Hz to 3000), merged alone.
@@ -724,7 +728,7 @@ fn a_merged_record_saves_and_reads_back_on_its_time_axis() {
             let dat = if ft == "ASCII" { rows.iter().enumerate().map(|(k, (ts, v, _))| format!("{},{ts},{}\r\n", k + 1, v[0])).collect::<String>().into_bytes() } else { binary(ft, 1, &rows) };
             let base = parse(&cfg(rev, 1, 0, "2\r\n4000,1000\r\n1000,3000\r\n", ft, tail), &dat).unwrap();
             same_times(&base, &format!("{rev} {ft} two rates, as read"));
-            let m = fvb_core::merge::merge(&base, &[], 0.0, &[0.0], &[]);
+            let m = merge(&base, &[]);
             same_times(&m, &format!("{rev} {ft} two rates, merged"));
         }
     }
