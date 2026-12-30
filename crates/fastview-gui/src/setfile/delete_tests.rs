@@ -7,6 +7,7 @@ use crate::diagram::ChanPair;
 use crate::paneid::PaneId;
 use crate::timeaxis::{AxisPlace, AxisZero};
 use eframe::egui::Color32;
+use fvb_core::comtrade::Encoding;
 use fvb_core::recset::SetTree;
 use std::path::{Path, PathBuf};
 use ChanKey::{Analog, Computed, Digital};
@@ -805,6 +806,72 @@ fn a_save_after_a_merge_cuts_the_deletions_before_it() {
             whole(&app);
             assert!(!app.docs[0].unlike_file().any(), "{gone}");
         }
+    }
+}
+
+/// What named a deleted channel together with another one names that one by the name it has when they come back.
+#[test]
+fn a_channel_renamed_since_is_named_by_its_new_name() {
+    let (mut app, _dir) = furnished();
+    delete(&mut app, &["Ub"], true);
+    for (old, new) in [("Uc", "Third"), ("Ia", "Current")] {
+        let k = at(&app.docs[0], old);
+        crate::chandlg::rename_noted(&mut app.docs[0], k, new).unwrap();
+        app.rename_channel(0, old, new);
+    }
+    app.undo();
+    let d = &app.docs[0];
+    let pairs = |v: &[ChanPair]| v.iter().map(|p| format!("{} {}", p.a, p.b)).collect::<Vec<_>>();
+    assert_eq!((pairs(&d.rx_pairs), pairs(&d.dif_pairs)), (["Ua Third", "Ub Third", "Third Current"].map(String::from).to_vec(), ["Current Ub", "Current Y"].map(String::from).to_vec()));
+    assert_eq!(pairs(&app.insts[PaneId { n: 1, ..PaneId::CIRCLE }].chans[&d.serial].rx_pairs), ["Ub Current", "Ua Current"]);
+    let area = CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 };
+    assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
+}
+
+/// «Кодування» between a deletion and its undo: all is as if nothing had been deleted when it was switched.
+#[test]
+fn names_read_in_another_code_page_meanwhile() {
+    let start = || {
+        let dir = tempfile::tempdir().unwrap();
+        let path = record(dir.path(), "own");
+        let mut cfg = std::fs::read_to_string(&path).unwrap();
+        for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
+            cfg = cfg.replace(latin, cyrillic);
+        }
+        std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &path);
+        app.apply_codepage(0, Encoding::Cp1251);
+        assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+        app.append_computed(&[("X".into(), "\"Шб\"*2".into()), ("Y".into(), "\"X\"+\"Шв\"".into())]).unwrap();
+        let d = &mut *app.docs[0];
+        d.comments = vec![Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 })];
+        d.rx_pairs = vec![ChanPair::new("Шб", "Шв")];
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Шб".into());
+        app.docs[0].undo.clear();
+        (app, dir)
+    };
+    let (mut plain, _dir) = start();
+    plain.apply_codepage(0, Encoding::Cp866);
+    assert_ne!(names(&plain.docs[0])[1], "Шб");
+    // (The computed channels are told apart by the numbers they were made with.)
+    let text = |app: &App| {
+        let mut s = all_of(app);
+        for (n, c) in app.docs[0].computed.iter().enumerate() {
+            s = s.replace(&format!("None, {})", c.seq), &format!("None, #{n})"));
+        }
+        s
+    };
+    for (gone, dependents) in [("Шб", true), ("Шб", false), ("X", true), ("X", false)] {
+        let (mut app, _dir) = start();
+        delete(&mut app, &[gone], dependents);
+        app.apply_codepage(0, Encoding::Cp866);
+        app.undo();
+        same(&text(&app), &text(&plain));
+        app.recompute_doc(0);
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        same(&text(&app), &text(&plain));
     }
 }
 
