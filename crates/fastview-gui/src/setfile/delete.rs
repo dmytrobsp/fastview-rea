@@ -271,6 +271,18 @@ impl Doc {
         self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
     }
 
+    /// Whether `name` cannot be given to channel `k`: a formula, or a row of the formula editor, uses the channel and could
+    /// not say it. A formula has the name between quote marks, and a bracket left open in it would be open for the rest.
+    pub(crate) fn unsayable(&self, k: ChanKey, name: &str) -> bool {
+        let open = name.rfind('[').is_some_and(|o| name.rfind(']').is_none_or(|c| c < o));
+        if !open && !name.contains('"') {
+            return false;
+        }
+        let names = self.channel_names();
+        let mut formulas = self.computed.iter().filter(|c| super::is_formula(c)).map(|c| &c.formula).chain(self.loose_defs.iter().map(|d| &d.1));
+        formulas.any(|f| formula_refs(f).iter().any(|r| found(&names, r) == Some(&k)))
+    }
+
     /// Channel `k` is about to be called `name`: the formulas over it, and the rows of the formula editor that have no
     /// channel, name it so. The formula of a channel that has only its values is not in use, and keeps the names it was
     /// left with (what brings it back knows them, [`Removed::names`]).

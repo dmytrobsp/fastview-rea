@@ -654,6 +654,9 @@ status-image-error = Error saving the image: { $error }
 # Message box: a rename to a name another channel has.
 chan-name-taken = This channel name is already in use.
 
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Formulas use this channel, so its name cannot have a quote mark (") or a bracket left open ([).
+
 chan-no-rename-computed = Renaming calculated channels is not allowed.
 
 # Title of the channel display window.

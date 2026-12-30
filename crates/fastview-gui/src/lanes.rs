@@ -2955,6 +2955,8 @@ impl App {
         let key = crate::app::ChanKey::Analog(i);
         if crate::chandlg::name_taken(d, key, text) {
             self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
+        } else if d.unsayable(key, &crate::chandlg::shown_after_rename(d, key, text)) {
+            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_IN_FORMULA));
         } else {
             // The levels and areas keep the names they were made on,
             // as after a rename in the channels dialog.

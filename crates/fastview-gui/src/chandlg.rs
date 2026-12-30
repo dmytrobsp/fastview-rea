@@ -47,6 +47,8 @@ pub fn format_part(col: usize) -> Option<NamePart> {
 
 /// The message of a name already taken (the key of its text; show it through `tr`).
 pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
+/// A name that no formula could say, for a channel that formulas use ([`Doc::unsayable`]).
+pub const MSG_NAME_IN_FORMULA: &str = "chan-name-in-formula";
 /// The message of a computed channel's rename (the key of its text; show it through `tr`).
 pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
@@ -498,6 +500,9 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     let shown = shown_after_rename(doc, key, name);
     let alias = !name.is_empty();
     let name = shown.as_str();
+    if doc.unsayable(key, name) {
+        return Err(MSG_NAME_IN_FORMULA);
+    }
     // A level or an area keeps the name it was made on: after a rename it
     // no longer resolves (nor is drawn) and is saved with that name; one
     // naming the new name now resolves (the painters look the names up
