@@ -532,9 +532,11 @@ pub struct Computed {
     pub pending_phasors: Vec<Complex64>,
     /// A channel group («Сумістити канали»): formula channels can be members.
     pub group: Option<u32>,
-    /// Creation order: a new analog-kind record goes to the block's end,
-    /// so the block's end lists them by it.
+    /// The channel's own number, by the order of creation.
     pub seq: u64,
+    /// A new analog-kind record goes to the block's end, so the block's end lists them by creation order; a copy (#591)
+    /// has its original's place, below it.
+    pub place: u64,
     /// The colour was set by the colour dialog or a `.set`.
     pub custom_color: bool,
     /// The channel's own rate: set only by «Об’єднати» on the
@@ -578,6 +580,7 @@ impl Computed {
 
     pub fn new(name: String, formula: String, samples: Vec<f64>, color: egui::Color32) -> Computed {
         let samples_raw = samples.clone();
+        let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Computed {
             name,
             key: None,
@@ -603,7 +606,8 @@ impl Computed {
             name_raw: None,
             pending_phasors: Vec::new(),
             group: None,
-            seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            seq,
+            place: seq,
             custom_color: false,
             own_rate: 0.0,
             window: None,

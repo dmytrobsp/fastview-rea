@@ -334,7 +334,7 @@ impl Doc {
         // The block's end in creation order: computed channels and lanes
         // pasted there, and channels merged from such lanes (their anchor
         // gone too).
-        let mut tail: Vec<(u64, ChanKey)> = (0..self.computed.len()).filter(|&j| analog_lane(j) && !anchored(j)).map(|j| (self.computed[j].seq, ChanKey::Computed(j))).collect();
+        let mut tail: Vec<(u64, ChanKey)> = (0..self.computed.len()).filter(|&j| analog_lane(j) && !anchored(j)).map(|j| (self.computed[j].place, ChanKey::Computed(j))).collect();
         tail.extend((0..n).filter_map(|i| merged_at(i).filter(|m| m.0.as_deref().is_none_or(|f| !formula(f))).map(|m| (m.1, ChanKey::Analog(i)))));
         tail.sort_by_key(|t| t.0);
         for (_, k) in tail {
@@ -652,7 +652,7 @@ impl Pend {
                 Some(ChanKey::Computed(f)) => Some(d.computed.get(f).map(|c| c.name.clone())),
                 _ => Some(None),
             };
-            at.map(|at| (at, c.seq))
+            at.map(|at| (at, c.place))
         });
         Pend {
             flags: c.map(|c| (c.invert, c.remove_dc, c.adc_counts, c.mode)),

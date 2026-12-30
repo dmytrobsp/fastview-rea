@@ -115,8 +115,7 @@ fn copies_of_computed_and_pasted_channels() {
     assert_eq!((of("P (2)").formula.as_str(), &of("P (2)").samples), ("Ua*5", &of("P").samples));
     assert!(of("W (2)").kept && of("W (2)").samples == of("W").samples);
     assert_eq!(d.pending.iter().map(|p| p.name().to_string()).collect::<Vec<_>>(), ["Ua (вст.)", "Ua (вст.) (2)", "D0 (вст.)", "D0 (вст.) (2)"]);
-    // (The pasted lanes keep their place at the end of the analog ones.)
-    let drawn: Vec<String> = lanes(d).into_iter().filter(|n| !n.starts_with("Ua (")).collect();
+    let drawn = lanes(d);
     let below = |n: &str| drawn[drawn.iter().position(|l| l == n).unwrap() + 1].clone();
     assert_eq!((below("P"), below("W")), ("P (2)".to_string(), "W (2)".to_string()));
     assert_eq!(below("D0 (вст.)"), "D0 (вст.) (2)");
@@ -498,4 +497,27 @@ fn open_other_and_copy(app: &mut App, dir: &std::path::Path) {
     app.active = Some(0);
     app.docs[0].selection.clear();
     app.paste_channels_for_merge();
+}
+
+/// In the list of «Канали», too, a copy of a computed channel stands below it, not after the ones made later; the pasted
+/// lanes that wait at the end stay in their order, and the lanes get no places of their own by it.
+#[test]
+fn a_copy_stands_below_a_computed_channel() {
+    let (mut app, dir) = opened();
+    app.append_computed(&[("X".into(), "Ua".into()), ("Y".into(), "Ub".into())]).unwrap();
+    paste(&mut app, dir.path());
+    let before = (names(&app.docs[0]), lanes(&app.docs[0]));
+    copy(&mut app, &["X"]);
+    copy(&mut app, &["X"]);
+    let d = &app.docs[0];
+    assert_eq!(names(d)[5..10], ["X", "X (2)", "X (3)", "Y", "Ua (вст.)"]);
+    assert_eq!(lanes(d)[5..10], ["X", "X (2)", "X (3)", "Y", "Ua (вст.)"]);
+    assert!(d.lane_orders().iter().all(Option::is_none));
+    app.undo();
+    app.undo();
+    assert_eq!((names(&app.docs[0]), lanes(&app.docs[0])), before);
+    app.redo();
+    delete(&mut app, &["Ua (вст.)", "D0 (вст.)"], true);
+    assert!(app.save_active());
+    assert_eq!(names(&reopened(dir.path(), "own").docs[0])[5..8], ["X", "X (2)", "Y"]);
 }

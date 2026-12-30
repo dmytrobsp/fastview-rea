@@ -280,10 +280,13 @@ impl App {
             };
             let was = &d.computed[j];
             let mut c = was.anew(name.clone());
+            // Below the copies it has, like a channel of the record.
+            let below = d.computed[j..].iter().take_while(|c| c.place == was.place).count();
             if was.formula == PENDING {
                 c.name_raw = Some(raw);
-                if let Some(at) = d.pending.iter().position(|p| p.lane == was.seq) {
-                    let mut p = d.pending[at].clone();
+                let lanes: Vec<u64> = d.computed[j..j + below].iter().map(|c| c.seq).collect();
+                if let (Some(p), Some(at)) = (d.pending_of(j), d.pending.iter().rposition(|p| lanes.contains(&p.lane))) {
+                    let mut p = p.clone();
                     p.lane = c.seq;
                     match &mut p.pasted.channel {
                         Ok(a) => a.id = name,
@@ -292,7 +295,7 @@ impl App {
                     new.pending.push((at + 1, p));
                 }
             }
-            new.computed.push((j + 1, c));
+            new.computed.push((j + below, c));
         }
         let (made, analog, computed) = d.put_new(new);
         d.selection = made.iter().copied().collect();
