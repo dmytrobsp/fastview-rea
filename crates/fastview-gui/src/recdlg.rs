@@ -533,7 +533,7 @@ impl Doc {
                 let unique = new_f.iter().filter(|n| n.to_lowercase() == new_f[i].to_lowercase()).count() == 1;
                 (old_f[i] != new_f[i] && unique).then(|| new_f[i].clone())
             };
-            for c in self.computed.iter_mut().filter(|c| crate::setfile::is_formula(c)) {
+            for c in self.computed.iter_mut().filter(|c| c.formula != crate::merge_ui::PENDING) {
                 c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
             }
         }

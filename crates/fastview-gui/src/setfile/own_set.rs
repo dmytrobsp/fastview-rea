@@ -1,12 +1,13 @@
 //! The settings of a document whose record is no longer the one in its file: what a `.set` beside that file can say about
 //! it (#574). A pasted or merged channel is not in the file, and a merge has given the document other times.
 
-use crate::app::{Computed, Doc};
+use crate::app::{ChanKey, Computed, Doc};
 use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use num_complex::Complex64;
+use std::collections::BTreeSet;
 
 /// How the document's record differs from the one in its file ([`Doc::rec_path`]): what a parameter set cannot hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -15,6 +16,19 @@ pub struct RecDiff {
     pub added: bool,
     /// Its samples are at other times: a merge has worked them out for a grid of its own.
     pub retimed: bool,
+    /// Channels of the file have been deleted from it ([`Doc::gone`]).
+    pub deleted: bool,
+}
+
+/// A channel of the record in the document's file that has been deleted from the document (#584).
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoneChannel {
+    /// Its section in the settings.
+    key: String,
+    /// Its name as it was shown, which the formulas over it use.
+    name: String,
+    /// A discrete channel's place among the file's ones.
+    digital: Option<usize>,
 }
 
 impl RecDiff {
@@ -159,6 +173,46 @@ impl Doc {
         }
         self.own_visors(view, &ours, |k| self.own_sample(k).0);
         t
+    }
+
+    /// The channels `dead`, about to be deleted, noted as those the file has and the document has not. Their settings stay in
+    /// the tree as they are now, for the parameters alone to be saved with ([`Doc::own_settings`]).
+    pub(super) fn note_gone(&mut self, dead: &BTreeSet<ChanKey>) {
+        let na = self.osc.analog.len();
+        let mut now = None;
+        for &k in dead {
+            let (i, name, foreign, digital) = match k {
+                ChanKey::Analog(i) => (i, &self.osc.analog[i].id, self.chans[i].foreign, None),
+                ChanKey::Digital(i) => (na + i, &self.osc.digital[i].id, self.dig(i).foreign, Some(self.file_digital(i))),
+                _ => continue,
+            };
+            if foreign {
+                continue;
+            }
+            let (key, name) = (self.file_key(i), name.clone());
+            let now = now.get_or_insert_with(|| {
+                let mut t = self.set.tree.clone();
+                self.store_settings(&mut t, false);
+                t
+            });
+            if let Some(mut s) = now.section(&key).cloned() {
+                if self.own_grid.is_some() {
+                    // A value for each sample of the merged record.
+                    restore(&mut s, self.set.tree.section(&key), "NetFreq");
+                }
+                *self.set.tree.section_mut(&key) = s;
+            }
+            self.gone.push(GoneChannel { key, name, digital });
+            self.rec_diff.deleted = true;
+        }
+    }
+
+    /// The place among the file's discrete channels of the document's one at `i`; past the last one, their number.
+    fn file_digital(&self, i: usize) -> usize {
+        let mut gone: Vec<usize> = self.gone.iter().filter_map(|g| g.digital).collect();
+        gone.sort_unstable();
+        let foreign = (0..i.min(self.osc.digital.len())).filter(|&k| self.dig(k).foreign).count();
+        gone.iter().fold(i - foreign, |i, g| if *g <= i { i + 1 } else { i })
     }
 
     /// The shown names of the channels that are not in the file, those of the formula channels over them (also by way of

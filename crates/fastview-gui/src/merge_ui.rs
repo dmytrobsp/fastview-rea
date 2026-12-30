@@ -600,7 +600,7 @@ impl Doc {
         d.own_grid = Some(std::sync::Arc::new(own));
         d.osc = merged;
         // Before the undo snapshot below, which holds the merged channels too.
-        d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true };
+        d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true, ..d.rec_diff };
         // The formula channels present get the merged rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
             c.own_rate = d.osc.sample_rate;

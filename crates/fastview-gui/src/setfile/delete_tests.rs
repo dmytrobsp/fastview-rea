@@ -1,0 +1,355 @@
+//! Channels deleted from a record (#584, [`super::delete`]).
+
+use crate::app::{App, ChanKey, Doc, HVizir, UndoStep};
+use crate::comments::{Comment, CommentKind};
+use crate::diaginst::ChosenChart;
+use crate::diagram::ChanPair;
+use crate::paneid::PaneId;
+use crate::timeaxis::{AxisPlace, AxisZero};
+use eframe::egui::Color32;
+use std::path::{Path, PathBuf};
+use ChanKey::{Analog, Computed, Digital};
+
+/// A record of 400 samples at 1000 Hz: Ua, Ub, Uc, Ia and a frequency channel F, and the discrete D0 to D3; each channel
+/// has values of its own.
+fn record(dir: &Path, stem: &str) -> PathBuf {
+    let mut cfg = "S,D,1999\n9,5A,4D\n".to_string();
+    for (i, (name, unit)) in [("Ua", "V"), ("Ub", "V"), ("Uc", "V"), ("Ia", "A"), ("F", "Hz")].into_iter().enumerate() {
+        cfg += &format!("{},{name},,,{unit},0.5,0,0,-32768,32767,1,1,S\n", i + 1);
+    }
+    for i in 0..4 {
+        cfg += &format!("{},D{i},,,0\n", i + 1);
+    }
+    cfg += "50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n";
+    let wave = |k: usize, turn: f64| (200.0 * (std::f64::consts::TAU * k as f64 / 20.0 - turn).sin()).round();
+    let dat: String = (0..400)
+        .map(|k| {
+            let d: String = (1..5).map(|i| format!(",{}", u8::from(k % (10 * i) < i))).collect();
+            format!("{},{},{},{},{},{},100{d}\n", k + 1, k * 1000, wave(k, 0.0), wave(k, 2.1), wave(k, 4.2), wave(k, 0.5))
+        })
+        .collect();
+    let path = dir.join(format!("{stem}.cfg"));
+    std::fs::write(&path, cfg).unwrap();
+    std::fs::write(path.with_extension("dat"), dat).unwrap();
+    path
+}
+
+fn open(app: &mut App, path: &Path) {
+    let n = app.docs.len() + 1;
+    app.load_comtrade_path(path);
+    for _ in 0..2000 {
+        app.poll_loading();
+        if app.docs.len() == n {
+            app.track_settings();
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("{} did not open", path.display());
+}
+
+/// The application with [`record`] open, and its folder.
+fn opened() -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = App::new();
+    app.persist = false;
+    let path = record(dir.path(), "own");
+    open(&mut app, &path);
+    (app, dir)
+}
+
+fn at(d: &Doc, name: &str) -> ChanKey {
+    d.key_by_name(name).unwrap_or_else(|| panic!("no channel {name}"))
+}
+
+fn names(d: &Doc) -> Vec<String> {
+    crate::chandlg::rows(d).into_iter().map(|k| d.key_name(k)).collect()
+}
+
+fn delete(app: &mut App, gone: &[&str], dependents: bool) {
+    let keys: Vec<ChanKey> = gone.iter().map(|n| at(&app.docs[0], n)).collect();
+    app.delete_channels(0, &keys, dependents);
+}
+
+/// All of a document and of the diagrams that a deletion may touch, as text.
+fn all_of(app: &App) -> String {
+    let d = &app.docs[0];
+    let analog: Vec<_> = d.osc.analog.iter().zip(&d.chans).map(|(a, v)| (&a.id, a.samples[37], a.samples.len(), format!("{v:?}"))).collect();
+    let digital: Vec<_> = d.osc.digital.iter().enumerate().map(|(i, c)| (&c.id, &c.samples, d.digital_visible[i], d.dig(i))).collect();
+    let computed: Vec<_> = d.computed.iter().map(|c| (&c.name, &c.formula, c.kept, c.raw[37], c.group.is_some(), c.color, c.before, c.seq)).collect();
+    let members: Vec<_> = (0..d.chans.len()).map(Analog).chain((0..d.computed.len()).map(Computed)).filter(|&k| d.group_of(k).is_some()).collect();
+    let of_doc = format!(
+        "{analog:?}\n{digital:?}\n{computed:?}\n{members:?} {:?}\n{:?}\n{:?}\n{:?} {:?}\n{:?} {:?} {}\n{:?}\n{:?} {:?}\n{:?}\n{:?} {:?} {:?}\n{:?} {}",
+        d.group_names.values().collect::<Vec<_>>(),
+        d.comments,
+        d.hviz,
+        d.rx_pairs,
+        d.dif_pairs,
+        d.analysis.u_abc,
+        d.analysis.i_abc,
+        d.osc.freq_sel,
+        d.axes,
+        d.set.keys,
+        d.name_raw,
+        d.definition_pairs(),
+        d.rec_diff,
+        d.gone,
+        d.hdr,
+        d.pending.iter().map(|p| p.name().to_string()).collect::<Vec<_>>(),
+        d.merge_offset,
+    );
+    let insts: Vec<_> = app.insts.iter().map(|(p, i)| format!("{p:?} {:?} {:?} {:?}", i.opts.vec_angle_ref, i.chosen, i.chans.get(&d.serial).map(|c| (&c.rx_pairs, &c.dif_pairs)))).collect();
+    // The groups are told by who is in them: a combined lane made again has another number.
+    let of_doc = regex_group(&of_doc);
+    format!("{of_doc}\n{insts:?}")
+}
+
+/// `group: Some(<n>)` without the number.
+fn regex_group(s: &str) -> String {
+    let mut parts = s.split("group: Some(");
+    let first = parts.next().unwrap_or_default().to_string();
+    parts.fold(first, |out, p| out + "group: Some(" + p.trim_start_matches(|c: char| c.is_ascii_digit()))
+}
+
+/// The document with something naming nearly every channel.
+fn furnished() -> (App, tempfile::TempDir) {
+    let (mut app, dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into()), ("Y".into(), "Uc-Ua".into())]).unwrap();
+    app.dispatch(crate::app::Command::AddCopy(crate::app::Pane::Circle));
+    let copy = PaneId { n: 1, ..PaneId::CIRCLE };
+    let serial = app.docs[0].serial;
+    let d = &mut *app.docs[0];
+    d.comments = vec![
+        Comment::new(CommentKind::Moment { pos: 10 }),
+        Comment::new(CommentKind::Level { chan: Analog(1), value: 5.0, from: 3, to: 9 }),
+        Comment::new(CommentKind::Level { chan: Analog(3), value: 6.0, from: 3, to: 9 }),
+        Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 }),
+        Comment::new(CommentKind::Area { chan_from: Analog(2), chan_to: Digital(3), from: 3, to: 9 }),
+        Comment::new(CommentKind::Level { chan: Computed(1), value: 7.0, from: 3, to: 9 }),
+        Comment::new(CommentKind::Level { chan: Digital(1), value: 0.5, from: 3, to: 9 }),
+    ];
+    d.hviz = [HVizir { shown: true, chan: Some(Analog(1)), value: 4.0 }, HVizir { shown: true, chan: Some(Computed(1)), value: 3.0 }];
+    d.make_group(&[Analog(1), Analog(2), Computed(0)]);
+    d.rx_pairs = vec![ChanPair::new("Ua", "Uc"), ChanPair::new("Ub", "Uc"), ChanPair::new("Uc", "Ia")];
+    d.dif_pairs = vec![ChanPair::new("Ia", "Ub"), ChanPair::new("Ia", "Y")];
+    d.analysis.u_abc = [Some(0), Some(1), Some(2)];
+    d.analysis.i_abc = [Some(3), None, None];
+    d.chans[2].color = Color32::from_rgb(1, 2, 3);
+    d.chans[2].custom_color = true;
+    d.chans[1].color = Color32::from_rgb(4, 5, 6);
+    d.chans[1].custom_color = true;
+    d.dig_mut(1).name_color = Some(Color32::from_rgb(7, 8, 9));
+    d.dig_mut(3).invert = true;
+    d.digital_visible[2] = false;
+    for (before, order) in [(1, 0), (2, 0), (4, 0)] {
+        let id = d.add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        d.axis_mut(id).unwrap().place = AxisPlace::Discrete { before, order };
+    }
+    d.channels_changed();
+    d.osc.freq_sel = 1;
+    app.choice_mut(copy).unwrap().rx_pairs = vec![ChanPair::new("Ub", "Ia"), ChanPair::new("Ua", "Ia")];
+    app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Ub".into());
+    app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { name: "Ia".into(), nth: 0, at: (serial, Analog(3)) });
+    app.recompute_doc(0);
+    app.track_settings();
+    (app, dir)
+}
+
+/// What names a deleted channel goes with it, and the rest stays on its channels, wherever they are in the lists now; the
+/// undo brings all of it back in place, the redo takes it away again.
+#[test]
+fn what_names_a_deleted_channel_goes_and_comes_back() {
+    let (mut app, _dir) = furnished();
+    let before = all_of(&app);
+    delete(&mut app, &["Ub", "D1"], true);
+    let after = all_of(&app);
+    let d = &app.docs[0];
+    assert_eq!(names(d), ["Ua", "Uc", "Ia", "F", "Y", "D0", "D2", "D3"]);
+    let marks: Vec<CommentKind> = d.comments.iter().map(|c| c.kind.clone()).collect();
+    assert_eq!(
+        marks,
+        [
+            CommentKind::Moment { pos: 10 },
+            CommentKind::Level { chan: Analog(2), value: 6.0, from: 3, to: 9 },
+            CommentKind::Area { chan_from: Analog(1), chan_to: Digital(2), from: 3, to: 9 },
+            CommentKind::Level { chan: Computed(0), value: 7.0, from: 3, to: 9 },
+        ]
+    );
+    assert_eq!(d.hviz, [HVizir::default(), HVizir { shown: true, chan: Some(Computed(0)), value: 3.0 }]);
+    assert!(d.group_names.is_empty() && d.chans.iter().all(|c| c.group.is_none()));
+    let pairs = |v: &[ChanPair]| v.iter().map(|p| format!("{} {}", p.a, p.b)).collect::<Vec<_>>();
+    assert_eq!((pairs(&d.rx_pairs), pairs(&d.dif_pairs)), (vec!["Ua Uc".to_string(), "Uc Ia".into()], vec!["Ia Y".to_string()]));
+    assert_eq!((d.analysis.u_abc, d.analysis.i_abc), ([Some(0), None, Some(1)], [Some(2), None, None]));
+    assert_eq!(d.chans[1].color, Color32::from_rgb(1, 2, 3));
+    assert_eq!((d.digital_visible.clone(), d.dig(2).invert), (vec![true, false, true], true));
+    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>(), [(1, 0), (1, 1), (3, 2)].map(|(before, order)| AxisPlace::Discrete { before, order }));
+    assert_eq!((d.set.keys.len(), d.name_raw.len()), (7, 9));
+    assert_eq!((d.file_key(1), d.file_key(5)), ("Uc".to_string(), "D2".to_string()));
+    assert_eq!((d.osc.freq_sel, d.correction_name()), (1, Some("F".to_string())));
+    assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref, None);
+    assert_eq!(app.insts[PaneId::FREQUENCY].chosen.as_ref().map(|c| c.at.1), Some(Analog(2)));
+    assert_eq!(pairs(&app.insts[PaneId { n: 1, ..PaneId::CIRCLE }].chans[&d.serial].rx_pairs), ["Ua Ia"]);
+    assert_eq!(d.rms.len(), 4);
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(all_of(&app), before);
+        app.redo();
+        assert_eq!(all_of(&app), after);
+    }
+}
+
+/// Deleting the channel the values are corrected by leaves the first one there is, or none; «Не коригувати» stays.
+#[test]
+fn the_channel_of_the_correction() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("G".into(), "F*1".into())]).unwrap();
+    app.docs[0].computed[0].unit = "Hz".into();
+    app.docs[0].channels_changed();
+    app.docs[0].osc.freq_sel = 2;
+    delete(&mut app, &["Ua"], true);
+    assert_eq!(app.docs[0].correction_name(), Some("G".into()));
+    app.docs[0].osc.freq_sel = 1;
+    app.docs[0].computed[0].formula = "Ub".into();
+    delete(&mut app, &["F"], true);
+    assert_eq!(app.docs[0].correction_name(), Some("G".into()));
+    app.undo();
+    assert_eq!(app.docs[0].correction_name(), Some("F".into()));
+    app.docs[0].osc.freq_sel = 0;
+    delete(&mut app, &["Uc"], true);
+    assert_eq!(app.docs[0].osc.freq_sel, 0);
+    delete(&mut app, &["F", "G"], true);
+    assert_eq!(app.docs[0].osc.freq_sel, 0);
+}
+
+/// The undo step has the samples of the deleted channels, not of the record.
+#[test]
+fn a_step_keeps_the_deleted_samples_once() {
+    let (mut app, _dir) = opened();
+    let there = app.docs[0].osc.analog[1].samples.as_ptr();
+    delete(&mut app, &["Ub"], true);
+    assert!(matches!(app.docs[0].undo[..], [UndoStep::Delete(_)]));
+    app.undo();
+    assert_eq!(app.docs[0].osc.analog[1].samples.as_ptr(), there, "moved, not copied");
+}
+
+/// Something of the record must be left; a computed channel can always go, an axis is no channel.
+#[test]
+fn a_record_keeps_a_channel() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ua".into())]).unwrap();
+    let d = &mut app.docs[0];
+    let axis = ChanKey::Axis(d.add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false));
+    let all: Vec<ChanKey> = (0..5).map(Analog).chain((0..4).map(Digital)).collect();
+    assert!(!d.can_delete(&all) && d.can_delete(&all[1..]) && d.can_delete(&[Computed(0)]) && !d.can_delete(&[axis]) && !d.can_delete(&[]));
+    assert!(!d.can_delete(&[&all[..], &[Computed(0)]].concat()));
+    app.delete_channels(0, &all, true);
+    assert_eq!(names(&app.docs[0]).len(), 10);
+    // A mixed selection: the axis stays.
+    app.delete_channels(0, &[&all[..8], &[axis]].concat(), true);
+    assert_eq!((names(&app.docs[0]), app.docs[0].axes.len()), (vec!["D3".to_string()], 1));
+    app.undo();
+    assert_eq!(names(&app.docs[0]).len(), 10);
+}
+
+/// Three channels computed from Ua (one by way of another, one complex), a row of the editor over them, and one that has
+/// nothing to do with it.
+fn with_formulas() -> (App, tempfile::TempDir) {
+    let (mut app, dir) = opened();
+    app.append_computed(&[("X".into(), "ua*2".into()), ("Y".into(), "\"X\"+Ub".into()), ("Z".into(), "i1:(Ua, Ub, Uc)/i1:(Ia, Ub, Uc) [Ohm]".into()), ("W".into(), "Ub*3".into())]).unwrap();
+    app.docs[0].loose_defs = vec![("R".into(), "Y-1".into()), ("S".into(), "Uc".into())];
+    app.docs[0].computed[2].on_circle = true;
+    (app, dir)
+}
+
+fn dependents(d: &Doc, gone: &[&str]) -> Vec<String> {
+    let over = d.dependents(&gone.iter().map(|n| at(d, n)).collect());
+    over.chans.iter().map(|&k| d.key_name(k)).chain(over.rows.iter().map(|&i| d.loose_defs[i].0.clone())).collect()
+}
+
+#[test]
+fn what_is_computed_from_a_channel() {
+    let (mut app, _dir) = with_formulas();
+    let d = &mut app.docs[0];
+    assert_eq!(dependents(d, &["Ua"]), ["X", "Y", "Z", "R"]);
+    assert_eq!(dependents(d, &["Ua", "X", "Z"]), ["Y", "R"]);
+    assert_eq!((dependents(d, &["X"]), dependents(d, &["Ub"])), (vec!["Y".to_string(), "R".into()], vec!["Y".to_string(), "Z".into(), "W".into(), "R".into()]));
+    assert_eq!((dependents(d, &["Uc"]), dependents(d, &["F", "D0"])), (vec!["Z".to_string(), "S".into()], vec![]));
+    // By the definition's name, too, when the channel shows another one.
+    (d.computed[0].key, d.computed[0].name) = (Some("X".into()), "Shown".into());
+    assert_eq!(dependents(d, &["Shown"]), ["Y", "R"]);
+}
+
+/// Kept, the computed channels are channels of their own: the values, the complex ones too, stay whatever happens to the
+/// record; the others go on being computed.
+#[test]
+fn kept_channels_have_their_values() {
+    let (mut app, _dir) = with_formulas();
+    let was: Vec<(String, Vec<f64>, Option<Vec<num_complex::Complex64>>)> = app.docs[0].computed.iter().map(|c| (c.name.clone(), c.samples.clone(), c.phasors.clone())).collect();
+    let before = all_of(&app);
+    delete(&mut app, &["Ua"], false);
+    let check = |d: &Doc| {
+        for (name, samples, phasors) in &was {
+            let c = d.computed.iter().find(|c| c.name == *name).unwrap();
+            // Told by their text: the first period of the complex one is no number.
+            assert!(format!("{:?} {:?}", c.samples, c.phasors) == format!("{samples:?} {phasors:?}"), "{name}");
+            assert_eq!(c.kept, name != "W", "{name}");
+        }
+    };
+    check(&app.docs[0]);
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &app.docs[0];
+    assert!(d.computed[2].phasors.is_some() && d.computed[2].on_circle);
+    // The row over a deleted channel was calculated, and kept like the others.
+    assert_eq!(d.definition_pairs().into_iter().map(|p| p.0).collect::<Vec<_>>(), ["W", "S"]);
+    assert_eq!(d.computed.iter().map(|c| (c.name.as_str(), c.kept)).skip(4).collect::<Vec<_>>(), [("R", true), ("S", false)]);
+    // Nothing evaluates them any more.
+    // Ub, now the first.
+    app.docs[0].chans[0].invert = true;
+    app.recompute_doc(0);
+    let d = &app.docs[0];
+    assert_eq!(d.computed[1].samples, was[1].1);
+    assert_eq!(d.computed[3].samples[37], -was[3].1[37]);
+    // A new formula reads a kept channel as any other.
+    app.docs[0].chans[0].invert = false;
+    app.recompute_doc(0);
+    let made = app.append_computed(&[("N".into(), "Y*2".into())]).unwrap();
+    assert_eq!(app.docs[0].computed.iter().find(|c| c.name == made[0]).unwrap().samples[37], was[1].1[37] * 2.0);
+    // Their limits and flags are theirs.
+    let d = &mut app.docs[0];
+    assert!(d.set_shown_window(Computed(1), -10.0, 10.0));
+    d.computed[1].invert = true;
+    d.recompute_signals();
+    assert_eq!((d.shown_window(Computed(1)), d.computed[1].samples[37]), (Some((-10.0, 10.0)), -was[1].1[37]));
+    d.computed[1].invert = false;
+    d.set_window_of(Computed(1), None);
+    d.computed.pop();
+    app.undo();
+    // As it was, but that the rows have been calculated.
+    let d = &mut app.docs[0];
+    assert!(d.computed.iter().all(|c| !c.kept));
+    assert_eq!(d.definition_pairs().len(), 6);
+    d.computed.truncate(4);
+    d.loose_defs = vec![("R".into(), "Y-1".into()), ("S".into(), "Uc".into())];
+    assert_eq!(all_of(&app), before);
+    app.docs[0].chans[0].invert = true;
+    app.recompute_doc(0);
+    assert_eq!(app.docs[0].computed[0].samples[37], -was[0].1[37], "computed again");
+}
+
+/// Deleted with the channel they are over: the rows of the editor too; and back again.
+#[test]
+fn dependents_go_with_the_channel() {
+    let (mut app, _dir) = with_formulas();
+    let before = all_of(&app);
+    delete(&mut app, &["Ua"], true);
+    let d = &app.docs[0];
+    assert_eq!(names(d), ["Ub", "Uc", "Ia", "F", "W", "D0", "D1", "D2", "D3"]);
+    assert_eq!(d.loose_defs, [("S".to_string(), "Uc".to_string())]);
+    let after = all_of(&app);
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(all_of(&app), before);
+        app.redo();
+        assert_eq!(all_of(&app), after);
+    }
+}

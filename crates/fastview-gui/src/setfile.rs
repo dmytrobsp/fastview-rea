@@ -302,9 +302,9 @@ fn stored_panel_w(t: &SetTree) -> Option<i32> {
 }
 
 /// Formula channels (the calculation manager holds only these;
-/// merged and pending channels carry no formula).
+/// merged and pending channels carry no formula, and that of a [`crate::app::Computed::kept`] one is not in use).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
-    c.formula != crate::merge_ui::PENDING
+    c.formula != crate::merge_ui::PENDING && !c.kept
 }
 
 /// The commands that mark the document modified even when the state
@@ -2022,6 +2022,8 @@ impl Doc {
             let other = |s: &UndoStep| match s {
                 UndoStep::Record(r) => !same_grid(&r.own_grid, &grid),
                 UndoStep::Settings(s) => !same_grid(&s.record.own_grid, &grid),
+                // The channels on its other side are not the file's.
+                UndoStep::Delete(s) => s.changes_record(),
                 UndoStep::View(_) => false,
             };
             let from = steps.iter().rposition(other).map_or(0, |i| i + 1);
@@ -2030,14 +2032,18 @@ impl Doc {
                 let r = match s {
                     UndoStep::Record(r) => r,
                     UndoStep::Settings(s) => &mut s.record,
+                    UndoStep::Delete(s) => {
+                        s.is_file_now();
+                        continue;
+                    }
                     UndoStep::View(_) => continue,
                 };
-                (r.rec_diff, r.own_grid) = (RecDiff::default(), None);
+                (r.rec_diff, r.own_grid, r.gone) = (RecDiff::default(), None, Vec::new());
                 r.chans.iter_mut().for_each(|c| c.foreign = false);
                 r.dig_flags.iter_mut().for_each(|f| f.foreign = false);
             }
         }
-        self.rec_diff = RecDiff::default();
+        (self.rec_diff, self.gone) = (RecDiff::default(), Vec::new());
         self.chans.iter_mut().for_each(|c| c.foreign = false);
         self.dig_flags.iter_mut().for_each(|f| f.foreign = false);
     }
@@ -2162,11 +2168,16 @@ pub struct DroppedComment {
     names: [Option<String>; 2],
 }
 
+mod delete;
 mod own_set;
 mod view_state;
 
-pub use own_set::{OwnGrid, RecDiff};
+pub(crate) use delete::RecordComment;
+pub use delete::DeleteStep;
+pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]
