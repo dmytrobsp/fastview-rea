@@ -2127,6 +2127,13 @@ mod dump {
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
         app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        // `FV_PRINT_AXIS=1`: an added time axis that counts from visor 1, shown on sample 40 (#357).
+        if std::env::var("FV_PRINT_AXIS").is_ok_and(|v| v == "1") {
+            let d = &mut app.docs[0];
+            (d.main_cursor, d.v_shown[0], d.xscale) = (40, true, Some(0.25));
+            d.selection = [crate::app::ChanKey::Analog(1)].into();
+            d.add_axis("Від візира 1", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(0), true);
+        }
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
