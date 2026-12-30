@@ -578,8 +578,9 @@ impl App {
         let lost = namelist::steady(ctx, egui::Id::new(("fv_names_lost", uid)), |was| {
             // Once the list is there a point comes back a little further in.
             let within = if was { f.plot.shrink(s(12.0)) } else { f.plot };
-            let named = |l: &Locus| placed && !crowd && locus_point(f, l, diff).is_some_and(|p| within.contains(p));
-            loci.iter().any(|l| !named(l) && locus_runs(f, l, diff).iter().any(|run| namelist::meets(f.plot, run)))
+            // A value that is no number has no point: what there was stays.
+            let gone = |l: &Locus| !placed || crowd || locus_point(f, l, diff).map_or(was, |p| !within.contains(p));
+            loci.iter().any(|l| gone(l) && locus_runs(f, l, diff).iter().any(|run| namelist::meets(f.plot, run)))
         });
         (crowd, lost)
     }

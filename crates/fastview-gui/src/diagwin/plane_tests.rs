@@ -1272,3 +1272,30 @@ fn a_list_leaves_a_curve_when_the_visor_is_let_go() {
     r.idle(1);
     assert!(!hides(&mut r), "by a key");
 }
+
+/// A value that is no number at the visor has no name for the moment. It brings no list and takes none away.
+#[test]
+fn a_value_that_is_no_number_changes_no_list() {
+    let nan = num_complex::Complex64::new(f64::NAN, f64::NAN);
+    let listed = |r: &mut Rig| !frames(r).0.is_empty();
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), true);
+    let j = r.app.docs[0].computed.iter().position(|c| c.name == "ZAB Л-1").unwrap();
+    for k in (400..500).step_by(20) {
+        r.app.docs[0].computed[j].phasors.as_mut().unwrap()[k] = nan;
+    }
+    let mut seen = Vec::new();
+    for k in 390..500 {
+        r.app.docs[0].main_cursor = k;
+        seen.push(listed(&mut r));
+        assert_eq!(r.plane_has("ZAB Л-1"), !(k >= 400 && k % 20 == 0), "{k}");
+    }
+    assert!(seen.iter().all(|l| !l), "{seen:?}");
+    // The curve's end is off the plane: the list is there, at the samples without a number too.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.app.docs[0].main_cursor = 499;
+    r.idle(2);
+    for k in (478..500).rev() {
+        r.app.docs[0].main_cursor = k;
+        assert!(listed(&mut r), "{k}");
+    }
+}
