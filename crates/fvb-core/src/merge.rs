@@ -1531,6 +1531,31 @@ mod tests {
         assert!(!merge(&base, &both(&sound, &slow).map(|p| Pasted { rate: 0.0, ..p }).each_ref(), 0.0, 0).unwrap_err().fits());
     }
 
+    /// A stamp out of order in the pasted channel tells nothing of its rate: the record stays on its own grid.
+    #[test]
+    fn a_pasted_stamp_out_of_order_is_no_quick_stretch() {
+        let (base, _) = size_pair(1000.0, 0.099);
+        // The 64th sample 0.5 ms after the first one: 64 samples in it.
+        let from = stamped(0, &(0..100).map(|k| if k == 64 { 500 } else { EVEN(k) }).collect::<Vec<_>>());
+        let m = done(&base, &both(&from, &from.time), 0.0);
+        assert_eq!((m.put, m.osc.time), (Some(vec![]), base.time));
+    }
+
+    /// On an even grid too a place is counted from where the first sample should be, when its stamp is damaged.
+    #[test]
+    fn a_damaged_first_stamp_moves_no_place_on_an_even_grid() {
+        let base = stamped(0, &(0..400).map(|k| if k == 0 { 500_000 } else { EVEN(k) }).collect::<Vec<_>>());
+        let sound = stamped(0, &(0..400).map(EVEN).collect::<Vec<_>>());
+        let quick = both(&sound, &sound.time.iter().map(|t| t / 2.0).collect::<Vec<_>>()).map(|p| Pasted { rate: 2000.0, ..p });
+        for (offset, front) in [(0.0, 0), (-0.01, 20)] {
+            let m = done(&base, &quick, offset);
+            for k in 1..400 {
+                let i = m.place(&base.time, k);
+                assert_eq!((i, m.osc.analog[0].samples[i]), (front + 2 * k, base.analog[0].samples[k]), "{offset} s, sample {k}");
+            }
+        }
+    }
+
     /// A pasted record with a damaged first or last stamp: its other samples are there.
     #[test]
     fn damaged_stamps_cost_a_pasted_record_only_their_samples() {
