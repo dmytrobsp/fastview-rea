@@ -144,7 +144,7 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   not divided; a `timemult` of 0 is written as 1). A binary stamp that would pass 32 bits raises `timemult` by a
   whole factor, so the last one fits.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes, or for a channel whose
-  file had samples with decimals (`12.7739`) of those numbers again, to twelve digits; BINARY int16, BINARY32
+  file had samples with decimals (`12.7739`) of those numbers again, with the digits they had; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
   `99999`), and any other value never lands on a marker: it stops one step short (−32767, −2147483647, the float
   next to the most negative one; an ASCII 99999 is written 99998). FLOAT32 values stay within ±f32::MAX (never

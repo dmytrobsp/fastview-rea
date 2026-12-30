@@ -67,20 +67,23 @@ pub fn fmt_exact(v: f64) -> String {
     (6..=17).map(|p| crate::views::fmt_gp(v, p)).find(|t| c_atof(t.as_bytes()) == v).unwrap_or_else(|| crate::views::fmt_gp(v, 17))
 }
 
-/// The value of `ch`'s sample `v` in the file's steps, in plain decimals: twelve significant digits, or as many as the
-/// arithmetic of its scale and offset has kept of those it was read with. `None` when that is a whole number.
+/// The value of `ch`'s sample `v` in the file's steps as the shortest number that is read back as that sample: with the
+/// digits it came with. `None` when that is a whole number.
 fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
     let step = ch.unit_mult * ch.a;
     let x = (v - ch.b) / step;
-    let whole = x.abs().max(1.0).log10() as i32 + 1;
-    let sure = -(8.0 * f64::EPSILON * v.abs().max(ch.b.abs()) / step.abs()).log10().floor();
-    let digits = (12 - whole).min(sure as i32 - 1);
-    if !x.is_finite() || digits <= 0 {
+    if !x.is_finite() {
         return None;
     }
-    let t = format!("{x:.*}", digits as usize);
-    let t = t.trim_end_matches('0');
-    (!t.ends_with('.')).then(|| t.to_string())
+    let to = |digits: usize| format!("{x:.*e}", digits - 1).parse::<f64>().unwrap_or(x);
+    // The fewest digits that do; all 17 where no number of steps gives the value to the last bit.
+    let (mut few, mut most) = (1, 17);
+    while few < most {
+        let mid = (few + most) / 2;
+        if step * to(mid) + ch.b == v { most = mid } else { few = mid + 1 }
+    }
+    let y = to(most);
+    (y.fract() != 0.0).then(|| if y.abs() < 1e-9 { format!("{y:e}") } else { y.to_string() })
 }
 
 /// The number of the data file for the value `v` of `ch`, as the data's kind holds it. Where the revision has a marker of
