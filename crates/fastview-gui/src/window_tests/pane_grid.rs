@@ -103,8 +103,9 @@ fn a_groups_row_ticks_opens_and_selects() {
     assert_eq!(w.app.plane(C).selected_char, Some(1));
 }
 
-/// No characteristic is open at the start, on either plane, docked and in a window of its own: a row per name, right under
-/// each other, all in view without a slider. What is opened stays open over another tab and the panel hidden and shown; a
+/// No characteristic is open at the start, on either plane (docked; in a window of its own:
+/// `views::outside`' `the_characteristics_start_closed_outside`): a row per name, right under each other, all in view
+/// without a slider. What is opened stays open over another tab and the panel hidden and shown; a
 /// block picked in the list comes closed.
 #[test]
 fn every_characteristic_starts_closed() {

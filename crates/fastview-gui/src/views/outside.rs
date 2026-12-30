@@ -3287,6 +3287,34 @@ mod tests {
         assert!(!w.app.panes.visible(PaneId::VECTOR));
     }
 
+    /// In a window of its own too no characteristic is open at the start: a row per name at the side panel's top. One is
+    /// opened there by its chevron.
+    #[test]
+    fn the_characteristics_start_closed_outside() {
+        use crate::widgets::property_grid::grid_scroll_id;
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            let mut w = W::new(true, true);
+            w.double_click_caption(PaneId::VECTOR);
+            w.app.dispatch(Command::ActivatePane(p));
+            w.app.plane_mut(p).block_idx = 1;
+            w.app.ensure_block_state(p);
+            w.idle(3);
+            let counts: Vec<usize> = w.app.plane(p).library.blocks[1].characteristics.iter().map(|c| c.parameters.len()).collect();
+            let id = grid_scroll_id(w.app.insts[p].uid);
+            let rows = |w: &mut W| w.stand_in(PaneId::VECTOR).1.data(|d| d.get_temp::<(usize, usize)>(id)).expect("drawn").1;
+            assert!(counts.len() >= 2 && counts[0] > 0 && w.app.outside.lists.iter().any(|l| l.grid.iter().any(|g| g.0 == p)), "{p:?}: in its window");
+            assert_eq!(rows(&mut w), counts.len(), "{p:?}");
+            let grid = w.app.outside.lists.iter().find_map(|l| l.grid.iter().find(|g| g.0 == p)).expect("the grid").1;
+            let r = crate::diagwin::chars::places(grid, true, 0).1;
+            let at = Pos2::new(r.left() + 6.0, r.center().y);
+            w.child(vec![egui::Event::PointerMoved(at)]);
+            w.child(vec![event::primary(at, true)]);
+            w.child(vec![event::primary(at, false)]);
+            w.idle(2);
+            assert_eq!(rows(&mut w), counts.len() + counts[0], "{p:?}: the first opened");
+        }
+    }
+
     /// The list of the characteristics' blocks closes as a menu does: when its window loses the focus, and when it goes.
     #[test]
     fn the_blocks_list_closes_with_its_windows_focus() {
