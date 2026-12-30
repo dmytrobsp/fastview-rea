@@ -13,7 +13,7 @@ pub enum SelClick {
     Plain,
     /// Left button + Ctrl: toggle this channel, keep the others.
     Ctrl,
-    /// Left button + Shift: select the range anchor..this in row order.
+    /// Left button + Shift: select the range anchor..this in row order (without an anchor among the rows, only this one).
     Shift,
     /// Left button + Ctrl + Shift: add that range, keeping the others
     /// (the deselect-all is skipped while Ctrl is held).
@@ -34,6 +34,7 @@ pub fn select_click(
     if !matches!(how, SelClick::Right | SelClick::Ctrl | SelClick::CtrlShift) {
         sel.clear();
     }
+    let at = |k: ChanKey| order.iter().position(|o| *o == k);
     match how {
         SelClick::Right => {
             if !sel.contains(&hit) {
@@ -42,13 +43,14 @@ pub fn select_click(
             }
         }
         SelClick::Shift | SelClick::CtrlShift => {
-            // No anchor yet: the cleared selection stays empty.
-            let Some(a) = *anchor else { return };
-            let (Some(ia), Some(ih)) = (order.iter().position(|k| *k == a), order.iter().position(|k| *k == hit)) else {
-                return;
-            };
-            for k in &order[ia.min(ih)..=ia.max(ih)] {
-                sel.insert(*k);
+            let Some(ih) = at(hit) else { return };
+            match anchor.and_then(at) {
+                Some(ia) => sel.extend(&order[ia.min(ih)..=ia.max(ih)]),
+                // No row to range from: the clicked one alone, and the next range starts there.
+                None => {
+                    sel.insert(hit);
+                    *anchor = Some(hit);
+                }
             }
         }
         SelClick::Plain | SelClick::Ctrl => {
@@ -658,6 +660,35 @@ mod tests {
         assert_eq!(sel, BTreeSet::from(ROWS));
     }
 
+    /// Without a row to range from (none clicked yet, the anchor hidden since, or no longer a lane's first channel) Shift
+    /// selects the row clicked, as a plain click, and the next range starts there; Ctrl+Shift adds it. A time axis' row too.
+    #[test]
+    fn shift_click_without_an_anchor_selects_the_row_and_starts_the_range() {
+        let x = ChanKey::Axis(1);
+        let order = [Analog(0), Analog(1), x, Digital(0)];
+        let mut failed = Vec::new();
+        for none in [None, Some(Analog(2))] {
+            for hit in [Analog(1), x] {
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::Shift);
+                if (&sel, anchor) != (&BTreeSet::from([hit]), Some(hit)) {
+                    failed.push((SelClick::Shift, none, hit, sel.clone(), anchor));
+                }
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::CtrlShift);
+                if (&sel, anchor) != (&BTreeSet::from([Analog(0), hit]), Some(hit)) {
+                    failed.push((SelClick::CtrlShift, none, hit, sel.clone(), anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+        let (mut sel, mut anchor) = (BTreeSet::new(), None);
+        select_click(&mut sel, &mut anchor, &order, Analog(1), SelClick::Shift);
+        select_click(&mut sel, &mut anchor, &order, Digital(0), SelClick::Shift);
+        assert_eq!(sel, BTreeSet::from([Analog(1), x, Digital(0)]));
+        assert_eq!(anchor, Some(Analog(1)));
+    }
+
     #[test]
     fn right_click_selects_first_but_keeps_a_selection_it_lands_in() {
         let (mut sel, mut anchor) = (BTreeSet::from([Analog(0), Analog(1)]), None);
@@ -789,13 +820,6 @@ mod tests {
         let before = d.chans[0].on_vector;
         d.toggle_flag_selected(ChanFlag::OnVector);
         assert_eq!(d.chans[0].on_vector, before, "a disabled item does nothing");
-    }
-
-    #[test]
-    fn shift_click_without_anchor_selects_nothing() {
-        let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), None);
-        click(&mut sel, &mut anchor, Analog(2), SelClick::Shift);
-        assert!(sel.is_empty());
     }
 
     #[test]
