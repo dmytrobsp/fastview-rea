@@ -61,7 +61,7 @@ fn question(path: &Path, size: RecordSize) -> String {
 impl App {
     /// There is a question to draw. It waits while another box is up (each would take the focus from the other).
     fn large_record_due(&self) -> bool {
-        !self.large.asking.is_empty() && self.dlg.alerts.is_empty() && self.dlg.names_offers.is_empty() && self.setfile.prompt.is_none()
+        !self.large.asking.is_empty() && self.dlg.alerts.is_empty() && self.dlg.names_offers.is_empty() && self.dlg.delete.is_none() && self.setfile.prompt.is_none()
     }
 
     /// The question is on the screen, drawn in the last pass: it takes Enter and Esc. One still waiting takes nothing.

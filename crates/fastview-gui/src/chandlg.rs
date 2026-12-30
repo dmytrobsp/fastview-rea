@@ -70,6 +70,8 @@ pub struct ChannelsDlg {
     pub formatting: bool,
     /// The toggle's rect and id at the last frame (for tests).
     pub toggle_rect: Option<Rect>,
+    /// A channel row's menu (a right click on it) and the channels it is for.
+    pub menu: Option<(crate::popmenu::PopMenu, Vec<ChanKey>)>,
     pub toggle_id: Option<egui::Id>,
 }
 
@@ -1111,7 +1113,7 @@ impl App {
         let pal = crate::theme::palette();
         // The dialog holds only the list: no OK button. Enter only commits a
         // running rename; Esc closes the dialog, a running rename dropped.
-        let esc = self.dialog_keys(ctx) == Some(false);
+        let esc = st.menu.is_none() && self.dialog_keys(ctx) == Some(false);
         if st.refused && self.dlg.alerts.is_empty() {
             st.refused = false;
             st.rename = None;
@@ -1122,6 +1124,8 @@ impl App {
         let mut renamed: Vec<(String, String)> = Vec::new();
         // A colour cell clicked: what the colour dialog changes and the colour it starts from.
         let mut pick_colour: Option<(crate::app::ColorTarget, Color32)> = None;
+        // A row clicked with the right button: where, and the channels its menu is for.
+        let mut menu_at: Option<(Pos2, Vec<ChanKey>)> = None;
         // The «Форматування» toggle pressed, and the width of the columns it shows or hides.
         let mut toggled = false;
         let mut fmt_w = 0.0;
@@ -1278,6 +1282,7 @@ impl App {
                             }
                         };
                         let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
+                        let mut right = None;
                         for c in 0..ncols {
                             let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
                             if c == 0 {
@@ -1326,6 +1331,7 @@ impl App {
                                 // A finished rename leaves no caret behind: the next one starts at the text's start.
                                 ui.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(egui::Id::new(("fv_ch_rename", key))));
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_name", key)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 // Every name in black; a renamed channel's original
                                 // name follows in (150, 150, 150).
                                 let p = ui.painter().with_clip_rect(r);
@@ -1352,6 +1358,7 @@ impl App {
                                     (crate::app::ColorTarget::NameOf(key), doc.name_color_of(key))
                                 };
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 let b = color_mark(ui.painter(), r, col);
                                 st.marks.push((cell_inside(r), b));
                                 if resp.clicked() {
@@ -1359,6 +1366,7 @@ impl App {
                                 }
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 let b = cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
                                 st.marks.push((cell_inside(r), b));
                                 if resp.clicked() && format_part(c).is_some() {
@@ -1371,6 +1379,11 @@ impl App {
                                     doc.drop_bar_position();
                                 }
                             }
+                        }
+                        // The menu of the lanes' selected channels when the row is one of them, else of this one.
+                        if let Some(p) = right {
+                            let keys = if doc.selection.contains(&key) { doc.selection.iter().copied().collect() } else { vec![key] };
+                            menu_at = Some((p, keys));
                         }
                     }
                 });
@@ -1400,6 +1413,21 @@ impl App {
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
+        }
+        if let Some((at, keys)) = menu_at {
+            self.lane_menu_serial += 1;
+            st.menu = Some((crate::popmenu::PopMenu::new(self.lane_menu_serial, at).opened_in(ctx.cumulative_pass_nr()), keys));
+        }
+        if let Some((mut menu, keys)) = st.menu.take() {
+            let d = &self.docs[ai];
+            let entries = [crate::popmenu::Entry::item(crate::lanes::delete_label(d, &keys), d.can_delete(&keys), crate::popmenu::Mark::None, ())];
+            let out = crate::popmenu::show(ctx, "fv_channels_menu", &mut menu, &entries);
+            if out.chosen.is_some() {
+                st.rename = None;
+                self.ask_delete(ai, &keys);
+            } else if !out.close {
+                st.menu = Some((menu, keys));
+            }
         }
         if open && !esc {
             self.dlg.channels = Some(st);
@@ -2530,6 +2558,40 @@ mod ui_tests {
             }
         }
         crate::dpi::set(96);
+    }
+
+    /// A right click on a row offers the deletion of its channel, or of the lanes' selected ones when it is one of them; Esc
+    /// closes the menu, not the window (#584).
+    #[test]
+    fn a_rows_menu_deletes_its_channel() {
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let menu = |h: &Harness| h.app.dlg.channels.as_ref().and_then(|s| s.menu.clone());
+        let right = |h: &mut Harness, row: usize, col: usize| {
+            let p = ch_cell(h.ch_origin(), Some(row), col);
+            h.frame(vec![egui::Event::PointerMoved(p), event::button(p, egui::PointerButton::Secondary, true)]);
+            h.frame(vec![event::button(p, egui::PointerButton::Secondary, false)]);
+            h.frame(vec![]);
+        };
+        let names = |h: &Harness| rows(&h.app.docs[0]).into_iter().map(|k| row_name(&h.app.docs[0], k)).collect::<Vec<_>>();
+        let was = names(&h);
+        h.app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Analog(2)].into();
+        for (row, col, keys) in [(1, 0, vec![ChanKey::Analog(1)]), (2, 1, vec![ChanKey::Analog(0), ChanKey::Analog(2)])] {
+            right(&mut h, row, col);
+            assert_eq!(menu(&h).map(|m| m.1), Some(keys));
+            h.frame(vec![event::key(egui::Key::Escape)]);
+            h.frame(vec![]);
+            assert!(menu(&h).is_none() && h.app.dlg.channels.is_some());
+        }
+        assert!(h.app.docs[0].chans[2].visible, "a right click ticks nothing");
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert_eq!(names(&h), [&was[..1], &was[2..]].concat());
+        assert!(h.app.dlg.channels.is_some());
     }
 
     #[test]

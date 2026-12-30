@@ -25,6 +25,8 @@ pub struct DialogState {
     pub limits: Option<crate::limits_dlg::LimitsDlg>,
     /// An added time axis being renamed (#357).
     pub axis_name: Option<crate::axis_page::AxisNameDlg>,
+    /// The question about the channels computed from those to be deleted (#584).
+    pub delete: Option<crate::setfile::DeleteBox>,
     /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
@@ -87,6 +89,7 @@ impl Default for DialogState {
             coef: None,
             limits: None,
             axis_name: None,
+            delete: None,
             alerts: Default::default(),
             alert_frames: 0,
             names_offers: Default::default(),
@@ -847,7 +850,7 @@ impl App {
     /// A dialog's default button and Cancel (IsDialogMessage): Enter = OK,
     /// Esc = Cancel — not while a message box is up (it takes them).
     pub fn dialog_keys(&self, ctx: &egui::Context) -> Option<bool> {
-        if !self.dlg.alerts.is_empty() || self.large_record_up(ctx) {
+        if !self.dlg.alerts.is_empty() || self.dlg.delete.is_some() || self.large_record_up(ctx) {
             return None;
         }
         ctx.input(|i| if i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None })

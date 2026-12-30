@@ -285,6 +285,19 @@ fn window_dump() {
         app.paste_channels_for_merge();
         app.dispatch(app::Command::Save);
     }
+    // `deletebox`: the question about the channels computed from those to be deleted (#584); `chanmenu`: the «Канали»
+    // window with the menu of its third row.
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "deletebox") {
+        app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("Uca".into(), "Uc-Ua".into()), ("P".into(), "Ua*Ia [W]".into())]);
+        app.ask_delete(0, &[app::ChanKey::Analog(0), app::ChanKey::Analog(1)]);
+    }
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "chanmenu") {
+        app.dispatch(C::ChannelsDialog);
+        let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(600.0, 300.0));
+        if let Some(st) = app.dlg.channels.as_mut() {
+            st.menu = Some((crate::popmenu::PopMenu::new(1, at), vec![app::ChanKey::Analog(2)]));
+        }
+    }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "analysis") && std::env::var("FV_WINDOW_RECORD").is_err() {
         app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("P".into(), "Ua*Ia [W]".into())]);

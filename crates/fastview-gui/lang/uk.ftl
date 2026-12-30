@@ -901,6 +901,35 @@ cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
 
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Видалити канал
+       *[other] Видалити канали ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Із каналів, які буде видалено, обчислено інші.
+
+    Буде видалено:
+    { $gone }
+
+    Обчислено з них:
+    { $over }
+
+    Якщо їх залишити, вони стануть самостійними каналами:
+    значення збережуться, а формул уже не буде.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … і ще { $count }
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Залишити
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Видалити і їх
+
 # The time ruler context menu.
 rmenu-microseconds = Мікросекунди
 

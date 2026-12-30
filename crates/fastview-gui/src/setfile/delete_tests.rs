@@ -620,3 +620,75 @@ fn the_parameters_alone_after_a_merge() {
     assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
     assert_eq!((names(d), d.correction_name(), d.osc.time.len()), (was, Some("F".into()), 400));
 }
+
+/// The question comes only when something is computed from the channels, and has one answer for all of it.
+#[test]
+fn the_question_about_computed_channels() {
+    let (mut app, _dir) = with_formulas();
+    let was = all_of(&app);
+    app.ask_delete(0, &[Digital(0)]);
+    assert!(app.dlg.delete.is_none() && names(&app.docs[0]).len() == 12);
+    app.undo();
+    let ask = |app: &mut App| {
+        let keys = [at(&app.docs[0], "Ua"), at(&app.docs[0], "X")];
+        app.ask_delete(0, &keys);
+        let b = app.dlg.delete.clone().expect("the question");
+        assert_eq!((b.gone, b.over), (vec!["Ua".to_string(), "X".into()], vec!["Y".to_string(), "Z".into(), "R".into()]));
+    };
+    ask(&mut app);
+    same(&all_of(&app), &was);
+    app.answer_delete(None);
+    same(&all_of(&app), &was);
+    ask(&mut app);
+    app.answer_delete(Some(false));
+    assert_eq!(names(&app.docs[0]), ["Ub", "Uc", "Ia", "F", "W", "D0", "D1", "D2", "D3"]);
+    app.undo();
+    ask(&mut app);
+    app.answer_delete(Some(true));
+    assert_eq!(names(&app.docs[0]), ["Ub", "Uc", "Ia", "F", "Y", "Z", "W", "R", "S", "D0", "D1", "D2", "D3"]);
+    // Nothing would be left of the record: nothing happens.
+    let all: Vec<ChanKey> = (0..4).map(Analog).chain((0..4).map(Digital)).collect();
+    app.ask_delete(0, &all);
+    assert!(app.dlg.delete.is_none() && names(&app.docs[0]).len() == 13);
+}
+
+/// The box's keys: Enter keeps, → and Enter deletes, Esc leaves everything; nothing under it takes them.
+#[test]
+fn the_boxs_keys() {
+    use crate::testkit::event::key;
+    use eframe::egui::{Context, Key, RawInput};
+    for (keys, left) in [(vec![Key::Enter], Some(4)), (vec![Key::ArrowRight, Key::Enter], Some(1)), (vec![Key::Escape], None)] {
+        let (mut app, _dir) = with_formulas();
+        app.docs[0].loose_defs.clear();
+        app.open_channels_dialog();
+        app.ask_delete(0, &[Analog(0)]);
+        let ctx = Context::default();
+        let mut frame = |app: &mut App, events| {
+            let _ = ctx.run(RawInput { events, ..Default::default() }, |ctx| {
+                app.record_dialogs_ui(ctx);
+                app.delete_window(ctx);
+            });
+        };
+        frame(&mut app, vec![]);
+        frame(&mut app, vec![]);
+        for k in keys {
+            frame(&mut app, vec![key(k)]);
+            frame(&mut app, vec![]);
+        }
+        assert!(app.dlg.delete.is_none() && app.dlg.channels.is_some());
+        let d = &app.docs[0];
+        assert_eq!((d.osc.analog.len(), d.computed.len()), left.map_or((5, 4), |n| (4, n)));
+    }
+}
+
+#[test]
+fn long_lists_of_names_are_cut() {
+    use super::delete::name_lines;
+    let lines = |n: usize| name_lines(&(0..n).map(|i| format!("Channel {i}")).collect::<Vec<_>>());
+    assert_eq!(lines(2), "Channel 0, Channel 1");
+    assert_eq!(lines(8).lines().count(), 2);
+    let many = lines(100);
+    assert_eq!(many.lines().count(), 4);
+    assert!(many.lines().last().unwrap().contains("86") && many.contains("Channel 13,\n"), "{many}");
+    assert_eq!(name_lines(&["x".repeat(200)]).lines().count(), 1);
+}

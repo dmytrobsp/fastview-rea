@@ -8,6 +8,7 @@ use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
 use crate::merge_ui::{ClipChan, PENDING};
 use crate::timeaxis::AxisPlace;
+use eframe::egui;
 use fvb_core::comtrade::{AnalogChannel, DigitalChannel, Encoding};
 use fvb_core::freqcorr;
 use std::collections::BTreeSet;
@@ -171,7 +172,7 @@ fn take_at<T>(list: &mut Vec<T>, at: &[usize]) -> Vec<(usize, T)> {
 
 impl Doc {
     /// Those of `keys` that are channels of the document.
-    fn channels_of(&self, keys: &[ChanKey]) -> BTreeSet<ChanKey> {
+    pub(crate) fn channels_of(&self, keys: &[ChanKey]) -> BTreeSet<ChanKey> {
         keys.iter().copied().filter(|k| k.is_channel() && self.key_resolves(*k)).collect()
     }
 
@@ -514,7 +515,85 @@ impl Doc {
     }
 }
 
+/// The question about the channels computed from those to be deleted.
+#[derive(Debug, Clone)]
+pub struct DeleteBox {
+    /// The document's serial.
+    doc: u64,
+    chans: Vec<Chan>,
+    /// The names of the channels to be deleted, and of those computed from them.
+    pub(super) gone: Vec<String>,
+    pub(super) over: Vec<String>,
+}
+
+/// The names in lines of up to 56 characters, at most three of them; then how many more there are.
+pub(super) fn name_lines(names: &[String]) -> String {
+    let mut lines = vec![String::new()];
+    for (n, name) in names.iter().enumerate() {
+        let last = n + 1 == names.len();
+        let line = lines.last_mut().expect("a line");
+        let long = !line.is_empty() && line.chars().count() + name.chars().count() > 55;
+        if long && lines.len() == 3 {
+            lines.push(crate::i18n::tr_args("delete-more", &[("count", (names.len() - n).into())]));
+            break;
+        }
+        if long {
+            lines.push(String::new());
+        }
+        let line = lines.last_mut().expect("a line");
+        line.push_str(name);
+        line.push_str(if last { "" } else { ", " });
+    }
+    lines.iter().map(|l| l.trim_end()).collect::<Vec<_>>().join("\n")
+}
+
 impl App {
+    /// «Видалити канал»: the channels `keys` of document `ai` go; when others are computed from them, the user is asked
+    /// first what becomes of those.
+    pub fn ask_delete(&mut self, ai: usize, keys: &[ChanKey]) {
+        let Some(d) = self.docs.get(ai).filter(|d| d.can_delete(keys)) else { return };
+        let dead = d.channels_of(keys);
+        let over = d.dependents(&dead);
+        if over.is_empty() {
+            return self.delete_channels(ai, keys, true);
+        }
+        let in_order = |set: &BTreeSet<ChanKey>| crate::chandlg::rows(d).into_iter().filter(|k| set.contains(k)).map(|k| d.key_name(k)).collect::<Vec<_>>();
+        let rows = over.rows.iter().map(|&i| d.loose_defs[i].0.clone());
+        let ask = DeleteBox { doc: d.serial, chans: dead.iter().map(|&k| d.chan_of(k)).collect(), gone: in_order(&dead), over: in_order(&over.chans).into_iter().chain(rows).collect() };
+        self.dlg.delete = Some(ask);
+    }
+
+    /// The answer to that question: `Some(true)` keeps the channels computed from the deleted ones, `Some(false)` deletes them
+    /// too, `None` deletes nothing.
+    pub fn answer_delete(&mut self, answer: Option<bool>) {
+        let Some(b) = self.dlg.delete.take() else { return };
+        let Some((keep, ai)) = answer.zip(self.doc_by_serial(b.doc)) else { return };
+        let keys: Vec<ChanKey> = b.chans.iter().filter_map(|&c| self.docs[ai].key_of_chan(c)).collect();
+        self.delete_channels(ai, &keys, !keep);
+    }
+
+    /// The question's box.
+    pub fn delete_window(&mut self, ctx: &egui::Context) {
+        let Some(b) = &self.dlg.delete else { return };
+        let text = crate::i18n::tr_args("delete-dependents", &[("gone", name_lines(&b.gone).into()), ("over", name_lines(&b.over).into())]);
+        let buttons = ["btn-keep", "btn-delete-too", "btn-cancel"].map(crate::i18n::tr);
+        let mut answer = None;
+        let mut open = true;
+        crate::dialogs::modal_backdrop(ctx, "fv_delete_block", egui::Order::Middle);
+        crate::dialogs::dlg(ctx, crate::app::APP_TITLE).id(egui::Id::new("fv_delete")).margin(0.0).collapsible(false).resizable(false).order(egui::Order::Foreground).open(&mut open).show(ctx, |ui| {
+            answer = crate::dialogs::message_box(ui, crate::dialogs::MsgIcon::Question, &text, &buttons.each_ref().map(String::as_str));
+        });
+        if !open || ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            answer = Some(2);
+        }
+        match answer {
+            Some(0) => self.answer_delete(Some(true)),
+            Some(1) => self.answer_delete(Some(false)),
+            Some(_) => self.answer_delete(None),
+            None => {}
+        }
+    }
+
     /// Deletes the channels `keys` of document `ai` as one step of its history. Those computed from them go too
     /// (`dependents`), or stay with the values they have.
     pub fn delete_channels(&mut self, ai: usize, keys: &[ChanKey], dependents: bool) {

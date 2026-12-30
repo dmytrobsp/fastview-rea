@@ -2175,7 +2175,7 @@ mod own_set;
 mod view_state;
 
 pub(crate) use delete::RecordComment;
-pub use delete::DeleteStep;
+pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
 #[cfg(test)]
