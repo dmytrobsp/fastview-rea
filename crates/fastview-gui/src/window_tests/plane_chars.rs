@@ -50,11 +50,16 @@ fn toggle_at(w: &Win, p: PaneId) -> Pos2 {
 
 /// The divider of the block at the right edge dragged by `dx`, a few points a frame.
 fn drag_divider(w: &mut Win, p: PaneId, dx: f32) {
+    drag_in_steps(w, p, dx, 7.0);
+}
+
+/// [`drag_divider`] with at most `step` a frame.
+fn drag_in_steps(w: &mut Win, p: PaneId, dx: f32, step: f32) {
     let r = rect(w, p);
     let from = Pos2::new(r.left() - 2.0, r.center().y);
     w.run(vec![egui::Event::PointerMoved(from)]);
     w.run(vec![event::primary(from, true)]);
-    let steps = (dx.abs() / 7.0).ceil();
+    let steps = (dx.abs() / step).ceil();
     for k in 1..=steps as usize {
         w.run(vec![egui::Event::PointerMoved(from + Vec2::new(dx * k as f32 / steps, 0.0))]);
     }
@@ -260,6 +265,27 @@ fn it_leaves_the_documents_their_least_width() {
     w.size = Vec2::new(1320.0, 860.0);
     w.idle(3);
     assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (620.0, Some(320.0)));
+}
+
+/// Dragged past the room the pane fills it, however long the steps are and wherever they land: one that crosses the room
+/// is not lost. Hidden, it gives back all it has grown by.
+#[test]
+fn a_drag_past_the_room_fills_it() {
+    for (own, base) in [(360.0, 814.0), (700.0, 814.0), (900.0, 900.0)] {
+        for step in [600.0, 50.0, 10.0, 7.0] {
+            let mut w = alone(Edge::Right, own);
+            toggle(&mut w, C);
+            drag_in_steps(&mut w, C, -600.0, step);
+            assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (1114.0, Some(base)), "{own} in steps of {step}");
+            toggle(&mut w, C);
+            assert_eq!(rect(&w, C).width(), base, "{own} in steps of {step}: hidden");
+        }
+    }
+    // One that is wider than the room by itself, narrower to the room at once: the size itself.
+    let mut w = alone(Edge::Right, 1200.0);
+    toggle(&mut w, C);
+    drag_in_steps(&mut w, C, 86.0, 600.0);
+    assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (1114.0, Some(1114.0)));
 }
 
 /// The pane grows only where the panel then shows, and the toggle is on just there: the window's border and a tab strip's

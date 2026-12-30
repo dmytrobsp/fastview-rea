@@ -265,17 +265,17 @@ impl Growth {
 
     /// The base after a drag of the divider that gives the group `size` in all; it was `base`. Below the room it is the
     /// size less the whole growth, so that [`Self::total`] shows that size again; a group pulled narrower stops where the
-    /// plane has its least width beside the panel. At the room the divider of a group that has grown stops, and the base
-    /// stays what it was: a size with a growth in it is never the base. A group wider than the room by itself has not
-    /// grown: it is dragged as any other.
+    /// plane has its least width beside the panel. At the room the divider of a group that has grown stops, a drag past it
+    /// too: the base stays what it was when it fills the room already, else it is the least that does; a size with a
+    /// growth in it is never the base. A group wider than the room by itself has not grown: it is dragged as any other.
     pub fn dragged(&self, size: f32, base: f32) -> f32 {
         if self.want == 0.0 {
             return size;
         }
-        if base > self.room && size > self.room {
-            return size;
+        if size >= self.room {
+            return if base > self.room { size } else { base.max(self.room - self.want) };
         }
-        if size >= self.room || size == self.total(base) {
+        if size == self.total(base) {
             return base;
         }
         let least = self.least.min(self.room - self.want).min(base);
