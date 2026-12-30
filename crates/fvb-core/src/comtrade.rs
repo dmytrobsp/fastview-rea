@@ -743,9 +743,8 @@ pub fn stamp_date_text(date: &str, rev_year: i32) -> Option<String> {
 /// first sample. The start date (as [`stamp_date_text`], "" when it does
 /// not parse) + " " + the raw start time is cut at its first `.`; the left
 /// part is parsed as an OLE date (`VarDateFromStr`, user locale — taken as
-/// ru-RU / uk-UA: day first) and the first three characters after the `.`
-/// are `_wtoi`-ed and **added to the µs offset** (a long-standing quirk: the
-/// start's milliseconds count as microseconds). Whole seconds of that sum
+/// ru-RU / uk-UA: day first) and the digits after the `.`, to the
+/// microsecond, are added to the offset. Whole seconds of that sum
 /// move the date; it is printed as `VarBstrFromDate` does (`dd.MM.yyyy
 /// H:mm:ss`, the date alone at midnight, the time alone on day 0) + "." +
 /// `%03d` of the sum's milliseconds (truncated). `None` when the date does
@@ -754,7 +753,8 @@ pub fn moment_time_text(stamps: &Stamps, rev_year: i32, dt_us: i64) -> Option<St
     let s = format!("{} {}", stamp_date_text(&stamps.start_date, rev_year).unwrap_or_default(), stamps.start_time);
     let (left, right) = s.split_once('.').unwrap_or((&s, ""));
     let (mut day, tod) = ole_date(left)?;
-    let total = wtoi(&right.chars().take(3).collect::<String>()) + dt_us;
+    let digits: String = right.chars().take_while(char::is_ascii_digit).take(6).collect();
+    let total = wtoi(&format!("{digits:0<6}")) + dt_us;
     let mut secs = tod + total / 1_000_000;
     day += secs.div_euclid(86400);
     secs = secs.rem_euclid(86400);
@@ -935,13 +935,17 @@ mod stamp_seconds_tests {
         let st = |date: &str, time: &str| super::Stamps { start_date: date.into(), start_time: time.into(), ..Default::default() };
         let t = |s: &super::Stamps, us| super::moment_time_text(s, 1999, us);
         let s = st("04/19/2023", "16:52:11.614000");
-        // The start's milliseconds are added as microseconds: they vanish.
-        assert_eq!(t(&s, 0).as_deref(), Some("19.04.2023 16:52:11.000"));
-        assert_eq!(t(&s, 200_500).as_deref(), Some("19.04.2023 16:52:11.201"));
-        assert_eq!(t(&s, 49_000_000).as_deref(), Some("19.04.2023 16:53:00.000"));
+        assert_eq!(t(&s, 0).as_deref(), Some("19.04.2023 16:52:11.614"));
+        assert_eq!(t(&s, 200_500).as_deref(), Some("19.04.2023 16:52:11.814"));
+        assert_eq!(t(&s, 386_000).as_deref(), Some("19.04.2023 16:52:12.000"));
+        assert_eq!(t(&s, 49_000_000).as_deref(), Some("19.04.2023 16:53:00.614"));
+        // Fewer digits, more, none.
+        assert_eq!(t(&st("04/19/2023", "16:52:11.6"), 5_000).as_deref(), Some("19.04.2023 16:52:11.605"));
+        assert_eq!(t(&st("04/19/2023", "16:52:11.614000999"), 0).as_deref(), Some("19.04.2023 16:52:11.614"));
+        assert_eq!(t(&st("04/19/2023", "16:52:11"), 7_000).as_deref(), Some("19.04.2023 16:52:11.007"));
         // Midnight prints the date alone; no date prints the time alone.
         assert_eq!(t(&st("01/01/2024", "00:00:00.000000"), 30_000).as_deref(), Some("01.01.2024.030"));
-        assert_eq!(t(&st("", "09:05:03.5"), 0).as_deref(), Some("9:05:03.000"));
+        assert_eq!(t(&st("", "09:05:03.5"), 0).as_deref(), Some("9:05:03.500"));
         assert_eq!(t(&st("04/19/2023", "25:00:00.0"), 0), None);
         assert_eq!(t(&st("", ""), 0), None);
     }

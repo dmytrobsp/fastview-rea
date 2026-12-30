@@ -230,6 +230,10 @@ fn the_start_moves_with_the_first_sample_and_the_trigger_stays() {
         assert_eq!(d.osc.stamps.start_time == own.stamps.start_time, offset >= 0.0, "{what}");
         (d.time_unit, d.main_cursor, d.v_shown[0]) = (TimeUnit::Absolute, i, true);
         assert_eq!(app.cursor_status().unwrap()[0].value, "10:20:30.560", "{what}: the status bar");
+        // The time a time mark there names.
+        let d = app.active_doc().unwrap();
+        let mark = |d: &Doc, i: usize| fvb_core::comtrade::moment_time_text(&d.osc.stamps, 1999, crate::oscgeom::micros(d.osc.time[i] - d.osc.time[0]));
+        assert_eq!(mark(d, i).as_deref(), Some("04.03.2024 10:20:30.560"), "{what}: a mark");
         // The file: both stamps, and what they read back as.
         let d = app.active_doc().unwrap();
         let (cfg, dat) = fvb_core::comtrade::write(&d.osc, Encoding::Cp1251);
