@@ -199,3 +199,20 @@ fn settings_loaded_bring_the_keys_but_the_visors() {
     assert!(!d.chans[0].primary && d.group_of(ChanKey::Analog(3)).is_none());
     assert_eq!(d.osc.freq_sel, 1);
 }
+
+/// A formula over a formula channel that is shown inverted, or without its DC part, reads it so: after the opening too.
+#[test]
+fn a_formula_over_an_inverted_formula_channel_keeps_its_values() {
+    for (invert, no_dc) in [(true, false), (false, true), (true, true)] {
+        let mut was = Vec::new();
+        let (_dir, app) = reopened(|app| {
+            app.append_computed(&[("F".into(), "Ua*2+3".into()), ("G".into(), "F*1".into()), ("H".into(), "G+F".into())]).unwrap();
+            let d = &mut app.docs[0];
+            (d.computed[0].invert, d.computed[0].remove_dc) = (invert, no_dc);
+            assert!(d.recompute_with_batch().is_none());
+            was = d.computed.iter().map(|c| c.samples.clone()).collect();
+        });
+        let now: Vec<Vec<f64>> = app.docs[0].computed.iter().map(|c| c.samples.clone()).collect();
+        assert_eq!(now, was, "inverted {invert}, without DC {no_dc}");
+    }
+}

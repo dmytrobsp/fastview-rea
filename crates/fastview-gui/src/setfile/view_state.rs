@@ -135,7 +135,11 @@ impl Doc {
     /// definitions, when they had to be evaluated again.
     pub(super) fn read_view_state_late(&mut self, late: &LateState, used: i32) -> Option<String> {
         self.choose_correction(late);
-        let failed = if late.correction.is_some() && self.osc.freq_sel != used { self.recompute_with_batch() } else { None };
+        // A formula reads another formula's channel as it is shown, inverted or without its DC part, and that has been read
+        // only after the formulas were evaluated.
+        let formulas = || self.computed.iter().filter(|c| super::is_formula(c));
+        let shown = formulas().count() > 1 && formulas().any(|c| c.invert || c.remove_dc);
+        let failed = if shown || late.correction.is_some() && self.osc.freq_sel != used { self.recompute_with_batch() } else { None };
         if self.set.tree.section("View").is_some_and(|v| v.attrs.contains_key(GROUPS)) {
             self.read_groups();
         }
