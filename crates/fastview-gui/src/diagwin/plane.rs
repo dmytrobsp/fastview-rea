@@ -265,11 +265,23 @@ fn locus_runs(f: &PlaneFrame, l: &Locus, diff: bool) -> Vec<Vec<Pos2>> {
     l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| !r.is_empty()).map(|r| r.iter().map(at).collect()).collect()
 }
 
+/// What the corner of a plane's list of names goes by.
+#[derive(Clone, PartialEq)]
+struct CornerNeed {
+    /// The record, by its serial.
+    doc: Option<u64>,
+    size: Vec2,
+    /// The zoom, the pans and the scale a zoom rectangle left.
+    view: (f64, (i32, i32), Option<crate::diagram::Fit>),
+    names: Vec<String>,
+    /// Only the part between the visors shows.
+    between: bool,
+}
+
 /// The corner of a plane's list of names, kept from pass to pass.
 #[derive(Clone)]
 struct KeptCorner {
-    /// What it goes by: the record, the plane's size, its view, the names, and whether only the part between the visors shows.
-    need: (Option<u64>, Vec2, (f64, i32, i32, Option<crate::diagram::Fit>), Vec<String>, bool),
+    need: CornerNeed,
     /// Where the curves were when it was looked at last: the visors' samples and the scales.
     curves: ((usize, usize), [Option<f64>; 2]),
     corner: usize,
@@ -588,7 +600,7 @@ impl App {
             return None;
         }
         let v = self.insts[p].view;
-        let need = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
+        let need = CornerNeed { doc: self.active_doc().map(|d| d.serial), size: plot.size(), view: (v.z, (v.ox, v.oy), v.fit), names: names.iter().map(|n| n.1.clone()).collect(), between: self.plane_opts(p).0 };
         let (id, curves) = (corner_id(self.insts[p].uid), (self.shown(p).map_or((0, 0), |sh| sh.k), f.sc.ppu));
         let kept = ctx.data(|d| d.get_temp::<KeptCorner>(id)).filter(|c| c.need == need);
         let moved = kept.as_ref().is_some_and(|c| c.curves != curves);
