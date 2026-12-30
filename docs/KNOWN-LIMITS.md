@@ -26,7 +26,16 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   file is counted alone: several large files opened together, or records already open, are not added up. For a large ASCII
   record the size is an estimate ([#563](https://github.com/dmytrobsp/fastview-rea/issues/563)).
 - **A merge of more than about 4 GiB is refused**, whatever the computer has: about four and a half million samples with 8
-  analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)).
+  analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)). A computed channel with an angle
+  counts as three channels in it.
+- **Save As of a long record** takes some seconds without showing its progress and holds several copies of the record in memory
+  ([#596](https://github.com/dmytrobsp/fastview-rea/issues/596)).
+- **Impedances in a new oscillogram.** Written as one channel, an impedance has its curve in the file and its formula in the `.set`:
+  without the `.set`, and in other programs, the circle diagram cannot show it rightly. In BINARY and ASCII files the curve of a
+  quotient with rare huge peaks is coarse; the diagrams stay exact, for they use the formula. Copied into another record such a
+  channel has no angle there ([#574](https://github.com/dmytrobsp/fastview-rea/issues/574)).
+- **Copies of channels in older versions.** CASTOR 0.10.1 and older do not show the copies a `.set` names, and a formula over a copy
+  gives their message about a wrong channel name ([#591](https://github.com/dmytrobsp/fastview-rea/issues/591)).
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
   ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
   other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
