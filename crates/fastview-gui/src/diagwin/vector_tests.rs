@@ -592,3 +592,27 @@ fn two_columns_of_names_stand_beside_the_scales() {
         }
     }
 }
+
+/// One text for one scale everywhere in the window: the tables' headers, the frame and the circles have the unit with a
+/// prefix, all the circles of a kind the one of the outermost value, and no more digits than without.
+#[test]
+fn a_scale_has_its_prefix_everywhere() {
+    let _g = crate::i18n::isolate();
+    let rings = |v: f64| ring_values(false, v).join(" ");
+    for (v, want) in [(65e3, "13 26 39 52 кВ"), (60.0, "12 24 36 48 В"), (150e3, "30 60 90 120 кВ"), (1500.0, "0.3 0.6 0.9 1.2 кВ"), (1100.0, "220 440 660 880 В"), (0.35, "70 140 210 280 мВ"), (67.5e3, "13.5 27 40.5 54 кВ")] {
+        assert_eq!(rings(v), want, "{v}");
+        let plain: Vec<String> = (1..RINGS).map(|k| fit_num(v * k as f64 / 5.0, v / 5.0)).collect();
+        let digits = |t: &str| t.chars().filter(char::is_ascii_digit).count();
+        assert!(ring_values(true, v).iter().zip(&plain).all(|(t, p)| digits(t) <= digits(p)), "{v}: {plain:?}");
+    }
+    assert_eq!([999.0, 1000.0, 1e6, 1e-3, 0.0].map(|v| scale_text(true, v)), ["I макс 999.0 А", "I макс 1.0 кА", "I макс 1.0 МА", "I макс 1.0 мА", "I макс 0.0 А"]);
+    for values in [true, false] {
+        let mut r = window(OWN, 3, 3);
+        r.app.insts[P].opts.vec_show_values = values;
+        r.app.docs[0].analysis.phasors.iter_mut().skip(3).flatten().for_each(|z| *z *= 1100.0);
+        for t in ["U макс 65.0 кВ", "I макс 4.0 А", "52 кВ", "39", "26", "13", "3.2 А", "2.4"] {
+            assert_eq!(r.texts().iter().filter(|q| q.0 == t).count(), 1, "values {values}: {t} in {:?}", r.texts());
+        }
+        assert!(!r.texts().iter().any(|t| t.0.contains("000")), "values {values}: {:?}", r.texts());
+    }
+}

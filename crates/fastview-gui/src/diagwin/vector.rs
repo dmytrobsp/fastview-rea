@@ -9,7 +9,7 @@ use crate::app::{App, PaneId};
 use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, Phasor, VectorReading};
 use crate::dpi::{font, s};
-use crate::i18n::{tr, tr_args};
+use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::text::{cut_in, font_w, mono_bold, mono_italic};
@@ -50,29 +50,42 @@ fn label_size(ctx: &egui::Context, look: &Look, radians: bool) -> Vec2 {
     vec2(side_labels(radians).iter().map(|(_, t)| font_w(ctx, t, &small)).fold(0.0, f32::max), look.label)
 }
 
-/// The scale of the currents or of the voltages: «I макс 5.0 А».
-fn scale_text(r: &VectorReading, current: bool) -> String {
-    let (name, unit, v) = if current { ("diag-header-imax", "diag-header-amps", r.i_scale) } else { ("diag-header-umax", "diag-header-volts", r.u_scale) };
-    format!("{} {}", tr(name), tr_args(unit, &[("value", fvb_core::views::vector_header_value(v).into())]))
+/// The scale of the currents or of the voltages.
+fn scale_of(r: &VectorReading, current: bool) -> f64 {
+    if current { r.i_scale } else { r.u_scale }
 }
 
-/// The scale as the frame has it, its unit with a prefix as the values in the tables: «U макс 150.0 кВ».
-fn framed_scale(current: bool, v: f64) -> String {
+/// The scale `v` of the currents or of the voltages, in its table's header and in the frame, its unit with a prefix as the
+/// values in the tables: «U макс 150.0 кВ».
+fn scale_text(current: bool, v: f64) -> String {
     let (name, unit) = if current { ("diag-header-imax", "A") } else { ("diag-header-umax", "V") };
-    // (A scale has two digits, and with its prefix it is 1 at least.)
-    let (v, unit) = fvb_core::views::si_scaled(v, unit, &tr);
+    // (A scale has two digits. A hair more than it is: 1000 is 1 with the next prefix, so before it are three digits at most.)
+    let (v, unit) = fvb_core::views::si_scaled(v * (1.0 + 1e-9), unit, &tr);
     format!("{} {v:.1} {unit}", tr(name))
+}
+
+/// The values of the circles from 1 (the innermost) to [`RINGS`] − 1 at the scale `v`, all with the prefix that the outermost
+/// of them takes, which has the unit: 13, 26, 39, «52 кВ».
+fn ring_values(current: bool, v: f64) -> [String; RINGS - 1] {
+    let part = |k: usize| v * k as f64 / RINGS as f64;
+    let last = part(RINGS - 1);
+    let (shown, unit) = fvb_core::views::si_scaled(last, if current { "A" } else { "V" }, &tr);
+    let by = if last > 0.0 { shown / last } else { 1.0 };
+    std::array::from_fn(|k| {
+        let t = fit_num(part(k + 1) * by, part(1) * by);
+        if k + 2 == RINGS { format!("{t} {unit}") } else { t }
+    })
 }
 
 /// The scales of the groups shown, and the size of their frame in diagram `uid`. It does not follow a scale as a visor
 /// moves: it has room for the widest one, and else only grows while the record `doc` is active.
 fn scales(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> (Vec<String>, Option<Vec2>) {
     let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
-    let texts: Vec<String> = some.iter().map(|c| framed_scale(*c, if *c { r.i_scale } else { r.u_scale })).collect();
+    let texts: Vec<String> = some.iter().map(|c| scale_text(*c, scale_of(r, *c))).collect();
     let f = mono_italic(ctx, font(12.0));
     let widest = |texts: &mut dyn Iterator<Item = String>| texts.map(|t| font_w(ctx, &t, &f)).fold(0.0, f32::max);
     // The most digits, and the longest prefix.
-    let room = widest(&mut some.iter().flat_map(|c| [1000.0, 888.8e-6].map(|v| framed_scale(*c, v))));
+    let room = widest(&mut some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_text(*c, v))));
     let id = egui::Id::new(("fv_scales_w", uid));
     let was = ctx.data(|d| d.get_temp::<(Option<u64>, f32, f32)>(id)).filter(|w| (w.0, w.1) == (doc, room)).map_or(room, |w| w.2);
     let w = widest(&mut texts.iter().cloned()).max(was);
@@ -126,7 +139,7 @@ fn table_of(r: &VectorReading, current: bool) -> Table {
             cells: if r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
         })
         .collect();
-    Table { key, title: tr(title), of: None, scale: scale_text(r, current), cols, rows, numbered: false }
+    Table { key, title: tr(title), of: None, scale: scale_text(current, scale_of(r, current)), cols, rows, numbered: false }
 }
 
 /// A channel's sample: an arrow, dashed for a current.
@@ -174,17 +187,14 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
     // when every arrow is as long as the circle.
     if !r.dir_only {
         let f = FontId::monospace(look.scale);
-        let value = |scale: f64, unit: &str, k: usize| {
-            let t = fit_num(scale * k as f64 / RINGS as f64, scale / RINGS as f64);
-            if k + 1 == RINGS { format!("{t} {unit}") } else { t }
-        };
-        let rows: Vec<(f64, String, f32)> = [(false, r.u_scale, "unit-v", -1.0), (true, r.i_scale, "unit-a", 1.0)].into_iter().filter(|(cur, scale, ..)| *scale > 0.0 && r.phasors.iter().any(|p| p.is_current() == *cur)).map(|(_, scale, unit, side)| (scale, tr(unit), side)).collect();
-        let widths: Vec<f32> = (1..RINGS).map(|k| rows.iter().map(|(scale, unit, _)| font_w(ctx, &value(*scale, unit, k), &f)).fold(0.0, f32::max)).collect();
+        let some = [(false, -1.0), (true, 1.0)].into_iter().filter(|(cur, _)| scale_of(r, *cur) > 0.0 && r.phasors.iter().any(|p| p.is_current() == *cur));
+        let rows: Vec<([String; RINGS - 1], f32)> = some.map(|(cur, side)| (ring_values(cur, scale_of(r, cur)), side)).collect();
+        let widths: Vec<f32> = (1..RINGS).map(|k| rows.iter().map(|(values, _)| font_w(ctx, &values[k - 1], &f)).fold(0.0, f32::max)).collect();
         if !rows.is_empty() {
             for k in labelled(&widths, radius / RINGS as f32) {
                 let x = c.x - radius * k as f32 / RINGS as f32 + s(2.0);
-                for (scale, unit, side) in &rows {
-                    let g = p.layout_no_wrap(value(*scale, unit, k), f.clone(), theme::MUTED);
+                for (values, side) in &rows {
+                    let g = p.layout_no_wrap(values[k - 1].clone(), f.clone(), theme::MUTED);
                     let at = Rect::from_center_size(pos2(x + g.size().x / 2.0, c.y + side * s(if look.wide { 8.0 } else { 7.5 })), vec2(g.size().x, look.scale));
                     p.rect_filled(at.expand2(vec2(1.0, 0.0)), 0.0, theme::WINDOW);
                     p.galley(at.center() - g.size() / 2.0, g, theme::MUTED);
