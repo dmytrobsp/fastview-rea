@@ -1,7 +1,9 @@
-//! «Об’єднати» keeps every sample of the records it is made from (#578).
+//! «Об’єднати» keeps every sample and every moment in time: the samples of the records it is made from (#578), the
+//! absolute time and the time from the trigger (#576).
 
 use super::{has_pending_paste, PENDING};
-use crate::app::{App, ChanKey, Doc};
+use crate::app::{App, ChanKey, Doc, TimeUnit};
+use crate::timeaxis::AxisZero;
 use fvb_core::comtrade::{Encoding, Oscillogram};
 
 /// The value of sample `k` of the record `tag`: another one for each sample.
@@ -194,6 +196,76 @@ fn a_higher_rate_keeps_every_sample_too() {
         let i = d.osc.time.iter().position(|s| (s - at).abs() < 1.1e-6).unwrap_or_else(|| panic!("no sample at {at} s"));
         assert_eq!(d.osc.analog[0].samples[i], code(1, k), "own sample {k}");
     }
+}
+
+/// The sample of the own record that was `k` before the merge, by its value.
+fn own_at(d: &Doc, k: usize) -> usize {
+    d.osc.analog[0].samples.iter().position(|&v| v == code(1, k)).unwrap()
+}
+
+/// The time of day of sample `i`, s, and its time after the trigger, µs.
+fn moments(d: &Doc, i: usize) -> (f64, f64) {
+    let after = d.osc.time[i] - d.osc.time[0];
+    (fvb_core::comtrade::time_of_day(&d.osc.stamps.start_time) + after, (after * 1e6).round() - d.trigger_us().expect("the trigger is in the record"))
+}
+
+/// The trigger at 50 ms, a fault at 60 ms, a pasted record 20 ms earlier (and others): the fault stays 10 ms after the
+/// trigger and at its time of day, on the added axis, in the status bar, in the file; undo and redo bring the start back.
+#[test]
+fn the_start_moves_with_the_first_sample_and_the_trigger_stays() {
+    for (rate, offset) in [(1000, -0.02), (1000, -0.0333), (1200, -0.02), (2000, -0.02), (2000, -0.0333), (1000, 0.02), (1000, 0.0)] {
+        let what = format!("{rate} Hz, {offset} s");
+        let own = even(1, 1000, 400);
+        let mut app = pasted(own.clone(), even(2, rate, 400), offset);
+        app.merge_records();
+        let d = app.active_doc_mut().unwrap();
+        let id = d.add_axis("t", TimeUnit::Milli, AxisZero::Trigger, false);
+        let i = own_at(d, 60);
+        let (day, after) = moments(d, i);
+        assert!((day - (10.0 * 3600.0 + 20.0 * 60.0 + 30.56)).abs() * 1e6 <= 1.0, "{what}: the fault at {day} s of the day");
+        assert!((after - 10_000.0).abs() <= 1.0, "{what}: the fault {after} µs after the trigger");
+        let zero = d.axis_origin(d.axis(id).unwrap()).unwrap();
+        assert_eq!(zero.us, d.trigger_us().unwrap(), "{what}");
+        assert_eq!(d.osc.stamps.trigger_time, own.stamps.trigger_time, "{what}");
+        assert_eq!(d.osc.stamps.start_time == own.stamps.start_time, offset >= 0.0, "{what}");
+        (d.time_unit, d.main_cursor, d.v_shown[0]) = (TimeUnit::Absolute, i, true);
+        assert_eq!(app.cursor_status().unwrap()[0].value, "10:20:30.560", "{what}: the status bar");
+        // The file: both stamps, and what they read back as.
+        let d = app.active_doc().unwrap();
+        let (cfg, dat) = fvb_core::comtrade::write(&d.osc, Encoding::Cp1251);
+        let back = Doc::new(fvb_core::comtrade::parse(&String::from_utf8_lossy(&cfg), &dat).unwrap(), "c".into());
+        assert_eq!(back.osc.stamps, d.osc.stamps, "{what}");
+        let again = moments(&back, i);
+        assert!((again.0 - day).abs() < 2e-6 && (again.1 - after).abs() <= 1.0, "{what}: {again:?} read back, {day} {after} was");
+        // The axis' step, the merge and the paste.
+        let stamps = d.osc.stamps.clone();
+        for _ in 0..3 {
+            app.undo();
+        }
+        assert_eq!(app.active_doc().unwrap().osc.stamps, own.stamps, "{what}: undone");
+        for _ in 0..3 {
+            app.redo();
+        }
+        assert_eq!(app.active_doc().unwrap().osc.stamps, stamps, "{what}: redone");
+    }
+}
+
+/// Over a midnight, a new year; without stamps. A second merge by the start times starts from the moved one.
+#[test]
+fn the_start_crosses_a_day_and_a_year() {
+    for (start, trigger, date, time) in [
+        ("04/03/2024,00:00:00.010000", "04/03/2024,00:00:00.060000", "03/03/2024", "23:59:59.990000"),
+        ("01/01/2024,00:00:00.000000", "01/01/2024,00:00:00.050000", "31/12/2023", "23:59:59.980000"),
+    ] {
+        let app = merged(even_at(1, 1000, 400, start, trigger), even(2, 1000, 400), -0.02);
+        let d = app.active_doc().unwrap();
+        assert_eq!((d.osc.stamps.start_date.as_str(), d.osc.stamps.start_time.as_str()), (date, time));
+        assert_eq!(moments(d, own_at(d, 60)).1, 10_000.0, "{start}");
+        assert_eq!(super::doc_start(d), fvb_core::comtrade::stamp_seconds(date, time, 1999));
+    }
+    let app = merged(even_at(1, 1000, 400, ",", ","), even(2, 1000, 400), -0.02);
+    let d = app.active_doc().unwrap();
+    assert_eq!((d.osc.stamps.start_date.as_str(), d.osc.stamps.start_time.as_str(), d.trigger_us()), ("", "", None));
 }
 
 /// What is read from the record's own channels does not change where its samples do not.

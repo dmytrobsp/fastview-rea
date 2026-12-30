@@ -13,6 +13,7 @@ mod cfg;
 mod dat;
 mod encoding;
 mod size;
+mod startback;
 mod write;
 
 pub use cff::{parse_cff, parse_cff_progress, write_cff, write_cff_numbered, CffRevisionError, CffSections};

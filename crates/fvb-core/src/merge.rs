@@ -671,6 +671,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
             .collect();
     }
     drop(grid);
+    out.move_start_back(front);
     let mut merged = Merged { osc: out, front, own_rate, shift };
     if base.trigger_sample > 0 {
         merged.osc.trigger_sample = merged.place(&base.time, base.trigger_sample);
