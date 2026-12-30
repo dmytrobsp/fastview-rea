@@ -312,6 +312,14 @@ impl PlaneView {
         sc
     }
 
+    /// This view at `by` times the units per cell `upc` it has in its window, about the same middle, in the exact scale a
+    /// zoom rectangle's view has ([`Fit`]): the copied picture's.
+    pub fn at_scale(&self, upc: [f64; 2], by: f64) -> PlaneView {
+        let (whole, sub) = split(self.origin_cells().map(|v| v / by));
+        let mag = self.fit.map_or(self.z, |f| f.mag) / by;
+        PlaneView { ox: whole[0], oy: whole[1], thumb: [None; 2], fit: Some(Fit { upc: upc.map(|u| u * by), mag, sub }), ..*self }
+    }
+
     /// The origin's offset from the plot's centre in cells, x right and y down: the pans and what a zoom rectangle
     /// added below a cell.
     pub fn origin_cells(&self) -> [f64; 2] {

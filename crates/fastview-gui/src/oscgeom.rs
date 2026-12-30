@@ -411,6 +411,15 @@ pub fn tick_pitch() -> f32 {
     25.0 * crate::dpi::kz()
 }
 
+/// The length of the `i`-th tick from a labelled one: 10 / 5 / 7 / 5 at 100 %.
+pub fn tick_len(i: i64) -> f32 {
+    crate::dpi::zs(match i.rem_euclid(4) {
+        0 => 10.0,
+        2 => 7.0,
+        _ => 5.0,
+    })
+}
+
 /// Ticks every [`tick_pitch`] pixels from the stats panel edge: length 10 / 5 / 7 / 5, a
 /// label on every `label_stride()`-th.
 pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
@@ -421,11 +430,7 @@ pub fn ruler_ticks(left: f32, width: f32) -> Vec<Tick> {
         .map(|i| Tick {
             i,
             x: left + (pitch * i as f32).round(),
-            len: match i % 4 {
-                0 => crate::dpi::zs(10.0),
-                2 => crate::dpi::zs(7.0),
-                _ => crate::dpi::zs(5.0),
-            },
+            len: tick_len(i as i64),
             labelled: i % stride == 0,
         })
         .collect()

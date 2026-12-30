@@ -37,12 +37,12 @@ impl Read {
 }
 
 impl Doc {
-    /// Whether channel `k` is one of the discrete ones.
+    /// Whether channel `k` is one of the discrete ones (an added time axis is no channel).
     fn discrete(&self, k: ChanKey) -> bool {
         match k {
             ChanKey::Digital(_) => true,
             ChanKey::Computed(j) => self.pending_digital(j),
-            ChanKey::Analog(_) => false,
+            ChanKey::Analog(_) | ChanKey::Axis(_) => false,
         }
     }
 
@@ -62,7 +62,7 @@ impl Doc {
                 }
                 (c.mode, &c.raw, c.own_rate)
             }
-            ChanKey::Digital(_) => return None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => return None,
         };
         if mode != ValueMode::Instant {
             return Some(Sort::Value);
@@ -79,9 +79,9 @@ impl Doc {
     /// Ctrl+A, or with `alike` Ctrl+Shift+A.
     pub fn select_like(&mut self, alike: bool) {
         // The visible channels, lane by lane.
-        let lanes: Vec<Vec<ChanKey>> = crate::lanes::lane_layout(self).into_iter().map(|r| if r.members.is_empty() { vec![r.key] } else { r.members }).collect();
-        // The kind selected; of two, the anchor's.
-        let kinds: BTreeSet<bool> = self.selection.iter().map(|&k| self.discrete(k)).collect();
+        let lanes: Vec<Vec<ChanKey>> = crate::lanes::lane_layout(self).into_iter().filter(|r| r.key.is_channel()).map(|r| if r.members.is_empty() { vec![r.key] } else { r.members }).collect();
+        // The kind selected; of two, the anchor's. A selected time axis is of none.
+        let kinds: BTreeSet<bool> = self.selection.iter().filter(|k| k.is_channel()).map(|&k| self.discrete(k)).collect();
         let discrete = match kinds.len() {
             2 => self.sel_anchor.is_some_and(|a| self.discrete(a)),
             _ => kinds.contains(&true),

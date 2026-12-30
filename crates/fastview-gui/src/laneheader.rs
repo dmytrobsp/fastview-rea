@@ -527,7 +527,7 @@ fn member_on(doc: &Doc, k: ChanKey, t: Marker) -> bool {
         (ChanKey::Computed(j), Marker::Dc) => doc.computed[j].remove_dc,
         (ChanKey::Computed(j), Marker::Invert) => doc.computed[j].invert,
         (ChanKey::Computed(j), Marker::Rms) => doc.computed[j].mode == ValueMode::Rms,
-        (ChanKey::Digital(_), _) => false,
+        (ChanKey::Digital(_) | ChanKey::Axis(_), _) => false,
     }
 }
 

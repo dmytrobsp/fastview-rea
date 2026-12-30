@@ -205,7 +205,7 @@ function, not the `DIGITAL_H` / `top + 10` constants.
 
 ### 3.3 The extra time axis (45)
 
-Not built now (a later issue); no row is shown.
+Built in 0.11.0 (#357): [2026-12-29-diagram-windows.md](2026-12-29-diagram-windows.md), §6.
 
 ### 3.4 Time ruler
 

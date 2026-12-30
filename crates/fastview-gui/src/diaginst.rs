@@ -132,7 +132,7 @@ pub fn nth_of_name(d: &Doc, key: crate::app::ChanKey) -> Option<(&str, usize)> {
     let at = match key {
         ChanKey::Analog(i) => i,
         ChanKey::Computed(j) => d.osc.analog.len() + j,
-        ChanKey::Digital(_) => return None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => return None,
     };
     let names = || d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.computed.iter().map(|c| c.name.as_str()));
     let name = names().nth(at)?;
@@ -602,7 +602,7 @@ impl App {
                 let name = match k {
                     crate::app::ChanKey::Analog(i) => d.osc.analog[i].id.clone(),
                     crate::app::ChanKey::Computed(j) => d.computed[j].name.clone(),
-                    crate::app::ChanKey::Digital(_) => return None,
+                    crate::app::ChanKey::Digital(_) | crate::app::ChanKey::Axis(_) => return None,
                 };
                 Some((name, crate::chandlg::refresh_keeps(d, k)))
             })

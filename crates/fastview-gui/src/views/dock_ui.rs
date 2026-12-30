@@ -1449,7 +1449,7 @@ impl App {
         let over = pos.filter(|p| rect.contains(*p) && !ctx.layer_id_at(*p).is_some_and(|l| l != ui.layer_id() && is_pane_window_layer(l, &panes)) && !self.over_outside(ctx, *p));
         let Some(_) = over else { return };
         // Another record's channel numbers mean nothing here (#74).
-        let mine = self.active_doc().is_some_and(|d| d.serial == drag.doc);
+        let mine = drag.has_channels() && self.active_doc().is_some_and(|d| d.serial == drag.doc);
         self.drag_cursor = Some(if mine { crate::lanes::MOVE_DROP_CURSOR } else { egui::CursorIcon::NoDrop });
         if !released || !mine {
             return;
@@ -1473,7 +1473,7 @@ impl App {
             let name = |k: ChanKey| match k {
                 ChanKey::Analog(i) => Some(d.osc.analog[i].id.clone()),
                 ChanKey::Computed(j) => Some(d.computed[j].name.clone()),
-                ChanKey::Digital(_) => None,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => None,
             };
             let names: Vec<String> = keys.iter().filter(|&&k| drop_takes(d, k, pane.kind)).filter_map(|&k| name(k)).collect();
             if let Some(c) = self.choice_mut(pane) {
@@ -1498,7 +1498,7 @@ impl App {
                     let c = &mut d.computed[j];
                     [&mut c.on_freq, &mut c.on_vector, &mut c.on_circle]
                 }
-                ChanKey::Digital(_) => continue,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => continue,
             };
             let flag = match pane.kind {
                 Pane::Frequency => freq,

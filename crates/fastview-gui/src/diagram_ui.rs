@@ -230,8 +230,9 @@ impl PlaneFrame {
         let ps = print_s().unwrap_or(1.0);
         let mut sc = view.scale(w, h, max, ps);
         // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
-        // past it on purpose (#424; the plot is clipped to the grid), and not on a page, which shows what its window does.
-        if matches!(layout, PlaneLayout::Window) && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
+        // past it on purpose (#424; the plot is clipped to the grid), not at z = 1, whatever a very large plane makes of
+        // it, and not on a page, which shows what its window does.
+        if matches!(layout, PlaneLayout::Window) && view.z > 1.0 && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
             view.whole(1.0);
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
@@ -565,7 +566,7 @@ pub(crate) struct DiagChan {
 fn doc_chans(d: &Doc) -> Vec<DChan> {
     d.kind0_order()
         .into_iter()
-        .map(|k| match k {
+        .filter_map(|k| Some(match k {
             // The canonical unit, none in ADC mode.
             crate::app::ChanKey::Analog(i) | crate::app::ChanKey::Digital(i) => {
                 let c = &d.osc.analog[i];
@@ -585,7 +586,8 @@ fn doc_chans(d: &Doc) -> Vec<DChan> {
                     pending: d.pending_of(j).is_some(),
                 }
             }
-        })
+            crate::app::ChanKey::Axis(_) => return None,
+        }))
         .collect()
 }
 
@@ -1799,10 +1801,8 @@ impl App {
 
     /// The characteristics of plane `pane` over its plot.
     pub(crate) fn paint_plane_chars(&self, clip: &egui::Painter, pane: PaneId, f: &PlaneFrame, content: &PlaneContent) {
-        // Characteristics, last first so the first ends on top,
-        // only while their extent stays under 800 px (always in a view a zoom rectangle left and on a page: they are
-        // clipped, #424).
-        let Some(ppu) = f.sc.ppu[0].filter(|ppu| f.fitted || matches!(f.layout, PlaneLayout::Page { .. }) || f.ext.char_max * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) else { return };
+        // Characteristics, last first so the first ends on top, clipped to the plot whatever they reach (#424).
+        let Some(ppu) = f.sc.ppu[0] else { return };
         // The world box the plot shows, as `char_view` measures it.
         let wbox = f.world_box(ppu);
         for d in content.draws.iter().rev() {
@@ -1989,9 +1989,17 @@ impl App {
             view.keep_quadrant(rect.width() as i32, rect.height() as i32);
             return view;
         }
+        // A copied picture of a zoomed plane has the window's units per cell and so shows all the window does and more
+        // round it; where its grid is the smaller one, as many more units a cell as that takes.
+        let live = self.insts[pane].geom.and_then(|g| g.map);
+        if let (true, Some(m)) = (print_s().is_none() && view.z > 1.0, live) {
+            let sc = view.scale(rect.width() as i32, rect.height() as i32, max, 1.0);
+            let of = |window: f32, half: i32| f64::from(window / (2.0 * sc.cell_pt)) / f64::from(half.max(1));
+            return view.at_scale(m.upc, of(m.frame.width(), sc.half_cells.0).max(of(m.frame.height(), sc.half_cells.1)).max(1.0));
+        }
         let k = dg::zoom_scale(max);
         let page = view.scale(rect.width() as i32, rect.height() as i32, max, print_s().unwrap_or(1.0)).upc[k];
-        let window = self.insts[pane].geom.and_then(|g| g.map).map_or(0.0, |m| m.upc[k]);
+        let window = live.map_or(0.0, |m| m.upc[k]);
         if view.fit.is_none() && page > 0.0 && window > 0.0 {
             let to = |o: i32| (f64::from(o) * window / page).round() as i32;
             (view.ox, view.oy) = (to(view.ox), to(view.oy));
@@ -2802,6 +2810,7 @@ impl FreqChan<'_> {
             .find(|c| match key {
                 ChanKey::Computed(j) => c.computed == Some(j),
                 ChanKey::Analog(i) | ChanKey::Digital(i) => c.analog == Some(i),
+                ChanKey::Axis(_) => false,
             })
             .map(|c| c.shown.clone())
             .unwrap_or_default();

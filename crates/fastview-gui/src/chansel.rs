@@ -13,7 +13,7 @@ pub enum SelClick {
     Plain,
     /// Left button + Ctrl: toggle this channel, keep the others.
     Ctrl,
-    /// Left button + Shift: select the range anchor..this in row order.
+    /// Left button + Shift: select the range anchor..this in row order (without an anchor among the rows, only this one).
     Shift,
     /// Left button + Ctrl + Shift: add that range, keeping the others
     /// (the deselect-all is skipped while Ctrl is held).
@@ -34,6 +34,7 @@ pub fn select_click(
     if !matches!(how, SelClick::Right | SelClick::Ctrl | SelClick::CtrlShift) {
         sel.clear();
     }
+    let at = |k: ChanKey| order.iter().position(|o| *o == k);
     match how {
         SelClick::Right => {
             if !sel.contains(&hit) {
@@ -42,13 +43,14 @@ pub fn select_click(
             }
         }
         SelClick::Shift | SelClick::CtrlShift => {
-            // No anchor yet: the cleared selection stays empty.
-            let Some(a) = *anchor else { return };
-            let (Some(ia), Some(ih)) = (order.iter().position(|k| *k == a), order.iter().position(|k| *k == hit)) else {
-                return;
-            };
-            for k in &order[ia.min(ih)..=ia.max(ih)] {
-                sel.insert(*k);
+            let Some(ih) = at(hit) else { return };
+            match anchor.and_then(at) {
+                Some(ia) => sel.extend(&order[ia.min(ih)..=ia.max(ih)]),
+                // No row to range from: the clicked one alone, and the next range starts there.
+                None => {
+                    sel.insert(hit);
+                    *anchor = Some(hit);
+                }
             }
         }
         SelClick::Plain | SelClick::Ctrl => {
@@ -90,6 +92,17 @@ pub enum ChanFlag {
 }
 
 impl Doc {
+    /// Whether any channel is selected (an added time axis is none).
+    pub fn channel_selected(&self) -> bool {
+        self.selection.iter().any(|k| k.is_channel())
+    }
+
+    /// Row `k` leaves the selection, as it is hidden or gone; a range starts from it no more either.
+    pub(crate) fn deselect(&mut self, k: ChanKey) {
+        self.selection.remove(&k);
+        self.sel_anchor = self.sel_anchor.filter(|a| *a != k);
+    }
+
     /// Selected analog channels, in index order.
     pub fn selected_analog(&self) -> Vec<usize> {
         self.selection
@@ -128,7 +141,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans.get(i)?.group,
             ChanKey::Computed(j) => self.computed.get(j)?.group,
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -136,7 +149,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans[i].group = g,
             ChanKey::Computed(j) => self.computed[j].group = g,
-            ChanKey::Digital(_) => {}
+            ChanKey::Digital(_) | ChanKey::Axis(_) => {}
         }
     }
 
@@ -341,7 +354,7 @@ impl Doc {
             .chain(self.selected_computed().into_iter().map(|j| self.computed[j].mode == m))
             .chain(self.selected_digital().into_iter().map(|i| self.dig(i).mode == m));
         let st = state_of(modes);
-        ItemState { enabled: !self.selection.is_empty(), checked: st.checked }
+        ItemState { enabled: self.channel_selected(), checked: st.checked }
     }
 
     pub fn set_mode_selected(&mut self, m: ValueMode) {
@@ -353,7 +366,7 @@ impl Doc {
                     self.computed[j].mode = m;
                     self.reflag_computed(j);
                 }
-                ChanKey::Digital(_) => {}
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
         }
         for i in self.selected_digital() {
@@ -371,9 +384,9 @@ impl Doc {
             match k {
                 ChanKey::Analog(i) => self.chans[i].visible = false,
                 ChanKey::Computed(j) => self.computed[j].visible = false,
-                ChanKey::Digital(_) => {}
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
-            self.selection.remove(&k);
+            self.deselect(k);
         }
     }
 
@@ -412,7 +425,7 @@ impl Doc {
             .filter(|&k| match k {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
-                ChanKey::Digital(_) => false,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => false,
             })
             .collect()
     }
@@ -421,7 +434,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.osc.analog[i].unit.trim(),
             ChanKey::Computed(j) => self.computed[j].unit.trim(),
-            ChanKey::Digital(_) => "",
+            ChanKey::Digital(_) | ChanKey::Axis(_) => "",
         }
     }
 
@@ -436,6 +449,8 @@ impl Doc {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
                 ChanKey::Digital(d) => self.digital_visible.get(d).copied().unwrap_or(true),
+                // A selected time axis takes no part.
+                ChanKey::Axis(_) => false,
             };
             if !visible {
                 continue;
@@ -459,7 +474,7 @@ impl Doc {
         let own = match k {
             ChanKey::Analog(i) => self.osc.analog[i].own_rate,
             ChanKey::Computed(j) => self.computed[j].own_rate,
-            ChanKey::Digital(_) => 0.0,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => 0.0,
         };
         if own != 0.0 {
             own
@@ -476,6 +491,7 @@ impl Doc {
             ChanKey::Analog(i) => self.osc.analog.get(i).map_or(0.0, |c| c.own_rate),
             ChanKey::Computed(j) => self.computed.get(j).map_or(0.0, |c| c.own_rate),
             ChanKey::Digital(i) => self.osc.digital.get(i).map_or(0.0, |c| c.own_rate),
+            ChanKey::Axis(_) => 0.0,
         };
         crate::oscgeom::lane_ratio(self.osc.int_rate_hz(), own)
     }
@@ -556,6 +572,7 @@ impl Doc {
             ChanKey::Analog(i) => i < self.chans.len(),
             ChanKey::Computed(j) => j < self.computed.len(),
             ChanKey::Digital(i) => i < self.osc.digital.len(),
+            ChanKey::Axis(_) => false,
         };
         if !exists || self.curve_color_of(k) == col {
             return;
@@ -564,6 +581,7 @@ impl Doc {
             ChanKey::Analog(i) => (self.chans[i].color, self.chans[i].custom_color) = (col, true),
             ChanKey::Computed(j) => (self.computed[j].color, self.computed[j].custom_color) = (col, true),
             ChanKey::Digital(i) => self.dig_mut(i).color = Some(col),
+            ChanKey::Axis(_) => {}
         }
     }
 
@@ -576,6 +594,7 @@ impl Doc {
                 let place = crate::chandlg::rows(self).iter().position(|&r| r == k);
                 place.map_or(eframe::egui::Color32::BLACK, crate::app::table_color)
             }),
+            ChanKey::Axis(_) => crate::app::NAME_COLOR,
         }
     }
 
@@ -639,6 +658,35 @@ mod tests {
         click(&mut sel, &mut anchor, Analog(0), SelClick::Plain);
         click(&mut sel, &mut anchor, Digital(0), SelClick::Shift);
         assert_eq!(sel, BTreeSet::from(ROWS));
+    }
+
+    /// Without a row to range from (none clicked yet, the anchor hidden since, or no longer a lane's first channel) Shift
+    /// selects the row clicked, as a plain click, and the next range starts there; Ctrl+Shift adds it. A time axis' row too.
+    #[test]
+    fn shift_click_without_an_anchor_selects_the_row_and_starts_the_range() {
+        let x = ChanKey::Axis(1);
+        let order = [Analog(0), Analog(1), x, Digital(0)];
+        let mut failed = Vec::new();
+        for none in [None, Some(Analog(2))] {
+            for hit in [Analog(1), x] {
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::Shift);
+                if (&sel, anchor) != (&BTreeSet::from([hit]), Some(hit)) {
+                    failed.push((SelClick::Shift, none, hit, sel.clone(), anchor));
+                }
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::CtrlShift);
+                if (&sel, anchor) != (&BTreeSet::from([Analog(0), hit]), Some(hit)) {
+                    failed.push((SelClick::CtrlShift, none, hit, sel.clone(), anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+        let (mut sel, mut anchor) = (BTreeSet::new(), None);
+        select_click(&mut sel, &mut anchor, &order, Analog(1), SelClick::Shift);
+        select_click(&mut sel, &mut anchor, &order, Digital(0), SelClick::Shift);
+        assert_eq!(sel, BTreeSet::from([Analog(1), x, Digital(0)]));
+        assert_eq!(anchor, Some(Analog(1)));
     }
 
     #[test]
@@ -772,13 +820,6 @@ mod tests {
         let before = d.chans[0].on_vector;
         d.toggle_flag_selected(ChanFlag::OnVector);
         assert_eq!(d.chans[0].on_vector, before, "a disabled item does nothing");
-    }
-
-    #[test]
-    fn shift_click_without_anchor_selects_nothing() {
-        let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), None);
-        click(&mut sel, &mut anchor, Analog(2), SelClick::Shift);
-        assert!(sel.is_empty());
     }
 
     #[test]
