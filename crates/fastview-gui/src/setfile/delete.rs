@@ -50,7 +50,7 @@ struct Removed {
     /// The places of the pasted lanes, by the channels they stood before, and of the added time axes.
     lanes: Vec<(u64, Option<ChanKey>)>,
     axes: Vec<(u32, AxisPlace)>,
-    /// The combined lanes a deleted channel was in: their members, and those's names as the group kept them.
+    /// The combined lanes a deleted channel was in: their members, and the members' names as the group kept them.
     groups: Vec<(Vec<Chan>, Vec<Vec<u8>>)>,
     levels: [Option<(Chan, HVizir)>; 2],
     comments: Vec<DroppedComment>,

@@ -101,7 +101,7 @@ fn all_of(app: &App) -> String {
     );
     let insts: Vec<_> = app.insts.iter().map(|(p, i)| format!("{p:?} {:?} {:?} {:?}", i.opts.vec_angle_ref, i.chosen, i.chans.get(&d.serial).map(|c| (&c.rx_pairs, &c.dif_pairs)))).collect();
     // The groups are told by who is in them: a combined lane made again has another number.
-    let of_doc = regex_group(&of_doc);
+    let of_doc = without_group_numbers(&of_doc);
     format!("{of_doc}\n{insts:?}")
 }
 
@@ -117,7 +117,7 @@ fn same(now: &str, was: &str) {
 }
 
 /// `group: Some(<n>)` without the number.
-fn regex_group(s: &str) -> String {
+fn without_group_numbers(s: &str) -> String {
     let mut parts = s.split("group: Some(");
     let first = parts.next().unwrap_or_default().to_string();
     parts.fold(first, |out, p| out + "group: Some(" + p.trim_start_matches(|c: char| c.is_ascii_digit()))
@@ -682,7 +682,7 @@ fn the_boxs_keys() {
         app.open_channels_dialog();
         app.ask_delete(0, &[Analog(0)]);
         let ctx = Context::default();
-        let mut frame = |app: &mut App, events| {
+        let frame = |app: &mut App, events| {
             let _ = ctx.run(RawInput { events, ..Default::default() }, |ctx| {
                 app.record_dialogs_ui(ctx);
                 app.delete_window(ctx);
