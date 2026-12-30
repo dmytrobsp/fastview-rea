@@ -9,6 +9,8 @@ pub(crate) const SHARE: f32 = 0.4;
 
 /// The share of a circle's area its names may cover.
 const CROWD: f32 = 2.0 / 3.0;
+/// The part of that share under which names that were left out come back ([`crowded`]).
+const BACK: f32 = 0.85;
 
 /// A name to place: the point it belongs to, the direction it stands off in (a unit vector: away from the centre) and
 /// its text's size.
@@ -48,7 +50,13 @@ pub(crate) fn place(names: &[Name], gap: f32, area: Rect, taken: &[Rect]) -> Vec
 /// Whether names of `sizes` may stand round a circle of `radius`: together they cover no more than [`CROWD`] of it. More
 /// would hide the arrows they name.
 pub(crate) fn fit(sizes: impl IntoIterator<Item = Vec2>, radius: f32) -> bool {
-    sizes.into_iter().map(|s| s.x * s.y).sum::<f32>() <= CROWD * std::f32::consts::PI * radius * radius
+    !crowded(sizes, radius, false)
+}
+
+/// Whether names of `sizes` are too many for a circle of `radius`, where something else takes their place: once it does
+/// (`was`) they need more room to come back, so that the two do not take turns at the limit.
+pub(crate) fn crowded(sizes: impl IntoIterator<Item = Vec2>, radius: f32, was: bool) -> bool {
+    sizes.into_iter().map(|s| s.x * s.y).sum::<f32>() > CROWD * if was { BACK } else { 1.0 } * std::f32::consts::PI * radius * radius
 }
 
 /// `r` moved into `area`; its left top corner wins when it is larger.
