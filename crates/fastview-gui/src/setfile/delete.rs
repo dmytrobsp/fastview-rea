@@ -2,7 +2,7 @@
 //! The undo step keeps what went, once, and where it was; the record itself is not copied.
 
 use super::{own_set::GoneChannel, DroppedComment, OwnGrid};
-use crate::app::{App, ChanKey, ChanView, Computed, DigFlags, Doc, HVizir, RawName, UndoStep};
+use crate::app::{App, ChanKey, ChanView, Computed, Def, DigFlags, Doc, HVizir, RawName, UndoStep};
 use crate::comments::CommentKind;
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
@@ -137,6 +137,12 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     refs.into_inner()
 }
 
+/// What the name `n`, in small letters as a formula asks for it, stands for: the first of just that name, else the first in
+/// any case ([`fvb_core::channels::OscChannels`]).
+fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
+    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n)).map(|x| &x.1)
+}
+
 /// The channel `k` once the channels `dead` have gone; `None`: it is one of them.
 fn after(dead: &BTreeSet<ChanKey>, k: ChanKey) -> Option<ChanKey> {
     let less = |f: fn(&ChanKey) -> Option<usize>, i: usize| i - dead.iter().filter_map(f).filter(|d| *d < i).count();
@@ -188,14 +194,19 @@ impl Doc {
         !dead.is_empty() && (own == 0 || own < self.osc.analog.len() + self.osc.digital.len())
     }
 
-    /// The names formulas know the channels by, in the order they are looked up, and the formula editor's rows that have no
-    /// channel.
+    /// The names formulas know the channels by, in the order they are looked up: the analog channels, the computed ones as
+    /// a batch has them ready, the discrete ones; then the formula editor's rows that have no channel.
     fn formula_names(&self) -> Vec<(String, Source)> {
-        let trimmed = |id: &String| id.trim_end_matches(' ').to_lowercase();
+        let trimmed = |id: &String| id.trim_end_matches(' ').to_string();
         let analog = self.osc.analog.iter().enumerate().map(|(i, a)| (trimmed(&a.id), Source::Chan(ChanKey::Analog(i))));
-        let computed = self.computed.iter().enumerate().flat_map(|(j, c)| std::iter::once(&c.name).chain(&c.key).map(move |n| (n.to_lowercase(), Source::Chan(ChanKey::Computed(j)))));
+        let valued = (0..self.computed.len()).filter(|&j| !super::is_formula(&self.computed[j]));
+        let formulas = self.definition_list().into_iter().filter_map(|d| if let Def::Chan(j) = d { Some(j) } else { None });
+        let computed = valued.chain(formulas).flat_map(|j| {
+            let c = &self.computed[j];
+            std::iter::once(&c.name).chain(&c.key).map(move |n| (n.clone(), Source::Chan(ChanKey::Computed(j))))
+        });
         let digital = self.osc.digital.iter().enumerate().map(|(i, c)| (trimmed(&c.id), Source::Chan(ChanKey::Digital(i))));
-        let rows = self.loose_defs.iter().enumerate().map(|(i, (n, _))| (n.to_lowercase(), Source::Row(i)));
+        let rows = self.loose_defs.iter().enumerate().map(|(i, (n, _))| (n.clone(), Source::Row(i)));
         analog.chain(computed).chain(digital).chain(rows).collect()
     }
 
@@ -203,8 +214,7 @@ impl Doc {
     /// of the formula editor that have no channel yet.
     pub fn dependents(&self, dead: &BTreeSet<ChanKey>) -> Dependents {
         let names = self.formula_names();
-        // Exactly, else in any case (the names come in small letters here: of two that differ in that only, both count).
-        let of = |formula: &str| -> Vec<Source> { formula_refs(formula).iter().flat_map(|r| names.iter().filter(move |(n, _)| n == r).map(|(_, s)| *s)).collect() };
+        let of = |formula: &str| -> Vec<Source> { formula_refs(formula).iter().filter_map(|r| found(&names, r).copied()).collect() };
         let formulas = self.computed.iter().enumerate().filter(|(_, c)| super::is_formula(c)).map(|(j, c)| (Source::Chan(ChanKey::Computed(j)), of(&c.formula)));
         let rows = self.loose_defs.iter().enumerate().map(|(i, (_, f))| (Source::Row(i), of(f)));
         let mut open: Vec<(Source, Vec<Source>)> = formulas.chain(rows).filter(|(s, _)| !matches!(s, Source::Chan(k) if dead.contains(k))).collect();

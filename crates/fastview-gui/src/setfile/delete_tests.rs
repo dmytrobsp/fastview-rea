@@ -807,3 +807,23 @@ fn a_save_after_a_merge_cuts_the_deletions_before_it() {
         }
     }
 }
+
+/// Of channels with one name a formula reads the first: only that one has channels computed from it.
+#[test]
+fn equal_names() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "ub*2".into())]).unwrap();
+    let d = &mut app.docs[0];
+    let over = |d: &Doc, k: ChanKey| d.dependents(&[k].into()).chans.len();
+    d.osc.analog[2].id = "Ub".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
+    // In small letters first: the name is asked for in them.
+    d.osc.analog[2].id = "ub".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (0, 1));
+    d.osc.analog[2].id = "UB".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
+    // A discrete channel comes after the computed ones.
+    d.osc.digital[0].id = "X".into();
+    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400], Color32::RED));
+    assert_eq!((over(d, Digital(0)), over(d, Computed(0))), (0, 1));
+}
