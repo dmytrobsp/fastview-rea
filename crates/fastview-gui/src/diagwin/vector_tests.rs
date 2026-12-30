@@ -552,3 +552,25 @@ fn the_scales_frame_keeps_its_width() {
         assert_eq!(frames(&mut r), wide, "it only grows");
     }
 }
+
+/// The names at the arrows keep off the frame of the scales, wherever an arrow points and whatever the window's size is.
+#[test]
+fn the_names_at_the_arrows_keep_off_the_scales() {
+    let _g = crate::i18n::isolate();
+    let long = "Струм лінії Л-1";
+    let mut r = rig(phasor_app(&[(long.into(), "A", 5.0, 0.0), ("IB".into(), "A", 5.0, 120.0), ("IC".into(), "A", 5.0, -120.0)]), P, PANE, true);
+    r.app.insts[P].opts.vec_show_values = false;
+    r.app.insts[P].opts.vec_angle_ref = None;
+    let mut near = 0;
+    for (w, h) in [(300, 300), (300, 260), (360, 300), (420, 300), (360, 420), (420, 420), (480, 420), (560, 420), (640, 560)] {
+        for deg in (5..=85).step_by(5) {
+            r.size = vec2(w as f32, h as f32);
+            r.app.docs[0].analysis.phasors[0].iter_mut().for_each(|z| *z = num_complex::Complex64::from_polar(5.0, -f64::from(deg).to_radians()));
+            let scales = frames(&mut r)[0];
+            let name = r.texts().into_iter().find(|t| long.starts_with(t.0.trim_end_matches('…')) && t.0.len() > 3).expect("the name").1;
+            assert!(!scales.intersects(name.shrink2(vec2(1.0, 3.0))), "{w}x{h} {deg}: {name:?} on {scales:?}");
+            near += usize::from(scales.expand(8.0).intersects(name));
+        }
+    }
+    assert!(near > 0, "none came near");
+}
