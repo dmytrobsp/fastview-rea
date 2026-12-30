@@ -229,6 +229,17 @@ struct Lane<'a> {
     t: &'a [f64],
     step: f64,
     shift: f64,
+    /// Whether some step of its is over twice the one beside it ([`rough`]): another rate, a pause. Looked for once, as
+    /// asking at every sample costs time.
+    rough: bool,
+}
+
+/// Whether some step of the times is over twice the one beside it.
+fn rough(t: &[f64]) -> bool {
+    t.windows(3).any(|w| {
+        let (a, b) = (w[1] - w[0], w[2] - w[1]);
+        a > 2.0 * b || b > 2.0 * a
+    })
 }
 
 impl Lane<'_> {
@@ -276,6 +287,7 @@ impl Lane<'_> {
 /// The analog value at grid time `t` (`j`: [`Lane::after`] of it), inside the channel's times: the channel's own sample
 /// when it has one then ([`Lane::own`]), else the quadratic through three samples, the one before `t`, the one after it
 /// and the next (at the end the last three).
+#[inline(always)]
 fn fit_at(l: &Lane, x: &[f64], t: f64, j: usize) -> f64 {
     if let Some(&v) = l.own(t, j).and_then(|k| x.get(k)) {
         return v;
@@ -287,9 +299,9 @@ fn fit_at(l: &Lane, x: &[f64], t: f64, j: usize) -> f64 {
     let ((t0, y0), (t1, y1)) = (p(j - 1), p(j));
     let (t2, y2) = p(j + 1);
     // Two samples, or a step far longer than the one beside it, over which a parabola would swing far out: the line.
-    let v = if n < 3 || (u <= t1 && t1 - t0 > 2.0 * (t2 - t1)) {
+    let v = if n < 3 || (l.rough && u <= t1 && t1 - t0 > 2.0 * (t2 - t1)) {
         y0 + (y1 - y0) * (u - t0) / (t1 - t0)
-    } else if u > t1 && t2 - t1 > 2.0 * (t1 - t0) {
+    } else if l.rough && u > t1 && t2 - t1 > 2.0 * (t1 - t0) {
         y1 + (y2 - y1) * (u - t1) / (t2 - t1)
     } else {
         let l0 = (u - t1) * (u - t2) / ((t0 - t1) * (t0 - t2));
@@ -449,7 +461,12 @@ const PAUSE: f64 = 10.0;
 /// Whether the recorder paused before sample `j` (from 1) of ascending times.
 fn paused(t: &[f64], j: usize) -> bool {
     let step = |j: usize| t[j] - t[j - 1];
-    let beside = (if j > 1 { step(j - 1) } else { 0.0 }).max(if j + 1 < t.len() { step(j + 1) } else { 0.0 });
+    let next = if j + 1 < t.len() { step(j + 1) } else { 0.0 };
+    // Most steps are told by the next one alone.
+    if next > 0.0 && step(j) <= PAUSE * next {
+        return false;
+    }
+    let beside = next.max(if j > 1 { step(j - 1) } else { 0.0 });
     beside > 0.0 && step(j) > PAUSE * beside
 }
 
@@ -809,6 +826,7 @@ enum Spot {
 
 impl Lane<'_> {
     /// `j`: [`Lane::after`] of the grid's time `i`.
+    #[inline(always)]
     fn spot(&self, grid: &[f64], i: usize, j: usize) -> Spot {
         let n = self.t.len();
         if n == 0 {
@@ -820,7 +838,7 @@ impl Lane<'_> {
             if grid.get(i + 1).is_some_and(|&t| t > first + near) { Spot::Edge(0) } else { Spot::Out }
         } else if grid[i] > last + near {
             if i > 0 && grid[i - 1] < last - near { Spot::Edge(n - 1) } else { Spot::Out }
-        } else if j < n && paused(self.t, j) {
+        } else if self.rough && j < n && paused(self.t, j) {
             let (a, b) = (self.t[j - 1] + self.shift, self.t[j] + self.shift);
             if grid[i] <= a + near || grid[i] >= b - near {
                 Spot::In
@@ -882,7 +900,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         // Its own frequency at a sample: its own vector, else the record's track, else 0.
         let freq = |j: usize| a.own_freq.get(j).or(base.freq_track.get(j)).copied().unwrap_or(0.0);
         for (i, j) in l.indices(&grid).enumerate() {
-            let (v, f, none) = analog_at(l, (&clean, &gone), &grid, i, j, &freq, base.line_freq);
+            let (v, f, none) = analog_at(l, (&clean, &gone), &grid, i, j, freq, base.line_freq);
             samples.push(v);
             own_freq.push(f);
             if !gone.is_empty() {
@@ -906,7 +924,8 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let order = order_of(&base.time);
         let sorted = order.as_ref().map(|o| in_order(&base.time, o));
         let time = sorted.as_deref().unwrap_or(&base.time);
-        let lane = |r: f64, n: usize| Lane { t: &time[..n.min(time.len())], step: 1.0 / rate(r), shift: -g.begin };
+        let rough = rough(time);
+        let lane = |r: f64, n: usize| Lane { t: &time[..n.min(time.len())], step: 1.0 / rate(r), shift: -g.begin, rough };
         for (dst, c) in out.analog.iter_mut().zip(&base.analog) {
             let ordered = order.as_ref().map(|o| analog_in_order(c, o));
             let c = ordered.as_ref().unwrap_or(c);
@@ -931,7 +950,8 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let times = &p.times[..p.len()];
         let order = order_of(times);
         let sorted = order.as_ref().map(|o| in_order(times, o));
-        let l = Lane { t: sorted.as_deref().unwrap_or(times), step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times) };
+        let t = sorted.as_deref().unwrap_or(times);
+        let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times), rough: rough(t) };
         match (&p.channel, &order) {
             (Ok(a), None) => out.analog.push(analog(&l, a)),
             (Ok(a), Some(o)) => out.analog.push(analog(&l, &analog_in_order(a, o))),
@@ -1001,7 +1021,8 @@ fn kept_own_rate(base: &Oscillogram) -> f64 {
 
 /// An analog channel at the time `i` of the grid (`j`: [`Lane::after`] of it), from its samples and which of them are missing:
 /// the value, the frequency `freq` of the sample it is from, whether it is missing.
-fn analog_at(l: &Lane, (x, gone): (&[f64], &[bool]), grid: &[f64], i: usize, j: usize, freq: &dyn Fn(usize) -> f64, f_net: f64) -> (f64, f64, bool) {
+#[inline(always)]
+fn analog_at(l: &Lane, (x, gone): (&[f64], &[bool]), grid: &[f64], i: usize, j: usize, freq: impl Fn(usize) -> f64, f_net: f64) -> (f64, f64, bool) {
     match l.spot(grid, i, j) {
         Spot::In => (fit_at(l, x, grid[i], j), freq(j), pick_at(l, gone, grid[i], j)),
         Spot::Edge(k) => (x[k], freq(k), gone.get(k) == Some(&true)),
@@ -1036,7 +1057,7 @@ fn extend_own(out: &mut Oscillogram, g: &Grid, puts: &[Put], grid: &[f64], own_r
             std::iter::repeat_n(inside.then_some(p.after), p.count as usize)
         })
     };
-    let lane = Lane { t: g.time, step: g.step, shift: -g.begin };
+    let lane = Lane { t: g.time, step: g.step, shift: -g.begin, rough: true };
     for a in &mut out.analog {
         let x = std::mem::take(&mut a.samples);
         let mut it = after();
@@ -1248,12 +1269,12 @@ mod tests {
         assert_eq!(merged_rate(4166.6667, 50.0), 4150.0, "a rate that rounds to its nominal one");
         assert_eq!((merged_rate(20.0, 50.0), merged_rate(1234.5, 0.0)), (50.0, 1234.5));
         // The fit is exact on a parabola, up to the last sample.
-        let l = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: 0.0 };
+        let l = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: 0.0, rough: false };
         let x = [0.0, 1.0, 4.0, 9.0];
         assert!((fit_at(&l, &x, 1.5, l.after(1.5, 1)) - 2.25).abs() < 1e-12);
         assert!((fit_at(&l, &x, 2.5, l.after(2.5, 1)) - 6.25).abs() < 1e-12);
         // Two samples: the line between them.
-        let two = Lane { t: &[0.0, 1.0], step: 1.0, shift: 0.0 };
+        let two = Lane { t: &[0.0, 1.0], step: 1.0, shift: 0.0, rough: false };
         assert_eq!(fit_at(&two, &[2.0, 4.0], 0.5, two.after(0.5, 1)), 3.0);
         // The pick: the nearest sample, the earlier one half way.
         let d = [false, true, false, true];
@@ -1262,7 +1283,7 @@ mod tests {
         }
         assert!(!pick_at(&l, &d, 3.9, l.after(3.9, 1)), "past the end");
         // The shift moves the samples, as it does for the fit.
-        let sh = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5 };
+        let sh = Lane { t: &[0.0, 1.0, 2.0, 3.0], step: 1.0, shift: -0.5, rough: false };
         assert!(pick_at(&sh, &d, 0.5, sh.after(0.5, 1)) && !pick_at(&sh, &d, 1.5, sh.after(1.5, 1)));
         assert!((fit_at(&sh, &x, 0.5, sh.after(0.5, 1)) - 1.0).abs() < 1e-12);
     }
@@ -1270,14 +1291,14 @@ mod tests {
     /// A time off by the rounding to whole µs is the sample's own; in a record timed in ns the next sample is not.
     #[test]
     fn a_time_rounded_to_a_microsecond_is_the_samples_own() {
-        let l = Lane { t: &[0.0, 417e-6, 833e-6, 1250e-6], step: 1.0 / 2400.0, shift: 0.0 };
+        let l = Lane { t: &[0.0, 417e-6, 833e-6, 1250e-6], step: 1.0 / 2400.0, shift: 0.0, rough: false };
         let x = [5.0, -5.0, 5.0, -5.0];
         for k in 0..4 {
             assert_eq!(l.own(k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), Some(k));
             assert_eq!(fit_at(&l, &x, k as f64 / 2400.0, l.after(k as f64 / 2400.0, 1)), x[k]);
         }
         assert_eq!(l.own(0.5 / 2400.0, l.after(0.5 / 2400.0, 1)), None);
-        let ns = Lane { t: &[0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0 };
+        let ns = Lane { t: &[0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0, rough: false };
         assert_eq!((ns.own(1e-6, ns.after(1e-6, 1)), ns.own(1.5e-6, ns.after(1.5e-6, 1))), (Some(1), None));
     }
 
