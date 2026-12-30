@@ -9639,6 +9639,8 @@ ASCII
         for v in 0..3 {
             let d = h.app.active_doc_mut().unwrap();
             (d.xscale, d.first, d.v_shown) = (Some(0.25), 0, [false; 3]);
+            // Apart: visor 2 on visor 1's place takes visor 3's pen.
+            (d.main_cursor, d.aux_cursor, d.v3_cursor) = (0, 0, 0);
             d.v_shown[v] = true;
             d.set_axis_zero(id, crate::timeaxis::AxisZero::Visor(v));
             // In the middle, and ten points from the right edge.
