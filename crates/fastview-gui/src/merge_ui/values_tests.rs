@@ -145,11 +145,6 @@ fn lanes(d: &Doc) -> Vec<ChanKey> {
     }
 }
 
-/// The first merged sample of a discrete channel is not the first of its own (`pick_at`), whatever is shown.
-fn from(k: ChanKey) -> usize {
-    usize::from(matches!(k, ChanKey::Digital(_)))
-}
-
 fn open(path: &Path) -> App {
     let mut app = App::new();
     app.load_comtrade_path(path);
@@ -187,12 +182,12 @@ fn a_merge_keeps_each_channels_values_and_view() {
             let bits = [&a.digital[0].samples, &a.digital[1].samples, &b.digital[0].samples, &b.digital[1].samples];
             for i in 0..4 {
                 same(files[i], &d.osc.analog[i].samples, &format!("{view:?}, {state}: stored analog {i}"));
-                assert_eq!(bits[i][1..d.osc.time.len()], d.osc.digital[i].samples[1..], "{view:?}, {state}: stored discrete {i}");
+                assert_eq!(bits[i][..d.osc.time.len()], d.osc.digital[i].samples[..], "{view:?}, {state}: stored discrete {i}");
                 assert_eq!(View::of(d, i), view, "{state}: analog {i}");
                 assert_eq!((d.dig(i).invert, d.dig(i).mode), (view.invert, view.mode), "{state}: discrete {i}");
             }
             for (k, was) in lanes(d).into_iter().zip(&before) {
-                same(&was[from(k)..], &shown(d, k)[from(k)..], &format!("{view:?}, {state}: shown {k:?}"));
+                same(&was, &shown(d, k), &format!("{view:?}, {state}: shown {k:?}"));
             }
         }
     }
@@ -219,6 +214,26 @@ fn a_merge_at_another_rate_does_not_depend_on_the_view() {
         for view in views() {
             assert_eq!(merged(&view), plain, "{view:?} at {rate} Hz, {offset} s");
         }
+    }
+}
+
+/// At a rate whose step is no whole number of µs the times of a file are rounded ones. The merged grid's are not, yet a
+/// channel comes out with its own samples, the steep ones and a discrete channel's edges too.
+#[test]
+fn a_merge_at_a_step_between_microseconds_keeps_the_samples() {
+    for rate in [1000u32, 1200, 2400, 4800] {
+        let n = 400;
+        let mut cfg = String::from("S,D,1999\n2,1A,1D\n1,Ux,A,,V,1,0,0,-32768,32767,1,1,S\n1,D1,,,0\n50\n1\n");
+        cfg += &format!("{rate},{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+        let dat: String = (0..n).map(|k| format!("{},{},{},{}\n", k + 1, (f64::from(k) * 1e6 / f64::from(rate)).round(), if k % 2 == 0 { 30000 } else { -30000 }, u8::from(k % 20 < 10))).collect();
+        let osc = fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+        let mut app = App::new();
+        app.add_doc(Doc::new(osc.clone(), "a".into()));
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        let len = d.osc.time.len();
+        assert_eq!(d.osc.digital[0].samples, osc.digital[0].samples[..len], "{rate} Hz");
+        assert_eq!(d.osc.analog[0].samples, osc.analog[0].samples[..len], "{rate} Hz");
     }
 }
 

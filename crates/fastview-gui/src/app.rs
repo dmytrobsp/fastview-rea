@@ -4736,15 +4736,14 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.dig(0).mode, ValueMode::Rms);
         assert!(d.mode_state(ValueMode::Rms).checked, "the bits are kept for the check");
-        // «Об’єднати»: the samples as they were, the flag kept — shown inverted still. (The first merged sample is
-        // another one: `merge::pick_at`.)
+        // «Об’єднати»: the samples as they were, the flag kept — shown inverted still.
         app.active_doc_mut().unwrap().selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert!(d.dig(0).invert);
-        assert!(d.osc.digital[0].samples.iter().zip(&raw).skip(1).all(|(m, r)| *m == *r), "the record's own states");
+        assert!(d.osc.digital[0].samples.iter().zip(&raw).all(|(m, r)| m == r), "the record's own states");
     }
 
     #[test]
