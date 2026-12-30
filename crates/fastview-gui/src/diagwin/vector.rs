@@ -86,13 +86,15 @@ fn ring_values(current: bool, v: f64) -> [String; RINGS - 1] {
 /// columns.
 struct Scales {
     rows: Vec<[String; 3]>,
-    /// The widths of the columns, and the room between two.
+    /// The widths of the columns now, and those the arrangement of the diagram goes by.
     cols: [f32; 3],
+    room: [f32; 3],
+    /// The room between two.
     gap: f32,
 }
 
 impl Scales {
-    /// Of the groups shown in diagram `uid`. The columns do not follow a scale as a visor moves: each has room for the widest
+    /// Of the groups shown in diagram `uid`. The room does not follow a scale as a visor moves: each column's is for the widest
     /// text, and else only grows while the record `doc` is active.
     fn of(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> Scales {
         let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
@@ -100,25 +102,30 @@ impl Scales {
         let f = mono_italic(ctx, font(12.0));
         let widths = |rows: &[[String; 3]]| rows.iter().fold([0.0f32; 3], |w, row| std::array::from_fn(|k| w[k].max(font_w(ctx, &row[k], &f))));
         // The most digits, and the longest prefix.
-        let room = widths(&some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_parts(*c, v))).collect::<Vec<_>>());
+        let least = widths(&some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_parts(*c, v))).collect::<Vec<_>>());
         let id = egui::Id::new(("fv_scales_w", uid));
         type Kept = (Option<u64>, [f32; 3], [f32; 3]);
-        let was = ctx.data(|d| d.get_temp::<Kept>(id)).filter(|w| (w.0, w.1) == (doc, room)).map_or(room, |w| w.2);
-        let now = widths(&rows);
-        let cols = std::array::from_fn(|k| was[k].max(now[k]));
-        ctx.data_mut(|d| d.insert_temp::<Kept>(id, (doc, room, cols)));
-        Scales { rows, cols, gap: font_w(ctx, " ", &f) }
+        let was = ctx.data(|d| d.get_temp::<Kept>(id)).filter(|w| (w.0, w.1) == (doc, least)).map_or(least, |w| w.2);
+        let cols = widths(&rows);
+        let room = std::array::from_fn(|k| was[k].max(cols[k]));
+        ctx.data_mut(|d| d.insert_temp::<Kept>(id, (doc, least, room)));
+        Scales { rows, cols, room, gap: font_w(ctx, " ", &f) }
     }
 
-    /// The size of the frame; none without a scale.
+    /// The width of a frame round columns of these widths.
+    fn width(&self, cols: &[f32; 3]) -> f32 {
+        (cols.iter().sum::<f32>() + 2.0 * self.gap + 2.0 * s(SCALE_PAD.x)).ceil()
+    }
+
+    /// The size of the frame at its widest, for the arrangement; none without a scale.
     fn size(&self) -> Option<Vec2> {
-        let w = self.cols.iter().sum::<f32>() + 2.0 * self.gap + 2.0 * s(SCALE_PAD.x);
-        (!self.rows.is_empty()).then(|| vec2(w, self.rows.len() as f32 * s(SCALE_ROW) + 2.0 * s(SCALE_PAD.y)).ceil())
+        (!self.rows.is_empty()).then(|| vec2(self.width(&self.room), self.rows.len() as f32 * s(SCALE_ROW) + 2.0 * s(SCALE_PAD.y)).ceil())
     }
 
-    /// Paints them in their frame `at`: the names and the units from the left, the numbers to the right, so that their points
-    /// stand under each other.
-    fn paint(&self, p: &egui::Painter, at: Rect) {
+    /// Paints them in their frame at the right end of `room`, as wide as they are now: the names and the units from the left,
+    /// the numbers to the right, so that their points stand under each other.
+    fn paint(&self, p: &egui::Painter, room: Rect) {
+        let at = room.with_min_x(room.right() - self.width(&self.cols));
         namelist::frame(p, at);
         let f = mono_italic(p.ctx(), font(12.0));
         let name = at.left() + s(SCALE_PAD.x);
