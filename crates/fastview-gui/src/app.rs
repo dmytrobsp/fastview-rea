@@ -3711,7 +3711,7 @@ impl App {
             let (i, name) = (i?, name?);
             let there = d.osc.analog.get(i).is_some_and(|a| a.id == name);
             // (With as many channels as before a name that is not there has been changed.)
-            if there { Some(i) } else { d.osc.analog.iter().position(|a| a.id == name).or(Some(i).filter(|_| d.osc.analog.len() == count)) }
+            if there { Some(i) } else { d.osc.analog.iter().position(|a| a.id == name).or((d.osc.analog.len() == count).then_some(i)) }
         };
         let [u, i] = phases;
         let (u, i) = (std::array::from_fn(|n| now(d.analysis.u_abc[n], u[n].clone())), std::array::from_fn(|n| now(d.analysis.i_abc[n], i[n].clone())));

@@ -388,3 +388,25 @@ fn the_correction_stays() {
         assert_eq!(app.docs[0].correction_name().as_deref(), name);
     }
 }
+
+/// Save As with channels pasted and not merged: both go into the new file, a copy of a pasted lane too.
+#[test]
+fn save_as_with_pasted_channels() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub", "D1"]);
+    paste(&mut app, dir.path());
+    copy(&mut app, &["Ua (вст.)"]);
+    let want = names(&app.docs[0]);
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    for app in [&app, &reopened(dir.path(), "new")] {
+        whole(app);
+        let d = &app.docs[0];
+        let mut now = names(d);
+        assert!(!d.unlike_file().any() && d.copies().is_empty());
+        assert_eq!(d.osc.analog[analog(d, "Ub (2)")].samples, d.osc.analog[analog(d, "Ub")].samples);
+        let mut want = want.clone();
+        now.sort();
+        want.sort();
+        assert_eq!(now, want);
+    }
+}
