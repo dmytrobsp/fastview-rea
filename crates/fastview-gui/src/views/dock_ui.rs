@@ -672,10 +672,9 @@ impl App {
             }
             self.dock.docks[h.unit].extent = Some(ext);
         }
-        let growth = if across && may_grow && self.a_plane_spans(&h, &parents, true) {
-            Growth::in_room(ctx.available_rect().width() - crate::dpi::s(crate::docking::MDI_MIN_PT + 6.0) - later.iter().sum::<f32>())
-        } else {
-            Growth::default()
+        let growth = match self.a_plane_spans(&h, &parents, true).filter(|_| across && may_grow) {
+            Some(tabbed) => Growth::in_room(ctx.available_rect().width() - crate::dpi::s(crate::docking::MDI_MIN_PT + 6.0) - later.iter().sum::<f32>(), crate::docking::pane_frame(tabbed)),
+            None => Growth::default(),
         };
         let shown = growth.total(ext) - ext;
         let grown = Grown { now: if self.diag.chars_shown { shown } else { 0.0 }, shown };
@@ -726,17 +725,17 @@ impl App {
 
     /// Whether the front pane of `v`'s slot, or of a slot split off it, is a plane as wide as the whole container, `whole`
     /// when the slot is: a wider container gives such a one its room. A group with another left or right of it shares the
-    /// width.
-    fn a_plane_spans(&self, v: &DockView, parents: &[(DockView, Option<PaneId>)], mut whole: bool) -> bool {
+    /// width. Says whether that plane's group has a tab strip.
+    fn a_plane_spans(&self, v: &DockView, parents: &[(DockView, Option<PaneId>)], mut whole: bool) -> Option<bool> {
         for (w, _) in parents.iter().filter(|(_, p)| *p == Some(v.unit)) {
             let crate::docking::Spot::Beside(_, side) = self.dock.docks[w.unit].spot else { continue };
             if side.vertical() {
                 whole = false;
-            } else if self.a_plane_spans(w, parents, whole) {
-                return true;
+            } else if let Some(tabbed) = self.a_plane_spans(w, parents, whole) {
+                return Some(tabbed);
             }
         }
-        whole && App::front_has_chars(v)
+        (whole && App::front_has_chars(v)).then_some(v.strip)
     }
 
     /// A group's slot in its container: the groups beside it split it
@@ -1226,7 +1225,8 @@ impl App {
             let s = self.geo.dock_strips.at(v.unit);
             // At a side edge it grows for the characteristics as a docked group does, as far as the frame leaves room.
             let growth = if edge.vertical() && App::front_has_chars(&v) {
-                crate::docking::Growth::in_room(screen.width() - s.map_or(0.0, |s| s.width()) - divider)
+                // (It has no tab strip.)
+                crate::docking::Growth::in_room(screen.width() - s.map_or(0.0, |s| s.width()) - divider, crate::docking::pane_frame(false))
             } else {
                 crate::docking::Growth::default()
             };

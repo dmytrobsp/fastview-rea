@@ -239,17 +239,20 @@ pub struct Growth {
     pub want: f32,
     /// The widest it grows to: the documents and the blocks after it keep theirs.
     pub room: f32,
+    /// The least the plane takes of it, its window's frame included.
+    pub least: f32,
 }
 
 impl Growth {
-    /// The growth of a plane's group that may become `room` wide. None where even that has no room for the panel and the
-    /// plane.
-    pub fn in_room(room: f32) -> Growth {
+    /// The growth of a plane's group that may become `room` wide, `frame` of it round what the plane and the panel share
+    /// ([`pane_frame`]). None where even that has no room for the two.
+    pub fn in_room(room: f32, frame: f32) -> Growth {
         let s = crate::dpi::s;
-        if room < s(PLANE_LEAST_W) + s(CHARS_LEAST) {
+        let least = s(PLANE_LEAST_W) + frame;
+        if room < least + s(CHARS_LEAST) {
             return Growth::default();
         }
-        Growth { want: s(CHARS_W), room }
+        Growth { want: s(CHARS_W), room, least }
     }
 
     /// The size shown for the size `base`: that much more, at most the room, but never less than its own.
@@ -275,9 +278,15 @@ impl Growth {
         if size >= self.room || size == self.total(base) {
             return base;
         }
-        let least = crate::dpi::s(PLANE_LEAST_W).min(self.room - self.want).min(base);
+        let least = self.least.min(self.room - self.want).min(base);
         (size - self.want).max(least)
     }
+}
+
+/// What a group's width loses to the frames round the content of its front pane: the window's border, a point at each
+/// side, and in a group with a tab strip (`tabbed`) the tab control's.
+pub fn pane_frame(tabbed: bool) -> f32 {
+    2.0 + if tabbed { 2.0 * crate::dpi::s(GROUP_FRAME_PX) } else { 0.0 }
 }
 
 /// What a docked or slid-out group's width holds of a [`Growth`].

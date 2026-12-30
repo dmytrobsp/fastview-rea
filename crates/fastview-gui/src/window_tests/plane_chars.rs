@@ -236,11 +236,11 @@ fn it_leaves_the_documents_their_least_width() {
             drag_divider(&mut w, C, -40.0);
         }
         // Narrower the divider follows the pointer.
-        drag_divider(&mut w, C, 120.0);
-        assert!(w.app.dock.docks[C].extent.is_some_and(|e| (e - (grown - 120.0 - 300.0)).abs() <= 1.0), "{own}: {:?}", w.app.dock.docks[C].extent);
-        assert!((rect(&w, C).width() - (grown - 120.0)).abs() <= 1.0, "{own}: {}", rect(&w, C).width());
+        drag_divider(&mut w, C, 100.0);
+        assert!(w.app.dock.docks[C].extent.is_some_and(|e| (e - (grown - 100.0 - 300.0)).abs() <= 1.0), "{own}: {:?}", w.app.dock.docks[C].extent);
+        assert!((rect(&w, C).width() - (grown - 100.0)).abs() <= 1.0, "{own}: {}", rect(&w, C).width());
         w.idle(3);
-        assert!((rect(&w, C).width() - (grown - 120.0)).abs() <= 1.0, "{own}: it stays");
+        assert!((rect(&w, C).width() - (grown - 100.0)).abs() <= 1.0, "{own}: it stays");
     }
     // A small window: no 420 in what the documents leave.
     let mut w = alone(Edge::Right, 320.0);
@@ -262,6 +262,37 @@ fn it_leaves_the_documents_their_least_width() {
     assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (620.0, Some(320.0)));
 }
 
+/// The pane grows only where the panel then shows, and the toggle is on just there: the window's border and a tab strip's
+/// frame take their part of the room.
+#[test]
+fn a_pane_grows_only_when_its_panel_has_room() {
+    for tabbed in [false, true] {
+        let mut shown = Vec::new();
+        for room in 416..=432 {
+            let mut w = alone(Edge::Right, 320.0);
+            if tabbed {
+                w.app.dock.docks[C].spot = Spot::Tab(V);
+                put(&mut w, V, Spot::Edge { edge: Edge::Right, outer: true }, 320.0);
+                w.app.panes.activate(C);
+            }
+            w.app.diag.chars_shown = true;
+            w.size.x = room as f32 + 206.0;
+            w.idle(4);
+            let r = rect(&w, w.app.dock.docks.host(C));
+            let g = grid(&w, C);
+            assert_eq!(r.width(), if g.is_some() { room as f32 } else { 320.0 }, "tabbed {tabbed}, room {room}");
+            assert!(g.is_none_or(|g| g.width() >= 180.0), "tabbed {tabbed}, room {room}: {g:?}");
+            // The toggle hides a panel that shows, and does nothing without the room for one.
+            toggle(&mut w, C);
+            assert_eq!(w.app.diag.chars_shown, g.is_none(), "tabbed {tabbed}, room {room}: the toggle");
+            shown.push(g.is_some());
+        }
+        let first = shown.iter().position(|s| *s).expect("room at last");
+        assert_eq!(416 + first, if tabbed { 428 } else { 422 }, "tabbed {tabbed}");
+        assert!(shown[first..].iter().all(|s| *s));
+    }
+}
+
 /// Two planes at both sides: the first block grows by what the other's own width and the documents leave, the second by
 /// what is left then; the documents keep their least width.
 #[test]
@@ -279,17 +310,17 @@ fn two_blocks_leave_the_documents_their_width_together() {
     }
 }
 
-/// Pulled narrower while they are shown, the pane stops where the plane has 240 beside them.
+/// Pulled narrower while they are shown, the pane stops where the plane has 240 beside them (and its border 2).
 #[test]
 fn a_drag_leaves_the_plane_its_least_width() {
     let mut w = alone(Edge::Right, 360.0);
     toggle(&mut w, C);
     drag_divider(&mut w, C, 400.0);
-    assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (540.0, Some(240.0)));
+    assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (542.0, Some(242.0)));
     // Hidden: as far as the pointer goes, as every pane.
     toggle(&mut w, C);
     drag_divider(&mut w, C, 100.0);
-    assert_eq!(rect(&w, C).width(), 140.0);
+    assert_eq!(rect(&w, C).width(), 142.0);
 }
 
 /// Pinned off and slid out it is as wide as it was itself, and grows there as well; its divider's drag is stored without.
