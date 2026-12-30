@@ -222,10 +222,13 @@ pub fn sample_at(x: f32, first: usize, f: f64, left: f32) -> i64 {
 }
 
 /// Ctrl+wheel up (`Command::ZoomX(true)`): `f ×2` while below 1.0, anchored on a visor:
-/// `first' = c − (c − first)/2`.
+/// `first' = c − (c − first)/2`. A scale over a half (a merge may leave one, `crate::places`) grows to 1.0.
 pub fn zoom_in(f: f64, first: usize, anchor: Option<usize>) -> (f64, usize) {
     if f >= 1.0 {
         return (f, first);
+    }
+    if f > 0.5 {
+        return (1.0, anchor.map_or(first, |c| (c as f64 - (c as f64 - first as f64) * f).round().max(0.0) as usize));
     }
     let first = match anchor {
         // Signed integer arithmetic (the anchor may be left of `first`).

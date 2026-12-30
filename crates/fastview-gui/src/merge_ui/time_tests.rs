@@ -490,6 +490,55 @@ fn a_visor_never_shown_is_not_carried() {
     assert_eq!(d.main_cursor, 36, "a quarter of the plot");
 }
 
+/// A merge that raises the rate leaves the same stretch of time in view, at the same width; so do its undo and its redo. A
+/// view not zoomed since gets its scale back exactly, a scale over the largest becomes the largest.
+#[test]
+fn the_view_keeps_its_stretch_of_time() {
+    for (rate, higher) in [(1000, 2000), (1000, 1200), (1000, 1000), (1000, 500)] {
+        let what = format!("{rate} and {higher} Hz");
+        let mut app = pasted(even(1, rate, 400), even(2, higher, 400), -0.02);
+        let d = app.active_doc_mut().unwrap();
+        (d.first, d.xscale) = (150, Some(0.5));
+        d.set.tree.section_mut("View").set_dbl("XScale", 0.5);
+        // The times at the plot's left edge and 800 px right of it.
+        let view = |app: &App| {
+            let d = app.active_doc().unwrap();
+            let shown = 800.0 / crate::oscgeom::px_per_sample() / d.xscale.unwrap();
+            let at = |s: f64| s / d.osc.rate_segs[0].0 - d.front;
+            (at(d.first as f64), at(d.first as f64 + shown))
+        };
+        let same = |a: (f64, f64), b: (f64, f64)| (a.0 - b.0).abs() < 1e-3 && ((a.1 - a.0) - (b.1 - b.0)).abs() < 1e-9;
+        let before = view(&app);
+        app.merge_records();
+        let after = view(&app);
+        assert!(same(before, after), "{what}: {before:?} was, {after:?} is");
+        let scale = app.active_doc().unwrap().xscale;
+        assert_eq!(scale, Some(0.5 * f64::from(rate) / f64::from(higher.max(rate))), "{what}");
+        let saved = app.active_doc().unwrap().set.tree.section("View").unwrap().get_dbl("XScale", 0.0);
+        assert!((saved - scale.unwrap()).abs() < 1e-6, "{what}: {saved} is saved");
+        app.undo();
+        app.undo();
+        assert_eq!((app.active_doc().unwrap().first, app.active_doc().unwrap().xscale), (150, Some(0.5)), "{what}: undone");
+        app.redo();
+        app.redo();
+        assert_eq!((view(&app), app.active_doc().unwrap().xscale), (after, scale), "{what}: redone");
+        // Zoomed in to the largest scale on the merged record: that of the own record is not larger.
+        app.active_doc_mut().unwrap().xscale = Some(1.0);
+        app.undo();
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().xscale, Some(1.0), "{what}");
+    }
+}
+
+/// A scale that is no power of two is zoomed to the largest one, not over it, and about the visor.
+#[test]
+fn the_zoom_ends_at_the_largest_scale() {
+    use crate::oscgeom::zoom_in;
+    assert_eq!(zoom_in(0.25, 100, Some(200)), (0.5, 150));
+    assert_eq!(zoom_in(0.8, 100, Some(200)), (1.0, 120));
+    assert_eq!(zoom_in(1.0, 100, Some(200)), (1.0, 100));
+}
+
 /// What is read from the record's own channels does not change where its samples do not.
 #[test]
 fn an_own_channel_reads_the_same_after_the_merge() {

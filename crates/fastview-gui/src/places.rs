@@ -1,9 +1,10 @@
 //! The places of a document that are sample numbers and mean moments in time: the vertical visors, shown and hidden, the
-//! marks, the first sample in view. When the record gets another time grid (a merge that puts samples in front or raises
+//! marks, the first sample in view, and the view's scale, which is of a sample. When the record gets another time grid (a merge that puts samples in front or raises
 //! the rate, its undo and its redo) each goes to the sample at its moment (#577).
 
 use crate::app::Doc;
 use crate::comments::{CommentKind, MarkId};
+use fvb_core::comtrade::Oscillogram;
 use fvb_core::recset::CommentKindRec;
 
 /// The sample numbers of a mark, from and to.
@@ -30,12 +31,29 @@ fn set_span(k: &mut CommentKind, (a, b): (usize, usize)) {
     }
 }
 
+/// The record's sampling rate on average: its one rate line, else by its times.
+fn mean_rate(o: &Oscillogram) -> f64 {
+    match o.rate_segs[..] {
+        [(rate, _)] if rate > 0.0 => rate,
+        _ => (o.time.len().max(1) - 1) as f64 / o.duration(),
+    }
+}
+
+/// How much longer in time a sample of `now` is than one of `was`, the same record with samples added or at another rate: by
+/// this the view's scale changes to show the same stretch of time. 1 while the rate lines are the same.
+pub(crate) fn longer(was: &Oscillogram, now: &Oscillogram) -> f64 {
+    let rates = |o: &Oscillogram| o.rate_segs.iter().map(|s| s.0).collect::<Vec<_>>();
+    let by = mean_rate(was) / mean_rate(now);
+    if rates(was) == rates(now) || !by.is_finite() || by <= 0.0 { 1.0 } else { by }
+}
+
 /// The places of a document as they stand on one time grid.
 #[derive(Debug, Clone, PartialEq)]
 struct Places {
     cursors: [usize; 3],
     last: [Option<usize>; 3],
     first: usize,
+    xscale: Option<f64>,
     marks: Vec<(MarkId, (usize, usize))>,
 }
 
@@ -54,14 +72,16 @@ impl Doc {
             cursors: [self.main_cursor, self.aux_cursor, self.v3_cursor],
             last: self.visor_last.map(|v| v.at),
             first: self.first,
+            xscale: self.xscale,
             marks: self.comments.iter().map(|c| (c.id, span(&c.kind))).collect(),
         }
     }
 
     /// The record's time grid has changed: every place goes to sample `f(k)`, or, not moved since the step `back` came from
     /// where it goes, to the one it had there. The view goes with its first sample; one that begins with the record does
-    /// so after it too. A visor that was never shown has no place yet.
-    pub(crate) fn carry_places(&mut self, f: impl Fn(usize) -> usize, back: Option<&Carried>) -> Carried {
+    /// so after it too. A sample lasts `longer` times what it did, so the view's scale is as much larger, up to the largest.
+    /// A visor that was never shown has no place yet.
+    pub(crate) fn carry_places(&mut self, f: impl Fn(usize) -> usize, longer: f64, back: Option<&Carried>) -> Carried {
         let from = self.places();
         // `now`, `it stood there after the step`, `where it was before it`.
         let one = |now: usize, then: Option<(usize, usize)>| match then {
@@ -79,6 +99,14 @@ impl Doc {
         }
         if self.first > 0 {
             self.first = one(self.first, pair(&|p| p.first));
+        }
+        self.xscale = match back {
+            Some(b) if b.to.xscale == self.xscale => b.from.xscale,
+            _ => self.xscale.map(|x| (x * longer).min(1.0)),
+        };
+        let (scale, view) = (self.xscale, self.set.tree.sections.get_mut("View"));
+        if let (Some(x), Some(v)) = (scale.filter(|_| scale != from.xscale), view.filter(|v| v.attrs.contains_key("XScale"))) {
+            v.set_dbl("XScale", x);
         }
         for c in &mut self.comments {
             let now = span(&c.kind);

@@ -596,8 +596,9 @@ impl Doc {
         let d = self;
         let own_rate = merged.own_rate;
         // The visors, the marks and the view stay at their moment in time (#577).
+        let longer = crate::places::longer(&d.osc, &merged.osc);
         let time = std::mem::take(&mut d.osc.time);
-        d.carry_places(|k| merged.place(&time, k), None);
+        d.carry_places(|k| merged.place(&time, k), longer, None);
         d.front += merged.front;
         d.osc = merged.osc;
         // Before the undo snapshot below, which holds the merged channels too. With nothing pasted the record is still the

@@ -2002,10 +2002,11 @@ impl DocSnapshot {
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
             // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
             panel_w: _, y_analog: _,
-            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
+            time_unit: _, show_grid: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
-            // with the hidden visors' ones, at their moment when its times change.
+            // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
+            xscale: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
@@ -3596,7 +3597,9 @@ impl App {
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
-        let (time, front, back_places) = (std::mem::take(&mut d.osc.time), d.front, s.carried.take());
+        let (front, back_places) = (d.front, s.carried.take());
+        let longer = crate::places::longer(&d.osc, &s.osc);
+        let time = std::mem::take(&mut d.osc.time);
         s.put(d);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
@@ -3618,7 +3621,7 @@ impl App {
         let carried = (front != d.front || time != d.osc.time).then(|| {
             let to = std::mem::take(&mut d.osc.time);
             let at = d.front;
-            let carried = d.carry_places(|k| fvb_core::merge::place_in(&time, front, &to, at, k), back_places.as_deref());
+            let carried = d.carry_places(|k| fvb_core::merge::place_in(&time, front, &to, at, k), longer, back_places.as_deref());
             d.osc.time = to;
             Box::new(carried)
         });
