@@ -2121,6 +2121,43 @@ mod ui_tests {
         assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
     }
 
+    /// A row hidden by its box, by its column's header or by «Приховати» is no start of a Shift+click range any more: of an
+    /// analog channel, one hidden with its group, a formula channel and a discrete one.
+    #[test]
+    fn a_channel_hidden_in_the_window_or_by_the_menu_is_no_anchor_of_a_range() {
+        let doc = || {
+            let mut app = crate::testkit::demo_app();
+            app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+            let d = app.active_doc_mut().unwrap();
+            d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
+            assert!(d.combine_selected());
+            app
+        };
+        let (a0, a1, a2, f, g) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Digital(0));
+        type Hide = fn(&mut Doc, ChanKey);
+        let cell: Hide = |d, k| set_cell(d, k, 1, false);
+        let column: Hide = |d, _| toggle_column(d, 1);
+        let menu: Hide = |d, k| {
+            d.selection = [k].into();
+            d.hide_selected();
+        };
+        let mut failed = Vec::new();
+        for (how, hide, hidden, anchor) in [("cell", cell, a0, a0), ("cell", cell, a1, a2), ("cell", cell, f, f), ("cell", cell, g, g), ("column", column, a0, f), ("menu", menu, a0, a0), ("menu", menu, a1, a2)] {
+            // Another row's anchor stays, unless every row is hidden.
+            for (at, want) in [(anchor, None), (ChanKey::Analog(3), (how != "column").then_some(ChanKey::Analog(3)))] {
+                let mut app = doc();
+                let d = app.active_doc_mut().unwrap();
+                d.sel_anchor = Some(at);
+                hide(d, hidden);
+                assert!(!d.lane_visible(anchor), "{how} {hidden:?}");
+                if d.sel_anchor != want {
+                    failed.push((how, hidden, at, d.sel_anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "the anchor after hiding: {failed:?}");
+    }
+
     /// #357: an added time axis has a row of its own after the channels, with its name; a click on its box in the
     /// oscillogram's column hides it and shows it again, an undo step each; the other columns, the column's header and a
     /// click on its name change nothing.
