@@ -126,9 +126,9 @@ fn stored(d: &Doc, k: ChanKey) -> Vec<f64> {
     }
 }
 
-/// `now` is the beginning of `was` (a merge leaves the last samples out).
+/// `now` is `was`, to the last sample.
 fn same(was: &[f64], now: &[f64], what: &str) {
-    assert!(!now.is_empty() && now.len() <= was.len(), "{what}: {} of {}", now.len(), was.len());
+    assert!(!now.is_empty() && now.len() == was.len(), "{what}: {} of {}", now.len(), was.len());
     let size = was.iter().fold(1.0f64, |m, v| m.max(v.abs()));
     for (k, (a, b)) in was.iter().zip(now).enumerate() {
         assert!((a - b).abs() <= 1e-9 * size, "{what}: sample {k}: {a} was, {b} is");
@@ -146,7 +146,7 @@ fn lanes(d: &Doc) -> Vec<ChanKey> {
     }
 }
 
-fn open(path: &Path) -> App {
+pub(super) fn open(path: &Path) -> App {
     let mut app = App::new();
     app.load_comtrade_path(path);
     for _ in 0..2000 {
@@ -295,7 +295,7 @@ fn undo_and_redo_of_a_merge_keep_values_and_view() {
     assert_eq!(state(&app), merged);
 }
 
-/// A sample the file has no value for: the merge keeps the value that stands in its place, and drops the mark.
+/// A sample the file has no value for: the merge keeps the value that stands in its place, and the mark.
 #[test]
 fn a_missing_sample_keeps_the_value_in_its_place() {
     let cfg = "S,D,1999\n1,1A,0D\n1,Ux,A,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1000,100\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n";
@@ -310,7 +310,7 @@ fn a_missing_sample_keeps_the_value_in_its_place() {
     app.merge_records();
     let a = &app.active_doc().unwrap().osc.analog[0];
     same(&osc.analog[0].samples, &a.samples, "stored");
-    assert!(a.missing.is_empty());
+    assert_eq!(a.missing, osc.analog[0].missing);
 }
 
 /// A copy takes the values of the channel's own file, however it is shown, and how it is shown: the pasted lane looks as
