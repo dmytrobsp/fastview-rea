@@ -904,15 +904,15 @@ fn plane_window_dump() {
         State { name: "window-diff-list-channels", list: Some(ListId::Channels), ..d },
         State { name: "docked-circle", at: docked, readout: 1, ..c },
         State { name: "docked-circle-both", at: docked, n: n(1, 2, 0), ..c },
-        State { name: "docked-circle-chars", at: At::Docked(Edge::Right, 660.0), readout: 1, chars: true, ..c },
-        State { name: "docked-circle-chars-narrow", at: At::Docked(Edge::Right, 460.0), chars: true, ..c },
+        State { name: "docked-circle-chars", at: At::Docked(Edge::Right, 360.0), readout: 1, chars: true, ..c },
+        State { name: "docked-circle-chars-narrow", at: At::Docked(Edge::Right, 240.0), chars: true, ..c },
         State { name: "docked-circle-list-channels", at: docked, n: n(6, 6, 0), list: Some(ListId::Channels), ..c },
         State { name: "docked-circle-many", at: docked, n: n(6, 6, 0), ..c },
         State { name: "docked-circle-bottom", at: low, ..c },
         State { name: "docked-circle-bottom-chars", at: low, chars: true, ..c },
         State { name: "docked-circle-bottom-low", at: At::Docked(Edge::Bottom, 130.0), ..c },
         State { name: "docked-diff", at: docked, ..d },
-        State { name: "docked-diff-chars", at: At::Docked(Edge::Right, 660.0), chars: true, ..d },
+        State { name: "docked-diff-chars", at: At::Docked(Edge::Right, 360.0), chars: true, ..d },
         State { name: "docked-diff-bottom", at: low, ..d },
     ];
     let fonts = app_fonts();

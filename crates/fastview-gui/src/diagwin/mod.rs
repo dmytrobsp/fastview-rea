@@ -8,7 +8,8 @@
 //! - `droplist`: the list a button drops: fixed commands, then rows that scroll;
 //! - `table`: tables of whole rows under a header, sharing a height;
 //! - `names`: where the channels' names stand so that they do not cover each other;
-//! - `icons`: the toolbar's pictures.
+//! - `icons`: the toolbar's pictures;
+//! - `chars`: the characteristics' panel of the circle and the differential diagram.
 //!
 //! A diagram floating inside the main window (where outside windows are not made: Linux, macOS) opens at its create size,
 //! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
@@ -21,6 +22,7 @@
 //! menu closes it too. After drawing, `App::diag_frame` tells the rest of the program where the parts are: the channel
 //! drops, the copy focus and the copied picture's size ([`crate::diaginst::DiagramInst::content`]).
 
+pub(crate) mod chars;
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
@@ -277,7 +279,10 @@ impl App {
         match bar.clicked {
             None => {}
             Some((Act::Cmd(c), _)) => self.diag_cmd(p, c),
-            Some((Act::Characteristics, _)) => self.diag.chars_shown = !self.diag.chars_shown,
+            Some((Act::Characteristics, _)) => {
+                self.toggle_chars();
+                ctx.request_repaint();
+            }
             // The button of the open list closes it; the press alone does not (`droplist::show`), so press and release in
             // one pass do the same as in two.
             Some((Act::List(id), _)) if self.open_list(p) == Some(id) => self.diag.menu = None,

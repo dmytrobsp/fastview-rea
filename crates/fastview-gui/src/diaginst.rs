@@ -98,6 +98,12 @@ pub struct DiagramInst {
     pub char_view: Option<fvb_core::geom::View>,
     /// A circle / differential diagram's characteristics (none for the vector and frequency diagrams).
     pub chars: Option<PlaneChars>,
+    /// The parameter whose edit is open in its characteristics' grid, as last drawn, and whether this pass drew the grid
+    /// ([`crate::app::App::leave_undrawn_chars`]).
+    pub char_edit: Option<crate::diagwin::chars::OpenEdit>,
+    pub chars_drawn: bool,
+    /// The open list of the characteristics' blocks.
+    pub block_list: Option<crate::popmenu::PopMenu>,
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
     /// record's own).
     pub chans: HashMap<u64, ChanChoice>,
@@ -144,7 +150,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, char_edit: None, chars_drawn: false, block_list: None, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
     }
 }
 
@@ -791,6 +797,7 @@ impl App {
         for m in [&mut self.geo.dock_rects, &mut self.geo.dock_areas, &mut self.geo.dock_strips, &mut self.geo.dock_dividers] {
             m.renumber(gone);
         }
+        self.geo.grown.renumber(gone);
         self.dock.divider_drag.renumber(gone);
         self.geo.slid_ranges.renumber(gone);
         // The auto-hide strips' hits are the last frame's, laid out again by the next: none until then.
@@ -1288,8 +1295,8 @@ mod tests {
         assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "kept by the refresh");
     }
 
-    /// #426: a diagram's grid keeps its rows' state when its number changes (it is keyed by the diagram, not its
-    /// number).
+    /// #426: a diagram's grid keeps its rows' state when its number changes (its egui state is keyed by the diagram,
+    /// not its number).
     #[test]
     fn a_renumbered_diagram_keeps_its_grid() {
         let ctx = egui::Context::default();
@@ -1298,7 +1305,7 @@ mod tests {
         let c3 = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
-        // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
+        // №3's grid: a block, its first group opened (a click on its chevron), that group's row selected.
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c3).block_idx = b;
         app.ensure_block_state(c3);
@@ -1312,25 +1319,26 @@ mod tests {
             });
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == param)).count()
         };
-        let open = count(&mut app);
+        let closed = count(&mut app);
         let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
-        for at in [Pos2::new(g.left() + 8.0, g.top() + 1.0 + 17.0 + 8.0), Pos2::new(g.left() + 60.0, g.top() + 1.0 + 17.0 + 8.0)] {
-            // The expand box, then the group's name.
+        let r = crate::diagwin::chars::places(g, false, 0).1;
+        for at in [Pos2::new(r.left() + 6.0, r.center().y), Pos2::new(r.left() + 60.0, r.center().y)] {
+            // The chevron, then the group's name.
             let ev = |pressed| event::primary(at, pressed);
             frame_with(&mut app, &ctx, vec![egui::Event::PointerMoved(at), ev(true)]);
             frame_with(&mut app, &ctx, vec![ev(false)]);
             frames(&mut app, &ctx, 1);
         }
-        let collapsed = count(&mut app);
-        assert!(collapsed < open, "the group collapsed: {open} → {collapsed}");
+        let open = count(&mut app);
+        assert!(open > closed, "the group opened: {closed} → {open}");
         let u3 = app.insts[c3].uid;
-        let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::views::char_grid_id(app.insts[p].uid).with("fv_grid_sel")));
+        let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::widgets::property_grid::grid_id(app.insts[p].uid).with("fv_grid_sel")));
         let selected = sel(&app, c3);
         assert!(selected.is_some(), "a row selected");
         app.remove_diagram(c2);
         frames(&mut app, &ctx, 2);
         assert_eq!(app.insts[c2].uid, u3);
-        assert_eq!(count(&mut app), collapsed, "its group still collapsed");
+        assert_eq!(count(&mut app), open, "its group still open");
         assert_eq!(sel(&app, c2), selected, "its row still selected");
     }
 
@@ -1603,26 +1611,6 @@ mod tests {
         assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
     }
 
-    /// The grid is as high as its panel: the height once saved for it, behind its splitter, is neither read nor written.
-    #[test]
-    fn the_saved_height_of_the_grid_is_left_alone() {
-        let key = "Circle Diagram\\Properties Height";
-        let ctx = egui::Context::default();
-        let (mut app, c) = two_circles(&ctx);
-        app.diag.chars_shown = true;
-        app.persist = true;
-        app.store.view.insert(key.into(), "90".into());
-        let saves = crate::persist::SAVES.with(std::cell::Cell::get);
-        frames(&mut app, &ctx, 3);
-        for p in [PaneId::CIRCLE, c] {
-            let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1;
-            assert!(grid.height() > 300.0, "{p:?}: {grid:?}");
-        }
-        assert_eq!(app.store.view.get(key).map(String::as_str), Some("90"));
-        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved");
-        assert!(app.persist);
-    }
-
     /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
     /// record's flags: a vector copy drops a channel that fails the vector test, a circle copy one not of an Ohm / VA
     /// unit.
@@ -1707,8 +1695,9 @@ mod tests {
         app.docs[0].set.modified = false;
         let tree = app.docs[0].set.tree.clone();
         let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == c).expect("the copy's grid").1;
-        // The first group row: «Тип блоку»'s 17 px row, then its middle, in the value part.
-        let at = Pos2::new(grid.right() - 60.0, grid.top() + 1.0 + 17.0 + 8.0);
+        // The first characteristic's check box.
+        let r = crate::diagwin::chars::places(grid, false, 0).1;
+        let at = Pos2::new(r.left() + 25.0, r.center().y);
         let vis = |app: &App| app.plane(c).chars.get(&(b, 0)).map(|s| s.visible);
         let before = vis(&app);
         let ev = |pressed| event::primary(at, pressed);

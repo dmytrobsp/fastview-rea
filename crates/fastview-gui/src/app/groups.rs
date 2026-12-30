@@ -24,6 +24,8 @@ pub struct FrameGeo {
     pub dock_client: egui::Rect,
     /// Each docked group's pane rect this frame (by the group's own unit).
     pub dock_rects: PaneMap<egui::Rect>,
+    /// What each docked or slid-out group's width holds of the growth for the characteristics' panel this frame.
+    pub grown: PaneMap<crate::docking::Grown>,
     /// Each slid-out group's pane rect this frame.
     pub dock_areas: PaneMap<egui::Rect>,
     /// For each pinned (auto-hidden) group, the rect of the edge strip that holds its buttons.
@@ -93,6 +95,7 @@ impl Default for FrameGeo {
             view_rects: None,
             dock_client: egui::Rect::NOTHING,
             dock_rects: PaneMap::new(),
+            grown: PaneMap::new(),
             dock_areas: PaneMap::new(),
             dock_strips: PaneMap::new(),
             strip_hits: PaneMap::new(),

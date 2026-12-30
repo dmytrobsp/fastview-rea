@@ -240,19 +240,6 @@ fn the_pane_menu_floats_and_docks() {
     assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
 }
 
-/// A right click on the characteristics' grid opens nothing, as anywhere in a diagram's window (#532).
-#[test]
-fn a_right_click_on_the_property_grid_opens_nothing() {
-    let mut w = Win::new();
-    w.app.diag.chars_shown = true;
-    w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
-    w.idle(2);
-    let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
-    let at = Pos2::new(grid.left() + 40.0, grid.bottom() - 20.0);
-    w.press(egui::PointerButton::Secondary, at, at);
-    assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none());
-}
-
 /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
 #[test]
 fn the_lane_menu_near_the_foot_opens_upward_from_the_point() {

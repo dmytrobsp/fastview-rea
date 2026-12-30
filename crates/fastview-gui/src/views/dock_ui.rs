@@ -36,16 +36,22 @@ impl App {
         // containers.
         self.auto_hide_strips(ctx, &views);
         self.geo.dock_rects.clear();
+        self.geo.grown.clear();
         let shown = self.groups_shown();
         let mut roots: Vec<DockView> = views.iter().filter(|v| self.dock.docks[v.unit].place == Place::Docked && self.dock.docks.parent(v.unit, |u| shown.contains(&u)).is_none()).cloned().collect();
         // In the docked blocks' order: each block spans the space
         // the earlier ones left.
         roots.sort_by_key(|v| self.dock.docks[v.unit].order);
         let across = |e: crate::docking::Edge| matches!(e, crate::docking::Edge::Left | crate::docking::Edge::Right);
+        // A block's first size is worked out in what the others leave: none has grown for its characteristics then.
+        let settled = roots.iter().all(|v| self.dock.docks[v.unit].extent.is_some());
+        if !settled {
+            ctx.request_repaint();
+        }
         for (k, r) in roots.iter().enumerate() {
             // The blocks after this one on a side edge keep their floor of the documents' room (#155).
-            let later = roots[k + 1..].iter().filter(|v| across(self.dock.docks.edge(v.unit))).count();
-            self.dock_container(ctx, r.clone(), &views, later);
+            let later: Vec<f32> = roots[k + 1..].iter().filter(|v| across(self.dock.docks.edge(v.unit))).map(|v| self.dock.docks[v.unit].extent.unwrap_or_else(|| v.natural()) + crate::dpi::s(crate::docking::DIVIDER_PX)).collect();
+            self.dock_container(ctx, r.clone(), &views, &later, settled);
         }
         self.note_docked(&views);
         // A group that floats goes outside the main window where outside windows are made, and back to an
@@ -65,6 +71,7 @@ impl App {
         self.outside_channel_drop(ctx);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
+        self.leave_undrawn_chars(ctx);
         self.diagram_overlays(ctx);
         for &(p, r) in &self.geo.pane_canvas {
             match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
@@ -96,7 +103,7 @@ impl App {
             let own = beside.iter().find(|b| b.0 == v.unit).map(|b| b.2);
             let width = own.unwrap_or_else(|| self.dock.docks.edge(v.unit).vertical());
             let last = if own.is_some() || beside.iter().any(|b| b.1 == v.unit && b.2 == width) {
-                self.geo.dock_rects.at(v.unit).map(|r| if width { r.width() } else { r.height() } + crate::dpi::s(crate::docking::SLOT_GAP_PX))
+                self.own_size(v.unit).map(|r| if width { r.x } else { r.y } + crate::dpi::s(crate::docking::SLOT_GAP_PX))
             } else {
                 d.extent
             };
@@ -139,8 +146,27 @@ impl App {
     /// The group `unit` leaves its slot: a group beside it takes it.
     pub(super) fn dock_leave(&mut self, unit: PaneId) {
         let shown = self.groups_shown();
-        let own = self.geo.dock_rects.at(unit).map(|r| r.size());
+        let own = self.own_size(unit);
         self.dock.docks.leave_sized(unit, |u| shown.contains(&u), own);
+    }
+
+    /// The size docked group `unit` was last drawn at, without what it had grown by for its characteristics.
+    fn own_size(&self, unit: PaneId) -> Option<egui::Vec2> {
+        let grown = self.geo.grown.at(unit).unwrap_or_default().now;
+        self.geo.dock_rects.at(unit).map(|r| r.size() - egui::vec2(grown, 0.0))
+    }
+
+    /// Whether the front pane of `v` is a circle or differential diagram, which has characteristics.
+    fn front_has_chars(v: &DockView) -> bool {
+        matches!(v.front.kind, Pane::Circle | Pane::Differential)
+    }
+
+    /// Whether diagram `p`, its window `width` wide now, has room for the characteristics beside the plane once they are
+    /// shown: a pane that grows for them counts as grown.
+    pub(crate) fn chars_have_room(&self, p: PaneId, width: f32) -> bool {
+        // An outside window does not grow, nor does one floating in the main window (it has no entry).
+        let g = if self.outside.drawing.is_some() { None } else { self.geo.grown.at(self.dock.docks.host(p)) }.unwrap_or_default();
+        width - g.now + g.shown >= crate::dpi::s(crate::docking::PLANE_LEAST_W) + crate::dpi::s(crate::docking::CHARS_LEAST)
     }
 
     /// Where a first float opens: the frame's corner plus the offset
@@ -229,8 +255,8 @@ impl App {
         if self.dock.docks[u].place != crate::docking::Place::Docked {
             return;
         }
-        if let Some(r) = self.geo.dock_rects.at(u) {
-            let across = if self.dock.docks.edge(u).vertical() { r.width() } else { r.height() };
+        if let Some(r) = self.own_size(u) {
+            let across = if self.dock.docks.edge(u).vertical() { r.x } else { r.y };
             let grouped = self.dock_views().iter().any(|g| g.unit == u && g.strip);
             // On a top / bottom edge the group's tab strip lies across the
             // extent: a bottom group slid out is 48 px lower than docked at
@@ -562,31 +588,6 @@ impl App {
         window_border(ui, outer, [true, sides, sides, sides]);
     }
 
-    /// The property grid of plane `p` in `r`. The pane it comes with ([`App::char_ui`]) has a plane under the grid behind a
-    /// splitter: it gets `r` with the grid as high as leaves the splitter alone, which is then painted over and taken out
-    /// of reach. The grid's height saved for that pane is neither read nor written; a right click on it does nothing.
-    pub(crate) fn char_window(&mut self, ui: &mut egui::Ui, r: egui::Rect, p: PaneId) {
-        let foot = 2.0 + crate::dpi::s(5.0);
-        let grid = r.with_max_y(r.bottom() - foot);
-        let key = format!("{}\\Properties Height", if p.kind == Pane::Differential { "Diff Diagram" } else { "Circle Diagram" });
-        let stored = self.store.view.insert(key.clone(), grid.height().to_string());
-        let id = crate::widgets::property_grid::grid_id(self.insts[p].uid);
-        ui.data_mut(|d| d.insert_persisted(id, egui::containers::panel::PanelState { rect: grid }));
-        let (persist, canvases) = (std::mem::take(&mut self.persist), self.geo.pane_canvas.len());
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)));
-        let _ = self.char_ui(&mut child, p);
-        self.persist = persist;
-        match stored {
-            Some(h) => self.store.view.insert(key, h),
-            None => self.store.view.remove(&key),
-        };
-        // The place it leaves for a plane is none.
-        self.geo.pane_canvas.truncate(canvases);
-        let splitter = r.with_min_y(grid.bottom());
-        ui.painter().rect_filled(splitter, 0.0, crate::theme::WINDOW);
-        ui.interact(splitter.with_min_y(splitter.top() - ui.style().interaction.resize_grab_radius_side), id.with("splitter"), egui::Sense::click_and_drag());
-    }
-
     /// A tab dragged out of a group's strip: at the system drag distance
     /// (4 px on either axis, `>=`; grown with the
     /// display scale as the caption's) and outside the strip (the detach is
@@ -615,9 +616,10 @@ impl App {
     }
 
     /// A docked container on its frame edge holding the group `h` and the
-    /// groups beside it.
-    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView], later: usize) {
-        use crate::docking::Edge;
+    /// groups beside it. `later`: the widths of the blocks still to come on a side edge. At the left or right edge it is
+    /// wider than its own size while a plane in it shows its characteristics ([`crate::docking::Growth`]), `may_grow`.
+    fn dock_container(&mut self, ctx: &egui::Context, h: DockView, views: &[DockView], later: &[f32], may_grow: bool) {
+        use crate::docking::{Edge, Grown, Growth};
         let edge = self.dock.docks.edge(h.unit);
         let hd = self.dock.docks[h.unit];
         let shown = self.groups_shown();
@@ -647,11 +649,17 @@ impl App {
             let avail = ctx.available_rect();
             ext = crate::docking::start_extent(ext, if across { avail.width() } else { avail.height() });
             if across {
-                ext = crate::docking::keep_mdi_room(ext, avail.width(), later);
+                ext = crate::docking::keep_mdi_room(ext, avail.width(), later.len());
             }
             self.dock.docks[h.unit].extent = Some(ext);
         }
-        let body = |app: &mut App, ui: &mut egui::Ui| app.dock_slot(ui, h.clone(), edge, &parents);
+        let growth = match self.a_plane_spans(&h, &parents, true).filter(|_| across && may_grow) {
+            Some(tabbed) => Growth::in_room(ctx.available_rect().width() - crate::dpi::s(crate::docking::MDI_MIN_PT + 6.0) - later.iter().sum::<f32>(), crate::docking::pane_frame(tabbed)),
+            None => Growth::default(),
+        };
+        let shown = growth.total(ext) - ext;
+        let grown = Grown { now: if self.diag.chars_shown { shown } else { 0.0 }, shown };
+        let body = |app: &mut App, ui: &mut egui::Ui| app.dock_slot(ui, h.clone(), edge, &parents, grown);
         let strip = crate::theme::SPLITTER;
         // The divider strip (4 px at 100 %) and the least a block keeps beside the frame's edge.
         let div = crate::dpi::s(crate::docking::DIVIDER_PX);
@@ -664,33 +672,31 @@ impl App {
                 // block down to its strip and 2 px, the document area down
                 // to 4 px.
                 let range = least..=(ctx.available_rect().width() - div).max(least);
-                let size = grip_size(ctx, id, ext + div, range.clone());
+                let size = (ext + grown.now + div).clamp(*range.start(), *range.end());
                 let mut dragged = None;
                 p.resizable(false).show_separator_line(false).frame(dock_frame(strip, edge)).exact_width(size).show(ctx, |ui| {
                     dragged = grip(ui, id, edge, size, range);
                     body(self, ui)
                 });
                 // Only what a drag of the divider gives the block is kept in
-                // the group's extent (its size lives under this panel's id,
-                // which changes when the neighbour takes the block over:
-                // #127) — never a clamp to the room the frame leaves.
+                // the group's extent (which goes along when the neighbour takes the block over:
+                // #127) — never a clamp to the room the frame leaves, nor what it has grown by.
                 if let Some(n) = dragged {
-                    self.dock.docks[h.unit].extent = Some(n - div);
+                    let growth = if self.diag.chars_shown { growth } else { Growth::default() };
+                    self.dock.docks[h.unit].extent = Some(growth.dragged(n - div, ext));
+                    ctx.request_repaint();
                 }
             }
             Edge::Top | Edge::Bottom => {
                 let p = if edge == Edge::Top { egui::TopBottomPanel::top(id) } else { egui::TopBottomPanel::bottom(id) };
                 let range = least..=(ctx.available_rect().height() - div).max(least);
-                let size = grip_size(ctx, id, ext + div, range.clone());
+                let size = (ext + div).clamp(*range.start(), *range.end());
                 let mut dragged = None;
                 p.resizable(false).show_separator_line(false).frame(dock_frame(strip, edge)).exact_height(size).show(ctx, |ui| {
                     dragged = grip(ui, id, edge, size, range);
                     body(self, ui)
                 });
-                // Only what a drag of the divider gives the block is kept in
-                // the group's extent (its size lives under this panel's id,
-                // which changes when the neighbour takes the block over:
-                // #127) — never a clamp to the room the frame leaves.
+                // As at the sides.
                 if let Some(n) = dragged {
                     self.dock.docks[h.unit].extent = Some(n - div);
                 }
@@ -698,10 +704,26 @@ impl App {
         }
     }
 
+    /// Whether the front pane of `v`'s slot, or of a slot split off it, is a plane as wide as the whole container, `whole`
+    /// when the slot is: a wider container gives such a one its room. A group with another left or right of it shares the
+    /// width. Says whether that plane's group has a tab strip.
+    fn a_plane_spans(&self, v: &DockView, parents: &[(DockView, Option<PaneId>)], mut whole: bool) -> Option<bool> {
+        for (w, _) in parents.iter().filter(|(_, p)| *p == Some(v.unit)) {
+            let crate::docking::Spot::Beside(_, side) = self.dock.docks[w.unit].spot else { continue };
+            if side.vertical() {
+                whole = false;
+            } else if let Some(tabbed) = self.a_plane_spans(w, parents, whole) {
+                return Some(tabbed);
+            }
+        }
+        (whole && App::front_has_chars(v)).then_some(v.strip)
+    }
+
     /// A group's slot in its container: the groups beside it split it
     /// (each a panel on its side, holding its own slot), the rest holds the
-    /// group.
-    fn dock_slot(&mut self, ui: &mut egui::Ui, v: DockView, edge: crate::docking::Edge, parents: &[(DockView, Option<PaneId>)]) {
+    /// group. `grown`: what the slot's width holds of the container's growth; a group left or right in it has none of
+    /// that, the rest all.
+    fn dock_slot(&mut self, ui: &mut egui::Ui, v: DockView, edge: crate::docking::Edge, parents: &[(DockView, Option<PaneId>)], grown: crate::docking::Grown) {
         use crate::docking::{Edge, Spot};
         for w in parents.iter().filter(|(_, p)| *p == Some(v.unit)).map(|(w, _)| w.clone()) {
             let wd = self.dock.docks[w.unit];
@@ -718,29 +740,31 @@ impl App {
                     let range = lo..=(full.y - far).max(lo);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
                     p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_height(size).show_inside(ui, |ui| {
-                        grip(ui, inner, side, size, range);
-                        self.dock_slot(ui, w, edge, parents)
+                        beside_grip(ui, inner, side, size, range);
+                        self.dock_slot(ui, w, edge, parents, grown)
                     });
                 }
                 Edge::Left | Edge::Right => {
                     let p = if side == Edge::Left { egui::SidePanel::left(inner) } else { egui::SidePanel::right(inner) };
-                    let d = wd.extent.unwrap_or(full.x / 2.0);
+                    let own = full.x - grown.now;
+                    let d = wd.extent.unwrap_or(own / 2.0);
                     // The panes beside each other: 4 px of the splitter brush
                     // between them.
                     let slot_gap = crate::dpi::s(crate::docking::SLOT_GAP_PX);
                     let gap = if side == Edge::Left { egui::Margin { right: slot_gap, ..Default::default() } } else { egui::Margin { left: slot_gap, ..Default::default() } };
                     let far = crate::dpi::s(120.0);
-                    let range = far..=(full.x - far).max(far);
+                    let range = far..=(own - far).max(far);
                     let size = grip_size(ui.ctx(), inner, d, range.clone());
                     p.resizable(false).show_separator_line(false).frame(egui::Frame::none().fill(crate::theme::SPLITTER).inner_margin(gap)).exact_width(size).show_inside(ui, |ui| {
-                        grip(ui, inner, side, size, range);
-                        self.dock_slot(ui, w, edge, parents)
+                        beside_grip(ui, inner, side, size, range);
+                        self.dock_slot(ui, w, edge, parents, crate::docking::Grown::default())
                     });
                 }
             }
         }
         let rect = ui.available_rect_before_wrap();
         self.geo.dock_rects.insert(v.unit, rect);
+        self.geo.grown.insert(v.unit, grown);
         self.unit_body(ui, v);
         // The slot keeps its whole rect (a central panel inside claims
         // nothing of its parent, so the side panel would shrink to its
@@ -1178,8 +1202,19 @@ impl App {
                 continue;
             }
             let edge = self.dock.docks.edge(v.unit);
-            let ext = d.slide_extent.unwrap_or_else(|| v.natural());
+            let own = d.slide_extent.unwrap_or_else(|| v.natural());
             let s = self.geo.dock_strips.at(v.unit);
+            // At a side edge it grows for the characteristics as a docked group does, as far as the frame leaves room.
+            let growth = if edge.vertical() && App::front_has_chars(&v) {
+                // (It has no tab strip.)
+                crate::docking::Growth::in_room(screen.width() - s.map_or(0.0, |s| s.width()) - divider, crate::docking::pane_frame(false))
+            } else {
+                crate::docking::Growth::default()
+            };
+            let shown = growth.total(own) - own;
+            self.geo.grown.insert(v.unit, crate::docking::Grown { now: if self.diag.chars_shown { shown } else { 0.0 }, shown });
+            let growth = if self.diag.chars_shown { growth } else { crate::docking::Growth::default() };
+            let ext = growth.total(own);
             let k = d.slide;
             // Along the pane's edge it spans the frame; across it, up to
             // its strip, as far as the frame leaves room.
@@ -1236,8 +1271,8 @@ impl App {
                     Edge::Bottom => screen.height() - crate::ribbon::caption_h(),
                     Edge::Top => screen.height(),
                 } - divider - 2.0 * crate::dpi::s(23.0);
-                let now = d.slide_extent.unwrap_or_else(|| v.natural());
-                self.dock.docks[v.unit].slide_extent = Some((now + grow).clamp(crate::dpi::s(crate::docking::SLIDE_MIN_PX), room.max(crate::dpi::s(crate::docking::SLIDE_MIN_PX))));
+                let size = (ext + grow).clamp(crate::dpi::s(crate::docking::SLIDE_MIN_PX), room.max(crate::dpi::s(crate::docking::SLIDE_MIN_PX)));
+                self.dock.docks[v.unit].slide_extent = Some(growth.dragged(size, own));
                 ctx.request_repaint();
             }
         }
@@ -1758,7 +1793,7 @@ pub(super) fn window_border(ui: &egui::Ui, r: egui::Rect, [top, left, right, bot
     }
 }
 
-/// A docked panel's size: as last dragged by its [`grip`], else `default`.
+/// The size of a group beside another: as last dragged by its [`beside_grip`], else `default`.
 fn grip_size(ctx: &egui::Context, id: egui::Id, default: f32, range: std::ops::RangeInclusive<f32>) -> f32 {
     ctx.data(|d| d.get_temp::<f32>(id.with("size"))).unwrap_or(default).clamp(*range.start(), *range.end())
 }
@@ -1785,11 +1820,16 @@ fn grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, 
     }
     if resp.dragged() {
         let d = resp.drag_delta() * sign;
-        let new = (size + d.x + d.y).clamp(*range.start(), *range.end());
-        ui.ctx().data_mut(|m| m.insert_temp(id.with("size"), new));
-        return Some(new);
+        return Some((size + d.x + d.y).clamp(*range.start(), *range.end()));
     }
     None
+}
+
+/// The [`grip`] of a group beside another: the size it gives is kept under `id` ([`grip_size`]).
+fn beside_grip(ui: &mut egui::Ui, id: egui::Id, edge: crate::docking::Edge, size: f32, range: std::ops::RangeInclusive<f32>) {
+    if let Some(n) = grip(ui, id, edge, size, range) {
+        ui.ctx().data_mut(|m| m.insert_temp(id.with("size"), n));
+    }
 }
 
 /// A smart-docking marker, flat: a white rounded box with a `border` outline (`checked` fill and `accent` outline

@@ -3144,6 +3144,7 @@ impl App {
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
         self.apply_stored_area_scale();
+        self.apply_stored_chars();
         self.restore_workspace();
         for p in self.plane_panes() {
             let c = self.plane_mut(p);
@@ -3246,9 +3247,18 @@ impl App {
         let c = self.plane(p);
         let Some((name, chars)) = c.saved() else { return };
         let key = c.key();
-        let Some(d) = self.active_doc_mut() else { return };
+        let Some(d) = self.block_doc_mut(p) else { return };
         fvb_core::recset::write_block(d.set.tree.section_mut(key), &name, &chars);
         d.set.modified = true;
+    }
+
+    /// The record diagram `p`'s block is saved into: the one its values were loaded from — for the pass in which another
+    /// becomes active not yet that one — or, loaded from none so far, the active one.
+    pub(crate) fn block_doc_mut(&mut self, p: PaneId) -> Option<&mut Doc> {
+        match self.plane(p).bound {
+            Some(serial) => self.docs.iter_mut().find(|d| d.serial == serial).map(|d| &mut **d),
+            None => self.active_doc_mut(),
+        }
     }
 
     /// The diagrams' refresh (on a document's activation, `Command::LoadSettings`, …):
@@ -3267,6 +3277,10 @@ impl App {
 
     fn refresh_live_block(&mut self, p: PaneId) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        if self.insts.get(p).is_none_or(|i| i.chars.is_none()) {
+            return;
+        }
+        self.keep_edit_before(p, self.docs[ai].serial);
         let Some(c) = self.insts.get_mut(p).and_then(|i| i.chars.as_mut()) else { return };
         let r = c.refresh(&self.docs[ai]);
         self.block_alert(r);

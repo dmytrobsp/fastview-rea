@@ -225,6 +225,79 @@ pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
     size.min((span - room).max(floor)).min(size.max(floor))
 }
 
+/// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take
+/// (points at 100 %).
+pub const CHARS_W: f32 = 300.0;
+pub const CHARS_LEAST: f32 = 180.0;
+pub const PLANE_LEAST_W: f32 = 240.0;
+
+/// How a group at the left or right edge grows for the characteristics' panel of the plane in front ([`CHARS_W`]). Its
+/// own size, the base, is what is stored and dragged; the growth is worked out anew in every pass and stored nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Growth {
+    /// What it would grow by; 0 for a group that does not.
+    pub want: f32,
+    /// The widest it grows to: the documents and the blocks after it keep theirs.
+    pub room: f32,
+    /// The least the plane takes of it, its window's frame included.
+    pub least: f32,
+}
+
+impl Growth {
+    /// The growth of a plane's group that may become `room` wide, `frame` of it round what the plane and the panel share
+    /// ([`pane_frame`]). None where even that has no room for the two.
+    pub fn in_room(room: f32, frame: f32) -> Growth {
+        let s = crate::dpi::s;
+        let least = s(PLANE_LEAST_W) + frame;
+        if room < least + s(CHARS_LEAST) {
+            return Growth::default();
+        }
+        Growth { want: s(CHARS_W), room, least }
+    }
+
+    /// The size shown for the size `base`: that much more, at most the room, but never less than its own.
+    pub fn total(&self, base: f32) -> f32 {
+        if self.want == 0.0 {
+            return base;
+        }
+        base.max((base + self.want).min(self.room))
+    }
+
+    /// The base after a drag of the divider that gives the group `size` in all; it was `base`. Below the room it is the
+    /// size less the whole growth, so that [`Self::total`] shows that size again; a group pulled narrower stops where the
+    /// plane has its least width beside the panel. At the room the divider of a group that has grown stops, a drag past it
+    /// too: the base stays what it was when it fills the room already, else it is the least that does; a size with a
+    /// growth in it is never the base. A group wider than the room by itself has not grown: it is dragged as any other.
+    pub fn dragged(&self, size: f32, base: f32) -> f32 {
+        if self.want == 0.0 {
+            return size;
+        }
+        if size >= self.room {
+            return if base > self.room { size } else { base.max(self.room - self.want) };
+        }
+        if size == self.total(base) {
+            return base;
+        }
+        let least = self.least.min(self.room - self.want).min(base);
+        (size - self.want).max(least)
+    }
+}
+
+/// What a group's width loses to the frames round the content of its front pane: the window's border, a point at each
+/// side, and in a group with a tab strip (`tabbed`) the tab control's.
+pub fn pane_frame(tabbed: bool) -> f32 {
+    2.0 + if tabbed { 2.0 * crate::dpi::s(GROUP_FRAME_PX) } else { 0.0 }
+}
+
+/// What a docked or slid-out group's width holds of a [`Growth`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Grown {
+    /// What it has grown by in this pass.
+    pub now: f32,
+    /// What it grows by with the characteristics shown.
+    pub shown: f32,
+}
+
 /// Swap two tabs of a strip's order.
 pub fn swap_tabs<T: PartialEq + Copy>(order: &mut [T], a: T, b: T) {
     if let (Some(i), Some(j)) = (order.iter().position(|&x| x == a), order.iter().position(|&x| x == b)) {

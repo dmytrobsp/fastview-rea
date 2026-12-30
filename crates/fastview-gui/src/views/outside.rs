@@ -153,13 +153,16 @@ pub struct DropScene {
     pub client: egui::Rect,
     pub docs: egui::Rect,
     pub targets: Vec<(PaneId, egui::Rect)>,
+    /// The targets grown for the characteristics' panel, each at its own width: a drop left or right of one ends the
+    /// growth, so its place and its size are worked out in this.
+    pub ungrown: Vec<(PaneId, egui::Rect)>,
     /// How deep each outside window's group (by the window's token) was last docked: a drop docks it so again.
     pub last: Vec<(u64, crate::docking::LastDocked)>,
 }
 
 impl Default for DropScene {
     fn default() -> Self {
-        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new(), last: Vec::new() }
+        DropScene { frame: egui::Rect::NOTHING, client: egui::Rect::NOTHING, docs: egui::Rect::NOTHING, targets: Vec::new(), ungrown: Vec::new(), last: Vec::new() }
     }
 }
 
@@ -186,9 +189,15 @@ impl DropScene {
     pub fn area(&self, d: Drop, host: Option<egui::Rect>) -> egui::Rect {
         match (d, host) {
             (Drop::Edge(_, true), _) => self.client,
-            (Drop::Beside(_), Some(h)) => h,
+            (Drop::Beside(e), Some(h)) => self.beside(e, h),
             _ => self.docs,
         }
+    }
+
+    /// The target pane `host` as a drop at its side `e` finds it.
+    fn beside(&self, e: crate::docking::Edge, host: egui::Rect) -> egui::Rect {
+        let own = |u: PaneId| self.ungrown.iter().find(|g| g.0 == u).map(|g| g.1);
+        self.targets.iter().find(|t| e.vertical() && t.1 == host).and_then(|t| own(t.0)).unwrap_or(host)
     }
 
     /// The drop preview (where the group would dock) of `d` for a group of size `fsize`: along a frame edge (outer),
@@ -206,7 +215,10 @@ impl DropScene {
                 let area = self.area(d, host);
                 vec![along(area, e, crate::docking::dock_extent(d, fsize, area))]
             }
-            (Drop::Beside(e), Some(h)) => vec![along(h, e, crate::docking::dock_extent(d, fsize, h))],
+            (Drop::Beside(e), Some(h)) => {
+                let h = self.beside(e, h);
+                vec![along(h, e, crate::docking::dock_extent(d, fsize, h))]
+            }
             (Drop::Tab, Some(h)) => {
                 let strip = crate::dpi::measured(20.0, 26.0, 30.0);
                 let body = egui::Rect::from_min_max(h.min, egui::pos2(h.right(), h.bottom() - strip));
@@ -916,10 +928,18 @@ impl App {
     }
 
     /// The markers' scene of this pass, `moving` (the dragged group) left out of the docked targets.
-    pub(super) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
-        let targets = self.dock.docks.ids().filter(|&t| Some(t) != moving && self.dock.docks[t].place == Place::Docked).filter_map(|t| self.geo.dock_rects.at(t).map(|r| (t, r))).collect();
+    pub(crate) fn drop_scene(&self, ctx: &egui::Context, moving: Option<PaneId>) -> DropScene {
+        let targets: Vec<(PaneId, egui::Rect)> = self.dock.docks.ids().filter(|&t| Some(t) != moving && self.dock.docks[t].place == Place::Docked).filter_map(|t| self.geo.dock_rects.at(t).map(|r| (t, r))).collect();
+        let ungrown = targets
+            .iter()
+            .filter_map(|&(t, r)| {
+                let by = self.geo.grown.at(t).filter(|g| g.now > 0.0)?.now;
+                // It grew towards the documents.
+                Some((t, if self.dock.docks.edge(t) == crate::docking::Edge::Left { r.with_max_x(r.right() - by) } else { r.with_min_x(r.left() + by) }))
+            })
+            .collect();
         let last = self.outside.shown.iter().filter_map(|&h| Some((self.outside.token_of(h)?, self.dock.docks[h].last_docked?))).collect();
-        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets, last }
+        DropScene { frame: ctx.screen_rect().expand(8.0), client: self.geo.dock_client, docs: ctx.available_rect(), targets, ungrown, last }
     }
 
     /// After the groups are laid out: the markers' scene kept for the outside windows' move loops (read by their
@@ -1321,7 +1341,7 @@ impl App {
         self.outside.lists.push(mine);
     }
 
-    /// The pane menu and the diagram menu of the windows of groups `heads` close.
+    /// The pane menu, the diagram menu and the lists of blocks of the windows of groups `heads` close.
     fn outside_close_menus(&mut self, heads: &[PaneId]) {
         let in_group = |app: &App, p: PaneId| app.dock.docks.ids().any(|u| u == p) && heads.contains(&app.dock.docks.host(p));
         if self.dock.pane_menu.is_some_and(|m| in_group(self, m.0)) {
@@ -1329,6 +1349,9 @@ impl App {
         }
         if self.diag.menu.is_some_and(|m| in_group(self, m.pane)) {
             self.diag.menu = None;
+        }
+        for p in self.dock.docks.ids().filter(|&p| in_group(self, p)).collect::<Vec<_>>() {
+            self.insts[p].block_list = None;
         }
     }
 
@@ -3073,16 +3096,15 @@ mod tests {
         w.open_list();
         w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
-        // A grid row (the circle diagram in front), right click: nothing; a left click: the grid's focus.
-        w.app.diag.chars_shown = true;
+        // The characteristics (the circle diagram in front), right click: nothing; a left click: the grid's focus.
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(2);
         let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
-        let row = egui::pos2(grid.left() + 20.0, grid.top() + 8.0);
+        let row = egui::pos2(grid.left() + 60.0, grid.bottom() - 20.0);
         w.child(vec![egui::Event::PointerMoved(row)]);
         w.child(both(row, egui::PointerButton::Secondary));
         w.child(vec![]);
-        assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none());
+        assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none(), "a right click opens nothing");
         w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
@@ -3233,6 +3255,58 @@ mod tests {
         w.stand_in(PaneId::VECTOR).3.events.push(egui::ViewportEvent::Close);
         w.idle(2);
         assert!(!w.app.panes.visible(PaneId::VECTOR));
+    }
+
+    /// In a window of its own too no characteristic is open at the start: a row per name at the side panel's top. One is
+    /// opened there by its chevron.
+    #[test]
+    fn the_characteristics_start_closed_outside() {
+        use crate::widgets::property_grid::grid_scroll_id;
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            let mut w = W::new(true, true);
+            w.double_click_caption(PaneId::VECTOR);
+            w.app.dispatch(Command::ActivatePane(p));
+            w.app.plane_mut(p).block_idx = 1;
+            w.app.ensure_block_state(p);
+            w.idle(3);
+            let counts: Vec<usize> = w.app.plane(p).library.blocks[1].characteristics.iter().map(|c| c.parameters.len()).collect();
+            let id = grid_scroll_id(w.app.insts[p].uid);
+            let rows = |w: &mut W| w.stand_in(PaneId::VECTOR).1.data(|d| d.get_temp::<(usize, usize)>(id)).expect("drawn").1;
+            assert!(counts.len() >= 2 && counts[0] > 0 && w.app.outside.lists.iter().any(|l| l.grid.iter().any(|g| g.0 == p)), "{p:?}: in its window");
+            assert_eq!(rows(&mut w), counts.len(), "{p:?}");
+            let grid = w.app.outside.lists.iter().find_map(|l| l.grid.iter().find(|g| g.0 == p)).expect("the grid").1;
+            let r = crate::diagwin::chars::places(grid, true, 0).1;
+            let at = Pos2::new(r.left() + 6.0, r.center().y);
+            w.child(vec![egui::Event::PointerMoved(at)]);
+            w.child(vec![event::primary(at, true)]);
+            w.child(vec![event::primary(at, false)]);
+            w.idle(2);
+            assert_eq!(rows(&mut w), counts.len() + counts[0], "{p:?}: the first opened");
+        }
+    }
+
+    /// The list of the characteristics' blocks closes as a menu does: when its window loses the focus, and when it goes.
+    #[test]
+    fn the_blocks_list_closes_with_its_windows_focus() {
+        for lost in [true, false] {
+            let mut w = W::new(true, true);
+            w.double_click_caption(PaneId::VECTOR);
+            w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
+            w.idle(2);
+            let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
+            let at = crate::diagwin::chars::places(grid, true, 0).0.center();
+            w.child(vec![egui::Event::PointerMoved(at)]);
+            w.child(vec![event::primary(at, true), event::primary(at, false)]);
+            w.child(vec![]);
+            assert!(w.app.insts[PaneId::CIRCLE].block_list.is_some(), "open");
+            if lost {
+                w.stand_in(PaneId::VECTOR).3.focused = Some(false);
+            } else {
+                w.app.outside.push(PaneId::VECTOR, Ev::DockBack);
+            }
+            w.idle(1);
+            assert!(w.app.insts[PaneId::CIRCLE].block_list.is_none(), "focus lost: {lost}");
+        }
     }
 
     /// A menu open in an outside window closes when the window goes (docked back by its title bar, which egui
@@ -3421,7 +3495,7 @@ mod tests {
     /// on the right.
     fn scene() -> DropScene {
         let client = Rect::from_min_size(Pos2::ZERO, Vec2::new(1000.0, 800.0));
-        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))], last: Vec::new() }
+        DropScene { frame: client.expand(8.0), client, docs: Rect::from_min_max(Pos2::new(0.0, 100.0), Pos2::new(600.0, 800.0)), targets: vec![(PaneId::FREQUENCY, Rect::from_min_max(Pos2::new(650.0, 100.0), Pos2::new(1000.0, 800.0)))], ungrown: Vec::new(), last: Vec::new() }
     }
 
     /// Unit outside-drag: the drop decision is the marker under the pointer — the centre of the five-way group

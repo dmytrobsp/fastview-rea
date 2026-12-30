@@ -5,24 +5,21 @@
 
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
-use super::{areas_least, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
+use super::{areas_least, arrange, chars, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
 use crate::diaginst::VisorChoice;
 use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, locus_names, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
 use crate::widgets::slimbar::{slim_bar, slim_w};
-use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic};
+use crate::widgets::text::{bold_id, font_w, mono_bold, mono_italic};
 use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Sense, Stroke, Vec2};
 
-/// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take.
-pub(crate) const CHARS_W: f32 = 300.0;
-const CHARS_LEAST: f32 = 180.0;
-const PLANE_LEAST_W: f32 = 240.0;
 /// The room the values take beside a low plane, as narrow as that.
 const VALUES_LEAST_W: f32 = 180.0;
 /// The least height of a plane over its foot: in a lower pane the foot goes.
@@ -34,11 +31,12 @@ const FOOT_GROUPS: f32 = 14.0;
 const FOOT_W: f32 = 136.0;
 
 /// Where the parts of a plane's window lie under its toolbar ([`plane_areas`]). The characteristics' panel:
-/// - in a window of its own always, at the top of the side panel, over the values, which take their rows and at most half
-///   of the height;
+/// - in a window of its own always, at the top of the side panel, as high as its rows need; the values' table stands right
+///   under it. When the two need more than there is, each has half of the height, and what one leaves of its half goes to
+///   the other: the characteristics scroll, the table stays in sight;
 /// - docked (and in a narrow window) at the right of all the rest, the content's whole height, while it is shown: 300 wide,
 ///   less where the plane would keep under 240. The toggle at the toolbar's right end shows it ([`Act::Characteristics`]);
-///   where not even 180 are left for it ([`chars_fit`]) the toggle is disabled.
+///   where not even 180 are left for it ([`App::chars_have_room`]) the toggle is disabled.
 ///
 /// A pane that grows for its panel gives a content that much wider: the plane keeps its width by itself.
 #[derive(Clone, Debug, PartialEq)]
@@ -56,19 +54,21 @@ pub(crate) struct PlaneAreas {
 }
 
 /// Whether a docked plane's `content` has room for the characteristics' panel.
-pub(crate) fn chars_fit(content: Rect) -> bool {
+fn chars_fit(content: Rect) -> bool {
     content.width() >= s(PLANE_LEAST_W) + s(CHARS_LEAST)
 }
 
 /// Lays `content` (what the toolbar left) out for a values' table of `rows` rows, with the characteristics' panel or
-/// without (a window of its own always has it).
-pub(crate) fn plane_areas(arr: Arrangement, content: Rect, rows: usize, chars: bool) -> PlaneAreas {
+/// without (a window of its own always has it); `char_rows`: the rows it has ([`App::chars_rows`]).
+pub(crate) fn plane_areas(arr: Arrangement, content: Rect, rows: usize, chars: bool, char_rows: usize) -> PlaneAreas {
     let foot_h = s(if arr == Arrangement::Window { 46.0 } else { 40.0 });
     let (diagram, chars, tables) = if arr == Arrangement::Window {
         let panel = areas_least(arr, content, &[], 0.0);
         let side = panel.panel.unwrap_or(Rect::NOTHING);
-        let tables = table::stack(&[rows], side.with_max_y(side.top() + (side.height() / 2.0).floor()), &Look::of(arr), None);
-        let y = if tables.slots.is_empty() { side.bottom() } else { (side.bottom() - (tables.bottom - side.top())).floor() };
+        // What the characteristics leave, half at least; then these take what the table's whole rows leave.
+        let most = (side.height() - chars::height(true, char_rows, side.height())).max((side.height() / 2.0).floor());
+        let tables = table::stack(&[rows], side.with_max_y(side.top() + most), &Look::of(arr), None);
+        let y = if tables.slots.is_empty() { side.bottom() } else { side.top() + chars::height(true, char_rows, side.bottom() - tables.bottom).floor() };
         (panel.diagram, Some(side.with_max_y(y)), tables.moved(vec2(0.0, y - side.top())))
     } else {
         let chars = (chars && chars_fit(content)).then(|| content.with_min_x((content.right() - s(CHARS_W).min(content.width() - s(PLANE_LEAST_W))).round()));
@@ -448,17 +448,17 @@ impl App {
         items.push(button(&icons::reset, "dw-reset", "dw-reset-tip", None, Kind::Toggle(reset), true, Act::Cmd(DiagCmd::ShowReset)));
         items.push(button(&icons::names, "dw-names", "dw-plane-names-tip", None, Kind::Toggle(doc && names), doc, Act::Cmd(DiagCmd::ShowNames)));
         // Docked the characteristics are shown on demand.
-        let fits = chars_fit(full);
-        let chars = self.diag.chars_shown && fits;
+        let fits = self.chars_have_room(p, full.width());
+        let shown = self.diag.chars_shown && fits;
         if arr != Arrangement::Window {
             items.push(Item::Spring);
-            items.push(button(&icons::side_panel, "dw-chars", if fits { "dw-chars-tip" } else { "dw-chars-no-room" }, None, Kind::Toggle(chars), fits, Act::Characteristics));
+            items.push(button(&icons::side_panel, "dw-chars", if fits { "dw-chars-tip" } else { "dw-chars-no-room" }, None, Kind::Toggle(shown), fits, Act::Characteristics));
         }
         let bar_rect = full.with_max_y((full.top() + toolbar::height(&ctx, look.wide, &items, full.width())).min(full.bottom()));
         let content = full.with_min_y(bar_rect.bottom());
 
         let table = values_table(&content_of.loci, content_of.ext.scales, diff, readout);
-        let a = plane_areas(arr, content, table.rows.len(), chars);
+        let a = plane_areas(arr, content, table.rows.len(), shown, self.chars_rows(&ctx, p));
         let painter = ui.painter_at(content);
         painter.rect_filled(content, 0.0, theme::WINDOW);
 
@@ -523,35 +523,6 @@ impl App {
             }
         }
         tracks.map(|t| t.1).to_vec()
-    }
-
-    /// The characteristics' panel of plane `p` in `r`: its title, the reload button and today's property grid.
-    ///
-    /// The unit that rebuilds the panel (#532, plane-panel) replaces what is under the title; the place is
-    /// [`plane_areas`]' and stays.
-    fn chars_panel(&mut self, ui: &mut egui::Ui, p: PaneId, r: Rect, look: &Look) {
-        let inner = Rect::from_min_max(r.min + vec2(look.side, look.top), r.max - vec2(look.side, s(8.0)));
-        let head = s(FOOT_BUTTON);
-        if inner.width() < s(60.0) || inner.height() < head {
-            return;
-        }
-        let reload = Rect::from_min_size(pos2(inner.right() - head, inner.top()), Vec2::splat(head));
-        let bold = bold_id(ui.ctx(), font(13.0));
-        let (title, _) = cut_in(ui.ctx(), &tr("dw-chars"), &bold, reload.left() - s(8.0) - inner.left());
-        ui.painter().text(pos2(inner.left(), reload.center().y), Align2::LEFT_CENTER, title, bold, theme::TEXT);
-        let pal = theme::palette();
-        let resp = ui.interact(reload, egui::Id::new(("fv_plane_reload", self.insts[p].uid)), Sense::click());
-        let state = if resp.is_pointer_button_down_on() { FaceState::Pressed } else if resp.hovered() { FaceState::Hot } else { FaceState::Rest };
-        button_face(ui.painter(), reload, &pal, state, false);
-        icons::reload(ui.painter(), Rect::from_center_size(reload.center(), Vec2::splat(s(16.0))), pal.icon);
-        crate::tips::button_tip(ui, &resp, &tr("dw-reload"), &tr("diag-reload"));
-        if resp.clicked() {
-            self.diag_cmd(p, DiagCmd::Reload);
-        }
-        let grid = inner.with_min_y(reload.bottom() + s(8.0));
-        if grid.height() >= s(40.0) {
-            self.char_window(ui, grid, p);
-        }
     }
 
     /// List `id` of plane `p`.

@@ -314,7 +314,7 @@ pub struct DiagState {
     pub serial: u64,
     /// A press that dismissed a menu is swallowed until the buttons are up.
     pub menu_eat: bool,
-    /// The characteristics stand beside the docked planes; hidden as the program starts.
+    /// The characteristics stand beside the docked planes (`diagwin::chars`); hidden as the program first starts.
     pub chars_shown: bool,
     pub pair_dlg: Option<PairDialog>,
 }
@@ -1947,10 +1947,6 @@ impl App {
         }
         ui.data_mut(|d| d.insert_temp(drag_id, st));
     }
-
-    /// The plane under the characteristics' grid as `views::char_pane` lays the two out: drawn elsewhere
-    /// ([`App::plane_pane`]), so nothing is here. It goes with that pane (#532, plane-panel).
-    pub fn plane_ui(&mut self, _ui: &mut egui::Ui, _pane: PaneId) {}
 
     /// The plane of `pane` on its printed page and in its copied picture, which its window has parted from
     /// (`diagwin::plane`). The page has a view of its own ([`App::page_view`]): the window's stays as it is.
