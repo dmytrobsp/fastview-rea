@@ -318,7 +318,7 @@ mod tests {
         assert_eq!(s[1].value, format!("2005 {unit}"));
         assert_eq!((s[2].label.as_str(), s[2].value.as_str()), ("Hor. interval:", format!("2 k{unit}").as_str()));
         // A difference that reads 1000 has the next prefix.
-        a.active_doc_mut().unwrap().hviz[1].value = 1004.999_9;
+        a.active_doc_mut().unwrap().hviz[1].value = 1_004.999_9;
         assert_eq!(a.cursor_status().unwrap()[2].value, format!("1 k{unit}"));
         a.active_doc_mut().unwrap().hviz[1].value = 2005.0;
         a.active_doc_mut().unwrap().chans[0].adc_counts = true;
