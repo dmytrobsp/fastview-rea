@@ -435,7 +435,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (224 wide column).
 menu-open = Open…
 menu-save = Save
 menu-save-as = Save as…

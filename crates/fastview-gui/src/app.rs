@@ -954,11 +954,12 @@ pub struct Doc {
     /// Source file path (for re-opening with a different encoding) — the
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from, the `.cfg` that was read when that was its `.dat`: a save
-    /// onto that file, however its name is spelled, does not write the record again while it is there and no merge
-    /// changed it (`Doc::record_in_place`). A save elsewhere does not update it; `None` once a save has written a
-    /// merged record over that file, which is then a file as any other (#537).
+    /// The document's record file: the one it was opened from, the `.cfg` that was read when that was its `.dat`, or was
+    /// last saved to (#574).
     pub rec_path: Option<std::path::PathBuf>,
+    /// The file the record was opened from, while it is the document's record still: a save there, however its name is
+    /// spelled, does not write it again (`Doc::record_in_place`).
+    pub opened_from: Option<std::path::PathBuf>,
     /// How the record differs from the one in `rec_path` (#537, #574).
     pub rec_diff: crate::setfile::RecDiff,
     /// The times of the record in `rec_path` when the document's are others, to take the marks back to them.
@@ -1195,6 +1196,7 @@ impl Doc {
             name,
             path: None,
             rec_path: None,
+            opened_from: None,
             rec_diff: Default::default(),
             own_grid: None,
             before_paste: None,
@@ -2020,7 +2022,7 @@ impl DocSnapshot {
             // What the open or the last save left on the disk, which an undo does not change.
             hdr_saved: _, hdr_summaries: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
-            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
@@ -5863,9 +5865,10 @@ mod undo_gap_tests {
         (d.hdr.clone(), d.hdr_cp, d.hdr_pasted)
     }
 
-    /// The files a save writes for the record comment: the `.hdr`, the `.set`'s `Comments/Codepage`.
+    /// The files a Save As onto the record's own file writes for the record comment: the `.hdr`, the `.set`'s
+    /// `Comments/Codepage`. (Save writes no `.hdr`, #574.)
     fn saved(app: &mut App, dir: &Path) -> (Option<Vec<u8>>, Option<String>) {
-        assert!(app.save_active() && app.dlg.alert().is_none());
+        app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
         let mut t = fvb_core::recset::SetTree::default();
         assert!(t.load_path(&dir.join("rec.set")));
         (std::fs::read(dir.join("rec.hdr")).ok(), t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()))
@@ -6015,7 +6018,7 @@ mod undo_gap_tests {
             let mut app = opened(dir.path(), own.as_deref());
             assert!(!close_asks(&mut app), "{tag}: opened");
             paste(&mut app, A0, A1);
-            assert!(!close_asks(&mut app), "{tag}: a paste not merged");
+            assert!(close_asks(&mut app), "{tag}: a paste not merged (#574)");
             app.undo();
             assert!(!close_asks(&mut app), "{tag}: undone without a save");
             paste(&mut app, A0, A1);
@@ -6097,13 +6100,12 @@ mod undo_gap_tests {
         app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
         let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
         assert_ne!(read("one.hdr"), read("two.hdr"));
+        // The merged record saved is the file's: the undo goes back to it, and its comment is the first summary.
         while !doc(&app).undo.is_empty() {
             app.undo();
         }
-        for n in ["two", "one"] {
-            app.save_doc_to(0, &dir.path().join(n).with_extension("cfg")).unwrap();
-            assert!(!dir.path().join(n).with_extension("hdr").exists(), "{n}");
-        }
+        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
+        assert_eq!(read("one.hdr"), read("two.hdr"), "the second summary gone");
 
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), None);
@@ -6353,7 +6355,7 @@ mod undo_gap_tests {
             for round in 1..=3 {
                 assert!(app.save_active() && app.dlg.alert().is_none());
                 let files = (std::fs::read(dir.path().join("rec.hdr")).unwrap(), std::fs::read(dir.path().join("rec.set")).unwrap());
-                assert_eq!(files.0, b"one\r\ntwo", "{tag}, round {round}");
+                assert_eq!(files.0, hdr, "{tag}, round {round}: Save leaves the `.hdr` (#574)");
                 assert_eq!(&files, first.get_or_insert_with(|| files.clone()), "{tag}, round {round}");
                 app.close_doc_now(0);
                 open(&mut app, &dir.path().join("rec.cfg"));
@@ -6419,10 +6421,8 @@ mod undo_gap_tests {
             app.active_doc_mut().unwrap().osc.rev_year = 2013;
             let text = doc(&app).hdr_text();
             paste(&mut app, A0, A1);
-            app.merge_records();
             let summary = doc(&app).hdr_file_bytes().unwrap();
             save_as(&mut app, dir.path(), "out.cfg");
-            app.undo();
             app.undo();
             assert!(!doc(&app).hdr_pasted && close_asks(&mut app), "{tag}: undone");
             save_as(&mut app, dir.path(), "out.cff");
@@ -6502,8 +6502,7 @@ mod undo_gap_tests {
         }
     }
 
-    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary, and that one goes in
-    /// its turn. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
+    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
     /// (#537); the `.hdr` stays the `.cfg`'s.
     #[test]
     fn a_save_onto_the_records_own_cff_follows_each_paste() {
@@ -6518,11 +6517,6 @@ mod undo_gap_tests {
         app.undo();
         save_as(&mut app, dir.path(), "rec.cff");
         assert_eq!(comment_of_file(dir.path(), "rec.cff"), first, "the second undone");
-        app.undo();
-        app.undo();
-        assert!(close_asks(&mut app));
-        save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(comment_of_file(dir.path(), "rec.cff"), "", "both undone");
         assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), second, "the .cfg keeps its comment");
     }
 

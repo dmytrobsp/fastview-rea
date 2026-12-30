@@ -17,7 +17,7 @@
 //! change or on close: closing a modified document asks the «save changes»
 //! question, and so does leaving the program, once per modified document.
 
-use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, UndoStep, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use crate::oscgeom::Window;
 use crate::timeaxis::{AxisPlace, AxisZero, TimeAxis};
@@ -366,6 +366,18 @@ fn merged_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
         n += 1;
     }
     name
+}
+
+fn same_grid(a: &Option<std::sync::Arc<OwnGrid>>, b: &Option<std::sync::Arc<OwnGrid>>) -> bool {
+    match (a, b) {
+        (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
+        _ => a.is_none() && b.is_none(),
+    }
+}
+
+/// Whether the record file `p` is on the disk: a `.cfg` with its `.dat`, found as the reader finds them.
+fn record_there(p: &std::path::Path) -> bool {
+    if save_kind(p) == Some(".cfg") { comtrade::sibling_paths(p).is_ok() } else { p.exists() }
 }
 
 /// Save As's filters: `.cfg` and `.cff` for every record (`.osc` and `.zip`
@@ -1321,6 +1333,7 @@ impl Doc {
             None => comtrade::sibling_paths(path).map_or_else(|_| path.to_path_buf(), |(cfg, _)| cfg),
         };
         self.rec_path = Some(own.clone());
+        self.opened_from = Some(own.clone());
         self.cff = cff;
         self.init_record_text(enc);
         // Names may have been re-decoded; no flag is set yet.
@@ -1462,10 +1475,7 @@ impl App {
         // The document is the file saved to, whether its record had to be written or not.
         d.path = Some(target.to_path_buf());
         d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        if !same {
-            d.rec_path = Some(target.to_path_buf());
-            d.is_its_file();
-        }
+        d.is_file_now(target);
         d.saved();
         Ok(())
     }
@@ -1478,7 +1488,7 @@ impl App {
         let Some(file) = self.save_path_of(di) else { return Err(crate::i18n::tr("status-no-record-save")) };
         let d = &self.docs[di];
         let whole = !d.unlike_file().any();
-        if whole && !d.record_in_place(&file) {
+        if whole && !record_there(&file) {
             return self.save_doc_to(di, &file);
         }
         let t = if whole {
@@ -1972,26 +1982,46 @@ impl Doc {
         self.set.modified = true;
     }
 
-    /// `target` is the file the record was opened from, and holds it still: both files of a `.cfg` record are there, found
-    /// as the reader finds them, and the document has that record. The file goes by itself, not by the spelling of its
+    /// `target` is the file the record was opened from, and holds the document's still: both files of a `.cfg` record are
+    /// there and the document has that record. The file goes by itself, not by the spelling of its
     /// name; one gone from the disk has only its name to go by, but is written in any case.
     fn record_in_place(&self, target: &std::path::Path) -> bool {
-        let there = || if save_kind(target) == Some(".cfg") { comtrade::sibling_paths(target).is_ok() } else { target.exists() };
-        !self.rec_diff.any() && self.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) && there()
+        !self.rec_diff.any() && self.opened_from.as_ref().is_some_and(|p| crate::app::same_file(p, target)) && record_there(target)
     }
 
-    /// The document's file holds its record: nothing of other records is in it any more. The steps of the history that
-    /// lead to another record go: the file is not theirs.
-    fn is_its_file(&mut self) {
+    /// `target` is the document's record file from now on and holds its record as it is. When that was another one than
+    /// before, nothing of it is of other records any more, and the history starts at it: the steps behind it lead to
+    /// records that the file is not of.
+    fn is_file_now(&mut self, target: &std::path::Path) {
+        self.rec_path = Some(target.to_path_buf());
         if !self.rec_diff.any() {
             return;
         }
+        self.opened_from = None;
+        // Each merge gives the document times of its own: the steps of the same record are those with these.
+        let grid = self.own_grid.take();
+        for steps in [&mut self.undo, &mut self.redo] {
+            let other = |s: &UndoStep| match s {
+                UndoStep::Record(r) => !same_grid(&r.own_grid, &grid),
+                UndoStep::Settings(s) => !same_grid(&s.record.own_grid, &grid),
+                UndoStep::View(_) => false,
+            };
+            let from = steps.iter().rposition(other).map_or(0, |i| i + 1);
+            steps.drain(..from);
+            for s in steps {
+                let r = match s {
+                    UndoStep::Record(r) => r,
+                    UndoStep::Settings(s) => &mut s.record,
+                    UndoStep::View(_) => continue,
+                };
+                (r.rec_diff, r.own_grid) = (RecDiff::default(), None);
+                r.chans.iter_mut().for_each(|c| c.foreign = false);
+                r.dig_flags.iter_mut().for_each(|f| f.foreign = false);
+            }
+        }
         self.rec_diff = RecDiff::default();
-        self.own_grid = None;
         self.chans.iter_mut().for_each(|c| c.foreign = false);
         self.dig_flags.iter_mut().for_each(|f| f.foreign = false);
-        self.undo.clear();
-        self.redo.clear();
     }
 
     /// The settings are saved as they are.

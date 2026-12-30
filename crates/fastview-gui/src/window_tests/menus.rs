@@ -140,7 +140,7 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
     });
     let menu = menu.expect("the menu is open");
-    assert!((489.0..=494.0).contains(&menu.width()), "{menu:?}");
+    assert!((523.0..=528.0).contains(&menu.width()), "{menu:?}");
     let sub = |w: &Win| w.ctx.data(|d| d.get_temp::<(Option<AppSub>, u64)>(app_sub_id())).and_then(|s| s.0);
     assert_eq!(sub(&w), None);
     let print = (0..(menu.height() as i32 / 4))
@@ -153,7 +153,7 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         .expect("a «Друк» item");
     // Across to the first sub-item, «Параметри сторінки» (under the 6 px top margin and the column's 30 px header).
     let target = Pos2::new(menu.left() + 300.0, menu.top() + 6.0 + 30.0 + 15.0);
-    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
+    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 250.0, print.y))]);
     // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
     #[cfg(windows)]
     let _gate = crate::sysdlg::testing::gate();

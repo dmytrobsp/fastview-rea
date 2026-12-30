@@ -1517,9 +1517,10 @@ mod tests {
         assert_eq!(pasted.channel.as_ref().unwrap().own_freq.len(), 1000);
     }
 
-    /// Paste does not mark the document modified; «Об’єднати» does.
+    /// A paste marks the document modified (#574: the pasted channels are in no file); its undo alone takes the mark
+    /// back, the redo brings it again. With another change since the paste, or before it, the mark stays.
     #[test]
-    fn paste_leaves_the_document_unmodified() {
+    fn a_paste_marks_the_document_and_its_undo_does_not() {
         let mut app = demo_app();
         app.track_settings();
         app.active_doc_mut().unwrap().set.modified = false;
@@ -1529,7 +1530,22 @@ mod tests {
         app.track_settings();
         let d = app.active_doc().unwrap();
         assert!(has_pending_paste(d));
-        assert!(!d.set.modified, "paste does not mark");
+        assert!(d.set.modified, "the paste marks");
+        let undone = |app: &mut App| {
+            app.undo();
+            app.track_settings();
+            assert!(!has_pending_paste(app.active_doc().unwrap()));
+            app.active_doc().unwrap().set.modified
+        };
+        assert!(!undone(&mut app), "nothing to save");
+        app.redo();
+        assert!(app.active_doc().unwrap().set.modified, "redone");
+        app.active_doc_mut().unwrap().set_y_analog(150.0);
+        assert!(undone(&mut app), "another change");
+        app.active_doc_mut().unwrap().set.modified = true;
+        app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
+        app.dispatch(crate::app::Command::Paste);
+        assert!(undone(&mut app), "modified before the paste");
     }
 
     #[test]
