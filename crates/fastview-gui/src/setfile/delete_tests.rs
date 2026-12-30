@@ -952,6 +952,25 @@ fn the_parameters_alone_in_another_code_page() {
     assert_eq!(d.computed[0].samples, was);
 }
 
+/// A channel that comes back under another name is evaluated before the formulas over it, in a list with an order of its own
+/// too.
+#[test]
+fn a_new_name_in_the_order_of_the_formulas() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into()), ("Y".into(), "X+1".into())]).unwrap();
+    app.docs[0].def_order = vec!["X".into(), "Y".into()];
+    delete(&mut app, &["X"], true);
+    app.append_computed(&[("X".into(), "Ua*5".into())]).unwrap();
+    app.undo();
+    app.recompute_doc(0);
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &mut app.docs[0];
+    assert_eq!(d.definition_pairs().into_iter().map(|p| p.0).collect::<Vec<_>>(), ["X", "X_2", "Y"]);
+    let primary = d.primary_values();
+    assert!(d.run_batch(primary).is_ok());
+    assert_eq!(d.computed[1].samples[37], d.osc.analog[1].samples[37] * 2.0 + 1.0);
+}
+
 /// Of channels with one name a formula reads the first: only that one has channels computed from it.
 #[test]
 fn equal_names() {

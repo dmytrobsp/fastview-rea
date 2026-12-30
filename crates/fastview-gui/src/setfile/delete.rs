@@ -676,6 +676,15 @@ impl Doc {
                 self.computed[j].kept &= !again;
             }
         }
+        // The list of the formulas has an order of its own: a name it does not know comes before the first one over it.
+        for &j in computed.iter().filter(|&&j| super::is_formula(&self.computed[j])) {
+            let c = &self.computed[j];
+            let (def, called) = (c.def_name().to_string(), [c.name.to_lowercase(), c.def_name().to_lowercase()]);
+            let over = |n: &String| self.computed.iter().any(|c| c.def_name() == n && formula_refs(&c.formula).iter().any(|r| called.contains(r)));
+            if let Some(at) = self.def_order.iter().position(over).filter(|_| !self.def_order.contains(&def)) {
+                self.def_order.insert(at, def);
+            }
+        }
         let rows = r.rows.into_iter().map(|(at, (n, f))| (at, (n, self.formula_now(&r.names, &f)))).collect();
         put_in(&mut self.loose_defs, rows);
         for (members, names) in r.groups {
