@@ -386,6 +386,35 @@ fn a_channel_with_a_prefix_stays_whole() {
     }
 }
 
+/// A FLOAT32 file holds its values as they are, whatever its scale: with the scale 1 a small one comes through the copy,
+/// the merge and the save whole too.
+#[test]
+fn small_values_of_a_float_file_stay_whole() {
+    let value = |k: u32| 1.234568e-4_f32 * (k as f32 * 0.7).sin();
+    let cfg = "S,D,1999\n1,1A,0D\n1,Ux,A,,V,1,0,0,-99999,99999,1,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nFLOAT32\n1\n";
+    let dat: Vec<u8> = (0..400u32).flat_map(|k| [(k + 1).to_le_bytes(), (k * 1000).to_le_bytes(), value(k).to_le_bytes()]).flatten().collect();
+    let mut base = record(1000, 400, 0.0);
+    base.format = "FLOAT32".into();
+    let mut app = App::new();
+    app.add_doc(Doc::new(base, "a".into()));
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(cfg, &dat).unwrap(), "b".into()));
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.active = Some(0);
+    app.active_doc_mut().unwrap().selection.clear();
+    app.paste_channels_for_merge();
+    app.merge_records();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.cfg");
+    app.save_doc_to(0, &path).unwrap();
+    let again = open(&path);
+    let m = &again.active_doc().unwrap().osc.analog[2].samples;
+    assert!(m.len() > 390);
+    for (k, &v) in m.iter().enumerate() {
+        assert_eq!(v as f32, value(k as u32), "sample {k}");
+    }
+}
+
 /// #582: a scale of the file comes back as it was, to the bit, though its product with the unit's factor is rounded: the
 /// `.cfg` of the merged record has the number the channel's own file has.
 #[test]
