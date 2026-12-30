@@ -2940,7 +2940,7 @@ impl App {
     }
 
     /// The end of an inline rename: Esc (`commit` false) or the commit.
-    fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
+    pub(crate) fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
         if !commit {
             // Esc reaches the rename's common tail: the refresh, no modified mark.
             self.refresh_blocks();
@@ -2962,6 +2962,7 @@ impl App {
             let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
             d.ensure_name_raw();
             let new = crate::chandlg::shown_after_rename(d, key, text);
+            d.formulas_follow(key, &new);
             let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
             d.mark_alias(key, !text.is_empty());
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();

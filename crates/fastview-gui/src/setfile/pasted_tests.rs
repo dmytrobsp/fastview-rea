@@ -163,22 +163,46 @@ fn a_failed_save_leaves_the_paste() {
     assert_eq!(app.docs[0].osc.analog.len(), 5);
 }
 
-/// A formula that cannot be evaluated any more (its channel has another name now) keeps the values it has, at their times.
+/// A formula that cannot be evaluated any more keeps the values it has, at their times: after «Об'єднати» in the tab, and in
+/// the new record, with the paste merged first or by the save. No channel is ever of another length than the record.
 #[test]
 fn a_formula_that_fails_keeps_its_values() {
-    let dir = tempfile::tempdir().unwrap();
-    let mut app = pasted(dir.path(), 0.05);
-    app.append_computed(&[("S".into(), "U1*2".into())]).unwrap();
-    let own = app.docs[0].computed.iter().find(|c| c.name == "S").unwrap().raw.clone();
-    let d = &mut app.docs[0];
-    d.osc.analog[0].id = "gone".into();
-    d.mark_alias(ChanKey::Analog(0), true);
-    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
-    let d = &app.docs[0];
-    // At 2000 Hz now, 0.05 s later.
-    let s = d.osc.analog.iter().find(|c| c.id == "S").unwrap();
-    for (k, v) in own.iter().enumerate() {
-        assert!((s.samples[100 + 2 * k] - v).abs() <= s.a, "{k}: {} for {v}", s.samples[100 + 2 * k]);
+    for merged in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = pasted(dir.path(), 0.05);
+        app.append_computed(&[("S".into(), "U1*2".into()), ("Z".into(), "Mod:(U1/I1)[Ohm]".into())]).unwrap();
+        let d = &mut app.docs[0];
+        let of = |d: &Doc, n: &str| d.computed.iter().position(|c| c.name == n).unwrap();
+        let (s, z) = (of(d, "S"), of(d, "Z"));
+        let (own, angle) = (d.computed[s].raw.clone(), d.computed[z].raw_phasors.clone().unwrap());
+        d.computed[s].formula = "nothing*2".into();
+        // At 2000 Hz then, 0.05 s later.
+        let at_times = |values: &[f64], step: f64, tag: &str| {
+            for (k, v) in own.iter().enumerate() {
+                assert!((values[100 + 2 * k] - v).abs() <= step, "{tag} {k}: {} for {v}", values[100 + 2 * k]);
+            }
+        };
+        if merged {
+            app.merge_records();
+            assert!(app.dlg.alert().is_some(), "its box");
+            app.dlg.alerts.clear();
+            let d = &app.docs[0];
+            let n = d.osc.time.len();
+            assert!(n > 800 && d.computed.iter().all(|c| c.raw.len() == n && c.samples.len() == n));
+            at_times(&d.computed[0].raw, 1e-9, "the tab");
+            // The one after it in the list was not evaluated either: its angle has come along.
+            let now = d.computed[1].raw_phasors.as_ref().unwrap();
+            assert_eq!(now.len(), n);
+            assert!((200..400).all(|k| (now[100 + 2 * k] - angle[k]).norm() <= 1e-9 * angle[k].norm()));
+        }
+        app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+        let mut file = new_app();
+        open(&mut file, &dir.path().join("new.cfg"));
+        for d in [&app.docs[0], &file.docs[0]] {
+            assert!(d.osc.analog.iter().all(|c| c.samples.len() == d.osc.time.len()));
+            let c = d.osc.analog.iter().find(|c| c.id == "S").unwrap();
+            at_times(&c.samples, c.a, "the record");
+        }
     }
 }
 

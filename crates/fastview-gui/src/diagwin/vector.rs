@@ -1,34 +1,35 @@
 //! The vector diagram's window (#530): the circle with its values, the arrows with the channels' names, the tables of
-//! currents and of voltages. Its page and its copied picture have a painter of their own (`diagram_ui`, `vector_page`).
+//! currents and of voltages, or without the values the framed scales and the list of names ([`namelist`], #586). Its page and its copied picture have a painter of their own (`diagram_ui`, `vector_page`).
 
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
-use super::{areas, arrange, droplist, icons, names, table, toolbar, Act, Arrangement, ListId, Look, Sample};
+use super::namelist::{self, Circle, LABEL_GAP};
+use super::{areas, arrange, droplist, icons, names, table, toolbar, Act, Areas, Arrangement, ListId, Look, Sample};
 use crate::app::{App, PaneId};
 use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, Phasor, VectorReading};
-use crate::dpi::s;
-use crate::i18n::{tr, tr_args};
+use crate::dpi::{font, s};
+use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use crate::theme;
-use crate::widgets::text::{cut_in, font_w, mono_bold};
-use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Stroke, Vec2};
+use crate::widgets::text::{cut_in, font_w, mono_bold, mono_italic};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Stroke, Vec2};
 
 /// The circles, whatever the size: a scale (`fvb_core::views::nice_scale`) is a multiple of five in its second digit (4.0,
 /// 1.5, 0.35), so a fifth of it is a whole number there and each circle's value has two digits at most, 120 for one three.
 const RINGS: usize = 5;
-/// The circle in its area.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct Circle {
-    centre: Pos2,
-    radius: f32,
-    /// The angle labels stand outside it.
-    labels: bool,
+/// The room beside the scales' texts in their frame, over and under them, and a row of them.
+const SCALE_PAD: Vec2 = vec2(8.0, 5.0);
+const SCALE_ROW: f32 = 18.0;
+
+/// A circle that would be smaller with its angle labels gives them up.
+fn labelled_least(look: &Look) -> f32 {
+    3.0 * look.name
 }
 
 /// The circle in `area`, `label` the size of its widest angle label. One that would be too small gives up its labels.
 fn circle(area: Rect, look: &Look, label: Vec2) -> Circle {
-    let least = 3.0 * look.name;
+    let least = labelled_least(look);
     let pad = s(if look.wide { 20.0 } else { 10.0 }).min(area.height() * 0.06) + s(LABEL_GAP);
     let labelled = (area.width() / 2.0 - label.x - pad).min(area.height() / 2.0 - label.y - pad).floor();
     let labels = labelled >= least;
@@ -37,8 +38,99 @@ fn circle(area: Rect, look: &Look, label: Vec2) -> Circle {
     Circle { centre: area.center().round(), radius, labels }
 }
 
-/// The room between the circle and its angle labels.
-const LABEL_GAP: f32 = 6.0;
+/// The angle labels, with the side of the circle each stands at.
+fn side_labels(radians: bool) -> [(Vec2, &'static str); 4] {
+    let lbl = |deg, rad| if radians { rad } else { deg };
+    [(vec2(0.0, -1.0), lbl("0°", "0")), (vec2(-1.0, 0.0), lbl("90°", "π/2")), (vec2(0.0, 1.0), lbl("180°", "π")), (vec2(1.0, 0.0), lbl("-90°", "-π/2"))]
+}
+
+/// The size of the widest of them.
+fn label_size(ctx: &egui::Context, look: &Look, radians: bool) -> Vec2 {
+    let small = FontId::monospace(look.label);
+    vec2(side_labels(radians).iter().map(|(_, t)| font_w(ctx, t, &small)).fold(0.0, f32::max), look.label)
+}
+
+/// The scale of the currents or of the voltages.
+fn scale_of(r: &VectorReading, current: bool) -> f64 {
+    if current { r.i_scale } else { r.u_scale }
+}
+
+/// The scale `v` of the currents or of the voltages: its name, the number and the unit, with a prefix as the values in the
+/// tables have it.
+fn scale_parts(current: bool, v: f64) -> [String; 3] {
+    let (name, unit) = if current { ("diag-header-imax", "A") } else { ("diag-header-umax", "V") };
+    // (A scale has two digits. A hair more than it is: 1000 is 1 with the next prefix, so before it are three digits at most.)
+    let (v, unit) = fvb_core::views::si_scaled(v * (1.0 + 1e-9), unit, &tr);
+    [tr(name), format!("{v:.1}"), unit]
+}
+
+/// The scale as its table's header has it: «U макс 150.0 кВ».
+fn scale_text(current: bool, v: f64) -> String {
+    scale_parts(current, v).join(" ")
+}
+
+/// The values of the circles from 1 (the innermost) to [`RINGS`] − 1 at the scale `v`, all with the prefix that the outermost
+/// of them takes, which has the unit: 13, 26, 39, «52 кВ».
+fn ring_values(current: bool, v: f64) -> [String; RINGS - 1] {
+    let part = |k: usize| v * k as f64 / RINGS as f64;
+    let last = part(RINGS - 1);
+    let (shown, unit) = fvb_core::views::si_scaled(last, if current { "A" } else { "V" }, &tr);
+    let by = if last > 0.0 { shown / last } else { 1.0 };
+    std::array::from_fn(|k| {
+        let t = fit_num(part(k + 1) * by, part(1) * by);
+        if k + 2 == RINGS { format!("{t} {unit}") } else { t }
+    })
+}
+
+/// The scales in their frame, as a table without lines: a row for each group, the names, the numbers and the units in
+/// columns.
+struct Scales {
+    rows: Vec<[String; 3]>,
+    /// The widths of the columns, and the room between two.
+    cols: [f32; 3],
+    gap: f32,
+}
+
+impl Scales {
+    /// Of the groups shown in diagram `uid`. The columns do not follow a scale as a visor moves: each has room for the widest
+    /// text, and else only grows while the record `doc` is active.
+    fn of(ctx: &egui::Context, uid: u64, doc: Option<u64>, r: &VectorReading) -> Scales {
+        let some: Vec<bool> = [true, false].into_iter().filter(|c| r.phasors.iter().any(|p| p.is_current() == *c)).collect();
+        let rows: Vec<[String; 3]> = some.iter().map(|c| scale_parts(*c, scale_of(r, *c))).collect();
+        let f = mono_italic(ctx, font(12.0));
+        let widths = |rows: &[[String; 3]]| rows.iter().fold([0.0f32; 3], |w, row| std::array::from_fn(|k| w[k].max(font_w(ctx, &row[k], &f))));
+        // The most digits, and the longest prefix.
+        let room = widths(&some.iter().flat_map(|c| [888.8, 888.8e-6].map(|v| scale_parts(*c, v))).collect::<Vec<_>>());
+        let id = egui::Id::new(("fv_scales_w", uid));
+        type Kept = (Option<u64>, [f32; 3], [f32; 3]);
+        let was = ctx.data(|d| d.get_temp::<Kept>(id)).filter(|w| (w.0, w.1) == (doc, room)).map_or(room, |w| w.2);
+        let now = widths(&rows);
+        let cols = std::array::from_fn(|k| was[k].max(now[k]));
+        ctx.data_mut(|d| d.insert_temp::<Kept>(id, (doc, room, cols)));
+        Scales { rows, cols, gap: font_w(ctx, " ", &f) }
+    }
+
+    /// The size of the frame; none without a scale.
+    fn size(&self) -> Option<Vec2> {
+        let w = self.cols.iter().sum::<f32>() + 2.0 * self.gap + 2.0 * s(SCALE_PAD.x);
+        (!self.rows.is_empty()).then(|| vec2(w, self.rows.len() as f32 * s(SCALE_ROW) + 2.0 * s(SCALE_PAD.y)).ceil())
+    }
+
+    /// Paints them in their frame `at`: the names and the units from the left, the numbers to the right, so that their points
+    /// stand under each other.
+    fn paint(&self, p: &egui::Painter, at: Rect) {
+        namelist::frame(p, at);
+        let f = mono_italic(p.ctx(), font(12.0));
+        let name = at.left() + s(SCALE_PAD.x);
+        let number = name + self.cols[0] + self.gap + self.cols[1];
+        for (k, row) in self.rows.iter().enumerate() {
+            let y = at.top() + s(SCALE_PAD.y) + (k as f32 + 0.5) * s(SCALE_ROW);
+            for (text, x, side) in [(&row[0], name, Align2::LEFT_CENTER), (&row[1], number, Align2::RIGHT_CENTER), (&row[2], number + self.gap, Align2::LEFT_CENTER)] {
+                p.text(pos2(x, y), side, text, f.clone(), theme::SCALE_TEXT);
+            }
+        }
+    }
+}
 
 /// Which circles, from 1 (the innermost) to [`RINGS`] − 1, get their values: every one, or every second when two would
 /// touch, counted from the outer end; then the outer one alone; none where even that has no room. `widths` are the widest texts at each circle.
@@ -62,20 +154,20 @@ pub(super) fn angle_text(rad: f64, radians: bool) -> String {
 }
 
 /// The table of the currents or of the others.
-fn table_of(r: &VectorReading, current: bool, values: bool) -> Table {
+fn table_of(r: &VectorReading, current: bool) -> Table {
     let group: Vec<&Phasor> = r.phasors.iter().filter(|p| p.is_current() == current).collect();
-    let (key, title, name, scale) = if current { ("i", "dw-currents", "diag-header-imax", tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(r.i_scale).into())])) } else { ("u", "dw-voltages", "diag-header-umax", tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(r.u_scale).into())])) };
-    let cols = if values { vec![Col { widest: table::widest_value(group.iter().map(|p| &p.shown)), ..Default::default() }, Col { widest: "-180.00°".into(), ..Default::default() }] } else { Vec::new() };
+    let (key, title) = if current { ("i", "dw-currents") } else { ("u", "dw-voltages") };
+    let cols = vec![Col { widest: table::widest_value(group.iter().map(|p| &p.shown)), ..Default::default() }, Col { widest: "-180.00°".into(), ..Default::default() }];
     let rows = group
         .iter()
         .map(|p| Row {
             sample: sample(p.color, current),
             name: p.name.clone(),
             // The cells stay empty until the first visor has been placed.
-            cells: if values && r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
+            cells: if r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
         })
         .collect();
-    Table { key, title: tr(title), of: None, scale: format!("{} {scale}", tr(name)), cols, rows, numbered: false }
+    Table { key, title: tr(title), of: None, scale: scale_text(current, scale_of(r, current)), cols, rows, numbered: false }
 }
 
 /// A channel's sample: an arrow, dashed for a current.
@@ -83,14 +175,11 @@ fn sample(color: egui::Color32, current: bool) -> Sample {
     Sample::Arrow { color, dashed: current }
 }
 
-/// Paints the circle, its values and the arrows in `area`.
-fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_names: bool) {
+/// Paints the circle, its values and the arrows in `area`; the names stay off `scales`, the frame of the scales.
+fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: Circle, show_names: bool, scales: Option<Rect>) {
     let ctx = p.ctx();
     let small = FontId::monospace(look.label);
-    let lbl = |deg: &str, rad: &str| if r.radians { rad.to_string() } else { deg.to_string() };
-    let sides = [(vec2(0.0, -1.0), lbl("0°", "0")), (vec2(-1.0, 0.0), lbl("90°", "π/2")), (vec2(0.0, 1.0), lbl("180°", "π")), (vec2(1.0, 0.0), lbl("-90°", "-π/2"))];
-    let label = vec2(sides.iter().map(|(_, t)| font_w(ctx, t, &small)).fold(0.0, f32::max), look.label);
-    let Circle { centre: c, radius, labels } = circle(area, look, label);
+    let Circle { centre: c, radius, labels } = round;
     if radius < s(4.0) {
         return;
     }
@@ -110,8 +199,8 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
         p.circle_stroke(c, radius * k as f32 / RINGS as f32, grid);
     }
     p.circle_stroke(c, radius, Stroke::new(1.4 * crate::dpi::k(), theme::OUTLINE));
-    let mut taken = Vec::new();
-    for (d, t) in sides.into_iter().filter(|_| labels) {
+    let mut taken: Vec<Rect> = scales.into_iter().collect();
+    for (d, t) in side_labels(r.radians).into_iter().filter(|_| labels) {
         let at = c + d * (radius + s(LABEL_GAP));
         let align = match (d.x as i32, d.y as i32) {
             (0, -1) => Align2::CENTER_BOTTOM,
@@ -126,17 +215,14 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
     // when every arrow is as long as the circle.
     if !r.dir_only {
         let f = FontId::monospace(look.scale);
-        let value = |scale: f64, unit: &str, k: usize| {
-            let t = fit_num(scale * k as f64 / RINGS as f64, scale / RINGS as f64);
-            if k + 1 == RINGS { format!("{t} {unit}") } else { t }
-        };
-        let rows: Vec<(f64, String, f32)> = [(false, r.u_scale, "unit-v", -1.0), (true, r.i_scale, "unit-a", 1.0)].into_iter().filter(|(cur, scale, ..)| *scale > 0.0 && r.phasors.iter().any(|p| p.is_current() == *cur)).map(|(_, scale, unit, side)| (scale, tr(unit), side)).collect();
-        let widths: Vec<f32> = (1..RINGS).map(|k| rows.iter().map(|(scale, unit, _)| font_w(ctx, &value(*scale, unit, k), &f)).fold(0.0, f32::max)).collect();
+        let some = [(false, -1.0), (true, 1.0)].into_iter().filter(|(cur, _)| scale_of(r, *cur) > 0.0 && r.phasors.iter().any(|p| p.is_current() == *cur));
+        let rows: Vec<([String; RINGS - 1], f32)> = some.map(|(cur, side)| (ring_values(cur, scale_of(r, cur)), side)).collect();
+        let widths: Vec<f32> = (1..RINGS).map(|k| rows.iter().map(|(values, _)| font_w(ctx, &values[k - 1], &f)).fold(0.0, f32::max)).collect();
         if !rows.is_empty() {
             for k in labelled(&widths, radius / RINGS as f32) {
                 let x = c.x - radius * k as f32 / RINGS as f32 + s(2.0);
-                for (scale, unit, side) in &rows {
-                    let g = p.layout_no_wrap(value(*scale, unit, k), f.clone(), theme::MUTED);
+                for (values, side) in &rows {
+                    let g = p.layout_no_wrap(values[k - 1].clone(), f.clone(), theme::MUTED);
                     let at = Rect::from_center_size(pos2(x + g.size().x / 2.0, c.y + side * s(if look.wide { 8.0 } else { 7.5 })), vec2(g.size().x, look.scale));
                     p.rect_filled(at.expand2(vec2(1.0, 0.0)), 0.0, theme::WINDOW);
                     p.galley(at.center() - g.size() / 2.0, g, theme::MUTED);
@@ -164,13 +250,13 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
         let (base, half) = (tip - dir * head, vec2(-dir.y, dir.x) * (head * 4.5 / 14.0));
         p.add(egui::Shape::convex_polygon(vec![tip, base + half, base - half], v.color, Stroke::NONE));
         if show_names && len >= s(names::NAMELESS) {
-            let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
-            let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
+            let (text, size) = arrow_name(ctx, look, area, v);
             named.push((names::Name { at: tip, dir, size }, text, v.color));
         }
     }
     p.circle_filled(c, s(2.5), theme::TEXT);
-    // Too many of them for this circle: they would hide the arrows (the tables have them all).
+    // Too many of them for this circle: they would hide the arrows (the tables have them all, and without
+    // these a list has: [`vector_alone`]).
     if !names::fit(named.iter().map(|n| n.0.size), radius) {
         return;
     }
@@ -178,6 +264,59 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, show_nam
     for (at, (_, text, color)) in places.into_iter().zip(named) {
         p.rect_filled(at, 0.0, theme::WINDOW);
         p.text(at.center(), Align2::CENTER_CENTER, text, bold.clone(), color);
+    }
+}
+
+/// The name of `v` at its arrow in the diagram `area`, cut where it is long, and its size.
+fn arrow_name(ctx: &egui::Context, look: &Look, area: Rect, v: &Phasor) -> (String, Vec2) {
+    let bold = mono_bold(ctx, look.name);
+    let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
+    let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
+    (text, size)
+}
+
+/// The diagram without its values in `area`: the circle, the scales in their frame and, while the names do not stand at
+/// the arrows, the list of them. It stands in for `names` that the circle has no room for, and where no arrow is long
+/// enough to have one. (A single arrow of no length has no name, and no list for it: it comes and goes with the visor.)
+fn vector_alone(ui: &egui::Ui, (uid, doc): (u64, Option<u64>), area: Rect, look: &Look, r: &VectorReading, names: bool) {
+    let (p, ctx) = (&ui.painter_at(area), ui.ctx());
+    let scales = Scales::of(ctx, uid, doc, r);
+    let bold = mono_bold(ctx, namelist::text_size(look.wide));
+    // The arrangement with a list of `names`; one without is another, kept apart.
+    let plan = |names: &[&Phasor]| {
+        let currents = names.iter().filter(|p| p.is_current()).count();
+        let need = namelist::Need {
+            size: area.size(),
+            wide: look.wide,
+            names: [currents, names.len() - currents],
+            widest: names.iter().map(|p| font_w(ctx, &p.name, &bold)).fold(0.0, f32::max),
+            scales: scales.size(),
+            label: label_size(ctx, look, r.radians),
+            labelled: labelled_least(look),
+            k: crate::dpi::k(),
+        };
+        namelist::kept(ctx, egui::Id::new(("fv_names_plan", uid, names.is_empty())), need, namelist::plan)
+    };
+    let alone = names.then(|| plan(&[])).filter(|plan| {
+        let radius = plan.circle.radius.floor();
+        // Of all the names, whatever the lengths are at the moment: the visor changes nothing.
+        let crowd = namelist::steady(ctx, egui::Id::new(("fv_names_crowd", uid)), |was| names::crowded(r.phasors.iter().map(|v| arrow_name(ctx, look, area, v).1), radius, was));
+        !crowd && (r.phasors.is_empty() || r.phasors.iter().any(|v| r.length(v, radius) >= s(names::NAMELESS)))
+    });
+    let names = alone.is_some();
+    // The currents first, then the voltages.
+    let listed: Vec<&Phasor> = [true, false].into_iter().filter(|_| !names).flat_map(|c| r.phasors.iter().filter(move |p| p.is_current() == c)).collect();
+    let plan = alone.unwrap_or_else(|| plan(&listed));
+    let by = area.min.to_vec2();
+    let round = Circle { centre: (plan.circle.centre + by).round(), radius: plan.circle.radius.floor(), ..plan.circle };
+    let framed = plan.scales.map(|r| r.translate(by));
+    paint(p, area, look, r, round, names, framed);
+    if let Some(at) = framed {
+        scales.paint(p, at);
+    }
+    if let Some(list) = plan.list {
+        let names: Vec<(Sample, String)> = listed.iter().map(|p| (sample(p.color, p.is_current()), p.name.clone())).collect();
+        namelist::show(ui, egui::Id::new(("fv_names", uid)), &list.moved(by), &names);
     }
 }
 
@@ -218,12 +357,17 @@ impl App {
         let bar_rect = full.with_max_y((full.top() + toolbar::height(&ctx, look.wide, &items, full.width())).min(full.bottom()));
         let content = full.with_min_y(bar_rect.bottom());
 
-        let tables: Vec<Table> = reading.as_ref().map(|r| [true, false].map(|current| table_of(r, current, o.vec_show_values)).to_vec()).unwrap_or_default();
+        let tables: Vec<Table> = reading.as_ref().filter(|_| o.vec_show_values).map(|r| [true, false].map(|current| table_of(r, current)).to_vec()).unwrap_or_default();
         let rows: Vec<usize> = tables.iter().map(|t| t.rows.len()).collect();
-        let a = areas(arr, content, &rows);
+        // Without the values the diagram has all the room.
+        let a = if o.vec_show_values { areas(arr, content, &rows) } else { Areas { diagram: content, panel: None, tables: table::stack(&[], content, &look, None) } };
         ui.painter_at(content).rect_filled(content, 0.0, theme::WINDOW);
         if let Some(r) = &reading {
-            paint(&ui.painter_at(a.diagram), a.diagram, &look, r, o.vec_names);
+            if o.vec_show_values {
+                paint(&ui.painter_at(a.diagram), a.diagram, &look, r, circle(a.diagram, &look, label_size(&ctx, &look, r.radians)), o.vec_names, None);
+            } else {
+                vector_alone(ui, (uid, self.active_doc().map(|d| d.serial)), a.diagram, &look, r, o.vec_names);
+            }
         }
         if let (Some(panel), Arrangement::Window) = (a.panel, arr) {
             ui.painter().px_vline(panel.left(), panel.y_range(), Stroke::new(1.0f32, theme::LINE));

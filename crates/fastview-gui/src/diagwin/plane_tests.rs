@@ -353,7 +353,7 @@ fn the_names_stand_at_the_first_visor() {
     assert!(["IдA | IгA", "IдB | IгB", "IдC | IгC"].iter().all(|n| r.plane_has(n)));
 }
 
-/// The table: magnitude and angle, the parts, or the names alone; a pair's two currents. A narrow one cuts the names, not
+/// The table: magnitude and angle, or the parts; a pair's two currents. A narrow one cuts the names, not
 /// the numbers.
 #[test]
 fn the_values_table_shows_what_is_chosen() {
@@ -366,10 +366,6 @@ fn the_values_table_shows_what_is_chosen() {
     for t in ["4.200+j4.900 Ом", "13.800-j4.000 Ом", "210.000+j165.000 ВА", "R + jX, P + jQ"] {
         assert!(r.has(t), "{t}");
     }
-    r.app.insts[CIRCLE].opts.circle_readout = 0;
-    let title = r.texts().into_iter().find(|t| t.0 == "Значення").expect("the table").1;
-    let t: Vec<String> = r.texts().into_iter().filter(|(_, q)| q.left() >= title.left() - 1.0 && q.top() >= title.top()).map(|t| t.0).collect();
-    assert_eq!(t, ["Значення", "ZAB Л-1", "ZBC Л-1", "ZCA Л-1", "SA Л-1"], "the names stay");
     // The visor moves: the numbers follow.
     r.app.insts[CIRCLE].opts.circle_readout = 2;
     r.app.docs[0].main_cursor = 250;
@@ -1005,5 +1001,314 @@ fn a_record_without_settings_shows_the_values_and_the_names() {
 fn the_visor_button_names_what_is_read() {
     for r in [window(CIRCLE, chans(1, 0, 0)), docked(CIRCLE, chans(1, 0, 0), PANE), window(DIFF, chans(0, 0, 1)), docked(DIFF, chans(0, 0, 1), PANE)] {
         r.visor_button_names_what_is_read();
+    }
+}
+
+/// The frames painted in the diagram of `r`: the list of names on its grid, and the value of a cell under it.
+fn frames(r: &mut Rig) -> (Vec<Rect>, Vec<Rect>) {
+    r.idle(1);
+    let d = r.diagram();
+    let grid = r.app.insts[r.own.pane].geom.and_then(|g| g.map).expect("painted").frame;
+    let all = r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.fill == theme::WINDOW && q.stroke.color == theme::BORDER && d.contains_rect(q.rect) && q.rect.width() > 40.0).then_some(q.rect) } else { None });
+    all.partition(|q| grid.contains_rect(*q))
+}
+
+/// A plane without its values.
+fn without_values(mut r: Rig, names: bool) -> Rig {
+    let o = &mut r.app.insts[r.own.pane].opts;
+    (o.circle_readout, o.diff_values, o.circle_names, o.diff_names) = (0, false, names, names);
+    r.idle(3);
+    r
+}
+
+/// #586: with the values off a plane has no table, in a window and docked at a side and at the bottom; its characteristics
+/// stay, the value of a cell stands in a frame. «Назви» on: no list. Off: each name once, in a frame on the grid: the
+/// circle's in the upper left corner, the differential's in the lower right one over the axis.
+#[test]
+fn without_values_a_plane_has_no_table() {
+    let _g = crate::i18n::isolate();
+    let low = |p| {
+        let mut r = docked(p, chans(3, 0, 3), vec2(1060.0, 220.0));
+        r.app.dock.docks[p].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+        r
+    };
+    for (p, names) in [(CIRCLE, ["ZAB Л-1", "ZBC Л-1", "ZCA Л-1"]), (DIFF, ["IдA | IгA", "IдB | IгB", "IдC | IгC"])] {
+        for place in 0..3 {
+            for at_curves in [true, false] {
+                let mut r = without_values(match place { 0 => window(p, chans(3, 0, 3)), 1 => docked(p, chans(3, 0, 3), PANE), _ => low(p) }, at_curves);
+                let what = format!("{p:?} {place}, names {at_curves}");
+                let content = r.app.insts[p].content.unwrap();
+                assert!(!r.texts().iter().any(|(t, q)| t == "Значення" && content.contains(q.center())), "{what}: a table");
+                assert_eq!((r.has("Характеристики"), r.diagram().height()), (place == 0, content.height()), "{what}");
+                let (list, cell) = frames(&mut r);
+                assert_eq!((list.len(), cell.len()), (usize::from(!at_curves), 1), "{what}");
+                let texts = r.texts();
+                assert!(texts.iter().any(|(t, q)| cell[0].contains_rect(*q) && t.ends_with(if p == CIRCLE { "Ом" } else { "ном" })), "{what}: {cell:?}");
+                for n in names {
+                    let seen: Vec<Rect> = texts.iter().filter(|(t, _)| t == n).map(|t| t.1).collect();
+                    assert!(seen.len() == 1 && list.iter().all(|l| l.contains_rect(seen[0])), "{what}: {n} {seen:?}");
+                }
+                if let ([l], true) = (&list[..], place < 2) {
+                    let grid = r.app.insts[p].geom.and_then(|g| g.map).unwrap().frame;
+                    if p == CIRCLE {
+                        assert!((l.min - grid.min - Vec2::splat(10.5)).length() < 1.5, "{what}: {l:?} in {grid:?}");
+                    } else {
+                        let axis = texts.iter().find(|t| t.0.starts_with("Iгальм")).unwrap().1;
+                        assert!((grid.right() - l.right() - 10.5).abs() < 1.5 && l.bottom() <= axis.top() && l.bottom() > axis.top() - 12.0, "{what}: {l:?} over {axis:?}");
+                    }
+                }
+            }
+        }
+    }
+    // With the values the cell's value has its frame at the same place, and there is no list.
+    for own in [true, false] {
+        let of = |r: Rig| if own { r } else { docked(CIRCLE, chans(3, 0, 0), PANE) };
+        let mut r = of(window(CIRCLE, chans(3, 0, 0)));
+        r.app.insts[CIRCLE].opts.circle_names = false;
+        let (list, cell) = frames(&mut r);
+        assert_eq!((list.len(), cell.len()), (0, 1), "own {own}");
+        let without = frames(&mut without_values(of(window(CIRCLE, chans(3, 0, 0))), true)).1;
+        assert!(cell[0].left() == without[0].left() && (own || cell[0].bottom() < without[0].bottom()), "own {own}: {cell:?} {without:?}");
+    }
+}
+
+/// The list leaves a corner where it would hide a curve, when the view is another.
+#[test]
+fn a_planes_list_goes_from_a_curve() {
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), false);
+    let left = |r: &mut Rig| {
+        let grid = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().frame;
+        frames(r).0[0].center().x < grid.center().x
+    };
+    assert!(left(&mut r), "the upper left at first");
+    // The curves' upper ends moved under the upper left corner.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.idle(2);
+    let hidden = |r: &mut Rig| {
+        let (list, g) = (frames(r).0[0], r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap());
+        let reading = r.app.plane_reading(CIRCLE);
+        let at = |v: &[f64; 2]| g.origin + vec2((v[0] * g.ppu[0].unwrap()) as f32, -(v[1] * g.ppu[0].unwrap()) as f32);
+        reading.loci.iter().flat_map(|l| l.pts.iter().map(at).collect::<Vec<_>>()).any(|q| list.contains(q))
+    };
+    assert!(!left(&mut r) && !hidden(&mut r), "it went to another corner: {:?}", frames(&mut r));
+    r.app.insts[CIRCLE].view = PlaneView::default();
+    assert!(left(&mut r), "the view as it was");
+}
+
+/// Many names on a small plane scroll: the wheel over the list moves it, not the plane; over a list without a slider it moves
+/// the plane.
+#[test]
+fn the_wheel_over_a_long_list_is_the_lists() {
+    let _g = crate::i18n::isolate();
+    for (n, scrolls) in [(3, false), (40, true)] {
+        let mut r = without_values(docked(CIRCLE, chans(n, 0, 0), vec2(360.0, 420.0)), false);
+        let (view, list) = (r.view(), frames(&mut r).0[0]);
+        let names = |r: &mut Rig| r.on_plane().into_iter().filter(|t| t.0.starts_with('Z')).map(|t| t.0).collect::<Vec<_>>();
+        let first = names(&mut r);
+        r.wheel(list.center(), -1.0, Default::default());
+        assert_eq!((r.view() == view, names(&mut r) != first), (scrolls, scrolls), "{n} names");
+        if scrolls {
+            r.wheel(list.center(), -60.0, Default::default());
+            assert!(names(&mut r).contains(&"ZAB Л-14".to_string()), "the last one: {:?}", names(&mut r));
+            assert_eq!(r.view(), view);
+        }
+    }
+}
+
+/// «Назви» on, and a curve in sight has no name: visor В1 is not placed, its point is off the plane, or the names are too
+/// many. The list stands in, the other curves keep their names; it does not come and go while the point is at the edge.
+#[test]
+fn the_list_stands_in_for_a_name_that_is_not_there() {
+    let _g = crate::i18n::isolate();
+    let listed = |r: &mut Rig| !frames(r).0.is_empty();
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), true);
+    assert!(!listed(&mut r));
+    (r.app.docs[0].v_shown, r.app.docs[0].v1_placed) = ([false; 3], false);
+    assert!(listed(&mut r) && r.plane_has("ZAB Л-1"), "В1 not placed");
+    (r.app.docs[0].v_shown, r.app.docs[0].v1_placed) = ([true, true, false], true);
+    assert!(!listed(&mut r), "placed");
+    // The first curve goes off the plane at its end; the others are named where they are.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.idle(2);
+    let count = |r: &mut Rig, n: &str| r.on_plane().iter().filter(|t| t.0 == n).count();
+    assert!(listed(&mut r));
+    assert_eq!((count(&mut r, "ZAB Л-1"), count(&mut r, "ZBC Л-1")), (1, 2), "{:?}", r.on_plane());
+    // The list and the names keep apart.
+    let list = frames(&mut r).0[0];
+    let names: Vec<Rect> = r.on_plane().into_iter().filter(|t| t.0.starts_with('Z')).map(|t| t.1).collect();
+    assert!(names.iter().all(|q| list.contains_rect(*q) || !list.intersects(q.shrink(2.0))), "{list:?} {names:?}");
+    // All curves out of sight: nothing to name.
+    r.app.insts[CIRCLE].view = PlaneView { z: 6.0, ox: 40, oy: -40, ..PlaneView::default() };
+    r.idle(2);
+    assert!(!listed(&mut r), "{:?}", r.on_plane());
+    // The point dragged over the edge and trembling there.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.app.insts[CIRCLE].opts.circle_between_cursors = false;
+    let mut seen = Vec::new();
+    for k in (300..500).chain((300..500).rev()) {
+        for by in [0, 1, 0] {
+            r.app.docs[0].main_cursor = k + by;
+            r.idle(1);
+            seen.push(listed(&mut r));
+        }
+    }
+    let changes = seen.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!((1..=4).contains(&changes), "{changes} changes");
+    // Too many names; with the values on there is no list.
+    let mut r = without_values(docked(CIRCLE, chans(30, 0, 0), vec2(360.0, 230.0)), true);
+    assert!(listed(&mut r));
+    r.app.insts[CIRCLE].opts.circle_readout = 2;
+    assert!(!listed(&mut r));
+}
+
+/// The differential diagram without its values and names, visor В1 at sample `k`, in `view`.
+fn listed_at(k: usize, view: PlaneView) -> Rig {
+    let mut r = window(DIFF, chans(0, 0, 3));
+    r.app.docs[0].main_cursor = k;
+    r.app.insts[DIFF].view = view;
+    without_values(r, false)
+}
+
+/// Whether the list of `r` lies over a point of a curve.
+fn hides(r: &mut Rig) -> bool {
+    let p = r.own.pane;
+    let (list, g) = (frames(r).0[0], r.app.insts[p].geom.and_then(|g| g.map).unwrap());
+    let ppu = g.ppu[0].expect("its scale");
+    let at = |v: &[f64; 2]| g.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
+    r.app.plane_reading(p).loci.iter().any(|l| l.pts.iter().any(|v| list.contains(at(v))))
+}
+
+/// A view in which the whole curves come to the lower right corner, and those of the first samples do not.
+fn corner_view() -> PlaneView {
+    let views = [2.0, 3.0, 4.0, 5.0].into_iter().flat_map(|z| (-30..=0).step_by(3).flat_map(move |ox| [6, 9, 12].map(move |oy| PlaneView { z, ox, oy, ..PlaneView::default() })));
+    let corner = |k: usize, v: PlaneView| frames(&mut listed_at(k, v)).0[0];
+    views.into_iter().find(|v| corner(260, *v).center().x > 400.0 && corner(260, *v).center().y > 340.0 && corner(500, *v) != corner(260, *v)).expect("such a view")
+}
+
+/// The list that comes back, after the values or after «Назви», has the corner it would have had at first: a visor may have
+/// moved the curves under the old one meanwhile.
+#[test]
+fn a_list_that_comes_back_chooses_its_corner_anew() {
+    let view = corner_view();
+    let samples = [260, 380, 500];
+    let want = samples.map(|k| frames(&mut listed_at(k, view)).0[0]);
+    assert!(want[0] != want[2], "{want:?}");
+    for (k, back) in [(260, 500), (500, 260), (380, 500), (500, 380), (260, 260)] {
+        for by_names in [false, true] {
+            let mut r = listed_at(k, view);
+            let hide = |r: &mut Rig, on: bool| {
+                let o = &mut r.app.insts[DIFF].opts;
+                if by_names { o.diff_names = on } else { o.diff_values = on }
+                r.idle(1);
+            };
+            hide(&mut r, true);
+            r.app.docs[0].main_cursor = back;
+            r.idle(1);
+            // (With «Назви» on the list may stand in for a name that is off the plane: it has not gone.)
+            let gone = frames(&mut r).0.is_empty();
+            hide(&mut r, false);
+            let at = samples.iter().position(|s| *s == back).unwrap();
+            assert!(!gone || frames(&mut r).0 == [want[at]], "{k} to {back}, by the names {by_names}: {:?}", frames(&mut r).0);
+            assert!(gone || by_names);
+        }
+    }
+}
+
+/// Of the corners where the list hides no curve it takes one where it covers no axis' name: here the vertical axis is out of
+/// view, and its name stands in the upper left corner. Where every other corner hides a curve it stays over the name.
+#[test]
+fn the_list_keeps_off_the_axes_names() {
+    let _g = crate::i18n::isolate();
+    let over = |r: &mut Rig, name: &str| {
+        let (list, texts) = (frames(r).0[0], r.on_plane());
+        let name = texts.iter().find(|t| t.0.starts_with(name)).expect("the axis' name").1;
+        list.intersects(name.shrink(2.0))
+    };
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), false);
+    let first = frames(&mut r).0[0];
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 6, ..PlaneView::default() };
+    r.idle(2);
+    let list = frames(&mut r).0[0];
+    let name = r.on_plane().into_iter().find(|t| t.0.starts_with("X, ")).unwrap().1;
+    assert!(first.intersects(name) && !list.intersects(name) && list.top() == first.top(), "{first:?} {list:?} {name:?}");
+    let mut r = without_values(docked(DIFF, chans(0, 0, 10), vec2(420.0, 420.0)), false);
+    assert!(over(&mut r, "Iдиф"));
+}
+
+/// A visor dragged, in the main window or with the button down over this one, moves the scale and the curves, not the list.
+/// Let go, it leaves a corner where it hides a curve, and else stays; so with the keys, which have nothing to let go.
+#[test]
+fn a_list_leaves_a_curve_when_the_visor_is_let_go() {
+    let view = corner_view();
+    let mut left_it = 0;
+    for (from, to) in [(260, 500), (260, 300), (500, 260), (260, 380)] {
+        for own in [true, false] {
+            let mut r = listed_at(from, view);
+            let at = frames(&mut r).0;
+            let press = |r: &mut Rig, down: bool| {
+                if own {
+                    r.frame(vec![event::primary(pos2(300.0, 300.0), down)]);
+                } else {
+                    r.app.drags.vizir_drag = down.then_some(crate::lanes::VizDrag::V(0));
+                }
+            };
+            press(&mut r, true);
+            for by in 0..=4usize {
+                r.app.docs[0].main_cursor = (from * (4 - by) + to * by) / 4;
+                r.idle(1);
+                assert_eq!(frames(&mut r).0, at, "{from} to {to}, own {own}");
+            }
+            let covered = hides(&mut r);
+            press(&mut r, false);
+            r.idle(1);
+            assert!(!hides(&mut r), "{from} to {to}, own {own}: at rest");
+            assert!(covered || frames(&mut r).0 == at, "{from} to {to}, own {own}: it had no reason to go");
+            left_it += usize::from(covered);
+        }
+    }
+    assert!(left_it > 0, "no drag brought a curve under it");
+    let mut r = listed_at(260, view);
+    r.app.docs[0].main_cursor = 500;
+    r.idle(1);
+    assert!(!hides(&mut r), "by a key");
+}
+
+/// A value that is no number at the visor has no name for the moment. It brings no list and takes none away.
+#[test]
+fn a_value_that_is_no_number_changes_no_list() {
+    let nan = num_complex::Complex64::new(f64::NAN, f64::NAN);
+    let listed = |r: &mut Rig| !frames(r).0.is_empty();
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), true);
+    let j = r.app.docs[0].computed.iter().position(|c| c.name == "ZAB Л-1").unwrap();
+    for k in (400..500).step_by(20) {
+        r.app.docs[0].computed[j].phasors.as_mut().unwrap()[k] = nan;
+    }
+    let mut seen = Vec::new();
+    for k in 390..500 {
+        r.app.docs[0].main_cursor = k;
+        seen.push(listed(&mut r));
+        assert_eq!(r.plane_has("ZAB Л-1"), !(k >= 400 && k % 20 == 0), "{k}");
+    }
+    assert!(seen.iter().all(|l| !l), "{seen:?}");
+    // The curve's end is off the plane: the list is there, at the samples without a number too.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.app.docs[0].main_cursor = 499;
+    r.idle(2);
+    for k in (478..500).rev() {
+        r.app.docs[0].main_cursor = k;
+        assert!(listed(&mut r), "{k}");
+    }
+}
+
+/// The names at the curves keep off the list that stands in for one of them, also where a curve ends right beside it.
+#[test]
+fn the_names_at_the_curves_keep_off_the_list() {
+    let mut r = without_values(window(CIRCLE, chans(6, 0, 0)), true);
+    for (ox, oy) in [(-22, 14), (-16, 14), (-16, 16), (-16, 18)] {
+        r.app.insts[CIRCLE].view = PlaneView { z: 3.0, ox, oy, ..PlaneView::default() };
+        r.idle(2);
+        let list = frames(&mut r).0[0];
+        let names: Vec<Rect> = r.on_plane().into_iter().filter(|t| t.0.starts_with('Z') && !list.contains_rect(t.1)).map(|t| t.1).collect();
+        assert!(!names.is_empty() && names.iter().all(|n| !list.intersects(n.shrink(2.0))), "{ox} {oy}: {names:?} on {list:?}");
     }
 }

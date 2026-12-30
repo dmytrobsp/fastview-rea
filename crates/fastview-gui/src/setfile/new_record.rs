@@ -198,6 +198,9 @@ impl Doc {
 
         let mut osc = self.osc.header();
         let (mut chans, mut made): (Vec<ChanView>, Vec<AnalogChannel>) = (self.chans.clone(), Vec::new());
+        // A channel has a sample for each of the record's; what it lacks is missing.
+        let n = self.osc.time.len();
+        let whole = |v: &[f64]| -> Vec<f64> { v.iter().copied().chain(std::iter::repeat(f64::NAN)).take(n).collect() };
         let mut moved = BTreeMap::new();
         let mut scale = BTreeMap::new();
         // The computed channels whose curve is in no channel; the channels of parts that follow the lane of another.
@@ -227,7 +230,7 @@ impl Doc {
                 for (n, (tail, unit, k)) in two_parts(&c.unit).into_iter().enumerate() {
                     let (i, name) = place(&format!("{} {tail}", c.name));
                     let part: Vec<f64> = z.iter().map(|z| k * if n == 0 { z.re } else { z.im }).collect();
-                    let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &part);
+                    let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &whole(&part));
                     let mut v = ChanView::new(&ch, i);
                     look(&mut v);
                     if n == 0 {
@@ -258,7 +261,7 @@ impl Doc {
                 continue;
             }
             let (i, name) = place(&c.name);
-            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &c.raw);
+            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &whole(&c.raw));
             if of_own.contains(&j) {
                 ch.angle = Angle::Unknown;
                 if !without.contains(&j) {
@@ -290,7 +293,7 @@ impl Doc {
             for (n, (tail, unit, _)) in two_parts(&unit).into_iter().enumerate() {
                 let (at, name) = place(&format!("{} {tail}", c.id));
                 let part: Vec<f64> = z.iter().map(|z| if n == 0 { z.re } else { z.im }).collect();
-                let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &part);
+                let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &whole(&part));
                 let mut look = ChanView::new(&ch, at);
                 (look.visible, look.invert) = (v.visible, v.invert);
                 chans.push(look);
@@ -604,22 +607,9 @@ impl Doc {
     }
 
     /// The pasted channels go into the record as «Об'єднати» puts them; the document as it was before, for a save that
-    /// fails. A formula channel that cannot be evaluated any more (what it names has another name now) goes to the record's
-    /// new times with the values it has. Refused, the document is as it was.
+    /// fails. Refused, it is as it was.
     pub(super) fn put_pasted_in(&mut self) -> Result<SetAside, String> {
         let before = self.set_aside();
-        if let Err(why) = self.merge_pending() {
-            self.put_back(before);
-            return Err(why);
-        }
-        let n = self.osc.time.len();
-        let stale: Vec<u64> = self.computed.iter().filter(|c| c.raw.len() != n).map(|c| c.seq).collect();
-        if stale.is_empty() {
-            return Ok(before);
-        }
-        self.put_back(before);
-        let before = self.set_aside();
-        self.computed.iter_mut().filter(|c| stale.contains(&c.seq)).for_each(|c| c.kept = true);
         match self.merge_pending() {
             Ok(_) => Ok(before),
             Err(why) => {

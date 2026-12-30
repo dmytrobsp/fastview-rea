@@ -1230,30 +1230,45 @@ fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: boo
     }
 }
 
+/// Where the locus `l` is at visor В1; none without its scale, or for what is no number.
+pub(crate) fn locus_point(f: &PlaneFrame, l: &Locus, diff: bool) -> Option<Pos2> {
+    let ppu = f.sc.ppu[usize::from(l.power && !diff)]?;
+    let [x, y] = l.c1;
+    (x.is_finite() && y.is_finite()).then(|| f.origin + Vec2::new((x * ppu) as f32, -(y * ppu) as f32))
+}
+
+/// The name of the locus `l` on the plane, cut where it is long, and its size.
+pub(crate) fn locus_name(ctx: &egui::Context, f: &PlaneFrame, l: &Locus, bold: &FontId) -> (String, Vec2) {
+    use crate::widgets::text::{cut_in, font_w};
+    let (text, _) = cut_in(ctx, &l.label, bold, f.plot.width() * crate::diagwin::names::SHARE);
+    let size = Vec2::new(font_w(ctx, &text, bold), bold.size * 0.95);
+    (text, size)
+}
+
+/// The radius of the circle that the names of a plane's loci are told a crowd by.
+pub(crate) fn names_radius(f: &PlaneFrame) -> f32 {
+    f.plot.width().min(f.plot.height()) / 2.0
+}
+
 /// Where the names of a plane's loci stand, with their texts and colours: each at its visor В1 point, away from the way
 /// its locus goes on, clear of `taken`; none for a point outside the plot. `gap` is the room between the point and
 /// its name, `bold` the names' face.
 pub(crate) fn locus_names(ctx: &egui::Context, f: &PlaneFrame, loci: &[Locus], diff: bool, bold: &FontId, gap: f32, taken: &[Rect]) -> Vec<(Rect, String, Color32)> {
-    use crate::diagwin::names::{fit, place, Name, SHARE};
-    use crate::widgets::text::{cut_in, font_w};
+    use crate::diagwin::names::{fit, place, Name};
     let mut named = Vec::new();
     for l in loci {
         let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
         let at = |v: &[f64; 2]| f.origin + Vec2::new((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
-        let point = at(&l.c1);
-        if !(l.c1[0].is_finite() && l.c1[1].is_finite() && f.plot.contains(point)) {
-            continue;
-        }
+        let Some(point) = locus_point(f, l, diff).filter(|p| f.plot.contains(*p)) else { continue };
         // The middle of what the plot shows of the locus.
         let (sum, n) = l.pts.iter().map(at).filter(|p| f.plot.contains(*p)).fold((Vec2::ZERO, 0.0), |(s, n), p| (s + (p - point), n + 1.0));
         let on = if n > 0.0 { sum / n } else { Vec2::ZERO };
         let dir = if on.length() > 1.0 { -on.normalized() } else { Vec2::new(1.0, -1.0).normalized() };
-        let (text, _) = cut_in(ctx, &l.label, bold, f.plot.width() * SHARE);
-        let size = Vec2::new(font_w(ctx, &text, bold), bold.size * 0.95);
+        let (text, size) = locus_name(ctx, f, l, bold);
         named.push((Name { at: point, dir, size }, text, l.color));
     }
     // A crowd of them would hide the plot.
-    if !fit(named.iter().map(|n| n.0.size), f.plot.width().min(f.plot.height()) / 2.0) {
+    if !fit(named.iter().map(|n| n.0.size), names_radius(f)) {
         return Vec::new();
     }
     let places = place(&named.iter().map(|n| n.0).collect::<Vec<_>>(), gap, f.plot.shrink(gap / 2.0), taken);

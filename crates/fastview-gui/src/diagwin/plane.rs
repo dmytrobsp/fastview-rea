@@ -5,10 +5,11 @@
 
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
-use super::{areas_least, arrange, chars, droplist, icons, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
+use super::namelist::{self, NameList};
+use super::{areas_least, arrange, chars, droplist, icons, names, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
-use crate::diagram_ui::{fit_num, locus_names, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
@@ -17,7 +18,7 @@ use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
 use crate::widgets::slimbar::{slim_bar, slim_w};
 use crate::widgets::text::{bold_id, font_w, mono_bold, mono_italic};
-use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
 
 /// The room the values take beside a low plane, as narrow as that.
 const VALUES_LEAST_W: f32 = 180.0;
@@ -28,6 +29,8 @@ const FOOT_BUTTON: f32 = 28.0;
 const FOOT_GAP: f32 = 4.0;
 const FOOT_GROUPS: f32 = 14.0;
 const FOOT_W: f32 = 136.0;
+/// The room beside the value of a cell in its frame.
+const CELL_PAD: f32 = 8.0;
 
 /// Where the parts of a plane's window lie under its toolbar ([`plane_areas`]). The characteristics' panel:
 /// - in a window of its own always, at the top of the side panel, as high as its rows need; the values' table stands right
@@ -231,10 +234,11 @@ fn paint_grid(p: &egui::Painter, f: &PlaneFrame) {
     p.px_vline(r, frame.top()..=b, f.frame_pen);
 }
 
-/// Paints the axes with their names and numbers over the characteristics; gives back the places of the texts.
-fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec<Rect> {
+/// Paints the axes with their names and numbers over the characteristics; gives back the places of the texts, and whether
+/// each is a name.
+fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec<(Rect, bool)> {
     let ctx = p.ctx();
-    let (name, number) = (bold_id(ctx, font(if look.wide { 12.5 } else { 11.5 })), FontId::monospace(look.label));
+    let (name, number) = (axis_font(ctx, look), FontId::monospace(look.label));
     let pen = Stroke::new(line(1.0), theme::OUTLINE);
     if f.frame.x_range().contains(f.origin.x) {
         p.px_vline(f.origin.x, f.frame.y_range(), pen);
@@ -249,18 +253,57 @@ fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec
         p.rect_filled(ground, 0.0, theme::WINDOW);
         let (face, ink) = if t.name { (&name, theme::TEXT) } else { (&number, theme::MUTED) };
         p.text(t.at.center(), Align2::CENTER_CENTER, t.text, face.clone(), ink);
-        taken.push(ground);
+        taken.push((ground, t.name));
     }
     taken
+}
+
+/// The locus `l` on the plane, a run for each part of it that has numbers; none without its scale.
+fn locus_runs(f: &PlaneFrame, l: &Locus, diff: bool) -> Vec<Vec<Pos2>> {
+    let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { return Vec::new() };
+    let at = |v: &[f64; 2]| f.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
+    l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| !r.is_empty()).map(|r| r.iter().map(at).collect()).collect()
+}
+
+/// What the corner of a plane's list of names goes by.
+#[derive(Clone, PartialEq)]
+struct CornerNeed {
+    /// The record, by its serial.
+    doc: Option<u64>,
+    size: Vec2,
+    /// The zoom, the pans and the scale a zoom rectangle left.
+    view: (f64, (i32, i32), Option<crate::diagram::Fit>),
+    names: Vec<String>,
+    /// Only the part between the visors shows.
+    between: bool,
+}
+
+/// The corner of a plane's list of names, kept from pass to pass.
+#[derive(Clone)]
+struct KeptCorner {
+    need: CornerNeed,
+    /// Where the curves were when it was looked at last: the visors' samples and the scales.
+    curves: ((usize, usize), [Option<f64>; 2]),
+    corner: usize,
+}
+
+/// Under which it is kept for diagram `uid`.
+fn corner_id(uid: u64) -> egui::Id {
+    egui::Id::new(("fv_names_corner", uid))
+}
+
+/// The face of the axes' names.
+fn axis_font(ctx: &egui::Context, look: &Look) -> FontId {
+    bold_id(ctx, font(if look.wide { 12.5 } else { 11.5 }))
 }
 
 /// Paints the loci, then the marks of the visors `pair` at their points (an R / X pair has none).
 fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pair: (u8, u8)) {
     let at = |v: &[f64; 2], ppu: f64| f.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
     let scaled = || loci.iter().filter_map(|l| f.sc.ppu[usize::from(l.power && !diff)].map(|ppu| (l, ppu)));
-    for (l, ppu) in scaled() {
-        for run in l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| r.len() > 1) {
-            p.add(egui::Shape::line(run.iter().map(|v| at(v, ppu)).collect(), Stroke::new(1.8 * crate::dpi::k(), l.color)));
+    for (l, _) in scaled() {
+        for run in locus_runs(f, l, diff).into_iter().filter(|r| r.len() > 1) {
+            p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));
         }
     }
     for (l, ppu) in scaled().filter(|(l, _)| l.markers) {
@@ -302,15 +345,17 @@ fn foot_parts(rect: Rect, beside: bool, (left, right): (f32, f32)) -> ([Rect; 6]
     (buttons, Rect::from_min_max(pos2(left, top), pos2((buttons[0].left() - s(6.0)).max(left), top + side)))
 }
 
-/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth.
+/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth, in a frame.
 fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&str>) -> Option<DiagCmd> {
     let (p, ctx, pal) = (ui.painter(), ui.ctx(), theme::palette());
     let (buttons, room) = parts;
     if let Some(value) = value {
+        let (whole, room) = (room, room.shrink2(vec2(s(CELL_PAD), 0.0)));
         // The square is a cell; the words go first when they do not fit.
         let (side, f) = (s(13.0), mono_italic(ctx, font(12.0)));
         let x = room.left() + side + s(7.0);
         if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
+            namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
             let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
             p.rect(square.shrink(0.5), 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
             p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, text, f, theme::SCALE_TEXT);
@@ -354,11 +399,10 @@ fn digits(x: f64, most: usize) -> String {
 const DIGITS: usize = 7;
 const PAIR_DIGITS: usize = 6;
 
-/// What the values' table shows of a locus: 0 its name alone, 1 its parts, 2 its magnitude and angle, as
-/// `DiagOpts::circle_readout`; a pair of the differential diagram its two currents. None for a value that is no number.
+/// What the values' table shows of a locus: 1 its parts, 2 its magnitude and angle, as `DiagOpts::circle_readout`; a pair of the differential diagram its two currents. None for a value that is no number.
 fn cells(l: &Locus, readout: u8) -> Vec<String> {
     let [re, im] = l.c1;
-    if readout == 0 || !(re.is_finite() && im.is_finite()) {
+    if !(re.is_finite() && im.is_finite()) {
         return Vec::new();
     }
     let with = |t: String, unit: &str| format!("{t} {unit}").trim_end().to_string();
@@ -398,7 +442,6 @@ fn values_table(loci: &[Locus], scales: [bool; 2], diff: bool, readout: u8) -> T
     };
     let col = |head: String, widest: String| Col { head, widest, muted: false };
     let cols = match readout {
-        0 => Vec::new(),
         _ if diff => ["diag-axis-diff", "diag-axis-restraint"].map(|k| col(tr(k), widest("99.999"))).to_vec(),
         1 => vec![col(of("R + jX", "P + jQ"), widest("-999.999-j999.999"))],
         _ => vec![col(of("Z", "S"), widest("999.999")), col("φ".into(), "-180.00°".into())],
@@ -456,8 +499,8 @@ impl App {
         let bar_rect = full.with_max_y((full.top() + toolbar::height(&ctx, look.wide, &items, full.width())).min(full.bottom()));
         let content = full.with_min_y(bar_rect.bottom());
 
-        let table = values_table(&content_of.loci, content_of.ext.scales, diff, readout);
-        let a = plane_areas(arr, content, table.rows.len(), shown, self.chars_rows(&ctx, p));
+        let table = (readout != 0).then(|| values_table(&content_of.loci, content_of.ext.scales, diff, readout));
+        let a = plane_areas(arr, content, table.as_ref().map_or(0, |t| t.rows.len()), shown, self.chars_rows(&ctx, p));
         let painter = ui.painter_at(content);
         painter.rect_filled(content, 0.0, theme::WINDOW);
 
@@ -473,18 +516,33 @@ impl App {
             let clip = painter.with_clip_rect(f.plot);
             paint_grid(&painter, &f);
             self.paint_plane_chars(&clip, p, &f, &content_of);
-            let mut taken = paint_axes(&clip, &f, &look, diff);
+            let axes = paint_axes(&clip, &f, &look, diff);
             paint_loci(&clip, &f, &content_of.loci, diff, pair);
-            if content_of.names {
+            // Without the values the list stands in for the names that cannot stand at the curves.
+            let (crowd, lost) = if table.is_none() && names { self.lost_names(&ctx, p, &f, &content_of.loci, content_of.names, &look) } else { (false, false) };
+            let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look, &axes) } else { None };
+            if list.is_none() {
+                // When it is back its corner is chosen anew: the curves have moved meanwhile.
+                ctx.data_mut(|d| d.remove::<KeptCorner>(corner_id(uid)));
+            }
+            if content_of.names && !crowd {
                 let bold = mono_bold(&ctx, look.name);
-                taken.retain(|r| f.plot.intersects(*r));
+                let taken: Vec<Rect> = axes.iter().map(|a| a.0).chain(list.iter().map(|(l, _)| l.rect)).filter(|r| f.plot.intersects(*r)).collect();
                 paint_locus_names(&clip, locus_names(&ctx, &f, &content_of.loci, diff, &bold, s(6.0), &taken), &bold);
             }
+            if let Some((list, texts)) = &list {
+                namelist::show(ui, egui::Id::new(("fv_names", uid)), list, texts);
+            }
             // In a docked pane the buttons end with the tables, which leaves the value more room.
-            foot_at = (f.frame.left(), if look.wide { f.frame.right() } else { a.diagram.right() - look.side });
+            // The frame of the value begins where the tables do.
+            let left = if look.wide { f.frame.left() } else { a.diagram.left() + look.side };
+            foot_at = (left, if look.wide { f.frame.right() } else { a.diagram.right() - look.side });
             value = cell_value(&f, diff);
             let bars = self.plane_sliders(ui, p, &f, &mut view);
-            self.plane_wheel(ui, a.diagram, p, &f, &mut view);
+            // Over a list with a slider the wheel is the list's.
+            if !list.is_some_and(|(l, _)| l.scrolls() && ui.rect_contains_pointer(l.rect)) {
+                self.plane_wheel(ui, a.diagram, p, &f, &mut view);
+            }
             self.plane_drags(ui, &painter, |at| a.plane.contains(at) && !bars.iter().any(|b| b.contains(at)), p, &f, &mut view);
             self.insts[p].view = view;
             self.insts[p].geom = Some(f.geom());
@@ -496,7 +554,9 @@ impl App {
             self.chars_panel(ui, p, r, &look);
             painter.px_vline(r.left(), content.y_range(), Stroke::new(1.0f32, theme::LINE));
         }
-        table::show(ui, uid, &a.tables, std::slice::from_ref(&table), &look);
+        if let Some(t) = &table {
+            table::show(ui, uid, &a.tables, std::slice::from_ref(t), &look);
+        }
 
         let open = self.open_list(p).map(Act::List);
         let bar = toolbar::show(ui, egui::Id::new(("fv_diag_bar", uid)), bar_rect, look.wide, &items, open.as_ref());
@@ -507,6 +567,69 @@ impl App {
             ctx.request_repaint();
         }
         content
+    }
+
+    /// Whether the names of plane `p` have no room at its curves, and whether one of them is not there for this or for another
+    /// reason though its curve is in sight: visor В1 is not placed (`placed`) or its point is off the plane.
+    fn lost_names(&self, ctx: &egui::Context, p: PaneId, f: &PlaneFrame, loci: &[Locus], placed: bool, look: &Look) -> (bool, bool) {
+        let (diff, uid, bold) = (p.kind == Pane::Differential, self.insts[p].uid, mono_bold(ctx, look.name));
+        // Of all the names, wherever the visor has their points.
+        let crowd = namelist::steady(ctx, egui::Id::new(("fv_names_crowd", uid)), |was| names::crowded(loci.iter().map(|l| locus_name(ctx, f, l, &bold).1), names_radius(f), was));
+        let lost = namelist::steady(ctx, egui::Id::new(("fv_names_lost", uid)), |was| {
+            // Once the list is there a point comes back a little further in.
+            let within = if was { f.plot.shrink(s(12.0)) } else { f.plot };
+            // A value that is no number has no point: what there was stays.
+            let gone = |l: &Locus| !placed || crowd || locus_point(f, l, diff).map_or(was, |p| !within.contains(p));
+            loci.iter().any(|l| gone(l) && locus_runs(f, l, diff).iter().any(|run| namelist::meets(f.plot, run)))
+        });
+        (crowd, lost)
+    }
+
+    /// The list of the names of plane `p`, for a plane without its values whose curves are not all named: its place on the grid of
+    /// `f`, and its rows. Its corner is chosen anew with the channels, the view or the size. While a visor is dragged it stays,
+    /// and leaves its corner afterwards if it hides a curve there.
+    #[allow(clippy::too_many_arguments)]
+    fn plane_names(&self, ctx: &egui::Context, p: PaneId, plot: Rect, f: &PlaneFrame, loci: &[Locus], look: &Look, axes: &[(Rect, bool)]) -> Option<(NameList, Vec<(Sample, String)>)> {
+        let diff = p.kind == Pane::Differential;
+        let names: Vec<(Sample, String)> = loci.iter().map(|l| (Sample::Line(l.color), l.label.clone())).collect();
+        let bold = mono_bold(ctx, namelist::text_size(look.wide));
+        let widest = names.iter().map(|n| font_w(ctx, &n.1, &bold)).fold(0.0, f32::max);
+        // The differential diagram's lower corner is over the axis with its name.
+        let axis = f.origin.y.min(f.frame.bottom()) - s(4.0) - axis_font(ctx, look).size * 1.1;
+        let corners = namelist::corners(f.frame, names.len(), widest, look.wide, diff, axis);
+        if corners.is_empty() {
+            return None;
+        }
+        let v = self.insts[p].view;
+        let need = CornerNeed { doc: self.active_doc().map(|d| d.serial), size: plot.size(), view: (v.z, (v.ox, v.oy), v.fit), names: names.iter().map(|n| n.1.clone()).collect(), between: self.plane_opts(p).0 };
+        let (id, curves) = (corner_id(self.insts[p].uid), (self.shown(p).map_or((0, 0), |sh| sh.k), f.sc.ppu));
+        let kept = ctx.data(|d| d.get_temp::<KeptCorner>(id)).filter(|c| c.need == need);
+        let moved = kept.as_ref().is_some_and(|c| c.curves != curves);
+        // (An outside window does not see the button that drags in the main one.)
+        let dragged = self.drags.vizir_drag.is_some() || ctx.input(|i| i.pointer.any_down());
+        if moved && dragged {
+            // The release may come with no other pass after it.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let choose = |stay: Option<usize>| {
+            let runs: Vec<Vec<Pos2>> = loci.iter().flat_map(|l| locus_runs(f, l, diff)).collect();
+            let hides = |c: &NameList| namelist::hidden(c.rect, runs.iter().map(Vec::as_slice));
+            let over_a_name = |c: &NameList| axes.iter().any(|(r, name)| *name && r.intersects(c.rect));
+            if let Some(k) = stay.filter(|k| corners.get(*k).is_some_and(|c| hides(c) == 0)) {
+                return k;
+            }
+            // The first that hides no curve, else the one that hides the least; of several, one that covers no axis' name.
+            (0..corners.len()).min_by_key(|k| (hides(&corners[*k]), over_a_name(&corners[*k]))).unwrap_or(0)
+        };
+        let k = match kept {
+            Some(c) if !moved || dragged => c.corner,
+            kept => {
+                let corner = choose(kept.map(|c| c.corner));
+                ctx.data_mut(|d| d.insert_temp(id, KeptCorner { need, curves, corner }));
+                corner
+            }
+        };
+        corners.into_iter().nth(k).map(|c| (c, names))
     }
 
     /// The sliders of a zoomed plane, right of its grid and under it; gives back where they are.

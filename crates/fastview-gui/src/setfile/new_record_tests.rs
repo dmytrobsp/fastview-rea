@@ -411,6 +411,27 @@ fn channels_in_another_order_than_they_were_made() {
     }
 }
 
+/// A channel whose values are not as many as the record's samples goes out with as many: what it lacks is missing.
+#[test]
+fn a_channel_of_another_length_is_not_written_so() {
+    for (len, format) in [(300, "BINARY"), (500, "ASCII"), (0, "BINARY")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), format, 1999);
+        app.append_computed(&[("Sum".into(), "Ua*2".into()), ("Next".into(), "Ua*3".into())]).unwrap();
+        app.docs[0].osc.freq_sel = 0;
+        app.docs[0].recompute_signals();
+        let c = &mut app.docs[0].computed[0];
+        c.raw.resize(len, 9.0);
+        let was = c.raw.clone();
+        app.save_doc_to(0, &dir.path().join("rec_new.cfg")).unwrap();
+        let d = &app.docs[0];
+        assert_eq!((d.osc.time.len(), d.osc.analog.iter().map(|c| c.samples.len()).collect::<Vec<_>>()), (N, vec![N; 5]));
+        let c = &d.osc.analog[3];
+        assert!((0..N).all(|k| if k < len { (c.samples[k] - was[k]).abs() <= c.a } else { c.missing[k] }), "{len}");
+        assert!(d.osc.analog[4].missing.is_empty());
+    }
+}
+
 /// What the tab knows and no file has: the channels taken for the phases, the chart chosen on the frequency diagram.
 #[test]
 fn the_tab_keeps_the_phases_and_the_chosen_chart() {
