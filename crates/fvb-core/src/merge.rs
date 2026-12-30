@@ -1663,6 +1663,57 @@ mod tests {
         complete(base, pasted, offset, &format!("a slow log and its copy, {offset} s"))
     }
 
+    /// A revision 1991 binary record with a time multiplier, on an even grid: read again it is timed by its integer rate times
+    /// the multiplier, so it has none any more.
+    #[test]
+    fn a_1991_multiplier_does_not_stretch_an_even_grid() {
+        let cfg = "S,D,1991\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1000,100\n01/01/90,00:00:10.000000\n01/01/90,00:00:10.000000\nBINARY\n2\n";
+        let dat: Vec<u8> = (0..100i32).flat_map(|k| [(k + 1).to_le_bytes().to_vec(), (k * 1000).to_le_bytes().to_vec(), (k as i16).to_le_bytes().to_vec()].concat()).collect();
+        let base = crate::comtrade::parse(cfg, &dat).unwrap();
+        assert_eq!((base.time_mult, base.time[99]), (2.0, 0.198));
+        let (_, [pasted]) = size_pair(1000.0, 0.099);
+        let m = done(&base, &[pasted], 0.0).osc;
+        assert_eq!((m.sample_rate, m.duration()), (1000.0, 0.198));
+        let (c, d) = crate::comtrade::write(&m, crate::comtrade::Encoding::Cp1251);
+        assert_eq!(crate::comtrade::parse(&String::from_utf8_lossy(&c), &d).unwrap().time, m.time);
+    }
+
+    /// A record that is a little quicker in one stretch is as quick as that one: a channel at that rate is no quicker one.
+    #[test]
+    fn a_record_is_as_quick_as_its_quickest_stretch() {
+        let base = stamped(2, &(0..100).map(EVEN).chain((1..300).map(|k| 99_000 + k * 1030)).collect::<Vec<_>>());
+        let sound = stamped(0, &(0..100).map(EVEN).collect::<Vec<_>>());
+        let m = done(&base, &both(&sound, &sound.time), 0.0);
+        assert_eq!((m.put, m.osc.time), (Some(vec![]), base.time));
+    }
+
+    /// The last sample before a pause and the first one after it, each between two times of the grid: they stand at the time
+    /// beside them that is in the pause.
+    #[test]
+    fn the_samples_beside_a_pause_are_there() {
+        let (base, _) = size_pair(1000.0, 0.099);
+        let from = stamped(0, &(0..20).map(EVEN).chain((60..80).map(EVEN)).collect::<Vec<_>>());
+        let o = done(&base, &both(&from, &from.time), 0.0105).osc;
+        let x = &from.analog[0].samples;
+        // 19 ms and 60 ms of it are at 29.5 and 70.5 ms.
+        assert_eq!((o.analog[1].samples[30], o.analog[1].samples[70]), (x[19], x[20]));
+        assert!(o.analog[1].samples[31..70].iter().all(|v| *v == 0.0));
+    }
+
+    /// A pasted channel that ends before another one that began earlier hides nothing of it.
+    #[test]
+    fn a_shorter_pasted_channel_does_not_end_a_longer_one() {
+        let base = stamped(2, &(0..50).map(EVEN).collect::<Vec<_>>());
+        let long = stamped(0, &(0..400).map(EVEN).collect::<Vec<_>>());
+        let short = stamped(0, &(0..100).map(EVEN).collect::<Vec<_>>());
+        let [a, _] = both(&long, &long.time);
+        let [b, _] = both(&short, &short.time);
+        for order in [[&a, &b], [&b, &a]] {
+            let m = merge(&base, &order, 0.0, 0).unwrap().osc;
+            assert_eq!(m.time, long.time);
+        }
+    }
+
     /// A record of two bursts hours apart takes what lies in the pause without filling it; an even grid would have to, and is
     /// refused by its size before it is made. So is a pasted record that goes on for hours.
     #[test]
