@@ -98,6 +98,45 @@ fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
     (!t.ends_with('.')).then(|| t.to_string())
 }
 
+/// The number of the data file for the value `v` of `ch`, as the data's kind holds it. Where the revision has a marker of
+/// missing samples, a value never lands on it.
+fn coded(ch: &AnalogChannel, v: f64, kind: DataFormat, missing: bool) -> f64 {
+    let x = (v - ch.b) / (ch.unit_mult * ch.a);
+    match kind {
+        // An integer, but for a channel whose file had decimals (#571): a value rounding to −0 is written «0»;
+        // where 99999 is the missing marker, a value of 99999 is written 99998.
+        DataFormat::Ascii => {
+            if let Some(t) = ch.decimals.then(|| decimal(ch, v)).flatten().and_then(|t| t.parse().ok()) {
+                return t;
+            }
+            let v = round_fv(x) + 0.0;
+            if missing && v == 99999.0 { 99998.0 } else { v }
+        }
+        DataFormat::Float32 => {
+            // Finite at both ends (a cast past f32::MAX would be
+            // ±inf); where −f32::MAX is the marker, one step short of it.
+            let lowest = if missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
+            f64::from(if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 })
+        }
+        // (The casts saturate, one step short of the marker.)
+        DataFormat::Int32 => f64::from((if missing { round_fv(x).max(-f64::from(i32::MAX)) } else { round_fv(x) }) as i32),
+        DataFormat::Int16 => f64::from((if missing { round_fv(x).max(-f64::from(i16::MAX)) } else { round_fv(x) }) as i16),
+    }
+}
+
+/// The samples of `ch`, a channel of `osc`, as they are read back from the file [`write`] makes of it.
+pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
+    let (kind, missing) = (written_format(osc), Rules::of(osc.rev_year).missing);
+    let mut last = ch.b;
+    let one = |(k, &v): (usize, &f64)| {
+        if !(missing && ch.missing.get(k) == Some(&true)) {
+            last = ch.unit_mult * ch.a * coded(ch, v, kind, missing) + ch.b;
+        }
+        last
+    };
+    ch.samples.iter().enumerate().map(one).collect()
+}
+
 /// The writer with the data's kind chosen.
 pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     let rules = Rules::of(osc.rev_year);
@@ -200,15 +239,13 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                     text.push_str(", 99999");
                     continue;
                 }
-                // An integer, but for a channel whose file had decimals (#571): a value rounding to −0 is written «0»;
-                // where 99999 is the missing marker, a value of 99999 is written 99998.
+                // (See [`coded`].)
                 if let Some(t) = ch.samples.get(k).filter(|_| ch.decimals).and_then(|&v| decimal(ch, v)) {
                     text.push_str(", ");
                     text.push_str(&t);
                     continue;
                 }
-                let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v)) + 0.0;
-                let v = if rules.missing && v == 99999.0 { 99998.0 } else { v };
+                let v = ch.samples.get(k).map_or(0.0, |&v| coded(ch, v, kind, rules.missing));
                 text.push_str(&format!(", {v}"));
             }
             for ch in &osc.digital {
@@ -241,25 +278,11 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                     }
                     continue;
                 }
+                let v = ch.samples.get(k).map_or(0.0, |&v| coded(ch, v, kind, rules.missing));
                 match kind {
-                    DataFormat::Float32 => {
-                        // Finite at both ends (a cast past f32::MAX would be
-                        // ±inf); where −f32::MAX is the marker, one step short of it.
-                        let lowest = if rules.missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
-                        let x = ch.samples.get(k).map_or(0.0, |&v| (v - ch.b) / (ch.unit_mult * ch.a));
-                        let x = if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 };
-                        dat.extend_from_slice(&x.to_le_bytes());
-                    }
-                    DataFormat::Int32 => {
-                        let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v));
-                        let v = if rules.missing { v.max(-f64::from(i32::MAX)) } else { v };
-                        dat.extend_from_slice(&(v as i32).to_le_bytes());
-                    }
-                    _ => {
-                        let v = ch.samples.get(k).map_or(0.0, |&v| raw(ch, v));
-                        let v = if rules.missing { v.max(-f64::from(i16::MAX)) } else { v };
-                        dat.extend_from_slice(&(v as i16).to_le_bytes());
-                    }
+                    DataFormat::Float32 => dat.extend_from_slice(&(v as f32).to_le_bytes()),
+                    DataFormat::Int32 => dat.extend_from_slice(&(v as i32).to_le_bytes()),
+                    _ => dat.extend_from_slice(&(v as i16).to_le_bytes()),
                 }
             }
             for w in 0..nd.div_ceil(16) {

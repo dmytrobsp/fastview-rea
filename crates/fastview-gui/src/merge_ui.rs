@@ -7,6 +7,7 @@
 use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
+use fvb_core::comtrade::Angle;
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
 use fvb_core::recset::flag;
 
@@ -131,6 +132,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     // The values, the scale and the offset are in the unit without its prefix.
                     dimension: a.unit.clone(),
                     file_unit: a.file_unit().to_string(),
+                    no_angle: a.angle != Angle::Samples,
                     // `desc2` / `desc3` ← ph / ccbm.
                     desc2: a.phase.clone(),
                     desc3: a.ccbm.clone(),
@@ -236,6 +238,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     secondary_tok: fvb_core::views::fmt_g(c.secondary_value),
                     is_primary: c.primary_values,
                     samples: c.data.clone(),
+                    angle: if c.no_angle { Angle::Unknown } else { Angle::Samples },
                     // The clip's net_frequency becomes the channel's own frequency track.
                     own_freq: net_freq.clone(),
                     own_freq_gen: fvb_core::comtrade::next_freq_gen(),
@@ -611,7 +614,14 @@ impl Doc {
             None => crate::setfile::OwnGrid { time: d.osc.time.clone(), shift: earlier, rate_r: d.osc.rate_r },
         };
         d.own_grid = Some(std::sync::Arc::new(own));
+        let was = std::mem::take(&mut d.osc.time);
         d.osc = merged;
+        // The complex values known of a channel go to the new times with its samples.
+        for c in &mut d.osc.analog[..nb] {
+            if let Some(z) = c.known_phasors().map(|z| crate::setfile::at_times(z, &was, earlier, &d.osc.time)) {
+                c.angle = Angle::Series(std::sync::Arc::new(z));
+            }
+        }
         // Before the undo snapshot below, which holds the merged channels too.
         d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true };
         // The formula channels present get the merged rate too.

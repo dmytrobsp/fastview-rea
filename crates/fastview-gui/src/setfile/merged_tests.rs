@@ -128,7 +128,7 @@ fn proposed() -> (PathBuf, Picked) {
 
 /// The box of a save whose record is not the file's: whether it is up.
 fn box_is_up(app: &App) -> bool {
-    app.setfile.prompt.is_some_and(|p| p.unlike_file)
+    app.setfile.prompt.is_some_and(|p| p.about == super::About::UnlikeFile)
 }
 
 /// «Зберегти як…» in that box.

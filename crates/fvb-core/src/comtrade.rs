@@ -21,7 +21,7 @@ pub use cfg::read_int;
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
-pub use write::{fmt_exact, write, write_numbered, Numbers};
+pub use write::{as_written, fmt_exact, write, write_numbered, Numbers};
 use cfg::{parse_cfg, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
@@ -115,9 +115,32 @@ pub struct AnalogChannel {
     pub missing: Vec<bool>,
     /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
     pub decimals: bool,
+    /// Where the channel's phasor comes from.
+    pub angle: Angle,
+}
+
+/// Where the phasor of an analog channel comes from: what the diagrams draw of it and a formula reads as its complex value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Angle {
+    /// Its samples, as any measured channel's.
+    #[default]
+    Samples,
+    /// It is known at every sample: the channel's samples are values worked out of others (the magnitude of an impedance),
+    /// which say nothing of the angle.
+    Series(std::sync::Arc<Vec<num_complex::Complex64>>),
+    /// The samples do not give it and nothing else does: the channel has none to be drawn.
+    Unknown,
 }
 
 impl AnalogChannel {
+    /// The channel's phasors when they are not those of its samples ([`Angle::Series`]).
+    pub fn known_phasors(&self) -> Option<&[num_complex::Complex64]> {
+        match &self.angle {
+            Angle::Series(s) => Some(s),
+            Angle::Samples | Angle::Unknown => None,
+        }
+    }
+
     /// The channel without its samples.
     pub fn header(&self) -> AnalogChannel {
         AnalogChannel {
@@ -143,6 +166,7 @@ impl AnalogChannel {
             own_rate: self.own_rate,
             missing: Vec::new(),
             decimals: self.decimals,
+            angle: self.angle.clone(),
         }
     }
 

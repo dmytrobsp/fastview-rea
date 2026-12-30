@@ -285,6 +285,11 @@ fn window_dump() {
         app.paste_channels_for_merge();
         app.dispatch(app::Command::Save);
     }
+    // `FV_WINDOW_STATE=complexchannels`: the question of Save As about channels with a complex value (#574).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "complexchannels") {
+        app.append_computed(&["Zab", "Zbc", "Zca"].map(|n| (n.to_string(), "Ua/Ia[Ohm]".to_string())));
+        app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Complex });
+    }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "analysis") && std::env::var("FV_WINDOW_RECORD").is_err() {
         app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("P".into(), "Ua*Ia [W]".into())]);

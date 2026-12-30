@@ -42,10 +42,12 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
         own_rate: 0.0,
         missing: Vec::new(),
         decimals: false,
+        angle: Default::default(),
     };
-    let (lo, hi) = values.iter().map(|v| v * k).filter(|v| v.is_finite()).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
-    (ch.a, ch.b) = if lo > hi { (1.0, 0.0) } else { scale(lo, hi, written_format(osc)) };
     let missing = Rules::of(osc.rev_year).missing;
+    let stored = |v: &f64| Some(v * k).filter(|v| v.is_finite()).or((!missing).then_some(0.0));
+    let (lo, hi) = values.iter().filter_map(stored).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    (ch.a, ch.b) = if lo > hi { (1.0, 0.0) } else { scale(lo, hi, written_format(osc)) };
     for (i, v) in values.iter().map(|v| v * k).enumerate() {
         if v.is_finite() {
             ch.samples.push(v);

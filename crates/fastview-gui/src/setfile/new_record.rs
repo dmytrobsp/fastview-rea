@@ -1,12 +1,13 @@
 //! Save As as a new oscillogram (#574): the record with the document's formula channels as channels of its own, every
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
+use super::complex::{self, ComplexAs};
 use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::oscgeom::Window;
-use fvb_core::comtrade::{self, AnalogChannel, Encoding};
+use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
@@ -16,8 +17,12 @@ use std::collections::BTreeMap;
 pub(super) struct NewRecord {
     /// The names in the file: analog, then digital.
     names: Vec<String>,
-    /// The channels made of formula channels.
+    /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
+    /// The settings' group that works out the complex values of those that have them ([`complex`]).
+    group: Option<SetNode>,
+    /// The R / X pairs of the formula channels made into two.
+    parts: Vec<ChanPair>,
     /// The settings beside it, by the names in the file.
     pub tree: SetTree,
     /// Where the formula channels went.
@@ -52,7 +57,28 @@ impl NewRecord {
         for (id, name) in ids.zip(&self.names) {
             id.clone_from(name);
         }
+        // What an open will work out, of the samples as they are in the file.
+        let worked = self.group.as_ref().and_then(|g| complex::evaluate(g, &osc, &self.set_keys, true));
+        for w in worked.unwrap_or_default() {
+            let c = &osc.analog[w.at];
+            let (ch, _) = comtrade::made_channel(&osc, &c.id, &c.raw_unit, &w.values);
+            osc.analog[w.at] = ch;
+        }
         osc
+    }
+
+    /// The settings for the file, without the diagrams `idle`. The pairs of channels that were one before stand for its
+    /// place on the circle diagram, so they are there in any case.
+    pub fn file_tree(&self, idle: &[&str]) -> SetTree {
+        let mut t = self.tree.clone();
+        for section in idle {
+            t.sections.remove(*section);
+        }
+        if idle.contains(&"Circle Chart") && !self.parts.is_empty() {
+            let pairs: Vec<_> = self.parts.iter().map(|p| recset::PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect();
+            recset::write_pairs(t.section_mut("Circle Chart"), recset::CIRCLE_KEYS, &pairs);
+        }
+        t
     }
 
     fn key(&self, k: ChanKey) -> ChanKey {
@@ -87,6 +113,9 @@ fn rekey(t: &mut SetTree, keys: &[(String, String, bool)]) {
         t.sections.remove(old);
     }
     t.sections.extend(new);
+    if let Some(o) = t.sections.get_mut("Oscillogram") {
+        complex::rekey_groups(o, &|f| keys.iter().find(|(old, _, formula)| !formula && old == f).map(|(_, new, _)| new.clone()));
+    }
 }
 
 /// Every attribute of `n` and what is in it that holds one of the names `new_of` knows.
@@ -108,8 +137,9 @@ impl Doc {
     }
 
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
-    /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's).
-    pub(super) fn new_record(&self) -> NewRecord {
+    /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's); one with a complex
+    /// value of its own `as_complex`.
+    pub(super) fn new_record(&self, as_complex: ComplexAs) -> NewRecord {
         let na = self.osc.analog.len();
         let lanes = self.analog_part();
         let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_formula(&self.computed[j])).collect();
@@ -138,21 +168,73 @@ impl Doc {
         let (mut chans, mut made): (Vec<ChanView>, Vec<AnalogChannel>) = (self.chans.clone(), Vec::new());
         let mut moved = BTreeMap::new();
         let mut scale = BTreeMap::new();
+        // The formula channels whose curve is in no channel, the second channels of those made into two, by the first.
+        let (mut lost, mut seconds) = (Vec::new(), BTreeMap::new());
+        let (mut parts, mut complex) = (Vec::new(), Vec::new());
+        // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
-        for j in formulas {
-            let c = &self.computed[j];
+        let of_own = self.complex_formulas();
+        let mut place = |name: &str| {
             let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).cloned().collect();
-            let name = fvb_core::quick::unique_name(&c.name, &all);
-            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &c.raw);
-            let i = taken.len();
+            let name = fvb_core::quick::unique_name(name, &all);
             let all: Vec<String> = in_file.iter().chain(&digital_files).cloned().collect();
             in_file.push(file_name(&name, cp, &all));
             taken.push(name.clone());
+            (taken.len() - 1, name)
+        };
+        for j in formulas {
+            let c = &self.computed[j];
+            let look = |v: &mut ChanView| {
+                (v.visible, v.invert, v.stats) = (c.visible, c.invert, c.stats);
+                (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
+            };
+            if as_complex == ComplexAs::Two && of_own.contains(&j) {
+                let z = c.raw_phasors.as_deref().unwrap_or_default();
+                let mut two = [None, None];
+                for (n, (tail, unit, k)) in two_parts(&c.unit).into_iter().enumerate() {
+                    let (i, name) = place(&format!("{} {tail}", c.name));
+                    let part: Vec<f64> = z.iter().map(|z| k * if n == 0 { z.re } else { z.im }).collect();
+                    let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &part);
+                    let mut v = ChanView::new(&ch, i);
+                    look(&mut v);
+                    if n == 0 {
+                        (v.color, v.custom_color) = (c.color, c.custom_color);
+                    }
+                    chans.push(v);
+                    osc.analog.push(ch.header());
+                    ch.index = (i + 1) as u32;
+                    made.push(ch);
+                    two[n] = Some((i, name));
+                }
+                let [Some((r, re)), Some((x, im))] = two else { continue };
+                let k = fvb_core::units::normalize(c.unit.trim()).mult;
+                let peak = z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
+                if z.iter().zip(&c.raw).any(|(z, v)| z.re.is_finite() != v.is_finite() || (z.re - v).abs() > 1e-9 * peak) {
+                    lost.push(j);
+                } else {
+                    chans[r].window = c.window.and_then(|w| scaled(w, k * c.raw_k.unwrap_or(1.0)));
+                    (chans[r].mode, chans[r].remove_dc) = (c.mode, c.remove_dc);
+                }
+                if made[r - na].unit == "Ohm" {
+                    parts.push(ChanPair { a: re.clone(), b: im, on: c.on_circle });
+                }
+                moved.insert(ChanKey::Computed(j), ChanKey::Analog(r));
+                seconds.insert(ChanKey::Analog(r), ChanKey::Analog(x));
+                scale.insert(ChanKey::Computed(j), k);
+                names.push((j, re));
+                continue;
+            }
+            let (i, name) = place(&c.name);
+            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &c.raw);
+            if of_own.contains(&j) {
+                ch.angle = Angle::Unknown;
+                complex.push((j, i));
+            }
             let mut v = ChanView::new(&ch, i);
+            look(&mut v);
             (v.color, v.custom_color) = (c.color, c.custom_color);
-            (v.visible, v.invert, v.remove_dc, v.mode, v.stats) = (c.visible, c.invert, c.remove_dc, c.mode, c.stats);
+            (v.remove_dc, v.mode) = (c.remove_dc, c.mode);
             (v.on_freq, v.on_vector, v.on_circle) = (c.on_freq, c.on_vector, c.on_circle);
-            (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
             v.window = c.window.and_then(|w| scaled(w, k * c.raw_k.unwrap_or(1.0)));
             chans.push(v);
             osc.analog.push(ch.header());
@@ -171,8 +253,10 @@ impl Doc {
             let new = &set_keys[if i < na { i } else { i + made.len() }];
             keys.push((self.file_key(i), new.clone(), false));
         }
-        for (n, (j, _)) in names.iter().enumerate() {
-            keys.push((self.computed[*j].def_name().to_string(), set_keys[na + n].clone(), true));
+        for (j, _) in &names {
+            if let Some(ChanKey::Analog(i)) = moved.get(&ChanKey::Computed(*j)) {
+                keys.push((self.computed[*j].def_name().to_string(), set_keys[*i].clone(), true));
+            }
         }
         keys.retain(|(old, new, formula)| old != new || *formula);
 
@@ -196,6 +280,11 @@ impl Doc {
         d.set.keys.clone_from(&set_keys);
         d.set.tree = self.set.tree.clone();
         rekey(&mut d.set.tree, &keys);
+        let group = (!complex.is_empty()).then(|| self.complex_group(&complex, &set_keys, &to, na + made.len()));
+        if let Some(g) = &group {
+            complex::add_group(d.set.tree.section_mut("Oscillogram"), g.clone());
+        }
+        let gone = |n: &str| lost.iter().any(|&j| self.computed[j].name == n) && !own_names.iter().any(|o| o == n);
         if names.iter().any(|(j, new)| self.computed[*j].name != *new) {
             for k in crate::quick_ui::PAGE_KEYS {
                 if let Some(s) = d.set.tree.sections.get_mut(k) {
@@ -203,7 +292,9 @@ impl Doc {
                 }
             }
             if let Some(s) = d.set.tree.sections.get_mut("Vector Chart").filter(|s| s.attrs.contains_key("AngleChannelName")) {
-                if let Some(new) = shown_as(&s.get_str("AngleChannelName", "")) {
+                if gone(&s.get_str("AngleChannelName", "")) {
+                    s.attrs.remove("AngleChannelName");
+                } else if let Some(new) = shown_as(&s.get_str("AngleChannelName", "")) {
                     s.set_str("AngleChannelName", &new);
                 }
             }
@@ -214,10 +305,13 @@ impl Doc {
         d.visor_last = self.visor_last;
         (d.main_cursor, d.aux_cursor, d.v3_cursor) = (self.main_cursor, self.aux_cursor, self.v3_cursor);
         (d.v_shown, d.v1_placed, d.diff_band) = (self.v_shown, self.v1_placed, self.diff_band);
-        d.hviz = self.hviz.map(|h| HVizir { chan: h.chan.map(to), value: h.value * h.chan.map_or(1.0, times), ..h });
-        d.comments = self.comments.iter().map(|c| moved_comment(c, &to, &times)).collect();
-        let pairs = |v: &[ChanPair]| -> Vec<ChanPair> { v.iter().map(|p| ChanPair { a: shown_as(&p.a).unwrap_or_else(|| p.a.clone()), b: shown_as(&p.b).unwrap_or_else(|| p.b.clone()), on: p.on }).collect() };
+        let no_curve = |k: Option<ChanKey>| matches!(k, Some(ChanKey::Computed(j)) if lost.contains(&j));
+        d.hviz = self.hviz.map(|h| if no_curve(h.chan) { HVizir::default() } else { HVizir { chan: h.chan.map(to), value: h.value * h.chan.map_or(1.0, times), ..h } });
+        let level_of = |c: &Comment| if let CommentKind::Level { chan, .. } = c.kind { Some(chan) } else { None };
+        d.comments = self.comments.iter().filter(|c| !no_curve(level_of(c))).map(|c| moved_comment(c, &to, &times)).collect();
+        let pairs = |v: &[ChanPair]| -> Vec<ChanPair> { v.iter().filter(|p| !gone(&p.a) && !gone(&p.b)).map(|p| ChanPair { a: shown_as(&p.a).unwrap_or_else(|| p.a.clone()), b: shown_as(&p.b).unwrap_or_else(|| p.b.clone()), on: p.on }).collect() };
         (d.rx_pairs, d.dif_pairs) = (pairs(&self.rx_pairs), pairs(&self.dif_pairs));
+        d.rx_pairs.extend(parts.iter().cloned());
 
         // The definitions without a channel stay; they name a formula channel as it is shown now.
         let refs = |n: &str| -> Option<String> {
@@ -250,14 +344,15 @@ impl Doc {
         let mut groups: BTreeMap<u32, Vec<ChanKey>> = BTreeMap::new();
         for k in (0..na).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed)) {
             if let Some(g) = self.group_of(k) {
-                groups.entry(g).or_default().push(to(k));
+                let first = to(k);
+                groups.entry(g).or_default().extend(std::iter::once(first).chain(seconds.get(&first).copied()));
             }
         }
         for members in groups.values().filter(|m| m.len() > 1) {
             d.make_group(members);
         }
         // The lanes stay where they are drawn.
-        d.keep_lane_order(&lanes.into_iter().map(to).collect::<Vec<_>>());
+        d.keep_lane_order(&lanes.into_iter().map(to).flat_map(|k| std::iter::once(k).chain(seconds.get(&k).copied())).collect::<Vec<_>>());
 
         // A colour given by the place in the list is kept as an own one where that is another place now.
         for (place, k) in crate::chandlg::rows(&d).into_iter().enumerate() {
@@ -282,6 +377,8 @@ impl Doc {
         NewRecord {
             names: in_file,
             made,
+            group,
+            parts,
             tree,
             moved,
             renamed: names.iter().map(|(j, new)| (self.computed[*j].name.clone(), new.clone())).filter(|(a, b)| a != b).collect(),
@@ -352,6 +449,18 @@ fn file_name(shown: &str, cp: Encoding, taken: &[String]) -> String {
     }
     let text = if text.is_empty() { "_".to_string() } else { text };
     fvb_core::quick::unique_name(&text, taken)
+}
+
+/// The two channels of a complex value in `unit`: the ends of their names, their units without a prefix, and how many times
+/// larger their values are for that.
+fn two_parts(unit: &str) -> [(&'static str, String, f64); 2] {
+    let u = fvb_core::units::normalize(unit.trim());
+    let own = if u.per_second { format!("{}/s", u.unit) } else { u.unit.clone() };
+    match u.unit.as_str() {
+        "Ohm" => [("R", own.clone(), u.mult), ("X", own, u.mult)],
+        "VA" | "W" | "var" if !u.per_second => [("P", "W".into(), u.mult), ("Q", "var".into(), u.mult)],
+        _ => [("Re", own.clone(), u.mult), ("Im", own, u.mult)],
+    }
 }
 
 /// The limits `w` of a channel whose values are `k` times larger now.

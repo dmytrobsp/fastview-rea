@@ -796,6 +796,12 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
     }
 }
 
+/// The channels and pairs that the circle diagram draws.
+#[cfg(test)]
+pub(crate) fn loci_names(app: &App) -> Vec<String> {
+    plane_loci(app.shown(PaneId::CIRCLE).unwrap(), false, false).into_iter().map(|l| l.name).collect()
+}
+
 /// The loci of a plane as diagram `sh` shows the record.
 fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
     let d = sh.d;
@@ -826,7 +832,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         out.push(Locus { name, label, unit, color, power, pts: range.clone().map(g).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
-        if sh.analog(i) {
+        if sh.analog(i) && d.has_angle(ChanKey::Analog(i)) {
             // The phasor cache holds the values read through the shown factor.
             let ph = &d.analysis.phasors[i];
             // The scale by the canonical unit, "" in ADC mode (→ power).
@@ -835,7 +841,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
             push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]));
         }
     }
-    for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j)) {
+    for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && d.has_angle(ChanKey::Computed(*j))) {
         let series = |k: usize| {
             if k >= len {
                 return [0.0, 0.0];
@@ -2043,7 +2049,7 @@ impl App {
         let sh = self.shown(pane)?;
         let phasors: Vec<Phasor> = doc_chans(sh.d)
             .into_iter()
-            .filter(|c| shown_flag(&sh, c))
+            .filter(|c| shown_flag(&sh, c) && sh.d.has_angle(c.analog.map_or_else(|| ChanKey::Computed(c.computed.unwrap_or_default()), ChanKey::Analog)))
             .map(|c| {
                 let z = fvb_core::views::finite_or_zero(phasor_of(sh.d, sh.k.0, &c.name).unwrap_or_default());
                 Phasor { name: c.name, unit: c.unit, z, color: c.color, shown: c.shown }
@@ -2521,6 +2527,9 @@ impl VectorReading {
 /// The phasor of channel `name` at sample `k`.
 fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
     if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
+        if !d.has_angle(ChanKey::Analog(i)) {
+            return None;
+        }
         return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
     }
     d.computed.iter().enumerate().find(|(_, c)| c.name == name).map(|(j, c)| {

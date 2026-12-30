@@ -1,0 +1,290 @@
+//! Channels with a complex value of their own in a new oscillogram (#574, [`super::complex`]).
+
+use super::new_record_tests::{again, opened};
+use super::own_set_tests::set;
+use super::{About, ComplexAs};
+use crate::app::{App, ChanKey, Doc};
+use crate::comments::{Comment, CommentKind};
+use fvb_core::comtrade::Angle;
+use num_complex::Complex64;
+use std::path::Path;
+
+/// An impedance over a formula in between, its modulus the curve; another on top of it.
+fn with_impedance(app: &mut App) {
+    app.append_computed(&[("Us".into(), "Ua*1.5".into()), ("Z".into(), "Mod:(Us/Ia)[Ohm]".into()), ("S".into(), "Mod:(Pf: (Ia, Us))[kVA]".into()), ("Sum".into(), "Ua+Us".into())]).unwrap();
+}
+
+/// The phasors the diagrams read of the channel called `name`.
+fn phasors(d: &Doc, name: &str) -> Vec<Complex64> {
+    match d.key_by_name(name).unwrap() {
+        ChanKey::Analog(i) => d.analysis.phasors[i].clone(),
+        ChanKey::Computed(j) => d.computed[j].phasors.clone().unwrap(),
+        k => panic!("{k:?}"),
+    }
+}
+
+fn same(a: &[Complex64], b: &[Complex64], k: f64, tag: &str) {
+    assert_eq!(a.len(), b.len(), "{tag}");
+    for (i, (a, b)) in a.iter().zip(b).enumerate() {
+        assert!((a.is_nan() && b.is_nan()) || (a - b * k).norm() <= 1e-6 * (b * k).norm() + 1e-12, "{tag} {i}: {a} for {b}");
+    }
+}
+
+fn saved(app: &mut App, dir: &Path, complex: ComplexAs) -> std::path::PathBuf {
+    let to = dir.join("rec_new.cfg");
+    app.save_doc_as(0, &to, complex).unwrap();
+    to
+}
+
+/// Only a channel with an angle its curve does not give is one: not a sum of two channels.
+#[test]
+fn which_channels_are_complex() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    with_impedance(&mut app);
+    app.append_computed(&[("Less".into(), "(Ua-Us)*0.3".into())]).unwrap();
+    let d = &app.docs[0];
+    let names: Vec<_> = d.complex_formulas().into_iter().map(|j| d.computed[j].name.as_str()).collect();
+    assert_eq!(names, ["Z", "S"]);
+}
+
+/// One channel: the file has the curve, and the diagrams draw what they drew; so do a later formula and the file opened
+/// again, whatever was done to the channels it was worked out of.
+#[test]
+fn one_channel_keeps_its_angle() {
+    for (format, rev) in [("ASCII", 1999), ("BINARY", 1999), ("BINARY32", 2013), ("FLOAT32", 2013), ("BINARY", 1991)] {
+        for shown in 0..4 {
+            let tag = format!("{format} {rev} {shown}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened(dir.path(), format, rev);
+            {
+                // How the channels were shown counts in what the formulas gave.
+                let d = &mut app.docs[0];
+                match shown {
+                    1 => (d.chans[0].invert, d.chans[1].remove_dc) = (true, true),
+                    2 => d.chans.iter_mut().for_each(|c| c.primary = true),
+                    3 => d.osc.freq_sel = 1,
+                    _ => (),
+                }
+                if shown != 3 {
+                    d.osc.freq_sel = 0;
+                }
+                d.recompute_signals();
+            }
+            with_impedance(&mut app);
+            app.docs[0].computed[1].on_circle = true;
+            app.docs[0].computed[1].invert = true;
+            app.docs[0].recompute_signals();
+            let (z, s) = (phasors(&app.docs[0], "Z"), phasors(&app.docs[0], "S"));
+            let curve = app.docs[0].computed[1].raw.clone();
+            let to = saved(&mut app, dir.path(), ComplexAs::One);
+            let check = |app: &App, tag: &str| {
+                let d = &app.docs[0];
+                same(&phasors(d, "Z"), &z, 1.0, tag);
+                same(&phasors(d, "S"), &s, 1000.0, tag);
+                assert!(d.chans[4].on_circle && d.osc.analog[4].id == "Z", "{tag}");
+                assert_eq!((&d.osc.analog[3].angle, &d.osc.analog[6].angle), (&Angle::Samples, &Angle::Samples), "{tag}");
+                let step = d.osc.analog[4].a.abs();
+                assert!(format == "FLOAT32" || d.osc.analog[4].samples.iter().zip(&curve).all(|(a, b)| !b.is_finite() || (a - b).abs() <= step + 1e-9 * b.abs()), "{tag}");
+                // The first harmonic is that of the curve, as it was.
+                assert_eq!(d.harmonic_at(4, 200), d.stat_a1(4, 200), "{tag}");
+            };
+            check(&app, &tag);
+            let mut file = again(&to);
+            check(&file, &format!("{tag}, opened"));
+            // A formula over it reads its complex value.
+            file.append_computed(&[("Half".into(), "Mod:(Z/2)[Ohm]".into())]).unwrap();
+            same(&phasors(&file.docs[0], "Half"), &z, 0.5, &tag);
+            file.docs[0].undo.clear();
+            // Its own inversion turns it, as a formula channel's; the ones of the others do not touch it.
+            file.docs[0].computed = Default::default();
+            let d = &mut file.docs[0];
+            (d.chans[0].invert, d.chans[1].invert, d.chans[4].invert) = (true, false, false);
+            crate::chandlg::rename(d, ChanKey::Analog(0), "Other").unwrap();
+            d.recompute_signals();
+            same(&phasors(d, "Z"), &z, -1.0, &tag);
+            assert!(file.save_active());
+            let next = again(&to);
+            same(&phasors(&next.docs[0], "Z"), &z, -1.0, &format!("{tag}, saved again"));
+
+            // And as a new record once more, with one more of them over it and other names in the file.
+            let mut app = next;
+            app.append_computed(&[("Third".into(), "Mod:(Z/3)[Ohm]".into())]).unwrap();
+            let third = dir.path().join("third.cfg");
+            app.save_doc_to(0, &third).unwrap();
+            for (app, tag) in [(&app, "third"), (&again(&third), "third opened")] {
+                assert_eq!(app.docs[0].osc.analog[0].id, "Other");
+                assert!(app.docs[0].original_name(ChanKey::Analog(0)).is_none());
+                same(&phasors(&app.docs[0], "Z"), &z, -1.0, tag);
+                same(&phasors(&app.docs[0], "Third"), &z, -1.0 / 3.0, tag);
+            }
+        }
+    }
+}
+
+/// Settings that do not fit the record, or have lost the formulas: the channel is on no diagram that needs the angle,
+/// rather than with a wrong one; its curve is there, and so it stays in what is saved, copied and pasted.
+#[test]
+fn a_channel_without_its_formula_has_no_angle() {
+    for lost in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        with_impedance(&mut app);
+        (app.docs[0].computed[1].on_circle, app.docs[0].computed[1].on_vector) = (true, true);
+        let to = saved(&mut app, dir.path(), ComplexAs::One);
+        let mut t = set(dir.path(), "rec_new");
+        let groups = t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap();
+        if lost {
+            groups.children.clear();
+        } else {
+            let f = groups.children.get_mut("1").unwrap().children.get_mut("Formula2").unwrap();
+            f.set_str("Formula", "Mod:(Us/Ia*1.01)[Ohm]");
+        }
+        std::fs::write(to.with_extension("set"), t.to_file_bytes()).unwrap();
+        for _ in 0..2 {
+            let mut file = again(&to);
+            let d = &file.docs[0];
+            assert_eq!(d.osc.analog[4].angle, Angle::Unknown, "{lost}");
+            assert_eq!(lost, d.osc.analog[5].angle == Angle::Unknown, "the other one is found: {lost}");
+            assert!(!d.has_angle(ChanKey::Analog(4)) && d.chans[4].on_circle);
+            let circle = crate::diagram_ui::loci_names(&file);
+            assert!(!circle.iter().any(|n| n == "Z"), "{circle:?}");
+            assert!(d.osc.analog[4].samples.iter().any(|v| *v != 0.0));
+            // A copy of it neither.
+            file.docs[0].selection = [ChanKey::Analog(4)].into();
+            file.copy_channels_for_merge();
+            file.docs[0].selection.clear();
+            file.paste_channels_for_merge();
+            let d = &file.docs[0];
+            assert!(d.computed.len() == 1 && !d.has_angle(ChanKey::Computed(0)));
+            file.undo();
+            file.docs[0].set.modified = true;
+            assert!(file.save_active());
+        }
+    }
+}
+
+/// Another parameter set loaded over the record leaves the channel its angle: that is the record's.
+#[test]
+fn a_loaded_set_leaves_the_angle() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    app.docs[0].set.modified = true;
+    assert!(app.save_active());
+    with_impedance(&mut app);
+    let z = phasors(&app.docs[0], "Z");
+    let to = saved(&mut app, dir.path(), ComplexAs::One);
+    app.load_settings_from(0, &dir.path().join("rec.set"));
+    same(&phasors(&app.docs[0], "Z"), &z, 1.0, "loaded");
+    assert!(app.save_active());
+    same(&phasors(&again(&to).docs[0], "Z"), &z, 1.0, "opened");
+}
+
+/// Two channels: the parts by name and unit, an R / X pair for the impedance also with the circle diagram closed; what
+/// stood on the curve is gone with it, but for one whose curve is its real part.
+#[test]
+fn two_channels_have_the_parts() {
+    for open_circle in [true, false] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY32", 2013);
+        with_impedance(&mut app);
+        app.append_computed(&[("U1".into(), "Mod:(Ua*2)".into())]).unwrap();
+        app.panes.set(crate::app::PaneId::CIRCLE, open_circle);
+        let (z, s) = (app.docs[0].computed[1].raw_phasors.clone().unwrap(), app.docs[0].computed[2].raw_phasors.clone().unwrap());
+        {
+            let d = &mut app.docs[0];
+            (d.computed[1].on_circle, d.computed[1].invert) = (true, true);
+            d.make_group(&[ChanKey::Computed(1), ChanKey::Analog(1)]);
+            let level = |k| Comment::new(CommentKind::Level { chan: k, value: 3.0, from: 5, to: 9 });
+            d.comments = vec![level(ChanKey::Computed(1)), level(ChanKey::Computed(0)), Comment::new(CommentKind::Area { chan_from: ChanKey::Computed(1), chan_to: ChanKey::Computed(1), from: 1, to: 9 })];
+            d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 4.0 };
+            d.dif_pairs = vec![crate::diagram::ChanPair { a: "Z".into(), b: "Ia".into(), on: true }];
+            d.selection = [ChanKey::Computed(1)].into();
+        }
+        app.track_settings();
+        let to = saved(&mut app, dir.path(), ComplexAs::Two);
+        for (app, tab) in [(&app, true), (&again(&to), false)] {
+            let d = &app.docs[0];
+            assert_eq!(d.chan_names().0, ["Ua", "Ia", "F", "Us", "Z R", "Z X", "S P", "S Q", "Sum", "U1 Re", "U1 Im"], "{tab}");
+            let units: Vec<_> = d.osc.analog[4..8].iter().map(|c| c.unit.as_str()).collect();
+            assert_eq!(units, ["Ohm", "Ohm", "W", "var"], "{tab}");
+            assert!(d.osc.analog.iter().all(|c| c.angle == Angle::Samples), "{tab}");
+            for (i, want, k) in [(4, z.iter().map(|z| z.re).collect::<Vec<_>>(), 1.0), (5, z.iter().map(|z| z.im).collect(), 1.0), (6, s.iter().map(|z| z.re).collect(), 1000.0), (7, s.iter().map(|z| z.im).collect(), 1000.0)] {
+                let c = &d.osc.analog[i];
+                assert!(c.samples.iter().zip(&want).all(|(a, b)| !b.is_finite() || (a - b * k).abs() <= c.a + 1e-9 * (b * k).abs()), "{tab}: {}", c.id);
+            }
+            let pairs: Vec<_> = d.rx_pairs.iter().map(|p| (p.a.as_str(), p.b.as_str(), p.on)).collect();
+            assert_eq!(pairs, [("Z R", "Z X", true)], "{tab} {open_circle}");
+            assert!(d.chans[4].invert && d.chans[5].invert && !d.chans[4].on_circle, "{tab}");
+            let g = d.group_of(ChanKey::Analog(1));
+            assert!(g.is_some() && g == d.group_of(ChanKey::Analog(4)) && g == d.group_of(ChanKey::Analog(5)), "{tab}");
+            let kinds: Vec<_> = d.comments.iter().map(|c| c.kind.clone()).collect();
+            assert_eq!(kinds, [CommentKind::Area { chan_from: ChanKey::Analog(4), chan_to: ChanKey::Analog(4), from: 1, to: 9 }, CommentKind::Level { chan: ChanKey::Analog(3), value: 3.0, from: 5, to: 9 }], "{tab}");
+            assert_eq!(d.hviz[0], Default::default(), "{tab}");
+            assert!(d.dif_pairs.is_empty(), "{tab}");
+        }
+        assert_eq!(app.docs[0].selection, [ChanKey::Analog(4)].into());
+    }
+}
+
+/// Save As asks after the file is picked, naming the channels; Cancel saves nothing, and nothing is asked without them.
+#[test]
+fn save_as_asks_about_them() {
+    use crate::sysdlg::testing;
+    let (_guard, _) = testing::gate();
+    let ctx = eframe::egui::Context::default();
+    for (answer, analog) in [(Some(true), 7), (Some(false), 9), (None, 3)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        with_impedance(&mut app);
+        app.docs[0].set.modified = true;
+        let to = dir.path().join("rec_new.cfg");
+        let done = std::rc::Rc::new(std::cell::Cell::new(None));
+        let tx = testing::next();
+        let seen = done.clone();
+        app.ask_save_as(0, move |_, _, ok| seen.set(Some(ok)));
+        tx.send(Some((to.clone(), Some(0)))).unwrap();
+        while app.sysdlg_busy() {
+            app.poll_sysdlg(&ctx);
+        }
+        assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::Complex));
+        assert_eq!(app.docs[0].complex_names(), "Z, S");
+        assert!(done.get().is_none() && !to.exists());
+        app.answer_complex(&ctx, answer);
+        assert_eq!(done.get(), Some(answer.is_some()));
+        assert_eq!((to.exists(), app.docs[0].osc.analog.len(), app.docs[0].set.modified), (answer.is_some(), analog, answer.is_none()));
+        assert!(app.setfile.prompt.is_none());
+    }
+}
+
+/// A merge takes the angle to the new times.
+#[test]
+fn a_merge_keeps_the_angle() {
+    let z: Vec<Complex64> = (0..5).map(|k| Complex64::new(f64::from(k), -2.0 * f64::from(k))).collect();
+    let was = [0.0, 0.1, 0.2, 0.3, 0.4];
+    assert_eq!(super::at_times(&z, &was, 0.0, &was), z);
+    let now: Vec<f64> = (0..14).map(|k| f64::from(k) * 0.05).collect();
+    for (t, got) in now.iter().zip(super::at_times(&z, &was, 0.1, &now)) {
+        let k = (t - 0.1) * 10.0;
+        let want = if (-1e-9..=4.0 + 1e-9).contains(&k) { Complex64::new(k, -2.0 * k) } else { Complex64::default() };
+        assert!((got - want).norm() < 1e-9, "{t}: {got} for {want}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    with_impedance(&mut app);
+    let to = saved(&mut app, dir.path(), ComplexAs::One);
+    let mut app = again(&to);
+    let was = phasors(&app.docs[0], "Z");
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    app.docs[0].set_merge_offset(-0.1);
+    app.merge_records();
+    let d = &app.docs[0];
+    let now = phasors(d, "Z");
+    assert_eq!(now.len(), d.osc.time.len());
+    let shift = d.osc.time.iter().position(|t| (t - d.osc.time[0] - 0.1).abs() < 1e-9).unwrap();
+    let n = was.len().min(now.len() - shift);
+    assert!(n > 300);
+    same(&now[shift..][..n], &was[..n], 1.0, "merged");
+}

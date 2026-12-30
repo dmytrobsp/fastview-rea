@@ -132,7 +132,7 @@ fn the_box_offers_three_ways() {
             let events = key.map(|key| egui::Event::Key { key, physical_key: None, pressed: true, repeat: false, modifiers: Default::default() });
             let _ = ctx.run(egui::RawInput { events: events.into_iter().collect(), ..Default::default() }, |ctx| app.save_prompt_window(ctx));
         };
-        let up = |app: &App| app.setfile.prompt.is_some_and(|p| p.unlike_file);
+        let up = |app: &App| app.setfile.prompt.is_some_and(|p| p.about == super::About::UnlikeFile);
         let (_guard, answer) = crate::sysdlg::testing::gate();
         app.dispatch(Command::Save);
         assert!(up(&app) && !app.sysdlg_busy());

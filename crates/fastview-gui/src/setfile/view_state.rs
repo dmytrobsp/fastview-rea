@@ -2,7 +2,9 @@
 //! into one, the channel of the frequency correction, the visors. A file without them, an older one, leaves each as it
 //! is; an older version keeps the keys it does not know and does nothing with them.
 
+use super::complex::ANGLE;
 use crate::app::{ChanKey, Doc, HVizir};
+use fvb_core::comtrade::Angle;
 use fvb_core::freqcorr;
 use fvb_core::recset::{SetNode, SetTree};
 
@@ -52,6 +54,11 @@ impl Doc {
             let sec = t.section_mut(&key);
             if let ChanKey::Analog(i) = k {
                 sec.set_bool(PRIMARY, self.chans[i].primary);
+                if self.osc.analog[i].angle == Angle::Samples {
+                    sec.attrs.remove(ANGLE);
+                } else {
+                    sec.set_str(ANGLE, "none");
+                }
             }
             match self.group_of(k) {
                 Some(g) => {

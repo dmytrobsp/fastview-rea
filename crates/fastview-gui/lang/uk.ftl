@@ -1279,6 +1279,18 @@ error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
 
+# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+prompt-complex-channels =
+    Канали { $names } мають не лише криву, а й кут, якого файл COMTRADE не містить.
+    «Один канал»: у файлі буде крива, а формула — у наборі параметрів (.set).
+    Без нього та в інших програмах кругова й векторна діаграми їх правильно не покажуть.
+    «Два канали»: у файлі будуть дві складові (R і X, P і Q або Re та Im).
+    Кривої самого каналу в ньому не буде.
+
+# The buttons of prompt-complex-channels.
+btn-one-channel = Один канал
+btn-two-channels = Два канали
+
 # A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =
     Канали { $title } вже не ті, що у файлі осцилограми.

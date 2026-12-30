@@ -413,13 +413,15 @@ fn the_extremes_of_a_channel_with_a_prefix_are_the_files() {
 fn a_computed_series_as_a_channel_of_the_file() {
     let n = 2000;
     let wave = |k: usize| (k as f64 * 0.0314).sin();
-    let series: [(&str, Box<dyn Fn(usize) -> f64>); 7] = [
+    type Series = (&'static str, Box<dyn Fn(usize) -> f64>);
+    let series: [Series; 8] = [
         ("small", Box::new(move |k| 1e-7 * wave(k))),
         ("large", Box::new(move |k| 3e9 * wave(k) + 1e9)),
         ("off zero", Box::new(move |k| 50.0 + 0.001 * wave(k))),
         ("one side", Box::new(move |k| if k < 700 { 0.0 } else { 17.3 * wave(k).abs() })),
         ("constant", Box::new(|_| -230.94)),
         ("zero", Box::new(|_| 0.0)),
+        ("gaps off zero", Box::new(move |k| if k < 3 { f64::NAN } else { 3.0 + 0.01 * wave(k) })),
         ("gaps", Box::new(move |k| if k % 7 == 3 { f64::NAN } else if k == 8 { f64::INFINITY } else { 5.0 * wave(k) })),
     ];
     for (rev, most) in [("", false), ("1999", true), ("2013", true)] {
@@ -444,7 +446,7 @@ fn a_computed_series_as_a_channel_of_the_file() {
                 let v: Vec<f64> = (0..n).map(f).collect();
                 let seen = || v.iter().copied().filter(|x| x.is_finite());
                 let span = seen().fold(f64::MIN, f64::max) - seen().fold(f64::MAX, f64::min);
-                let mut step = span / steps;
+                let mut step = if !most && *name == "gaps off zero" { 3.01 } else { span } / steps;
                 if format == "FLOAT32" {
                     step = 1e-7 * seen().fold(0.0, |m, x| x.abs().max(m));
                 }

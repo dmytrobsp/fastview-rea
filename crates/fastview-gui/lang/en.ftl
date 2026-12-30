@@ -1281,6 +1281,18 @@ error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
 
+# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+prompt-complex-channels =
+    The channels { $names } have an angle besides their curve, which a COMTRADE file does not hold.
+    “One channel”: the file has the curve, the parameter set (.set) has the formula.
+    Without it, and in other programs, the circle and vector diagrams do not show them right.
+    “Two channels”: the file has two parts (R and X, P and Q or Re and Im).
+    The curve of the channel itself is not in it.
+
+# The buttons of prompt-complex-channels.
+btn-one-channel = One channel
+btn-two-channels = Two channels
+
 # A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =
     The channels of { $title } are no longer those in its file.

@@ -1299,20 +1299,7 @@ impl Doc {
         if let Some(p) = prog {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
-        // The record may have been re-timed or re-scaled (file parameters,
-        // coefficients): rebuild the copy and the whole-period DC from it.
-        self.flagged = self.osc.clone();
-        self.series_gen += 1;
-        self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
-        self.rms.resize(self.osc.analog.len(), Vec::new());
-        self.shown.resize(self.osc.analog.len(), None);
-        for i in 0..self.osc.analog.len() {
-            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
-            // Every readout sums the samples as the accessor returns them: times the shown factor.
-            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
-        }
-        self.flag_digital(false);
+        self.flag_channels();
         // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
         let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
@@ -1349,6 +1336,29 @@ impl Doc {
         }
     }
 
+    /// The channels as the accessor reads them, by their flags and ratios: what every derived series is built from.
+    pub(crate) fn flag_channels(&mut self) {
+        // The record may have been re-timed or re-scaled (file parameters,
+        // coefficients): rebuild the copy and the whole-period DC from it.
+        self.flagged = self.osc.clone();
+        self.series_gen += 1;
+        self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        self.rms.resize(self.osc.analog.len(), Vec::new());
+        self.shown.resize(self.osc.analog.len(), None);
+        for i in 0..self.osc.analog.len() {
+            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
+            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
+            // Known phasors go with the values.
+            let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
+            if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
+                self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
+            }
+            // Every readout sums the samples as the accessor returns them: times the shown factor.
+            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+        }
+        self.flag_digital(false);
+    }
+
     /// Analog channel `i`'s window of statistics and phasors: its own rate
     /// ÷ 50 when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
@@ -1373,7 +1383,7 @@ impl Doc {
     }
 
     /// Digital channels as the accessor reads them: inverted with the flag.
-    fn flag_digital(&mut self, copy: bool) {
+    pub(crate) fn flag_digital(&mut self, copy: bool) {
         if copy {
             self.flagged.digital.clone_from(&self.osc.digital);
         }
@@ -1638,6 +1648,17 @@ impl Doc {
         self.shown.get(i).and_then(Option::as_deref).unwrap_or(&self.flagged.analog[i].samples)
     }
 
+    /// Whether channel `k` has a phasor for the diagrams: not one whose values say nothing of the angle, which cannot be
+    /// worked out ([`fvb_core::comtrade::Angle::Unknown`]).
+    pub fn has_angle(&self, k: ChanKey) -> bool {
+        let known = |c: &fvb_core::comtrade::AnalogChannel| c.angle != fvb_core::comtrade::Angle::Unknown;
+        match k {
+            ChanKey::Analog(i) => self.osc.analog.get(i).is_some_and(known),
+            ChanKey::Computed(j) => self.pending_of(j).is_none_or(|p| p.pasted.channel.as_ref().is_ok_and(known)),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        }
+    }
+
     pub fn rms_at(&self, i: usize, k: usize) -> f64 {
         self.rms[i].get(k).copied().unwrap_or(0.0)
     }
@@ -1661,6 +1682,10 @@ impl Doc {
     }
 
     pub fn harmonic_at(&self, i: usize, k: usize) -> f64 {
+        // The first harmonic is the samples', whatever the channel's phasor.
+        if self.osc.analog.get(i).is_some_and(|c| c.known_phasors().is_some()) {
+            return self.stat_a1(i, k);
+        }
         self.analysis
             .phasors
             .get(i)

@@ -323,7 +323,7 @@ mod tests {
             assert!(crate::i18n::set_language(lang));
             let dir = tempfile::tempdir().unwrap();
             let mut app = open_and_ask(dir.path());
-            app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, unlike_file: false });
+            app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Changes });
             let ctx = egui::Context::default();
             for _ in 0..3 {
                 run_frame(&mut app, &ctx, vec![]);

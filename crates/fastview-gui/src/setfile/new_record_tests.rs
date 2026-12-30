@@ -46,14 +46,14 @@ fn record(dir: &Path, format: &str, rev: i32) -> PathBuf {
     path
 }
 
-fn opened(dir: &Path, format: &str, rev: i32) -> App {
+pub(super) fn opened(dir: &Path, format: &str, rev: i32) -> App {
     let mut app = new_app();
     open(&mut app, &record(dir, format, rev));
     app
 }
 
 /// The record in `path` opened by another program run.
-fn again(path: &Path) -> App {
+pub(super) fn again(path: &Path) -> App {
     let mut app = new_app();
     open(&mut app, path);
     app
@@ -419,7 +419,7 @@ fn an_unreadable_new_record_leaves_the_document() {
     app.snapshot_undo();
     app.append_computed(&[("Sum".into(), "Ua+1".into())]).unwrap();
     app.docs[0].set.modified = true;
-    let new = app.docs[0].new_record();
+    let new = app.docs[0].new_record(super::ComplexAs::One);
     let to = dir.path().join("none.cfg");
     let e = app.open_new_record(0, &to, &new).unwrap_err();
     let text = crate::i18n::tr_args("error-new-record-unread", &[("error", "|".into())]);

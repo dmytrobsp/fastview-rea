@@ -44,8 +44,18 @@ pub struct SavePrompt {
     pub doc: usize,
     /// Asked while leaving the program.
     pub exit: bool,
-    /// Another question of a save: the document has channels its file does not ([`App::answer_unlike_file`]).
-    pub unlike_file: bool,
+    pub about: About,
+}
+
+/// What a question of a save is about.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum About {
+    /// «Save changes?», at a close.
+    Changes,
+    /// The document has channels its file does not ([`App::answer_unlike_file`]).
+    UnlikeFile,
+    /// The new record's channels with a complex value of their own ([`App::answer_complex`]).
+    Complex,
 }
 
 /// What goes on once a question of a save is answered, given whether the document was saved.
@@ -65,8 +75,9 @@ impl std::fmt::Debug for Then {
 #[derive(Debug, Default)]
 pub struct SetUi {
     pub prompt: Option<SavePrompt>,
-    /// What the answer to the prompt about the file's channels goes on with.
+    /// What the answer to a prompt about the channels goes on with, and the file picked for a Save As that asks.
     then: Then,
+    target: Option<std::path::PathBuf>,
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -1259,6 +1270,7 @@ impl Doc {
         }
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
+        d.read_complex();
         SettingsPass { comment_recs, calc, late, used, swept }
     }
 
@@ -1419,6 +1431,7 @@ impl App {
             self.dlg.push_alert(crate::i18n::tr_args("error-read-file", &[("path", path.display().to_string().into())]));
             return;
         }
+        complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         let names = d.chan_names().0;
         d.set.tree = tree;
@@ -1443,21 +1456,16 @@ impl App {
     /// its channels have the names they are shown by ([`new_record`]). With its `.set`, `.hdr` and the record all is
     /// written or nothing; the record itself is not when the target is the file it was opened from and holds it as it is.
     /// The target is the document's file from then on: read again when channels were made, so that the tab holds what
-    /// the file does.
-    pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+    /// the file does. `complex`: what becomes of the formula channels with a complex value of their own.
+    pub fn save_doc_as(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs) -> Result<(), String> {
         self.keep_open_edits(di);
         let Some(d) = self.docs.get(di) else { return Err(crate::i18n::tr("status-no-record-save")) };
         if !d.pending.is_empty() {
             return self.write_document(di, target);
         }
-        let new = d.new_record();
+        let new = d.new_record(complex);
         let same = new.as_before() && d.record_in_place(target);
-        let mut t = new.tree.clone();
-        if !same {
-            for section in self.idle_charts(di) {
-                t.sections.remove(section);
-            }
-        }
+        let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         let record = (!same).then(|| new.record(d));
         self.write_record(di, target, &t, record.as_ref().map(|r| (r, new.codepage, comtrade::Numbers::default())))?;
         if new.has_made() {
@@ -1474,6 +1482,12 @@ impl App {
         }
         self.setfile.watched = None;
         Ok(())
+    }
+
+    /// [`App::save_doc_as`] with nothing asked.
+    #[cfg(test)]
+    pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+        self.save_doc_as(di, target, ComplexAs::One)
     }
 
     /// Document `di` as it is, its formula channels in the settings, into `target`, which is its file then.
@@ -1610,7 +1624,7 @@ impl App {
             return None;
         }
         if unlike {
-            self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, unlike_file: true });
+            self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::UnlikeFile });
             self.setfile.then = Then(Some(Box::new(then)));
             return None;
         }
@@ -1715,16 +1729,35 @@ impl App {
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.
-    fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool)) {
-        let ok = self.doc_by_serial(serial).is_some_and(|ai| {
-            self.docs[ai].drop_bar_position();
-            self.report_save(ai, path)
-        });
+    ///
+    /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
+    fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
+        let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
+        if !self.docs[ai].complex_formulas().is_empty() && self.docs[ai].pending.is_empty() {
+            self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
+            self.setfile.then = Then(Some(Box::new(then)));
+            self.setfile.target = Some(path.to_path_buf());
+            return;
+        }
+        let ok = self.report_save(ai, path, ComplexAs::One);
         then(self, ctx, ok);
     }
 
-    fn report_save(&mut self, di: usize, path: &std::path::Path) -> bool {
-        let done = self.save_doc_to(di, path);
+    /// The answer to the box about channels with a complex value of their own: `Some(true)` one channel each, `Some(false)`
+    /// two, `None` no save.
+    pub fn answer_complex(&mut self, ctx: &egui::Context, answer: Option<bool>) {
+        let Some(p) = self.setfile.prompt.take() else { return };
+        let (Some(then), Some(path)) = (self.setfile.then.0.take(), self.setfile.target.take()) else { return };
+        let ok = match answer.filter(|_| p.doc < self.docs.len()) {
+            Some(one) => self.report_save(p.doc, &path, if one { ComplexAs::One } else { ComplexAs::Two }),
+            None => false,
+        };
+        then(self, ctx, ok);
+    }
+
+    fn report_save(&mut self, di: usize, path: &std::path::Path, complex: ComplexAs) -> bool {
+        self.docs[di].drop_bar_position();
+        let done = self.save_doc_as(di, path, complex);
         self.reported(done, path)
     }
 
@@ -1882,7 +1915,7 @@ impl App {
     pub fn request_close(&mut self, i: usize) {
         self.keep_open_edits(i);
         if self.docs.get(i).is_some_and(|d| needs_save_prompt(d)) {
-            self.setfile.prompt = Some(SavePrompt { doc: i, exit: false, unlike_file: false });
+            self.setfile.prompt = Some(SavePrompt { doc: i, exit: false, about: About::Changes });
         } else {
             self.close_doc_now(i);
         }
@@ -1935,7 +1968,7 @@ impl App {
             return;
         }
         let doc = q.remove(0);
-        self.setfile.prompt = Some(SavePrompt { doc, exit: true, unlike_file: false });
+        self.setfile.prompt = Some(SavePrompt { doc, exit: true, about: About::Changes });
     }
 
     /// The answer to the question: Some(true) Yes, Some(false) No, None
@@ -1967,10 +2000,11 @@ impl App {
         let Some(p) = self.setfile.prompt else { return };
         let Some(d) = self.docs.get(p.doc) else {
             self.setfile.prompt = None;
-            self.setfile.then = Then(None);
+            (self.setfile.then, self.setfile.target) = (Then(None), None);
             return;
         };
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
+        let names = if p.about == About::Complex { d.complex_names() } else { String::new() };
         let mut answer: Option<Option<bool>> = None;
         crate::dialogs::modal_backdrop(ctx, "fv_save_prompt_block", egui::Order::Middle);
         crate::dialogs::dlg(ctx, crate::app::APP_TITLE)
@@ -1980,13 +2014,13 @@ impl App {
             .resizable(false)
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
-                let (icon, text, buttons) = if p.unlike_file {
-                    (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"])
-                } else {
-                    (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"])
+                let (icon, text, buttons) = match p.about {
+                    About::UnlikeFile => (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
+                    About::Complex => (crate::dialogs::MsgIcon::Question, "prompt-complex-channels", ["btn-one-channel", "btn-two-channels", "btn-cancel"]),
+                    About::Changes => (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"]),
                 };
                 let buttons = buttons.map(crate::i18n::tr);
-                match crate::dialogs::message_box(ui, icon, &crate::i18n::tr_args(text, &[("title", title.as_str().into())]), &buttons.each_ref().map(String::as_str)) {
+                match crate::dialogs::message_box(ui, icon, &crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]), &buttons.each_ref().map(String::as_str)) {
                     Some(0) => answer = Some(Some(true)),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
@@ -1996,10 +2030,12 @@ impl App {
         if ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
             answer = Some(None);
         }
-        match answer {
-            Some(a) if p.unlike_file => self.answer_unlike_file(ctx, a),
-            Some(a) => self.answer_save_prompt(ctx, a),
-            None => {}
+        if let Some(a) = answer {
+            match p.about {
+                About::UnlikeFile => self.answer_unlike_file(ctx, a),
+                About::Complex => self.answer_complex(ctx, a),
+                About::Changes => self.answer_save_prompt(ctx, a),
+            }
         }
     }
 }
@@ -2250,14 +2286,18 @@ pub struct DroppedComment {
     names: [Option<String>; 2],
 }
 
+mod complex;
 mod new_record;
 mod own_set;
 mod view_state;
 
+pub use complex::{at_times, ComplexAs};
 pub use own_set::{OwnGrid, RecDiff};
 
 #[cfg(test)]
 mod merged_tests;
+#[cfg(test)]
+mod complex_tests;
 #[cfg(test)]
 mod new_record_tests;
 #[cfg(test)]
@@ -3942,7 +3982,7 @@ mod tests {
         // Closing a modified document asks; No closes without writing.
         let ctx = egui::Context::default();
         app.dispatch(Command::CloseDoc(di));
-        assert_eq!(app.setfile.prompt, Some(SavePrompt { doc: di, exit: false, unlike_file: false }));
+        assert_eq!(app.setfile.prompt, Some(SavePrompt { doc: di, exit: false, about: About::Changes }));
         assert_eq!(app.docs.len(), 1);
         app.answer_save_prompt(&ctx, None);
         assert_eq!(app.docs.len(), 1, "Cancel keeps it open");
