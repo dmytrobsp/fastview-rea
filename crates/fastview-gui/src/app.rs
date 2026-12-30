@@ -959,6 +959,9 @@ pub struct Doc {
     pub rec_path: Option<std::path::PathBuf>,
     /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
     pub rec_changed: bool,
+    /// The time that merges put in front of the opened record's first sample, s: with it a sample of the record before a
+    /// merge and one after it are known to be of one moment (`crate::places`).
+    pub front: f64,
     /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical visor 2 — "cursor 2".
@@ -1189,6 +1192,7 @@ impl Doc {
             path: None,
             rec_path: None,
             rec_changed: false,
+            front: 0.0,
             main_cursor: 0,
             aux_cursor: 0,
             v3_cursor: 0,
@@ -1941,12 +1945,17 @@ impl UndoStep {
 /// header, the channels' groups and the record comment a paste rewrites. The lanes' heights, places and limits are the lane
 /// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
 /// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
-/// dropped with its channel comes back with this one (#414).
+/// dropped with its channel comes back with this one (#414), and visors and comments stay at their moment when the step
+/// goes over a merge (#577).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
     /// [`Doc::rec_changed`] of this record (#537).
     pub rec_changed: bool,
+    /// [`Doc::front`] of this record.
+    pub front: f64,
+    /// Where the visors and marks stood when the record left this state for one with other times, and where they went.
+    pub carried: Option<Box<crate::places::Carried>>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
@@ -1985,7 +1994,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, front, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -1995,7 +2004,8 @@ impl DocSnapshot {
             panel_w: _, y_analog: _,
             time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
-            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
+            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
+            // with the hidden visors' ones, at their moment when its times change.
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
@@ -2026,6 +2036,8 @@ impl DocSnapshot {
         DocSnapshot {
             osc: osc.clone(),
             rec_changed: *rec_changed,
+            front: *front,
+            carried: None,
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
@@ -2048,15 +2060,16 @@ impl DocSnapshot {
     }
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
-    /// taken `dropped` out before.
+    /// taken `dropped` and `carried` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, front, carried: _, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
         d.rec_changed = rec_changed;
+        d.front = front;
         d.chans = chans;
         d.computed = computed;
         d.pending = pending;
@@ -3554,10 +3567,15 @@ impl App {
 
     /// Assign a snapshot over the live record. The derived caches (flagged
     /// values, RMS, phasors, pending lanes) are rebuilt from the restored
-    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
-    /// ones the snapshot kept come back.
-    fn restore(d: &mut Doc, s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
-        Self::restore_with(d, s, None)
+    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves (the
+    /// ones the snapshot kept come back), and the places it carried over to other times.
+    fn restore(d: &mut Doc, s: DocSnapshot) -> (Vec<crate::setfile::DroppedComment>, Option<Box<crate::places::Carried>>) {
+        Self::restore_carrying(d, s, None)
+    }
+
+    /// [`App::restore`] of a settings load's side, whose record has the same times.
+    pub(crate) fn restore_with(d: &mut Doc, s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+        Self::restore_carrying(d, s, sweep).0
     }
 
     /// [`App::restore`]; with `sweep` (the undo or redo of a settings load, #478) the formula channels of the two
@@ -3565,7 +3583,7 @@ impl App {
     /// formula channel being left is dropped (kept in the step, as one the restore drops), and no name of one is taken
     /// for a rename; `Some(true)` (a redo, which is the load again) drops, as the load does, the elements kept unbound
     /// too when there was any formula channel.
-    pub(crate) fn restore_with(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+    fn restore_carrying(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> (Vec<crate::setfile::DroppedComment>, Option<Box<crate::places::Carried>>) {
         let formulas: BTreeSet<ChanKey> = match sweep {
             Some(_) => (0..d.computed.len()).filter(|&j| crate::setfile::is_formula(&d.computed[j])).map(ChanKey::Computed).collect(),
             None => BTreeSet::new(),
@@ -3578,6 +3596,7 @@ impl App {
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
+        let (time, front, back_places) = (std::mem::take(&mut d.osc.time), d.front, s.carried.take());
         s.put(d);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
@@ -3595,6 +3614,14 @@ impl App {
             crate::comments::CommentKind::Moment { .. } => false,
         };
         let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        // Over a merge: the dropped comments keep the places of the record left, the ones put back have those of this one.
+        let carried = (front != d.front || time != d.osc.time).then(|| {
+            let to = std::mem::take(&mut d.osc.time);
+            let at = d.front;
+            let carried = d.carry_places(|k| fvb_core::merge::place_in(&time, front, &to, at, k), back_places.as_deref());
+            d.osc.time = to;
+            Box::new(carried)
+        });
         d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
@@ -3603,7 +3630,7 @@ impl App {
         }
         d.recompute_signals();
         d.refresh_pending();
-        dropped
+        (dropped, carried)
     }
 
     /// Push the document's record, clearing its redo history.
@@ -3675,7 +3702,7 @@ impl App {
                 cur.places = snap.places;
                 let before = d.chan_names();
                 d.set.modified |= d.rec_changed != snap.rec_changed;
-                cur.dropped = Self::restore(d, *snap);
+                (cur.dropped, cur.carried) = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
                 let d = &mut self.docs[ai];

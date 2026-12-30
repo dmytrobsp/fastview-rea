@@ -1,8 +1,9 @@
 //! «Об’єднати» keeps every sample and every moment in time: the samples of the records it is made from (#578), the
-//! absolute time and the time from the trigger (#576).
+//! absolute time and the time from the trigger (#576), and the moments the marks and visors stand at (#577).
 
 use super::{has_pending_paste, PENDING};
 use crate::app::{App, ChanKey, Doc, TimeUnit};
+use crate::comments::{Comment, CommentKind};
 use crate::timeaxis::AxisZero;
 use fvb_core::comtrade::{Encoding, Oscillogram};
 
@@ -270,6 +271,152 @@ fn the_start_crosses_a_day_and_a_year() {
     let app = merged(even_at(1, 1000, 400, ",", ","), even(2, 1000, 400), -0.02);
     let d = app.active_doc().unwrap();
     assert_eq!((d.osc.stamps.start_date.as_str(), d.osc.stamps.start_time.as_str(), d.trigger_us()), ("", "", None));
+}
+
+/// The marks, the visors and an axis counted from one, each at a sample of the own record.
+#[derive(Debug, PartialEq, Clone)]
+struct Stand {
+    visors: [usize; 3],
+    hidden: Option<usize>,
+    marks: Vec<(usize, usize)>,
+    kept: i32,
+}
+
+fn put(d: &mut Doc) -> u32 {
+    use fvb_core::recset::{CommentKindRec, CommentRec};
+    (d.main_cursor, d.aux_cursor, d.v3_cursor) = (100, 399, 250);
+    d.v_shown = [true, true, false];
+    // В3 was hidden at 250 and stands elsewhere since.
+    d.keep_visor_place(2);
+    d.v3_cursor = 7;
+    d.comments = [
+        CommentKind::Moment { pos: 60 },
+        CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 30, to: 90 },
+        CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Digital(0), from: 0, to: 399 },
+        CommentKind::Kept(Box::new(CommentRec { kind: CommentKindRec::Moment { position: 77 }, text: String::new(), locked: false, visible: true })),
+    ]
+    .into_iter()
+    .map(Comment::new)
+    .collect();
+    d.add_axis("t", TimeUnit::Milli, AxisZero::Visor(2), false)
+}
+
+fn stand(d: &Doc) -> Stand {
+    use fvb_core::recset::CommentKindRec;
+    let mut kept = 0;
+    let marks = d
+        .comments
+        .iter()
+        .filter_map(|c| match &c.kind {
+            CommentKind::Moment { pos } => Some((*pos, *pos)),
+            CommentKind::Level { from, to, .. } | CommentKind::Area { from, to, .. } => Some((*from, *to)),
+            CommentKind::Kept(r) => {
+                if let CommentKindRec::Moment { position } = r.kind {
+                    kept = position;
+                }
+                None
+            }
+        })
+        .collect();
+    Stand { visors: [d.main_cursor, d.aux_cursor, d.v3_cursor], hidden: d.visor_last[2].at, marks, kept }
+}
+
+/// `s` with each sample number put through `f`.
+fn through(s: &Stand, f: impl Fn(usize) -> usize) -> Stand {
+    Stand { visors: s.visors.map(&f), hidden: s.hidden.map(&f), marks: s.marks.iter().map(|&(a, b)| (f(a), f(b))).collect(), kept: f(s.kept as usize) as i32 }
+}
+
+/// Samples in front, a higher rate, both, and neither: the marks and the visors, shown and hidden, stand at their moment,
+/// also after the undo and the redo; at an equal rate with nothing in front they keep their numbers.
+#[test]
+fn marks_and_visors_stay_at_their_moment() {
+    for (rate, offset) in [(1000, -0.02), (1000, -0.0333), (2000, 0.0), (2000, -0.0333), (4000, 0.05), (1000, 0.0), (1000, 0.05), (500, 0.0)] {
+        let what = format!("{rate} Hz, {offset} s");
+        let mut app = pasted(even(1, 1000, 400), even(2, rate, 400), offset);
+        let d = app.active_doc_mut().unwrap();
+        let id = put(d);
+        let before = stand(d);
+        app.merge_records();
+        let d = app.active_doc().unwrap();
+        let after = stand(d);
+        assert_eq!(after, through(&before, |k| own_at(d, k)), "{what}: merged");
+        assert_eq!(after == before, offset >= 0.0 && rate <= 1000, "{what}: the numbers");
+        let zero = d.axis_origin(d.axis(id).unwrap()).unwrap();
+        assert_eq!(zero.sample, own_at(d, 250) as f64, "{what}: the axis counts from the hidden visor's place");
+        for round in 0..2 {
+            // The merge, and the axis' step: the record is the own one again.
+            app.undo();
+            assert_eq!(stand(app.active_doc().unwrap()), after, "{what}, {round}: the first undo leaves the merged record");
+            app.undo();
+            assert_eq!(app.active_doc().unwrap().osc.time.len(), 400, "{what}");
+            assert_eq!(stand(app.active_doc().unwrap()), before, "{what}, {round}: undone");
+            app.redo();
+            assert_eq!(stand(app.active_doc().unwrap()), after, "{what}, {round}: redone");
+            app.redo();
+            assert_eq!(stand(app.active_doc().unwrap()), after, "{what}, {round}: redone");
+        }
+    }
+}
+
+/// A mark put on the merged record where the own one has no sample, or none at that very time: the undo leaves it at the
+/// nearest one, the redo brings it back exactly, unless it was moved in between.
+#[test]
+fn a_mark_in_the_added_time_comes_back_with_the_redo() {
+    let mut app = pasted(even(1, 1000, 400), even(2, 2000, 400), -0.05);
+    app.merge_records();
+    let d = app.active_doc_mut().unwrap();
+    // 100 samples in front, two for each own one.
+    assert_eq!(own_at(d, 0), 100);
+    let texts = ["in the added time", "there too", "between two samples", "moved"];
+    d.comments = [10, 20, 301, 401].into_iter().map(|pos| Comment::new(CommentKind::Moment { pos })).collect();
+    for (c, t) in d.comments.iter_mut().zip(texts) {
+        c.text = t.into();
+    }
+    (d.main_cursor, d.v_shown[0]) = (15, true);
+    let pos = |app: &App| app.active_doc().unwrap().comments.iter().map(|c| if let CommentKind::Moment { pos } = c.kind { pos } else { 0 }).collect::<Vec<_>>();
+    app.undo();
+    app.undo();
+    assert_eq!(pos(&app)[..2], [0, 0]);
+    assert!([100, 101].contains(&pos(&app)[2]));
+    let d = app.active_doc_mut().unwrap();
+    assert_eq!(d.main_cursor, 0);
+    d.comments[3].kind = CommentKind::Moment { pos: 300 };
+    // The first one deleted: the others are still told apart.
+    d.comments.remove(0);
+    app.redo();
+    assert_eq!(pos(&app), [20, 301, 700]);
+    assert_eq!(app.active_doc().unwrap().main_cursor, 15);
+}
+
+/// A mark on the merged channel goes with it at the undo and comes back with it at the redo, at its place on the merged
+/// record.
+#[test]
+fn a_mark_on_the_merged_channel_comes_back_at_its_place() {
+    let mut app = pasted(even(1, 1000, 400), even(2, 2000, 400), -0.05);
+    app.merge_records();
+    let d = app.active_doc_mut().unwrap();
+    d.comments = vec![Comment::new(CommentKind::Level { chan: ChanKey::Analog(1), value: 5.0, from: 31, to: 333 }), Comment::new(CommentKind::Moment { pos: 200 })];
+    let was = d.comments.clone();
+    app.undo();
+    app.undo();
+    assert_eq!(app.active_doc().unwrap().comments, [Comment::new(CommentKind::Moment { pos: 50 })]);
+    app.redo();
+    app.redo();
+    assert_eq!(app.active_doc().unwrap().comments, was);
+}
+
+/// The view stays over the same time; one that shows the record's beginning shows the new one.
+#[test]
+fn the_view_stays_over_its_time() {
+    for (first, want) in [(150, 170), (0, 0)] {
+        let mut app = pasted(even(1, 1000, 400), even(2, 1000, 400), -0.02);
+        app.active_doc_mut().unwrap().first = first;
+        app.merge_records();
+        assert_eq!(app.active_doc().unwrap().first, want);
+        app.undo();
+        app.undo();
+        assert_eq!(app.active_doc().unwrap().first, first);
+    }
 }
 
 /// What is read from the record's own channels does not change where its samples do not.

@@ -587,6 +587,10 @@ impl Doc {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate } = plan;
         let d = self;
         let own_rate = merged.own_rate;
+        // The visors, the marks and the view stay at their moment in time (#577).
+        let time = std::mem::take(&mut d.osc.time);
+        d.carry_places(|k| merged.place(&time, k), None);
+        d.front += merged.front;
         d.osc = merged.osc;
         // Before the undo snapshot below, which holds the merged channels too. With nothing pasted the record is still the
         // file's.
@@ -949,7 +953,7 @@ impl App {
 
     /// «Об’єднати»: the record and the pending channels on one grid: the plan is read from the document, a merged copy of
     /// its record made ([`merge::merge`]) and put in place ([`Doc::apply_merge`], which keeps the undo order).
-    /// Visors, comments and the view keep their sample indices; then the modified
+    /// Visors, comments and the view keep their moments in time; then the modified
     /// mark and the bar hidden.
     pub(crate) fn merge_records(&mut self) {
         let Some(ai) = self.active else { return };
