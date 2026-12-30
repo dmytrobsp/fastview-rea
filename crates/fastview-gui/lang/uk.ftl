@@ -436,7 +436,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (224 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Відкрити…
 menu-save = Зберегти
 menu-save-as = Зберегти як…
@@ -1273,9 +1273,9 @@ error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
 
-# A save of a record that is not the same as its file any more: channels of another record were pasted or merged. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =
-    У { $title } тепер інші канали, ніж у файлі осцилограми.
+    Канали { $title } вже не ті, що у файлі осцилограми.
     Набір параметрів (.set) каналів не містить: щоб зберегти їх,
     збережіть нову осцилограму.
 

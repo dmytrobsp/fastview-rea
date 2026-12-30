@@ -126,7 +126,21 @@ fn the_file_button_opens_the_menu_from_any_point() {
     }
 }
 
-/// The «Файл» menu is the application menu's panel, 490 px wide, not the
+/// «Зберегти» and «Зберегти як…» say what each writes in a tooltip; the other items have none (#574).
+#[test]
+fn the_two_saves_have_tooltips_in_the_menu() {
+    let mut w = Win::new();
+    w.press(egui::PointerButton::Primary, Pos2::new(62.0, 116.0), Pos2::new(62.0, 116.0));
+    let tip_over = |w: &mut Win, y: f32| {
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(120.0, y))]);
+        w.idle(16);
+        crate::tips::visible_anchor(&w.ctx).is_some_and(|r| r.y_range().contains(y))
+    };
+    // The rows from the menu's top: Open, Save, Save as, Explorer.
+    assert_eq!([176.0, 220.0, 264.0, 312.0].map(|y| tip_over(&mut w, y)), [false, true, true, false]);
+}
+
+/// The «Файл» menu is the application menu's panel, 552 px wide, not the
 /// window's width; hovering «Друк» puts its sub-items in the right
 /// column.
 #[test]
@@ -140,7 +154,7 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
     });
     let menu = menu.expect("the menu is open");
-    assert!((523.0..=528.0).contains(&menu.width()), "{menu:?}");
+    assert!((551.0..=556.0).contains(&menu.width()), "{menu:?}");
     let sub = |w: &Win| w.ctx.data(|d| d.get_temp::<(Option<AppSub>, u64)>(app_sub_id())).and_then(|s| s.0);
     assert_eq!(sub(&w), None);
     let print = (0..(menu.height() as i32 / 4))
@@ -152,8 +166,8 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         })
         .expect("a «Друк» item");
     // Across to the first sub-item, «Параметри сторінки» (under the 6 px top margin and the column's 30 px header).
-    let target = Pos2::new(menu.left() + 300.0, menu.top() + 6.0 + 30.0 + 15.0);
-    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 250.0, print.y))]);
+    let target = Pos2::new(menu.left() + 340.0, menu.top() + 6.0 + 30.0 + 15.0);
+    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 275.0, print.y))]);
     // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
     #[cfg(windows)]
     let _gate = crate::sysdlg::testing::gate();

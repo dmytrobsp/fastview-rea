@@ -435,7 +435,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (224 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Open…
 menu-save = Save
 menu-save-as = Save as…
@@ -1275,9 +1275,9 @@ error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
 
-# A save of a record that is not the same as its file any more: channels of another record were pasted or merged. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =
-    { $title } now has other channels than the record's file.
+    The channels of { $title } are no longer those in its file.
     A parameter set (.set) holds no channels: to keep them,
     save a new record.
 

@@ -26,11 +26,11 @@ type MainItem = (&'static str, bool, Option<Command>, Option<AppSub>);
 
 /// The menu panel's width and its item column's, in design points at 100 %.
 fn main_w() -> f32 {
-    s(524.0)
+    s(552.0)
 }
 
 fn main_left_w() -> f32 {
-    s(224.0)
+    s(252.0)
 }
 
 fn main_right_w() -> f32 {
