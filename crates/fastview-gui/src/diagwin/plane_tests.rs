@@ -887,6 +887,36 @@ fn a_chosen_pair_of_visors_has_its_colours_and_its_name() {
     }
 }
 
+/// `FV_PLANE_DUMP=<folder>`: the copied pictures and the printed pages of a zoomed circle and of an untouched differential
+/// diagram whose windows have been seen, beside the window: `copied-…`, `printed-…`.
+#[test]
+fn plane_page_dump() {
+    let Ok(dir) = std::env::var("FV_PLANE_DUMP") else { return };
+    let save = |name: &str, c: crate::raster::Canvas| {
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    };
+    for (p, name) in [(CIRCLE, "circle-zoomed"), (DIFF, "diff")] {
+        let mut r = docked(p, chans(3, 0, 3), vec2(700.0, 690.0));
+        r.app.diag.chars_shown = true;
+        r.app.print.fonts = crate::app_fonts();
+        r.idle(2);
+        for _ in 0..if p == CIRCLE { 3 } else { 0 } {
+            r.app.diag_cmd(p, DiagCmd::Zoom(true));
+            r.idle(1);
+        }
+        save(&format!("copied-{name}"), r.app.diagram_picture(p).expect("the picture"));
+        use crate::printout::{Device, PageKind, PageSetup};
+        r.app.docs[0].print_ticks = [true; 5];
+        r.app.geo.view_width = 1700.0;
+        r.app.panes.set(p, true);
+        let setup = PageSetup::default();
+        let job = r.app.print_job(0, Device::sheet(&setup, 96.0), setup);
+        let i = job.pages.iter().position(|q| matches!(q, PageKind::Diagram(q) if *q == p)).expect("its page");
+        save(&format!("printed-{name}"), r.app.render_page(&crate::app_fonts(), &job, i, false));
+    }
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {
