@@ -199,13 +199,13 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
         let (base, half) = (tip - dir * head, vec2(-dir.y, dir.x) * (head * 4.5 / 14.0));
         p.add(egui::Shape::convex_polygon(vec![tip, base + half, base - half], v.color, Stroke::NONE));
         if show_names && len >= s(names::NAMELESS) {
-            let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
-            let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
+            let (text, size) = arrow_name(ctx, look, area, v);
             named.push((names::Name { at: tip, dir, size }, text, v.color));
         }
     }
     p.circle_filled(c, s(2.5), theme::TEXT);
-    // Too many of them for this circle: they would hide the arrows (the tables have them all, and so has the list).
+    // Too many of them for this circle: they would hide the arrows (the tables have them all, and without
+    // these a list has: [`vector_alone`]).
     if !names::fit(named.iter().map(|n| n.0.size), radius) {
         return;
     }
@@ -216,26 +216,46 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
     }
 }
 
+/// The name of `v` at its arrow in the diagram `area`, cut where it is long, and its size.
+fn arrow_name(ctx: &egui::Context, look: &Look, area: Rect, v: &Phasor) -> (String, Vec2) {
+    let bold = mono_bold(ctx, look.name);
+    let (text, _) = cut_in(ctx, &v.name, &bold, area.width() * names::SHARE);
+    let size = vec2(font_w(ctx, &text, &bold), look.name * 0.95);
+    (text, size)
+}
+
 /// The diagram without its values in `area`: the circle, the scales in their frame and, while the names do not stand at
-/// the arrows, the list of them.
+/// the arrows, the list of them. It stands in for `names` that the circle has no room for, and where no arrow is long
+/// enough to have one. (A single arrow of no length has no name, and no list for it: it comes and goes with the visor.)
 fn vector_alone(ui: &egui::Ui, uid: u64, area: Rect, look: &Look, r: &VectorReading, names: bool) {
     let (p, ctx) = (&ui.painter_at(area), ui.ctx());
     let (texts, size) = scales(ctx, r);
     let bold = mono_bold(ctx, namelist::text_size(look.wide));
+    // The arrangement with a list of `names`; one without is another, kept apart.
+    let plan = |names: &[&Phasor]| {
+        let currents = names.iter().filter(|p| p.is_current()).count();
+        let need = namelist::Need {
+            size: area.size(),
+            wide: look.wide,
+            names: [currents, names.len() - currents],
+            widest: names.iter().map(|p| font_w(ctx, &p.name, &bold)).fold(0.0, f32::max),
+            scales: size,
+            label: label_size(ctx, look, r.radians),
+            labelled: labelled_least(look),
+            k: crate::dpi::k(),
+        };
+        namelist::kept(ctx, egui::Id::new(("fv_names_plan", uid, names.is_empty())), need, namelist::plan)
+    };
+    let alone = names.then(|| plan(&[])).filter(|plan| {
+        let radius = plan.circle.radius.floor();
+        // Of all the names, whatever the lengths are at the moment: the visor changes nothing.
+        let crowd = namelist::steady(ctx, egui::Id::new(("fv_names_crowd", uid)), |was| names::crowded(r.phasors.iter().map(|v| arrow_name(ctx, look, area, v).1), radius, was));
+        !crowd && (r.phasors.is_empty() || r.phasors.iter().any(|v| r.length(v, radius) >= s(names::NAMELESS)))
+    });
+    let names = alone.is_some();
     // The currents first, then the voltages.
     let listed: Vec<&Phasor> = [true, false].into_iter().filter(|_| !names).flat_map(|c| r.phasors.iter().filter(move |p| p.is_current() == c)).collect();
-    let currents = listed.iter().filter(|p| p.is_current()).count();
-    let need = namelist::Need {
-        size: area.size(),
-        wide: look.wide,
-        names: [currents, listed.len() - currents],
-        widest: listed.iter().map(|p| font_w(ctx, &p.name, &bold)).fold(0.0, f32::max),
-        scales: size,
-        label: label_size(ctx, look, r.radians),
-        labelled: labelled_least(look),
-        k: crate::dpi::k(),
-    };
-    let plan = namelist::kept(ctx, egui::Id::new(("fv_names_plan", uid)), need, namelist::plan);
+    let plan = alone.unwrap_or_else(|| plan(&listed));
     let by = area.min.to_vec2();
     let round = Circle { centre: (plan.circle.centre + by).round(), radius: plan.circle.radius.floor(), ..plan.circle };
     let framed = plan.scales.map(|r| r.translate(by));

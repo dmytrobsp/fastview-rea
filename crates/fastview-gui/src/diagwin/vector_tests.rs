@@ -471,3 +471,53 @@ fn the_arrangement_is_kept_until_it_must_change() {
     assert_eq!(plans(&mut r, &|r| r.size = OWN - vec2(1.0, 0.0)), 1, "the size");
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].chans[2].on_vector = false), 1, "a channel");
 }
+
+/// «Назви» on where the circle has no room for the names, or no arrow is long enough to have one: the list stands in for
+/// them, each name once. Dragged through the limit the window changes once each way, and not at the same size; the visor
+/// changes nothing, also where a channel is 0.
+#[test]
+fn the_list_stands_in_for_names_without_room() {
+    let _g = crate::i18n::isolate();
+    let all: Vec<String> = phasor_chans(12, 12).into_iter().map(|c| c.0).collect();
+    let mut r = docked(vec2(205.0, 440.0), 12, 12);
+    r.app.insts[P].opts.vec_show_values = false;
+    r.app.insts[P].opts.vec_names = true;
+    // Whether the list is there; the names that show are in it, or none is.
+    let listed = |r: &mut Rig| {
+        let (frames, texts) = (frames(r), r.texts());
+        let names: Vec<&(String, Rect)> = texts.iter().filter(|t| all.contains(&t.0)).collect();
+        assert!(!names.is_empty() && names.iter().all(|t| frames.len() < 2 || frames[1].contains_rect(t.1)), "{names:?} {frames:?}");
+        frames.len() == 2
+    };
+    assert!(listed(&mut r), "no room at the arrows");
+    let mut limits = Vec::new();
+    for wider in [true, false] {
+        let mut last = !wider;
+        let mut changes = Vec::new();
+        for k in 0..=240 {
+            r.size = vec2(if wider { 205 + k } else { 445 - k } as f32, 440.0);
+            r.idle(1);
+            let is = listed(&mut r);
+            if k == 0 {
+                last = is;
+            } else if is != last {
+                changes.push(r.size.x);
+                last = is;
+            }
+        }
+        assert_eq!((changes.len(), last), (1, !wider), "wider {wider}: {changes:?}");
+        limits.push(changes[0]);
+    }
+    assert!(limits[0] - limits[1] > 8.0, "{limits:?}");
+    // With the values on the tables have the names.
+    r.app.insts[P].opts.vec_show_values = true;
+    assert!(frames(&mut r).is_empty());
+    let mut r = window(OWN, 3, 3);
+    r.app.insts[P].opts.vec_show_values = false;
+    assert!(!listed(&mut r));
+    let zero = |r: &mut Rig, n: usize| r.app.docs[0].analysis.phasors.iter_mut().take(n).flatten().for_each(|z| *z *= 0.0);
+    zero(&mut r, 1);
+    assert!(!listed(&mut r) && !r.has("IA Л-1"), "a channel that is 0");
+    zero(&mut r, 6);
+    assert!(listed(&mut r) && r.has("IA Л-1"), "every channel is 0");
+}

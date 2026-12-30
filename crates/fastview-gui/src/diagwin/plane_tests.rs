@@ -1122,3 +1122,49 @@ fn the_wheel_over_a_long_list_is_the_lists() {
         }
     }
 }
+
+/// «Назви» on, and a curve in sight has no name: visor В1 is not placed, its point is off the plane, or the names are too
+/// many. The list stands in, the other curves keep their names; it does not come and go while the point is at the edge.
+#[test]
+fn the_list_stands_in_for_a_name_that_is_not_there() {
+    let _g = crate::i18n::isolate();
+    let listed = |r: &mut Rig| !frames(r).0.is_empty();
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), true);
+    assert!(!listed(&mut r));
+    (r.app.docs[0].v_shown, r.app.docs[0].v1_placed) = ([false; 3], false);
+    assert!(listed(&mut r) && r.plane_has("ZAB Л-1"), "В1 not placed");
+    (r.app.docs[0].v_shown, r.app.docs[0].v1_placed) = ([true, true, false], true);
+    assert!(!listed(&mut r), "placed");
+    // The first curve goes off the plane at its end; the others are named where they are.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.idle(2);
+    let count = |r: &mut Rig, n: &str| r.on_plane().iter().filter(|t| t.0 == n).count();
+    assert!(listed(&mut r));
+    assert_eq!((count(&mut r, "ZAB Л-1"), count(&mut r, "ZBC Л-1")), (1, 2), "{:?}", r.on_plane());
+    // The list and the names keep apart.
+    let list = frames(&mut r).0[0];
+    let names: Vec<Rect> = r.on_plane().into_iter().filter(|t| t.0.starts_with('Z')).map(|t| t.1).collect();
+    assert!(names.iter().all(|q| list.contains_rect(*q) || !list.intersects(q.shrink(2.0))), "{list:?} {names:?}");
+    // All curves out of sight: nothing to name.
+    r.app.insts[CIRCLE].view = PlaneView { z: 6.0, ox: 40, oy: -40, ..PlaneView::default() };
+    r.idle(2);
+    assert!(!listed(&mut r), "{:?}", r.on_plane());
+    // The point dragged over the edge and trembling there.
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 9, ..PlaneView::default() };
+    r.app.insts[CIRCLE].opts.circle_between_cursors = false;
+    let mut seen = Vec::new();
+    for k in (300..500).chain((300..500).rev()) {
+        for by in [0, 1, 0] {
+            r.app.docs[0].main_cursor = k + by;
+            r.idle(1);
+            seen.push(listed(&mut r));
+        }
+    }
+    let changes = seen.windows(2).filter(|w| w[0] != w[1]).count();
+    assert!((1..=4).contains(&changes), "{changes} changes");
+    // Too many names; with the values on there is no list.
+    let mut r = without_values(docked(CIRCLE, chans(30, 0, 0), vec2(360.0, 230.0)), true);
+    assert!(listed(&mut r));
+    r.app.insts[CIRCLE].opts.circle_readout = 2;
+    assert!(!listed(&mut r));
+}

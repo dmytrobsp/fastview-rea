@@ -6,10 +6,10 @@
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::namelist::{self, NameList};
-use super::{areas_least, arrange, chars, droplist, icons, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
+use super::{areas_least, arrange, chars, droplist, icons, names, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
-use crate::diagram_ui::{fit_num, locus_names, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
@@ -490,12 +490,15 @@ impl App {
             self.paint_plane_chars(&clip, p, &f, &content_of);
             let mut taken = paint_axes(&clip, &f, &look, diff);
             paint_loci(&clip, &f, &content_of.loci, diff, pair);
-            if content_of.names {
+            // Without the values the list stands in for the names that cannot stand at the curves.
+            let (crowd, lost) = if table.is_none() && names { self.lost_names(&ctx, p, &f, &content_of.loci, content_of.names, &look) } else { (false, false) };
+            let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look) } else { None };
+            if content_of.names && !crowd {
                 let bold = mono_bold(&ctx, look.name);
+                taken.extend(list.iter().map(|(l, _)| l.rect));
                 taken.retain(|r| f.plot.intersects(*r));
                 paint_locus_names(&clip, locus_names(&ctx, &f, &content_of.loci, diff, &bold, s(6.0), &taken), &bold);
             }
-            let list = if table.is_none() && !names { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look) } else { None };
             if let Some((list, texts)) = &list {
                 namelist::show(ui, egui::Id::new(("fv_names", uid)), list, texts);
             }
@@ -535,7 +538,22 @@ impl App {
         content
     }
 
-    /// The list of the names of plane `p`, for a plane without its values whose curves are not named: its place on the grid of
+    /// Whether the names of plane `p` have no room at its curves, and whether one of them is not there for this or for another
+    /// reason though its curve is in sight: visor В1 is not placed (`placed`) or its point is off the plane.
+    fn lost_names(&self, ctx: &egui::Context, p: PaneId, f: &PlaneFrame, loci: &[Locus], placed: bool, look: &Look) -> (bool, bool) {
+        let (diff, uid, bold) = (p.kind == Pane::Differential, self.insts[p].uid, mono_bold(ctx, look.name));
+        // Of all the names, wherever the visor has their points.
+        let crowd = namelist::steady(ctx, egui::Id::new(("fv_names_crowd", uid)), |was| names::crowded(loci.iter().map(|l| locus_name(ctx, f, l, &bold).1), names_radius(f), was));
+        let lost = namelist::steady(ctx, egui::Id::new(("fv_names_lost", uid)), |was| {
+            // Once the list is there a point comes back a little further in.
+            let within = if was { f.plot.shrink(s(12.0)) } else { f.plot };
+            let named = |l: &Locus| placed && !crowd && locus_point(f, l, diff).is_some_and(|p| within.contains(p));
+            loci.iter().any(|l| !named(l) && locus_runs(f, l, diff).iter().any(|run| namelist::meets(f.plot, run)))
+        });
+        (crowd, lost)
+    }
+
+    /// The list of the names of plane `p`, for a plane without its values whose curves are not all named: its place on the grid of
     /// `f`, and its rows. Its corner is chosen anew with the channels, the view or the size, not as a visor moves the curves.
     fn plane_names(&self, ctx: &egui::Context, p: PaneId, plot: Rect, f: &PlaneFrame, loci: &[Locus], look: &Look) -> Option<(NameList, Vec<(Sample, String)>)> {
         let diff = p.kind == Pane::Differential;

@@ -1,5 +1,5 @@
 //! A diagram without its values (#586): the framed list of the channels' names in a corner, while the names do not stand at
-//! the arrows or the curves, and the arrangement of what is in the way of the vector diagram's circle.
+//! the arrows or the curves (switched off, or left out there for want of room: [`steady`]), and the arrangement of what is in the way of the vector diagram's circle.
 //!
 //! The list finds its own arrangement. On the vector diagram ([`plan`]) that is the one that leaves the largest circle: how
 //! many rows, the two groups under or beside each other, the upper or the lower left corner; the circle moves off the middle
@@ -488,6 +488,11 @@ pub(crate) fn hidden<'a>(rect: Rect, runs: impl Iterator<Item = &'a [Pos2]>) -> 
     runs.map(|run| if let [one] = run { usize::from(r.contains(*one)) } else { run.windows(2).filter(|w| crosses(w[0], w[1], r)).count() }).sum()
 }
 
+/// Whether the line through the points of `run` has a point in `r`.
+pub(crate) fn meets(r: Rect, run: &[Pos2]) -> bool {
+    run.iter().any(|p| r.contains(*p)) || run.windows(2).any(|w| crosses(w[0], w[1], r))
+}
+
 /// Whether the line from `a` to `b` has a point in `r`.
 fn crosses(a: Pos2, b: Pos2, r: Rect) -> bool {
     let d = b - a;
@@ -514,6 +519,14 @@ pub(crate) fn kept<N: Clone + PartialEq + Send + Sync + 'static, T: Clone + Send
     let out = make(&need, before.as_ref().map(|b| &b.1));
     ctx.data_mut(|d| d.insert_temp(id, (need, out.clone())));
     out
+}
+
+/// A yes or no that depends on what it was: `now` is asked with the last answer under `id`, at first with no.
+pub(crate) fn steady(ctx: &egui::Context, id: egui::Id, now: impl FnOnce(bool) -> bool) -> bool {
+    let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
+    let is = now(was);
+    ctx.data_mut(|d| d.insert_temp(id, is));
+    is
 }
 
 /// A frame as a button's, on the window's ground.
