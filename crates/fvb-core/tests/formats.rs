@@ -247,7 +247,7 @@ fn cfg_dat_writer_layout() {
 }
 
 /// binary32 samples carry the unit multiplier as BINARY does: the store
-/// computes unit · a · raw + b.
+/// computes unit · (a · raw + b).
 #[test]
 fn binary32_applies_the_unit_multiplier() {
     let cfg_of = |unit: &str, ty: &str| {
@@ -262,7 +262,7 @@ fn binary32_applies_the_unit_multiplier() {
     let b16 = comtrade::parse(&cfg_of("кВ", "BINARY"), &[row16(1, 10), row16(2, 20)].concat()).unwrap();
     assert_eq!(b32.analog[0].samples, b16.analog[0].samples);
     let m = b32.analog[0].unit_mult;
-    assert_eq!(b32.analog[0].samples, vec![m * 2.0 * 10.0 + 0.5, m * 2.0 * 20.0 + 0.5]);
+    assert_eq!(b32.analog[0].samples, vec![m * (2.0 * 10.0 + 0.5), m * (2.0 * 20.0 + 0.5)]);
 }
 
 /// The tokenizer's integer, used for the DAT timestamps and

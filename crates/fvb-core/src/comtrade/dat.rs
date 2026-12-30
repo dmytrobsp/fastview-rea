@@ -400,16 +400,16 @@ fn push_ascii(ch: &mut AnalogChannel, raw: Option<f64>) {
     push_sample(ch, raw);
 }
 
-/// An analog sample from its raw value: `unit · a · raw + b`; a missing one
-/// (`None`) holds the channel's previous value, `b` for its first, and is
+/// An analog sample from its raw value ([`AnalogChannel::value`]); a missing one
+/// (`None`) holds the channel's previous value, that of 0 for its first, and is
 /// marked in [`AnalogChannel::missing`] (grown only once a sample is missing).
 fn push_sample(ch: &mut AnalogChannel, raw: Option<f64>) {
     let v = match raw {
-        Some(x) => ch.unit_mult * ch.a * x + ch.b,
+        Some(x) => ch.value(x),
         None => {
             ch.missing.resize(ch.samples.len(), false);
             ch.missing.push(true);
-            ch.samples.last().copied().unwrap_or(ch.b)
+            ch.samples.last().copied().unwrap_or(ch.offset())
         }
     };
     ch.samples.push(v);

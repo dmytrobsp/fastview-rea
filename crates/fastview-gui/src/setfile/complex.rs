@@ -342,7 +342,7 @@ fn shown_flags(invert: bool, remove_dc: bool, adc: bool) -> i32 {
 
 /// Whether `values` are the samples of `c` but for the steps of a file of `format`.
 fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64]) -> bool {
-    let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { (c.unit_mult * c.a).abs() };
+    let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { c.step().abs() };
     let same = |(k, (&x, &v)): (usize, (&f64, &f64))| {
         c.missing.get(k) == Some(&true) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs()
     };

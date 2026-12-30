@@ -157,7 +157,7 @@ impl Dependents {
     }
 }
 
-/// The channels a formula names, in small letters, as the evaluation asks for them.
+/// The channels a formula names, in small letters but for what is in square brackets, as the evaluation asks for them.
 pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     let refs = std::cell::RefCell::new(Vec::new());
     fvb_core::expr::rename_channel_refs(formula, &|n| {
@@ -167,10 +167,11 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     refs.into_inner()
 }
 
-/// What the name `n`, in small letters as a formula asks for it, stands for: the first of just that name, else the first in
-/// any case ([`fvb_core::channels::OscChannels`]).
+/// What the name `n` stands for as a formula asks for it, in small letters but for what is in square brackets: the first
+/// of just that name, else the first in any case ([`fvb_core::channels::OscChannels`]).
 pub(super) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
-    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n)).map(|x| &x.1)
+    let low = n.to_lowercase();
+    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == low)).map(|x| &x.1)
 }
 
 /// The channel `k` once the channels `dead` have gone; `None`: it is one of them.
@@ -299,6 +300,18 @@ impl Doc {
         self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
     }
 
+    /// Whether `name` cannot be given to channel `k`: a formula, or a row of the formula editor, uses the channel and could
+    /// not say it. A formula has the name between quote marks, and a bracket left open in it would be open for the rest.
+    pub(crate) fn unsayable(&self, k: ChanKey, name: &str) -> bool {
+        let open = name.rfind('[').is_some_and(|o| name.rfind(']').is_none_or(|c| c < o));
+        if !open && !name.contains('"') {
+            return false;
+        }
+        let names = self.channel_names();
+        let mut formulas = self.computed.iter().filter(|c| super::is_formula(c)).map(|c| &c.formula).chain(self.loose_defs.iter().map(|d| &d.1));
+        formulas.any(|f| formula_refs(f).iter().any(|r| found(&names, r) == Some(&k)))
+    }
+
     /// Channel `k` is about to be called `name`: the formulas over it, and the rows of the formula editor that have no
     /// channel, name it so. The formula of a channel that has only its values is not in use, and keeps the names it was
     /// left with (what brings it back knows them, [`Removed::names`]).
@@ -331,6 +344,7 @@ impl Doc {
             let k = self.key_of_chan(*found(names, r)?)?;
             let now = self.key_name(k);
             let now = now.trim_end_matches(' ');
+            let r = r.to_lowercase();
             let known = now.to_lowercase() == r || matches!(k, ChanKey::Computed(j) if self.computed[j].key.as_ref().is_some_and(|n| n.to_lowercase() == r));
             (!known).then(|| now.to_string())
         })

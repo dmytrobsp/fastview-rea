@@ -255,7 +255,7 @@ fn analog_and_digital_line_fields() {
     let rec = parse(&text, b"1,0,4,1\r\n").unwrap();
     let a = &rec.analog[0];
     assert_eq!((a.phase.as_str(), a.ccbm.as_str(), a.a, a.b, a.skew, a.primary, a.secondary, a.is_primary), ("B", "Line 1", 0.5, 1.0, 12.5, 110000.0, 100.0, true));
-    assert_eq!(a.samples, [1000.0 * 0.5 * 4.0 + 1.0], "kV folds the unit multiplier into a");
+    assert_eq!(a.samples, [1000.0 * (0.5 * 4.0 + 1.0)], "kV: the unit multiplier goes with a and b");
     assert_eq!((rec.digital[0].phase.as_str(), rec.digital[0].normal), ("A", 1));
 }
 

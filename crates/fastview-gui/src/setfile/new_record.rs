@@ -50,8 +50,9 @@ impl NewRecord {
         !self.made.is_empty()
     }
 
-    /// The record to write, with the samples of `d`; and which of its own channels are not `d`'s: with a complex value
-    /// that a merge has taken to other times, their curves are worked out there anew, to be what the formulas give.
+    /// The record to write, with the samples of `d`; and which of its own channels are not `d`'s after a merge: with a
+    /// complex value, their curves are worked out at the new times, to be what the formulas give; any other whose values
+    /// are not those the file will give.
     pub fn record(&self, d: &Doc) -> (Oscillogram, Vec<usize>) {
         let mut osc = d.osc.clone();
         osc.extra_freq.clear();
@@ -81,6 +82,19 @@ impl NewRecord {
                     anew.push(w.at);
                 }
             }
+        }
+        // A merge gives values between the steps of the file, and puts time without a signal in front of a missing sample,
+        // which holds the value before it: the document gets the channels as they are read back.
+        if d.rec_diff.any() {
+            for i in 0..d.osc.analog.len() {
+                let read = comtrade::as_written(&osc, &osc.analog[i]);
+                if read != osc.analog[i].samples {
+                    osc.analog[i].samples = read;
+                    anew.push(i);
+                }
+            }
+            anew.sort_unstable();
+            anew.dedup();
         }
         (osc, anew)
     }
@@ -382,7 +396,7 @@ impl Doc {
 
         // The definitions without a channel stay; they name a formula channel as it is shown now.
         let refs = |n: &str| -> Option<String> {
-            let is = |c: &str| c.to_lowercase() == n;
+            let is = |c: &str| c.to_lowercase() == n.to_lowercase();
             if own_names.iter().any(|o| is(o)) {
                 return None;
             }
@@ -474,6 +488,21 @@ impl Doc {
         let hold = |cp| names.clone().all(|n| comtrade::decode_bytes(&comtrade::encode_text(n, cp), cp) == n);
         let other = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && self.codepage == Encoding::Cp866;
         if other && !hold(Encoding::Cp866) && hold(Encoding::Cp1251) { Encoding::Cp1251 } else { self.codepage }
+    }
+
+    /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.
+    pub(super) fn has_from_file(&mut self, i: usize, c: AnalogChannel) {
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            let osc = match step {
+                UndoStep::Record(r) => &mut r.osc,
+                UndoStep::Settings(s) => &mut s.record.osc,
+                UndoStep::Delete(_) | UndoStep::View(_) => continue,
+            };
+            if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples == self.osc.analog[i].samples) {
+                *a = AnalogChannel { id: a.id.clone(), primary: a.primary, secondary: a.secondary, own_freq: std::mem::take(&mut a.own_freq), own_freq_gen: a.own_freq_gen, own_rate: a.own_rate, ..c.clone() };
+            }
+        }
+        self.osc.analog[i] = AnalogChannel { id: self.osc.analog[i].id.clone(), ..c };
     }
 
     /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by

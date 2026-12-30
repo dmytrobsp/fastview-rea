@@ -656,6 +656,9 @@ status-image-error = Помилка збереження зображення: {
 # Message box: a rename to a name another channel has.
 chan-name-taken = Таке ім’я каналу вже використовується.
 
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Цей канал є у формулах, тож його назва не може містити лапок (") чи незакритої дужки ([).
+
 chan-no-rename-computed = Перейменовувати розрахункові канали заборонено.
 
 # Title of the channel display window.
@@ -1321,7 +1324,7 @@ prompt-complex-channels =
     «Один канал»: у файлі буде крива, а формула — у наборі параметрів (.set).
     Без нього та в інших програмах кругова й векторна діаграми їх правильно не покажуть.
     «Два канали»: у файлі будуть дві складові (R і X, P і Q або Re та Im).
-    Кривої самого каналу в ньому не буде.
+    Кривої самого каналу в ньому не буде, а з нею рівнів і меж, заданих на ній.
 
 # Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
 prompt-complex-lost =

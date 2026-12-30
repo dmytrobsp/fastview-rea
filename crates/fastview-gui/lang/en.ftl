@@ -654,6 +654,9 @@ status-image-error = Error saving the image: { $error }
 # Message box: a rename to a name another channel has.
 chan-name-taken = This channel name is already in use.
 
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Formulas use this channel, so its name cannot have a quote mark (") or a bracket left open ([).
+
 chan-no-rename-computed = Renaming calculated channels is not allowed.
 
 # Title of the channel display window.
@@ -1323,7 +1326,7 @@ prompt-complex-channels =
     “One channel”: the file has the curve, the parameter set (.set) has the formula.
     Without it, and in other programs, the circle and vector diagrams do not show them right.
     “Two channels”: the file has two parts (R and X, P and Q or Re and Im).
-    The curve of the channel itself is not in it.
+    The curve of the channel itself is not in it, nor the levels and limits set on it.
 
 # Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
 prompt-complex-lost =

@@ -139,8 +139,8 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     desc3: a.ccbm.clone(),
                     primary_values: a.is_primary,
                     primary_mode: v.primary,
-                    mul: a.a * a.unit_mult,
-                    offset: a.b,
+                    mul: a.step(),
+                    offset: a.offset(),
                     primary_value: a.primary,
                     secondary_value: a.secondary,
                     file_primary_value: a.primary,
@@ -174,8 +174,8 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
     rec
 }
 
-/// The scale `mul` of the values in a unit `unit_mult` times theirs: the shortest number that gives `mul` back when
-/// multiplied. The quotient alone may be one bit off the number the channel's file has (2.7407232000000006).
+/// The scale or the offset `mul` of the values in a unit `unit_mult` times theirs: the shortest number that gives `mul`
+/// back when multiplied. The quotient alone may be one bit off the number the channel's file has (2.7407232000000006).
 fn scale_in(mul: f64, unit_mult: f64) -> f64 {
     let a = mul / unit_mult;
     let rounded = (0..17usize).filter_map(|digits| format!("{a:.digits$e}").parse().ok());
@@ -229,7 +229,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     unit_mult,
                     per_second: unit.per_second,
                     a: scale_in(c.mul, unit_mult),
-                    b: c.offset,
+                    b: scale_in(c.offset, unit_mult),
                     skew: 0.0,
                     primary: c.primary_value,
                     secondary: c.secondary_value,

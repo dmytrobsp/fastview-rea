@@ -323,7 +323,7 @@ impl Doc {
         let (mut keys, mut names): (Vec<ChanKey>, Vec<String>) = analog.chain(digital).chain(pasted).unzip();
         let defs = self.file_definitions();
         // What the formula of a channel that has only its values was over, and the names there are in the file.
-        let kept: Vec<(&str, Vec<String>)> = self.computed.iter().filter(|c| c.kept).map(|c| (c.def_name(), super::delete::formula_refs(&c.formula))).collect();
+        let kept: Vec<(&str, Vec<String>)> = self.computed.iter().filter(|c| c.kept).map(|c| (c.def_name(), super::delete::formula_refs(&c.formula).iter().map(|r| r.to_lowercase()).collect())).collect();
         let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
         let of_file: Vec<String> = (0..na + self.osc.digital.len()).map(|i| low(id(i))).filter(|n| !names.iter().any(|f| low(f) == *n)).chain(self.gone.iter().map(|g| low(&g.name))).collect();
         loop {

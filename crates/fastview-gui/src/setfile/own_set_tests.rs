@@ -358,3 +358,75 @@ fn a_formula_follows_the_new_name_of_its_channel() {
         twice(&app.docs[0]);
     }
 }
+
+/// A name with a capital letter in square brackets, which a formula keeps as it is typed: a rename is followed there and
+/// back, and what is computed from the channel is asked about when it is deleted, in the parameters for the file too.
+#[test]
+fn a_name_with_a_unit_in_brackets_is_known_in_formulas() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    open(&mut app, &record(dir.path(), "own", 1000, 400, "1 [A]"));
+    app.append_computed(&[("S".into(), "\"I1 [A]\"*2".into())]).unwrap();
+    let raw = app.docs[0].computed[0].raw.clone();
+    for (name, want) in [("I2 [kA]", "\"I2 [kA]\"*2"), ("X", "\"X\"*2"), ("", "\"I1 [A]\"*2")] {
+        crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(1), name).unwrap();
+        assert_eq!(app.docs[0].computed[0].formula, want);
+        app.recompute_doc(0);
+        assert_eq!(app.docs[0].computed[0].raw, raw, "{want}");
+    }
+    let dead = app.docs[0].channels_of(&[ChanKey::Analog(1)]);
+    assert_eq!(app.docs[0].dependents(&dead).chans, [ChanKey::Computed(0)].into());
+    app.delete_channels(0, &[ChanKey::Analog(1)], false);
+    assert!(app.docs[0].computed[0].kept);
+    // The file has the channel still, so the formula is in the parameters for it.
+    app.dispatch(Command::Save);
+    app.answer_unlike_file(&egui::Context::default(), Some(false));
+    let mut file = new_app();
+    open(&mut file, &dir.path().join("own.cfg"));
+    assert!(file.dlg.alert().is_none(), "{:?}", file.dlg.alert());
+    assert!(file.docs[0].computed.len() == 1 && file.docs[0].computed[0].raw == raw);
+    app.undo();
+    assert!(!app.docs[0].computed[0].kept && app.docs[0].computed[0].formula == "\"I1 [A]\"*2");
+    // And the source of a channel with an angle.
+    app.append_computed(&[("Z".into(), "Mod:(\"U1 [A]\"/\"I1 [A]\")[Ohm]".into())]).unwrap();
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    let z = app.docs[0].osc.analog.iter().find(|c| c.id == "Z").unwrap();
+    assert!(z.known_phasors().is_some());
+}
+
+/// A name that a formula could not say (with a quote mark, or a bracket that is not closed) is refused while a formula uses
+/// the channel, in the list and on the lane, there and back; without a formula it is a name as any other.
+#[test]
+fn a_name_no_formula_can_say_is_refused_while_one_uses_the_channel() {
+    use crate::chandlg::{rename, MSG_NAME_IN_FORMULA};
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    open(&mut app, &record(dir.path(), "own", 1000, 400, "1"));
+    app.append_computed(&[("S".into(), "U1*2".into())]).unwrap();
+    let said = crate::i18n::tr(MSG_NAME_IN_FORMULA);
+    for bad in ["U\"b\"c", "\"", "U [kV"] {
+        assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), bad), Err(MSG_NAME_IN_FORMULA), "{bad}");
+        app.finish_rename(0, 0, bad, true);
+        assert_eq!(app.dlg.alert(), Some(said.as_str()), "{bad}");
+        app.dlg.alerts.clear();
+        assert_eq!((app.docs[0].osc.analog[0].id.as_str(), app.docs[0].computed[0].formula.as_str()), ("U1", "U1*2"), "{bad}");
+        // The other channel is in no formula.
+        assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(1), bad), Ok(()));
+    }
+    // A row of the formula editor without a channel is a use too.
+    app.docs[0].computed = Default::default();
+    app.docs[0].loose_defs.push(("Later".into(), "u1+1".into()));
+    assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), "a\"b"), Err(MSG_NAME_IN_FORMULA));
+    app.docs[0].loose_defs.clear();
+    assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), "a\"b"), Ok(()));
+
+    // Back to the name in the file, when that is such a one.
+    let mut app = new_app();
+    open(&mut app, &record(dir.path(), "quoted", 1000, 400, "\"1\""));
+    rename(&mut app.docs[0], ChanKey::Analog(0), "Ua").unwrap();
+    app.append_computed(&[("S".into(), "Ua*2".into())]).unwrap();
+    assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), ""), Err(MSG_NAME_IN_FORMULA));
+    app.docs[0].computed = Default::default();
+    assert_eq!(rename(&mut app.docs[0], ChanKey::Analog(0), ""), Ok(()));
+    assert_eq!(app.docs[0].osc.analog[0].id, "U\"1\"");
+}
