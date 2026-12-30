@@ -814,3 +814,50 @@ fn named_alike(dir: &std::path::Path) {
     let cfg = std::fs::read_to_string(&path).unwrap().replace(",Ub,", ",Ua,").replace(",Ia,", ",Ua (2),");
     std::fs::write(&path, cfg).unwrap();
 }
+
+/// The name in the file that a copy gets is free there, whatever the channels are called now: of the channels' and of the
+/// other copies' names.
+#[test]
+fn the_names_of_copies_in_the_file_differ() {
+    let dir = tempfile::tempdir().unwrap();
+    named_alike(dir.path());
+    let mut app = reopened(dir.path(), "own");
+    for (i, n) in ["P", "Q", "R", "S"].into_iter().enumerate() {
+        crate::chandlg::rename(&mut app.docs[0], Analog(i), n).unwrap();
+    }
+    app.duplicate_channels(0, &[Analog(0), Analog(1)]);
+    let d = &app.docs[0];
+    assert_eq!(names(d)[..6], ["P", "P (3)", "Q", "Q (4)", "R", "S"]);
+    assert_eq!((0..6).map(|i| d.file_key(i)).collect::<Vec<_>>(), ["Ua", "Ua (3)", "Ua", "Ua (4)", "Uc", "Ua (2)"]);
+    assert!(app.save_active());
+    let again = names(&reopened(dir.path(), "own").docs[0]);
+    assert_eq!((again.len(), &*again[1], &*again[3]), (11, "P (3)", "Q (4)"));
+}
+
+/// A copy keeps the colour its original has now, not the one it has when the file is opened, before its name is read.
+#[test]
+fn a_copy_of_a_renamed_channel_keeps_its_colour() {
+    let (mut app, dir) = opened();
+    crate::chandlg::rename(&mut app.docs[0], Analog(4), "Ic").unwrap();
+    let was = app.docs[0].curve_color_of(Analog(4));
+    app.docs[0].channels_changed();
+    let colour = app.docs[0].curve_color_of(Analog(4));
+    assert_ne!(colour, was);
+    copy(&mut app, &["Ic"]);
+    assert!(app.save_active());
+    let again = reopened(dir.path(), "own");
+    assert_eq!(again.docs[0].curve_color_of(at(&again.docs[0], "Ic (2)")), colour);
+}
+
+/// A copy of a pasted lane stands below it after the merge, too, not after what was computed since the paste.
+#[test]
+fn a_copy_of_a_pasted_lane_stays_below_it() {
+    let (mut app, dir) = opened();
+    paste(&mut app, dir.path());
+    app.append_computed(&[("X".into(), "Ua".into())]).unwrap();
+    copy(&mut app, &["Ua (вст.)"]);
+    let was = lanes(&app.docs[0]);
+    assert_eq!(was[5..8], ["Ua (вст.)", "Ua (вст.) (2)", "X"]);
+    app.merge_records();
+    assert_eq!(lanes(&app.docs[0])[5..8], was[5..8]);
+}
