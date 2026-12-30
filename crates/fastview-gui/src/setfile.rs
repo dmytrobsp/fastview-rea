@@ -348,11 +348,11 @@ fn failed_save_text(e: &str, path: &std::path::Path) -> String {
     format!("{reason} - {}{rest}", path.display())
 }
 
-/// The file name (without extension) proposed for the record `stem` in `dir` once a merge changed it (#537):
-/// `rec_merged`, then `rec_merged_2`…, the first that no file of a record has there, whichever extension: a save writes
+/// The file name (without extension) proposed for a new record made of the record `stem` in `dir` (#537, #574):
+/// `rec_new`, then `rec_new_2`…, the first that no file of a record has there, whichever extension: a save writes
 /// the files beside the chosen one with no question. A name that has such an ending already gets no second one.
-fn merged_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
-    const END: &str = "_merged"; // not translated: a file name
+fn new_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
+    const END: &str = "_new"; // not translated: a file name
     let base = match stem.rsplit_once('_') {
         Some((s, n)) if s.ends_with(END) && !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => s,
         _ => stem,
@@ -1642,8 +1642,8 @@ impl App {
         self.ask_save_as(ai, |_, _, _| {});
     }
 
-    /// The Save As dialog of document `ai`; `then` gets whether the record was saved. A record a merge changed is
-    /// proposed under a new name ([`merged_stem`]), in the format it was opened in — but one no `.cff` can be written of
+    /// The Save As dialog of document `ai`; `then` gets whether the record was saved. A record that will not be
+    /// the one in its file ([`Doc::is_new_record`]) is proposed under a new name ([`new_stem`]), in the format it was opened in — but one no `.cff` can be written of
     /// (of an older revision) as `.cfg`.
     pub fn ask_save_as(&mut self, ai: usize, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(d) = self.docs.get(ai) else { return };
@@ -1657,14 +1657,14 @@ impl App {
         let lower = |s: String| if cfg!(windows) { s.to_lowercase() } else { s };
         let mut stem = lower(d.path.as_ref().and_then(|p| p.file_stem()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned()));
         let (mut name, mut filter) = (stem.clone(), 0);
-        if d.rec_diff.any() {
-            stem = merged_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
+        if d.is_new_record() {
+            stem = new_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
             let kind = d.path.as_ref().and_then(|p| save_kind(p)).filter(|k| *k != ".cff" || d.osc.rev_year >= 2013).unwrap_or(".cfg");
             name = format!("{stem}{kind}");
             filter = filters.iter().position(|f| kind[1..] == *f.1).unwrap_or(0);
         }
         let dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
-        let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter, dir, name, owner: crate::sysdlg::owner() };
+        let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter, dir, name, title: crate::i18n::tr("dialog-save-record"), owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, chosen)) = picked else { return then(app, ctx, false) };
             if app.doc_by_serial(serial).is_none() {

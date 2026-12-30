@@ -100,10 +100,11 @@ fn rename_values(n: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
 }
 
 impl Doc {
-    /// Whether the record has channels whose names in the file are others than those they are shown by.
-    pub(super) fn has_renamed(&self) -> bool {
+    /// Whether the record Save As writes differs from the one in the document's file: in its channels, their names or its
+    /// times.
+    pub(super) fn is_new_record(&self) -> bool {
         let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
-        keys.into_iter().any(|k| self.original_name(k).is_some())
+        self.unlike_file().any() || self.computed.iter().any(is_formula) || keys.into_iter().any(|k| self.original_name(k).is_some())
     }
 
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their

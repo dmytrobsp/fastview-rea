@@ -1265,6 +1265,9 @@ settings-encoding-note = Note: after the encoding is changed, the change takes e
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Save the record as
+
 # Save-as filters.
 filter-save-cfg = COMTRADE records (*.cfg)
 

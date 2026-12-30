@@ -1263,6 +1263,9 @@ settings-encoding-note = Увага! Нове кодування застосо�
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Зберегти осцилограму як
+
 # Save-as filters.
 filter-save-cfg = Осцилограми COMTRADE (*.cfg)
 

@@ -346,6 +346,33 @@ fn a_closed_or_empty_diagram_is_not_in_the_new_file() {
     }
 }
 
+/// A new name is proposed whenever the record will be another one, not when only its parameters changed.
+#[test]
+fn a_new_name_is_proposed_for_another_record() {
+    use crate::sysdlg::testing;
+    let (_guard, _) = testing::gate();
+    let ctx = egui::Context::default();
+    type Change = fn(&mut App);
+    let cases: [(Change, &str); 4] = [
+        (|_| (), "rec"),
+        (|app| app.docs[0].chans[0].invert = true, "rec"),
+        (|app| assert!(app.append_computed(&[("Sum".into(), "Ua+1".into())]).is_some()), "rec_new.cfg"),
+        (|app| crate::chandlg::rename(&mut app.docs[0], ChanKey::Digital(0), "x").unwrap(), "rec_new.cfg"),
+    ];
+    for (change, want) in cases {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        change(&mut app);
+        let tx = testing::next();
+        app.save_active_as();
+        assert_eq!(testing::PROPOSED.take().unwrap().1, want);
+        tx.send(None).unwrap();
+        while app.sysdlg_busy() {
+            app.poll_sysdlg(&ctx);
+        }
+    }
+}
+
 /// A new file that cannot be read leaves the document as it was.
 #[test]
 fn an_unreadable_new_record_leaves_the_document() {

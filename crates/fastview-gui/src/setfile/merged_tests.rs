@@ -174,7 +174,7 @@ fn a_save_after_a_merge_writes_a_new_file() {
         let tx = testing::next();
         save(&mut app, &ctx);
         let (path, take) = proposed();
-        assert_eq!(path.file_name().unwrap().to_str(), Some(format!("rec_merged.{kind}").as_str()));
+        assert_eq!(path.file_name().unwrap().to_str(), Some(format!("rec_new.{kind}").as_str()));
         assert!(crate::app::same_file(path.parent().unwrap(), dir.path()), "{kind}: the record's own folder");
         answer(&mut app, &ctx, &tx, take);
         assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{kind}: saved");
@@ -186,11 +186,11 @@ fn a_save_after_a_merge_writes_a_new_file() {
         assert!(app.save_active() && !app.sysdlg_busy(), "{kind}: Save writes it again, gone from the disk");
         assert_holds(&path, app.active_doc().unwrap());
         // The new file is the document's own: another merge asks again, and leaves it as it is (#574).
-        let new = record_bytes(dir.path(), "rec_merged", kind);
+        let new = record_bytes(dir.path(), "rec_new", kind);
         merge(&mut app);
         assert!(!app.save_active() && box_is_up(&app), "{kind}: and after another merge");
         app.answer_unlike_file(&ctx, None);
-        assert_eq!(record_bytes(dir.path(), "rec_merged", kind), new, "{kind}");
+        assert_eq!(record_bytes(dir.path(), "rec_new", kind), new, "{kind}");
         assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the original still");
     }
 }
@@ -269,7 +269,7 @@ fn quitting_saves_each_merged_record_to_its_own_new_file() {
     }
     assert!(app.setfile.exit_ok, "every one saved: the program closes");
     let names: Vec<_> = new.iter().map(|p| p.file_name().unwrap().to_str().unwrap()).collect();
-    assert_eq!(names, ["one_merged.cfg", "two_merged.cff", "three_merged.cfg"]);
+    assert_eq!(names, ["one_new.cfg", "two_new.cff", "three_new.cfg"]);
     for (path, d) in new.iter().zip(&app.docs) {
         assert_holds(path, d);
     }
@@ -296,7 +296,7 @@ fn saving_several_windows_asks_for_each_merged_record() {
     let serials = app.docs.iter().map(|d| d.serial).collect();
     app.save_serials_then(&ctx, serials);
     to_save_as(&mut app, &ctx);
-    assert!(testing::PROPOSED.take().unwrap().1.starts_with("one_merged"));
+    assert!(testing::PROPOSED.take().unwrap().1.starts_with("one_new"));
     // The first is cancelled; the second needs no answer; the third asks.
     answer(&mut app, &ctx, &tx, None);
     let last = testing::next();
@@ -322,17 +322,17 @@ fn the_proposed_name_is_free() {
             answer(app, &ctx, &tx, None);
             proposed().0.file_name().unwrap().to_str().unwrap().to_string()
         };
-        assert_eq!(next(&mut app), format!("rec_merged.{kind}"));
-        for (n, taken) in ["rec_merged.cfg", "rec_merged_2.cff", "rec_merged_3.set", "rec_merged_4.hdr", "rec_merged_5.dat"].iter().enumerate() {
+        assert_eq!(next(&mut app), format!("rec_new.{kind}"));
+        for (n, taken) in ["rec_new.cfg", "rec_new_2.cff", "rec_new_3.set", "rec_new_4.hdr", "rec_new_5.dat"].iter().enumerate() {
             std::fs::write(dir.path().join(taken), "").unwrap();
-            assert_eq!(next(&mut app), format!("rec_merged_{}.{kind}", n + 2));
+            assert_eq!(next(&mut app), format!("rec_new_{}.{kind}", n + 2));
         }
         // A merged record opened again and merged once more: no second ending.
-        for stem in ["rec_merged", "rec_merged_7"] {
+        for stem in ["rec_new", "rec_new_7"] {
             let mut app = new_app();
             open(&mut app, &write_record(dir.path(), stem, kind));
             merge(&mut app);
-            assert_eq!(next(&mut app), format!("rec_merged_6.{kind}"), "{stem}");
+            assert_eq!(next(&mut app), format!("rec_new_6.{kind}"), "{stem}");
         }
     }
 }
@@ -352,7 +352,7 @@ fn an_older_cff_is_proposed_as_cfg() {
     let (_guard, tx) = testing::gate();
     save(&mut app, &ctx);
     let (path, take) = proposed();
-    assert_eq!(path.file_name().unwrap().to_str(), Some("rec_merged.cfg"));
+    assert_eq!(path.file_name().unwrap().to_str(), Some("rec_new.cfg"));
     answer(&mut app, &ctx, &tx, take);
     assert_holds(&path, app.active_doc().unwrap());
 }
@@ -506,7 +506,7 @@ fn a_record_opened_by_its_dat_keeps_its_original() {
         let tx = testing::next();
         save(&mut app, &ctx);
         assert!(app.sysdlg_busy(), "{by} {first:?}: asks");
-        assert_eq!(proposed().0.file_name().unwrap().to_str(), Some("rec_merged.cfg"), "{by} {first:?}");
+        assert_eq!(proposed().0.file_name().unwrap().to_str(), Some("rec_new.cfg"), "{by} {first:?}");
         answer(&mut app, &ctx, &tx, None);
         assert!(is_modified(&mut app));
         assert_eq!(record_bytes(dir.path(), "rec", "cfg"), saved, "{by} {first:?}: the original");
