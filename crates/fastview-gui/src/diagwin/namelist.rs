@@ -223,10 +223,11 @@ pub(crate) fn plan(need: &Need, before: Option<&Plan>) -> Plan {
     let inner = area.shrink(margin);
     let scales = need.scales.map(|size| Rect::from_min_size(pos2(inner.right() - size.x, inner.top()).round(), size)).filter(|r| inner.expand(0.5).contains_rect(*r));
     let scales = scales.filter(|r| largest(need, area, &[*r]).radius >= s(RADIUS_LEAST));
-    let was = before.and_then(|p| p.list.as_ref()).map(|l| (Grid { name_w: 0.0, ..l.grid.clone() }, l.rect.top() <= inner.top() + 1.0));
+    let groups: Vec<usize> = need.names.into_iter().filter(|n| *n > 0).collect();
+    // (With other channels it is another list, which has nothing to keep to.)
+    let was = before.and_then(|p| p.list.as_ref()).filter(|l| l.grid.groups == groups).map(|l| (Grid { name_w: 0.0, ..l.grid.clone() }, l.rect.top() <= inner.top() + 1.0));
     let stays = |grid: &Grid, upper: bool| if was.as_ref().is_some_and(|w| w.1 == upper && w.0 == Grid { name_w: 0.0, ..grid.clone() }) { s(STAY_WORTH) } else { 0.0 };
     let taken = |list: Option<Rect>| list.into_iter().chain(scales).collect::<Vec<_>>();
-    let groups: Vec<usize> = need.names.into_iter().filter(|n| *n > 0).collect();
     let none = || Plan { list: None, scales, circle: best_circle(need, area, &taken(None)) };
     if groups.is_empty() {
         return none();

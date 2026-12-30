@@ -240,3 +240,17 @@ fn a_line_across_a_corner_counts() {
     assert_eq!(run([200.0, 0.0], [200.0, 300.0]), 0);
     assert_eq!(hidden(r, std::iter::once(&[pos2(50.0, 40.0)][..])), 1, "a lone point");
 }
+
+/// With another channel the arrangement is found anew: what there was holds a dragged window alone.
+#[test]
+fn another_channel_finds_the_best_arrangement() {
+    for (w, h) in SIZES {
+        for widest in [55.0, 160.0] {
+            for (names, next) in [([9, 9], [9, 10]), ([9, 10], [9, 9]), ([3, 3], [3, 4]), ([10, 10], [10, 0]), ([1, 1], [6, 6])] {
+                let before = plan(&need(w, h, names, widest), None);
+                let need = need(w, h, next, widest);
+                assert_eq!(plan(&need, Some(&before)), plan(&need, None), "{w}x{h} {widest} {names:?} {next:?}");
+            }
+        }
+    }
+}
