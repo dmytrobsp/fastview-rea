@@ -48,6 +48,12 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 
 ## Windows and panes
 
+- **Ctrl+Shift+A and a small sine on a large DC part.** The key tells instantaneous waves from RMS or harmonic values by
+  the samples. A sine smaller than about three tenths of the DC part it stands on counts as a value.
+  ([#534](https://github.com/dmytrobsp/fastview-rea/issues/534))
+- **An added time axis and pasted channels.** An axis dropped below a pasted discrete channel that is not merged yet
+  stands above it. After the merge it can be dragged anywhere.
+  ([#357](https://github.com/dmytrobsp/fastview-rea/issues/357))
 - **A channel drag ends at the window's edge.** Channels cannot be dragged into another program or another CASTOR
   window; Copy / Paste moves them between records. ([#75](https://github.com/dmytrobsp/fastview-rea/issues/75))
 - **Diagram windows outside the main window are Windows-only.** On Linux and macOS a diagram floats inside the
