@@ -66,8 +66,8 @@ fn front(d: &Doc) -> usize {
     d.osc.analog[0].samples.iter().position(|&v| v == code(1, 0)).expect("the first own sample")
 }
 
-/// The record's own samples stand in `d` one after another, all of them, at their own times; the added ones are 0, off and
-/// marked as missing.
+/// The record's own samples stand in `d` one after another, all of them, at their own times; the added ones are 0 and off,
+/// and none is marked as missing.
 fn own_kept(own: &Oscillogram, d: &Doc, what: &str) {
     let (n, nf) = (own.time.len(), front(d));
     let a = &d.osc.analog[0];
@@ -81,9 +81,8 @@ fn own_kept(own: &Oscillogram, d: &Doc, what: &str) {
     assert!(d.osc.time.windows(2).all(|w| w[0] < w[1]), "{what}: the times go on");
     for k in (0..nf).chain(nf + n..a.samples.len()) {
         assert!(a.samples[k] == 0.0 && !d.osc.digital[0].samples[k], "{what}: sample {k} is before or after the record");
-        assert!(a.missing[k], "{what}: sample {k} is marked");
     }
-    assert!((nf..nf + n).all(|k| a.missing.get(k) != Some(&true)), "{what}: an own sample is marked");
+    assert!(!a.missing.contains(&true), "{what}: a sample is marked");
 }
 
 /// Every sample of the pasted record is in `d` at its time: as it was where the record has a sample then, else between two
@@ -196,6 +195,48 @@ fn a_higher_rate_keeps_every_sample_too() {
     for (k, at) in own.time.iter().enumerate() {
         let i = d.osc.time.iter().position(|s| (s - at).abs() < 1.1e-6).unwrap_or_else(|| panic!("no sample at {at} s"));
         assert_eq!(d.osc.analog[0].samples[i], code(1, k), "own sample {k}");
+    }
+}
+
+/// The time a merge adds outside a channel's own record is 0 and off, not a missing sample, which a reader would show as
+/// the last value held: saved and opened again it reads 0 in every format. The record's own missing sample stays one.
+#[test]
+fn the_added_time_reads_0_from_the_file() {
+    for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
+        for ext in ["cfg", "cff"] {
+            for (rate, offset) in [(1000, -0.02), (1000, 0.05), (2000, -0.02), (2000, 0.05)] {
+                let what = format!("{format} .{ext}, {rate} Hz, {offset} s");
+                // An offset of the stored numbers, so that 0 is another number in the file.
+                let of = |tag: u32, rate: u32, n: usize| {
+                    let mut r = even(tag, rate, n);
+                    (r.format, r.rev_year, r.rev_text) = (format.into(), 2013, "2013".into());
+                    (r.analog[0].a, r.analog[0].b) = (0.5, 12.5);
+                    r.analog[0].samples = (0..n).map(|k| 1000.0 + k as f64).collect();
+                    r
+                };
+                let mut own = of(1, 1000, 100);
+                own.analog[0].missing = (0..100).map(|k| k == 40).collect();
+                own.analog[0].samples[40] = own.analog[0].samples[39];
+                let mut app = merged(own, of(2, rate, 100), offset);
+                let dir = tempfile::tempdir().unwrap();
+                let path = dir.path().join("m").with_extension(ext);
+                app.save_doc_to(0, &path).unwrap();
+                let (was, again) = (&app.active_doc().unwrap().osc, super::values_tests::open(&path));
+                let is = &again.active_doc().unwrap().osc;
+                assert_eq!(is.format, format, "{what}");
+                let outside = |c: usize| (0..was.time.len()).filter(|&i| was.analog[c].samples[i] == 0.0).collect::<Vec<_>>();
+                assert!(!outside(0).is_empty() && !outside(1).is_empty(), "{what}: time is added on both sides");
+                for c in 0..2 {
+                    assert!(outside(c).iter().all(|&i| is.analog[c].samples[i] == 0.0 && !is.digital[c].samples[i]), "{what}: channel {c}: {:?}", outside(c).iter().map(|&i| is.analog[c].samples[i]).collect::<Vec<_>>());
+                }
+                let marked = |o: &Oscillogram, c: usize| (0..o.time.len()).filter(|&i| o.analog[c].missing.get(i) == Some(&true)).collect::<Vec<_>>();
+                let own_mark = was.analog[0].samples.iter().position(|&v| v == 1039.0).unwrap() + if rate == 2000 { 2 } else { 1 };
+                for (o, state) in [(was, "merged"), (is, "opened again")] {
+                    assert!(marked(o, 0).contains(&own_mark) && marked(o, 0).len() <= 2, "{what}, {state}: {:?}", marked(o, 0));
+                    assert_eq!(marked(o, 1), [], "{what}, {state}");
+                }
+            }
+        }
     }
 }
 

@@ -146,7 +146,7 @@ fn lanes(d: &Doc) -> Vec<ChanKey> {
     }
 }
 
-fn open(path: &Path) -> App {
+pub(super) fn open(path: &Path) -> App {
     let mut app = App::new();
     app.load_comtrade_path(path);
     for _ in 0..2000 {

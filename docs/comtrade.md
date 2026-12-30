@@ -94,9 +94,9 @@ value keeps the plot, the cursors and every signal function (RMS, phasors, harmo
 with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
 save writes the revision's marker back for them, so a record saved and read again has the same missing samples
 (an ASCII one as `99999`, the marker the 1999 and 2013 revisions give ASCII data; an empty field reads as missing
-too). A merge («Об’єднати») keeps these marks, and marks the time a merged record has before or after a channel's own
-record: there is no signal, the channel holds 0 and a save writes the marker, so the file opened again shows the
-value held there. A formula channel has no marks (its values are computed from the held ones). The markers are:
+too). A merge («Об’єднати») keeps these marks. The time a merged record has before or after a channel's own record
+is no missing data: the channel is 0 there, in the file too, as a held value would read as a steady signal. A
+formula channel has no marks (its values are computed from the held ones). The markers are:
 
 | Type | Missing sample |
 |---|---|

@@ -590,8 +590,9 @@ impl Lane<'_> {
 ///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
 /// and a digital one the nearest. In the time outside a channel's record there is no signal: a stored 0 (in the channel's
-/// unit, not in ADC counts), marked as missing where the revision has such a mark, and off for a digital channel. The
-/// start stamp goes back with the first sample ([`Merged::front`]), the trigger's stays.
+/// unit, not in ADC counts), and off for a digital channel. It is not marked as missing: a file read again holds the last
+/// value over missing samples, which would look like a steady signal. The start stamp goes back with the first sample
+/// ([`Merged::front`]), the trigger's stays.
 ///
 /// The record is not touched. Refused, before anything is allocated, when the result would not fit into memory
 /// ([`merge_size`]; `formulas` as there); never with nothing pasted.
@@ -605,7 +606,6 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
     }
     let grid = g.times();
     let t0 = base.time.first().copied().unwrap_or(0.0);
-    let marks = crate::comtrade::Rules::of(base.rev_year).missing;
     let front = whole(-grid.first().copied().unwrap_or(0.0), g.per_s);
     let mut out = base.clone();
     let own_rate = if g.own { kept_own_rate(base) } else { g.rate };
@@ -617,18 +617,18 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let clean: std::borrow::Cow<[f64]> = if nan { a.samples.iter().map(|v| if v.is_nan() { 0.0 } else { *v }).collect::<Vec<_>>().into() } else { (&a.samples[..]).into() };
         let gone: std::borrow::Cow<[bool]> = if nan { a.samples.iter().enumerate().map(|(k, v)| v.is_nan() || a.missing.get(k) == Some(&true)).collect::<Vec<_>>().into() } else { (&a.missing[..]).into() };
         let (mut samples, mut own_freq) = (Vec::with_capacity(grid.len()), Vec::with_capacity(grid.len()));
-        let mut missing = Vec::with_capacity(if marks { grid.len() } else { 0 });
+        let mut missing = Vec::with_capacity(if gone.is_empty() { 0 } else { grid.len() });
         // Its own frequency at a sample: its own vector, else the record's track, else 0.
         let freq = |j: usize| a.own_freq.get(j).or(base.freq_track.get(j)).copied().unwrap_or(0.0);
         for (i, (&t, j)) in grid.iter().zip(l.indices(&grid)).enumerate() {
             let (v, f, none) = match l.spot(&grid, i) {
-                Spot::In => (fit_at(l, &clean, t, j), freq(j), !gone.is_empty() && pick_at(l, &gone, t, j)),
+                Spot::In => (fit_at(l, &clean, t, j), freq(j), pick_at(l, &gone, t, j)),
                 Spot::Edge(k) => (clean[k], freq(k), gone.get(k) == Some(&true)),
-                Spot::Out => (0.0, base.line_freq, true),
+                Spot::Out => (0.0, base.line_freq, false),
             };
             samples.push(v);
             own_freq.push(f);
-            if marks {
+            if !gone.is_empty() {
                 missing.push(none);
             }
         }
@@ -648,7 +648,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         DigitalChannel { samples, own_rate, index: d.index, id: d.id.clone(), phase: d.phase.clone(), normal: d.normal }
     };
     if g.own {
-        extend_own(&mut out, g.front as usize, g.back as usize, own_rate, marks);
+        extend_own(&mut out, g.front as usize, g.back as usize, own_rate);
     } else {
         let lane = |r: f64, n: usize| Lane { t: &base.time[..n.min(base.time.len())], step: 1.0 / rate(r), shift: -t0 };
         for (dst, c) in out.analog.iter_mut().zip(&base.analog) {
@@ -727,9 +727,9 @@ fn kept_own_rate(base: &Oscillogram) -> f64 {
     }
 }
 
-/// `front` samples before and `back` after the record's own ones, which stay: no signal (0 and off, marked as missing with
-/// `marks`), at the network frequency.
-fn extend_own(out: &mut Oscillogram, front: usize, back: usize, own_rate: f64, marks: bool) {
+/// `front` samples before and `back` after the record's own ones, which stay: no signal (0 and off), at the network
+/// frequency.
+fn extend_own(out: &mut Oscillogram, front: usize, back: usize, own_rate: f64) {
     fn around<T: Copy>(v: &mut Vec<T>, front: usize, back: usize, a: T, b: T) {
         let mut all = Vec::with_capacity(front + v.len() + back);
         all.extend(std::iter::repeat_n(a, front));
@@ -743,9 +743,9 @@ fn extend_own(out: &mut Oscillogram, front: usize, back: usize, own_rate: f64, m
             a.own_rate = own_rate;
         }
         if added {
-            if marks {
+            if !a.missing.is_empty() {
                 a.missing.resize(a.samples.len(), false);
-                around(&mut a.missing, front, back, true, true);
+                around(&mut a.missing, front, back, false, false);
             }
             around(&mut a.samples, front, back, 0.0, 0.0);
             if !a.own_freq.is_empty() {
@@ -1093,8 +1093,8 @@ mod tests {
         assert_eq!(size(&base, &pasted, 0.0).samples, f64::INFINITY);
     }
 
-    /// The record's own samples stay; the pasted ones are resampled to them; the time outside a record is 0, off and marked
-    /// as missing, at the network frequency.
+    /// The record's own samples stay; the pasted ones are resampled to them; the time outside a record is 0 and off, not
+    /// marked as missing, at the network frequency.
     #[test]
     fn a_merge_at_an_equal_rate() {
         let (base, mut pasted) = size_pair(1000.0, 0.099);
@@ -1109,7 +1109,8 @@ mod tests {
         assert_eq!((b.samples[1], b.samples[2]), (0.0, 5.0), "before it, and the step it begins in");
         assert!((3..102).all(|i| (b.samples[i] - (i as f64 + 2.5)).abs() < 1e-9), "{:?}", b.samples);
         assert_eq!(b.samples[102], 104.0, "the step it ends in");
-        assert_eq!((set(&b.missing), set(&m.osc.analog[0].missing)), (vec![0, 1], vec![100, 101, 102]));
+        assert_eq!(m.osc.analog[0].samples[100..], [0.0; 3]);
+        assert!(m.osc.analog.iter().all(|a| a.missing.is_empty()));
         // 50 ms earlier: the track covers the added time too (#465).
         let m = done(&base, &pasted, -0.05);
         assert_eq!((m.osc.time.len(), m.osc.rate_segs.clone(), m.front), (150, vec![(1000.0, 150)], 0.05));
@@ -1122,10 +1123,14 @@ mod tests {
         let m = done(&base, &pasted, 0.05);
         assert_eq!((m.osc.analog[1].own_freq[0], m.osc.analog[1].own_freq[100]), (50.0, 50.5));
         assert!(m.osc.analog[0].own_freq.is_empty(), "the record's channel reads the record's");
-        // Revision 1991 has no mark for a missing sample.
-        let mut old = base.clone();
-        old.rev_year = 1991;
-        assert!(done(&old, &pasted, 0.05).osc.analog.iter().all(|a| a.missing.is_empty() && a.samples.len() == 150));
+        // The record's own missing marks go with their samples, on the grid of a higher rate too.
+        let mut gone = base.clone();
+        gone.analog[0].missing = (0..100).map(|k| k == 7).collect();
+        assert_eq!(set(&done(&gone, &pasted, -0.05).osc.analog[0].missing), [57]);
+        let mut quick = pasted.clone();
+        quick[0].rate = 2000.0;
+        quick[0].times.iter_mut().for_each(|t| *t /= 2.0);
+        assert!(set(&done(&gone, &quick, -0.05).osc.analog[0].missing).contains(&114));
         // A discrete channel is off outside its record, whatever its samples are.
         let dig = Pasted {
             channel: Err(DigitalChannel { index: 1, id: "D".into(), phase: String::new(), normal: 0, samples: vec![true; 100], own_rate: 0.0 }),
