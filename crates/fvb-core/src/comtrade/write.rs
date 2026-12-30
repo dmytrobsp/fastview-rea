@@ -26,22 +26,7 @@ use super::{rate_times, round_fv, AnalogChannel, Oscillogram, Rules};
 /// out in UTF-8 is written all in UTF-8, with the BOM it came with, so it
 /// reads back as it was.
 pub fn write(osc: &Oscillogram, names: Encoding) -> (Vec<u8>, Vec<u8>) {
-    write_numbered(osc, names, &Numbers::default())
-}
-
-/// The numbers the channel lines carry when records left out of the file
-/// (pasted lanes) still count in them: `analog[i]` /
-/// `digital[i]` for channel i, empty = its place among those written.
-#[derive(Debug, Clone, Default, PartialEq)]
-pub struct Numbers {
-    pub analog: Vec<usize>,
-    pub digital: Vec<usize>,
-}
-
-/// [`write`] with the channels' numbers given: channels left out of the
-/// record still count in the numbering.
-pub fn write_numbered(osc: &Oscillogram, names: Encoding, nums: &Numbers) -> (Vec<u8>, Vec<u8>) {
-    let (cfg, dat) = write_rows(osc, names, nums, written_format(osc));
+    let (cfg, dat) = write_rows(osc, names, written_format(osc));
     let bom = if utf8_file(osc, names) && needs_bom(osc, &cfg, false) { UTF8_BOM } else { b"" };
     ([bom, cfg.as_slice()].concat(), dat)
 }
@@ -138,7 +123,7 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
 }
 
 /// The writer with the data's kind chosen.
-pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
+pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     let rules = Rules::of(osc.rev_year);
     // Names are wrapped in \u{1} … \u{2} and encoded on their own below.
     let nm = |s: &str| format!("\u{1}{s}\u{2}");
@@ -164,7 +149,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
         let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { raw(ch, v) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
-            nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
+            i + 1, nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
         ));
         if rev {
             // The token as read while it still reads as the value (its own
@@ -176,7 +161,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
         cfg.push_str("\r\n");
     }
     for (i, ch) in osc.digital.iter().enumerate() {
-        let no = nums.digital.get(i).copied().unwrap_or(i + 1);
+        let no = i + 1;
         if rev {
             cfg.push_str(&format!("{},{},,,{}\r\n", no, nm(&ch.id), ch.normal));
         } else {

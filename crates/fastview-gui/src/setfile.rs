@@ -950,38 +950,17 @@ impl Doc {
             write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
-            if print && !is_formula(c) || but.contains(&ChanKey::Computed(j)) {
+            // A pasted channel is in no settings: a save puts it into the record (#574).
+            if c.formula == crate::merge_ui::PENDING || print && !is_formula(c) || but.contains(&ChanKey::Computed(j)) {
                 continue;
             }
-            let known_c = flag::VISIBLE | flag::VECTOR | flag::CIRCLE | flag::MINMAX | flag::A1 | flag::RMS_ROW | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
-            // A pasted lane is bit 14, not bit 13, and writes its own frequency
-            // vector as `NetFreq` (#28).
-            let pending = c.formula == crate::merge_ui::PENDING;
-            let key = if pending { own_set::pending_key(c) } else { c.def_name().to_string() };
-            let (flags, known) = if pending {
-                ((self.computed_flags(j) & !flag::COMPUTED) | flag::PENDING | if c.adc_counts { flag::ADC } else { 0 }, (known_c & !flag::COMPUTED) | flag::PENDING | flag::ADC)
-            } else {
-                (self.computed_flags(j), known_c)
-            };
-            // A pasted analog lane is a copy of the channel's record: its
-            // ratios are the source's.
-            let (primary_mul, secondary_mul) = match pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
-                Some(Ok(a)) => (a.primary, a.secondary),
-                _ if pending => (1.0, 1.0),
-                // A formula channel: whatever the file's section held.
-                _ => Self::kept_ratios(t, &key),
-            };
-            // A renamed pasted lane shows its new name as an alias, the section keeping the raw name; a
-            // formula channel's alias is the file's own.
-            let alias = if pending {
-                c.name_raw.as_ref().filter(|r| r.alias).map_or_else(String::new, |_| c.name.clone())
-            } else if c.key.is_some() {
-                c.name.clone()
-            } else {
-                t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", ""))
-            };
+            let known = flag::VISIBLE | flag::VECTOR | flag::CIRCLE | flag::MINMAX | flag::A1 | flag::RMS_ROW | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
+            let key = c.def_name().to_string();
+            // Whatever the file's section held; so does the alias of a channel shown by its definition's name.
+            let (primary_mul, secondary_mul) = Self::kept_ratios(t, &key);
+            let alias = if c.key.is_some() { c.name.clone() } else { t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", "")) };
             let rec = ChannelRec {
-                show_flags: Self::merged_flags(t, &key, flags, known) & mask,
+                show_flags: Self::merged_flags(t, &key, self.computed_flags(j), known) & mask,
                 primary_mul,
                 secondary_mul,
                 alias,
@@ -992,13 +971,6 @@ impl Doc {
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
             write_limits(t.section_mut(&key), c.window);
-            if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
-                if print {
-                    recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
-                } else {
-                    recset::write_net_freq(t.section_mut(&key), &a.own_freq);
-                }
-            }
         }
         let o = t.section_mut("Oscillogram");
         // The stored value as loaded while «Кодування» was not used since
@@ -2643,121 +2615,24 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A pasted lane's `.set` section: ShowFlags with bit 14 (not
-    /// bit 13), its own frequency vector as `NetFreq`; the paste's summary
-    /// comment stores `Comments/Codepage` 1 (#28).
+    /// The comment a paste makes, a summary of the two records, names their files, and its code page is stored with the
+    /// settings over the one guessed for the comment before (#28).
     #[test]
-    fn a_pending_lane_is_saved_as_bit_14_with_its_net_freq() {
-        let dir = temp_dir("pendset");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        // A reader's OEM guess stored before is overwritten by the paste.
-        app.docs[di].set.tree.section_mut("Comments").set_int("Codepage", 0);
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        let flags: u32 = sec.get_str("ShowFlags", "0").parse().unwrap();
-        assert_eq!((flags >> 13) & 3, 2, "bit 14 only: {flags}");
-        assert_eq!(sec.get_str("NetFreq", "").split(',').count(), d.osc.sample_count());
-        assert_eq!(t.section("Comments").unwrap().get_str("Codepage", ""), "1");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted lane's `.set` section keeps the source channel's ratios and the
-    /// summary comment names both records by their file names (a
-    /// synthetic 1234:5 channel; #192).
-    #[test]
-    fn a_pending_lane_keeps_the_ratios_and_the_summary_names_the_file() {
+    fn the_summary_of_a_paste_names_the_files() {
         let dir = temp_dir("pendmul");
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &write_record(&dir));
-        app.docs[di].osc.analog[1].primary = 1234.0;
-        app.docs[di].osc.analog[1].secondary = 5.0;
+        app.docs[di].set.tree.section_mut("Comments").set_int("Codepage", 0);
         app.docs[di].selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
         app.paste_channels_for_merge();
         let d = &app.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
+        assert_eq!(t.section("Comments").unwrap().get_str("Codepage", ""), "1");
         let hdr = d.hdr.clone().unwrap();
         assert_eq!(hdr.matches("Ім'я осцилограми: rec.cfg\r\n").count(), 2, "{hdr}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted lane's `.set` section is named by its raw name's bytes read as
-    /// 1251, as a file channel's is: in a record shown in 866 «(вст.)» is its
-    /// 866 bytes, so the section reads «(ўбв.)» (a synthetic
-    /// record without Cyrillic letters, whose reader's guess is OEM).
-    #[test]
-    fn a_pending_lane_section_is_named_by_its_raw_bytes() {
-        let dir = temp_dir("pendname");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        app.docs[di].codepage = Encoding::Cp866;
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let shown = &d.computed[j].name;
-        assert!(shown.ends_with("(вст.)"), "{shown}");
-        assert!(t.section(shown).is_none(), "not under the shown name");
-        let raw = comtrade::decode_bytes(&d.computed[j].name_raw.as_ref().unwrap().bytes, Encoding::Cp1251);
-        assert!(raw.ends_with("(ўбв.)"), "{raw}");
-        assert!(t.section(&raw).is_some(), "under the bytes read as 1251");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// #215: a renamed pasted lane's new name is its `AliasName` (the writer writes every channel's
-    /// alias, a rename sets it), the section still named by the raw name; an unrenamed lane writes none.
-    /// The saved `.set` reads back the alias.
-    #[test]
-    fn a_renamed_pasted_lane_writes_its_alias() {
-        let dir = temp_dir("pendalias");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &mut app.docs[di];
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let raw = comtrade::decode_bytes(&d.computed[j].name_raw.as_ref().unwrap().bytes, Encoding::Cp1251);
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        assert_eq!(t.section(&raw).expect("the lane's section").get_str("AliasName", "-"), "", "no rename, no alias");
-        crate::chandlg::rename(d, ChanKey::Computed(j), "Лінія 7").unwrap();
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let sec = t.section(&raw).expect("the section keeps the raw name");
-        assert_eq!(sec.get_str("AliasName", ""), "Лінія 7");
-        // The file written and read again.
-        let mut again = recset::SetTree::default();
-        again.load_bytes(&t.to_file_bytes());
-        let r = recset::read_channel(again.section(&raw).unwrap(), &recset::ChannelRec { show_flags: 0, primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None });
-        assert_eq!(r.alias, "Лінія 7");
-        // An empty name shows the file's name again: no alias.
-        crate::chandlg::rename(d, ChanKey::Computed(j), "").unwrap();
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        assert_eq!(t.section(&raw).unwrap().get_str("AliasName", "-"), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -2939,28 +2814,6 @@ mod tests {
         assert_eq!(t[t.len() - 2] - build_end, step * 400);
         assert_eq!(*t.last().unwrap() - build_end, step * 800, "the last step comes after the batch");
         assert!(t[t.len() - 2] > build_end);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted DIGITAL lane in front of a digital channel (byte for
-    /// byte): the channel after it is numbered 2, the lane's `.set` section has
-    /// bit 14 and no `NetFreq` (#28).
-    #[test]
-    fn a_pending_digital_lane_has_no_net_freq() {
-        let dir = temp_dir("penddig");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        app.docs[di].selection = [ChanKey::Digital(0)].into();
-        app.copy_channels_for_merge();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        assert_eq!(sec.get_str("ShowFlags", "0"), "16609");
-        assert!(!sec.attrs.contains_key("NetFreq"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 

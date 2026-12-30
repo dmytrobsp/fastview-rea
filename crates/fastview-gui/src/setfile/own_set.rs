@@ -1,9 +1,8 @@
 //! The settings of a document whose record is no longer the one in its file: what a `.set` beside that file can say about
 //! it (#574). A pasted or merged channel is not in the file, and a merge has given the document other times.
 
-use crate::app::{ChanKey, Computed, Doc};
+use crate::app::{ChanKey, Doc};
 use crate::merge_ui::PENDING;
-use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use num_complex::Complex64;
@@ -104,12 +103,6 @@ impl Channels for AnyChannel {
     fn warmup(&self) -> usize {
         0
     }
-}
-
-/// The settings section of the pasted lane `c`: its raw name's bytes read as 1251, as a file channel's («(вст.)» pasted
-/// in a record shown in 866 is saved as «(ўбв.)»).
-pub(super) fn pending_key(c: &Computed) -> String {
-    c.name_raw.as_ref().map_or_else(|| c.name.clone(), |r| comtrade::decode_bytes(&r.bytes, Encoding::Cp1251))
 }
 
 /// Attribute `attr` of `now` as it was in `was`.

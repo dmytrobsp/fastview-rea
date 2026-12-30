@@ -113,7 +113,7 @@ tip-save-desc = Save the record's parameter set to the .set file beside it. The 
 tip-save-as-title = Save as… (Ctrl+Shift+S)
 
 # Tooltip sentence: Save as (Ctrl+Shift+S).
-tip-save-as-desc = Make a new record together with its parameter set .set.
+tip-save-as-desc = Make a new record: computed and pasted channels become its own, the rest goes into its parameter set .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Vector diagram
