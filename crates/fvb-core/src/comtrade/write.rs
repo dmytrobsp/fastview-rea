@@ -122,7 +122,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
     for (i, ch) in osc.analog.iter().enumerate() {
         // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.b) / ch.a) };
+        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { raw(ch, v) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
             nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),

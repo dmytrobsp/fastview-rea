@@ -240,7 +240,7 @@ fn cfg_dat_writer_layout() {
     let c = comtrade::decode_bytes(&c, Encoding::Cp1251);
     assert_eq!(
         c,
-        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.031846127,0,0,-20000,10000,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
+        "St,Dev,1999\r\n2,1A,1D\r\n1,Ia,A,,кА,0.031846127,0,0,-20,10,2380.000000,1.000000,P\r\n1,D1,,,1\r\n50\r\n1\r\n1000,3\r\n\
          01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.001000\r\nASCII\r\n1\r\n"
     );
     assert_eq!(String::from_utf8(d).unwrap(), "1,0, 10, 1\r\n2,1000, -20, 0\r\n3,2000, 5, 1\r\n");
@@ -393,5 +393,16 @@ fn ascii_decimals_are_written_as_they_came() {
             rec.analog[1].samples.iter_mut().for_each(|v| *v += 0.3 * step);
             assert!(written(&rec).1.lines().zip(samples).all(|(line, [_, y])| line.ends_with(&format!(", {y}"))), "{rev} {unit}");
         }
+    }
+}
+
+/// The least and the greatest value of the analog line are the data file's numbers, for a unit with a prefix too.
+#[test]
+fn the_extremes_of_a_channel_with_a_prefix_are_the_files() {
+    for unit in ["V", "kV", "mA"] {
+        let cfg = format!("S,D,1999\r\n1,1A,0D\r\n1,X,,,{unit},0.01,0.5,0,-99999,99998,1,1,S\r\n50\r\n1\r\n1000,3\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n");
+        let rec = comtrade::parse(&cfg, b"1,0,-120\r\n2,1000,7\r\n3,2000,2927\r\n").unwrap();
+        let text = String::from_utf8(comtrade::write(&rec, Encoding::Cp1251).0).unwrap();
+        assert!(text.contains(&format!("1,X,,,{unit},0.01,0.5,0,-120,2927,1,1,S\r\n")), "{text}");
     }
 }
