@@ -508,10 +508,11 @@ pub fn merged_rate(rate: f64, f_net: f64) -> f64 {
 /// | The record's times | No higher rate | A higher rate |
 /// |---|---|---|
 /// | by rate lines (from 1999; a revision 1991 binary record's integer rate) | own samples and times stay, one run; samples added before and after at the first and last line's rate; a pasted stretch quicker than the record there counts as a higher rate | an even grid at the highest rate |
-/// | by stamps that ascend, even or not, with other rates or pauses: all genuine | own samples and times stay, in their order; samples are put in at the record's rate where a pasted channel has some and the record none: before, after, in a pause, over slower steps; the times ascend | the same |
+/// | by stamps that ascend, even or not, with other rates or pauses: all genuine | own samples and times stay, in their order; samples are put in at the record's rate where a pasted channel has some and the record none: before, after, in a pause, over a slower step where it has two or more; the times ascend | the same |
 /// | by stamps that do not ascend: some are damaged | own samples and times stay, one run; samples added before and after | the same, the samples at the times that make sense |
 ///
-/// - In the first column a pasted channel has a time of the grid within a step on both sides of each of its samples, or at it.
+/// - In the first column a pasted channel has a time of the grid within a step on both sides of each of its samples, or at it;
+///   a lone one between two samples of a slower stretch has those two.
 /// - An even grid goes from the first to the last sample of all the records, pauses too. Own samples are at their moments
 ///   where these are times of the grid, else resampled, as a pasted channel always is.
 /// - Pauses cost samples only where a channel has some, but on an even grid.
@@ -530,6 +531,10 @@ struct Grid<'a> {
     room: f64,
     /// The stretches of time in which the pasted channels have samples, in order.
     cover: Vec<(f64, f64)>,
+    /// The different times of the pasted channels that ascend, each with what brings them to the grid's; whether there are
+    /// others.
+    lists: Vec<(&'a [f64], f64)>,
+    unordered: bool,
     /// The step of the samples put in before the own ones, between and after them.
     front_step: f64,
     step: f64,
@@ -627,7 +632,7 @@ fn covered(pasted: &[&Pasted], offset: f64) -> Vec<(f64, f64)> {
 }
 
 impl<'a> Grid<'a> {
-    fn of(base: &'a Oscillogram, pasted: &[&Pasted], offset: f64) -> Grid<'a> {
+    fn of(base: &'a Oscillogram, pasted: &[&'a Pasted], offset: f64) -> Grid<'a> {
         let time = &base.time[..];
         let n = time.len();
         let per_s = base.stamp_per_second();
@@ -650,12 +655,19 @@ impl<'a> Grid<'a> {
             let t = &p.times[..p.len()];
             offset + end_of(t) - begin_of(t)
         };
-        let some: Vec<&Pasted> = pasted.iter().copied().filter(|p| p.len() > 0).collect();
+        let some: Vec<&'a Pasted> = pasted.iter().copied().filter(|p| p.len() > 0).collect();
         let lo = if some.is_empty() { 0.0 } else { offset.min(0.0) };
         let later = some.iter().map(ends).fold(f64::MIN, f64::max);
         let between = !by_lines && !by_rate && time.is_sorted();
         let cover = if some.is_empty() { Vec::new() } else if between { covered(&some, offset) } else { vec![(lo, later.max(end))] };
-        let mut grid = Grid { time, begin, end, own: true, between, room: ROOM[0], cover, front_step, step, back_step, front: 0.0, back: 0.0, rate, per_s };
+        let mut lists: Vec<(&[f64], f64)> = Vec::new();
+        for t in some.iter().map(|p| &p.times[..p.len()]).filter(|t| between && t.is_sorted()) {
+            if lists.last().is_none_or(|l| l.0 != t) {
+                lists.push((t, offset - t[0]));
+            }
+        }
+        let unordered = some.iter().any(|p| !p.times[..p.len()].is_sorted());
+        let mut grid = Grid { time, begin, end, own: true, between, room: ROOM[0], cover, lists, unordered, front_step, step, back_step, front: 0.0, back: 0.0, rate, per_s };
         let step_ok = |s: f64| s > 0.0 && s.is_finite();
         // An uneven record is as quick as its quickest stretch.
         let quick = if by_lines { rate } else { rate.max(quickest(time)) };
@@ -679,6 +691,23 @@ impl<'a> Grid<'a> {
         Grid { begin, end, own: false, front: steps(-lo, step), back: steps(later.max(end), step), front_step: step, step, back_step: step, rate, ..grid }
     }
 
+    /// Whether samples are put into the step before the own sample `j`, where a pasted channel has some. Not for a lone one in a
+    /// slower stretch: it is resampled to the samples around it as at an equal rate, else a slow log would be filled at the
+    /// record's quickest rate; unless the stretch is only a little slower and samples would be lost (the second of [`ROOM`]).
+    fn takes(&self, j: usize) -> bool {
+        let t = self.time;
+        let step = |j: usize| t[j] - t[j - 1];
+        let s = step(j);
+        if !self.between || s <= self.room * self.step {
+            return false;
+        }
+        // A slower stretch has two more such steps near; one alone, or two around a lone sample, are pauses.
+        let alike = (j.saturating_sub(2).max(1)..(j + 3).min(t.len())).filter(|&k| k != j && s <= ROOM[0] * step(k)).count();
+        let (a, b) = (t[j - 1] - self.begin + near(self.step), t[j] - self.begin - near(self.step));
+        let two = || self.lists.iter().any(|(p, shift)| p.partition_point(|v| v + shift < b) > p.partition_point(|v| v + shift <= a) + 1);
+        alike < 2 || (self.room == ROOM[1] && s <= 2.0 * self.step) || self.unordered || two()
+    }
+
     /// The samples put in, run by run in the order of time, where the own ones stay.
     fn puts(&self, mut visit: impl FnMut(Put)) {
         let t = self.time;
@@ -699,7 +728,7 @@ impl<'a> Grid<'a> {
         runs(0, 0.0, self.front_step, f64::MIN, -1.0, &self.cover[..before]);
         if self.between {
             let mut c = 0;
-            for j in (1..t.len()).filter(|&j| t[j] - t[j - 1] > self.room * self.step) {
+            for j in (1..t.len()).filter(|&j| self.takes(j)) {
                 let (a, b) = (t[j - 1] - self.begin, t[j] - self.begin);
                 c += self.cover[c..].partition_point(|v| v.1 <= a + near(self.step));
                 let to = c + self.cover[c..].partition_point(|v| v.0 < b - near(self.step));
@@ -741,7 +770,7 @@ impl<'a> Grid<'a> {
         let own = |x: f64| t.partition_point(|v| v - self.begin <= x + 1.001e-6);
         let (from, to) = (own(a), own(b));
         let outside = (b.min(0.0) - a).max(0.0) / self.front_step + (b - a.max(self.end)).max(0.0) / self.back_step;
-        let between = (from.max(1)..(to + 1).min(t.len())).filter(|&j| self.between && t[j] - t[j - 1] > self.room * self.step);
+        let between = (from.max(1)..(to + 1).min(t.len())).filter(|&j| self.takes(j));
         let put: f64 = between.map(|j| (b.min(t[j] - self.begin) - a.max(t[j - 1] - self.begin)).max(0.0) / self.step).sum();
         (to - from) as f64 + outside + put
     }
@@ -1443,11 +1472,19 @@ mod tests {
                 assert!((k.saturating_sub(2)..(k + 3).min(p.times.len())).any(|j| same(j) && o.analog[1].samples[i] == sound[j]), "{what}: pasted sample {k}: {} for {}", o.analog[1].samples[i], sound[k]);
                 assert!(bits.is_none_or(|d| (k.saturating_sub(2)..(k + 3).min(p.times.len())).any(|j| same(j) && o.digital[1].samples[i] == d.samples[j])), "{what}: pasted discrete sample {k}");
             } else {
-                assert!(i > 0 && o.time[i] - o.time[i - 1] <= 1.55e-3, "{what}: pasted sample {k} at {at} s has {} s and {} s beside it", o.time[i.max(1) - 1], o.time[i]);
+                assert!(i > 0, "{what}: pasted sample {k} is before the start");
+                let (a, b) = (o.time[i - 1], o.time[i]);
+                // A lone one between two samples of a slower stretch of the record.
+                let inside = p.times.iter().map(|t| t - p.times[0] + offset + m.front + base.time[0]).filter(|t| *t > a + 1.05e-6 && *t < b - 1.05e-6).count();
+                let k0 = own[..i].iter().filter(|o| **o).count();
+                let steps = (k0.saturating_sub(2).max(1)..(k0 + 3).min(base.time.len())).filter(|&k| k != k0 && b - a <= 1.5 * (base.time[k] - base.time[k - 1]) + 1e-9).count();
+                let lone = inside == 1 && own[i - 1] && own[i] && steps >= 2;
+                assert!(b - a <= 1.55e-3 || lone, "{what}: pasted sample {k} at {at} s has {a} s and {b} s beside it");
             }
         }
         if offset * 1000.0 == (offset * 1000.0).round() && base.time.iter().all(|t| (t * 1000.0 - (t * 1000.0).round()).abs() < 1e-6) && p.times.iter().all(|t| (t * 1000.0 - (t * 1000.0).round()).abs() < 1e-6) {
-            assert_eq!(exact, p.times.len(), "{what}: whole ms: all of them at times of the grid");
+            let slower = base.time.windows(3).any(|w| (w[1] - w[0]).min(w[2] - w[1]) > 1.6e-3);
+            assert!(slower || exact == p.times.len(), "{what}: whole ms: all of them at times of the grid");
         }
         for (i, _) in own.iter().enumerate().filter(|(_, own)| !**own) {
             let j = base.time.partition_point(|t| t + m.front < o.time[i]);
@@ -1596,6 +1633,34 @@ mod tests {
                 }
             }
         }
+    }
+
+    /// A quick stretch and a long slow one: merged with its copy, at one time and between its samples, the record does not grow
+    /// in the slow one; hours of it are not refused. A quicker record pasted over it is there in full.
+    #[test]
+    fn a_slow_log_is_not_filled() {
+        // 0.1 s of 4 kHz, then 1000 samples of 50 Hz.
+        let stamps: Vec<u32> = (0..400).map(|k| k * 250).chain((0..1000).map(|k| 120_000 + k * 20_000)).collect();
+        let base = stamped(2, &stamps);
+        for (offset, most) in [(0.0, 0), (0.005, 25 + 400), (-0.005, 25 + 400), (0.013, 60 + 400)] {
+            let o = complete_at(&base, &both(&base, &base.time), offset);
+            assert!(o.time.len() <= base.time.len() + most, "{offset} s: {} samples", o.time.len());
+        }
+        let quick = stamped(0, &(0..500).map(EVEN).collect::<Vec<_>>());
+        let o = complete(&base, &both(&quick, &quick.time), 3.0, "1 kHz over 50 Hz");
+        assert!(o.time.len() <= base.time.len() + 4 * 540, "{} samples", o.time.len());
+        // Four hours of a sample a second.
+        let mut hours = stamped(2, &stamps[..400]);
+        hours.time.extend((1..14_400).map(|k| 0.1 + f64::from(k)));
+        let n = hours.time.len();
+        hours.analog[0].samples = (0..n).map(|k| (k % 400) as f64).collect();
+        hours.digital[0].samples = vec![false; n];
+        let m = merge(&hours, &both(&hours, &hours.time).each_ref(), 0.0, 0).unwrap();
+        assert_eq!((m.osc.time.len(), &m.osc.analog[1].samples), (n, &hours.analog[0].samples));
+    }
+
+    fn complete_at(base: &Oscillogram, pasted: &[Pasted], offset: f64) -> Oscillogram {
+        complete(base, pasted, offset, &format!("a slow log and its copy, {offset} s"))
     }
 
     /// A record of two bursts hours apart takes what lies in the pause without filling it; an even grid would have to, and is
