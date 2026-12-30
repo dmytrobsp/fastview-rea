@@ -752,3 +752,30 @@ fn the_diagrams_follow_a_loaded_name_past_the_copies() {
     app.redo();
     assert_eq!(chosen(&app).as_deref(), Some("Current"));
 }
+
+/// The phases stay on their channels when others have the same names.
+#[test]
+fn the_phases_of_equal_names_go_through_a_merge() {
+    let dir = tempfile::tempdir().unwrap();
+    named_alike(dir.path());
+    let mut app = reopened(dir.path(), "own");
+    assert_eq!(names(&app.docs[0])[..3], ["Ua", "Ua", "Uc"]);
+    app.docs[0].analysis.u_abc = [Some(1), Some(2), Some(0)];
+    paste_before(&mut app, dir.path(), Analog(0));
+    app.merge_records();
+    let merged = app.docs[0].analysis.u_abc;
+    assert_eq!(merged, [Some(2), Some(3), Some(1)]);
+    app.undo();
+    app.undo();
+    assert_eq!(app.docs[0].analysis.u_abc, [Some(1), Some(2), Some(0)]);
+    app.redo();
+    app.redo();
+    assert_eq!(app.docs[0].analysis.u_abc, merged);
+}
+
+/// [`record`] with `Ub` called `Ua` and `Ia` called `Ua (2)`.
+fn named_alike(dir: &std::path::Path) {
+    let path = record(dir, "own");
+    let cfg = std::fs::read_to_string(&path).unwrap().replace(",Ub,", ",Ua,").replace(",Ia,", ",Ua (2),");
+    std::fs::write(&path, cfg).unwrap();
+}

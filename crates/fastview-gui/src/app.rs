@@ -3706,9 +3706,15 @@ impl App {
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let view = if s.places { view.without_places() } else { view };
-        // The channels taken for the phases: another list may have other channels before them.
+        // The channels taken for the phases, each by its name and how many before it have the same: another list may have
+        // other channels before them.
         let count = d.osc.analog.len();
-        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(d.osc.analog.get(i?)?.id.clone())));
+        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| {
+            p.map(|i| {
+                let name = d.osc.analog.get(i?)?.id.clone();
+                Some((d.osc.analog[..i?].iter().filter(|a| a.id == name).count(), name))
+            })
+        });
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
@@ -3716,11 +3722,15 @@ impl App {
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
-        let now = |i: Option<usize>, name: Option<String>| {
-            let (i, name) = (i?, name?);
-            let there = d.osc.analog.get(i).is_some_and(|a| a.id == name);
+        let now = |i: Option<usize>, was: Option<(usize, String)>| {
+            let (i, (nth, name)) = (i?, was?);
+            let same = d.osc.analog.len() == count;
+            let mut called = (0..d.osc.analog.len()).filter(|&i| d.osc.analog[i].id == name);
+            if same && d.osc.analog[i].id == name {
+                return Some(i);
+            }
             // (With as many channels as before a name that is not there has been changed.)
-            if there { Some(i) } else { d.osc.analog.iter().position(|a| a.id == name).or((d.osc.analog.len() == count).then_some(i)) }
+            called.clone().nth(nth).or(called.next()).or(same.then_some(i))
         };
         let [u, i] = phases;
         let (u, i) = (std::array::from_fn(|n| now(d.analysis.u_abc[n], u[n].clone())), std::array::from_fn(|n| now(d.analysis.i_abc[n], i[n].clone())));
