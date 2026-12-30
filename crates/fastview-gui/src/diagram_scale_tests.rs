@@ -25,7 +25,7 @@ fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedS
                 egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
                     Pane::Vector => app.vector_page(ui, PaneId::VECTOR),
                     Pane::Frequency => app.frequency_page(ui, PaneId::FREQUENCY),
-                    _ => app.plane_ui(ui, PaneId::first(pane)),
+                    _ => app.plane_page(ui, PaneId::first(pane)),
                 });
             })
             .shapes;
@@ -127,7 +127,10 @@ fn the_plane_draws_its_grid_and_loci_in_whole_pixel_pens() {
 fn the_plane_layout_follows_the_display() {
     // The legend band: its swatch squares are 10 px at 100 %, with a 1 px black pen.
     let swatches = |dpi| {
-        let sh = shapes_at(Pane::Circle, dpi, flag_all);
+        let sh = shapes_at(Pane::Circle, dpi, |a| {
+            flag_all(a);
+            a.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+        });
         let sizes: Vec<(f32, f32)> = sh
             .iter()
             .filter_map(|c| match &c.shape {
@@ -262,21 +265,23 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
 
 /// The copied picture of each diagram (Ctrl+C on it), its pixels' hash per (display dpi, diagram, filled): the page's
 /// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
-/// flagged, a pair of each kind, the readouts on, the first visor placed. `FV_GOLDEN=1` prints the rows.
+/// flagged, a pair of each kind, the readouts on, the first visor placed; the planes without their names (new in 0.11.0,
+/// #532). The empty circle changed there: ohms alone where watts stood beside them. The filled differential at 96 dpi changed
+/// by one grey level on 8 pixels of its texts: its page is painted moved to quadrant I from the first pass on. `FV_GOLDEN=1` prints the rows.
 #[test]
 fn the_copied_pictures_are_unchanged() {
     const GOLDEN: &[(u32, usize, bool, u64)] = &[
         (96, 0, false, 8724991825277460438),
         (96, 0, true, 7775405942895369303),
-        (96, 1, false, 15772447035612941132),
+        (96, 1, false, 2314199872657860816),
         (96, 1, true, 13600092675142501120),
         (96, 2, false, 11317224928657620196),
-        (96, 2, true, 6651447215360514364),
+        (96, 2, true, 2647501126310485732),
         (96, 3, false, 14626065727903760117),
         (96, 3, true, 9412575528316233584),
         (158, 0, false, 1125056549686310697),
         (158, 0, true, 12452875890135298125),
-        (158, 1, false, 15466308554167348432),
+        (158, 1, false, 7416411915286340190),
         (158, 1, true, 209346435780350318),
         (158, 2, false, 8806022549479678957),
         (158, 2, true, 9385052263864564002),
@@ -289,6 +294,8 @@ fn the_copied_pictures_are_unchanged() {
             for filled in [false, true] {
                 crate::dpi::set(dpi);
                 let mut app = demo_app();
+                app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+                (app.insts[PaneId::CIRCLE].opts.circle_names, app.insts[PaneId::DIFFERENTIAL].opts.diff_names) = (false, false);
                 if filled {
                     flag_all(&mut app);
                     let names: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
@@ -380,11 +387,11 @@ fn the_zoom_command_reads_the_display_scale() {
     for (dpi, taken) in [(96, false), (DPI_165, true)] {
         crate::dpi::set(dpi);
         let mut app = demo_app();
-        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, gate: (584, 368), map: None, unzoomed: None };
+        let mut g = PlaneGeom { w: 600, h: 400, pan: (600, 400), max: [10.0, 10.0], char_max: 1.0, map: None, unzoomed: None };
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
         app.insts[PaneId::CIRCLE].geom = Some(g);
-        app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+        app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true));
         assert_eq!(app.insts[PaneId::CIRCLE].view.z > 1.0, taken, "dpi {dpi}");
         crate::dpi::set(96);
     }
@@ -425,6 +432,11 @@ fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
 /// The shipped «Ohm» block on the circle plane at `dpi`, zoomed to `z`, painted for three frames in a 1000 × 700 area (`events` on
 /// the last frame): the app and the last frame's shapes.
 fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<ClippedShape>) {
+    zoomed(dpi, z, events, |app, ui| app.plane_page(ui, PaneId::CIRCLE))
+}
+
+/// [`zoomed_circle`] painted by `paint`.
+fn zoomed(dpi: u32, z: f64, events: Vec<egui::Event>, paint: impl Fn(&mut App, &mut egui::Ui)) -> (App, Vec<ClippedShape>) {
     crate::dpi::set(dpi);
     let mut app = demo_app();
     app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
@@ -443,7 +455,7 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), events, modifiers, ..Default::default() };
         out = ctx
             .run(raw, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| paint(&mut app, ui));
             })
             .shapes;
     }
@@ -452,9 +464,9 @@ fn zoomed_circle(dpi: u32, z: f64, events: Vec<egui::Event>) -> (App, Vec<Clippe
 }
 
 /// How many shapes are the first characteristic's operate fill.
-fn char_fills(shapes: &[ClippedShape]) -> usize {
+fn char_fills(shapes: &[ClippedShape], alpha: u8) -> usize {
     let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
-    let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+    let fill = crate::theme::alpha(r, g, b, alpha);
     shapes
         .iter()
         .filter(|s| match &s.shape {
@@ -469,11 +481,19 @@ fn char_fills(shapes: &[ClippedShape]) -> usize {
 fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
     // The shipped Ω block at z = 5 reaches between 800 px and 800·1.65 px: at 100 % the painted view resets to z = 1 (and then draws the
     // characteristics at that zoom); at 165 % the zoom stays and the characteristics are still drawn (their limit is 800·k too).
-    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
-    let (b, b_shapes) = zoomed_circle(DPI_165, 5.0, vec![]);
+    let window = |dpi| {
+        zoomed(dpi, 5.0, vec![], |app, ui| {
+            app.plane_pane(ui, PaneId::CIRCLE);
+        })
+    };
+    let ((a, a_shapes), (b, b_shapes)) = (window(96), window(DPI_165));
     assert_eq!(a.insts[PaneId::CIRCLE].view.z, 1.0, "100 %: reset");
     assert_eq!(b.insts[PaneId::CIRCLE].view.z, 5.0, "165 %: kept");
-    assert!(char_fills(&a_shapes) > 0 && char_fills(&b_shapes) > 0, "{} / {} characteristic fills", char_fills(&a_shapes), char_fills(&b_shapes));
+    let fills = [&a_shapes, &b_shapes].map(|s| char_fills(s, crate::diagram::WINDOW_FILL_ALPHA));
+    assert!(fills.iter().all(|n| *n > 0), "{fills:?} characteristic fills");
+    // A page keeps the zoom at either scale, and draws them.
+    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
+    assert!(a.insts[PaneId::CIRCLE].view.z == 5.0 && char_fills(&a_shapes, crate::diagram::FILL_ALPHA) > 0);
 }
 
 #[test]
@@ -481,7 +501,9 @@ fn the_mouse_wheel_zoom_reads_the_display_scale() {
     // Ctrl + wheel up from z = 1.5 lands at 2.25: its extent is over 400 px but under 400·1.65 px: refused at 100 %, taken at 165 %.
     let wheel = |dpi| {
         let ev = event::wheel(1.0, egui::Modifiers::CTRL);
-        zoomed_circle(dpi, 1.5, vec![ev]).0.insts[PaneId::CIRCLE].view.z
+        zoomed(dpi, 1.5, vec![ev], |app, ui| {
+            app.plane_pane(ui, PaneId::CIRCLE);
+        }).0.insts[PaneId::CIRCLE].view.z
     };
     assert_eq!((wheel(96), wheel(DPI_165)), (1.5, 2.25));
 }
@@ -521,7 +543,7 @@ fn the_characteristics_stay_inside_the_grid_area() {
             let mut shapes = Vec::new();
             for t in 0..3 {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
-                shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes;
+                shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE)); }).shapes;
             }
             crate::dpi::set(96);
             let grid = grid_box(&shapes);
@@ -552,7 +574,7 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     let mut shapes = Vec::new();
     for t in 0..3 {
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
-        shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes;
+        shapes = ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE)); }).shapes;
     }
     let grid = grid_box(&shapes);
     let trace: Vec<_> = shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Path(p) if p.stroke.color == egui::epaint::ColorMode::Solid(Color32::from_rgb(1, 2, 3)))).collect();
@@ -594,7 +616,7 @@ fn plane_texts(app: &mut App, s: Option<f32>) -> Vec<String> {
     let mut shapes = Vec::new();
     for t in 0..3 {
         let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
-        shapes = with_print_scale(s, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+        shapes = with_print_scale(s, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE)); }).shapes);
     }
     shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.job.text.clone()) } else { None }).collect()
 }
@@ -672,7 +694,7 @@ fn a_deep_fitted_view_draws_a_circle_on_its_true_edge() {
         let mut shapes = Vec::new();
         for t in 0..3 {
             let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, egui::vec2(1000.0, 700.0))), time: Some(f64::from(t) * 0.05), ..Default::default() };
-            shapes = with_print_scale(print, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE)); }).shapes);
+            shapes = with_print_scale(print, None, || ctx.run(raw, |ctx| { egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| app.plane_page(ui, PaneId::CIRCLE)); }).shapes);
         }
         let grid = lines_box(&shapes, frame);
         assert!(grid.is_positive(), "{print:?}: the frame");
@@ -718,7 +740,7 @@ mod narrow_table {
                 .run(raw, |ctx| {
                     egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
                         Pane::Vector => app.vector_page(ui, PaneId::VECTOR),
-                        _ => app.plane_ui(ui, PaneId::first(pane)),
+                        _ => app.plane_page(ui, PaneId::first(pane)),
                     });
                 })
                 .shapes;
@@ -955,6 +977,7 @@ mod narrow_table {
             .enumerate()
             .map(|(i, name)| Locus {
                 name: name.to_string(),
+                label: name.to_string(),
                 unit: Shown::computed(if i < 3 { "V" } else { "A" }),
                 color: Color32::from_rgb(200, 30 * i as u8, 40),
                 power: false,

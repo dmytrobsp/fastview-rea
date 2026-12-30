@@ -151,11 +151,11 @@ fn the_windows_numbers_are_the_pages() {
                 d.computed.push(c);
             }
             d.computed.iter_mut().for_each(|c| c.on_freq = true);
-            app.diag_cmd(P, DiagCmd::FreqPeriods(periods), Pos2::ZERO);
-            app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics), Pos2::ZERO);
+            app.diag_cmd(P, DiagCmd::FreqPeriods(periods));
+            app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics));
             let mut r = rig(app, P, vec2(1500.0, 900.0), true);
             for values in [FreqValues::OfH1, FreqValues::OfRms, FreqValues::Absolute] {
-                r.app.diag_cmd(P, DiagCmd::FreqValues(values), Pos2::ZERO);
+                r.app.diag_cmd(P, DiagCmd::FreqValues(values));
                 let what = format!("{hz} Hz, {periods} periods, {values:?}");
                 let page = page_values(&mut r.app);
                 r.idle(1);
@@ -204,7 +204,7 @@ fn the_windows_numbers_are_the_pages() {
 fn the_harmonics_of_the_chosen_channel() {
     let _g = crate::i18n::isolate();
     let mut app = spectrum_app(&phasor_chans(2, 1), 60);
-    app.diag_cmd(P, DiagCmd::FreqPeriods(2), Pos2::ZERO);
+    app.diag_cmd(P, DiagCmd::FreqPeriods(2));
     let rows = |app: &App| {
         let r = app.freq_reading(P).unwrap();
         let t = harmonics_table(&r, &r.chans[0]);
@@ -213,14 +213,14 @@ fn the_harmonics_of_the_chosen_channel() {
     let (head, name, all) = rows(&app);
     assert_eq!((head.as_str(), name.as_str(), all.len()), ("", "IA Л-1", 11));
     assert_eq!(all[..5], ["0.0 | 0 Гц | 12.4 % | 0.476 А", "0.5 | 30 Гц | 0.0 % | 0.000 А", "1.0 | 60 Гц | 100.0 % | 3.840 А", "1.5 | 90 Гц | 0.0 % | 0.000 А", "2.0 | 120 Гц | 18.4 % | 0.707 А"]);
-    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfRms), Pos2::ZERO);
+    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfRms));
     let of_rms = rows(&app);
     assert_eq!((of_rms.0.as_str(), of_rms.2[2].as_str()), ("", "1.0 | 60 Гц | 97.0 % | 3.840 А"));
-    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::Absolute), Pos2::ZERO);
+    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::Absolute));
     let absolute = rows(&app);
     assert_eq!((absolute.0.as_str(), &absolute.2), ("% від RMS", &of_rms.2), "the norm stays");
-    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfH1), Pos2::ZERO);
-    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::Absolute), Pos2::ZERO);
+    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfH1));
+    app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::Absolute));
     assert_eq!((rows(&app).0.as_str(), rows(&app).2), ("% від H1", all));
     // The header has both the channel's name and the norm's.
     let mut r = rig(app, P, OWN, true);
@@ -242,8 +242,8 @@ fn the_harmonics_numbers_are_whole() {
         for dpi in [96u32, 158] {
             crate::dpi::set(dpi);
             let mut app = spectrum_app(&phasor_chans(3, 3), 50);
-            app.diag_cmd(P, DiagCmd::FreqPeriods(periods), Pos2::ZERO);
-            app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics), Pos2::ZERO);
+            app.diag_cmd(P, DiagCmd::FreqPeriods(periods));
+            app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics));
             let mut r = rig(app, P, OWN * crate::dpi::k(), true);
             let seen = r.has(want);
             crate::dpi::set(96);
@@ -432,8 +432,8 @@ fn the_texts_at_the_bars_never_touch() {
     // 24 channels in a window: the slider narrows the slots, the values stay level.
     for (channels, periods, harmonics, turned) in [(12, 1, 10, false), (3, 1, 10, false), (3, 3, 30, true), (3, 10, 100, true), (3, 20, 200, true), (3, 7, 3, false)] {
         for mut r in [window(channels, channels), docked(channels, channels)] {
-            r.app.diag_cmd(P, DiagCmd::FreqPeriods(periods), Pos2::ZERO);
-            r.app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics), Pos2::ZERO);
+            r.app.diag_cmd(P, DiagCmd::FreqPeriods(periods));
+            r.app.diag_cmd(P, DiagCmd::FreqHarmonics(harmonics));
             r.idle(1);
             let diagram = r.app.geo.pane_canvas[0].1;
             let mut ways = Vec::new();
@@ -578,7 +578,7 @@ fn without_a_record_or_a_channel() {
     };
     assert!(blank(&mut r));
     let mut r = window(2, 2);
-    r.app.diag_cmd(P, DiagCmd::ShowAll(false), Pos2::ZERO);
+    r.app.diag_cmd(P, DiagCmd::ShowAll(false));
     assert!(blank(&mut r));
 }
 

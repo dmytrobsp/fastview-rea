@@ -189,7 +189,7 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu
             let g = label(ctx, &[if row.name { Piece::Name(&text) } else { Piece::Words(&text) }], size, theme::TEXT);
             p.galley(pos2(x, cy - g.size().y / 2.0), g, theme::TEXT);
             if cut {
-                crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &row.text, false);
+                crate::tips::pointer_tip(ui, &resp, "", &row.text, false);
             }
             if resp.clicked() {
                 chosen = Some(row.cmd.clone());

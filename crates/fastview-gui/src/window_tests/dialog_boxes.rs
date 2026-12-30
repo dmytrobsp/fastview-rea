@@ -338,14 +338,16 @@ fn tab_into_an_edit_selects_its_text() {
 }
 
 /// A popup item chosen with Enter opens its dialog, which does not take
-/// that Enter as its own button (the circle menu's «Канали», «Створити»).
+/// that Enter as its own button (the circle's «Канали», «Створити пару…»).
 #[test]
 fn a_menu_enter_does_not_reach_the_dialog_it_opens() {
     let mut w = Win::new();
-    w.app.open_diag_menu(crate::app::PaneId::CIRCLE, diagram_ui::MenuKind::Full, Pos2::new(300.0, 500.0));
-    w.idle(1);
+    w.app.dispatch(app::Command::ActivatePane(crate::app::PaneId::CIRCLE));
+    w.idle(2);
+    let at = w.app.insts[crate::app::PaneId::CIRCLE].toolbar.expect("the circle").left_top() + Vec2::new(30.0, 20.0);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert!(w.app.diag.menu.is_some(), "the list open");
     w.key(egui::Key::ArrowDown);
-    w.key(egui::Key::ArrowRight);
     w.key(egui::Key::Enter);
     w.idle(2);
     assert!(w.app.diag.pair_dlg.is_some(), "the dialog stays open");

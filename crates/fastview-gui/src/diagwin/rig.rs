@@ -9,16 +9,18 @@ use eframe::egui::{Event, PointerButton};
 /// One diagram's window alone.
 pub struct Alone {
     pub pane: PaneId,
-    outside: bool,
+    pub outside: bool,
 }
 
 impl Frame for Alone {
     fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
         app.geo.pane_canvas.clear();
+        app.geo.pane_grid.clear();
         app.outside.drawing = self.outside.then_some(self.pane);
         egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| match self.pane.kind {
             crate::app::Pane::Frequency => app.frequency_pane(ui, self.pane),
-            _ => app.vector_pane(ui, self.pane),
+            crate::app::Pane::Vector => app.vector_pane(ui, self.pane),
+            _ => app.plane_pane(ui, self.pane),
         });
         app.diagram_popup(ctx);
         app.outside.drawing = None;

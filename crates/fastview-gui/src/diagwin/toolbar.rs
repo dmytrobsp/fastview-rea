@@ -61,7 +61,6 @@ pub(crate) enum Item<'a, A> {
     /// A room this wide on this display for the owner's own widget (`widgets::numfield`).
     Field(f32),
     /// What follows stands at the right end.
-    #[allow(dead_code)] // the planes' characteristics toggle
     Spring,
 }
 

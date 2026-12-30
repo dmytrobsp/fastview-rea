@@ -250,7 +250,7 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
         let at = p.text(pos2(x, cy), Align2::LEFT_CENTER, text, f, *color);
         if cut {
             let resp = ui.interact(at, id.with("of"), egui::Sense::hover());
-            crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", name, false);
+            crate::tips::pointer_tip(ui, &resp, "", name, false);
         }
     }
     for (col, (edge, room)) in t.cols.iter().zip(&c.numbers).filter(|(col, _)| !col.head.is_empty()) {
@@ -268,7 +268,7 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
         if cut {
             let cell = Rect::from_min_max(pos2(r.left(), top), pos2(c.names_end, top + look.row));
             let resp = ui.interact(cell, id.with(("name", first + k)), egui::Sense::hover());
-            crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &row.name, false);
+            crate::tips::pointer_tip(ui, &resp, "", &row.name, false);
         }
         for ((text, (edge, room)), col) in row.cells.iter().zip(&c.numbers).zip(&t.cols).filter(|((t, _), _)| !t.is_empty()) {
             p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, cut_in(ctx, text, &mono, *room).0, mono.clone(), if col.muted { theme::MUTED } else { theme::TEXT });

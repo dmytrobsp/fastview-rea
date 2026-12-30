@@ -239,10 +239,12 @@ pub mod testing {
     use super::*;
     use std::sync::{Mutex, MutexGuard};
 
-    /// What the next dialog answers once the test lets it (process-wide: only a test that holds `gate()`
-    /// may reach `pick`; the others get the cancel).
+    /// What the next dialog answers once the test lets it (process-wide: the test that holds `gate()` gets it, on its
+    /// thread; the dialogs of the others get the cancel).
     pub static ANSWER: Mutex<Option<std::sync::mpsc::Receiver<Picked>>> = Mutex::new(None);
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    /// The thread of the test that took the gate last.
+    static HOLDER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
 
     /// What a save dialog proposed: the folder, the file name, and the extension of the file type chosen in it.
     pub type Proposed = (Option<String>, String, String);
@@ -254,9 +256,16 @@ pub mod testing {
     /// Serialises the tests that use the gate; the next dialog waits for `send`.
     pub fn gate() -> (MutexGuard<'static, ()>, std::sync::mpsc::Sender<Picked>) {
         let g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        *HOLDER.lock().unwrap() = Some(std::thread::current().id());
         let (tx, rx) = channel();
         *ANSWER.lock().unwrap() = Some(rx);
         (g, tx)
+    }
+
+    /// The answer for a dialog asked for on this thread: the holder's.
+    pub fn take() -> Option<std::sync::mpsc::Receiver<Picked>> {
+        let mine = *HOLDER.lock().unwrap() == Some(std::thread::current().id());
+        mine.then(|| ANSWER.lock().unwrap().take()).flatten()
     }
 
     /// The answer to the next dialog of a test that holds the gate already.
@@ -283,7 +292,7 @@ impl App {
                 testing::PROPOSED.set(Some((dir.clone(), name.clone(), filters[*filter].1.clone())));
             }
             drop(job);
-            let rx = testing::ANSWER.lock().unwrap().take();
+            let rx = testing::take();
             // A timeout answers as a cancel: a test that blocks on the dialog fails on its assertions, it does not hang CI.
             Box::new(move || rx.and_then(|rx| rx.recv_timeout(std::time::Duration::from_secs(10)).ok()).flatten())
         };
@@ -326,6 +335,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("timed out: {what}");
+    }
+
+    /// The answer a test holds is for its own dialogs: one that another test, on its own thread, asks for meanwhile gets the
+    /// cancel and leaves it.
+    #[test]
+    fn a_dialog_of_another_test_leaves_the_answer() {
+        let task = || Job::Task(Box::new(|| true));
+        let (_guard, _tx) = testing::gate();
+        std::thread::scope(|s| {
+            s.spawn(|| App::new().pick(task(), |_, _, _| {}));
+        });
+        assert!(testing::ANSWER.lock().unwrap().is_some(), "taken by a dialog of a test that does not hold the gate");
+        App::new().pick(task(), |_, _, _| {});
+        assert!(testing::ANSWER.lock().unwrap().is_none(), "the holder's own takes it");
     }
 
     fn temp_dir(tag: &str) -> PathBuf {

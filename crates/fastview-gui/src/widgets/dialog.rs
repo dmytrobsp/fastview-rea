@@ -1094,7 +1094,7 @@ pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     if resp.hovered() {
         ui.painter().rect_filled(r, radius(), SUNKEN);
     }
-    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", &tr("btn-close"), false, 3.0);
+    crate::tips::pointer_tip_inset(ui, &resp, "", &tr("btn-close"), false, 3.0);
     // The glyph: a 1.5 pt cross in `muted`.
     let g = Rect::from_center_size(r.center(), Vec2::splat(crate::dpi::s(8.0)));
     let st = Stroke::new(1.5f32, MUTED);

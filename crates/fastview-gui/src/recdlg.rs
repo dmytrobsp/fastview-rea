@@ -2612,7 +2612,7 @@ mod tests {
         let mut app = App::new();
         app.add_doc(enc_doc(Encoding::Utf8));
         let (v, c): (PaneId, PaneId) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
-        app.diag_cmd(v, DiagCmd::ToggleChan(3), egui::Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(3));
         let (a, b) = (app.docs[0].osc.analog[3].id.clone(), app.docs[0].osc.analog[4].id.clone());
         app.choice_mut(c).unwrap().rx_pairs.push(ChanPair::new(a, b));
         app.apply_codepage(0, Encoding::Utf8);

@@ -2,28 +2,23 @@
 
 use super::*;
 
-/// A short tab group keeps its pane inside: the toolbar stops at the
-/// tab strip instead of growing over it (and the canvas with it); the
-/// vector diagram's, on top, and all under it too.
+/// A short tab group keeps its pane inside: the toolbar on top and all under it stop at the
+/// tab strip instead of growing over it.
 #[test]
 fn diagram_pane_toolbar_stays_above_the_tab_strip() {
     use egui::containers::panel::PanelState;
     for h in [860.0, 700.0, 560.0] {
         let ctx = egui::Context::default();
         let mut app = demo(&[]);
-        app.dispatch(app::Command::ActivatePane(PaneId::CIRCLE));
-        frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-        let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::CIRCLE].uid))).expect("the circle toolbar").rect;
-        let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
-        // Either it ends above the tabs or it is too short for a button.
-        assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");
-        app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
-        frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-        let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
-        let i = &app.insts[PaneId::VECTOR];
-        for (what, r) in [("toolbar", i.toolbar), ("content", i.content)] {
-            let r = r.expect("the vector diagram drawn");
-            assert!(r.bottom() <= tabs.top() + 0.5, "h {h}: the vector diagram's {what} {r:?} over tabs {tabs:?}");
+        for p in [PaneId::CIRCLE, PaneId::VECTOR] {
+            app.dispatch(app::Command::ActivatePane(p));
+            frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
+            let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
+            let i = &app.insts[p];
+            for (what, r) in [("toolbar", i.toolbar), ("content", i.content)] {
+                let r = r.expect("the diagram drawn");
+                assert!(r.bottom() <= tabs.top() + 0.5, "h {h}: {p:?}'s {what} {r:?} over tabs {tabs:?}");
+            }
         }
     }
 }

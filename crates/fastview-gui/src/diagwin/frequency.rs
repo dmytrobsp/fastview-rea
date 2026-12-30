@@ -325,7 +325,7 @@ impl App {
         self.diag_frame(ui, p, bar_rect, content, a.diagram);
         self.bar_act(&ctx, p, bar);
         for cmd in [set[0].map(DiagCmd::FreqPeriods), set[1].map(DiagCmd::FreqHarmonics)].into_iter().flatten() {
-            self.diag_cmd(p, cmd, Pos2::ZERO);
+            self.diag_cmd(p, cmd);
         }
         content
     }
@@ -380,7 +380,7 @@ fn charts(ui: &egui::Ui, id: egui::Id, area: Rect, look: &Look, r: &FreqReading,
             clicked = Some(k);
         }
         if cut {
-            crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &c.name, false);
+            crate::tips::pointer_tip(ui, &resp, "", &c.name, false);
         }
     }
     clicked

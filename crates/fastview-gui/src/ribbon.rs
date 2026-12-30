@@ -13,7 +13,7 @@ use crate::ribbon_items::{self as items, Act, Face, Group, Kind, Spec};
 use crate::tips;
 pub(crate) use crate::appmenu::{app_sub_id, AppSub};
 use eframe::egui::{self, Color32};
-pub(crate) use crate::widgets::face::{button_face, chevron, hot_small, toolbar_checked, FaceState};
+pub(crate) use crate::widgets::face::{button_face, chevron, FaceState};
 #[cfg(test)]
 pub(crate) use crate::widgets::face::face_colors;
 pub(crate) use crate::widgets::text::bold_id;

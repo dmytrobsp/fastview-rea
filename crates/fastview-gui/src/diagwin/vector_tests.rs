@@ -3,7 +3,6 @@
 use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{Command, CopyFocus};
-use crate::diagram_ui::MenuKind;
 use crate::docking::{Edge, Spot};
 use crate::popmenu::area_id;
 use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Harness};
@@ -165,7 +164,7 @@ fn the_list_of_a_pane_at_the_bottom_leaves_its_button_free() {
 #[test]
 fn a_list_goes_with_its_toolbar() {
     let mut r = window(OWN, 3, 3);
-    r.app.open_diag_menu(P, MenuKind::List(ListId::Channels), Pos2::ZERO);
+    r.app.open_diag_menu(P, ListId::Channels, Pos2::ZERO);
     r.idle(2);
     assert_eq!(r.open(), Some(ListId::Channels));
     let ctx = r.ctx.clone();

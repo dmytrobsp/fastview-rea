@@ -61,7 +61,7 @@ impl Default for DiagOpts {
             vec_show_values: true,
             vec_names: true,
             vec_angle_ref: None,
-            circle_readout: 0,
+            circle_readout: 2,
             circle_between_cursors: false,
             circle_show_reset: true,
             circle_names: true,
@@ -172,6 +172,16 @@ impl VisorChoice {
             VisorChoice::One(k) if shown(k) => ((at(k), d.aux_cursor), true),
             VisorChoice::Pair(a, b) if shown(a) && shown(b) => ((at(a), at(b)), true),
             _ => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
+        }
+    }
+
+    /// The visors (0, 1, 2) a plane reads as its first and second one in record `d`: the chosen pair, or В1 and В2 where
+    /// the record lacks one of it, as [`VisorChoice::cursors`] does.
+    pub fn pair(self, d: Option<&Doc>) -> (u8, u8) {
+        let shown = |k: u8| d.is_some_and(|d| d.v_shown.get(usize::from(k)).copied().unwrap_or(false));
+        match self {
+            VisorChoice::Pair(a, b) if shown(a) && shown(b) => (a, b),
+            _ => (0, 1),
         }
     }
 }
@@ -922,7 +932,7 @@ mod tests {
         // The copy: its own block, zoom, pan and readout.
         app.plane_mut(c).block_idx = b2;
         app.ensure_block_state(c);
-        app.opts_mut(c).circle_readout = 2;
+        app.opts_mut(c).circle_readout = 0;
         (app.insts[c].view.z, app.insts[c].view.ox) = (1.5, 2);
         frames(&mut app, &ctx, 3);
         let painted = |app: &App, p: PaneId| app.geo.pane_canvas.iter().any(|(q, _)| *q == p);
@@ -931,24 +941,16 @@ mod tests {
         assert_ne!(char_max(&app, PaneId::CIRCLE), char_max(&app, c), "each painted its own block's characteristics");
         let copy_state = |app: &App| (app.plane(c).block_idx, app.opts(c).circle_readout, app.insts[c].view.z, app.insts[c].view.ox, char_max(app, c));
         let mine = copy_state(&app);
-        assert_eq!((mine.0, mine.1, mine.2, mine.3), (b2, 2, 1.5, 2));
-        // Record A: the first diagram takes A's (none: «Немає», no readout); the copy keeps its own.
+        assert_eq!((mine.0, mine.1, mine.2, mine.3), (b2, 0, 1.5, 2));
+        // Record A: the first diagram takes A's (none: «Немає», the readout as it is without settings); the copy keeps its own.
         activate_record(&mut app, &ctx, 0);
-        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (0, 0));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (0, 2));
         assert_eq!(copy_state(&app), mine, "the copy's state stays across the switch");
         // Back to B: its block and readout again.
         activate_record(&mut app, &ctx, 1);
         assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.opts(PaneId::CIRCLE).circle_readout), (b1, 1));
         assert_eq!(copy_state(&app), mine);
         assert_eq!(app.insts[PaneId::CIRCLE].view.z, 1.0, "the first one's zoom is its own");
-        // Each paints with its own readout (both a values table now): the first one's off gives it the legend
-        // (a plane of another height), the copy keeps its table.
-        let h = |app: &App, p: PaneId| app.insts[p].geom.expect("painted").h;
-        let (h0, hc) = (h(&app, PaneId::CIRCLE), h(&app, c));
-        app.opts_mut(PaneId::CIRCLE).circle_readout = 0;
-        frames(&mut app, &ctx, 2);
-        assert_ne!(h(&app, PaneId::CIRCLE), h0, "the first one's legend");
-        assert_eq!(h(&app, c), hc, "the copy's table");
     }
 
     /// The names of the vector diagram `p` draws (its legend or table), painted alone.
@@ -985,14 +987,14 @@ mod tests {
         frames(&mut app, &ctx, 2);
         assert_eq!(vector_names(&mut app, v), Vec::<String>::new(), "the copy starts clean on B");
         // On B the copy chooses Ua and Ia.
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
-        app.diag_cmd(v, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
+        app.diag_cmd(v, DiagCmd::ToggleChan(3));
         assert_eq!(vector_names(&mut app, v), ["Ia", "Ua"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ua"], "the first one shows the record's own");
         // On A it starts clean too, and changes its choice there only.
         activate_record(&mut app, &ctx, 0);
         assert_eq!(vector_names(&mut app, v), Vec::<String>::new());
-        app.diag_cmd(v, DiagCmd::ToggleChan(2), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(2));
         assert_eq!(vector_names(&mut app, v), ["Uc"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ub"]);
         activate_record(&mut app, &ctx, 1);
@@ -1017,24 +1019,24 @@ mod tests {
         let names: Vec<String> = app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
         for &p in &copies {
             for cmd in [DiagCmd::ShowReset, DiagCmd::BetweenCursors, DiagCmd::Readout(1), DiagCmd::ShowValues, DiagCmd::DirectionOnly, DiagCmd::AngleRef(Some(names[0].clone())), DiagCmd::ShowAll(true), DiagCmd::ToggleChan(1), DiagCmd::ShowAll(false)] {
-                app.diag_cmd(p, cmd, Pos2::ZERO);
+                app.diag_cmd(p, cmd);
             }
             app.drop_channels(&[crate::app::ChanKey::Analog(2)], p);
         }
         let (c, f) = (copies[1], copies[2]);
         for p in [c, f] {
-            app.diag_cmd(p, DiagCmd::CreatePairs, Pos2::ZERO);
+            app.diag_cmd(p, DiagCmd::CreatePairs);
             let mut dlg = app.diag.pair_dlg.take().expect("pair dialog");
             dlg.pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[3].clone()));
             app.apply_pair_dialog(dlg);
-            app.diag_cmd(p, DiagCmd::TogglePair(0), Pos2::ZERO);
+            app.diag_cmd(p, DiagCmd::TogglePair(0));
             app.plane_mut(p).block_idx = 1;
             app.ensure_block_state(p);
             app.save_block(p);
         }
-        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute), Pos2::ZERO);
-        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2), Pos2::ZERO);
-        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute));
+        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2));
+        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7));
         assert_eq!((app.opts(copies[3]).freq_percent, app.opts(copies[3]).freq_periods), (false, 2), "the copy's own options");
         assert_eq!(app.choice_mut(c).unwrap().rx_pairs.len(), 1, "the copy's own pair");
         frames(&mut app, &ctx, 3);
@@ -1065,7 +1067,7 @@ mod tests {
         let page = |app: &mut App, i: usize| app.preview_canvas(&fonts, &job, i, false, [300, 424]).px;
         let same = page(&mut app, 3);
         // The copy's own choice changes its page; the first one's does not.
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         let own = page(&mut app, 3);
         assert_ne!(own, same, "the copy's page shows the copy's channels");
         app.docs[0].chans[1].on_vector = true;
@@ -1080,13 +1082,13 @@ mod tests {
         app.docs[0].chans[0].on_vector = true;
         let v = app.add_copy(Pane::Vector);
         // A new copy shows no channel: it is given the first one's.
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 300.0));
         app.geo.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
         let first = app.diagram_picture(PaneId::VECTOR).expect("the first one's picture").px;
         assert_eq!(app.diagram_picture(v).expect("the copy's picture").px, first, "the same state, the same picture");
-        app.diag_cmd(v, DiagCmd::ToggleChan(4), Pos2::ZERO);
-        app.diag_cmd(v, DiagCmd::DirectionOnly, Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(4));
+        app.diag_cmd(v, DiagCmd::DirectionOnly);
         let copy = app.diagram_picture(v).unwrap().px;
         assert_ne!(copy, first, "the copy's own channels and options");
         assert_eq!(app.diagram_picture(PaneId::VECTOR).unwrap().px, first, "the first one's unchanged");
@@ -1147,12 +1149,12 @@ mod tests {
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         let (u2, u3) = (app.insts[v2].uid, app.insts[v3].uid);
         // №2: on A the record's own channel (Uc), on B Ia and Ib, radians; №3: Ub on B.
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v2, DiagCmd::ToggleChan(4));
         app.opts_mut(v2).vec_radians = true;
-        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1));
         activate_record(&mut app, &ctx, 0);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(2), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(2));
         activate_record(&mut app, &ctx, 1);
         for d in app.docs.iter_mut() {
             d.set.modified = false;
@@ -1193,7 +1195,7 @@ mod tests {
         activate_record(&mut app, &ctx, 1);
         // The copy is made and used on B only.
         let v2 = app.add_copy(Pane::Vector);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         assert!(!app.insts[v2].chans.contains_key(&app.docs[0].serial), "never shown on A");
         for d in app.docs.iter_mut() {
             d.set.modified = false;
@@ -1220,7 +1222,7 @@ mod tests {
         frames(&mut app, &ctx, 2);
         let u3 = app.insts[c3].uid;
         app.opts_mut(c3).circle_readout = 2;
-        app.diag_cmd(c3, DiagCmd::CreatePairs, Pos2::ZERO);
+        app.diag_cmd(c3, DiagCmd::CreatePairs);
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c3));
         app.dock.pane_menu = Some((app.dock.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
         app.chrome.copy_focus = crate::app::CopyFocus::Diagram(c3);
@@ -1245,7 +1247,7 @@ mod tests {
         assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
-        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
+        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, list: crate::diagwin::ListId::Channels, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
         app.remove_diagram(c3);
         assert!(app.diag.menu.is_none());
     }
@@ -1286,25 +1288,16 @@ mod tests {
         assert_eq!(app.plane(PaneId::CIRCLE).block_idx, b, "kept by the refresh");
     }
 
-    /// #426: a diagram's grid keeps its own height when its number changes (its egui state is keyed by the diagram,
-    /// not its number).
+    /// #426: a diagram's grid keeps its rows' state when its number changes (it is keyed by the diagram, not its
+    /// number).
     #[test]
     fn a_renumbered_diagram_keeps_its_grid() {
-        use egui::containers::panel::PanelState;
         let ctx = egui::Context::default();
         let (mut app, c2) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let c3 = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
-        for (p, h) in [(c2, 90.0), (c3, 130.0)] {
-            let id = crate::views::char_grid_id(app.insts[p].uid);
-            let mut st = PanelState::load(&ctx, id).expect("its grid");
-            st.rect.max.y = st.rect.min.y + h;
-            ctx.data_mut(|d| d.insert_persisted(id, st));
-        }
-        frames(&mut app, &ctx, 2);
-        let grid = |app: &App, p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(&app, c2), grid(&app, c3)), (90.0, 130.0));
         // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c3).block_idx = b;
@@ -1337,7 +1330,6 @@ mod tests {
         app.remove_diagram(c2);
         frames(&mut app, &ctx, 2);
         assert_eq!(app.insts[c2].uid, u3);
-        assert_eq!(grid(&app, c2), 130.0, "the former №3's own height");
         assert_eq!(count(&mut app), collapsed, "its group still collapsed");
         assert_eq!(sel(&app, c2), selected, "its row still selected");
     }
@@ -1413,8 +1405,8 @@ mod tests {
         };
         let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(1), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(1));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4));
         let u3 = app.insts[v3].uid;
         app.close_diagram(&ctx, PaneId::VECTOR);
         app.close_diagram(&ctx, v2);
@@ -1427,7 +1419,7 @@ mod tests {
         let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let v2 = app.add_copy(Pane::Vector);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         let u1 = app.insts[PaneId::VECTOR].uid;
         app.docs[0].set.modified = false;
         app.close_diagram(&ctx, PaneId::VECTOR);
@@ -1445,8 +1437,8 @@ mod tests {
     fn the_channels_dialog_edits_number_one_after_a_renumber() {
         let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1));
         app.remove_diagram(PaneId::VECTOR);
         assert!(app.shown(PaneId::VECTOR).unwrap().analog(3));
         let d = app.active_doc_mut().unwrap();
@@ -1486,8 +1478,8 @@ mod tests {
         let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4));
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
         let dev = Device::printable(setup.oriented(A4_MM), setup.oriented_margins([5.0; 4]), 110.0);
@@ -1598,7 +1590,7 @@ mod tests {
         app.docs[0].chans[0].on_vector = true;
         app.opts_mut(PaneId::VECTOR).vec_show_values = true;
         let v = app.add_copy(Pane::Vector);
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
         app.insts[v].visor = VisorChoice::One(1);
         let texts = |app: &mut App, p: PaneId| -> usize {
             let ctx = egui::Context::default();
@@ -1611,29 +1603,24 @@ mod tests {
         assert_eq!(texts(&mut app, v), texts(&mut app, PaneId::VECTOR) + 2, "the copy's magnitude and angle cells");
     }
 
-    /// Review of #156, Important 1: only the first diagram writes the type's stored grid height; a copy's grid
-    /// keeps its own height under its own panel, and frames without a change save nothing.
+    /// The grid is as high as its panel: the height once saved for it, behind its splitter, is neither read nor written.
     #[test]
-    fn only_the_first_diagram_stores_the_grid_height() {
-        use egui::containers::panel::PanelState;
+    fn the_saved_height_of_the_grid_is_left_alone() {
         let key = "Circle Diagram\\Properties Height";
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         app.persist = true;
-        app.store.view.insert(key.into(), "200".into());
-        frames(&mut app, &ctx, 2);
-        // The copy's splitter dragged up: its grid 120 px.
-        let id = crate::views::char_grid_id(app.insts[c].uid);
-        let mut st = PanelState::load(&ctx, id).expect("the copy's grid");
-        st.rect.max.y = st.rect.min.y + 120.0;
-        ctx.data_mut(|d| d.insert_persisted(id, st));
-        frames(&mut app, &ctx, 1);
+        app.store.view.insert(key.into(), "90".into());
         let saves = crate::persist::SAVES.with(std::cell::Cell::get);
         frames(&mut app, &ctx, 3);
-        let grid = |p: PaneId| app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1.height().round();
-        assert_eq!((grid(PaneId::CIRCLE), grid(c)), (200.0, 120.0), "each its own height");
-        assert_eq!(app.store.view.get(key).map(String::as_str), Some("200"), "the first one's");
-        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved without a change");
+        for p in [PaneId::CIRCLE, c] {
+            let grid = app.geo.pane_grid.iter().find(|(q, _)| *q == p).expect("drawn").1;
+            assert!(grid.height() > 300.0, "{p:?}: {grid:?}");
+        }
+        assert_eq!(app.store.view.get(key).map(String::as_str), Some("90"));
+        assert_eq!(crate::persist::SAVES.with(std::cell::Cell::get), saves, "nothing saved");
+        assert!(app.persist);
     }
 
     /// Review of #156, Important 2: the refresh-all's channel rule reaches a copy's choice as it reaches the
@@ -1676,8 +1663,8 @@ mod tests {
         d.osc.analog[1].unit = "VA".into();
         d.chans[1].on_circle = true;
         let (v, c) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
-        app.diag_cmd(c, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
+        app.diag_cmd(c, DiagCmd::ToggleChan(1));
         assert!(app.shown(v).unwrap().analog(0) && app.shown(c).unwrap().analog(1));
         // The units change: Ua to one no vector diagram takes, the VA channel to W.
         let d = &mut app.docs[0];
@@ -1712,6 +1699,7 @@ mod tests {
     fn a_click_in_a_copys_grid_leaves_the_record_alone() {
         let ctx = egui::Context::default();
         let (mut app, c) = two_circles(&ctx);
+        app.diag.chars_shown = true;
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c).block_idx = b;
         app.ensure_block_state(c);

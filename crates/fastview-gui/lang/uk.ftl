@@ -942,23 +942,11 @@ kmenu-hide = Приховати коментар
 kmenu-edit-level = Змінити рівень
 
 # The diagram menus.
-diag-create = Створити
-
 diag-show-all = Показати всі
 
 diag-hide-all = Приховати всі
 
 diag-channels = Канали
-
-diag-show-reset = Відображати характеристики повернення
-
-diag-between = Діапазон між візирами
-
-diag-show-values = Показувати значення
-
-diag-show-reim = Показувати дійсну та уявну частини
-
-diag-show-polar = Показувати діюче значення та кут
 
 diag-reload = Перезавантажити бази характеристик
 
@@ -1015,13 +1003,32 @@ dw-h1 = H1
 dw-rms = RMS
 dw-harmonics = Гармоніки
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Налаштування каналів
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Значення: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = Між якими візирами будується траєкторія
+dw-plane-values-tip = Значення каналів біля візира { $visor } у таблиці
+dw-values-none = немає
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Не показувати
+dw-values-polar-row = Z, φ – діюче значення та кут
+dw-values-reim-row = R + jX – дійсна та уявна частини
+dw-between = Між візирами
+dw-between-tip = Лише ділянка траєкторії між візирами
+dw-reset = Повернення
+dw-reset-tip = Показувати й характеристики повернення
+dw-plane-names-tip = Назви каналів біля візира { $visor }
+dw-pair-rx = Створити пару R / X…
+dw-pair-diff = Створити пару Iдиф / Iгальм…
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Характеристики
+dw-chars-tip = Панель характеристик збоку від діаграми
+dw-chars-no-room = Для панелі характеристик замало місця: розширте діаграму
+dw-reload = Оновити
+# Under a plane: what a cell of its grid is worth («Клітинка 2 Ом · 25 Вт»).
+dw-cell = Клітинка { $value }
 
-dtool-reset = Відображати характеристики повернення
-
-dtool-reset-short = Характеристики повернення
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Збільшити масштаб
 
 dtool-zoom-out = Зменшити масштаб

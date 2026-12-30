@@ -2954,27 +2954,9 @@ mod tests {
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "a press in the outside window");
     }
 
-    /// Decision 7: a diagram's menu opened in an outside window is drawn in that window, not in the main one.
+    /// Decision 7: a diagram's list opened in an outside window is drawn in that window, not in the main one.
     #[test]
-    fn a_menu_opened_in_an_outside_window_is_drawn_there() {
-        let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::CIRCLE);
-        w.idle(2);
-        let canvas = w.canvas(PaneId::VECTOR, PaneId::CIRCLE);
-        let at = canvas.center();
-        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
-        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
-        w.child(vec![]);
-        let m = w.app.diag.menu.expect("the diagram's menu is open");
-        assert_eq!(m.pane, PaneId::CIRCLE);
-        let id = crate::popmenu::area_id("fv_diag_menu", m.pm.serial);
-        let child = w.stand_in(PaneId::VECTOR).1.clone();
-        assert!(child.memory(|mm| mm.area_rect(id)).is_some(), "in the outside window");
-        assert!(w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "not in the main window");
-        w.idle(2);
-        assert!(w.app.diag.menu.is_some(), "the main window's passes leave it open");
-        // A list of the new windows too.
+    fn a_list_opened_in_an_outside_window_is_drawn_there() {
         let mut w = W::new(true, true);
         w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
@@ -3078,33 +3060,21 @@ mod tests {
     }
 
     /// Important 4: a press and its release in one pass of an outside window (its input waits for the main
-    /// window's next frame): the diagram's menu opened by a right click or by its toolbar's button stays open
-    /// (the opening press is not a press outside the menu), and a property grid's row takes the press.
+    /// window's next frame): the list opened by a toolbar's button stays open (the opening press is not a press outside
+    /// it), and a property grid's row takes the press.
     #[test]
     fn a_click_in_one_outside_pass_is_not_lost() {
         let mut w = W::new(true, true);
         w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::CIRCLE);
-        w.idle(2);
         let both = |at: Pos2, b: egui::PointerButton| vec![event::button(at, b, true), event::button(at, b, false)];
-        // The canvas, a right click.
-        let at = w.canvas(PaneId::VECTOR, PaneId::CIRCLE).center();
-        w.child(vec![egui::Event::PointerMoved(at)]);
-        w.child(both(at, egui::PointerButton::Secondary));
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::CIRCLE), "the canvas's menu");
-        w.child(vec![event::key(egui::Key::Escape)]);
-        w.idle(1);
-        assert!(w.app.diag.menu.is_none());
         // A toolbar's first button (the channels' list).
-        let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
         w.app.panes.activate(PaneId::VECTOR);
         w.idle(2);
         w.open_list();
         w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
-        // A grid row (the circle diagram in front), right click: the pane's menu; a left click: the grid's focus.
+        // A grid row (the circle diagram in front), right click: nothing; a left click: the grid's focus.
+        w.app.diag.chars_shown = true;
         w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
         w.idle(2);
         let grid = w.app.outside.lists.iter().find(|l| l.head == Some(PaneId::VECTOR)).and_then(|l| l.grid.first().map(|g| g.1)).expect("the grid");
@@ -3112,9 +3082,7 @@ mod tests {
         w.child(vec![egui::Event::PointerMoved(row)]);
         w.child(both(row, egui::PointerButton::Secondary));
         w.child(vec![]);
-        assert!(w.app.dock.pane_menu.is_some(), "the grid row's pane menu");
-        w.child(vec![event::key(egui::Key::Escape)]);
-        w.idle(1);
+        assert!(w.app.dock.pane_menu.is_none() && w.app.diag.menu.is_none());
         w.app.chrome.copy_focus = CopyFocus::View;
         w.child(both(row, egui::PointerButton::Primary));
         assert_eq!(w.app.chrome.copy_focus, CopyFocus::Grid(PaneId::CIRCLE), "the grid row's press");
@@ -3354,49 +3322,40 @@ mod tests {
         assert_eq!(window_title(c1), format!("{} 2", crate::i18n::tr("pane-title-frequency")));
     }
 
-    /// A right click whose press and release share a pass while a diagram menu is open closes that menu and is
-    /// swallowed (as when they come in two passes), in the main window and in an outside window; a right click
-    /// and another press in one pass leave no menu either.
+    /// A right click whose press and release share a pass while a diagram's list is open closes it and opens nothing (as
+    /// when they come in two passes), in the main window and in an outside window; a click on the list's button and
+    /// another press in one pass leave no list either.
     #[test]
     fn a_one_pass_right_click_with_a_menu_open_closes_it() {
         let sec = egui::PointerButton::Secondary;
         let both = |at: Pos2| vec![egui::Event::PointerMoved(at), event::button(at, sec, true), event::button(at, sec, false)];
-        // The main window: the docked circle diagram.
-        let mut w = W::new(false, false);
-        w.app.panes.activate(PaneId::CIRCLE);
-        w.idle(2);
-        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("docked").1;
-        let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
-        w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true)]);
-        w.frame(vec![event::button(a, sec, false)]);
-        w.idle(1);
-        assert!(w.app.diag.menu.is_some(), "main window: open");
-        w.frame(both(b));
-        w.idle(2);
-        assert!(w.app.diag.menu.is_none(), "main window: the one-pass right click closes it");
-        w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
-        w.frame(vec![event::primary(b, false)]);
-        w.idle(1);
-        assert!(w.app.diag.menu.is_none(), "main window: press, release, press in one pass");
-        // An outside window.
-        let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::VECTOR);
-        w.app.panes.activate(PaneId::CIRCLE);
-        w.idle(2);
-        let canvas = w.canvas(PaneId::VECTOR, PaneId::CIRCLE);
-        let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
-        w.child(vec![egui::Event::PointerMoved(a)]);
-        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_some(), "outside: open (one pass)");
-        w.child(both(b));
-        w.child(vec![]);
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_none(), "outside: the one-pass right click closes it");
-        w.child(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
-        w.child(vec![event::primary(b, false)]);
-        w.child(vec![]);
-        assert!(w.app.diag.menu.is_none(), "outside: press, release, press in one pass");
+        let click = |at: Pos2| vec![egui::Event::PointerMoved(at), event::primary(at, true), event::primary(at, false)];
+        let button = |w: &W| w.app.insts[PaneId::CIRCLE].toolbar.expect("the circle diagram").left_top() + egui::vec2(30.0, 20.0);
+        for outside in [false, true] {
+            // The docked circle diagram, then in a window of its own group.
+            let mut w = W::new(outside, outside);
+            if outside {
+                w.double_click_caption(PaneId::VECTOR);
+            }
+            w.app.panes.activate(PaneId::CIRCLE);
+            w.idle(2);
+            let run = |w: &mut W, events: Vec<egui::Event>| if outside { w.child(events) } else { let _ = w.frame(events); };
+            let a = button(&w);
+            let b = a + egui::vec2(150.0, 300.0);
+            run(&mut w, click(a));
+            run(&mut w, vec![]);
+            assert!(w.app.open_list(PaneId::CIRCLE).is_some(), "outside {outside}: open");
+            run(&mut w, both(b));
+            run(&mut w, vec![]);
+            w.idle(2);
+            assert!(w.app.diag.menu.is_none() && w.app.dock.pane_menu.is_none(), "outside {outside}: the one-pass right click closes it");
+            let mut events = click(a);
+            events.push(event::primary(b, true));
+            run(&mut w, events);
+            run(&mut w, vec![event::primary(b, false)]);
+            run(&mut w, vec![]);
+            assert!(w.app.diag.menu.is_none(), "outside {outside}: press, release, press in one pass");
+        }
     }
 
     /// The trace switch is off when unset, empty or `0`.
@@ -3436,25 +3395,24 @@ mod tests {
         assert_eq!(w.app.dock.docks[PaneId::VECTOR].float_rect.map(|r| r.size()), size, "no growth pass after pass");
     }
 
-    /// A diagram menu open in the main window does not stop a one-pass right click in an outside window: the
-    /// menu moves there, as with two passes.
+    /// A diagram's list open in the main window does not stop a one-pass click on an outside window's toolbar: the list
+    /// opens there, as with two passes.
     #[test]
-    fn a_one_pass_right_click_outside_with_a_menu_open_in_the_main_window() {
-        let sec = egui::PointerButton::Secondary;
+    fn a_one_pass_click_outside_with_a_list_open_in_the_main_window() {
         let mut w = W::new(true, true);
         w.app.dock.docks.float_tab(PaneId::DIFFERENTIAL, PaneId::VECTOR, PaneId::VECTOR, Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(500.0, 500.0)));
         w.app.dock.docks[PaneId::DIFFERENTIAL].place = Place::Outside;
         w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the docked circle diagram").1;
-        let m = main.center();
-        w.frame(vec![egui::Event::PointerMoved(m), event::button(m, sec, true)]);
-        w.frame(vec![event::button(m, sec, false)]);
+        let pri = egui::PointerButton::Primary;
+        let m = w.app.insts[PaneId::CIRCLE].toolbar.expect("the docked circle diagram").left_top() + egui::vec2(30.0, 20.0);
+        w.frame(vec![egui::Event::PointerMoved(m), event::button(m, pri, true)]);
+        w.frame(vec![event::button(m, pri, false)]);
         w.idle(1);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::CIRCLE), "open in the main window");
-        let a = w.canvas(PaneId::DIFFERENTIAL, PaneId::DIFFERENTIAL).center();
+        let a = w.app.insts[PaneId::DIFFERENTIAL].toolbar.expect("outside").left_top() + egui::vec2(30.0, 20.0);
         w.child_of(PaneId::DIFFERENTIAL, vec![egui::Event::PointerMoved(a)]);
-        w.child_of(PaneId::DIFFERENTIAL, vec![event::button(a, sec, true), event::button(a, sec, false)]);
+        w.child_of(PaneId::DIFFERENTIAL, vec![event::button(a, pri, true), event::button(a, pri, false)]);
         w.child_of(PaneId::DIFFERENTIAL, vec![]);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::DIFFERENTIAL), "moved to the outside window");
     }

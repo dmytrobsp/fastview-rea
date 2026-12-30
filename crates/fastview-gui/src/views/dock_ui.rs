@@ -403,7 +403,7 @@ impl App {
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
                     // A cut name: the full one is the tooltip.
                     if fitted.as_ref().is_some_and(|f| f.cut) {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &name, false);
+                        crate::tips::pointer_tip(ui, &r, "", &name, false);
                     }
                     tabs.push((p, r.rect));
                     // A press (or a drag) brings the tab to the front.
@@ -530,65 +530,61 @@ impl App {
             let inner = egui::Rect::from_min_max(r.min + egui::vec2(frame, frame), r.max - egui::vec2(frame, 1.0 + short));
             pnt.rect_filled(egui::Rect::from_min_max(inner.left_bottom(), egui::pos2(inner.right(), inner.bottom() + short)), 0.0, egui::Color32::WHITE);
             let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
-            let menu = self.pane_window(&mut child, p);
+            self.pane_window(&mut child, p);
             ui.advance_cursor_after_rect(r);
-            self.grid_pane_menu(ui.ctx(), v, p, menu);
             return;
         }
-        let menu = self.pane_window(ui, p);
-        self.grid_pane_menu(ui.ctx(), v, p, menu);
-    }
-
-    /// A right-click on a property grid (`at`): its pane's menu there, as
-    /// on the caption («Плаваюче / Закріплене / …» over «Тип блоку»).
-    fn grid_pane_menu(&mut self, ctx: &egui::Context, v: &DockView, p: PaneId, at: Option<egui::Pos2>) {
-        if let Some(at) = at {
-            let next = self.dock.tab_order.iter().copied().find(|&q| q != p && v.mask.contains(&q));
-            let pass = ctx.cumulative_pass_nr();
-            if crate::popmenu::click_ends_pass(ctx) {
-                self.dock.pane_menu = Some((v.unit, p, next, crate::popmenu::PopMenu::new(pass, at).opened_in(pass)));
-            }
-        }
+        self.pane_window(ui, p);
     }
 
     /// The pane's window under its caption, by its diagram's type.
-    /// Returns where its property grid was right-clicked.
-    fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
+    fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
         match p.kind {
-            Pane::Vector | Pane::Frequency => {
-                self.sheet_window(ui, p);
-                None
-            }
-            Pane::Circle | Pane::Differential => self.plane_window(ui, p),
+            Pane::Vector => self.framed_window(ui, p, App::vector_pane),
+            Pane::Circle | Pane::Differential => self.framed_window(ui, p, App::plane_pane),
+            Pane::Frequency => self.framed_window(ui, p, App::frequency_pane),
         }
     }
 
-    /// The window of a vector or a frequency diagram ([`App::vector_pane`], [`App::frequency_pane`]) in its border; an
-    /// outside window has the system's, and a line under its title bar.
-    fn sheet_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+    /// A diagram's window in its border, drawn by `pane` ([`App::vector_pane`] and its like); an
+    /// outside window has the system's, and a line under its title bar. Channels are dropped anywhere under its toolbar,
+    /// but on the differential diagram, which has pairs alone.
+    fn framed_window(&mut self, ui: &mut egui::Ui, p: PaneId, pane: fn(&mut App, &mut egui::Ui, PaneId) -> egui::Rect) {
         let outer = ui.available_rect_before_wrap();
         let sides = self.outside.drawing.is_none();
         let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
-        let content = if p.kind == Pane::Frequency { self.frequency_pane(&mut child, p) } else { self.vector_pane(&mut child, p) };
+        let content = pane(self, &mut child, p);
         ui.advance_cursor_after_rect(outer);
-        self.pane_drop(ui, content, p);
+        if p.kind != Pane::Differential {
+            self.pane_drop(ui, content, p);
+        }
         window_border(ui, outer, [true, sides, sides, sides]);
     }
 
-    /// A circle or differential diagram's window: the toolbar on the right, the property grid and the plane. Returns
-    /// where the grid was right-clicked.
-    fn plane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
-        self.pane_toolbar(ui, p);
-        // The circle window (grid and diagram) is the drop
-        // target, not the toolbar of the pane around it.
-        let window = ui.available_rect_before_wrap();
-        let grid_menu = self.char_ui(ui, p);
-        // The differential diagram has no drop target.
-        if p.kind == Pane::Circle {
-            self.pane_drop(ui, window, p);
-        }
-        grid_menu
+    /// The property grid of plane `p` in `r`. The pane it comes with ([`App::char_ui`]) has a plane under the grid behind a
+    /// splitter: it gets `r` with the grid as high as leaves the splitter alone, which is then painted over and taken out
+    /// of reach. The grid's height saved for that pane is neither read nor written; a right click on it does nothing.
+    pub(crate) fn char_window(&mut self, ui: &mut egui::Ui, r: egui::Rect, p: PaneId) {
+        let foot = 2.0 + crate::dpi::s(5.0);
+        let grid = r.with_max_y(r.bottom() - foot);
+        let key = format!("{}\\Properties Height", if p.kind == Pane::Differential { "Diff Diagram" } else { "Circle Diagram" });
+        let stored = self.store.view.insert(key.clone(), grid.height().to_string());
+        let id = crate::widgets::property_grid::grid_id(self.insts[p].uid);
+        ui.data_mut(|d| d.insert_persisted(id, egui::containers::panel::PanelState { rect: grid }));
+        let (persist, canvases) = (std::mem::take(&mut self.persist), self.geo.pane_canvas.len());
+        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(r).layout(egui::Layout::top_down(egui::Align::Min)));
+        let _ = self.char_ui(&mut child, p);
+        self.persist = persist;
+        match stored {
+            Some(h) => self.store.view.insert(key, h),
+            None => self.store.view.remove(&key),
+        };
+        // The place it leaves for a plane is none.
+        self.geo.pane_canvas.truncate(canvases);
+        let splitter = r.with_min_y(grid.bottom());
+        ui.painter().rect_filled(splitter, 0.0, crate::theme::WINDOW);
+        ui.interact(splitter.with_min_y(splitter.top() - ui.style().interaction.resize_grab_radius_side), id.with("splitter"), egui::Sense::click_and_drag());
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
@@ -1026,7 +1022,7 @@ impl App {
                     }
                     // A cut name: the full one is the tooltip.
                     if seen && fitted.cut {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
+                        crate::tips::pointer_tip(ui, &r, "", &title, false);
                     }
                     // The strip acts on the press, not the release.
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -1930,7 +1926,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
     // Plain tips under the pointer («Close» / «Auto Hide»).
-    crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
+    crate::tips::pointer_tip(ui, &close, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
         // The pin: upright while docked, on its side while auto-hidden.
@@ -1947,7 +1943,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
             pt.px_vline(c.x, (c.y + s(1.0))..=(c.y + s(4.0)), st);
         }
         let tip = tr(if auto_hide { "pane-tip-dock" } else { "pane-tip-autohide" });
-        crate::tips::pointer_tip(ui, &pin, crate::tips::TipImage::None, "", &tip, false);
+        crate::tips::pointer_tip(ui, &pin, "", &tip, false);
         act.pin = pin.clicked();
     }
     act

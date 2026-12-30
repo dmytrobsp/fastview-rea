@@ -940,23 +940,11 @@ kmenu-hide = Hide the comment
 kmenu-edit-level = Edit the level
 
 # The diagram menus.
-diag-create = Create
-
 diag-show-all = Show all
 
 diag-hide-all = Hide all
 
 diag-channels = Channels
-
-diag-show-reset = Show the reset characteristics
-
-diag-between = Range between the visors
-
-diag-show-values = Show values
-
-diag-show-reim = Show the real and imaginary parts
-
-diag-show-polar = Show the RMS value and the angle
 
 diag-reload = Reload the characteristic databases
 
@@ -1013,13 +1001,32 @@ dw-h1 = H1
 dw-rms = RMS
 dw-harmonics = Harmonics
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Channel setup
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Values: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = The visors the trajectory runs between
+dw-plane-values-tip = The channels' values at visor { $visor } in the table
+dw-values-none = none
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Do not show
+dw-values-polar-row = Z, φ – RMS value and angle
+dw-values-reim-row = R + jX – real and imaginary parts
+dw-between = Between visors
+dw-between-tip = Only the part of the trajectory between the visors
+dw-reset = Reset
+dw-reset-tip = Show the reset characteristics too
+dw-plane-names-tip = The channels' names at visor { $visor }
+dw-pair-rx = Create an R / X pair…
+dw-pair-diff = Create an Idiff / Ires pair…
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Characteristics
+dw-chars-tip = The characteristics' panel beside the diagram
+dw-chars-no-room = No room for the characteristics' panel: make the diagram wider
+dw-reload = Reload
+# Under a plane: what a cell of its grid is worth («Cell 2 Ohm · 25 W»).
+dw-cell = Cell { $value }
 
-dtool-reset = Show the reset characteristics
-
-dtool-reset-short = Reset characteristics
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Zoom in
 
 dtool-zoom-out = Zoom out
