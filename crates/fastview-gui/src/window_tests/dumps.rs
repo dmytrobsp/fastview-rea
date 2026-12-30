@@ -970,7 +970,8 @@ fn plane_window_dump() {
 }
 
 /// `FV_NAMES_DUMP=<folder>`: the diagrams without their values (#586), at 100 % and 165 %: `<state>-<pct>.png`, each the
-/// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names.
+/// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names;
+/// `…-primary` with primary voltages.
 /// `FV_NAMES_ONLY=<text>`: the states with that in their name; `FV_WINDOW_LANG` the language.
 #[test]
 fn names_list_dump() {
@@ -986,7 +987,7 @@ fn names_list_dump() {
     let (own, right, bottom) = (None, Some(Edge::Right), Some(Edge::Bottom));
     /// A state: its name, the diagram, where it is docked, its size, how many channels, «Назви».
     type State = (&'static str, PaneId, Option<Edge>, (f32, f32), usize, bool);
-    let states: [State; 22] = [
+    let states: [State; 24] = [
         ("vector-6-window-names", v, own, (740.0, 820.0), 3, true),
         ("vector-6-window", v, own, (740.0, 820.0), 3, false),
         ("vector-6-docked-names", v, right, (360.0, 610.0), 3, true),
@@ -999,6 +1000,8 @@ fn names_list_dump() {
         ("vector-20-docked", v, right, (360.0, 610.0), 10, false),
         ("vector-20-docked-half", v, right, (360.0, 390.0), 10, false),
         ("vector-20-bottom", v, bottom, (1060.0, 270.0), 10, false),
+        ("vector-20-docked-primary", v, right, (360.0, 690.0), 10, false),
+        ("vector-6-window-primary", v, own, (740.0, 820.0), 3, false),
         ("vector-20-narrow-names", v, right, (205.0, 440.0), 10, true),
         ("circle-3-window-names", c, own, (1080.0, 680.0), 3, true),
         ("circle-3-window", c, own, (1080.0, 680.0), 3, false),
@@ -1016,6 +1019,10 @@ fn names_list_dump() {
             dpi::set(dpi);
             let mut app = if p == v { testkit::phasor_app(&testkit::phasor_chans(n, n)) } else { testkit::plane_app(PlaneChans { ohms: n, powers: 0, pairs: n }) };
             app.track_settings();
+            // The voltages of a 110 kV line.
+            if name.ends_with("-primary") {
+                app.docs[0].analysis.phasors.iter_mut().skip(n).flatten().for_each(|z| *z *= 1100.0);
+            }
             if let Some(edge) = edge {
                 app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
             }
