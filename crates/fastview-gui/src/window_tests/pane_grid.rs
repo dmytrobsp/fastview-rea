@@ -517,6 +517,60 @@ fn an_edit_is_committed_when_the_panel_vanishes() {
     }
 }
 
+/// A record becomes the active one without a press in the window (another program hands a file over) while a parameter's
+/// edit is open: the edit is the other record's. It is committed there, and Esc or Enter then changes nothing here.
+#[test]
+fn an_open_edit_stays_with_its_record() {
+    // The key comes some passes after the new record, or in the very pass that has it.
+    for (end, late) in [(egui::Key::Escape, true), (egui::Key::Escape, false), (egui::Key::Enter, true), (egui::Key::Enter, false)] {
+        for typed in [true, false] {
+            let mut w = circle(0);
+            w.app.dispatch(app::Command::Demo);
+            let b = full_block();
+            let p0 = w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone();
+            for (doc, value) in [(0, "10.0"), (1, "55")] {
+                w.app.dispatch(app::Command::ActivateDoc(doc));
+                w.idle(3);
+                w.app.plane_mut(C).block_idx = b;
+                w.app.ensure_block_state(C);
+                w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings.insert(p0.clone(), value.into());
+                w.app.save_block(C);
+                w.idle(2);
+            }
+            w.app.dispatch(app::Command::ActivateDoc(0));
+            w.idle(3);
+            let uid = w.app.insts[C].uid;
+            w.ctx.data_mut(|d| d.insert_temp(open_id(uid, b, 0), true));
+            w.idle(3);
+            let value = |w: &Win| w.app.plane(C).chars[&(b, 0)].settings[&p0].clone();
+            assert_eq!(value(&w), "10.0");
+            let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+            w.press(Primary, at, at);
+            if typed {
+                w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+                w.run(vec![egui::Event::Text("7".into())]);
+            }
+            for d in &mut w.app.docs {
+                d.set.modified = false;
+            }
+            let second = w.app.docs[1].set.tree.clone();
+            w.app.dispatch(app::Command::ActivateDoc(1));
+            w.idle(if late { 2 } else { 0 });
+            w.key(end);
+            w.idle(2);
+            let what = format!("{end:?}, late {late}, typed {typed}");
+            assert_eq!(value(&w), "55", "{what}");
+            assert!(w.app.docs[1].set.tree == second && !w.app.docs[1].set.modified, "{what}: the second record is not touched");
+            // Esc in that very pass still is the first record's: it puts its text back.
+            let kept = typed && (late || end == egui::Key::Enter);
+            assert_eq!(w.app.docs[0].set.modified, kept, "{what}");
+            w.app.dispatch(app::Command::ActivateDoc(0));
+            w.idle(3);
+            assert_eq!(value(&w), if kept { "7" } else { "10.0" }, "{what}");
+        }
+    }
+}
+
 /// The list of the blocks closes with the panel that vanishes, and is closed when the panel is back.
 #[test]
 fn the_blocks_list_closes_with_the_panel() {

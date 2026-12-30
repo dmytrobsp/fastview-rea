@@ -146,6 +146,8 @@ pub(crate) struct PropertyGrid {
     /// It closed in this pass, not by a press outside it.
     list_done: bool,
     look: GridLook,
+    /// Whose values the rows show (a record's serial): an edit is that one's alone.
+    owner: Option<u64>,
     /// The selected row as the pass began, and the one this pass selects.
     selected: egui::Id,
     select: Option<egui::Id>,
@@ -157,8 +159,9 @@ pub(crate) struct PropertyGrid {
 }
 
 impl PropertyGrid {
+    /// `owner`: whose values the rows show, a number of the caller's; the same row of another owner is another edit.
     /// `list`: the drop-down's list is open, as the last pass left it (the owner keeps it, so that it can close it).
-    pub(crate) fn begin(ui: &egui::Ui, key: u64, look: GridLook, list: bool) -> PropertyGrid {
+    pub(crate) fn begin(ui: &egui::Ui, key: u64, look: GridLook, owner: Option<u64>, list: bool) -> PropertyGrid {
         let gid = grid_id(key);
         let sel_id = gid.with("fv_grid_sel");
         let focus_id = gid.with("fv_grid_focus");
@@ -172,6 +175,7 @@ impl PropertyGrid {
             list,
             list_done: false,
             look,
+            owner,
             // At first the choice row.
             selected: ui.data(|d| d.get_temp(sel_id)).unwrap_or(sel_id.with("type")),
             select: None,
@@ -333,8 +337,8 @@ impl PropertyGrid {
             tip(ui, &resp, name);
         }
         let Some(text) = text else { return false };
-        // The same row of another set is another edit.
-        let edit = key.with(("edit", set));
+        // The same row of another set or of another owner is another edit.
+        let edit = key.with(("edit", self.owner, set));
         let on = ui.memory(|m| m.has_focus(edit));
         ui.painter().rect(field.shrink(0.5), s(4.0), if on { theme::WINDOW } else { theme::SUNKEN }, Stroke::new(1.0f32, if on { theme::ACCENT } else { theme::BORDER }));
         // The edit fills its field, on a child that leaves the row's allocation alone.

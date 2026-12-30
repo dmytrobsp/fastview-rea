@@ -36,7 +36,7 @@ pub(crate) fn split(content: Rect) -> (Rect, Option<Rect>) {
 /// An edit open in a plane's grid: whose parameter it is, and its text before.
 #[derive(Clone, Debug, PartialEq)]
 pub struct OpenEdit {
-    /// The record then active (its serial): another one has parameters of its own.
+    /// The record its value is of ([`crate::diaginst::PlaneChars::bound`]): another one has parameters of its own.
     doc: Option<u64>,
     block: usize,
     characteristic: usize,
@@ -111,7 +111,7 @@ impl App {
     /// The property grid of plane `p`: the block's drop-down, then the characteristics and their parameters.
     fn chars_grid(&mut self, ui: &mut egui::Ui, p: PaneId, area: Rect, at: &Parts, sizes: GridLook) {
         // The rows' state by the diagram's own grid: a renumbered diagram keeps it (#426).
-        let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes, self.insts[p].block_list.is_some());
+        let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes, self.plane(p).bound, self.insts[p].block_list.is_some());
         let prev = self.plane(p).block_idx;
         let names: Vec<String> = self.plane(p).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let clicked = grid.choice(ui, at.block, &tr("pane-block-type"), Choice { names: &names, current: prev, text: &mut self.plane_mut(p).block_text });
@@ -183,7 +183,7 @@ impl App {
             }
             None => {}
         }
-        let doc = self.active_doc().map(|d| d.serial);
+        let doc = self.plane(p).bound;
         let open = grid.open_edit(ui).and_then(|(ci, row, before)| {
             let param = groups.iter().find(|g| g.0 == ci)?.2.get(row)?.clone();
             Some(OpenEdit { doc, block: b, characteristic: ci, param, before })
@@ -192,7 +192,7 @@ impl App {
         grid.end(ui, area);
         // (A copy's grid is its own: no record is touched, #156.)
         if touched && p.n == 0 {
-            if let Some(d) = self.active_doc_mut() {
+            if let Some(d) = self.block_doc_mut(p) {
                 d.set.modified = true;
             }
         }
@@ -217,22 +217,34 @@ impl App {
     /// block's list closes, and its edit is committed, as when the focus leaves it: else its text would show later with
     /// the zone of the old one.
     pub(crate) fn leave_undrawn_chars(&mut self, ctx: &egui::Context) {
-        let doc = self.active_doc().map(|d| d.serial);
         for p in self.plane_panes() {
             if std::mem::take(&mut self.insts[p].chars_drawn) {
                 continue;
             }
             self.insts[p].block_list = None;
-            let Some(e) = self.insts[p].char_edit.take().filter(|e| e.doc == doc) else { continue };
-            let c = self.plane(p);
-            let now = c.chars.get(&(e.block, e.characteristic)).and_then(|s| s.settings.get(&e.param));
-            if c.block_idx == e.block && now.is_some_and(|t| *t != e.before) {
+            if self.take_changed_edit(p) {
                 self.recompute_block(p);
                 self.save_block(p);
                 // The plane was drawn in this pass with the old zone.
                 ctx.request_repaint();
             }
         }
+    }
+
+    /// The values of record `next` (its serial) are about to take the place of another's in plane `p`: an edit still open
+    /// there is committed into its own record first. (A record can become the active one without a press in the window.)
+    pub(crate) fn keep_edit_before(&mut self, p: PaneId, next: u64) {
+        if self.plane(p).bound != Some(next) && self.take_changed_edit(p) {
+            self.save_block(p);
+        }
+    }
+
+    /// Takes the open edit of plane `p`: whether its text has changed, with its block still there.
+    fn take_changed_edit(&mut self, p: PaneId) -> bool {
+        let Some(e) = self.insts[p].char_edit.take() else { return false };
+        let c = self.plane(p);
+        let now = c.chars.get(&(e.block, e.characteristic)).and_then(|s| s.settings.get(&e.param));
+        e.doc == c.bound && c.block_idx == e.block && now.is_some_and(|t| *t != e.before)
     }
 
     /// The list of the blocks under the drop-down at `button`, while it is open: the block picked in it.
