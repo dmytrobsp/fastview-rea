@@ -114,7 +114,7 @@ tip-save-desc = Зберегти набір параметрів осцилог�
 tip-save-as-title = Зберегти як… (Ctrl+Shift+S)
 
 # Tooltip sentence: Save as (Ctrl+Shift+S).
-tip-save-as-desc = Створити нову осцилограму разом з її набором параметрів .set.
+tip-save-as-desc = Створити нову осцилограму: розрахункові та вставлені канали стають її власними, решта записується в набір параметрів .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Векторна діаграма

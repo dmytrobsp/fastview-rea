@@ -8,7 +8,7 @@ use fvb_core::recset::SetTree;
 use std::path::{Path, PathBuf};
 
 /// A record of `n` samples at `rate`: two analog channels and a discrete one, their names ending with `tag`.
-fn record(dir: &Path, stem: &str, rate: u32, n: u32, tag: &str) -> PathBuf {
+pub(super) fn record(dir: &Path, stem: &str, rate: u32, n: u32, tag: &str) -> PathBuf {
     let mut cfg = format!("S,D,1999\n3,2A,1D\n1,U{tag},A,,V,1,0,0,-32768,32767,1,1,S\n2,I{tag},A,,A,1,0,0,-32768,32767,1,1,S\n1,D{tag},,,0\n50\n1\n");
     cfg += &format!("{rate},{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
     let dat: String = (0..n).map(|k| format!("{},{},{},{},{}\n", k + 1, k * (1_000_000 / rate), k, 1000 - k as i32, u8::from(k > n / 2))).collect();
@@ -52,7 +52,7 @@ pub(super) fn set(dir: &Path, stem: &str) -> SetTree {
 
 /// The record `own` (1000 Hz, 400 samples) with every channel of a record at 2000 Hz pasted, that begins `earlier`
 /// seconds before it; the document 0.
-fn pasted(dir: &Path, earlier: f64) -> App {
+pub(super) fn pasted(dir: &Path, earlier: f64) -> App {
     let mut app = new_app();
     open(&mut app, &record(dir, "own", 1000, 400, "1"));
     open(&mut app, &record(dir, "other", 2000, 800, "2"));

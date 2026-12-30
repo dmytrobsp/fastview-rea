@@ -24,6 +24,31 @@ pub enum CommentKind {
     Kept(Box<fvb_core::recset::CommentRec>),
 }
 
+/// A review element's own number, given once and not saved: a copy of the element has it too. It says which one this is,
+/// not what it is like, so elements are equal whatever their numbers.
+#[derive(Debug, Clone, Copy)]
+pub struct MarkId(u64);
+
+impl Default for MarkId {
+    fn default() -> MarkId {
+        static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        MarkId(NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed))
+    }
+}
+
+impl PartialEq for MarkId {
+    fn eq(&self, _: &MarkId) -> bool {
+        true
+    }
+}
+
+impl MarkId {
+    /// Whether both are of one element.
+    pub fn same(self, other: MarkId) -> bool {
+        self.0 == other.0
+    }
+}
+
 /// One review element.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Comment {
@@ -33,6 +58,7 @@ pub struct Comment {
     pub locked: bool,
     /// «Приховати коментар» (`kmenu-hide`): the text is hidden, the mark stays.
     pub hidden: bool,
+    pub id: MarkId,
 }
 
 /// Drag parts: 1 the "to" end while creating, 2 the moment /
@@ -53,7 +79,7 @@ const TEXT: Color32 = Color32::from_rgb(128, 0, 0);
 
 impl Comment {
     pub fn new(kind: CommentKind) -> Comment {
-        Comment { kind, text: String::new(), locked: false, hidden: false }
+        Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() }
     }
 
     /// The kind number used for the menu labels (1 moment, 2 level, 3 area).

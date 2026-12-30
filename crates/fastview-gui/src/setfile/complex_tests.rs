@@ -260,15 +260,6 @@ fn save_as_asks_about_them() {
 /// A merge takes the angle to the new times.
 #[test]
 fn a_merge_keeps_the_angle() {
-    let z: Vec<Complex64> = (0..5).map(|k| Complex64::new(f64::from(k), -2.0 * f64::from(k))).collect();
-    let was = [0.0, 0.1, 0.2, 0.3, 0.4];
-    assert_eq!(super::at_times(&z, &was, 0.0, &was), z);
-    let now: Vec<f64> = (0..14).map(|k| f64::from(k) * 0.05).collect();
-    for (t, got) in now.iter().zip(super::at_times(&z, &was, 0.1, &now)) {
-        let k = (t - 0.1) * 10.0;
-        let want = if (-1e-9..=4.0 + 1e-9).contains(&k) { Complex64::new(k, -2.0 * k) } else { Complex64::default() };
-        assert!((got - want).norm() < 1e-9, "{t}: {got} for {want}");
-    }
     let dir = tempfile::tempdir().unwrap();
     let mut app = opened(dir.path(), "BINARY", 1999);
     with_impedance(&mut app);
@@ -284,9 +275,8 @@ fn a_merge_keeps_the_angle() {
     let now = phasors(d, "Z");
     assert_eq!(now.len(), d.osc.time.len());
     let shift = d.osc.time.iter().position(|t| (t - d.osc.time[0] - 0.1).abs() < 1e-9).unwrap();
-    let n = was.len().min(now.len() - shift);
-    assert!(n > 300);
-    same(&now[shift..][..n], &was[..n], 1.0, "merged");
+    same(&now[shift..][..was.len()], &was, 1.0, "merged");
+    assert!(now[..shift].iter().all(|z| z.norm() == 0.0));
 }
 
 /// Channels left with their values when what they were computed from was deleted (#584) are channels of the new record

@@ -208,6 +208,8 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = opened(dir.path(), "BINARY", 1999);
     show_all(&mut app, true);
+    app.docs[0].set.modified = true;
+    assert!(app.save_active(), "its settings have a section for each name");
     app.snapshot_undo();
     app.docs[0].chans[2].invert = true;
     // Two names change places, and one is new.
@@ -239,6 +241,7 @@ fn a_renamed_channel_has_its_name_in_the_new_file() {
     assert!(cfg.contains("1,Ia,A,,V,") && cfg.contains("2,Ua,A,,A,"), "{cfg}");
     let t = set(dir.path(), "rec_new");
     assert_eq!(t.section("Ia").unwrap().get_str("AliasName", "?"), "");
+    assert!(t.section("D2").is_none() && t.section("Відключення").is_some(), "nothing under a name the file does not have");
     for (app, tab) in [(&app, true), (&again(&to), false)] {
         let d = &app.docs[0];
         assert_eq!(d.chan_names().0, ["Ia", "Ua", "F"], "{tab}");

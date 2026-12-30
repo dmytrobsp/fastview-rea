@@ -6,7 +6,7 @@
 //! complex values kept with the channels ([`Angle::Series`]); a channel they do not fit has no phasor
 //! ([`Angle::Unknown`]) rather than a wrong one.
 
-use super::delete::formula_refs;
+use super::delete::{formula_refs, found};
 use super::is_formula;
 use crate::app::{ChanKey, Computed, Doc};
 use crate::merge_ui::PENDING;
@@ -128,31 +128,19 @@ impl Doc {
     /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
     /// themselves.
     fn sources(&self, made: &[usize]) -> BTreeSet<ChanKey> {
-        let names = self.names_for_formulas();
-        let find = |n: &str| names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n.to_lowercase())).map(|x| x.1);
+        let names = self.channel_names();
         let mut used: BTreeSet<ChanKey> = BTreeSet::new();
         let mut open: Vec<ChanKey> = made.iter().map(|&j| ChanKey::Computed(j)).collect();
         while let Some(k) = open.pop() {
             if used.insert(k) {
                 if let ChanKey::Computed(j) = k {
                     if is_formula(&self.computed[j]) {
-                        open.extend(formula_refs(&self.computed[j].formula).iter().filter_map(|n| find(n)));
+                        open.extend(formula_refs(&self.computed[j].formula).iter().filter_map(|n| found(&names, n).copied()));
                     }
                 }
             }
         }
         used
-    }
-
-    /// Every name a formula can call a channel by, in the order they are looked through.
-    fn names_for_formulas(&self) -> Vec<(String, ChanKey)> {
-        let mut names: Vec<(String, ChanKey)> = self.osc.analog.iter().enumerate().map(|(i, c)| (trim(&c.id), ChanKey::Analog(i))).collect();
-        for (j, c) in self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING) {
-            names.push((c.name.clone(), ChanKey::Computed(j)));
-            names.extend(c.key.iter().map(|k| (k.clone(), ChanKey::Computed(j))));
-        }
-        names.extend(self.osc.digital.iter().enumerate().map(|(d, c)| (trim(&c.id), ChanKey::Digital(d))));
-        names
     }
 
     /// The group of the formula channels `made` (each with its place among the analog channels of the new file): the
@@ -243,26 +231,6 @@ impl Doc {
             }
         }
     }
-}
-
-/// The complex values `z` of a channel at the times `was` as they are at the times `now`, where the first of `was` is
-/// `earlier` seconds after the first of `now`: on the line between two samples, nothing outside of them.
-pub fn at_times(z: &[Complex64], was: &[f64], earlier: f64, now: &[f64]) -> Vec<Complex64> {
-    let (Some(first), Some(start)) = (was.first(), now.first()) else { return vec![Complex64::default(); now.len()] };
-    // The same instant to within the rounding of the times.
-    let step = if was.len() > 1 { (was[was.len() - 1] - first) / (was.len() - 1) as f64 } else { 0.0 };
-    let near = 1e-6 * step;
-    now.iter()
-        .map(|t| {
-            let t = t - start - earlier + first;
-            let after = was.partition_point(|w| *w < t - near);
-            match (after.checked_sub(1), was.get(after)) {
-                (_, Some(w)) if (w - t).abs() <= near => z[after],
-                (Some(b), Some(w)) => z[b] + (z[after] - z[b]) * ((t - was[b]) / (w - was[b])),
-                _ => Complex64::default(),
-            }
-        })
-        .collect()
 }
 
 fn trim(name: &str) -> String {

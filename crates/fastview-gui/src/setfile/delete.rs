@@ -112,13 +112,17 @@ impl DeleteStep {
         }
     }
 
-    /// The combined lanes it puts back know their members by the names `new_of` gives.
-    pub(super) fn rename_members(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>) {
-        for m in self.removed.iter_mut().flat_map(|r| &mut r.groups).flat_map(|g| &mut g.1) {
+    /// The document is a new record's file now, where channels have other names ([`Doc::names_are_the_files`]): the
+    /// combined lanes the step puts back know their members by the ones `new_of` gives, a pasted lane has its name in the
+    /// code page `page` when that is another one. What else names a channel here goes by the name it is shown by, which stays.
+    pub(super) fn follow_names(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>, page: Option<Encoding>) {
+        let Some(r) = &mut self.removed else { return };
+        for m in r.groups.iter_mut().flat_map(|g| &mut g.1) {
             if let Some(new) = new_of(m) {
                 *m = new;
             }
         }
+        r.computed.iter_mut().for_each(|c| c.1.name_in(page));
     }
 }
 
@@ -155,7 +159,7 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
 
 /// What the name `n`, in small letters as a formula asks for it, stands for: the first of just that name, else the first in
 /// any case ([`fvb_core::channels::OscChannels`]).
-fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
+pub(super) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
     names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n)).map(|x| &x.1)
 }
 
@@ -261,9 +265,14 @@ impl Doc {
         }
     }
 
+    /// The channels by the names formulas know them by, in the order they are looked up ([`found`]).
+    pub(super) fn channel_names(&self) -> Vec<(String, ChanKey)> {
+        self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
+    }
+
     /// Every channel by the names formulas and pairs have for it.
     fn called(&self) -> Vec<(String, Chan)> {
-        self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, self.chan_of(k))) } else { None }).collect()
+        self.channel_names().into_iter().map(|(n, k)| (n, self.chan_of(k))).collect()
     }
 
     /// What the channel that `names` has as `n` is called now, when that is something else.

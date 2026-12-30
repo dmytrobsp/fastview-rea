@@ -1794,7 +1794,7 @@ mod tests {
         use crate::comments::{Comment, CommentKind};
         let mut d = demo_doc();
         let old = d.osc.analog[0].id.clone();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Новое"), Ok(()));
         assert!(matches!(&d.comments[0].kind, CommentKind::Kept(r) if matches!(&r.kind, fvb_core::recset::CommentKindRec::Level { channel, .. } if *channel == old)));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), &old), Ok(()));

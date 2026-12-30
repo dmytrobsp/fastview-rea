@@ -873,28 +873,6 @@ impl Doc {
         bit(self.digital_visible.get(k).copied().unwrap_or(true), flag::VISIBLE) | mode_bits(f.mode) | bit(f.remove_dc, flag::REMOVE_DC) | bit(f.invert, flag::INVERT)
     }
 
-    /// The record as the `.cfg` / `.cff` writers see it: the digital
-    /// channels numbered by their place among all digital channels, the
-    /// analog channels by their place among all analog-kind records, a
-    /// pasted lane before them counting (#28).
-    fn file_record(&self) -> (std::borrow::Cow<'_, fvb_core::Oscillogram>, comtrade::Numbers) {
-        let pending_before = |analog: bool| -> Vec<usize> {
-            (0..self.computed.len())
-                .filter(|&j| self.computed[j].formula == crate::merge_ui::PENDING && self.pending_digital(j) != analog)
-                .filter_map(|j| match (self.computed[j].before, analog) {
-                    (Some(ChanKey::Analog(a)), true) => Some(a),
-                    (Some(ChanKey::Digital(k)), false) => Some(k),
-                    _ => None,
-                })
-                .collect()
-        };
-        let (pa, pd) = (pending_before(true), pending_before(false));
-        let analog: Vec<usize> = (0..self.osc.analog.len()).map(|i| i + 1 + pa.iter().filter(|&&a| a <= i).count()).collect();
-        let place = |k: usize| k + 1 + pd.iter().filter(|&&d| d <= k).count();
-        let digital = if pd.is_empty() { Vec::new() } else { (0..self.osc.digital.len()).map(place).collect() };
-        (std::borrow::Cow::Borrowed(&self.osc), comtrade::Numbers { analog: if pa.is_empty() { Vec::new() } else { analog }, digital })
-    }
-
     /// The modelled bits replace their stored values; the others (bits we
     /// do not model, a stored `NetFreq`, …) are kept.
     fn merged_flags(t: &SetTree, key: &str, ours: u32, known: u32) -> u32 {
@@ -972,38 +950,17 @@ impl Doc {
             write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, None);
         }
         for (j, c) in self.computed.iter().enumerate() {
-            if print && !is_formula(c) || but.contains(&ChanKey::Computed(j)) {
+            // A pasted channel is in no settings: a save puts it into the record (#574).
+            if c.formula == crate::merge_ui::PENDING || print && !is_formula(c) || but.contains(&ChanKey::Computed(j)) {
                 continue;
             }
-            let known_c = flag::VISIBLE | flag::VECTOR | flag::CIRCLE | flag::MINMAX | flag::A1 | flag::RMS_ROW | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
-            // A pasted lane is bit 14, not bit 13, and writes its own frequency
-            // vector as `NetFreq` (#28).
-            let pending = c.formula == crate::merge_ui::PENDING;
-            let key = if pending { own_set::pending_key(c) } else { c.def_name().to_string() };
-            let (flags, known) = if pending {
-                ((self.computed_flags(j) & !flag::COMPUTED) | flag::PENDING | if c.adc_counts { flag::ADC } else { 0 }, (known_c & !flag::COMPUTED) | flag::PENDING | flag::ADC)
-            } else {
-                (self.computed_flags(j), known_c)
-            };
-            // A pasted analog lane is a copy of the channel's record: its
-            // ratios are the source's.
-            let (primary_mul, secondary_mul) = match pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
-                Some(Ok(a)) => (a.primary, a.secondary),
-                _ if pending => (1.0, 1.0),
-                // A formula channel: whatever the file's section held.
-                _ => Self::kept_ratios(t, &key),
-            };
-            // A renamed pasted lane shows its new name as an alias, the section keeping the raw name; a
-            // formula channel's alias is the file's own.
-            let alias = if pending {
-                c.name_raw.as_ref().filter(|r| r.alias).map_or_else(String::new, |_| c.name.clone())
-            } else if c.key.is_some() {
-                c.name.clone()
-            } else {
-                t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", ""))
-            };
+            let known = flag::VISIBLE | flag::VECTOR | flag::CIRCLE | flag::MINMAX | flag::A1 | flag::RMS_ROW | flag::MODE_INSTANT | flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::COMPUTED;
+            let key = c.def_name().to_string();
+            // Whatever the file's section held; so does the alias of a channel shown by its definition's name.
+            let (primary_mul, secondary_mul) = Self::kept_ratios(t, &key);
+            let alias = if c.key.is_some() { c.name.clone() } else { t.section(&key).map_or_else(String::new, |s| s.get_str("AliasName", "")) };
             let rec = ChannelRec {
-                show_flags: Self::merged_flags(t, &key, flags, known) & mask,
+                show_flags: Self::merged_flags(t, &key, self.computed_flags(j), known) & mask,
                 primary_mul,
                 secondary_mul,
                 alias,
@@ -1014,13 +971,6 @@ impl Doc {
             recset::write_channel(t.section_mut(&key), &rec);
             write_view_extras(t.section_mut(&key), c.height, c.name_color, c.name_style, c.order);
             write_limits(t.section_mut(&key), c.window);
-            if let Some(Ok(a)) = pending.then(|| self.pending_of(j).map(|p| &p.pasted.channel)).flatten() {
-                if print {
-                    recset::write_net_freq_stand_in(t.section_mut(&key), &a.own_freq, a.own_freq_gen);
-                } else {
-                    recset::write_net_freq(t.section_mut(&key), &a.own_freq);
-                }
-            }
         }
         let o = t.section_mut("Oscillogram");
         // The stored value as loaded while «Кодування» was not used since
@@ -1085,7 +1035,7 @@ impl Doc {
             }),
         };
         let kind = kind.unwrap_or_else(|| CommentKind::Kept(Box::new(r.clone())));
-        Comment { kind, text: r.text.clone(), locked: r.locked, hidden: !r.visible }
+        Comment { kind, text: r.text.clone(), locked: r.locked, hidden: !r.visible, id: Default::default() }
     }
 
     /// The change detector's view of the saved state.
@@ -1452,23 +1402,39 @@ impl App {
         }
     }
 
-    /// Save document `di` as a new record in `target` (Save As, #574): its formula channels become channels of the record,
-    /// its channels have the names they are shown by ([`new_record`]). With its `.set`, `.hdr` and the record all is
-    /// written or nothing; the record itself is not when the target is the file it was opened from and holds it as it is.
-    /// The target is the document's file from then on: read again when channels were made, so that the tab holds what
-    /// the file does. `complex`: what becomes of the formula channels with a complex value of their own.
+    /// Save document `di` as a new record in `target` (Save As, #574): its pasted channels go in as «Об'єднати» puts them,
+    /// its computed channels become channels of the record, its channels have the names they are shown by ([`new_record`]).
+    /// With its `.set`, `.hdr` and the record all is written or nothing; the record itself is not when the target is the
+    /// file it was opened from and holds it as it is. The target is the document's file from then on: read again when
+    /// channels were made or put in, so that the tab holds what the file does. When anything fails the document is as it was.
+    /// `complex`: what becomes of the computed channels with a complex value of their own.
     pub fn save_doc_as(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs) -> Result<(), String> {
         self.keep_open_edits(di);
-        let Some(d) = self.docs.get(di) else { return Err(crate::i18n::tr("status-no-record-save")) };
-        if !d.pending.is_empty() {
-            return self.write_document(di, target);
+        if di >= self.docs.len() {
+            return Err(crate::i18n::tr("status-no-record-save"));
         }
+        if self.docs[di].pending.is_empty() {
+            return self.save_new_record(di, target, complex, false);
+        }
+        let before = self.docs[di].put_pasted_in()?;
+        let done = self.save_new_record(di, target, complex, true);
+        if done.is_err() {
+            self.docs[di].put_back(before);
+        } else if self.active == Some(di) {
+            self.merge = None;
+        }
+        done
+    }
+
+    /// [`App::save_doc_as`] of a document without pasted channels; `put_in`: they have just been put into it.
+    fn save_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool) -> Result<(), String> {
+        let d = &self.docs[di];
         let new = d.new_record(complex);
         let same = new.as_before() && d.record_in_place(target);
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         let record = (!same).then(|| new.record(d));
-        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage, comtrade::Numbers::default())))?;
-        if new.has_made() {
+        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment())?;
+        if new.has_made() || put_in {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
             self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
@@ -1502,15 +1468,13 @@ impl App {
         self.save_doc_as(di, target, ComplexAs::One)
     }
 
-    /// Document `di` as it is, its formula channels in the settings, into `target`, which is its file then.
-    fn write_document(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+    /// Writes the record of document `di`, gone from the disk, to its file `target` again as it was there: the computed
+    /// channels in the settings, a renamed channel under its name in the file, a `.hdr` that is there still left alone.
+    fn restore_record(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = &self.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        d.forget_gone(&mut t, &(0..d.osc.analog.len() + d.osc.digital.len()).map(|i| d.file_key(i)).collect::<Vec<_>>());
-        let (rec, no) = d.file_record();
-        // A renamed channel has the name of the file it came from, the settings the one it is shown by.
-        let mut rec = rec.into_owned();
+        let mut rec = d.osc.clone();
         for i in 0..rec.analog.len() {
             if let Some(n) = d.original_name(ChanKey::Analog(i)) {
                 rec.analog[i].id = n;
@@ -1521,57 +1485,44 @@ impl App {
                 rec.digital[k].id = n;
             }
         }
-        let record = (!d.record_in_place(target)).then_some((&rec, d.codepage, no));
-        self.write_record(di, target, &t, record)?;
+        let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
+        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment)?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
         d.saved();
-        // A channel without its formula is in no settings.
-        d.set.modified = d.computed.iter().any(|c| c.kept);
         Ok(())
     }
 
-    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the record comment, all of them or none.
-    fn write_record(&mut self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding, comtrade::Numbers)>) -> Result<(), String> {
+    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
+    /// record's `comment`, all of them or none.
+    fn write_record(&mut self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>) -> Result<(), String> {
         let d = &self.docs[di];
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        let mut files = vec![(recset::set_path(target), t.to_file_bytes())];
-        let same = record.is_none();
-        if let Some((rec, names, no)) = record {
+        let mut files = Vec::new();
+        let hdr = target.with_extension("hdr");
+        if let Some(b) = comment.clone().filter(|_| kind == ".cfg").and_then(|t| d.comment_bytes(t)) {
+            if !std::fs::read(&hdr).is_ok_and(|f| f == b) {
+                files.push((hdr, b));
+            }
+        }
+        files.push((recset::set_path(target), t.to_file_bytes()));
+        if let Some((rec, names)) = record {
             if kind == ".cff" {
                 let mut sections = d.cff_sections();
-                if let Some(t) = d.new_comment() {
+                if let Some(t) = comment {
                     sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
                 }
-                // Without a comment section the next open reads the `.hdr` beside the file. When that is a summary
-                // left by a save as `.cfg`, an empty section says that this record has no comment (#522); the
-                // `.hdr` stays, as it belongs to that `.cfg`.
-                if sections.hdr.is_none() && d.wrote_summary(&target.with_extension("hdr")) {
-                    sections.hdr = Some(String::new());
-                }
-                files.push((target.to_path_buf(), comtrade::write_cff_numbered(rec, &sections, names, &no).map_err(cff_refusal)?));
+                files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
             } else {
-                let (cfg, dat) = comtrade::write_numbered(rec, names, &no);
+                let (cfg, dat) = comtrade::write(rec, names);
                 files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
             }
         }
-        let hdr = target.with_extension("hdr");
-        if let Some(b) = d.new_comment_bytes().filter(|b| kind == ".cfg" && !std::fs::read(&hdr).is_ok_and(|f| f == *b)) {
-            // (The record itself goes last.)
-            files.insert(0, (hdr.clone(), b));
-        }
         // All or none: a record there stays whole when they cannot be written.
         crate::recfiles::write_all(&files).map_err(|e| e.to_string())?;
-        if kind == ".cfg" {
-            self.docs[di].save_hdr(&hdr)?;
-        } else if !same {
-            // The comment went into the `.cff`.
-            self.docs[di].hdr_saved = self.docs[di].hdr_file_bytes();
-        } else {
-            self.docs[di].save_hdr_of_own_cff(&hdr)?;
-        }
         let d = &mut self.docs[di];
+        d.hdr_saved = d.hdr_file_bytes();
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
         // or not they wrote the record.
         d.osc.trigger_sample = 0;
@@ -1588,7 +1539,7 @@ impl App {
         let d = &self.docs[di];
         let whole = !d.unlike_file().any();
         if whole && gone(&file) {
-            return self.write_document(di, &file);
+            return self.restore_record(di, &file);
         }
         let t = if whole {
             let mut t = d.set.tree.clone();
@@ -1684,6 +1635,11 @@ impl App {
     /// (of an older revision) as `.cfg`.
     pub fn ask_save_as(&mut self, ai: usize, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(d) = self.docs.get(ai) else { return };
+        // Pasted channels go into the record: refused as «Об'єднати» is, before a file is asked for.
+        if let Some(why) = d.merge_refusal() {
+            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
+            return self.pick(crate::sysdlg::Job::Task(Box::new(|| false)), move |app, ctx, _| then(app, ctx, false));
+        }
         let serial = d.serial;
         let filters = save_filters();
         // Proposed: the record's folder and its title without extension.
@@ -1748,7 +1704,7 @@ impl App {
     /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        if self.docs[ai].pending.is_empty() && !(self.docs[ai].complex_formulas().is_empty() && self.docs[ai].orphans().is_empty()) {
+        if !(self.docs[ai].complex_formulas().is_empty() && self.docs[ai].orphans().is_empty()) {
             self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
             self.setfile.then = Then(Some(Box::new(then)));
             self.setfile.target = Some(path.to_path_buf());
@@ -2195,7 +2151,7 @@ impl Doc {
     }
 
     /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
-    /// record's `.dat`, a `.hdr` with another comment (not a summary this document wrote), a `.set` that is not this
+    /// record's `.dat`, a `.hdr` with another comment, a `.set` that is not this
     /// document's own.
     fn replaced_beside(&self, target: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
@@ -2205,7 +2161,7 @@ impl Doc {
                 out.push(dat);
             }
             let kept = |b: Vec<u8>| std::fs::read(&hdr).is_ok_and(|f| f == b);
-            if hdr.exists() && self.new_comment_bytes().is_some_and(|b| !kept(b)) && !self.wrote_summary(&hdr) {
+            if hdr.exists() && self.new_comment_bytes().is_some_and(|b| !kept(b)) {
                 out.push(hdr);
             }
         }
@@ -2229,46 +2185,6 @@ impl Doc {
         self.comment_bytes(self.new_comment()?)
     }
 
-    /// The `.hdr` file `file` once the record is saved, with the comment in it when there is one ([`App::write_record`]). A
-    /// record without one takes back a summary found there that a save wrote ([`Doc::hdr_summaries`], its paste undone since,
-    /// #519), else the next open would read it as the record's comment; a file with anything else in it stays.
-    fn save_hdr(&mut self, file: &std::path::Path) -> Result<(), String> {
-        let now = self.hdr_file_bytes();
-        if let Some(b) = &self.new_comment_bytes() {
-            if self.new_comment() == self.hdr && self.hdr_pasted && !self.hdr_summaries.contains(b) {
-                self.hdr_summaries.push(b.clone());
-            }
-        } else if self.wrote_summary(file) {
-            // A comment that is there but empty (an empty `.hdr`, or an empty `Comments/UserData`) leaves an empty file.
-            let back = if self.new_comment().is_some() { std::fs::write(file, []) } else { std::fs::remove_file(file) };
-            back.map_err(|e| e.to_string())?;
-        }
-        self.hdr_saved = now;
-        Ok(())
-    }
-
-    /// The record comment at a save onto the `.cff` the record was opened from, which is not rewritten. Its comment
-    /// section, if it has one, still holds the comment it came with. Without one the next open reads `file`, the `.hdr`
-    /// beside it: a summary that a save as `.cfg` left there gives way to the document's comment (#522). Any other file
-    /// stays.
-    fn save_hdr_of_own_cff(&mut self, file: &std::path::Path) -> Result<(), String> {
-        if self.cff.hdr.is_none() && self.wrote_summary(file) {
-            if let Some(b) = self.new_comment_bytes() {
-                std::fs::write(file, b).map_err(|e| e.to_string())?;
-            }
-            return self.save_hdr(file);
-        }
-        // Only a paste changes the comment, and its summary is not written here.
-        if !self.hdr_pasted {
-            self.hdr_saved = self.hdr_file_bytes();
-        }
-        Ok(())
-    }
-
-    /// Whether `file` holds exactly a summary that a save of this document wrote ([`Doc::hdr_summaries`]).
-    fn wrote_summary(&self, file: &std::path::Path) -> bool {
-        !self.hdr_summaries.is_empty() && std::fs::read(file).is_ok_and(|f| self.hdr_summaries.contains(&f))
-    }
 }
 
 impl App {
@@ -2318,7 +2234,7 @@ mod new_record;
 mod own_set;
 mod view_state;
 
-pub use complex::{at_times, ComplexAs};
+pub use complex::ComplexAs;
 pub(crate) use delete::RecordComment;
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
@@ -2333,6 +2249,8 @@ mod complex_tests;
 mod new_record_tests;
 #[cfg(test)]
 mod own_set_tests;
+#[cfg(test)]
+mod pasted_tests;
 #[cfg(test)]
 mod view_state_tests;
 
@@ -2588,7 +2506,7 @@ mod tests {
             d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n], egui::Color32::RED));
         }
         d.channels_changed();
-        let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false };
+        let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() };
         let kept = CommentRec {
             kind: CommentKindRec::Level { channel: "Нет".into(), y: 0.0, from: 0, to: 1 },
             text: String::new(),
@@ -2677,8 +2595,7 @@ mod tests {
     }
 
     /// A channel inserted in front of the record's digital ones (a merged
-    /// one) moves the file-name keys with it, keyed by its own name, and
-    /// the record's channels keep their numbering.
+    /// one) moves the file-name keys with it, keyed by its own name.
     #[test]
     fn an_inserted_digital_channel_moves_the_keys_with_it() {
         let dir = temp_dir("flags");
@@ -2695,182 +2612,27 @@ mod tests {
         d.move_appended(na, na, 0, nd);
         assert_eq!(d.file_key(na), "Inserted");
         assert_eq!(d.file_key(na + 1), first);
-        let (rec, no) = d.file_record();
-        assert_eq!(rec.digital.len(), nd + 1);
-        assert!(no.digital.is_empty(), "no pasted lane: the writers number the channels as they are");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A pasted lane in front of the file channels is left out of the record
-    /// files and still counts in the analog numbering (the first
-    /// file channel is «2»; #28).
+    /// The comment a paste makes, a summary of the two records, names their files, and its code page is stored with the
+    /// settings over the one guessed for the comment before (#28).
     #[test]
-    fn a_pending_lane_counts_in_the_analog_numbering() {
-        let dir = temp_dir("pendnum");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        let n = app.docs[di].osc.analog.len();
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let (rec, no) = app.docs[di].file_record();
-        assert_eq!(rec.analog.len(), n, "the lane is not a record of the file");
-        assert_eq!(no.analog, (2..=n + 1).collect::<Vec<_>>());
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A formula channel cannot be moved in front of the file channels (#192):
-    /// it is added at the end of the analog block, Copy
-    /// leaves formula channels out, and only a pasted
-    /// lane lands among the file channels. With a formula channel present a
-    /// lane pasted before the third file channel numbers them 1, 2, 4, … in
-    /// the written `.cfg` (a synthetic record; the same in front of the first).
-    #[test]
-    fn a_formula_channel_and_a_lane_among_the_file_channels_number_by_place() {
-        let dir = temp_dir("formulanum");
-        let cfg = write_record(&dir);
-        let ids: Vec<String> = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap().analog.iter().map(|a| a.id.clone()).collect();
-        let xml = format!("<settings><category name=\"CalculatedChannels\" Channel0=\"Xs,{}+{}\"/></settings>", ids[0], ids[1]);
-        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(&xml)).unwrap();
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &cfg);
-        let n = app.docs[di].osc.analog.len();
-        assert!(n >= 3 && app.docs[di].computed.len() == 1, "{n} channels and a formula channel");
-        // Its copy takes nothing: the formula channel is not a lane to move.
-        app.docs[di].selection = [ChanKey::Computed(0)].into();
-        assert!(!app.active_doc().unwrap().can_copy(), "Copy is disabled for it");
-        app.copy_channels_for_merge();
-        assert_eq!(app.status, "Не вибрано канали для копіювання.");
-        assert_eq!(app.docs[di].file_record().1.analog, Vec::<usize>::new(), "no lane, the plain numbering");
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(2)].into();
-        app.paste_channels_for_merge();
-        let (rec, no) = app.docs[di].file_record();
-        assert_eq!(rec.analog.len(), n, "neither the lane nor the formula channel is a record of the file");
-        let want: Vec<usize> = (0..n).map(|i| if i < 2 { i + 1 } else { i + 2 }).collect();
-        assert_eq!(no.analog, want);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted lane's `.set` section: ShowFlags with bit 14 (not
-    /// bit 13), its own frequency vector as `NetFreq`; the paste's summary
-    /// comment stores `Comments/Codepage` 1 (#28).
-    #[test]
-    fn a_pending_lane_is_saved_as_bit_14_with_its_net_freq() {
-        let dir = temp_dir("pendset");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        // A reader's OEM guess stored before is overwritten by the paste.
-        app.docs[di].set.tree.section_mut("Comments").set_int("Codepage", 0);
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        let flags: u32 = sec.get_str("ShowFlags", "0").parse().unwrap();
-        assert_eq!((flags >> 13) & 3, 2, "bit 14 only: {flags}");
-        assert_eq!(sec.get_str("NetFreq", "").split(',').count(), d.osc.sample_count());
-        assert_eq!(t.section("Comments").unwrap().get_str("Codepage", ""), "1");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted lane's `.set` section keeps the source channel's ratios and the
-    /// summary comment names both records by their file names (a
-    /// synthetic 1234:5 channel; #192).
-    #[test]
-    fn a_pending_lane_keeps_the_ratios_and_the_summary_names_the_file() {
+    fn the_summary_of_a_paste_names_the_files() {
         let dir = temp_dir("pendmul");
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &write_record(&dir));
-        app.docs[di].osc.analog[1].primary = 1234.0;
-        app.docs[di].osc.analog[1].secondary = 5.0;
+        app.docs[di].set.tree.section_mut("Comments").set_int("Codepage", 0);
         app.docs[di].selection = [ChanKey::Analog(1)].into();
         app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
         app.paste_channels_for_merge();
         let d = &app.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        assert_eq!((sec.get_str("PrimaryMul", ""), sec.get_str("SecondaryMul", "")), ("1234.000000".to_string(), "5.000000".to_string()));
+        assert_eq!(t.section("Comments").unwrap().get_str("Codepage", ""), "1");
         let hdr = d.hdr.clone().unwrap();
         assert_eq!(hdr.matches("Ім'я осцилограми: rec.cfg\r\n").count(), 2, "{hdr}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted lane's `.set` section is named by its raw name's bytes read as
-    /// 1251, as a file channel's is: in a record shown in 866 «(вст.)» is its
-    /// 866 bytes, so the section reads «(ўбв.)» (a synthetic
-    /// record without Cyrillic letters, whose reader's guess is OEM).
-    #[test]
-    fn a_pending_lane_section_is_named_by_its_raw_bytes() {
-        let dir = temp_dir("pendname");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        app.docs[di].codepage = Encoding::Cp866;
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let shown = &d.computed[j].name;
-        assert!(shown.ends_with("(вст.)"), "{shown}");
-        assert!(t.section(shown).is_none(), "not under the shown name");
-        let raw = comtrade::decode_bytes(&d.computed[j].name_raw.as_ref().unwrap().bytes, Encoding::Cp1251);
-        assert!(raw.ends_with("(ўбв.)"), "{raw}");
-        assert!(t.section(&raw).is_some(), "under the bytes read as 1251");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// #215: a renamed pasted lane's new name is its `AliasName` (the writer writes every channel's
-    /// alias, a rename sets it), the section still named by the raw name; an unrenamed lane writes none.
-    /// The saved `.set` reads back the alias.
-    #[test]
-    fn a_renamed_pasted_lane_writes_its_alias() {
-        let dir = temp_dir("pendalias");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        app.docs[di].selection = [ChanKey::Analog(1)].into();
-        app.copy_channels_for_merge();
-        app.docs[di].selection = [ChanKey::Analog(0)].into();
-        app.paste_channels_for_merge();
-        let d = &mut app.docs[di];
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let raw = comtrade::decode_bytes(&d.computed[j].name_raw.as_ref().unwrap().bytes, Encoding::Cp1251);
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        assert_eq!(t.section(&raw).expect("the lane's section").get_str("AliasName", "-"), "", "no rename, no alias");
-        crate::chandlg::rename(d, ChanKey::Computed(j), "Лінія 7").unwrap();
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let sec = t.section(&raw).expect("the section keeps the raw name");
-        assert_eq!(sec.get_str("AliasName", ""), "Лінія 7");
-        // The file written and read again.
-        let mut again = recset::SetTree::default();
-        again.load_bytes(&t.to_file_bytes());
-        let r = recset::read_channel(again.section(&raw).unwrap(), &recset::ChannelRec { show_flags: 0, primary_mul: 1.0, secondary_mul: 1.0, alias: String::new(), custom_color: None });
-        assert_eq!(r.alias, "Лінія 7");
-        // An empty name shows the file's name again: no alias.
-        crate::chandlg::rename(d, ChanKey::Computed(j), "").unwrap();
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        assert_eq!(t.section(&raw).unwrap().get_str("AliasName", "-"), "");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -3052,32 +2814,6 @@ mod tests {
         assert_eq!(t[t.len() - 2] - build_end, step * 400);
         assert_eq!(*t.last().unwrap() - build_end, step * 800, "the last step comes after the batch");
         assert!(t[t.len() - 2] > build_end);
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// A pasted DIGITAL lane in front of a digital channel (byte for
-    /// byte): the channel after it is numbered 2, the lane's `.set` section has
-    /// bit 14 and no `NetFreq` (#28).
-    #[test]
-    fn a_pending_digital_lane_counts_in_the_digital_numbering_and_has_no_net_freq() {
-        let dir = temp_dir("penddig");
-        let mut app = App::new();
-        app.persist = false;
-        let di = open(&mut app, &write_record(&dir));
-        let nd = app.docs[di].osc.digital.len();
-        app.docs[di].selection = [ChanKey::Digital(0)].into();
-        app.copy_channels_for_merge();
-        app.paste_channels_for_merge();
-        let d = &app.docs[di];
-        let (rec, no) = d.file_record();
-        assert_eq!(rec.digital.len(), nd);
-        assert_eq!(no.digital, (2..=nd + 1).collect::<Vec<_>>());
-        let mut t = d.set.tree.clone();
-        d.store_settings(&mut t, false);
-        let j = d.computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-        let sec = t.section(&d.computed[j].name).expect("the lane's section");
-        assert_eq!(sec.get_str("ShowFlags", "0"), "16609");
-        assert!(!sec.attrs.contains_key("NetFreq"));
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -4059,7 +3795,7 @@ mod tests {
         assert_eq!(d.computed[0].name, "U0");
         assert_eq!(d.xscale, Some(0.125));
         assert_eq!((d.y_analog, d.time_unit, d.show_grid), (121.0, TimeUnit::Samples, false));
-        assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true }]);
+        assert_eq!(d.comments, vec![Comment { kind: CommentKind::Moment { pos: 42 }, text: "пуск".into(), locked: false, hidden: true, id: Default::default() }]);
         assert!(!d.set.modified);
 
         // `Command::LoadSettings` reads another file without its comments and marks the
@@ -4516,11 +4252,11 @@ mod tests {
         let set = write_loaded_set(&dir);
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         let j = app.docs[di].computed.iter().position(|c| c.name == "X").unwrap();
-        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false };
+        let level = |chan, text: &str| Comment { kind: CommentKind::Level { chan, value: 1.0, from: 10, to: 20 }, text: text.into(), locked: false, hidden: false, id: Default::default() };
         let on_x = level(ChanKey::Computed(j), "on X");
-        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false };
+        let moment = Comment { kind: CommentKind::Moment { pos: 5 }, text: "m".into(), locked: false, hidden: false, id: Default::default() };
         let rec = CommentRec { kind: CommentKindRec::Level { channel: "nowhere".into(), y: 0.0, from: 1, to: 2 }, text: "kept".into(), locked: false, visible: true };
-        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false };
+        let kept = Comment { kind: CommentKind::Kept(Box::new(rec)), text: "kept".into(), locked: false, hidden: false, id: Default::default() };
         let pre = vec![on_x.clone(), moment.clone(), kept.clone()];
         app.docs[di].comments = pre.clone();
         app.load_settings_from(di, &set);

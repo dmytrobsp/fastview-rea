@@ -877,11 +877,14 @@ fn names_read_in_another_code_page_meanwhile() {
     let (mut plain, _dir) = start();
     plain.apply_codepage(0, Encoding::Cp866);
     assert_ne!(names(&plain.docs[0])[1], "Шб");
-    // (The computed channels are told apart by the numbers they were made with.)
+    // (The computed channels and the marks are told apart by the numbers they were made with.)
     let text = |app: &App| {
         let mut s = all_of(app);
         for (n, c) in app.docs[0].computed.iter().enumerate() {
             s = s.replace(&format!("None, {})", c.seq), &format!("None, #{n})"));
+        }
+        for c in &app.docs[0].comments {
+            s = s.replace(&format!("{:?}", c.id), "");
         }
         s
     };
@@ -961,8 +964,14 @@ fn a_name_taken_since() {
 fn a_channel_deleted_after_a_merge_has_the_files_settings() {
     let (mut app, dir) = opened();
     paste(&mut app, dir.path());
+    // Of twice the rate, which gives every channel other samples.
+    for p in &mut app.docs[0].pending {
+        p.pasted.rate *= 2.0;
+        p.pasted.times.iter_mut().for_each(|t| *t /= 2.0);
+    }
     app.merge_records();
-    assert_eq!(app.docs[0].osc.analog[1].own_freq.len(), 495);
+    let d = &app.docs[0];
+    assert_eq!((d.osc.analog[1].own_freq.len(), d.rec_diff.retimed), (d.osc.time.len(), true));
     delete(&mut app, &["Ub"], true);
     assert!(app.docs[0].set.tree.section("Ub").is_some_and(|s| !s.attrs.contains_key("NetFreq")));
     // The channels of the other record deleted, the record differs by its times, and by the one that is missing.
