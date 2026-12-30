@@ -853,6 +853,18 @@ fn a_differential_zoomed_out_is_back_at_quadrant_one() {
     assert!(first.ox < 0 && v.at_home() && (v.ox, v.oy) == (first.ox, first.oy), "{v:?} after {first:?}");
 }
 
+/// A part of R + jX that rounds to zero has no sign.
+#[test]
+fn a_rounded_zero_has_no_sign_in_the_parts() {
+    let of = |re: f64, im: f64| {
+        let unit = fvb_core::units::Shown::file("Ohm", false);
+        let l = Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], markers: true, pair_units: None };
+        cells(&l, 1)[0].split(' ').next().unwrap().to_string()
+    };
+    let _g = crate::i18n::isolate();
+    assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {

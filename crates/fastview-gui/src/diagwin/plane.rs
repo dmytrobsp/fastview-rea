@@ -376,9 +376,13 @@ fn cells(l: &Locus, readout: u8) -> Vec<String> {
     }
     let (x, u) = fvb_core::views::si_scaled(z, &l.unit, &tr);
     let k = if z == 0.0 { 1.0 } else { x / z };
-    let part = |v: f64| digits(v.abs() * k, DIGITS);
-    let sign = |v: f64, plus: &str| if v < 0.0 { "-".to_string() } else { plus.to_string() };
-    vec![with(format!("{}{}{}j{}", sign(re, ""), part(re), sign(im, "+"), part(im)), &u)]
+    // Each part with its sign, which one that rounds to zero has none of.
+    let part = |v: f64| {
+        let t = digits(v.abs() * k, DIGITS);
+        (v < 0.0 && t.contains(|c: char| ('1'..='9').contains(&c)), t)
+    };
+    let ((re_minus, re), (im_minus, im)) = (part(re), part(im));
+    vec![with(format!("{}{re}{}j{im}", if re_minus { "-" } else { "" }, if im_minus { "-" } else { "+" }), &u)]
 }
 
 /// The values' table of `loci`, on the scales `scales`.
