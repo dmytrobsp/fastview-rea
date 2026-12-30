@@ -2,10 +2,10 @@
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
 use super::complex::{self, ComplexAs};
-use super::is_formula;
 use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
+use crate::merge_ui::PENDING;
 use crate::oscgeom::Window;
 use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding};
 use fvb_core::freqcorr::{self, Cand};
@@ -19,8 +19,8 @@ pub(super) struct NewRecord {
     names: Vec<String>,
     /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
-    /// The settings' group that works out the complex values of those that have them ([`complex`]).
-    group: Option<SetNode>,
+    /// The last of the settings' groups works out the complex values of those that have them ([`complex`]).
+    has_group: bool,
     /// The R / X pairs of the formula channels made into two.
     parts: Vec<ChanPair>,
     /// The settings beside it, by the names in the file.
@@ -31,6 +31,8 @@ pub(super) struct NewRecord {
     renamed: Vec<(String, String)>,
     /// The section keys that change, the old and the new ones.
     keys: Vec<(String, String)>,
+    /// The record's own channels that lose their complex value.
+    pub orphans: Vec<usize>,
     name_raw: Vec<RawName>,
     set_keys: Vec<String>,
     /// The code page of the names in the file.
@@ -48,8 +50,9 @@ impl NewRecord {
         !self.made.is_empty()
     }
 
-    /// The record to write, with the samples of `d`.
-    pub fn record(&self, d: &Doc) -> Oscillogram {
+    /// The record to write, with the samples of `d`; and which of its own channels are not `d`'s: with a complex value
+    /// that a merge has taken to other times, their curves are worked out there anew, to be what the formulas give.
+    pub fn record(&self, d: &Doc) -> (Oscillogram, Vec<usize>) {
         let mut osc = d.osc.clone();
         osc.extra_freq.clear();
         osc.analog.extend(self.made.iter().cloned());
@@ -58,13 +61,28 @@ impl NewRecord {
             id.clone_from(name);
         }
         // What an open will work out, of the samples as they are in the file.
-        let worked = self.group.as_ref().and_then(|g| complex::evaluate(g, &osc, &self.set_keys, true));
-        for w in worked.unwrap_or_default() {
-            let c = &osc.analog[w.at];
-            let (ch, _) = comtrade::made_channel(&osc, &c.id, &c.raw_unit, &w.values);
-            osc.analog[w.at] = ch;
+        let (mut groups, mut anew) = (complex::groups_of(&self.tree), Vec::new());
+        if !d.rec_diff.retimed {
+            groups.drain(..groups.len() - usize::from(self.has_group));
         }
-        osc
+        for g in &groups {
+            for w in complex::evaluate(g, &osc, &self.set_keys, true) {
+                let c = &osc.analog[w.at];
+                let own = w.at < d.osc.analog.len();
+                if own && c.known_phasors().is_none() {
+                    continue;
+                }
+                let (made, _) = comtrade::made_channel(&osc, &c.id, &c.raw_unit, &w.values);
+                let c = &mut osc.analog[w.at];
+                (c.a, c.b, c.unit_mult, c.samples, c.missing) = (made.a, made.b, made.unit_mult, made.samples, made.missing);
+                if own {
+                    (c.raw_unit, c.decimals) = (made.raw_unit, false);
+                    c.angle = Angle::Series(std::sync::Arc::new(w.complex));
+                    anew.push(w.at);
+                }
+            }
+        }
+        (osc, anew)
     }
 
     /// The settings for the file, without the diagrams `idle`. The pairs of channels that were one before stand for its
@@ -84,6 +102,11 @@ impl NewRecord {
     fn key(&self, k: ChanKey) -> ChanKey {
         self.moved.get(&k).copied().unwrap_or(k)
     }
+}
+
+/// A computed channel that a new record has as one of its own: any but a pasted one, also one without its formula.
+fn is_made(c: &crate::app::Computed) -> bool {
+    c.formula != PENDING
 }
 
 /// The name bytes of a file read back, as a settings key.
@@ -133,7 +156,7 @@ impl Doc {
     /// times.
     pub(super) fn is_new_record(&self) -> bool {
         let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
-        self.unlike_file().any() || self.computed.iter().any(is_formula) || keys.into_iter().any(|k| self.original_name(k).is_some())
+        self.unlike_file().any() || self.computed.iter().any(is_made) || keys.into_iter().any(|k| self.original_name(k).is_some())
     }
 
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
@@ -142,8 +165,8 @@ impl Doc {
     pub(super) fn new_record(&self, as_complex: ComplexAs) -> NewRecord {
         let na = self.osc.analog.len();
         let lanes = self.analog_part();
-        let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_formula(&self.computed[j])).collect();
-        formulas.extend((0..self.computed.len()).filter(|&j| is_formula(&self.computed[j]) && !lanes.contains(&ChanKey::Computed(j))));
+        let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_made(&self.computed[j])).collect();
+        formulas.extend((0..self.computed.len()).filter(|&j| is_made(&self.computed[j]) && !lanes.contains(&ChanKey::Computed(j))));
 
         // The names: shown, and in the file, which cannot hold every text.
         let mut taken: Vec<String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).cloned().collect();
@@ -168,12 +191,13 @@ impl Doc {
         let (mut chans, mut made): (Vec<ChanView>, Vec<AnalogChannel>) = (self.chans.clone(), Vec::new());
         let mut moved = BTreeMap::new();
         let mut scale = BTreeMap::new();
-        // The formula channels whose curve is in no channel, the second channels of those made into two, by the first.
-        let (mut lost, mut seconds) = (Vec::new(), BTreeMap::new());
+        // The computed channels whose curve is in no channel; the channels of parts that follow the lane of another.
+        let (mut lost, mut seconds): (Vec<usize>, BTreeMap<ChanKey, Vec<ChanKey>>) = Default::default();
         let (mut parts, mut complex) = (Vec::new(), Vec::new());
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
         let of_own = self.complex_formulas();
+        let without = self.formula_lost(&of_own);
         let mut place = |name: &str| {
             let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).cloned().collect();
             let name = fvb_core::quick::unique_name(name, &all);
@@ -219,7 +243,7 @@ impl Doc {
                     parts.push(ChanPair { a: re.clone(), b: im, on: c.on_circle });
                 }
                 moved.insert(ChanKey::Computed(j), ChanKey::Analog(r));
-                seconds.insert(ChanKey::Analog(r), ChanKey::Analog(x));
+                seconds.insert(ChanKey::Analog(r), vec![ChanKey::Analog(x)]);
                 scale.insert(ChanKey::Computed(j), k);
                 names.push((j, re));
                 continue;
@@ -228,7 +252,9 @@ impl Doc {
             let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &c.raw);
             if of_own.contains(&j) {
                 ch.angle = Angle::Unknown;
-                complex.push((j, i));
+                if !without.contains(&j) {
+                    complex.push((j, i));
+                }
             }
             let mut v = ChanView::new(&ch, i);
             look(&mut v);
@@ -243,6 +269,31 @@ impl Doc {
             moved.insert(ChanKey::Computed(j), ChanKey::Analog(i));
             scale.insert(ChanKey::Computed(j), k);
             names.push((j, name));
+        }
+        // A channel of the record whose complex value no formula gives any more keeps its curve; two get the parts of it.
+        let orphans = self.orphans();
+        for &i in &orphans {
+            osc.analog[i].angle = Angle::Unknown;
+            let (c, v) = (&self.osc.analog[i], &self.chans[i]);
+            let Some(z) = c.known_phasors().filter(|_| as_complex == ComplexAs::Two) else { continue };
+            let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
+            let mut two = Vec::new();
+            for (n, (tail, unit, _)) in two_parts(&unit).into_iter().enumerate() {
+                let (at, name) = place(&format!("{} {tail}", c.id));
+                let part: Vec<f64> = z.iter().map(|z| if n == 0 { z.re } else { z.im }).collect();
+                let (mut ch, _) = comtrade::made_channel(&self.osc, &name, &unit, &part);
+                let mut look = ChanView::new(&ch, at);
+                (look.visible, look.invert) = (v.visible, v.invert);
+                chans.push(look);
+                osc.analog.push(ch.header());
+                ch.index = (at + 1) as u32;
+                made.push(ch);
+                two.push((at, name));
+            }
+            if c.unit == "Ohm" {
+                parts.push(ChanPair { a: two[0].1.clone(), b: two[1].1.clone(), on: v.on_circle });
+            }
+            seconds.insert(ChanKey::Analog(i), two.iter().map(|t| ChanKey::Analog(t.0)).collect());
         }
         in_file.extend(digital_files);
 
@@ -280,6 +331,9 @@ impl Doc {
         d.set.keys.clone_from(&set_keys);
         d.set.tree = self.set.tree.clone();
         rekey(&mut d.set.tree, &keys);
+        if self.rec_diff.retimed {
+            complex::retime_groups(d.set.tree.section_mut("Oscillogram"), self.osc.rate_r);
+        }
         let group = (!complex.is_empty()).then(|| self.complex_group(&complex, &set_keys, &to, na + made.len()));
         if let Some(g) = &group {
             complex::add_group(d.set.tree.section_mut("Oscillogram"), g.clone());
@@ -322,7 +376,7 @@ impl Doc {
             let (j, new) = names.iter().find(|(j, _)| is(&self.computed[*j].name) || is(self.computed[*j].def_name()))?;
             (!is(new) || self.computed[*j].name != *new).then(|| new.clone())
         };
-        let channels: Vec<&str> = self.computed.iter().filter(|c| is_formula(c)).map(|c| c.def_name()).collect();
+        let channels: Vec<&str> = self.computed.iter().filter(|c| is_made(c)).map(|c| c.def_name()).collect();
         for (name, formula) in self.definition_pairs().into_iter().filter(|(n, _)| !channels.contains(&n.as_str())) {
             d.def_order.push(name.clone());
             d.loose_defs.push((name, fvb_core::expr::rename_channel_refs(&formula, &refs)));
@@ -345,14 +399,14 @@ impl Doc {
         for k in (0..na).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed)) {
             if let Some(g) = self.group_of(k) {
                 let first = to(k);
-                groups.entry(g).or_default().extend(std::iter::once(first).chain(seconds.get(&first).copied()));
+                groups.entry(g).or_default().extend(std::iter::once(first).chain(seconds.get(&first).into_iter().flatten().copied()));
             }
         }
         for members in groups.values().filter(|m| m.len() > 1) {
             d.make_group(members);
         }
         // The lanes stay where they are drawn.
-        d.keep_lane_order(&lanes.into_iter().map(to).flat_map(|k| std::iter::once(k).chain(seconds.get(&k).copied())).collect::<Vec<_>>());
+        d.keep_lane_order(&lanes.into_iter().map(to).flat_map(|k| std::iter::once(k).chain(seconds.get(&k).into_iter().flatten().copied())).collect::<Vec<_>>());
 
         // A colour given by the place in the list is kept as an own one where that is another place now.
         for (place, k) in crate::chandlg::rows(&d).into_iter().enumerate() {
@@ -374,18 +428,28 @@ impl Doc {
 
         let mut tree = std::mem::take(&mut d.set.tree);
         d.store_settings(&mut tree, false);
+        self.forget_gone(&mut tree, &set_keys);
         NewRecord {
             names: in_file,
             made,
-            group,
+            has_group: group.is_some(),
             parts,
             tree,
             moved,
             renamed: names.iter().map(|(j, new)| (self.computed[*j].name.clone(), new.clone())).filter(|(a, b)| a != b).collect(),
             keys: keys.into_iter().map(|(a, b, _)| (a, b)).collect(),
+            orphans,
             name_raw: std::mem::take(&mut d.name_raw),
             set_keys,
             codepage: cp,
+        }
+    }
+
+    /// Leaves in the settings `t` of a new record nothing of the channels it is saved without; `keys`: the sections of those
+    /// it has.
+    pub(super) fn forget_gone(&self, t: &mut SetTree, keys: &[String]) {
+        for g in self.gone.iter().map(|g| g.key()).filter(|g| !keys.contains(g)) {
+            t.sections.remove(g);
         }
     }
 
@@ -407,10 +471,11 @@ impl Doc {
             (self.codepage, self.cp_raw) = (new.codepage, None);
         }
         let keys: Vec<(String, String, bool)> = new.keys.iter().map(|(a, b)| (a.clone(), b.clone(), false)).collect();
+        let new_member = |m: &[u8]| keys.iter().find(|(old, _, _)| comtrade::encode_text(old, Encoding::Cp1251) == m).map(|(_, new, _)| comtrade::encode_text(new, Encoding::Cp1251));
         let member = |names: &mut BTreeMap<u32, Vec<Vec<u8>>>| {
             for m in names.values_mut().flatten() {
-                if let Some((_, new, _)) = keys.iter().find(|(old, _, _)| comtrade::encode_text(old, Encoding::Cp1251) == *m) {
-                    *m = comtrade::encode_text(new, Encoding::Cp1251);
+                if let Some(new) = new_member(m) {
+                    *m = new;
                 }
             }
         };
@@ -424,6 +489,10 @@ impl Doc {
                         (s.codepage, s.cp_raw) = (new.codepage, None);
                     }
                     &mut s.record
+                }
+                UndoStep::Delete(s) => {
+                    s.rename_members(&new_member);
+                    continue;
                 }
                 UndoStep::View(_) => continue,
             };

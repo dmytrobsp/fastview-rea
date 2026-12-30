@@ -248,7 +248,7 @@ fn save_as_asks_about_them() {
             app.poll_sysdlg(&ctx);
         }
         assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::Complex));
-        assert_eq!(app.docs[0].complex_names(), "Z, S");
+        assert_eq!(app.docs[0].complex_names(), ["Z, S".to_string(), String::new()]);
         assert!(done.get().is_none() && !to.exists());
         app.answer_complex(&ctx, answer);
         assert_eq!(done.get(), Some(answer.is_some()));
@@ -287,4 +287,120 @@ fn a_merge_keeps_the_angle() {
     let n = was.len().min(now.len() - shift);
     assert!(n > 300);
     same(&now[shift..][..n], &was[..n], 1.0, "merged");
+}
+
+/// Channels left with their values when what they were computed from was deleted (#584) are channels of the new record
+/// too. Their angle goes on in two channels or in none; a formula over one that has no angle of its own is worked out still,
+/// in the units it was.
+#[test]
+fn channels_without_a_formula_are_saved() {
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY32", 2013);
+        app.append_computed(&[("K".into(), "Ua*0.002[kV]".into()), ("Zk".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+        app.delete_channels(0, &[ChanKey::Analog(0)], false);
+        app.append_computed(&[("Zf".into(), "Mod:(K/Ia)[kOhm]".into()), ("Zz".into(), "Mod:(Zk/2)[Ohm]".into())]).unwrap();
+        app.docs[0].computed[1].on_circle = true;
+        assert!(app.docs[0].computed[0].kept && app.docs[0].computed[1].kept);
+        assert_eq!(app.docs[0].complex_names(), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
+        let raw: Vec<_> = app.docs[0].computed.iter().map(|c| c.raw.clone()).collect();
+        let (zk, zf) = (app.docs[0].computed[1].raw_phasors.clone().unwrap(), app.docs[0].computed[2].raw_phasors.clone().unwrap());
+        let to = saved(&mut app, dir.path(), complex);
+        assert!(set(dir.path(), "rec_new").section("Ua").is_none(), "nothing of the deleted channel");
+        for (app, tab) in [(&app, true), (&again(&to), false)] {
+            let d = &app.docs[0];
+            assert!(d.computed.is_empty() && !d.set.modified && !d.unlike_file().any(), "{tab}");
+            let near = |i: usize, want: &[f64], k: f64| {
+                let c = &d.osc.analog[i];
+                assert!(c.samples.iter().zip(want).all(|(a, b)| !b.is_finite() || (a - b * k).abs() <= 2.0 * c.a + 1e-6 * (b * k).abs()), "{tab}: {}", c.id);
+            };
+            if complex == ComplexAs::One {
+                assert_eq!(d.chan_names().0, ["Ia", "F", "K", "Zk", "Zf", "Zz"], "{tab}");
+                for (i, k) in [(2, 1000.0), (3, 1.0), (4, 1000.0), (5, 1.0)] {
+                    near(i, &raw[i - 2], k);
+                }
+                let angles: Vec<_> = d.osc.analog.iter().map(|c| c.known_phasors().is_some()).collect();
+                assert_eq!(angles, [false, false, false, false, true, false], "{tab}");
+                assert!(!d.has_angle(ChanKey::Analog(3)) && !d.has_angle(ChanKey::Analog(5)) && d.has_angle(ChanKey::Analog(2)), "{tab}");
+                // (K is a channel of the file now, with its steps.)
+                let z = d.osc.analog[4].known_phasors().unwrap();
+                assert!(z.iter().zip(&zf).all(|(a, b)| !b.is_finite() || (a - b * 1000.0).norm() <= 1e-4 * (b * 1000.0).norm()), "{tab}");
+            } else {
+                assert_eq!(d.chan_names().0, ["Ia", "F", "K", "Zk R", "Zk X", "Zf R", "Zf X", "Zz R", "Zz X"], "{tab}");
+                near(3, &zk.iter().map(|z| z.re).collect::<Vec<_>>(), 1.0);
+                near(4, &zk.iter().map(|z| z.im).collect::<Vec<_>>(), 1.0);
+                assert_eq!((d.rx_pairs.len(), d.rx_pairs[0].on), (3, true), "{tab}");
+            }
+        }
+    }
+}
+
+/// A channel of the record that had its angle from a formula over a channel deleted since: as one channel it loses it, in
+/// the tab as in the file; else its parts are there beside it. The others of that save keep theirs.
+#[test]
+fn an_angle_whose_source_was_deleted() {
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY32", 2013);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into()), ("M".into(), "Mod:(Ia*2)".into())]).unwrap();
+        app.docs[0].computed[0].on_circle = true;
+        let to = saved(&mut app, dir.path(), ComplexAs::One);
+        let mut app = again(&to);
+        let (z, m) = (phasors(&app.docs[0], "Z"), phasors(&app.docs[0], "M"));
+        assert!(app.docs[0].orphans().is_empty());
+        app.delete_channels(0, &[ChanKey::Analog(0)], false);
+        same(&phasors(&app.docs[0], "Z"), &z, 1.0, "still in the tab");
+        assert_eq!(app.docs[0].complex_names(), ["Z", "Z"].map(String::from));
+        let next = dir.path().join("next.cfg");
+        app.save_doc_as(0, &next, complex).unwrap();
+        for (app, tab) in [(&app, true), (&again(&next), false)] {
+            let d = &app.docs[0];
+            let at = d.osc.analog.iter().position(|c| c.id == "Z").unwrap();
+            assert_eq!(d.osc.analog[at].angle, Angle::Unknown, "{tab}");
+            same(&phasors(d, "M"), &m, 1.0, "the other");
+            if complex == ComplexAs::One {
+                assert_eq!(d.chan_names().0, ["Ia", "F", "Z", "M"], "{tab}");
+            } else {
+                assert_eq!(d.chan_names().0, ["Ia", "F", "Z", "M", "Z R", "Z X"], "{tab}");
+                let x = &d.osc.analog[5];
+                assert!(x.samples.iter().zip(&z).all(|(a, b)| !b.im.is_finite() || (a - b.im).abs() <= x.a + 1e-9 * b.im.abs()), "{tab}");
+                assert_eq!((d.rx_pairs[0].a.as_str(), d.rx_pairs[0].b.as_str(), d.rx_pairs[0].on), ("Z R", "Z X", true), "{tab}");
+                assert_eq!(d.analog_part()[2..5], [ChanKey::Analog(2), ChanKey::Analog(4), ChanKey::Analog(5)], "{tab}: beside it");
+            }
+        }
+    }
+}
+
+/// A merge gives the record other times: the curve of a channel with an angle is what the formula gives there, so the new
+/// record has the angle too, with formula channels made in the same save or without.
+#[test]
+fn a_merged_records_angle_is_saved() {
+    for formula in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        with_impedance(&mut app);
+        let to = saved(&mut app, dir.path(), ComplexAs::One);
+        let mut app = again(&to);
+        // Something of a higher rate.
+        app.docs[0].selection = [ChanKey::Analog(0)].into();
+        let mut clip = crate::merge_ui::clip_record(&app.docs[0]);
+        clip.rate *= 3.0;
+        let n = clip.times_us.len();
+        clip.times_us = (0..n as i64).map(|k| k * 1_000_000 / 3000).collect();
+        assert!(app.clip.put(Some(&clip.to_text()), None));
+        app.paste_channels_for_merge();
+        app.merge_records();
+        assert!(app.docs[0].osc.time.len() > 2 * n, "{}", app.docs[0].osc.time.len());
+        if formula {
+            app.append_computed(&[("Sum".into(), "Ua+Ia".into())]).unwrap();
+        }
+        let next = dir.path().join("next.cfg");
+        app.save_doc_to(0, &next).unwrap();
+        let file = again(&next);
+        for (d, tag) in [(&app.docs[0], "tab"), (&file.docs[0], "file")] {
+            let i = d.osc.analog.iter().position(|c| c.id == "Z").unwrap();
+            assert!(d.osc.analog[i].known_phasors().is_some(), "{formula} {tag}");
+            assert_eq!(d.osc.analog[i].samples, file.docs[0].osc.analog[i].samples.iter().zip(&d.osc.analog[i].samples).map(|(f, t)| if (f - t).abs() <= d.osc.analog[i].a { *t } else { *f }).collect::<Vec<_>>(), "{formula} {tag}");
+        }
+    }
 }

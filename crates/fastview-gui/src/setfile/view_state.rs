@@ -40,7 +40,7 @@ impl Doc {
     fn state_key(&self, k: ChanKey) -> Option<String> {
         match k {
             ChanKey::Analog(i) => Some(self.file_key(i)),
-            ChanKey::Computed(j) => self.computed.get(j).filter(|c| super::is_formula(c)).map(|c| c.def_name().to_string()),
+            ChanKey::Computed(j) => self.computed.get(j).filter(|c| c.formula != crate::merge_ui::PENDING).map(|c| c.def_name().to_string()),
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }

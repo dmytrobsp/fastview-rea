@@ -6,16 +6,16 @@
 //! complex values kept with the channels ([`Angle::Series`]); a channel they do not fit has no phasor
 //! ([`Angle::Unknown`]) rather than a wrong one.
 
+use super::delete::formula_refs;
 use super::is_formula;
 use crate::app::{ChanKey, Computed, Doc};
+use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Angle};
-use fvb_core::expr::{Channels, Expr};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::quick::ComputedChannel;
 use fvb_core::recset::{flag, SetNode};
 use fvb_core::{units, Oscillogram};
 use num_complex::Complex64;
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -32,48 +32,6 @@ pub enum ComplexAs {
     One,
     /// Two channels, the real and the imaginary part.
     Two,
-}
-
-/// The channels a formula names.
-#[derive(Default)]
-struct Named(RefCell<BTreeSet<String>>);
-
-impl Channels for Named {
-    fn resolve(&self, name: &str) -> Option<usize> {
-        self.0.borrow_mut().insert(name.to_string());
-        Some(0)
-    }
-    fn sample(&self, _ch: usize, _idx: usize) -> f64 {
-        0.0
-    }
-    fn phasor(&self, _ch: usize, _idx: usize) -> Complex64 {
-        Complex64::default()
-    }
-    fn rms(&self, _ch: usize, _idx: usize) -> f64 {
-        0.0
-    }
-    fn a0(&self, _ch: usize, _idx: usize) -> f64 {
-        0.0
-    }
-    fn fourie(&self, _ch: usize, _n: i32, _idx: usize) -> f64 {
-        0.0
-    }
-    fn fault(&self, _ch: usize, _idx: usize) -> f64 {
-        0.0
-    }
-    fn frequency(&self, _idx: usize) -> f64 {
-        0.0
-    }
-    fn warmup(&self) -> usize {
-        0
-    }
-}
-
-/// The names `formula` has for channels, as they are looked for.
-fn names_in(formula: &str) -> Vec<String> {
-    let named = Named::default();
-    let _ = Expr::parse_channels(formula, &named);
-    named.0.into_inner().into_iter().collect()
 }
 
 /// A channel's place in a file: its settings key, and how many before it have the same one.
@@ -107,11 +65,11 @@ pub(super) struct Worked {
 }
 
 impl Doc {
-    /// The formula channels whose complex value is not the phasor of their samples, but for the rounding.
+    /// The computed channels whose complex value is not the phasor of their samples, but for the rounding.
     pub(super) fn complex_formulas(&self) -> Vec<usize> {
         let own = |j: usize| {
             let c = &self.computed[j];
-            let Some(z) = c.raw_phasors.as_ref().filter(|_| is_formula(c)) else { return false };
+            let Some(z) = c.raw_phasors.as_ref().filter(|_| c.formula != PENDING) else { return false };
             let of_samples = freqcorr::sliding_phasors(self.computed_corr(j), freqcorr::OTHER, &c.raw, self.computed_period(j));
             let peak = z.iter().chain(&of_samples).map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
             z.iter().zip(&of_samples).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * peak)
@@ -119,15 +77,82 @@ impl Doc {
         (0..self.computed.len()).filter(|&j| own(j)).collect()
     }
 
-    /// The names of these channels for the question about them, a few of them.
-    pub(super) fn complex_names(&self) -> String {
-        const MOST: usize = 8;
-        let all = self.complex_formulas();
-        let mut names: Vec<&str> = all.iter().take(MOST).map(|&j| self.computed[j].name.as_str()).collect();
-        if all.len() > MOST {
-            names.push("…");
+    /// Those of the channels `complex` that no formula can give their complex value in a new record: one that has only its
+    /// values left ([`Computed::kept`]), or that is over such a one.
+    pub(super) fn formula_lost(&self, complex: &[usize]) -> Vec<usize> {
+        let dead: Vec<usize> = complex.iter().copied().filter(|&j| self.computed[j].kept).collect();
+        let over = |j: usize| self.sources(&[j]).iter().any(|k| matches!(k, ChanKey::Computed(d) if dead.contains(d)));
+        complex.iter().copied().filter(|&j| over(j)).collect()
+    }
+
+    /// The record's own channels whose complex value the settings' formulas gave, and will not in a new record: a channel
+    /// they are over has been deleted.
+    pub(super) fn orphans(&self) -> Vec<usize> {
+        let known = |i: &usize| self.osc.analog.get(*i).is_some_and(|c| c.known_phasors().is_some());
+        if !(0..self.osc.analog.len()).any(|i| known(&i)) {
+            return Vec::new();
         }
-        names.join(", ")
+        let keys = self.file_keys();
+        let mut lost: Vec<usize> = Vec::new();
+        for g in self.complex_groups().iter().flat_map(|g| numbered(g, "")) {
+            let dead = dead_formulas(g, &keys, &lost);
+            lost.extend(numbered(g, "Formula").zip(dead).filter(|(_, dead)| *dead).filter_map(|(f, _)| place_of(f, &keys)));
+        }
+        lost.retain(known);
+        lost
+    }
+
+    fn file_keys(&self) -> Vec<String> {
+        (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect()
+    }
+
+    fn complex_groups(&self) -> Option<&SetNode> {
+        self.set.tree.section("Oscillogram").and_then(|o| o.child(GROUPS))
+    }
+
+    /// The names of the channels the question of Save As is about, a few of them, and of those that lose their angle as
+    /// one channel.
+    pub(super) fn complex_names(&self) -> [String; 2] {
+        const MOST: usize = 8;
+        let computed = |list: Vec<usize>| list.into_iter().map(|j| self.computed[j].name.clone()).collect::<Vec<_>>();
+        let own: Vec<String> = self.orphans().into_iter().map(|i| self.osc.analog[i].id.clone()).collect();
+        let all = self.complex_formulas();
+        let lost = computed(self.formula_lost(&all));
+        [computed(all), lost].map(|names| {
+            let names: Vec<&str> = names.iter().chain(&own).map(String::as_str).collect();
+            let more = if names.len() > MOST { ", …" } else { "" };
+            names[..names.len().min(MOST)].join(", ") + more
+        })
+    }
+
+    /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
+    /// themselves.
+    fn sources(&self, made: &[usize]) -> BTreeSet<ChanKey> {
+        let names = self.names_for_formulas();
+        let find = |n: &str| names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n.to_lowercase())).map(|x| x.1);
+        let mut used: BTreeSet<ChanKey> = BTreeSet::new();
+        let mut open: Vec<ChanKey> = made.iter().map(|&j| ChanKey::Computed(j)).collect();
+        while let Some(k) = open.pop() {
+            if used.insert(k) {
+                if let ChanKey::Computed(j) = k {
+                    if is_formula(&self.computed[j]) {
+                        open.extend(formula_refs(&self.computed[j].formula).iter().filter_map(|n| find(n)));
+                    }
+                }
+            }
+        }
+        used
+    }
+
+    /// Every name a formula can call a channel by, in the order they are looked through.
+    fn names_for_formulas(&self) -> Vec<(String, ChanKey)> {
+        let mut names: Vec<(String, ChanKey)> = self.osc.analog.iter().enumerate().map(|(i, c)| (trim(&c.id), ChanKey::Analog(i))).collect();
+        for (j, c) in self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING) {
+            names.push((c.name.clone(), ChanKey::Computed(j)));
+            names.extend(c.key.iter().map(|k| (k.clone(), ChanKey::Computed(j))));
+        }
+        names.extend(self.osc.digital.iter().enumerate().map(|(d, c)| (trim(&c.id), ChanKey::Digital(d))));
+        names
     }
 
     /// The group of the formula channels `made` (each with its place among the analog channels of the new file): the
@@ -139,25 +164,9 @@ impl Doc {
             ChanKey::Digital(d) => Some(place(keys, analog + d)),
             ChanKey::Computed(_) | ChanKey::Axis(_) => None,
         };
-        // Every name a formula can call a channel by, in the order they are looked through.
-        let trim = |s: &str| s.trim_end_matches(' ').to_string();
-        let mut names: Vec<(String, ChanKey)> = self.osc.analog.iter().enumerate().map(|(i, c)| (trim(&c.id), ChanKey::Analog(i))).collect();
-        for (j, c) in self.computed.iter().enumerate().filter(|(_, c)| is_formula(c)) {
-            names.push((c.name.clone(), ChanKey::Computed(j)));
-            names.extend(c.key.iter().map(|k| (k.clone(), ChanKey::Computed(j))));
-        }
-        names.extend(self.osc.digital.iter().enumerate().map(|(d, c)| (trim(&c.id), ChanKey::Digital(d))));
-        let find = |n: &str| names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n.to_lowercase())).map(|x| x.1);
-
-        let mut used: BTreeSet<ChanKey> = BTreeSet::new();
-        let mut open: Vec<ChanKey> = made.iter().map(|m| ChanKey::Computed(m.0)).collect();
-        while let Some(k) = open.pop() {
-            if used.insert(k) {
-                if let ChanKey::Computed(j) = k {
-                    open.extend(names_in(&self.computed[j].formula).iter().filter_map(|n| find(n)));
-                }
-            }
-        }
+        // A channel that has only its values is one of the file for the formulas over it.
+        let used = self.sources(&made.iter().map(|m| m.0).collect::<Vec<_>>());
+        let definition = |k: &ChanKey| matches!(k, ChanKey::Computed(j) if is_formula(&self.computed[*j]));
         let correction = usize::try_from(self.osc.freq_sel).ok().and_then(|s| freqcorr::ordered(&self.osc).get(s.checked_sub(1)?).copied()).map(|c| match c {
             Cand::File(i) => ChanKey::Analog(i),
             Cand::Extra(e) => ChanKey::Computed(self.osc.extra_freq[e].id),
@@ -169,7 +178,7 @@ impl Doc {
         if let Some(p) = correction.and_then(file) {
             put_place(g.child_mut("Correction"), p);
         }
-        let own = used.iter().filter(|k| !matches!(k, ChanKey::Computed(_)));
+        let own = used.iter().filter(|k| !definition(k));
         for (n, &k) in own.enumerate() {
             let c = g.child_mut(&format!("Channel{}", n + 1));
             c.set_str("Name", &trim(&self.key_name(k)));
@@ -188,7 +197,13 @@ impl Doc {
                     c.set_bool("Discrete", true);
                     c.set_int("ShowFlags", shown_flags(self.dig(d).invert, false, false));
                 }
-                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
+                ChanKey::Computed(j) => {
+                    let v = &self.computed[j];
+                    c.set_int("ShowFlags", shown_flags(v.invert, v.remove_dc, false));
+                    // In the file it is in the unit without the prefix.
+                    c.set_str("Unit", v.unit.trim());
+                }
+                ChanKey::Axis(_) => {}
             }
         }
         // In the order of the list: each reads those before it.
@@ -212,15 +227,15 @@ impl Doc {
     /// Gives the record's analog channels the complex values of the settings' groups. One marked to have none in its
     /// samples ([`ANGLE`]) has no phasor when no group gives it, or gives other values than its samples.
     pub(super) fn read_complex(&mut self) {
-        let keys: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        let keys = self.file_keys();
         for (c, key) in self.osc.analog.iter_mut().zip(&keys) {
             if c.angle == Angle::Samples && self.set.tree.section(key).is_some_and(|s| s.get_str(ANGLE, "") == "none") {
                 c.angle = Angle::Unknown;
             }
         }
-        let Some(groups) = self.set.tree.section("Oscillogram").and_then(|o| o.child(GROUPS)).cloned() else { return };
+        let Some(groups) = self.complex_groups().cloned() else { return };
         for g in numbered(&groups, "") {
-            for w in evaluate(g, &self.osc, &keys, false).unwrap_or_default() {
+            for w in evaluate(g, &self.osc, &keys, false) {
                 let c = &mut self.osc.analog[w.at];
                 if c.angle == Angle::Unknown && fits(&self.osc.format, c, &w.values) {
                     c.angle = Angle::Series(Arc::new(w.complex));
@@ -248,6 +263,40 @@ pub fn at_times(z: &[Complex64], was: &[f64], earlier: f64, now: &[f64]) -> Vec<
             }
         })
         .collect()
+}
+
+fn trim(name: &str) -> String {
+    name.trim_end_matches(' ').to_string()
+}
+
+/// Which formulas of group `g` cannot be worked out for a record with the section keys `keys`: one over a channel that is
+/// not there, or over one of the analog channels `lost`, by way of another formula too. All, when the channel of the
+/// frequency correction is not there.
+fn dead_formulas(g: &SetNode, keys: &[String], lost: &[usize]) -> Vec<bool> {
+    let all = g.child("Correction").is_some_and(|c| place_of(c, keys).is_none());
+    let low = |n: &str| n.to_lowercase();
+    let there = |c: &&SetNode| place_of(c, keys).is_none_or(|i| lost.contains(&i));
+    let mut dead: Vec<String> = numbered(g, "Channel").filter(there).map(|c| low(&c.get_str("Name", ""))).collect();
+    let one = |f: &SetNode| {
+        let gone = all || formula_refs(&f.get_str("Formula", "")).iter().any(|r| dead.contains(&low(r)));
+        if gone {
+            dead.extend(["Name", "Key"].iter().filter_map(|k| f.attrs.get(*k)).map(|n| low(n)));
+        }
+        gone
+    };
+    numbered(g, "Formula").map(one).collect()
+}
+
+/// The groups of `node` (`Oscillogram`) are for a record that a merge gave the rate `rate`.
+pub(super) fn retime_groups(node: &mut SetNode, rate: f64) {
+    for g in node.children.get_mut(GROUPS).into_iter().flat_map(|g| g.children.values_mut()) {
+        g.set_int("Rate", rate as i32);
+    }
+}
+
+/// The groups in the settings `t`, the first first.
+pub(super) fn groups_of(t: &fvb_core::recset::SetTree) -> Vec<SetNode> {
+    t.section("Oscillogram").and_then(|o| o.child(GROUPS)).map(|g| numbered(g, "").cloned().collect()).unwrap_or_default()
 }
 
 /// `node` (`Oscillogram`) gets one more group.
@@ -289,8 +338,19 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64]) -> bool {
 }
 
 /// The channels of group `g` over the record `osc` with the section keys `keys`; `written`: its samples are taken as they
-/// will be read from the file it goes into. `None` when a channel or a definition is not there or does not evaluate.
-pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool) -> Option<Vec<Worked>> {
+/// will be read from the file it goes into. What cannot be worked out is left out.
+pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool) -> Vec<Worked> {
+    let mut out = Vec::new();
+    // (What stops it is a damaged group.)
+    let _ = work_out(g, osc, keys, written, &mut out);
+    out
+}
+
+fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool, out: &mut Vec<Worked>) -> Option<()> {
+    let dead = dead_formulas(g, keys, &[]);
+    if dead.iter().all(|d| *d) {
+        return None;
+    }
     let na = osc.analog.len();
     let analog = |i: usize| {
         let mut c = osc.analog[i].header();
@@ -308,7 +368,7 @@ pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written:
     let correction = g.child("Correction").and_then(|n| place_of(n, keys)).filter(|&i| i < na);
     let mut corrected = None;
     for n in numbered(g, "Channel") {
-        let at = place_of(n, keys)?;
+        let Some(at) = place_of(n, keys) else { continue };
         let f = n.get_int("ShowFlags", 0) as u32;
         if n.get_bool("Discrete", false) {
             let mut c = osc.digital.get(at.checked_sub(na)?)?.clone();
@@ -320,6 +380,11 @@ pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written:
         let mut c = (at < na).then(|| analog(at))?;
         c.id = n.get_str("Name", "");
         (c.primary, c.secondary) = (n.get_str("PrimaryMul", "1").parse().ok()?, n.get_str("SecondaryMul", "1").parse().ok()?);
+        if let Some(unit) = n.attrs.get("Unit") {
+            let k = units::normalize(unit).mult;
+            c.samples.iter_mut().for_each(|v| *v /= k);
+            c.unit.clone_from(unit);
+        }
         if correction == Some(at) {
             corrected = Some(rec.analog.len());
         }
@@ -350,8 +415,7 @@ pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written:
     d.flag_digital(false);
     let period = d.osc.samples_per_cycle().max(2);
     let mut done: Vec<ComputedChannel> = Vec::new();
-    let mut out = Vec::new();
-    for n in numbered(g, "Formula") {
+    for (n, _) in numbered(g, "Formula").zip(dead).filter(|(_, dead)| !dead) {
         let (name, formula) = (n.get_str("Name", ""), n.get_str("Formula", ""));
         // (Its own name does not matter to it: the channels are found by the names given above.)
         let new = d.eval_formulas(&done, &[(String::from("\u{0}"), formula.clone())], g.get_bool("Primary", false)).ok()?.pop()?;
@@ -368,5 +432,5 @@ pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written:
             done.push(ComputedChannel { name, samples: samples.clone(), phasors: phasors.clone(), ..new.clone() });
         }
     }
-    Some(out)
+    Some(())
 }

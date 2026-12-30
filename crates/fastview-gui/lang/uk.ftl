@@ -901,6 +901,35 @@ cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
 
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Видалити канал
+       *[other] Видалити канали ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Із каналів, які буде видалено, обчислено інші.
+
+    Буде видалено:
+    { $gone }
+
+    Обчислено з них:
+    { $over }
+
+    Якщо їх залишити, вони стануть самостійними каналами:
+    значення збережуться, а формул уже не буде.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … і ще { $count }
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Залишити
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Видалити і їх
+
 # The time ruler context menu.
 rmenu-microseconds = Мікросекунди
 
@@ -1287,6 +1316,11 @@ prompt-complex-channels =
     «Два канали»: у файлі будуть дві складові (R і X, P і Q або Re та Im).
     Кривої самого каналу в ньому не буде.
 
+# Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
+prompt-complex-lost =
+    Для { $names } формули вже немає: канали, з яких їх обчислено, видалено.
+    Якщо вибрати «Один канал», кут цих каналів буде втрачено.
+
 # The buttons of prompt-complex-channels.
 btn-one-channel = Один канал
 btn-two-channels = Два канали
@@ -1296,6 +1330,14 @@ prompt-unlike-file =
     Канали { $title } вже не ті, що у файлі осцилограми.
     Набір параметрів (.set) каналів не містить: щоб зберегти їх,
     збережіть нову осцилограму.
+
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх
+    без видалених, збережіть нову осцилограму.
+    Якщо зберегти лише параметри, видалені канали залишаться
+    у файлі й з’являться знову, коли його буде відкрито.
 
 # A button of that question: only the parameters are saved.
 btn-parameters-only = Лише параметри

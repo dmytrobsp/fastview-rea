@@ -102,6 +102,7 @@ impl App {
         self.record_dialogs_ui(ctx);
         self.quick_sheet_window(ctx);
         self.formula_dlg_window(ctx);
+        self.delete_window(ctx);
         self.save_prompt_window(ctx);
         self.large_record_window(ctx);
     }

@@ -541,6 +541,9 @@ pub struct Computed {
     pub name_color: Option<egui::Color32>,
     /// As [`ChanView::name_style`].
     pub name_style: NameStyle,
+    /// A channel of its own with the values it has: what its `formula`, which is not evaluated any more, was over has been
+    /// deleted (#584).
+    pub kept: bool,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -597,6 +600,7 @@ impl Computed {
             order: None,
             name_color: None,
             name_style: NameStyle::default(),
+            kept: false,
         }
     }
 
@@ -964,6 +968,8 @@ pub struct Doc {
     pub rec_diff: crate::setfile::RecDiff,
     /// The times of the record in `rec_path` when the document's are others, to take the marks back to them.
     pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    /// The channels of the record in `rec_path` that have been deleted from the document.
+    pub gone: Vec<crate::setfile::GoneChannel>,
     /// The settings as they were before the paste that is not merged yet, when nothing was to be saved then: its undo
     /// leaves the document unmodified again.
     pub before_paste: Option<String>,
@@ -1199,6 +1205,7 @@ impl Doc {
             opened_from: None,
             rec_diff: Default::default(),
             own_grid: None,
+            gone: Vec::new(),
             before_paste: None,
             main_cursor: 0,
             aux_cursor: 0,
@@ -1431,7 +1438,12 @@ impl Doc {
     /// and the rows kill-active kept without a channel, ordered by [`Doc::def_order`] (what it does not know follows
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
-        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| crate::setfile::is_formula(&self.computed[j])).map(Def::Chan).collect();
+        self.definitions_of(crate::setfile::is_formula)
+    }
+
+    /// [`Doc::definition_list`] with the computed channels `chosen` takes.
+    fn definitions_of(&self, chosen: fn(&Computed) -> bool) -> Vec<Def> {
+        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| chosen(&self.computed[j])).map(Def::Chan).collect();
         v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.def_name() == self.loose_defs[i].0)).map(Def::Loose));
         let pos = |d: &Def| {
             let n = match d {
@@ -1446,8 +1458,17 @@ impl Doc {
 
     /// The list as (name, formula) pairs, in order: what the `.set` saves as `CalculatedChannels`.
     pub fn definition_pairs(&self) -> Vec<(String, String)> {
-        self.definition_list()
-            .into_iter()
+        self.pairs_of(self.definition_list())
+    }
+
+    /// [`Doc::definition_pairs`] with the formulas that the channels without one ([`Computed::kept`]) had: over the record
+    /// in the file they still are what those channels are.
+    pub(crate) fn file_definitions(&self) -> Vec<(String, String)> {
+        self.pairs_of(self.definitions_of(|c| c.formula != crate::merge_ui::PENDING))
+    }
+
+    fn pairs_of(&self, defs: Vec<Def>) -> Vec<(String, String)> {
+        defs.into_iter()
             .map(|d| match d {
                 Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
                 Def::Loose(i) => self.loose_defs[i].clone(),
@@ -1961,6 +1982,8 @@ pub enum UndoStep {
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
+    /// Channels deleted (#584): what went, or for the redo which ones.
+    Delete(crate::setfile::DeleteStep),
 }
 
 impl UndoStep {
@@ -1969,7 +1992,7 @@ impl UndoStep {
     pub fn record(&self) -> Option<&DocSnapshot> {
         match self {
             UndoStep::Record(s) => Some(s),
-            UndoStep::View(_) | UndoStep::Settings(_) => None,
+            UndoStep::View(_) | UndoStep::Settings(_) | UndoStep::Delete(_) => None,
         }
     }
 }
@@ -1983,9 +2006,10 @@ impl UndoStep {
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
-    /// [`Doc::rec_diff`] of this record, and [`Doc::own_grid`].
+    /// [`Doc::rec_diff`] of this record, [`Doc::own_grid`] and [`Doc::gone`].
     pub rec_diff: crate::setfile::RecDiff,
     pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    pub gone: Vec<crate::setfile::GoneChannel>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
@@ -2024,7 +2048,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, gone, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -2066,6 +2090,7 @@ impl DocSnapshot {
             osc: osc.clone(),
             rec_diff: *rec_diff,
             own_grid: own_grid.clone(),
+            gone: gone.clone(),
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
@@ -2078,7 +2103,7 @@ impl DocSnapshot {
             hdr: hdr.clone(),
             hdr_cp: *hdr_cp,
             hdr_pasted: *hdr_pasted,
-            hdr_code: set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned(),
+            hdr_code: d.comment_code(),
             loose_defs: loose_defs.clone(),
             def_order: def_order.clone(),
             dropped: Vec::new(),
@@ -2091,13 +2116,14 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, gone, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
         d.rec_diff = rec_diff;
         d.own_grid = own_grid;
+        d.gone = gone;
         d.chans = chans;
         d.computed = computed;
         d.pending = pending;
@@ -2109,21 +2135,33 @@ impl DocSnapshot {
         d.def_order = def_order;
         d.set.keys = keys;
         d.group_names = group_names;
+        d.put_record_comment((hdr, hdr_cp, hdr_pasted, hdr_code));
+    }
+}
+
+impl Doc {
+    /// The settings' `Comments/Codepage`.
+    fn comment_code(&self) -> Option<String> {
+        self.set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned()
+    }
+
+    /// Puts a record comment in the place of the document's; that one back.
+    pub(crate) fn put_record_comment(&mut self, (hdr, cp, pasted, code): crate::setfile::RecordComment) -> crate::setfile::RecordComment {
+        let was = (self.hdr.take(), self.hdr_cp, self.hdr_pasted, self.comment_code());
         // Only across a paste: when a save between other steps wrote a pasted comment's code page into the settings,
         // their undo leaves it there.
-        if d.hdr_pasted != hdr_pasted {
-            match hdr_code {
-                Some(v) => d.set.tree.section_mut("Comments").set_str("Codepage", &v),
+        if self.hdr_pasted != pasted {
+            match code {
+                Some(v) => self.set.tree.section_mut("Comments").set_str("Codepage", &v),
                 None => {
-                    if let Some(c) = d.set.tree.sections.get_mut("Comments") {
+                    if let Some(c) = self.set.tree.sections.get_mut("Comments") {
                         c.attrs.remove("Codepage");
                     }
                 }
             }
         }
-        d.hdr = hdr;
-        d.hdr_cp = hdr_cp;
-        d.hdr_pasted = hdr_pasted;
+        (self.hdr, self.hdr_cp, self.hdr_pasted) = (hdr, cp, pasted);
+        was
     }
 }
 
@@ -3739,6 +3777,7 @@ impl App {
                 cur.record.dropped = self.put_settings(ai, *s, !back);
                 UndoStep::Settings(Box::new(cur))
             }
+            UndoStep::Delete(s) => UndoStep::Delete(self.step_deletion(ai, s)),
         };
         let d = &mut self.docs[ai];
         // A formula channel made anew since may have got its limits back.

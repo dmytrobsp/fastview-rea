@@ -522,6 +522,38 @@ struct MergePlan {
     at_d: usize,
     /// The record's sample rate.
     old_rate: f64,
+    /// The channels that keep their values without a formula ([`crate::app::Computed::kept`]), resampled with the record's
+    /// ones: `input.base` has the values of each after them, then the complex ones' two parts.
+    kept: Vec<(u64, bool)>,
+}
+
+/// A series that goes through a merge as an analog channel.
+fn series_channel(samples: Vec<f64>, own_rate: f64) -> fvb_core::comtrade::AnalogChannel {
+    fvb_core::comtrade::AnalogChannel {
+        index: 0,
+        id: String::new(),
+        phase: String::new(),
+        ccbm: String::new(),
+        unit: String::new(),
+        raw_unit: String::new(),
+        unit_mult: 1.0,
+        per_second: false,
+        a: 1.0,
+        b: 0.0,
+        skew: 0.0,
+        primary: 1.0,
+        secondary: 1.0,
+        primary_tok: String::new(),
+        secondary_tok: String::new(),
+        is_primary: false,
+        samples,
+        own_freq: Vec::new(),
+        own_freq_gen: 0,
+        own_rate,
+        missing: Vec::new(),
+        decimals: false,
+        angle: Angle::Samples,
+    }
 }
 
 /// A pending channel's lane, found by its link. The merged channels come
@@ -584,7 +616,17 @@ impl MergePlan {
         // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
         // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
         let pasted = d.pending.iter().map(|p| p.pasted.clone()).collect();
-        let input = merge::MergeInput { base: d.osc.clone(), pasted, offset: d.merge_offset, formula_rates: d.formula_rates() };
+        let mut base = d.osc.clone();
+        let mut kept = Vec::new();
+        for c in d.computed.iter().filter(|c| c.kept) {
+            base.analog.push(series_channel(c.raw.clone(), c.own_rate));
+            if let Some(z) = &c.raw_phasors {
+                base.analog.push(series_channel(z.iter().map(|z| z.re).collect(), c.own_rate));
+                base.analog.push(series_channel(z.iter().map(|z| z.im).collect(), c.own_rate));
+            }
+            kept.push((c.seq, c.raw_phasors.is_some()));
+        }
+        let input = merge::MergeInput { base, pasted, offset: d.merge_offset, formula_rates: d.formula_rates() };
         let old_rate = d.osc.sample_rate;
         let (nb, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let anchor = |digital: bool| {
@@ -595,7 +637,7 @@ impl MergePlan {
             })
         };
         let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
-        MergePlan { input, pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
+        MergePlan { input, pend_a, pend_d, nb, nd, at_a, at_d, old_rate, kept }
     }
 }
 
@@ -604,9 +646,20 @@ impl Doc {
     /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
     /// the first undo only reverts the rate and a second one the paste.
-    fn apply_merge(&mut self, plan: MergePlan, merged: fvb_core::Oscillogram) -> Option<String> {
-        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, .. } = plan;
+    fn apply_merge(&mut self, plan: MergePlan, mut merged: fvb_core::Oscillogram) -> Option<String> {
+        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, kept, .. } = plan;
         let d = self;
+        let series = kept.iter().map(|k| if k.1 { 3 } else { 1 }).sum::<usize>();
+        let mut series = merged.analog.drain(nb..nb + series).map(|a| a.samples).collect::<Vec<_>>().into_iter();
+        for (seq, complex) in kept {
+            let values = series.next().unwrap_or_default();
+            let phasors = complex.then(|| series.next().unwrap_or_default().into_iter().zip(series.next().unwrap_or_default()).map(|(re, im)| num_complex::Complex64::new(re, im)).collect());
+            if let Some(c) = d.computed.iter_mut().find(|c| c.seq == seq) {
+                let k = c.raw_k;
+                c.set_values(values, phasors);
+                c.raw_k = k;
+            }
+        }
         // The times of the record in the file, from the first merge on; an earlier pasted record puts samples in front.
         let earlier = (-d.merge_offset).max(0.0);
         let own = match &d.own_grid {
@@ -623,7 +676,7 @@ impl Doc {
             }
         }
         // Before the undo snapshot below, which holds the merged channels too.
-        d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true };
+        d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true, ..d.rec_diff };
         // The formula channels present get the merged rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
             c.own_rate = d.osc.sample_rate;
@@ -1136,12 +1189,22 @@ impl App {
         self.merge = Some(bar);
         if close {
             self.merge = None;
-            if self.active_doc().is_some_and(has_pending_paste) {
-                self.dispatch(crate::app::Command::Undo);
-            }
+            self.drop_paste();
             return;
         }
         self.merge_bar_buttons(sync, join);
+    }
+
+    /// The bar closed: a paste that is not merged goes. While it is the last step it is undone; one with others after it,
+    /// which are not to be undone, goes as deleted lanes do.
+    pub(crate) fn drop_paste(&mut self) {
+        let Some(ai) = self.active.filter(|&a| self.docs.get(a).is_some_and(|d| has_pending_paste(d))) else { return };
+        let d = &self.docs[ai];
+        if matches!(d.undo.last(), Some(crate::app::UndoStep::Record(r)) if r.pending.is_empty()) {
+            return self.dispatch(crate::app::Command::Undo);
+        }
+        let lanes: Vec<ChanKey> = (0..d.computed.len()).filter(|&j| d.computed[j].formula == PENDING).map(ChanKey::Computed).collect();
+        self.delete_channels(ai, &lanes, true);
     }
 
     /// The bar's «Синхронізація» and «Об’єднати»: both end in the

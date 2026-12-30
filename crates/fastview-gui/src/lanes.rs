@@ -1910,6 +1910,8 @@ pub(crate) enum MenuCmd {
     NameColor,
     /// «Назва» → «Жирний» / «Курсив» / «Підкреслений»: one part of the selected channels' name format (#453).
     NameFormat(crate::app::NamePart),
+    /// «Видалити канал» (#584).
+    Delete,
     /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
     Cmd(Command),
     TimeUnit(TimeUnit),
@@ -3269,6 +3271,10 @@ impl App {
             }),
             MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
+            MenuCmd::Delete => {
+                let keys: Vec<ChanKey> = self.docs.get(ai).map(|d| d.selection.iter().copied().collect()).unwrap_or_default();
+                self.ask_delete(ai, &keys);
+            }
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
@@ -3492,6 +3498,16 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     if menu_item(ui, &tr("cmenu-plot-color"), true) {
         pick(MenuCmd::Color);
     }
+    crate::popmenu::separator(ui);
+    let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
+    if menu_item(ui, &delete_label(doc, &keys), doc.can_delete(&keys)) {
+        pick(MenuCmd::Delete);
+    }
+}
+
+/// «Видалити канал», or «Видалити канали» with how many of them `keys` are.
+pub(crate) fn delete_label(doc: &crate::app::Doc, keys: &[ChanKey]) -> String {
+    crate::i18n::tr_args("cmenu-delete", &[("count", doc.channels_of(keys).len().into())])
 }
 
 /// One diagram of a type in the channel menu's submenu: its name and the check of the selected channels on it.
@@ -7409,6 +7425,21 @@ ASCII
         assert_eq!(h.doc().comment_mode, 0);
         pick(&mut h, "Лінія рівня");
         assert_eq!(h.doc().comment_mode, 2);
+        let (n, first) = (h.doc().osc.analog.len(), h.doc().osc.analog[0].id.clone());
+        pick(&mut h, "Видалити канал");
+        assert!(h.doc().osc.analog.len() == n - 1 && h.doc().osc.analog[0].id != first);
+        // The last row, for every selected channel; off when nothing would be left.
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = (0..n - 1).map(ChanKey::Analog).collect();
+        let label = |d: &crate::app::Doc| delete_label(d, &d.selection.iter().copied().collect::<Vec<_>>());
+        assert_eq!(label(d), format!("Видалити канали ({})", n - 1));
+        d.selection.extend((0..d.osc.digital.len()).map(ChanKey::Digital));
+        let label = label(d);
+        let top = h.row(0);
+        h.button(top, egui::PointerButton::Secondary);
+        let at = item(&h, &label).unwrap_or_else(|| panic!("{label} is in the menu"));
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!(h.doc().osc.analog.len(), n - 1);
     }
 
     /// The centre of the first text `label` drawn last frame.

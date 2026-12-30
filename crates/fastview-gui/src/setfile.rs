@@ -313,9 +313,9 @@ fn stored_panel_w(t: &SetTree) -> Option<i32> {
 }
 
 /// Formula channels (the calculation manager holds only these;
-/// merged and pending channels carry no formula).
+/// merged and pending channels carry no formula, and that of a [`crate::app::Computed::kept`] one is not in use).
 pub(crate) fn is_formula(c: &crate::app::Computed) -> bool {
-    c.formula != crate::merge_ui::PENDING
+    c.formula != crate::merge_ui::PENDING && !c.kept
 }
 
 /// The commands that mark the document modified even when the state
@@ -1467,7 +1467,7 @@ impl App {
         let same = new.as_before() && d.record_in_place(target);
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         let record = (!same).then(|| new.record(d));
-        self.write_record(di, target, &t, record.as_ref().map(|r| (r, new.codepage, comtrade::Numbers::default())))?;
+        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage, comtrade::Numbers::default())))?;
         if new.has_made() {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
@@ -1477,6 +1477,18 @@ impl App {
             let d = &mut self.docs[di];
             d.is_file_now(target);
             d.names_are_the_files(&new);
+            // The channels as the file has them.
+            let anew: Vec<_> = record.into_iter().flat_map(|(r, anew)| anew.into_iter().map(|i| (i, r.analog[i].clone())).collect::<Vec<_>>()).collect();
+            let changed = !anew.is_empty() || !new.orphans.is_empty();
+            for (i, c) in anew {
+                d.osc.analog[i] = comtrade::AnalogChannel { id: d.osc.analog[i].id.clone(), ..c };
+            }
+            for &i in &new.orphans {
+                d.osc.analog[i].angle = comtrade::Angle::Unknown;
+            }
+            if changed {
+                d.recompute_signals();
+            }
             d.set.tree = new.tree;
             d.saved();
         }
@@ -1495,6 +1507,7 @@ impl App {
         let d = &self.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
+        d.forget_gone(&mut t, &(0..d.osc.analog.len() + d.osc.digital.len()).map(|i| d.file_key(i)).collect::<Vec<_>>());
         let (rec, no) = d.file_record();
         // A renamed channel has the name of the file it came from, the settings the one it is shown by.
         let mut rec = rec.into_owned();
@@ -1514,6 +1527,8 @@ impl App {
         d.set.tree = t;
         d.is_file_now(target);
         d.saved();
+        // A channel without its formula is in no settings.
+        d.set.modified = d.computed.iter().any(|c| c.kept);
         Ok(())
     }
 
@@ -1733,7 +1748,7 @@ impl App {
     /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        if !self.docs[ai].complex_formulas().is_empty() && self.docs[ai].pending.is_empty() {
+        if self.docs[ai].pending.is_empty() && !(self.docs[ai].complex_formulas().is_empty() && self.docs[ai].orphans().is_empty()) {
             self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
             self.setfile.then = Then(Some(Box::new(then)));
             self.setfile.target = Some(path.to_path_buf());
@@ -2004,7 +2019,7 @@ impl App {
             return;
         };
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
-        let names = if p.about == About::Complex { d.complex_names() } else { String::new() };
+        let [names, lost] = if p.about == About::Complex { d.complex_names() } else { Default::default() };
         let mut answer: Option<Option<bool>> = None;
         crate::dialogs::modal_backdrop(ctx, "fv_save_prompt_block", egui::Order::Middle);
         crate::dialogs::dlg(ctx, crate::app::APP_TITLE)
@@ -2015,12 +2030,17 @@ impl App {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 let (icon, text, buttons) = match p.about {
+                    About::UnlikeFile if d.rec_diff.deleted => (crate::dialogs::MsgIcon::Exclamation, "prompt-deleted-channels", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::UnlikeFile => (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::Complex => (crate::dialogs::MsgIcon::Question, "prompt-complex-channels", ["btn-one-channel", "btn-two-channels", "btn-cancel"]),
                     About::Changes => (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"]),
                 };
                 let buttons = buttons.map(crate::i18n::tr);
-                match crate::dialogs::message_box(ui, icon, &crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]), &buttons.each_ref().map(String::as_str)) {
+                let mut text = crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]);
+                if !lost.is_empty() {
+                    text = format!("{text}\n\n{}", crate::i18n::tr_args("prompt-complex-lost", &[("names", lost.as_str().into())]));
+                }
+                match crate::dialogs::message_box(ui, icon, &text, &buttons.each_ref().map(String::as_str)) {
                     Some(0) => answer = Some(Some(true)),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
@@ -2132,6 +2152,8 @@ impl Doc {
             let other = |s: &UndoStep| match s {
                 UndoStep::Record(r) => !same_grid(&r.own_grid, &grid),
                 UndoStep::Settings(s) => !same_grid(&s.record.own_grid, &grid),
+                // The channels on its other side are not the file's.
+                UndoStep::Delete(s) => s.changes_record(),
                 UndoStep::View(_) => false,
             };
             let from = steps.iter().rposition(other).map_or(0, |i| i + 1);
@@ -2140,14 +2162,18 @@ impl Doc {
                 let r = match s {
                     UndoStep::Record(r) => r,
                     UndoStep::Settings(s) => &mut s.record,
+                    UndoStep::Delete(s) => {
+                        s.is_file_now();
+                        continue;
+                    }
                     UndoStep::View(_) => continue,
                 };
-                (r.rec_diff, r.own_grid) = (RecDiff::default(), None);
+                (r.rec_diff, r.own_grid, r.gone) = (RecDiff::default(), None, Vec::new());
                 r.chans.iter_mut().for_each(|c| c.foreign = false);
                 r.dig_flags.iter_mut().for_each(|f| f.foreign = false);
             }
         }
-        self.rec_diff = RecDiff::default();
+        (self.rec_diff, self.gone) = (RecDiff::default(), Vec::new());
         self.chans.iter_mut().for_each(|c| c.foreign = false);
         self.dig_flags.iter_mut().for_each(|f| f.foreign = false);
     }
@@ -2287,13 +2313,18 @@ pub struct DroppedComment {
 }
 
 mod complex;
+mod delete;
 mod new_record;
 mod own_set;
 mod view_state;
 
 pub use complex::{at_times, ComplexAs};
-pub use own_set::{OwnGrid, RecDiff};
+pub(crate) use delete::RecordComment;
+pub use delete::{DeleteBox, DeleteStep};
+pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
+#[cfg(test)]
+mod delete_tests;
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]
