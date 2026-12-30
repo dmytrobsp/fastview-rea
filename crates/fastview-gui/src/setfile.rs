@@ -2783,6 +2783,33 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// The circle's readout after a save that has nothing to do with it: a new record's «Z, φ» stays; an older file, whose
+    /// section lacks the key, opens with the values off and stays so.
+    #[test]
+    fn the_circles_readout_survives_a_save_of_something_else() {
+        for (old, want) in [(false, 2), (true, 0)] {
+            let dir = temp_dir("circle_readout");
+            let cfg = write_record(&dir);
+            if old {
+                let mut t = recset::SetTree::default();
+                t.sections.entry("Circle Chart".into()).or_default().set_bool("SightsOnly", false);
+                std::fs::write(dir.join("rec.set"), t.to_file_bytes()).unwrap();
+            }
+            for _ in 0..3 {
+                let mut app = App::new();
+                app.persist = false;
+                open(&mut app, &cfg);
+                app.track_settings();
+                assert_eq!(app.opts(PaneId::CIRCLE).circle_readout, want, "old {old}");
+                app.track_settings();
+                assert!(!app.docs[0].set.modified, "old {old}");
+                app.docs[0].v1_placed = true;
+                assert!(app.save_active());
+            }
+            let _ = std::fs::remove_dir_all(&dir);
+        }
+    }
+
     /// The diagrams' options are saved with the record and survive an edit of a characteristic; a file without the keys
     /// (an older one) shows the names and the vector diagram's values.
     #[test]

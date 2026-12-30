@@ -157,9 +157,17 @@ impl SetTree {
         self.sections.get(k)
     }
 
-    /// The section, created empty when missing.
+    /// The section, created when missing: empty, but the circle's with its readout as it is without a section, since one
+    /// that lacks the key says that the values were off ([`read_plane_chart`]). (The readers of a file fill `sections`
+    /// themselves: what the file lacks stays lacking.)
     pub fn section_mut(&mut self, k: &str) -> &mut SetNode {
-        self.sections.entry(k.into()).or_default()
+        self.sections.entry(k.into()).or_insert_with(|| {
+            let mut s = SetNode::default();
+            if k == "Circle Chart" {
+                s.set_int("ViewChannelType", CIRCLE_READOUT);
+            }
+            s
+        })
     }
 
     /// The document text that is written.
@@ -210,7 +218,7 @@ impl SetTree {
             if let Some(rest) = line.strip_prefix('[') {
                 let name: String = rest.chars().take_while(|&c| c != ']').collect();
                 if !name.is_empty() {
-                    self.section_mut(&name);
+                    self.sections.entry(name.clone()).or_default();
                     cur = Some(name);
                     read = true;
                 }
@@ -221,7 +229,7 @@ impl SetTree {
                 continue;
             }
             if let Some(s) = &cur {
-                self.section_mut(s).set_str(k, v);
+                self.sections.entry(s.clone()).or_default().set_str(k, v);
             }
         }
         read
@@ -532,9 +540,13 @@ pub fn write_pairs(chart: &mut SetNode, (ka, kb): (&str, &str), pairs: &[PairRec
 
 // ---------------------------------------------------------------- views
 
+/// The circle's readout in a record that has saved none: magnitude and angle.
+const CIRCLE_READOUT: i32 = 2;
+
 /// `Circle Chart` / `Diff Chart`: SightsOnly
 /// (default 1), ShowOffCharacteristics (1), ViewChannelType (circle 0 = none
-/// / 1 Re+jIm / 2 |·|∠; differential a boolean, default 1), SelectedBlock,
+/// / 1 Re+jIm / 2 |·|∠: without a section 2, in a section that lacks the key 0, since versions before 0.11.0 wrote it
+/// only when it was on; differential a boolean, default 1), SelectedBlock,
 /// ShowNames (the channels' names on the diagram, default 1; 0.11.0).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaneChart {
@@ -548,8 +560,7 @@ pub struct PlaneChart {
 pub fn read_plane_chart(sec: Option<&SetNode>, diff: bool) -> PlaneChart {
     let empty = SetNode::default();
     let s = sec.unwrap_or(&empty);
-    // Missing: the values show, on the circle diagram as magnitude and angle.
-    let vt = s.get_int("ViewChannelType", if diff { 1 } else { 2 });
+    let vt = s.get_int("ViewChannelType", if diff { 1 } else if sec.is_none() { CIRCLE_READOUT } else { 0 });
     PlaneChart {
         sights_only: s.get_bool("SightsOnly", true),
         show_off: s.get_bool("ShowOffCharacteristics", true),
@@ -784,13 +795,38 @@ mod tests {
     fn a_block_save_keeps_the_planes_options() {
         let mut sec = SetNode::default();
         let old = read_plane_chart(None, false);
-        let set = PlaneChart { sights_only: false, show_off: false, view_type: 2, show_names: false, ..old.clone() };
+        let set = PlaneChart { sights_only: false, show_off: false, view_type: 1, show_names: false, ..old.clone() };
         write_plane_chart(&mut sec, &old, &set);
         write_block(&mut sec, "one", &[("a".into(), true, vec![("p".into(), "1".into())])]);
         assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "one".into(), ..set.clone() });
         write_block(&mut sec, "two", &[("b".into(), false, vec![])]);
         assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "two".into(), ..set });
         assert!(saved_char(Some(&sec), "a").is_none() && saved_char(Some(&sec), "b").is_some(), "only the current block");
+    }
+
+    /// The circle's readout: a record without a section of the circle shows magnitude and angle; a saved section without
+    /// the key had it off (the key was written only when it was on), in the ini form too. A section made now has the key,
+    /// so what a new record shows is what it shows after a save.
+    #[test]
+    fn a_saved_circle_section_without_its_readout_had_it_off() {
+        let of = |t: &SetTree| read_plane_chart(t.section("Circle Chart"), false).view_type;
+        let mut t = SetTree::default();
+        assert_eq!(of(&t), 2, "nothing saved");
+        assert!(t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Circle Chart\" SightsOnly=\"0\"/></settings>")));
+        assert_eq!(of(&t), 0, "saved without the key");
+        t.section_mut("Circle Chart").set_bool("SightsOnly", true);
+        assert_eq!(of(&t), 0, "and kept so by another edit");
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(b"[Circle Chart]\r\nSightsOnly=0\r\n"));
+        assert_eq!(of(&t), 0, "an ini file");
+        let mut t = SetTree::default();
+        write_block(t.section_mut("Circle Chart"), "one", &[]);
+        let mut back = SetTree::default();
+        assert!(back.load_bytes(&t.to_file_bytes()));
+        assert_eq!((of(&t), of(&back)), (2, 2), "a section made now");
+        // The differential diagram's values are on without the key, as they were.
+        assert_eq!(read_plane_chart(Some(&SetNode::default()), true).view_type, 1);
+        assert!(t.section_mut("Diff Chart").attrs.is_empty());
     }
 
     /// The vector diagram's keys: missing ones are on (values and names), each is written alone and read back.
@@ -895,7 +931,7 @@ mod tests {
         let f = read_frequency_chart(t.section("Frequency Chart"), 1200.0, 50.0);
         assert_eq!((f.num_periods, f.num_harmonics, f.show_persents, f.use_rms), (2, 24, 0, false));
         let p = read_plane_chart(t.section("Circle Chart"), false);
-        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 2, selected_block: String::new(), show_names: true });
+        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 0, selected_block: String::new(), show_names: true });
         assert!(read_plane_chart(None, true).view_type == 1);
         assert_eq!(read_view(t.section("View")), ViewRec { xscale: Some(0.25), ruler_state: 1, y_analog: 93, sells: true });
         // Three Channel attributes + name: i = 0, 1, 2; "bad" has no comma.
