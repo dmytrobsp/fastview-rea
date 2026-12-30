@@ -268,19 +268,29 @@ impl App {
     }
 
     /// Record `di` is about to be saved or closed: what is typed in its diagrams' fields and not applied yet — a parameter of
-    /// a characteristic, a number of the frequency diagram — goes into it. The edits stay open.
+    /// a characteristic, a number of the frequency diagram — goes into it. The edits stay open. A parameter's text that does
+    /// not evaluate is left out: the record keeps the last good value, and nothing is said before the user enters the text.
     pub(crate) fn keep_open_edits(&mut self, di: usize) {
         let Some(serial) = self.docs.get(di).map(|d| d.serial) else { return };
         if self.active == Some(di) {
             self.keep_typed_number(PaneId::FREQUENCY);
         }
         for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
-            if self.plane(p).bound == Some(serial) && self.take_changed_edit(p) {
-                self.recompute_block(p);
+            if self.plane(p).bound == Some(serial) && self.open_edit_evaluates(p) && self.take_changed_edit(p) {
+                // (What else is wrong in the block was said when it was entered.)
+                let _ = self.plane_mut(p).recompute();
                 self.save_block(p);
                 self.insts[p].char_edit_kept = true;
             }
         }
+    }
+
+    /// Whether the characteristic whose parameter is being edited in plane `p` evaluates with the text as it is.
+    fn open_edit_evaluates(&self, p: PaneId) -> bool {
+        let (Some(e), c) = (&self.insts[p].char_edit, self.plane(p)) else { return false };
+        let ch = c.library.blocks.get(e.block).and_then(|b| b.characteristics.get(e.characteristic));
+        let st = c.chars.get(&(e.block, e.characteristic));
+        ch.zip(st).is_some_and(|(ch, st)| fvb_core::evaluate_block([(ch, &st.settings, &mut Vec::new())]).is_ok())
     }
 
     /// Takes the open edit of plane `p`: whether its text has changed, with its block still there.

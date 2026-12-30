@@ -609,6 +609,42 @@ fn a_save_takes_an_open_edit() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+/// A save while the text of a parameter does not evaluate saves the last good value, without a message; the edit stays open:
+/// Esc brings the good value back, Enter keeps the text and says what is wrong, as without the save.
+#[test]
+fn a_save_leaves_out_a_text_that_does_not_evaluate() {
+    let dir = std::env::temp_dir().join(format!("fv_grid_bad_{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    for end in [egui::Key::Enter, egui::Key::Escape] {
+        let mut w = opened(full_block());
+        let b = w.app.plane(C).block_idx;
+        let (ch, p0) = (w.app.plane(C).library.blocks[b].characteristics[0].id.clone(), w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone());
+        w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings.insert(p0.clone(), "5".into());
+        w.app.save_block(C);
+        w.app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
+        let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+        w.press(Primary, at, at);
+        w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+        w.run(vec![egui::Event::Text("1+".into())]);
+        let value = |w: &Win| w.app.plane(C).chars[&(b, 0)].settings[&p0].clone();
+        for _ in 0..2 {
+            w.app.dispatch(app::Command::Save);
+            let mut t = fvb_core::recset::SetTree::default();
+            assert!(t.load_path(&dir.join("rec.set")));
+            let saved = fvb_core::recset::saved_char(t.section("Circle Chart"), &ch).and_then(|c| c.child(&p0)).map(|p| p.get_str("value", ""));
+            assert_eq!(saved.as_deref(), Some("5"), "{end:?}: in the file");
+            w.idle(2);
+            assert!(w.app.dlg.alerts.is_empty() && !w.app.docs[0].set.modified, "{end:?}: no message, nothing left to save");
+            assert_eq!((value(&w).as_str(), w.app.insts[C].char_edit.as_ref().map(|e| e.place())), ("1+", Some((0, p0.clone()))), "{end:?}: the edit is open");
+        }
+        w.key(end);
+        w.idle(2);
+        let entered = end == egui::Key::Enter;
+        assert_eq!((value(&w).as_str(), w.app.docs[0].set.modified, w.app.dlg.alerts.len()), (if entered { "1+" } else { "5" }, entered, usize::from(entered)), "{end:?}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// The list of the blocks closes with the panel that vanishes, and is closed when the panel is back.
 #[test]
 fn the_blocks_list_closes_with_the_panel() {
