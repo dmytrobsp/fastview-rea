@@ -1679,8 +1679,9 @@ impl App {
     /// the buttons are up there.
     pub(crate) fn diagram_popup(&mut self, ctx: &egui::Context) {
         if let Some(mut m) = self.diag.menu {
-            // Its toolbar was not drawn in this pass (the pane hidden, another tab in front, no room): it goes.
-            let Some((button, _)) = m.button.filter(|(_, pass)| *pass == ctx.cumulative_pass_nr()) else {
+            // Its toolbar was not drawn in this pass (the pane hidden, another tab in front, no room), or a dialog has come
+            // up, which has the keys: it goes.
+            let Some((button, _)) = m.button.filter(|(_, pass)| *pass == ctx.cumulative_pass_nr() && !self.slots.modal_up) else {
                 self.diag.menu = None;
                 return;
             };
