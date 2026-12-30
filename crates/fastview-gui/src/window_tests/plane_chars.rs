@@ -209,10 +209,11 @@ fn a_group_beside_keeps_its_share_while_the_block_grows() {
 }
 
 /// The documents keep their least width: a pane with little room grows by what there is, the rest comes from the plane;
-/// without room for both the toggle is off. A drag to the room stores nothing, one below it the size less 300.
+/// without room for both the toggle is off. A drag to the room stores nothing, one below it the size less 300. A pane
+/// wider than the room by itself keeps its width, and a drag above the room stores the size itself.
 #[test]
 fn it_leaves_the_documents_their_least_width() {
-    for (own, grown) in [(360.0, 660.0), (900.0, 1114.0), (1200.0, 1114.0)] {
+    for (own, grown) in [(360.0, 660.0), (900.0, 1114.0), (1200.0, 1200.0)] {
         let mut w = alone(Edge::Right, own);
         toggle(&mut w, C);
         assert_eq!(rect(&w, C).width(), grown, "{own}");
@@ -224,6 +225,15 @@ fn it_leaves_the_documents_their_least_width() {
             toggle(&mut w, C);
             assert_eq!((rect(&w, C).width(), w.app.dock.docks[C].extent), (own, Some(own)), "{own}: given back");
             toggle(&mut w, C);
+        }
+        if own > 1114.0 {
+            for by in [-30.0, 70.0] {
+                let to = rect(&w, C).width() - by;
+                drag_divider(&mut w, C, by);
+                let e = w.app.dock.docks[C].extent.expect("dragged");
+                assert!((e - to).abs() <= 1.0 && rect(&w, C).width() == e, "{own}: above the room {e}, not {to}");
+            }
+            drag_divider(&mut w, C, -40.0);
         }
         // Narrower the divider follows the pointer.
         drag_divider(&mut w, C, 120.0);

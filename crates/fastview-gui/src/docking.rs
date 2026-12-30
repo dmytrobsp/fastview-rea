@@ -252,20 +252,24 @@ impl Growth {
         Growth { want: s(CHARS_W), room }
     }
 
-    /// The size shown for the size `base`: that much more, at most the room.
+    /// The size shown for the size `base`: that much more, at most the room, but never less than its own.
     pub fn total(&self, base: f32) -> f32 {
         if self.want == 0.0 {
             return base;
         }
-        (base + self.want).min(self.room)
+        base.max((base + self.want).min(self.room))
     }
 
     /// The base after a drag of the divider that gives the group `size` in all; it was `base`. Below the room it is the
     /// size less the whole growth, so that [`Self::total`] shows that size again; a group pulled narrower stops where the
-    /// plane has its least width beside the panel. At the room the divider stops, and the base stays what it was: the size
-    /// with the growth in it is never the base.
+    /// plane has its least width beside the panel. At the room the divider of a group that has grown stops, and the base
+    /// stays what it was: a size with a growth in it is never the base. A group wider than the room by itself has not
+    /// grown: it is dragged as any other.
     pub fn dragged(&self, size: f32, base: f32) -> f32 {
         if self.want == 0.0 {
+            return size;
+        }
+        if base > self.room && size > self.room {
             return size;
         }
         if size >= self.room || size == self.total(base) {
