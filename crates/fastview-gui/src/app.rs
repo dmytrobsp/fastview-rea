@@ -346,6 +346,8 @@ pub struct ChanView {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name in its header (default plain).
     pub name_style: NameStyle,
+    /// A merge brought the channel in: it is not in the document's own record file ([`Doc::has_foreign`]).
+    pub foreign: bool,
 }
 
 /// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
@@ -958,6 +960,11 @@ pub struct Doc {
     pub rec_path: Option<std::path::PathBuf>,
     /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
     pub rec_changed: bool,
+    /// Then the times of the record as `rec_path` has it, to take the marks back to it ([`crate::setfile::OwnGrid`]).
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    /// The settings as they were before the paste that is not merged yet, when nothing was to be saved then: its undo
+    /// leaves the document unmodified again.
+    pub before_paste: Option<String>,
     /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical visor 2 — "cursor 2".
@@ -1188,6 +1195,8 @@ impl Doc {
             path: None,
             rec_path: None,
             rec_changed: false,
+            own_grid: None,
+            before_paste: None,
             main_cursor: 0,
             aux_cursor: 0,
             v3_cursor: 0,
@@ -1911,6 +1920,8 @@ pub struct DigFlags {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name (default plain).
     pub name_style: NameStyle,
+    /// As [`ChanView::foreign`].
+    pub foreign: bool,
 }
 
 /// One entry of a document's undo / redo history.
@@ -1944,8 +1955,9 @@ impl UndoStep {
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
-    /// [`Doc::rec_changed`] of this record (#537).
+    /// [`Doc::rec_changed`] of this record (#537), and [`Doc::own_grid`].
     pub rec_changed: bool,
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
@@ -1984,7 +1996,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -2005,7 +2017,7 @@ impl DocSnapshot {
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _, hdr_summaries: _,
+            hdr_saved: _, hdr_summaries: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
@@ -2025,6 +2037,7 @@ impl DocSnapshot {
         DocSnapshot {
             osc: osc.clone(),
             rec_changed: *rec_changed,
+            own_grid: own_grid.clone(),
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
@@ -2050,12 +2063,13 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
         d.rec_changed = rec_changed;
+        d.own_grid = own_grid;
         d.chans = chans;
         d.computed = computed;
         d.pending = pending;
@@ -2110,7 +2124,7 @@ pub enum Command {
     Open,          // Ctrl+O
     Save,          // onto the document's file, else Save As
     /// «Зберегти як…».
-    SaveAs,        // Ctrl+S
+    SaveAs,        // Ctrl+Shift+S
     /// «Налаштування з файлу…».
     LoadSettings,
     Print,         // Ctrl+P: the print dialog
@@ -2965,8 +2979,8 @@ impl App {
     pub fn keymap() -> [(egui::Key, Command); 7] {
         [
             (egui::Key::O, Command::Open),
-            // Ctrl+S is «Зберегти як…».
-            (egui::Key::S, Command::SaveAs),
+            // With Shift it is «Зберегти як…» ([`App::accel_commands`]).
+            (egui::Key::S, Command::Save),
             (egui::Key::P, Command::Print),
             (egui::Key::C, Command::Copy),
             (egui::Key::V, Command::Paste),
@@ -3028,6 +3042,7 @@ impl App {
                         cmds.push(c);
                     }
                 }
+                egui::Event::Key { key: egui::Key::S, pressed: true, modifiers: m, .. } if (m.command || m.ctrl) && m.shift && !m.alt => cmds.push(Command::SaveAs),
                 egui::Event::Copy if plain => cmds.push(Command::Copy),
                 egui::Event::Paste(_) if plain => {
                     self.paste_announced = true;
@@ -3050,6 +3065,7 @@ impl App {
             Command::Paste => self.clip.available() && !crate::merge_ui::has_pending_paste(d),
             Command::Undo => !d.undo.is_empty(),
             Command::Redo => !d.redo.is_empty(),
+            Command::Save => self.can_save(),
             _ => true,
         }
     }
@@ -3678,7 +3694,8 @@ impl App {
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
                 let d = &mut self.docs[ai];
-                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved;
+                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
+                d.forget_undone_paste();
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(v) => {
@@ -4035,7 +4052,7 @@ mod tests {
         assert_eq!(km.len(), 7);
         let has = |k: egui::Key, c: Command| km.iter().any(|(kk, cc)| *kk == k && *cc == c);
         assert!(has(egui::Key::O, Command::Open));
-        assert!(has(egui::Key::S, Command::SaveAs));
+        assert!(has(egui::Key::S, Command::Save));
         assert!(has(egui::Key::P, Command::Print));
         assert!(has(egui::Key::C, Command::Copy));
         assert!(has(egui::Key::V, Command::Paste));
