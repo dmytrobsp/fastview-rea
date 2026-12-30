@@ -507,6 +507,22 @@ fn a_record_opened_by_its_dat_has_its_settings() {
     assert_eq!(app.docs[0].osc.analog[0].id, "Q1");
 }
 
+/// The box of a save that failed and could not put the old samples back: what failed and where first, then a line of its
+/// own for the file left behind.
+#[test]
+fn a_failed_saves_box_reads_as_sentences() {
+    let _own = crate::i18n::isolate();
+    for (lang, second) in [
+        ("uk", "Файл r.dat не вдалося повернути. Його попередні відліки збережено поруч, у файлі r.dat.castor-old-x."),
+        ("en", "The file r.dat could not be put back. Its previous samples are kept beside it, in the file r.dat.castor-old-x."),
+    ] {
+        assert!(crate::i18n::set_language(lang));
+        let e = crate::i18n::tr_args("error-old-file-kept", &[("error", "Access is denied. (os error 5)".into()), ("name", "r.dat".into()), ("kept", "r.dat.castor-old-x".into())]);
+        assert_eq!(super::failed_save_text(&e, Path::new("r.cfg")), format!("Access is denied. (os error 5) - r.cfg\n{second}"));
+    }
+    assert_eq!(super::failed_save_text("no", Path::new("r.cfg")), "no - r.cfg");
+}
+
 /// Runs a Save As of the merged record `app` to `target`, a file that is not there: whether a question followed the
 /// dialog. It is answered «Ні», and the dialog after it cancelled.
 fn asks_about_companions(app: &mut App, target: PathBuf) -> bool {

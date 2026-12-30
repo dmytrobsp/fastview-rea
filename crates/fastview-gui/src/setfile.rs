@@ -261,6 +261,12 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
     [".cfg", ".cff"].into_iter().find(|e| s.ends_with(e))
 }
 
+/// The box of a save to `path` that failed with `e`: "<reason> - <file>", then the further lines of `e`.
+fn failed_save_text(e: &str, path: &std::path::Path) -> String {
+    let (reason, rest) = e.find('\n').map_or((e, ""), |i| e.split_at(i));
+    format!("{reason} - {}{rest}", path.display())
+}
+
 /// The file name (without extension) proposed for the record `stem` in `dir` once a merge changed it (#537):
 /// `rec_merged`, then `rec_merged_2`…, the first that no file of a record has there, whichever extension: a save writes
 /// the files beside the chosen one with no question. A name that has such an ending already gets no second one.
@@ -1503,9 +1509,9 @@ impl App {
     fn report_save(&mut self, di: usize, path: &std::path::Path) -> bool {
         match self.save_doc_to(di, path) {
             Ok(()) => true,
-            // The writer's error is reported in an MB_OK box: "<message> - <file>".
+            // The writer's error is reported in an MB_OK box.
             Err(e) => {
-                self.dlg.push_alert(format!("{e} - {}", path.display()));
+                self.dlg.push_alert(failed_save_text(&e, path));
                 false
             }
         }
