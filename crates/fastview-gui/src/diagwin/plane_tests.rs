@@ -865,6 +865,29 @@ fn a_rounded_zero_has_no_sign_in_the_parts() {
     assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
 }
 
+/// A chosen pair of visors gives the marks and the button's picture their colours; a pair the record lacks is read as
+/// В1 and В2.
+#[test]
+fn a_chosen_pair_of_visors_has_its_colours() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(CIRCLE, chans(1, 0, 0));
+    r.app.insts[CIRCLE].visor = VisorChoice::Pair(1, 2);
+    for (shown, pair) in [([true, true, false], [0usize, 1]), ([true; 3], [1, 2])] {
+        r.app.docs[0].v_shown = shown;
+        r.idle(2);
+        let bar = r.app.insts[CIRCLE].toolbar.unwrap();
+        let plane = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().frame;
+        let lines = |r: &Rig, k: usize, area: Rect| {
+            let is = |c: &egui::epaint::ClippedShape| matches!(&c.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == egui::epaint::ColorMode::Solid(theme::VISOR[k]) && area.contains(points[0]));
+            r.shapes.iter().filter(|c| is(c)).count()
+        };
+        for k in 0..3 {
+            let used = pair.contains(&k);
+            assert_eq!((lines(&r, k, plane), lines(&r, k, bar)), (if used { 2 } else { 0 }, if used { 3 } else { 0 }), "{shown:?}: visor {k}");
+        }
+    }
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {
