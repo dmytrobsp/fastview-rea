@@ -456,20 +456,21 @@ impl Doc {
 }
 
 impl Doc {
-    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the formula channels, which are
-    /// computed again on the merged record, and of the series that go through it with the record's channels
-    /// ([`Doc::with_series`]): the arguments of [`merge::merge`].
+    /// What «Об’єднати» merges into the record, how much later it begins, and the number of the series that go through it
+    /// with the record's channels ([`Doc::series`]), the formula channels' among them: the arguments of
+    /// [`merge::merge_size`].
     fn merge_input(&self) -> (Vec<&Pasted>, f64, usize) {
-        let formulas = self.computed.iter().filter(|c| crate::setfile::is_formula(c)).count();
-        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, formulas + self.series_count())
+        (self.pending.iter().map(|p| &p.pasted).collect(), self.merge_offset, self.series_count())
     }
 
-    /// The series that no formula gives anew on the merged record's times: the values of the channels without one
-    /// ([`Computed::kept`]) with their two complex parts, and those of the record's channels that have a complex value.
+    /// The series that go to the merged record's times beside its channels: the values of the computed channels with their
+    /// two complex parts, and those of the record's channels that have a complex value. A formula gives its channel's anew
+    /// then; one that has none any more ([`Computed::kept`]), or fails, leaves it with these.
     fn series(&self) -> Vec<(Series, Vec<f64>, f64)> {
         let mut all = Vec::new();
         let mut parts = |of: Series, z: &[Complex64], rate: f64| all.extend([(of, z.iter().map(|z| z.re).collect(), rate), (of, z.iter().map(|z| z.im).collect(), rate)]);
-        for (j, c) in self.computed.iter().enumerate().filter(|(_, c)| c.kept) {
+        let computed = || self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING);
+        for (j, c) in computed() {
             if let Some(z) = &c.raw_phasors {
                 parts(Series::Phasors(j), z, c.own_rate);
             }
@@ -479,14 +480,14 @@ impl Doc {
                 parts(Series::Angle(i), z, c.own_rate);
             }
         }
-        all.extend(self.computed.iter().enumerate().filter(|(_, c)| c.kept).map(|(j, c)| (Series::Values(j), c.raw.clone(), c.own_rate)));
+        all.extend(computed().map(|(j, c)| (Series::Values(j), c.raw.clone(), c.own_rate)));
         all
     }
 
     /// How many series [`Doc::series`] gives.
     fn series_count(&self) -> usize {
-        let kept: usize = self.computed.iter().filter(|c| c.kept).map(|c| if c.raw_phasors.is_some() { 3 } else { 1 }).sum();
-        kept + 2 * self.osc.analog.iter().filter(|c| c.known_phasors().is_some()).count()
+        let computed: usize = self.computed.iter().filter(|c| c.formula != PENDING).map(|c| if c.raw_phasors.is_some() { 3 } else { 1 }).sum();
+        computed + 2 * self.osc.analog.iter().filter(|c| c.known_phasors().is_some()).count()
     }
 
     /// The record with [`Doc::series`] as analog channels after its own; `None` without any.
@@ -548,9 +549,8 @@ impl Doc {
         // Every channel goes in with the samples it has in its own file (#570): how it is shown (inverted, without its DC
         // part, in ADC counts, as RMS, by a ratio) is put on the merged channel as it was on this one, not into its values.
         let (pasted, offset, _) = self.merge_input();
-        // (The size has been asked about, with the series, which are channels of the record here.)
-        let formulas = self.computed.iter().filter(|c| crate::setfile::is_formula(c)).count();
-        let merged = merge::merge(self.with_series().as_ref().unwrap_or(&self.osc), &pasted, offset, formulas).map_err(|size| too_large(&size))?;
+        // (The series are channels of the record here.)
+        let merged = merge::merge(self.with_series().as_ref().unwrap_or(&self.osc), &pasted, offset, 0).map_err(|size| too_large(&size))?;
         Ok(self.apply_merge(plan, merged))
     }
 }
