@@ -196,3 +196,47 @@ fn no_place_has_a_larger_circle() {
         }
     }
 }
+
+/// A plane's list lies in the grid, at most a third of it high (three rows where that is less), with every name; its corners
+/// in their order, the differential's lower one over the axis.
+#[test]
+fn a_planes_list_lies_in_a_corner() {
+    for (w, h) in [(680.0, 540.0), (320.0, 576.0), (300.0, 160.0), (900.0, 110.0)] {
+        for n in [1usize, 3, 6, 10, 20, 40] {
+            for widest in [55.0, 160.0, 900.0] {
+                for diff in [false, true] {
+                    let frame = Rect::from_min_size(pos2(20.0, 60.0), vec2(w, h));
+                    let axis = frame.bottom() - 60.0;
+                    let all = corners(frame, n, widest, w > 640.0, diff, axis);
+                    let what = format!("{w}x{h} {n} {widest} {diff}: {all:?}");
+                    assert_eq!(all.len(), 4, "{what}");
+                    let list = &all[0];
+                    let seen: std::collections::BTreeSet<usize> = (0..=list.grid.rows - list.grid.shown).flat_map(|f| list.grid.cells(list.rect.min, f)).map(|c| c.0).collect();
+                    assert_eq!(seen.len(), n, "{what}");
+                    assert!(all.iter().all(|l| frame.contains_rect(l.rect)), "{what}");
+                    assert!(list.rect.height() <= h / 3.0 + 1.0 || list.grid.shown <= 3, "{what}");
+                    let upper = |l: &NameList| l.rect.top() < frame.center().y - 0.1 && l.rect.top() == all[1].rect.top();
+                    let left = |l: &NameList| l.rect.left() == frame.left() + 10.0;
+                    if diff {
+                        assert!(all[0].rect.bottom() <= axis && !left(&all[0]) || n < 3 || h < 200.0, "{what}");
+                        assert!(upper(&all[1]) && upper(&all[2]) && left(&all[2]) && left(&all[3]), "{what}");
+                    } else {
+                        assert!(upper(&all[0]) && left(&all[0]) && upper(&all[1]) && left(&all[2]), "{what}");
+                    }
+                }
+            }
+        }
+    }
+    assert!(corners(Rect::from_min_size(Pos2::ZERO, vec2(60.0, 40.0)), 5, 50.0, false, false, 0.0).is_empty(), "no room for three rows");
+    assert_eq!(corners(Rect::from_min_size(Pos2::ZERO, vec2(680.0, 540.0)), 10, 60.0, true, false, 0.0)[0].grid.rows, 5, "ten names in two columns, as in the layout");
+}
+
+/// A line hides behind a list also where none of its points lies in it.
+#[test]
+fn a_line_across_a_corner_counts() {
+    let r = Rect::from_min_size(pos2(10.0, 10.0), vec2(100.0, 60.0));
+    let run = |a: [f32; 2], b: [f32; 2]| hidden(r, std::iter::once(&[pos2(a[0], a[1]), pos2(b[0], b[1])][..]));
+    assert_eq!((run([0.0, 40.0], [500.0, 40.0]), run([0.0, 100.0], [500.0, 100.0]), run([0.0, 190.0], [190.0, 0.0])), (1, 0, 1));
+    assert_eq!(run([200.0, 0.0], [200.0, 300.0]), 0);
+    assert_eq!(hidden(r, std::iter::once(&[pos2(50.0, 40.0)][..])), 1, "a lone point");
+}

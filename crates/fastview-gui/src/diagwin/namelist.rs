@@ -4,6 +4,7 @@
 //! The list finds its own arrangement. On the vector diagram ([`plan`]) that is the one that leaves the largest circle: how
 //! many rows, the two groups under or beside each other, the upper or the lower left corner; the circle moves off the middle
 //! where that makes it larger. A list that leaves too small a circle shows fewer rows, with a slider ([`Grid::shown`]).
+//! On a plane ([`corners`]) it is at most a third of the plane high, in the first corner where it hides no curve.
 //!
 //! All this is worked out from sizes alone, and only when one of them changes: the callers keep the answer with what it was
 //! worked out from ([`kept`]).
@@ -15,8 +16,9 @@ use crate::widgets::slimbar::{slim_bar, slim_w, wheel_first};
 use crate::widgets::text::{cut_in, mono_bold};
 use eframe::egui::{self, pos2, vec2, Align2, Pos2, Rect, Stroke, Vec2};
 
-/// The room between the list, or the scales' frame, and the edges of the vector diagram.
+/// The room between the list, or the scales' frame, and the edges of the vector diagram; of a plane.
 pub(crate) const MARGIN: f32 = 12.0;
+pub(crate) const PLANE_MARGIN: f32 = 10.0;
 /// The list's room at its left and right, over the first and under the last row, the room after a name, between the two
 /// groups beside and under each other, and beside the slider.
 const PAD: f32 = 10.0;
@@ -157,6 +159,11 @@ pub(crate) struct NameList {
 impl NameList {
     pub fn moved(self, by: Vec2) -> NameList {
         NameList { rect: self.rect.translate(by), ..self }
+    }
+
+    /// It has a slider: the wheel over it is its own.
+    pub fn scrolls(&self) -> bool {
+        self.grid.scrolls()
     }
 }
 
@@ -447,6 +454,55 @@ impl<'a> Centres<'a> {
         }
         places.into_iter().min_by(|p, q| p.distance_sq(mid).total_cmp(&q.distance_sq(mid)))
     }
+}
+
+/// The list of `n` names, the widest `widest` wide, in each corner of a plane's grid `frame`, the preferred one first: the
+/// upper left on the circle diagram, the lower right on the differential one (`diff`), there over the axis' name and numbers,
+/// which begin at `axis`. At most a third of the grid is its height; what does not fit its width scrolls. None where even
+/// three rows have no room.
+pub(crate) fn corners(frame: Rect, n: usize, widest: f32, wide: bool, diff: bool, axis: f32) -> Vec<NameList> {
+    let inner = frame.shrink(s(PLANE_MARGIN));
+    if n == 0 || inner.width() <= 0.0 || inner.height() <= 0.0 {
+        return Vec::new();
+    }
+    let third = (frame.height() / 3.0 - 2.0 * s(PAD_Y)) / row_height(wide);
+    let most = (third.floor().max(0.0) as usize).max(ROWS_LEAST.min(n)).min(n);
+    let grid = |rows: usize, shown: usize| Grid { groups: vec![n], rows, beside: false, shown, name_w: name_room(widest, frame.width()), wide };
+    // The columns that takes, then as few rows as they need; as many as fit side by side, the rest scrolls.
+    let fits = |g: &Grid| g.size().x <= inner.width() + 0.5;
+    let whole = n.div_ceil(n.div_ceil(most)).max(ROWS_LEAST.min(n));
+    let grid = (whole..=n).map(|rows| grid(rows, rows.min(most))).find(fits);
+    let Some(grid) = grid.filter(|g| g.size().y <= inner.height() + 0.5) else { return Vec::new() };
+    let size = grid.size();
+    let foot = if diff && axis - s(4.0) - size.y >= inner.top() { inner.bottom().min(axis - s(4.0)) } else { inner.bottom() };
+    let (left, right) = (inner.left(), inner.right() - size.x);
+    let (upper, lower) = (inner.top(), inner.bottom() - size.y);
+    let (tl, tr, bl, br) = (pos2(left, upper), pos2(right, upper), pos2(left, lower), pos2(right, foot - size.y));
+    let order = if diff { [br, tr, tl, bl] } else { [tl, tr, bl, br] };
+    order.map(|at| NameList { rect: Rect::from_min_size(at.round(), size), grid: grid.clone() }).to_vec()
+}
+
+/// How much of the lines `runs` a list at `rect` would hide: the pieces of them that cross it.
+pub(crate) fn hidden<'a>(rect: Rect, runs: impl Iterator<Item = &'a [Pos2]>) -> usize {
+    let r = rect.expand(s(6.0));
+    runs.map(|run| if let [one] = run { usize::from(r.contains(*one)) } else { run.windows(2).filter(|w| crosses(w[0], w[1], r)).count() }).sum()
+}
+
+/// Whether the line from `a` to `b` has a point in `r`.
+fn crosses(a: Pos2, b: Pos2, r: Rect) -> bool {
+    let d = b - a;
+    let (mut from, mut to) = (0.0f32, 1.0f32);
+    for (at, step, low, high) in [(a.x, d.x, r.left(), r.right()), (a.y, d.y, r.top(), r.bottom())] {
+        if step == 0.0 {
+            if at < low || at > high {
+                return false;
+            }
+            continue;
+        }
+        let (t, u) = ((low - at) / step, (high - at) / step);
+        (from, to) = (from.max(t.min(u)), to.min(t.max(u)));
+    }
+    from <= to
 }
 
 /// What `make` gives for `need` and for what it gave before, kept under `id` until `need` is another.
