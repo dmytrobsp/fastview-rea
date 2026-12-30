@@ -317,20 +317,17 @@ fn foot_parts(rect: Rect, beside: bool, (left, right): (f32, f32)) -> ([Rect; 6]
     (buttons, Rect::from_min_max(pos2(left, top), pos2((buttons[0].left() - s(6.0)).max(left), top + side)))
 }
 
-/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth, in a frame
-/// where the values have no table (`framed`).
-fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&str>, framed: bool) -> Option<DiagCmd> {
+/// Paints the foot and follows its buttons: the command of the one clicked. `value` is what a cell is worth, in a frame.
+fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&str>) -> Option<DiagCmd> {
     let (p, ctx, pal) = (ui.painter(), ui.ctx(), theme::palette());
     let (buttons, room) = parts;
     if let Some(value) = value {
-        let (whole, room) = (room, if framed { room.shrink2(vec2(s(CELL_PAD), 0.0)) } else { room });
+        let (whole, room) = (room, room.shrink2(vec2(s(CELL_PAD), 0.0)));
         // The square is a cell; the words go first when they do not fit.
         let (side, f) = (s(13.0), mono_italic(ctx, font(12.0)));
         let x = room.left() + side + s(7.0);
         if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
-            if framed {
-                namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
-            }
+            namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
             let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
             p.rect(square.shrink(0.5), 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
             p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, text, f, theme::SCALE_TEXT);
@@ -503,8 +500,8 @@ impl App {
                 namelist::show(ui, egui::Id::new(("fv_names", uid)), list, texts);
             }
             // In a docked pane the buttons end with the tables, which leaves the value more room.
-            // Its frame begins where the tables would.
-            let left = if look.wide || table.is_some() { f.frame.left() } else { a.diagram.left() + look.side };
+            // The frame of the value begins where the tables do.
+            let left = if look.wide { f.frame.left() } else { a.diagram.left() + look.side };
             foot_at = (left, if look.wide { f.frame.right() } else { a.diagram.right() - look.side });
             value = cell_value(&f, diff);
             let bars = self.plane_sliders(ui, p, &f, &mut view);
@@ -517,7 +514,7 @@ impl App {
             self.insts[p].geom = Some(f.geom());
             self.plane_saw(&ctx, p, &f);
         }
-        let cmd = a.foot.and_then(|r| foot(ui, egui::Id::new(("fv_plane_foot", uid)), foot_parts(r, arr == Arrangement::Beside, foot_at), value.as_deref(), table.is_none()));
+        let cmd = a.foot.and_then(|r| foot(ui, egui::Id::new(("fv_plane_foot", uid)), foot_parts(r, arr == Arrangement::Beside, foot_at), value.as_deref()));
 
         if let Some(r) = a.chars {
             self.chars_panel(ui, p, r, &look);

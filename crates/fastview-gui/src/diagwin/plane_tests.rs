@@ -1060,10 +1060,16 @@ fn without_values_a_plane_has_no_table() {
             }
         }
     }
-    // With the values the cell's value has no frame.
-    let mut r = window(CIRCLE, chans(3, 0, 0));
-    r.app.insts[CIRCLE].opts.circle_names = false;
-    assert_eq!(frames(&mut r), (vec![], vec![]));
+    // With the values the cell's value has its frame at the same place, and there is no list.
+    for own in [true, false] {
+        let of = |r: Rig| if own { r } else { docked(CIRCLE, chans(3, 0, 0), PANE) };
+        let mut r = of(window(CIRCLE, chans(3, 0, 0)));
+        r.app.insts[CIRCLE].opts.circle_names = false;
+        let (list, cell) = frames(&mut r);
+        assert_eq!((list.len(), cell.len()), (0, 1), "own {own}");
+        let without = frames(&mut without_values(of(window(CIRCLE, chans(3, 0, 0))), true)).1;
+        assert!(cell[0].left() == without[0].left() && (own || cell[0].bottom() < without[0].bottom()), "own {own}: {cell:?} {without:?}");
+    }
 }
 
 /// The list leaves a corner where it would hide a curve, when the view is another; it stays while a visor moves the curves
