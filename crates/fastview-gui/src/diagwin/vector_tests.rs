@@ -464,10 +464,15 @@ fn the_arrangement_is_kept_until_it_must_change() {
     let was = frames(&mut r);
     assert_eq!(plans(&mut r, &|r| { r.frame(vec![Event::PointerMoved(pos2(500.0, 400.0))]); }), 0, "the pointer");
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].main_cursor = 700), 0, "the visor");
-    // Every current a hundred times as large: «I макс 400.0 А».
+    // Every current a hundred times as large, the voltages in primary values; no voltage at all, and hardly one.
+    let voltages = |r: &mut Rig, by: f64| r.app.docs[0].analysis.phasors.iter_mut().skip(10).flatten().for_each(|z| *z *= by);
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].analysis.phasors.iter_mut().take(10).flatten().for_each(|z| *z *= 100.0)), 0, "the scale");
-    assert!(r.texts().iter().any(|t| t.0.starts_with("I макс 4") && t.0.contains("0.0 ")), "{:?}", r.texts());
-    assert_eq!(frames(&mut r), was);
+    assert!(r.has("I макс 400.0 А") && r.has("U макс 150.0 В"), "{:?}", r.texts());
+    for (by, want) in [(1e3, "U макс 150.0 кВ"), (1e-9, "U макс 150.0 мкВ"), (1e-9, "U макс 0.0 нВ"), (1e18, "U макс 150.0 кВ"), (0.0, "U макс 0.0 В")] {
+        assert_eq!(plans(&mut r, &|r| voltages(r, by)), 0, "{want}");
+        assert!(r.has(want), "{want}: {:?}", r.texts());
+        assert_eq!(frames(&mut r), was, "{want}");
+    }
     assert_eq!(plans(&mut r, &|r| r.size = OWN - vec2(1.0, 0.0)), 1, "the size");
     assert_eq!(plans(&mut r, &|r| r.app.docs[0].chans[2].on_vector = false), 1, "a channel");
 }
@@ -520,4 +525,30 @@ fn the_list_stands_in_for_names_without_room() {
     assert!(!listed(&mut r) && !r.has("IA Л-1"), "a channel that is 0");
     zero(&mut r, 6);
     assert!(listed(&mut r) && r.has("IA Л-1"), "every channel is 0");
+}
+
+/// Primary values that come with the visor, a line dead before: the frame of the scales keeps its width, the list its place. A
+/// scale wider than any there is room for makes the frame wider once; it stays so for this record.
+#[test]
+fn the_scales_frame_keeps_its_width() {
+    let _g = crate::i18n::isolate();
+    for size in [PANE, vec2(360.0, 500.0), vec2(560.0, 420.0)] {
+        let mut r = docked(size, 10, 10);
+        (r.app.insts[P].opts.vec_show_values, r.app.insts[P].opts.vec_names) = (false, false);
+        for z in r.app.docs[0].analysis.phasors.iter_mut().skip(10) {
+            z.iter_mut().enumerate().for_each(|(k, z)| *z *= if k < 400 { 0.0 } else { 1100.0 });
+        }
+        r.app.docs[0].main_cursor = 399;
+        let was = frames(&mut r);
+        assert!(r.has("U макс 0.0 В"));
+        r.app.docs[0].main_cursor = 401;
+        assert_eq!(frames(&mut r), was, "{size:?}");
+        assert!(r.texts().iter().any(|t| t.0.starts_with("U макс 1") && t.0.ends_with(".0 кВ")), "{:?}", r.texts());
+        let z = r.app.docs[0].analysis.phasors[12][401];
+        r.app.docs[0].analysis.phasors[12][401] *= 1e19;
+        let wide = frames(&mut r);
+        assert!(wide[0].width() > was[0].width(), "{wide:?}");
+        r.app.docs[0].analysis.phasors[12][401] = z;
+        assert_eq!(frames(&mut r), wide, "it only grows");
+    }
 }
