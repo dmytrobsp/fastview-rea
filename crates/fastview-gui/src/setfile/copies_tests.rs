@@ -410,3 +410,37 @@ fn save_as_with_pasted_channels() {
         assert_eq!(now, want);
     }
 }
+
+/// The channels taken for the phases go along when a merge puts others before them, and back with the undo.
+#[test]
+fn the_phases_go_through_a_merge() {
+    let (mut app, dir) = opened();
+    app.docs[0].analysis.u_abc = [Some(0), Some(1), Some(2)];
+    app.docs[0].analysis.i_abc = [Some(3), None, None];
+    paste_before(&mut app, dir.path(), Analog(2));
+    let phases = |app: &App| {
+        let d = &app.docs[0];
+        [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| i.map(|i| d.osc.analog[i].id.clone())))
+    };
+    let was = phases(&app);
+    app.merge_records();
+    assert_eq!(names(&app.docs[0])[..4], ["Ua", "Ub", "Ua (вст.)", "Uc"]);
+    assert_eq!(phases(&app), was);
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(phases(&app), was);
+        app.undo();
+        assert_eq!((phases(&app), names(&app.docs[0]).len()), (was.clone(), 9));
+        app.redo();
+        app.redo();
+        assert_eq!(phases(&app), was);
+    }
+}
+
+/// [`paste`] in front of the channel `k`.
+fn paste_before(app: &mut App, dir: &std::path::Path, k: ChanKey) {
+    paste(app, dir);
+    app.undo();
+    app.docs[0].selection = [k].into();
+    app.paste_channels_for_merge();
+}

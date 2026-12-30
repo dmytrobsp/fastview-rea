@@ -424,6 +424,8 @@ impl Doc {
             k => k,
         };
         let analog = |i: usize| if i >= at_a { i + ka } else { i };
+        // The channels taken for the phases, too.
+        self.analysis.u_abc.iter_mut().chain(&mut self.analysis.i_abc).for_each(|i| *i = i.map(analog));
         self.selection = self.selection.iter().map(|&k| key(k)).collect();
         self.sel_anchor = self.sel_anchor.map(key);
         for h in &mut self.hviz {
