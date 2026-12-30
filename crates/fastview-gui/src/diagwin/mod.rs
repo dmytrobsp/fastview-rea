@@ -276,7 +276,7 @@ impl App {
         }
         match bar.clicked {
             None => {}
-            Some((Act::Cmd(c), r)) => self.diag_cmd(p, c, r.left_bottom()),
+            Some((Act::Cmd(c), _)) => self.diag_cmd(p, c),
             Some((Act::Characteristics, _)) => self.diag.chars_shown = !self.diag.chars_shown,
             // The button of the open list closes it; the press alone does not (`droplist::show`), so press and release in
             // one pass do the same as in two.

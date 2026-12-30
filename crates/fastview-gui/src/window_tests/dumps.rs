@@ -185,7 +185,7 @@ fn window_dump() {
     }
     // `pairdlg`: the differential diagram's «Канали ▸ Створити» (the pair dialog).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
-        app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs, Pos2::ZERO);
+        app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs);
     }
     // `addformula`: «Швидкий аналіз» with «Додати нову формулу» over it.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "addformula") {
@@ -761,7 +761,7 @@ fn frequency_window_dump() {
                 d.v_shown = [true; 3];
             }
             for c in cmds.iter() {
-                app.diag_cmd(p, c.clone(), Pos2::ZERO);
+                app.diag_cmd(p, c.clone());
             }
             if let Some(id) = list {
                 app.open_diag_menu(p, *id, Pos2::ZERO);

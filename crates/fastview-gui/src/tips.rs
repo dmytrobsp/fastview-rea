@@ -4,38 +4,32 @@
 
 use eframe::egui::{self, Color32, Pos2, Vec2};
 
-/// The image a tooltip shows: none since the panes' toolbars went (#532).
-#[derive(Clone, Copy)]
-pub enum TipImage {
-    None,
-}
-
 /// A ribbon button's tooltip (design §2: a title and one sentence, from the language file), hanging under the button
 /// at its left. `title` empty: a plain one-line tip with `desc` only.
 pub fn button_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str) {
     let at = Pos2::new(r.rect.left(), r.rect.bottom() + crate::dpi::s(6.0));
-    tip(ui, r, at, TipImage::None, title, desc, true, 2.0);
+    tip(ui, r, at, title, desc, true, 2.0);
 }
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
 /// screen; its title bold or not (the panes' vertical toolbars write
 /// it in the regular weight, a dialog's toolbar in bold).
-pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool) {
-    pointer_tip_inset(ui, r, img, title, desc, bold, 2.0);
+pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, bold: bool) {
+    pointer_tip_inset(ui, r, title, desc, bold, 2.0);
 }
 
 /// [`pointer_tip`] kept `inset` px inside the screen's right edge: a
 /// tooltip the system places stops 8 px short,
 /// a toolbar button's tip only 2.
-pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool, inset: f32) {
+pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, bold: bool, inset: f32) {
     let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
-    tip(ui, r, at, img, title, desc, bold, inset);
+    tip(ui, r, at, title, desc, bold, inset);
 }
 
 /// The hover timing: shown after 0.5 s over `r` (restarted on entering it
 /// again), not after a press until the pointer leaves.
 #[allow(clippy::too_many_arguments)]
-fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
+fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
     if !r.contains_pointer() {
         return;
     }
@@ -62,7 +56,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, 
     }
     // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
-    paint(ctx, at, img, title, desc, bold_title, inset);
+    paint(ctx, at, title, desc, bold_title, inset);
 }
 
 /// The rect of the element whose tooltip is up, when one was painted this
@@ -152,7 +146,7 @@ fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f3
     PlainLayout { text, frame: Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) }
 }
 
-fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
+fn paint(ctx: &egui::Context, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
     let pitch = s(16.0);
@@ -160,7 +154,6 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold_font = crate::widgets::text::bold_id(ctx, size);
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x);
-    let TipImage::None = img;
     let plain = title.is_empty();
     // A plain tip is one line, sized by `plain_layout`: no wrapping for it.
     let lines = if plain { Vec::new() } else { wrap(ctx, desc, &font, wrap_width()) };
@@ -338,9 +331,9 @@ mod tests {
             crate::dpi::with_dpi(dpi, || {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
                 // (an area shows from its second pass)
-                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
                 for _ in 0..2 {
-                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
                 }
                 let (mut rects, mut texts) = (Vec::new(), Vec::new());
                 for cs in &out.shapes {

@@ -403,7 +403,7 @@ impl App {
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
                     // A cut name: the full one is the tooltip.
                     if fitted.as_ref().is_some_and(|f| f.cut) {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &name, false);
+                        crate::tips::pointer_tip(ui, &r, "", &name, false);
                     }
                     tabs.push((p, r.rect));
                     // A press (or a drag) brings the tab to the front.
@@ -1022,7 +1022,7 @@ impl App {
                     }
                     // A cut name: the full one is the tooltip.
                     if seen && fitted.cut {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
+                        crate::tips::pointer_tip(ui, &r, "", &title, false);
                     }
                     // The strip acts on the press, not the release.
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -1926,7 +1926,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
     // Plain tips under the pointer («Close» / «Auto Hide»).
-    crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
+    crate::tips::pointer_tip(ui, &close, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
         // The pin: upright while docked, on its side while auto-hidden.
@@ -1943,7 +1943,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
             pt.px_vline(c.x, (c.y + s(1.0))..=(c.y + s(4.0)), st);
         }
         let tip = tr(if auto_hide { "pane-tip-dock" } else { "pane-tip-autohide" });
-        crate::tips::pointer_tip(ui, &pin, crate::tips::TipImage::None, "", &tip, false);
+        crate::tips::pointer_tip(ui, &pin, "", &tip, false);
         act.pin = pin.clicked();
     }
     act

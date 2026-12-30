@@ -7,7 +7,7 @@ use crate::diagram::{ChanPair, Fit, PlaneView};
 use crate::diagram_ui::PlaneExtents;
 use crate::docking::{Edge, Spot};
 use crate::testkit::{demo_app, event, plane_app, Harness, PlaneChans};
-use eframe::egui::{Event, Modifiers, PointerButton};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
 
 const CIRCLE: PaneId = PaneId::CIRCLE;
 const DIFF: PaneId = PaneId::DIFFERENTIAL;
@@ -591,7 +591,7 @@ fn without_a_record_the_plane_stays() {
         assert_eq!(*r.app.opts(p), options, "{p:?}");
         assert!(r.zones() > 0 && !r.has("Значення") || p == DIFF, "{p:?}");
         let v = r.view();
-        r.app.diag_cmd(p, DiagCmd::Zoom(true), Pos2::ZERO);
+        r.app.diag_cmd(p, DiagCmd::Zoom(true));
         r.idle(1);
         assert!(r.view().z > v.z, "{p:?}");
     }
@@ -733,11 +733,11 @@ fn a_copied_picture_leaves_the_window_zoomed_and_is_zoomed_as_it() {
         r.app.diag.chars_shown = true;
         r.idle(2);
         for _ in 0..8 {
-            r.app.diag_cmd(CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+            r.app.diag_cmd(CIRCLE, DiagCmd::Zoom(true));
             r.idle(1);
         }
-        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2), Pos2::ZERO);
-        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(false, 4), Pos2::ZERO);
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2));
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(false, 4));
         r.idle(1);
         let (before, window) = (r.view(), seen(&r.app, CIRCLE));
         assert!(before.z > 1.0, "{size:?}: {before:?}");
@@ -779,7 +779,7 @@ fn a_differentials_page_starts_at_quadrant_one() {
             assert_eq!(r.view(), before, "{what}");
         }
         // Moved: the middle is the window's.
-        r.app.diag_cmd(DIFF, DiagCmd::Pan(true, 2), Pos2::ZERO);
+        r.app.diag_cmd(DIFF, DiagCmd::Pan(true, 2));
         r.idle(1);
         let (w, (p, _)) = (seen(&r.app, DIFF), page(&mut r.app, DIFF, content));
         let cell = r.app.insts[DIFF].geom.and_then(|g| g.map).unwrap().upc[0];
@@ -838,7 +838,7 @@ fn a_differential_zoomed_out_is_back_at_quadrant_one() {
     let mut r = window(DIFF, chans(0, 0, 3));
     let first = r.view();
     for zin in [true, false] {
-        r.app.diag_cmd(DIFF, DiagCmd::Zoom(zin), Pos2::ZERO);
+        r.app.diag_cmd(DIFF, DiagCmd::Zoom(zin));
         r.idle(1);
     }
     let v = r.view();

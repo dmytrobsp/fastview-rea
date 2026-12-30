@@ -391,7 +391,7 @@ fn the_zoom_command_reads_the_display_scale() {
         let ppu = g.ppu_at(1.0).expect("a finite scale");
         g.char_max = 600.0 / (ppu * 1.5);
         app.insts[PaneId::CIRCLE].geom = Some(g);
-        app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+        app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true));
         assert_eq!(app.insts[PaneId::CIRCLE].view.z > 1.0, taken, "dpi {dpi}");
         crate::dpi::set(96);
     }

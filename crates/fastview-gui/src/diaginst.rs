@@ -987,14 +987,14 @@ mod tests {
         frames(&mut app, &ctx, 2);
         assert_eq!(vector_names(&mut app, v), Vec::<String>::new(), "the copy starts clean on B");
         // On B the copy chooses Ua and Ia.
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
-        app.diag_cmd(v, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
+        app.diag_cmd(v, DiagCmd::ToggleChan(3));
         assert_eq!(vector_names(&mut app, v), ["Ia", "Ua"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ua"], "the first one shows the record's own");
         // On A it starts clean too, and changes its choice there only.
         activate_record(&mut app, &ctx, 0);
         assert_eq!(vector_names(&mut app, v), Vec::<String>::new());
-        app.diag_cmd(v, DiagCmd::ToggleChan(2), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(2));
         assert_eq!(vector_names(&mut app, v), ["Uc"]);
         assert_eq!(vector_names(&mut app, PaneId::VECTOR), ["Ub"]);
         activate_record(&mut app, &ctx, 1);
@@ -1019,24 +1019,24 @@ mod tests {
         let names: Vec<String> = app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
         for &p in &copies {
             for cmd in [DiagCmd::ShowReset, DiagCmd::BetweenCursors, DiagCmd::Readout(1), DiagCmd::ShowValues, DiagCmd::DirectionOnly, DiagCmd::AngleRef(Some(names[0].clone())), DiagCmd::ShowAll(true), DiagCmd::ToggleChan(1), DiagCmd::ShowAll(false)] {
-                app.diag_cmd(p, cmd, Pos2::ZERO);
+                app.diag_cmd(p, cmd);
             }
             app.drop_channels(&[crate::app::ChanKey::Analog(2)], p);
         }
         let (c, f) = (copies[1], copies[2]);
         for p in [c, f] {
-            app.diag_cmd(p, DiagCmd::CreatePairs, Pos2::ZERO);
+            app.diag_cmd(p, DiagCmd::CreatePairs);
             let mut dlg = app.diag.pair_dlg.take().expect("pair dialog");
             dlg.pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[3].clone()));
             app.apply_pair_dialog(dlg);
-            app.diag_cmd(p, DiagCmd::TogglePair(0), Pos2::ZERO);
+            app.diag_cmd(p, DiagCmd::TogglePair(0));
             app.plane_mut(p).block_idx = 1;
             app.ensure_block_state(p);
             app.save_block(p);
         }
-        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute), Pos2::ZERO);
-        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2), Pos2::ZERO);
-        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute));
+        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2));
+        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7));
         assert_eq!((app.opts(copies[3]).freq_percent, app.opts(copies[3]).freq_periods), (false, 2), "the copy's own options");
         assert_eq!(app.choice_mut(c).unwrap().rx_pairs.len(), 1, "the copy's own pair");
         frames(&mut app, &ctx, 3);
@@ -1067,7 +1067,7 @@ mod tests {
         let page = |app: &mut App, i: usize| app.preview_canvas(&fonts, &job, i, false, [300, 424]).px;
         let same = page(&mut app, 3);
         // The copy's own choice changes its page; the first one's does not.
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         let own = page(&mut app, 3);
         assert_ne!(own, same, "the copy's page shows the copy's channels");
         app.docs[0].chans[1].on_vector = true;
@@ -1082,13 +1082,13 @@ mod tests {
         app.docs[0].chans[0].on_vector = true;
         let v = app.add_copy(Pane::Vector);
         // A new copy shows no channel: it is given the first one's.
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
         let r = Rect::from_min_size(Pos2::ZERO, Vec2::new(320.0, 300.0));
         app.geo.canvas_memo = vec![(PaneId::VECTOR, r), (v, r)];
         let first = app.diagram_picture(PaneId::VECTOR).expect("the first one's picture").px;
         assert_eq!(app.diagram_picture(v).expect("the copy's picture").px, first, "the same state, the same picture");
-        app.diag_cmd(v, DiagCmd::ToggleChan(4), Pos2::ZERO);
-        app.diag_cmd(v, DiagCmd::DirectionOnly, Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(4));
+        app.diag_cmd(v, DiagCmd::DirectionOnly);
         let copy = app.diagram_picture(v).unwrap().px;
         assert_ne!(copy, first, "the copy's own channels and options");
         assert_eq!(app.diagram_picture(PaneId::VECTOR).unwrap().px, first, "the first one's unchanged");
@@ -1149,12 +1149,12 @@ mod tests {
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
         let (u2, u3) = (app.insts[v2].uid, app.insts[v3].uid);
         // №2: on A the record's own channel (Uc), on B Ia and Ib, radians; №3: Ub on B.
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v2, DiagCmd::ToggleChan(4));
         app.opts_mut(v2).vec_radians = true;
-        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1));
         activate_record(&mut app, &ctx, 0);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(2), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(2));
         activate_record(&mut app, &ctx, 1);
         for d in app.docs.iter_mut() {
             d.set.modified = false;
@@ -1195,7 +1195,7 @@ mod tests {
         activate_record(&mut app, &ctx, 1);
         // The copy is made and used on B only.
         let v2 = app.add_copy(Pane::Vector);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         assert!(!app.insts[v2].chans.contains_key(&app.docs[0].serial), "never shown on A");
         for d in app.docs.iter_mut() {
             d.set.modified = false;
@@ -1222,7 +1222,7 @@ mod tests {
         frames(&mut app, &ctx, 2);
         let u3 = app.insts[c3].uid;
         app.opts_mut(c3).circle_readout = 2;
-        app.diag_cmd(c3, DiagCmd::CreatePairs, Pos2::ZERO);
+        app.diag_cmd(c3, DiagCmd::CreatePairs);
         assert!(app.diag.pair_dlg.as_ref().is_some_and(|d| d.pane == c3));
         app.dock.pane_menu = Some((app.dock.docks.host(c3), c3, None, crate::popmenu::PopMenu::new(1, Pos2::new(50.0, 50.0))));
         app.chrome.copy_focus = crate::app::CopyFocus::Diagram(c3);
@@ -1405,8 +1405,8 @@ mod tests {
         };
         let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(1), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(1));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4));
         let u3 = app.insts[v3].uid;
         app.close_diagram(&ctx, PaneId::VECTOR);
         app.close_diagram(&ctx, v2);
@@ -1419,7 +1419,7 @@ mod tests {
         let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let v2 = app.add_copy(Pane::Vector);
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
         let u1 = app.insts[PaneId::VECTOR].uid;
         app.docs[0].set.modified = false;
         app.close_diagram(&ctx, PaneId::VECTOR);
@@ -1437,8 +1437,8 @@ mod tests {
     fn the_channels_dialog_edits_number_one_after_a_renumber() {
         let mut app = demo_app();
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(1));
         app.remove_diagram(PaneId::VECTOR);
         assert!(app.shown(PaneId::VECTOR).unwrap().analog(3));
         let d = app.active_doc_mut().unwrap();
@@ -1478,8 +1478,8 @@ mod tests {
         let mut app = demo_app();
         app.docs[0].chans[0].on_vector = true;
         let (v2, v3) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Vector));
-        app.diag_cmd(v2, DiagCmd::ToggleChan(3), Pos2::ZERO);
-        app.diag_cmd(v3, DiagCmd::ToggleChan(4), Pos2::ZERO);
+        app.diag_cmd(v2, DiagCmd::ToggleChan(3));
+        app.diag_cmd(v3, DiagCmd::ToggleChan(4));
         app.docs[0].print_ticks = [false, false, true, false, false];
         let setup = PageSetup::default();
         let dev = Device::printable(setup.oriented(A4_MM), setup.oriented_margins([5.0; 4]), 110.0);
@@ -1590,7 +1590,7 @@ mod tests {
         app.docs[0].chans[0].on_vector = true;
         app.opts_mut(PaneId::VECTOR).vec_show_values = true;
         let v = app.add_copy(Pane::Vector);
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
         app.insts[v].visor = VisorChoice::One(1);
         let texts = |app: &mut App, p: PaneId| -> usize {
             let ctx = egui::Context::default();
@@ -1663,8 +1663,8 @@ mod tests {
         d.osc.analog[1].unit = "VA".into();
         d.chans[1].on_circle = true;
         let (v, c) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
-        app.diag_cmd(v, DiagCmd::ToggleChan(0), Pos2::ZERO);
-        app.diag_cmd(c, DiagCmd::ToggleChan(1), Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(0));
+        app.diag_cmd(c, DiagCmd::ToggleChan(1));
         assert!(app.shown(v).unwrap().analog(0) && app.shown(c).unwrap().analog(1));
         // The units change: Ua to one no vector diagram takes, the VA channel to W.
         let d = &mut app.docs[0];

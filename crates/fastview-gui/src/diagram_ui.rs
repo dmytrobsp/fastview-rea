@@ -1447,7 +1447,7 @@ impl App {
 
     /// Run a diagram command of `pane`: the ones every diagram has here, a type's own
     /// in its own function.
-    pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd, _at: Pos2) {
+    pub fn diag_cmd(&mut self, pane: PaneId, cmd: DiagCmd) {
         match cmd {
             DiagCmd::Visor(c) => self.insts[pane].visor = c,
             DiagCmd::ShowAll(_) | DiagCmd::ToggleChan(_) | DiagCmd::TogglePair(_) => self.chan_cmd(pane, cmd),
@@ -1689,7 +1689,7 @@ impl App {
                 self.diag.menu_eat = true;
             }
             if let Some(c) = out.chosen {
-                self.diag_cmd(m.pane, c, m.pm.pos);
+                self.diag_cmd(m.pane, c);
             }
         }
         if self.diag.menu_eat && !ctx.input(|i| i.pointer.any_down()) {
@@ -3119,15 +3119,15 @@ mod tests {
             app.dispatch(Command::ToggleVizir(1));
             assert_eq!(visor_labels(&app, PaneId::DIFFERENTIAL).len(), 4, "the record's and three pairs");
             // A choice is the diagram's own and is marked.
-            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::One(2)), Pos2::ZERO);
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::One(2)));
             assert_eq!(app.insts[copy].visor, VisorChoice::One(2));
             assert_eq!(app.insts[PaneId::VECTOR].visor, VisorChoice::Follow);
             let marked: Vec<String> = visor_labels(&app, copy).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
             assert_eq!(marked, [v("visor-v3")]);
-            app.diag_cmd(PaneId::CIRCLE, DiagCmd::Visor(VisorChoice::Pair(1, 2)), Pos2::ZERO);
+            app.diag_cmd(PaneId::CIRCLE, DiagCmd::Visor(VisorChoice::Pair(1, 2)));
             let marked: Vec<String> = visor_labels(&app, PaneId::CIRCLE).into_iter().filter(|(_, on)| *on).map(|(l, _)| l).collect();
             assert_eq!(marked, [format!("{} / {}", v("visor-v2"), v("visor-v3"))]);
-            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::Follow), Pos2::ZERO);
+            app.diag_cmd(copy, DiagCmd::Visor(VisorChoice::Follow));
             assert_eq!(visor_labels(&app, copy)[0], (rec.to_string(), true));
         }
     }
@@ -3137,7 +3137,7 @@ mod tests {
     fn a_fixed_visor_the_record_lacks_stays_marked_and_follows() {
         let _g = crate::i18n::isolate();
         let mut app = demo_app();
-        app.diag_cmd(PaneId::VECTOR, DiagCmd::Visor(VisorChoice::One(1)), Pos2::ZERO);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::Visor(VisorChoice::One(1)));
         let l = visor_labels(&app, PaneId::VECTOR);
         assert_eq!(l.iter().filter(|(_, on)| *on).count(), 1);
         assert!(!l[0].1, "not the record's");
@@ -3790,7 +3790,7 @@ mod tests {
         h.wheel_plane(1.0, egui::Modifiers::CTRL);
         let m1 = h.map(PaneId::CIRCLE);
         assert!((m0.upc[0] / m1.upc[0] - 1.5).abs() < 1e-9, "Ctrl + wheel in: {} -> {}", m0.upc[0], m1.upc[0]);
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Zoom(true));
         h.frame(vec![]);
         let m2 = h.map(PaneId::CIRCLE);
         assert!((m1.upc[0] / m2.upc[0] - 1.5).abs() < 1e-9, "the + button: {} -> {}", m1.upc[0], m2.upc[0]);
@@ -3905,8 +3905,8 @@ mod tests {
                 // The unzoomed view panned to its limits towards the upper right: the farthest it could show there.
                 paint(&mut app, size);
                 for _ in 0..400 {
-                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
-                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1));
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1));
                 }
                 let m0 = paint(&mut app, size);
                 (app.insts[pane].view.ox, app.insts[pane].view.oy) = (0, 0);
@@ -3916,8 +3916,8 @@ mod tests {
                     continue;
                 }
                 for _ in 0..400 {
-                    app.diag_cmd(pane, DiagCmd::Pan(true, -1), Pos2::ZERO);
-                    app.diag_cmd(pane, DiagCmd::Pan(false, 1), Pos2::ZERO);
+                    app.diag_cmd(pane, DiagCmd::Pan(true, -1));
+                    app.diag_cmd(pane, DiagCmd::Pan(false, 1));
                 }
                 let m2 = paint(&mut app, size);
                 let v = app.insts[pane].view;
@@ -4165,7 +4165,7 @@ mod tests {
     #[test]
     fn pair_dialog_opens_on_the_first_channel() {
         let mut h = H::new(PaneId::CIRCLE);
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs);
         let first = doc_chans(h.app.active_doc().unwrap()).into_iter().next().map(|c| c.name);
         let dlg = h.app.diag.pair_dlg.as_ref().unwrap();
         assert!(first.is_some());
@@ -4183,20 +4183,19 @@ mod tests {
     #[test]
     fn menu_commands_toggle_the_options() {
         let mut h = H::new(PaneId::CIRCLE);
-        let at = Pos2::ZERO;
         for k in [2, 2, 1, 0] {
-            h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(k), at);
+            h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::Readout(k));
             assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_readout, k, "a choice, not a switch");
         }
         let reset = h.app.insts[PaneId::CIRCLE].opts.circle_show_reset;
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset, at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowReset);
         assert_eq!(h.app.insts[PaneId::CIRCLE].opts.circle_show_reset, !reset);
         // Circle «Показати всі»: only Ohm / VA channels (the demo has A / V).
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true), at);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::ShowAll(true));
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_circle));
-        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false));
         assert!(h.app.active_doc().unwrap().chans.iter().all(|c| !c.on_vector));
-        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(0), at);
+        h.app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(0));
         assert!(h.app.active_doc().unwrap().chans[0].on_vector);
     }
 
@@ -4204,7 +4203,7 @@ mod tests {
     fn rx_pairs_draw_as_loci_and_extend_the_ohm_scale() {
         let mut h = H::new(PaneId::CIRCLE);
         let names: Vec<String> = h.app.active_doc().unwrap().osc.analog.iter().map(|c| c.id.clone()).collect();
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs, Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::CreatePairs);
         let dlg = h.app.diag.pair_dlg.as_mut().expect("pair dialog");
         assert!(!dlg.diff);
         dlg.pairs.push(ChanPair::new(names[0].clone(), names[1].clone()));
@@ -4218,7 +4217,7 @@ mod tests {
         h.idle(2);
         assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
         // Disabled from the «Канали» submenu: gone.
-        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0), Pos2::ZERO);
+        h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0));
         let label = format!("{} {}", names[0], names[1]);
         assert!(plane_loci(Shown::record(h.app.active_doc().unwrap(), Pane::Circle), false, false).iter().all(|l| l.name != label));
     }
@@ -4364,7 +4363,7 @@ mod tests {
         use crate::diagram::FreqValues::{Absolute, OfH1, OfRms};
         let mut app = testkit::spectrum_app(&testkit::phasor_chans(1, 1), 50);
         let mut run = |cmd: DiagCmd| {
-            app.diag_cmd(PaneId::FREQUENCY, cmd, Pos2::ZERO);
+            app.diag_cmd(PaneId::FREQUENCY, cmd);
             let o = app.opts(PaneId::FREQUENCY);
             (o.freq_periods, o.freq_harmonics, o.freq_percent, o.freq_use_rms)
         };
@@ -4425,14 +4424,13 @@ mod tests {
         assert_eq!(names(&app), ["Ua", "Ub", "Ia", "Ib", "Ic"]);
         let on = |app: &App| app.active_doc().unwrap().chans.iter().map(|c| c.on_vector).collect::<Vec<_>>();
         assert_eq!(on(&app), [true, true, false, true, true, true], "the ineligible channel is cleared on attach");
-        let at = Pos2::ZERO;
-        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(false));
         assert!(on(&app).iter().all(|v| !v));
         assert!(app.active_doc().unwrap().set.modified);
-        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(true), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ShowAll(true));
         assert_eq!(on(&app), [true, true, false, true, true, true], "«Показати всі» brings them back");
-        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
-        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3), at);
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3));
+        app.diag_cmd(PaneId::VECTOR, DiagCmd::ToggleChan(3));
         assert!(on(&app)[3], "a tick in the list brings one back");
         // The channel menu's vector item on a «кА» channel, the channel dialog's vector column.
         let d = app.active_doc_mut().unwrap();

@@ -17,7 +17,7 @@ use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
 use crate::widgets::slimbar::{slim_bar, slim_w};
 use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic};
-use eframe::egui::{self, pos2, vec2, Align2, FontId, Pos2, Rect, Sense, Stroke, Vec2};
+use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Sense, Stroke, Vec2};
 
 /// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take.
 pub(crate) const CHARS_W: f32 = 300.0;
@@ -504,7 +504,7 @@ impl App {
         self.diag_frame(ui, p, bar_rect, content, a.diagram);
         self.bar_act(&ctx, p, bar);
         if let Some(c) = cmd {
-            self.diag_cmd(p, c, Pos2::ZERO);
+            self.diag_cmd(p, c);
             ctx.request_repaint();
         }
         content
@@ -546,7 +546,7 @@ impl App {
         icons::reload(ui.painter(), Rect::from_center_size(reload.center(), Vec2::splat(s(16.0))), pal.icon);
         crate::tips::button_tip(ui, &resp, &tr("dw-reload"), &tr("diag-reload"));
         if resp.clicked() {
-            self.diag_cmd(p, DiagCmd::Reload, Pos2::ZERO);
+            self.diag_cmd(p, DiagCmd::Reload);
         }
         let grid = inner.with_min_y(reload.bottom() + s(8.0));
         if grid.height() >= s(40.0) {
