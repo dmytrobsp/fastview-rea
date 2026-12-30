@@ -477,6 +477,19 @@ fn the_view_stays_over_its_time() {
     }
 }
 
+/// A visor never shown has no place of its own yet: shown first after a merge that put samples in front, it comes up where it
+/// does in any record, in the view.
+#[test]
+fn a_visor_never_shown_is_not_carried() {
+    let mut app = pasted(even(1, 1000, 400), even(2, 1000, 400), -0.02);
+    app.merge_records();
+    let d = app.active_doc_mut().unwrap();
+    assert_eq!([d.main_cursor, d.aux_cursor, d.v3_cursor], [0; 3]);
+    d.xscale = Some(0.25);
+    d.toggle_vizir(0, 1000.0, 100.0);
+    assert_eq!(d.main_cursor, 36, "a quarter of the plot");
+}
+
 /// What is read from the record's own channels does not change where its samples do not.
 #[test]
 fn an_own_channel_reads_the_same_after_the_merge() {

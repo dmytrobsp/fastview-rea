@@ -60,7 +60,7 @@ impl Doc {
 
     /// The record's time grid has changed: every place goes to sample `f(k)`, or, not moved since the step `back` came from
     /// where it goes, to the one it had there. The view goes with its first sample; one that begins with the record does
-    /// so after it too.
+    /// so after it too. A visor that was never shown has no place yet.
     pub(crate) fn carry_places(&mut self, f: impl Fn(usize) -> usize, back: Option<&Carried>) -> Carried {
         let from = self.places();
         // `now`, `it stood there after the step`, `where it was before it`.
@@ -69,7 +69,8 @@ impl Doc {
             _ => f(now),
         };
         let pair = |g: &dyn Fn(&Places) -> usize| back.map(|b| (g(&b.to), g(&b.from)));
-        for (i, c) in [&mut self.main_cursor, &mut self.aux_cursor, &mut self.v3_cursor].into_iter().enumerate() {
+        let shown = self.v_shown;
+        for (i, c) in [&mut self.main_cursor, &mut self.aux_cursor, &mut self.v3_cursor].into_iter().enumerate().filter(|(i, c)| shown[*i] || **c > 0) {
             *c = one(*c, pair(&|p| p.cursors[i]));
         }
         for (i, v) in self.visor_last.iter_mut().enumerate() {
