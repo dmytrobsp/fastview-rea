@@ -225,12 +225,12 @@ impl Doc {
         if self.record_channels().any(|k| self.copying(k).of.is_some()) {
             self.opened_from = None;
         }
-        let ids = |osc: &fvb_core::Oscillogram| (osc.analog.len(), osc.digital.len());
-        let now = ids(&self.osc);
+        let ids = |osc: &fvb_core::Oscillogram, keys: &[String]| (osc.analog.len(), osc.digital.len(), keys.to_vec());
+        let now = ids(&self.osc, &self.set.keys);
         for steps in [&mut self.undo, &mut self.redo] {
             let other = |s: &UndoStep| match s {
-                UndoStep::Record(r) => ids(&r.osc) != now,
-                UndoStep::Settings(s) => ids(&s.record.osc) != now,
+                UndoStep::Record(r) => ids(&r.osc, &r.keys) != now,
+                UndoStep::Settings(s) => ids(&s.record.osc, &s.record.keys) != now,
                 UndoStep::Delete(s) => s.of_record_channels(),
                 UndoStep::View(_) => false,
             };

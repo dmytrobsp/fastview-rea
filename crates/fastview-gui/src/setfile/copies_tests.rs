@@ -444,3 +444,21 @@ fn paste_before(app: &mut App, dir: &std::path::Path, k: ChanKey) {
     app.docs[0].selection = [k].into();
     app.paste_channels_for_merge();
 }
+
+/// The history after Save As begins where the document got just the channels the file has: as many others are not these.
+#[test]
+fn other_copies_before_a_save_as_are_another_record() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    assert!(app.save_active());
+    std::fs::copy(dir.path().join("own.set"), dir.path().join("b.set")).unwrap();
+    app.undo();
+    copy(&mut app, &["Ua"]);
+    app.load_settings_from(0, &dir.path().join("b.set"));
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    let of_file = names(&reopened(dir.path(), "new").docs[0]);
+    while !app.docs[0].undo.is_empty() {
+        app.undo();
+        assert_eq!(names(&app.docs[0]), of_file);
+    }
+}
