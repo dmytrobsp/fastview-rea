@@ -1198,7 +1198,7 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref).or(d.dig(k).color.filter(|_| d.copied(ChanKey::Digital(k)))), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);

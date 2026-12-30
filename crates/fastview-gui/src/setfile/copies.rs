@@ -176,7 +176,7 @@ impl Doc {
             (ChanKey::Digital(i), Some(ChanKey::Digital(at))) => {
                 let mut chan = self.osc.digital[i].clone();
                 chan.id = name;
-                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, color: Some(self.color_of(k)), ..self.dig(i) });
+                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, ..self.dig(i) });
                 new.digital.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             _ => {}
@@ -274,14 +274,6 @@ impl Doc {
             .expect("a free number")
     }
 
-    /// The first discrete channels keep the colours `was`, as their own where their places give others now.
-    pub(super) fn keep_digital_colours(&mut self, was: &[eframe::egui::Color32]) {
-        let other: Vec<usize> = (0..was.len()).filter(|&i| self.color_of(ChanKey::Digital(i)) != was[i]).collect();
-        for i in other {
-            self.dig_mut(i).color = Some(was[i]);
-        }
-    }
-
     /// The document is a new record's file now, with the copies as channels of it: they are none any more, and the history
     /// begins where the document got the channels it has.
     pub(super) fn copies_are_channels(&mut self) {
@@ -312,7 +304,6 @@ impl Doc {
                 r.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
             }
         }
-        let digital: Vec<_> = (0..self.osc.digital.len()).map(|i| self.color_of(ChanKey::Digital(i))).collect();
         self.chans.iter_mut().for_each(|c| c.copying = Copying::default());
         self.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
         // They count among the places the colours come from now: the ones shown stay, as the file's settings have them.
@@ -322,7 +313,6 @@ impl Doc {
                 self.chans[i].custom_color |= self.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
             }
         }
-        self.keep_digital_colours(&digital);
     }
 }
 
@@ -353,6 +343,8 @@ impl App {
             };
             let was = &d.computed[j];
             let mut c = was.anew(name.clone());
+            // (A discrete lane without a colour of its own is black.)
+            c.custom_color |= !d.pending_digital(j);
             // Below the copies it has, like a channel of the record.
             let below = d.computed[j..].iter().take_while(|c| c.place == was.place).count();
             if was.formula == PENDING {

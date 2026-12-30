@@ -605,7 +605,7 @@ impl Doc {
         }
     }
 
-    /// The channels whose places give the colours: a copy has a colour of its own and changes no others'.
+    /// The channels whose places give the colours: a copy has its original's and changes no others'.
     pub(crate) fn colour_rows(&self) -> impl Iterator<Item = ChanKey> + '_ {
         crate::chandlg::rows(self).into_iter().filter(|&k| !matches!(k, ChanKey::Computed(j) if self.computed[j].is_copy()) && !self.copied(k))
     }

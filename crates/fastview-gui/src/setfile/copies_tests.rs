@@ -528,7 +528,7 @@ fn a_copy_stands_below_a_computed_channel() {
 fn copies_change_no_colours() {
     let (mut app, dir) = opened();
     app.append_computed(&[("Q".into(), "Ua".into()), ("P".into(), "Ub".into())]).unwrap();
-    let colours = |d: &Doc| names(d).into_iter().map(|n| (n.clone(), d.color_of(at(d, &n)))).collect::<Vec<_>>();
+    let colours = |d: &Doc| names(d).into_iter().map(|n| (n.clone(), d.curve_color_of(at(d, &n)))).collect::<Vec<_>>();
     let was = colours(&app.docs[0]);
     copy(&mut app, &["Ua", "F", "D0", "Q"]);
     let check = |d: &Doc| {
@@ -550,6 +550,55 @@ fn copies_change_no_colours() {
     app.docs[0].channels_changed();
     assert_eq!(colours(&app.docs[0]), shown);
     assert_eq!(colours(&reopened(dir.path(), "new").docs[0]), shown);
+}
+
+/// A discrete channel is black until it is given a colour: a copy of it, too, on the record and pasted, and in a new file,
+/// whatever becomes of the other channels there. None gets a colour of its own by that.
+#[test]
+fn the_discrete_channels_stay_black() {
+    use crate::app::NAME_COLOR;
+    let red = eframe::egui::Color32::from_rgb(200, 0, 0);
+    let check = |d: &Doc, what: &str| {
+        for k in crate::chandlg::rows(d).into_iter().filter(|&k| crate::chandlg::digital_row(d, k)) {
+            let name = d.key_name(k);
+            assert_eq!(d.curve_color_of(k), if name.starts_with("D2") { red } else { NAME_COLOR }, "{what}: {name}");
+            let own = match k {
+                Digital(i) => d.dig(i).color.is_some(),
+                Computed(j) => d.computed[j].custom_color,
+                _ => unreachable!(),
+            };
+            assert_eq!(own, name.starts_with("D2"), "{what}: {name}");
+        }
+    };
+    for (copies, pasted) in [(false, false), (true, false), (false, true), (true, true)] {
+        for complex in [ComplexAs::One, ComplexAs::Two] {
+            let what = format!("copies {copies}, pasted {pasted}, {complex:?}");
+            let (mut app, dir) = with_formulas();
+            app.docs[0].loose_defs.clear();
+            app.docs[0].set_color_of(Digital(2), red);
+            if pasted {
+                paste(&mut app, dir.path());
+            }
+            if copies {
+                copy(&mut app, &["Ua", "X", "D1", "D2"]);
+                if pasted {
+                    copy(&mut app, &["D0 (вст.)"]);
+                }
+            }
+            app.docs[0].channels_changed();
+            check(&app.docs[0], &what);
+            app.save_doc_as(0, &dir.path().join("new.cfg"), complex).unwrap();
+            app.docs[0].channels_changed();
+            check(&app.docs[0], &format!("{what}, saved"));
+            check(&reopened(dir.path(), "new").docs[0], &format!("{what}, opened"));
+        }
+    }
+    // By the parameters alone.
+    let (mut app, dir) = opened();
+    app.docs[0].set_color_of(Digital(2), red);
+    copy(&mut app, &["D1", "D2"]);
+    assert!(app.save_active());
+    check(&reopened(dir.path(), "own").docs[0], "parameters");
 }
 
 /// The bytes of a copy's name are its original's with the number after them: a letter that the code page shown has not is

@@ -620,10 +620,10 @@ impl Computed {
         }
     }
 
-    /// The channel once more, as a new one called `name`, in a lane of its own below it and in its colour.
+    /// The channel once more, as a new one called `name`, in a lane of its own below it.
     pub fn anew(&self, name: String) -> Computed {
         let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        Computed { name, key: None, seq, group: None, order: None, custom_color: true, ..self.clone() }
+        Computed { name, key: None, seq, group: None, order: None, ..self.clone() }
     }
 
     /// Whether it is a copy of another computed channel or lane.
