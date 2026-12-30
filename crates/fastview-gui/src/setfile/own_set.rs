@@ -7,7 +7,13 @@ use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use num_complex::Complex64;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashMap, HashSet};
+
+#[cfg(test)]
+thread_local! {
+    /// How often [`Doc::places_in_file`] has run on this thread.
+    pub static PLACES_WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
 
 /// How the document's record differs from the one in its file ([`Doc::rec_path`]): what a parameter set cannot hold.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -274,22 +280,36 @@ impl Doc {
         gone.iter().fold(i, |i, g| if *g <= i { i + 1 } else { i })
     }
 
-    /// The channel of the file that has the number `mark`, deleted or not: its section's key, and how many channels before
-    /// it have the same.
-    pub(super) fn place_in_file(&self, mark: u64) -> Option<(String, i32)> {
+    /// The channels of the file that have a number their copies know them by, deleted or not: the key of the section, and how
+    /// many channels before it have the same.
+    pub(super) fn places_in_file(&self) -> HashMap<u64, (String, i32)> {
+        #[cfg(test)]
+        PLACES_WORKED_OUT.with(|n| n.set(n.get() + 1));
+        let mut all: Vec<(bool, usize, String, Option<u64>)> = self.gone.iter().map(|g| (g.digital, g.at, g.key.clone(), g.mark)).collect();
+        all.sort_unstable();
+        // The present ones fill the places between them.
+        let gone: HashSet<(bool, usize)> = all.iter().map(|g| (g.0, g.1)).collect();
         let na = self.osc.analog.len();
-        let present = self.record_channels().filter(|&k| self.in_file(k)).map(|k| {
-            let (digital, i) = match k {
-                ChanKey::Digital(i) => (true, na + i),
-                ChanKey::Analog(i) => (false, i),
-                _ => (false, 0),
-            };
-            (digital, self.file_place(k), self.file_key(i), self.copying(k).mark)
-        });
-        let all: Vec<_> = present.chain(self.gone.iter().map(|g| (g.digital, g.at, g.key.clone(), g.mark))).collect();
-        let (digital, at, key, _) = all.iter().find(|c| c.3 == Some(mark))?;
-        let before = all.iter().filter(|c| c.2 == *key && (c.0, c.1) < (*digital, *at)).count();
-        Some((key.clone(), before as i32))
+        let mut next = [0, 0];
+        for k in self.record_channels().filter(|&k| self.in_file(k)) {
+            let (digital, i) = if let ChanKey::Digital(i) = k { (true, na + i) } else if let ChanKey::Analog(i) = k { (false, i) } else { continue };
+            let at = &mut next[usize::from(digital)];
+            while gone.contains(&(digital, *at)) {
+                *at += 1;
+            }
+            all.push((digital, *at, self.file_key(i), self.copying(k).mark));
+            *at += 1;
+        }
+        all.sort_unstable();
+        let (mut same, mut out) = (HashMap::<String, i32>::new(), HashMap::new());
+        for (_, _, key, mark) in all {
+            let n = same.entry(key.clone()).or_default();
+            if let Some(m) = mark {
+                out.insert(m, (key, *n));
+            }
+            *n += 1;
+        }
+        out
     }
 
     /// The channels that are not in the file, the formula channels over them (also by way of another formula) included,

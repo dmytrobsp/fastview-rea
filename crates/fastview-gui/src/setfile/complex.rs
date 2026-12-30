@@ -115,7 +115,8 @@ impl Doc {
     pub(super) fn copies_have_groups(&self, t: &mut fvb_core::recset::SetTree) {
         let keys = self.file_keys();
         let copies = (0..self.osc.analog.len()).filter(|&i| self.osc.analog[i].known_phasors().is_some());
-        let places: Vec<_> = copies.filter_map(|i| Some((self.place_in_file(self.chans[i].copying.of?)?, place(&keys, i), self.osc.analog[i].id.clone()))).collect();
+        let of_file = self.places_in_file();
+        let places: Vec<_> = copies.filter_map(|i| Some((of_file.get(&self.chans[i].copying.of?)?.clone(), place(&keys, i), self.osc.analog[i].id.clone()))).collect();
         let Some(groups) = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).filter(|_| !places.is_empty()) else { return };
         for g in groups.children.values_mut() {
             for (of, copy, name) in &places {

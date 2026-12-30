@@ -581,3 +581,23 @@ fn the_bytes_of_a_copys_name() {
     let d = &app.docs[0];
     assert_eq!((d.osc.analog[1].id.as_str(), d.osc.analog[3].id.as_str(), d.computed[1].name.clone()), ("Alias (2)", "Іб (2)", format!("{lane} (2)")));
 }
+
+/// Where the originals stand in the file is worked out once for all the copies, not for each anew.
+#[test]
+fn many_copies_are_watched_at_ease() {
+    let mut cfg = "S,D,1999\n600,600A,0D\n".to_string();
+    for i in 1..=600 {
+        cfg += &format!("{i},C{i},,,V,1,0,0,-32768,32767,1,1,S\n");
+    }
+    cfg += "50\n1\n1000,2\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n";
+    let row = |k: usize| format!("{k},{}{}\n", k * 1000, ",1".repeat(600));
+    let osc = fvb_core::comtrade::parse(&cfg, (row(1) + &row(2)).as_bytes()).unwrap();
+    let mut app = App::new();
+    app.add_doc(Doc::new(osc, "many".into()));
+    app.duplicate_channels(0, &(0..600).map(Analog).collect::<Vec<_>>());
+    let d = &app.docs[0];
+    super::own_set::PLACES_WORKED_OUT.with(|n| n.set(0));
+    let mut view = fvb_core::recset::SetNode::default();
+    d.write_copies(&mut view, false);
+    assert_eq!((super::own_set::PLACES_WORKED_OUT.with(|n| n.get()), view.child("Copies").unwrap().children.len()), (1, 600));
+}

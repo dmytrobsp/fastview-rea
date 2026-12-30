@@ -10,7 +10,7 @@ use crate::app::{App, ChanKey, Computed, Copying, Doc};
 use crate::merge_ui::{ClipChan, PENDING};
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::SetNode;
-use std::collections::BTreeSet;
+use std::collections::{BTreeSet, HashSet};
 
 /// The child of `View` with the copies, numbered in their order from 1: `Name`, the section with the copy's view, `File` and
 /// `Nth`, its original among the channels of the file.
@@ -55,24 +55,21 @@ impl Doc {
         self.copying(k).of.is_some()
     }
 
-    /// The channel the copies with the number `mark` are of; `None` once it has been deleted.
-    fn original_of(&self, mark: u64) -> Option<ChanKey> {
-        self.record_channels().find(|&k| self.copying(k).mark == Some(mark))
-    }
-
-    /// Whether `k` is a copy of a channel the document has.
-    pub(super) fn is_copy(&self, k: ChanKey) -> bool {
-        self.copying(k).of.is_some_and(|m| self.original_of(m).is_some())
+    /// The numbers of the originals that are there.
+    fn marks(&self) -> HashSet<u64> {
+        self.record_channels().filter_map(|k| self.copying(k).mark).collect()
     }
 
     /// The copies whose originals are there.
     pub(super) fn copies(&self) -> BTreeSet<ChanKey> {
-        self.record_channels().filter(|&k| self.is_copy(k)).collect()
+        let marks = self.marks();
+        self.record_channels().filter(|&k| self.copying(k).of.is_some_and(|m| marks.contains(&m))).collect()
     }
 
     /// Whether there is a channel left of a copy whose original has been deleted.
     pub(super) fn has_lone_copy(&self) -> bool {
-        self.record_channels().any(|k| self.copying(k).of.is_some() && !self.is_copy(k))
+        let marks = self.marks();
+        self.record_channels().any(|k| self.copying(k).of.is_some_and(|m| !marks.contains(&m)))
     }
 
     /// The copies of the channels `keys` that are not among them.
@@ -84,16 +81,21 @@ impl Doc {
     /// The names of the analog channels but the copies, as they are shown: the others are the same from one set of
     /// parameters to another.
     pub(super) fn names_without_copies(&self) -> Vec<String> {
-        (0..self.osc.analog.len()).filter(|&i| !self.is_copy(ChanKey::Analog(i))).map(|i| self.osc.analog[i].id.clone()).collect()
+        let copies = self.copies();
+        (0..self.osc.analog.len()).filter(|&i| !copies.contains(&ChanKey::Analog(i))).map(|i| self.osc.analog[i].id.clone()).collect()
     }
 
     /// Writes which channels are copies into the settings' `View`. `gone`: also of an original that is only in the file.
     pub(super) fn write_copies(&self, view: &mut SetNode, gone: bool) {
         view.children.remove(COPIES);
+        if !self.record_channels().any(|k| self.copied(k)) {
+            return;
+        }
+        let (marks, places) = (self.marks(), self.places_in_file());
         let mut n = 0;
         for (i, k) in self.record_channels().enumerate() {
-            let Some(mark) = self.copying(k).of.filter(|m| gone || self.original_of(*m).is_some()) else { continue };
-            let Some(place) = self.place_in_file(mark) else { continue };
+            let Some(mark) = self.copying(k).of.filter(|m| gone || marks.contains(m)) else { continue };
+            let Some(place) = places.get(&mark).cloned() else { continue };
             n += 1;
             let c = view.child_mut(COPIES).child_mut(&n.to_string());
             c.set_str("Name", &self.file_key(i));
