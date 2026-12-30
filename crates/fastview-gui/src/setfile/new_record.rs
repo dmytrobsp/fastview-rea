@@ -1,0 +1,439 @@
+//! Save As as a new oscillogram (#574): the record with the document's formula channels as channels of its own, every
+//! channel under the name it is shown by (#579), and the settings that go with it.
+
+use super::is_formula;
+use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
+use crate::comments::{Comment, CommentKind};
+use crate::diagram::ChanPair;
+use crate::oscgeom::Window;
+use fvb_core::comtrade::{self, AnalogChannel, Encoding};
+use fvb_core::freqcorr::{self, Cand};
+use fvb_core::recset::{self, flag, SetNode, SetTree};
+use fvb_core::Oscillogram;
+use std::collections::BTreeMap;
+
+/// A document as a new record.
+pub(super) struct NewRecord {
+    /// The names in the file: analog, then digital.
+    names: Vec<String>,
+    /// The channels made of formula channels.
+    made: Vec<AnalogChannel>,
+    /// The settings beside it, by the names in the file.
+    pub tree: SetTree,
+    /// Where the formula channels went.
+    moved: BTreeMap<ChanKey, ChanKey>,
+    /// The formula channels that are shown by another name from now on.
+    renamed: Vec<(String, String)>,
+    /// The section keys that change, the old and the new ones.
+    keys: Vec<(String, String)>,
+    name_raw: Vec<RawName>,
+    set_keys: Vec<String>,
+    /// The code page of the names in the file.
+    pub codepage: Encoding,
+}
+
+impl NewRecord {
+    /// Nothing in it differs from the document's record but for what `Doc::rec_diff` says.
+    pub fn as_before(&self) -> bool {
+        self.made.is_empty() && self.keys.is_empty()
+    }
+
+    /// The document has formula channels, which are channels of the record in it.
+    pub fn has_made(&self) -> bool {
+        !self.made.is_empty()
+    }
+
+    /// The record to write, with the samples of `d`.
+    pub fn record(&self, d: &Doc) -> Oscillogram {
+        let mut osc = d.osc.clone();
+        osc.extra_freq.clear();
+        osc.analog.extend(self.made.iter().cloned());
+        let ids = osc.analog.iter_mut().map(|c| &mut c.id).chain(osc.digital.iter_mut().map(|c| &mut c.id));
+        for (id, name) in ids.zip(&self.names) {
+            id.clone_from(name);
+        }
+        osc
+    }
+
+    fn key(&self, k: ChanKey) -> ChanKey {
+        self.moved.get(&k).copied().unwrap_or(k)
+    }
+}
+
+/// The name bytes of a file read back, as a settings key.
+fn section_key(name: &str, names: Encoding) -> String {
+    comtrade::decode_bytes(&comtrade::encode_text(name, names), Encoding::Cp1251)
+}
+
+/// The sections of `t` under the keys `keys` (the old one, the new one, whether it was a formula channel's), all at once.
+fn rekey(t: &mut SetTree, keys: &[(String, String, bool)]) {
+    let new: Vec<(String, SetNode)> = keys
+        .iter()
+        .filter_map(|(old, new, formula)| {
+            let mut s = t.section(old)?.clone();
+            if *formula {
+                if let Some(f) = s.attrs.get("ShowFlags").map(|v| recset::wtoi(v)) {
+                    s.set_int("ShowFlags", f & !(flag::COMPUTED as i32));
+                }
+            }
+            // The name it is found by among the attributes.
+            if s.attrs.contains_key("name") {
+                s.set_str("name", new);
+            }
+            Some((new.clone(), s))
+        })
+        .collect();
+    for (old, _, _) in keys {
+        t.sections.remove(old);
+    }
+    t.sections.extend(new);
+}
+
+/// Every attribute of `n` and what is in it that holds one of the names `new_of` knows.
+fn rename_values(n: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
+    for v in n.attrs.values_mut() {
+        if let Some(new) = new_of(v) {
+            *v = new;
+        }
+    }
+    n.children.values_mut().for_each(|c| rename_values(c, new_of));
+}
+
+impl Doc {
+    /// Whether the record has channels whose names in the file are others than those they are shown by.
+    pub(super) fn has_renamed(&self) -> bool {
+        let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
+        keys.into_iter().any(|k| self.original_name(k).is_some())
+    }
+
+    /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
+    /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's).
+    pub(super) fn new_record(&self) -> NewRecord {
+        let na = self.osc.analog.len();
+        let lanes = self.analog_part();
+        let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_formula(&self.computed[j])).collect();
+        formulas.extend((0..self.computed.len()).filter(|&j| is_formula(&self.computed[j]) && !lanes.contains(&ChanKey::Computed(j))));
+
+        // The names: shown, and in the file, which cannot hold every text.
+        let mut taken: Vec<String> = self.osc.analog.iter().map(|c| &c.id).chain(self.osc.digital.iter().map(|c| &c.id)).cloned().collect();
+        let mut in_file: Vec<String> = Vec::new();
+        let made_names = formulas.iter().map(|&j| self.computed[j].name.as_str());
+        let cp = self.names_page([&self.osc.station, &self.osc.device].into_iter().chain(&taken).map(String::as_str).chain(made_names));
+        for (i, id) in taken.iter().enumerate() {
+            let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
+            // (An own name goes as it came, one that another channel has as well.)
+            let own = self.original_name(k).is_none();
+            in_file.push(if own { id.clone() } else { String::new() });
+        }
+        for i in 0..in_file.len() {
+            if in_file[i].is_empty() {
+                in_file[i] = file_name(&taken[i], cp, &in_file);
+            }
+        }
+        let digital_files = in_file.split_off(na);
+        let digital_ids = taken.split_off(na);
+
+        let mut osc = self.osc.header();
+        let (mut chans, mut made): (Vec<ChanView>, Vec<AnalogChannel>) = (self.chans.clone(), Vec::new());
+        let mut moved = BTreeMap::new();
+        let mut scale = BTreeMap::new();
+        let mut names = Vec::new();
+        for j in formulas {
+            let c = &self.computed[j];
+            let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).cloned().collect();
+            let name = fvb_core::quick::unique_name(&c.name, &all);
+            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &c.raw);
+            let i = taken.len();
+            let all: Vec<String> = in_file.iter().chain(&digital_files).cloned().collect();
+            in_file.push(file_name(&name, cp, &all));
+            taken.push(name.clone());
+            let mut v = ChanView::new(&ch, i);
+            (v.color, v.custom_color) = (c.color, c.custom_color);
+            (v.visible, v.invert, v.remove_dc, v.mode, v.stats) = (c.visible, c.invert, c.remove_dc, c.mode, c.stats);
+            (v.on_freq, v.on_vector, v.on_circle) = (c.on_freq, c.on_vector, c.on_circle);
+            (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
+            v.window = c.window.and_then(|w| scaled(w, k * c.raw_k.unwrap_or(1.0)));
+            chans.push(v);
+            osc.analog.push(ch.header());
+            ch.index = (i + 1) as u32;
+            made.push(ch);
+            moved.insert(ChanKey::Computed(j), ChanKey::Analog(i));
+            scale.insert(ChanKey::Computed(j), k);
+            names.push((j, name));
+        }
+        in_file.extend(digital_files);
+
+        // The keys of the settings' sections.
+        let set_keys: Vec<String> = in_file.iter().map(|n| section_key(n, cp)).collect();
+        let mut keys: Vec<(String, String, bool)> = Vec::new();
+        for i in 0..na + self.osc.digital.len() {
+            let new = &set_keys[if i < na { i } else { i + made.len() }];
+            keys.push((self.file_key(i), new.clone(), false));
+        }
+        for (n, (j, _)) in names.iter().enumerate() {
+            keys.push((self.computed[*j].def_name().to_string(), set_keys[na + n].clone(), true));
+        }
+        keys.retain(|(old, new, formula)| old != new || *formula);
+
+        let to = |k: ChanKey| moved.get(&k).copied().unwrap_or(k);
+        let times = |k: ChanKey| scale.get(&k).copied().unwrap_or(1.0);
+        // What names a channel means the first of that name.
+        let (own_names, _) = self.chan_names();
+        let shown_as = |n: &str| -> Option<String> {
+            let j = (!own_names.iter().any(|o| o == n)).then(|| self.computed.iter().position(|c| c.name == n))??;
+            names.iter().find(|(f, _)| *f == j).map(|(_, new)| new.clone()).filter(|new| new != n)
+        };
+
+        let mut d = Doc::shell(osc, String::new());
+        d.chans = chans;
+        for v in &mut d.chans {
+            (v.group, v.merged_after, v.foreign) = (None, None, false);
+        }
+        (d.codepage, d.read_enc, d.cp_raw) = (cp, self.read_enc, self.cp_raw.filter(|_| cp == self.codepage));
+        d.digital_visible.clone_from(&self.digital_visible);
+        d.dig_flags = self.dig_flags.iter().map(|f| crate::app::DigFlags { foreign: false, ..*f }).collect();
+        d.set.keys.clone_from(&set_keys);
+        d.set.tree = self.set.tree.clone();
+        rekey(&mut d.set.tree, &keys);
+        if names.iter().any(|(j, new)| self.computed[*j].name != *new) {
+            for k in crate::quick_ui::PAGE_KEYS {
+                if let Some(s) = d.set.tree.sections.get_mut(k) {
+                    rename_values(s, &shown_as);
+                }
+            }
+            if let Some(s) = d.set.tree.sections.get_mut("Vector Chart").filter(|s| s.attrs.contains_key("AngleChannelName")) {
+                if let Some(new) = shown_as(&s.get_str("AngleChannelName", "")) {
+                    s.set_str("AngleChannelName", &new);
+                }
+            }
+        }
+        (d.hdr_pasted, d.hdr) = (self.hdr_pasted, self.hdr.clone());
+
+        d.axes.clone_from(&self.axes);
+        d.visor_last = self.visor_last;
+        (d.main_cursor, d.aux_cursor, d.v3_cursor) = (self.main_cursor, self.aux_cursor, self.v3_cursor);
+        (d.v_shown, d.v1_placed, d.diff_band) = (self.v_shown, self.v1_placed, self.diff_band);
+        d.hviz = self.hviz.map(|h| HVizir { chan: h.chan.map(to), value: h.value * h.chan.map_or(1.0, times), ..h });
+        d.comments = self.comments.iter().map(|c| moved_comment(c, &to, &times)).collect();
+        let pairs = |v: &[ChanPair]| -> Vec<ChanPair> { v.iter().map(|p| ChanPair { a: shown_as(&p.a).unwrap_or_else(|| p.a.clone()), b: shown_as(&p.b).unwrap_or_else(|| p.b.clone()), on: p.on }).collect() };
+        (d.rx_pairs, d.dif_pairs) = (pairs(&self.rx_pairs), pairs(&self.dif_pairs));
+
+        // The definitions without a channel stay; they name a formula channel as it is shown now.
+        let refs = |n: &str| -> Option<String> {
+            let is = |c: &str| c.to_lowercase() == n;
+            if own_names.iter().any(|o| is(o)) {
+                return None;
+            }
+            let (j, new) = names.iter().find(|(j, _)| is(&self.computed[*j].name) || is(self.computed[*j].def_name()))?;
+            (!is(new) || self.computed[*j].name != *new).then(|| new.clone())
+        };
+        let channels: Vec<&str> = self.computed.iter().filter(|c| is_formula(c)).map(|c| c.def_name()).collect();
+        for (name, formula) in self.definition_pairs().into_iter().filter(|(n, _)| !channels.contains(&n.as_str())) {
+            d.def_order.push(name.clone());
+            d.loose_defs.push((name, fvb_core::expr::rename_channel_refs(&formula, &refs)));
+        }
+
+        // The channel of the frequency correction, which the list of its candidates has at another place now.
+        let chosen = usize::try_from(self.osc.freq_sel).ok().and_then(|s| freqcorr::ordered(&self.osc).get(s.checked_sub(1)?).copied());
+        d.osc.freq_sel = match chosen {
+            Some(c) => {
+                let k = match c {
+                    Cand::File(i) => ChanKey::Analog(i),
+                    Cand::Extra(e) => to(ChanKey::Computed(self.osc.extra_freq[e].id)),
+                };
+                freqcorr::ordered(&d.osc).iter().position(|c| matches!((c, k), (Cand::File(i), ChanKey::Analog(a)) if *i == a)).map_or(0, |p| p as i32 + 1)
+            }
+            None => self.osc.freq_sel.min(0),
+        };
+
+        let mut groups: BTreeMap<u32, Vec<ChanKey>> = BTreeMap::new();
+        for k in (0..na).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed)) {
+            if let Some(g) = self.group_of(k) {
+                groups.entry(g).or_default().push(to(k));
+            }
+        }
+        for members in groups.values().filter(|m| m.len() > 1) {
+            d.make_group(members);
+        }
+        // The lanes stay where they are drawn.
+        d.keep_lane_order(&lanes.into_iter().map(to).collect::<Vec<_>>());
+
+        // A colour given by the place in the list is kept as an own one where that is another place now.
+        for (place, k) in crate::chandlg::rows(&d).into_iter().enumerate() {
+            if let ChanKey::Analog(i) = k {
+                let a = &d.osc.analog[i];
+                d.chans[i].custom_color |= d.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
+            }
+        }
+
+        let read = |b: &[u8]| crate::recdlg::decode_name(b, self.read_enc, cp);
+        let ids = d.osc.analog.iter().map(|c| &c.id).chain(d.osc.digital.iter().map(|c| &c.id));
+        let raw = ids.zip(&in_file).map(|(id, name)| {
+            let bytes = comtrade::encode_text(name, cp);
+            let seen = read(&bytes);
+            RawName { alias: seen != *id, bytes, seen }
+        });
+        let ours = self.name_raw.iter().zip([&self.osc.station, &self.osc.device]).map(|(r, n)| if cp == self.codepage { r.clone() } else { RawName { bytes: comtrade::encode_text(n, cp), seen: n.clone(), alias: false } });
+        d.name_raw = if self.name_raw.len() >= 2 { ours.chain(raw).collect() } else { Vec::new() };
+
+        let mut tree = std::mem::take(&mut d.set.tree);
+        d.store_settings(&mut tree, false);
+        NewRecord {
+            names: in_file,
+            made,
+            tree,
+            moved,
+            renamed: names.iter().map(|(j, new)| (self.computed[*j].name.clone(), new.clone())).filter(|(a, b)| a != b).collect(),
+            keys: keys.into_iter().map(|(a, b, _)| (a, b)).collect(),
+            name_raw: std::mem::take(&mut d.name_raw),
+            set_keys,
+            codepage: cp,
+        }
+    }
+
+    /// The code page the texts `names` go into a file in: the record's, but 1251 when they would lose letters in 866 and
+    /// not in that one. Names without a letter outside of ASCII are taken for 866 ones at an open, so a record of such
+    /// names gets there with the first Ukrainian one («і» is not in 866).
+    fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> Encoding {
+        let hold = |cp| names.clone().all(|n| comtrade::decode_bytes(&comtrade::encode_text(n, cp), cp) == n);
+        let other = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && self.codepage == Encoding::Cp866;
+        if other && !hold(Encoding::Cp866) && hold(Encoding::Cp1251) { Encoding::Cp1251 } else { self.codepage }
+    }
+
+    /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by
+    /// these, those in the history too.
+    pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
+        let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
+        self.name_raw.clone_from(&new.name_raw);
+        if self.codepage != new.codepage {
+            (self.codepage, self.cp_raw) = (new.codepage, None);
+        }
+        let keys: Vec<(String, String, bool)> = new.keys.iter().map(|(a, b)| (a.clone(), b.clone(), false)).collect();
+        let member = |names: &mut BTreeMap<u32, Vec<Vec<u8>>>| {
+            for m in names.values_mut().flatten() {
+                if let Some((_, new, _)) = keys.iter().find(|(old, _, _)| comtrade::encode_text(old, Encoding::Cp1251) == *m) {
+                    *m = comtrade::encode_text(new, Encoding::Cp1251);
+                }
+            }
+        };
+        member(&mut self.group_names);
+        for step in self.undo.iter_mut().chain(&mut self.redo) {
+            let r = match step {
+                UndoStep::Record(r) => &mut **r,
+                UndoStep::Settings(s) => {
+                    rekey(&mut s.tree, &keys);
+                    if s.codepage != new.codepage {
+                        (s.codepage, s.cp_raw) = (new.codepage, None);
+                    }
+                    &mut s.record
+                }
+                UndoStep::View(_) => continue,
+            };
+            if r.keys != old {
+                continue;
+            }
+            r.keys.clone_from(&new.set_keys);
+            member(&mut r.group_names);
+            let ids = r.osc.analog.iter().map(|c| &c.id).chain(r.osc.digital.iter().map(|c| &c.id));
+            if r.name_raw.len() == new.name_raw.len() {
+                r.name_raw = new.name_raw.iter().take(2).cloned().chain(ids.zip(new.name_raw.iter().skip(2)).map(|(id, n)| RawName { alias: n.seen != *id, ..n.clone() })).collect();
+            }
+        }
+    }
+}
+
+/// The name in a file for a channel shown as `shown`: what the file's code page and a line of the `.cfg` can hold of it,
+/// and none of `taken`.
+fn file_name(shown: &str, cp: Encoding, taken: &[String]) -> String {
+    let text = comtrade::field(&comtrade::decode_bytes(&comtrade::encode_text(shown, cp), cp));
+    if text == shown && !taken.iter().any(|t| t == shown) {
+        return text;
+    }
+    let text = if text.is_empty() { "_".to_string() } else { text };
+    fvb_core::quick::unique_name(&text, taken)
+}
+
+/// The limits `w` of a channel whose values are `k` times larger now.
+fn scaled(w: Window, k: f64) -> Option<Window> {
+    let (a, b) = (w.lo * k, w.hi * k);
+    let w = Window { lo: a.min(b), hi: a.max(b), kind: w.kind };
+    (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi).then_some(w)
+}
+
+fn moved_comment(c: &Comment, to: &dyn Fn(ChanKey) -> ChanKey, times: &dyn Fn(ChanKey) -> f64) -> Comment {
+    let mut c = c.clone();
+    match &mut c.kind {
+        CommentKind::Level { chan, value, .. } => {
+            *value *= times(*chan);
+            *chan = to(*chan);
+        }
+        CommentKind::Area { chan_from, chan_to, .. } => (*chan_from, *chan_to) = (to(*chan_from), to(*chan_to)),
+        CommentKind::Moment { .. } | CommentKind::Kept(_) => {}
+    }
+    c
+}
+
+/// The diagrams with their sections in the settings.
+const CHARTS: [(Pane, &str); 4] = [(Pane::Circle, "Circle Chart"), (Pane::Differential, "Diff Chart"), (Pane::Vector, "Vector Chart"), (Pane::Frequency, "Frequency Chart")];
+
+impl App {
+    /// The sections of the diagrams that say nothing about document `di`: a diagram that is not open (its pane is nowhere:
+    /// not behind another tab either, nor hidden at the edge), or that no channel and no pair of it is on.
+    pub(super) fn idle_charts(&self, di: usize) -> Vec<&'static str> {
+        let d = &self.docs[di];
+        let any = |a: fn(&ChanView) -> bool, c: fn(&crate::app::Computed) -> bool| d.chans.iter().any(a) || d.computed.iter().any(c);
+        let used = |kind: Pane| match kind {
+            Pane::Vector => any(|v| v.on_vector, |c| c.on_vector),
+            Pane::Frequency => any(|v| v.on_freq, |c| c.on_freq),
+            Pane::Circle => any(|v| v.on_circle, |c| c.on_circle) || !d.rx_pairs.is_empty(),
+            Pane::Differential => !d.dif_pairs.is_empty(),
+        };
+        CHARTS.into_iter().filter(|(kind, _)| !self.type_shown(*kind) || !used(*kind)).map(|(_, section)| section).collect()
+    }
+
+    /// The new record of document `di`, written to `target`, takes the document's place in its tab, as it is read from the
+    /// file, and is looked at as the document was. The error, when it cannot be read: the document stays then.
+    pub(super) fn open_new_record(&mut self, di: usize, target: &std::path::Path, new: &NewRecord) -> Result<(), String> {
+        let read = crate::app::open_file(target, self.docs[di].read_enc, None).map_err(|e| {
+            let why = e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string());
+            crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
+        })?;
+        let (was, mut d) = (&self.docs[di], *read);
+        // An open makes channels of all definitions; those without one were left so.
+        d.loose_defs = d.definition_pairs();
+        d.def_order = d.loose_defs.iter().map(|l| l.0.clone()).collect();
+        if !d.computed.is_empty() {
+            d.computed = Default::default();
+            d.channels_changed();
+        }
+        d.open_alerts.clear();
+        // The settings that were left out of the file.
+        for (_, section) in CHARTS {
+            if let Some(s) = new.tree.section(section) {
+                d.set.tree.sections.insert(section.to_string(), s.clone());
+            }
+        }
+        let pairs = |section: &str, keys| recset::read_pairs(new.tree.section(section).unwrap_or(&SetNode::default()), keys);
+        d.rx_pairs = pairs("Circle Chart", recset::CIRCLE_KEYS).into_iter().map(|p| ChanPair { a: p.a, b: p.b, on: p.visible }).collect();
+        d.dif_pairs = pairs("Diff Chart", recset::DIFF_KEYS).into_iter().map(|p| ChanPair { a: p.b, b: p.a, on: p.visible }).collect();
+
+        (d.serial, d.mdi_group, d.front_stamp, d.tab_color) = (was.serial, was.mdi_group, was.front_stamp, was.tab_color);
+        (d.first, d.hscroll_pos, d.xscale, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.vscroll, was.vbar_pos);
+        (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
+        d.visor_last = was.visor_last;
+        d.hdr_summaries.clone_from(&was.hdr_summaries);
+        d.selection = was.selection.iter().filter(|k| k.is_channel()).map(|&k| new.key(k)).collect();
+        d.sel_anchor = was.sel_anchor.filter(|k| k.is_channel()).map(|k| new.key(k));
+        // The channels' roles, which the file does not have.
+        (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = (was.analysis.u_abc, was.analysis.i_abc, was.analysis.calc_ib);
+        let serial = d.serial;
+        *self.docs[di] = d;
+        for i in self.insts.values_mut() {
+            if let Some(c) = i.chosen.as_mut().filter(|c| c.at.0 == serial) {
+                c.at.1 = new.key(c.at.1);
+            }
+        }
+        self.rename_on_diagrams(serial, &new.renamed);
+        Ok(())
+    }
+}

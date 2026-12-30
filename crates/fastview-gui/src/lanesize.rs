@@ -384,6 +384,14 @@ impl Doc {
         self.set_ranks(&list);
     }
 
+    /// The upper part of the view goes in the order `list`: every lane gets its place in it, unless it is that order
+    /// anyway.
+    pub(crate) fn keep_lane_order(&mut self, list: &[ChanKey]) {
+        if self.analog_part() != list {
+            self.set_ranks(list);
+        }
+    }
+
     fn set_ranks(&mut self, list: &[ChanKey]) {
         let ranked: Vec<(usize, ChanKey)> = list.iter().copied().enumerate().filter(|(_, k)| !self.pending_lane(*k)).collect();
         for (t, k) in ranked {

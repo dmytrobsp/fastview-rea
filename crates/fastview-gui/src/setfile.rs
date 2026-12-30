@@ -1439,21 +1439,77 @@ impl App {
         }
     }
 
-    /// Save document `di` to `target` (Save As): the record when the target is not the file it was opened from, or when it
-    /// is but no longer holds the document's record (gone from the disk, or a merge changed the document's, #537), and its
-    /// `.set`; clear the modified flag. The target is the document's file from then on (#574).
+    /// Save document `di` as a new record in `target` (Save As, #574): its formula channels become channels of the record,
+    /// its channels have the names they are shown by ([`new_record`]). With its `.set`, `.hdr` and the record all is
+    /// written or nothing; the record itself is not when the target is the file it was opened from and holds it as it is.
+    /// The target is the document's file from then on: read again when channels were made, so that the tab holds what
+    /// the file does.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         self.keep_open_edits(di);
-        let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
-        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        // The record's files are not written again where they hold it as it is: that would round the samples of an
-        // ASCII one. The `.hdr` is written either way.
-        let same = d.record_in_place(target);
+        let Some(d) = self.docs.get(di) else { return Err(crate::i18n::tr("status-no-record-save")) };
+        if !d.pending.is_empty() {
+            return self.write_document(di, target);
+        }
+        let new = d.new_record();
+        let same = new.as_before() && d.record_in_place(target);
+        let mut t = new.tree.clone();
+        if !same {
+            for section in self.idle_charts(di) {
+                t.sections.remove(section);
+            }
+        }
+        let record = (!same).then(|| new.record(d));
+        self.write_record(di, target, &t, record.as_ref().map(|r| (r, new.codepage, comtrade::Numbers::default())))?;
+        if new.has_made() {
+            self.open_new_record(di, target, &new)?;
+            // The diagrams read the record in the tab anew.
+            self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
+            self.docs[di].saved();
+        } else {
+            let d = &mut self.docs[di];
+            d.is_file_now(target);
+            d.names_are_the_files(&new);
+            d.set.tree = new.tree;
+            d.saved();
+        }
+        self.setfile.watched = None;
+        Ok(())
+    }
+
+    /// Document `di` as it is, its formula channels in the settings, into `target`, which is its file then.
+    fn write_document(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
+        let d = &self.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
+        let (rec, no) = d.file_record();
+        // A renamed channel has the name of the file it came from, the settings the one it is shown by.
+        let mut rec = rec.into_owned();
+        for i in 0..rec.analog.len() {
+            if let Some(n) = d.original_name(ChanKey::Analog(i)) {
+                rec.analog[i].id = n;
+            }
+        }
+        for k in 0..rec.digital.len() {
+            if let Some(n) = d.original_name(ChanKey::Digital(k)) {
+                rec.digital[k].id = n;
+            }
+        }
+        let record = (!d.record_in_place(target)).then_some((&rec, d.codepage, no));
+        self.write_record(di, target, &t, record)?;
+        let d = &mut self.docs[di];
+        d.set.tree = t;
+        d.is_file_now(target);
+        d.saved();
+        Ok(())
+    }
+
+    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the record comment, all of them or none.
+    fn write_record(&mut self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding, comtrade::Numbers)>) -> Result<(), String> {
+        let d = &self.docs[di];
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         let mut files = vec![(recset::set_path(target), t.to_file_bytes())];
-        if !same {
-            let (rec, no) = d.file_record();
+        let same = record.is_none();
+        if let Some((rec, names, no)) = record {
             if kind == ".cff" {
                 let mut sections = d.cff_sections();
                 // Without a comment section the next open reads the `.hdr` beside the file. When that is a summary
@@ -1462,9 +1518,9 @@ impl App {
                 if sections.hdr.is_none() && d.wrote_summary(&target.with_extension("hdr")) {
                     sections.hdr = Some(String::new());
                 }
-                files.push((target.to_path_buf(), comtrade::write_cff_numbered(&rec, &sections, d.codepage, &no).map_err(cff_refusal)?));
+                files.push((target.to_path_buf(), comtrade::write_cff_numbered(rec, &sections, names, &no).map_err(cff_refusal)?));
             } else {
-                let (cfg, dat) = comtrade::write_numbered(&rec, d.codepage, &no);
+                let (cfg, dat) = comtrade::write_numbered(rec, names, &no);
                 files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
             }
         }
@@ -1482,12 +1538,6 @@ impl App {
         // The `.cfg` / `.cff` writers set the trigger sample to 0 whether
         // or not they wrote the record.
         d.osc.trigger_sample = 0;
-        d.set.tree = t;
-        // The document is the file saved to, whether its record had to be written or not.
-        d.path = Some(target.to_path_buf());
-        d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        d.is_file_now(target);
-        d.saved();
         Ok(())
     }
 
@@ -1501,7 +1551,7 @@ impl App {
         let d = &self.docs[di];
         let whole = !d.unlike_file().any();
         if whole && gone(&file) {
-            return self.save_doc_to(di, &file);
+            return self.write_document(di, &file);
         }
         let t = if whole {
             let mut t = d.set.tree.clone();
@@ -2025,6 +2075,8 @@ impl Doc {
     /// before, nothing of it is of other records any more, and the history starts at it: the steps behind it lead to
     /// records that the file is not of.
     fn is_file_now(&mut self, target: &std::path::Path) {
+        self.path = Some(target.to_path_buf());
+        self.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         self.rec_path = Some(target.to_path_buf());
         if !self.rec_diff.any() {
             return;
@@ -2176,6 +2228,7 @@ pub struct DroppedComment {
     names: [Option<String>; 2],
 }
 
+mod new_record;
 mod own_set;
 mod view_state;
 
@@ -2183,6 +2236,8 @@ pub use own_set::{OwnGrid, RecDiff};
 
 #[cfg(test)]
 mod merged_tests;
+#[cfg(test)]
+mod new_record_tests;
 #[cfg(test)]
 mod own_set_tests;
 #[cfg(test)]
@@ -2401,7 +2456,7 @@ mod tests {
         assert!(app.append_computed(&[("X".into(), "Ua*2".into())]).is_some());
         app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 1.5, from: 3, to: 9 }));
         app.docs[di].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 0.5, from: 3, to: 9 }));
-        app.save_doc_to(di, &cfg).unwrap();
+        app.save_settings(di).unwrap();
         let mut app2 = App::new();
         app2.persist = false;
         let d2 = open(&mut app2, &cfg);

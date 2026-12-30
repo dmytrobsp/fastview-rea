@@ -118,6 +118,34 @@ pub struct AnalogChannel {
 }
 
 impl AnalogChannel {
+    /// The channel without its samples.
+    pub fn header(&self) -> AnalogChannel {
+        AnalogChannel {
+            index: self.index,
+            id: self.id.clone(),
+            phase: self.phase.clone(),
+            ccbm: self.ccbm.clone(),
+            unit: self.unit.clone(),
+            raw_unit: self.raw_unit.clone(),
+            unit_mult: self.unit_mult,
+            per_second: self.per_second,
+            a: self.a,
+            b: self.b,
+            skew: self.skew,
+            primary: self.primary,
+            secondary: self.secondary,
+            primary_tok: self.primary_tok.clone(),
+            secondary_tok: self.secondary_tok.clone(),
+            is_primary: self.is_primary,
+            samples: Vec::new(),
+            own_freq: self.own_freq.clone(),
+            own_freq_gen: self.own_freq_gen,
+            own_rate: self.own_rate,
+            missing: Vec::new(),
+            decimals: self.decimals,
+        }
+    }
+
     /// The unit as the readouts show it.
     pub fn shown_unit(&self) -> crate::units::Shown {
         crate::units::Shown::file(&self.unit, self.per_second)
@@ -298,6 +326,33 @@ impl Rules {
 }
 
 impl Oscillogram {
+    /// The record without its samples and times.
+    pub fn header(&self) -> Oscillogram {
+        Oscillogram {
+            station: self.station.clone(),
+            device: self.device.clone(),
+            rev_year: self.rev_year,
+            rev_text: self.rev_text.clone(),
+            format: self.format.clone(),
+            line_freq: self.line_freq,
+            time: Vec::new(),
+            analog: self.analog.iter().map(AnalogChannel::header).collect(),
+            digital: self.digital.iter().map(|c| DigitalChannel { index: c.index, id: c.id.clone(), phase: c.phase.clone(), normal: c.normal, samples: Vec::new(), own_rate: c.own_rate }).collect(),
+            sample_rate: self.sample_rate,
+            harmonic1_gain: self.harmonic1_gain,
+            stamps: self.stamps.clone(),
+            rate_segs: self.rate_segs.clone(),
+            rate_r: self.rate_r,
+            time_mult: self.time_mult,
+            freq_track: Vec::new(),
+            trigger_sample: self.trigger_sample,
+            freq_sel: self.freq_sel,
+            extra_freq: Vec::new(),
+            text_enc: self.text_enc,
+            text_bom: self.text_bom,
+        }
+    }
+
     pub fn sample_count(&self) -> usize {
         self.time.len()
     }

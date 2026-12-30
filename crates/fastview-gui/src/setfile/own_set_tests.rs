@@ -19,7 +19,7 @@ fn record(dir: &Path, stem: &str, rate: u32, n: u32, tag: &str) -> PathBuf {
     path
 }
 
-fn open(app: &mut App, path: &Path) {
+pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
     for _ in 0..2000 {
@@ -33,18 +33,18 @@ fn open(app: &mut App, path: &Path) {
     panic!("{} did not open", path.display());
 }
 
-fn new_app() -> App {
+pub(super) fn new_app() -> App {
     let mut app = App::new();
     app.persist = false;
     app
 }
 
 /// The files of the record `stem` in `dir` but its `.set`.
-fn files(dir: &Path, stem: &str) -> Vec<Option<Vec<u8>>> {
+pub(super) fn files(dir: &Path, stem: &str) -> Vec<Option<Vec<u8>>> {
     ["cfg", "dat", "hdr"].iter().map(|e| std::fs::read(dir.join(format!("{stem}.{e}"))).ok()).collect()
 }
 
-fn set(dir: &Path, stem: &str) -> SetTree {
+pub(super) fn set(dir: &Path, stem: &str) -> SetTree {
     let mut t = SetTree::default();
     assert!(t.load_path(&dir.join(format!("{stem}.set"))));
     t
@@ -66,7 +66,7 @@ fn pasted(dir: &Path, earlier: f64) -> App {
     app
 }
 
-fn at(d: &Doc, name: &str) -> ChanKey {
+pub(super) fn at(d: &Doc, name: &str) -> ChanKey {
     d.key_by_name(name).unwrap_or_else(|| panic!("no channel {name}"))
 }
 

@@ -1677,6 +1677,8 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+# Save As: $error is the reason in a few words. The program adds the file to the line.
+error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }
