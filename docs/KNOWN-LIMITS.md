@@ -34,6 +34,10 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   or the computer stops between the two replacements, the previous samples stay as `<name>.dat.castor-old-XXXXXX`. With no
   new `.cfg` in place, renaming that file back to `<name>.dat` restores the record
   ([#537](https://github.com/dmytrobsp/fastview-rea/issues/537)).
+- **The time a merge adds may read back as another value than 0 in a file of whole numbers.** A merged record is 0 before
+  and after a channel's own record. A `BINARY` file stores it by the channel's scale and offset (`a`, `b`): where the
+  offset puts 0 outside 16 bits, the file holds the nearest value it can; elsewhere 0 is right to half a step of the
+  scale. ([#578](https://github.com/dmytrobsp/fastview-rea/issues/578))
 - **No fault location.** CASTOR has no fault-location analysis (the maintainer's decision of 2026-12-02); a `.set`
   file that carries such settings opens normally, and the section is kept unchanged when the file is saved again.
   ([#324](https://github.com/dmytrobsp/fastview-rea/issues/324))
