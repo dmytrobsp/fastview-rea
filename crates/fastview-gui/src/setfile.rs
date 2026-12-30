@@ -2153,7 +2153,7 @@ impl Doc {
                 UndoStep::Record(r) => !same_grid(&r.own_grid, &grid),
                 UndoStep::Settings(s) => !same_grid(&s.record.own_grid, &grid),
                 // The channels on its other side are not the file's.
-                UndoStep::Delete(s) => s.changes_record(),
+                UndoStep::Delete(s) => s.of_another_record(&grid),
                 UndoStep::View(_) => false,
             };
             let from = steps.iter().rposition(other).map_or(0, |i| i + 1);

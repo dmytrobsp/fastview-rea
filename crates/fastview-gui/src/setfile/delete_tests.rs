@@ -7,6 +7,7 @@ use crate::diagram::ChanPair;
 use crate::paneid::PaneId;
 use crate::timeaxis::{AxisPlace, AxisZero};
 use eframe::egui::Color32;
+use fvb_core::comtrade::Encoding;
 use fvb_core::recset::SetTree;
 use std::path::{Path, PathBuf};
 use ChanKey::{Analog, Computed, Digital};
@@ -714,4 +715,308 @@ fn long_lists_of_names_are_cut() {
     assert_eq!(many.lines().count(), 4);
     assert!(many.lines().last().unwrap().contains("86") && many.contains("Channel 13,\n"), "{many}");
     assert_eq!(name_lines(&["x".repeat(200)]).lines().count(), 1);
+}
+
+/// Every channel has a value for each sample of the record, and every list goes with the channels.
+#[track_caller]
+fn whole(app: &App) {
+    let d = &app.docs[0];
+    let (n, na, nd) = (d.osc.time.len(), d.osc.analog.len(), d.osc.digital.len());
+    let analog = d.osc.analog.iter().map(|a| (&a.id, a.samples.len()));
+    let digital = d.osc.digital.iter().map(|a| (&a.id, a.samples.len()));
+    let computed = d.computed.iter().filter(|c| c.formula != crate::merge_ui::PENDING).map(|c| (&c.name, c.samples.len()));
+    let odd: Vec<_> = analog.chain(digital).chain(computed).filter(|(_, len)| *len != n).collect();
+    assert!(odd.is_empty(), "{n} samples but {odd:?}");
+    assert_eq!((d.chans.len(), d.rms.len(), d.digital_visible.len()), (na, na, nd));
+    assert!(d.dig_flags.len() <= nd, "(made as they are needed)");
+    assert_eq!((d.set.keys.len(), d.name_raw.len()), (na + nd, na + nd + 2));
+}
+
+/// A deletion between a paste and its merge: the undo goes back over the merge first, so a channel comes back into the
+/// record it was taken from, a channel of the record and a pasted lane alike; all the way back and forth again.
+#[test]
+fn a_deletion_between_a_paste_and_its_merge() {
+    for (gone, between) in [("Ub", false), ("Ub", true), ("D0", false), ("X", false), ("Ua (вст.)", false)] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("X".into(), "Uc*2".into())]).unwrap();
+        let mut states = vec![(all_of(&app), app.docs[0].unlike_file())];
+        paste(&mut app, dir.path());
+        states.push((all_of(&app), app.docs[0].unlike_file()));
+        delete(&mut app, &[gone], true);
+        states.push((all_of(&app), app.docs[0].unlike_file()));
+        if between {
+            // A step of the view does not bring the record back.
+            let serial = app.docs[0].serial;
+            app.lane_step(serial, |d| d.set_height_factor(Analog(0), Some(2.0)));
+            states.push((all_of(&app), app.docs[0].unlike_file()));
+        }
+        app.merge_records();
+        whole(&app);
+        let merged = (all_of(&app), app.docs[0].unlike_file());
+        assert!(merged.1.retimed);
+        // The first undo of a merge gives back the rate only.
+        app.undo();
+        for (state, unlike) in states.iter().rev() {
+            app.undo();
+            // (As the merge bar does with the next frame.)
+            app.docs[0].prune_pending();
+            whole(&app);
+            assert_eq!(app.docs[0].unlike_file(), *unlike, "{gone}");
+            same(&all_of(&app), state);
+        }
+        assert!(app.docs[0].undo.is_empty());
+        for (state, unlike) in &states[1..] {
+            app.redo();
+            whole(&app);
+            assert_eq!(app.docs[0].unlike_file(), *unlike, "{gone}");
+            same(&all_of(&app), state);
+        }
+        app.redo();
+        app.redo();
+        app.docs[0].prune_pending();
+        whole(&app);
+        assert!(app.docs[0].redo.is_empty());
+        assert_eq!(app.docs[0].unlike_file(), merged.1);
+        same(&all_of(&app), &merged.0);
+    }
+}
+
+/// «Об'єднати» with nothing pasted gives the record new times too.
+#[test]
+fn a_deletion_before_a_merge_of_nothing() {
+    let (mut app, _dir) = opened();
+    delete(&mut app, &["Ub"], true);
+    app.merge_records();
+    while !app.docs[0].undo.is_empty() {
+        app.undo();
+        whole(&app);
+    }
+    assert!(names(&app.docs[0]).len() == 9 && !app.docs[0].unlike_file().any());
+}
+
+/// After a save the history does not lead over a merge to the file before, though the deletion was of a computed channel or
+/// of a pasted lane.
+#[test]
+fn a_save_after_a_merge_cuts_the_deletions_before_it() {
+    for gone in ["X", "Ua (вст.)"] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("X".into(), "Uc*2".into())]).unwrap();
+        paste(&mut app, dir.path());
+        delete(&mut app, &[gone], true);
+        app.merge_records();
+        app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            whole(&app);
+            assert!(!app.docs[0].unlike_file().any(), "{gone}");
+        }
+    }
+}
+
+/// A channel comes back in the primary or secondary values the document shows by then.
+#[test]
+fn a_channel_comes_back_in_the_values_shown_now() {
+    let (mut app, _dir) = opened();
+    delete(&mut app, &["Ub"], true);
+    app.set_primary_values(true);
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| c.primary));
+    app.redo();
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| c.primary));
+    // The first channel tells which the document shows: it can be the one that went.
+    delete(&mut app, &["Ua"], true);
+    app.set_primary_values(false);
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| !c.primary));
+}
+
+/// What named a deleted channel together with another one names that one by the name it has when they come back.
+#[test]
+fn a_channel_renamed_since_is_named_by_its_new_name() {
+    let (mut app, _dir) = furnished();
+    delete(&mut app, &["Ub"], true);
+    for (old, new) in [("Uc", "Third"), ("Ia", "Current")] {
+        let k = at(&app.docs[0], old);
+        crate::chandlg::rename_noted(&mut app.docs[0], k, new).unwrap();
+        app.rename_channel(0, old, new);
+    }
+    app.undo();
+    let d = &app.docs[0];
+    let pairs = |v: &[ChanPair]| v.iter().map(|p| format!("{} {}", p.a, p.b)).collect::<Vec<_>>();
+    assert_eq!((pairs(&d.rx_pairs), pairs(&d.dif_pairs)), (["Ua Third", "Ub Third", "Third Current"].map(String::from).to_vec(), ["Current Ub", "Current Y"].map(String::from).to_vec()));
+    assert_eq!(pairs(&app.insts[PaneId { n: 1, ..PaneId::CIRCLE }].chans[&d.serial].rx_pairs), ["Ub Current", "Ua Current"]);
+    let area = CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 };
+    assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
+}
+
+/// «Кодування» between a deletion and its undo: all is as if nothing had been deleted when it was switched.
+#[test]
+fn names_read_in_another_code_page_meanwhile() {
+    let start = || {
+        let dir = tempfile::tempdir().unwrap();
+        let path = record(dir.path(), "own");
+        let mut cfg = std::fs::read_to_string(&path).unwrap();
+        for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
+            cfg = cfg.replace(latin, cyrillic);
+        }
+        std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &path);
+        app.apply_codepage(0, Encoding::Cp1251);
+        assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+        app.append_computed(&[("X".into(), "\"Шб\"*2".into()), ("Y".into(), "\"X\"+\"Шв\"".into())]).unwrap();
+        let d = &mut *app.docs[0];
+        d.comments = vec![Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 })];
+        d.rx_pairs = vec![ChanPair::new("Шб", "Шв")];
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Шб".into());
+        app.docs[0].undo.clear();
+        (app, dir)
+    };
+    let (mut plain, _dir) = start();
+    plain.apply_codepage(0, Encoding::Cp866);
+    assert_ne!(names(&plain.docs[0])[1], "Шб");
+    // (The computed channels are told apart by the numbers they were made with.)
+    let text = |app: &App| {
+        let mut s = all_of(app);
+        for (n, c) in app.docs[0].computed.iter().enumerate() {
+            s = s.replace(&format!("None, {})", c.seq), &format!("None, #{n})"));
+        }
+        s
+    };
+    for (gone, dependents) in [("Шб", true), ("Шб", false), ("X", true), ("X", false)] {
+        let (mut app, _dir) = start();
+        delete(&mut app, &[gone], dependents);
+        app.apply_codepage(0, Encoding::Cp866);
+        app.undo();
+        same(&text(&app), &text(&plain));
+        app.recompute_doc(0);
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        same(&text(&app), &text(&plain));
+    }
+}
+
+/// Of channels with one name a formula reads the first: only that one has channels computed from it.
+#[test]
+fn equal_names() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "ub*2".into())]).unwrap();
+    let d = &mut app.docs[0];
+    let over = |d: &Doc, k: ChanKey| d.dependents(&[k].into()).chans.len();
+    d.osc.analog[2].id = "Ub".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
+    // In small letters first: the name is asked for in them.
+    d.osc.analog[2].id = "ub".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (0, 1));
+    d.osc.analog[2].id = "UB".into();
+    assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
+    // A discrete channel comes after the computed ones.
+    d.osc.digital[0].id = "X".into();
+    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400], Color32::RED));
+    assert_eq!((over(d, Digital(0)), over(d, Computed(0))), (0, 1));
+}
+
+/// The channels taken for the phases since the deletion stay; the deleted one is taken for its phase again when no other is.
+#[test]
+fn the_phases_chosen_since_stay() {
+    let (mut app, _dir) = opened();
+    app.docs[0].analysis.u_abc = [Some(0), Some(1), Some(2)];
+    app.docs[0].analysis.i_abc = [Some(3), None, None];
+    delete(&mut app, &["Ub"], true);
+    app.docs[0].analysis.u_abc = [None, None, Some(0)];
+    app.docs[0].analysis.i_abc = [None, Some(2), None];
+    app.undo();
+    assert_eq!((app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc), ([None, Some(1), Some(0)], [None, Some(3), None]));
+    app.redo();
+    app.docs[0].analysis.u_abc[1] = Some(1);
+    app.undo();
+    assert_eq!(app.docs[0].analysis.u_abc, [None, Some(2), Some(0)]);
+}
+
+/// A formula channel whose name another one has by now comes back under a free one, and what named it names it so.
+#[test]
+fn a_name_taken_since() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into()), ("Y".into(), "X+1".into())]).unwrap();
+    app.docs[0].rx_pairs = vec![ChanPair::new("X", "Ua")];
+    delete(&mut app, &["X"], true);
+    app.append_computed(&[("X".into(), "Ua*5".into())]).unwrap();
+    app.undo();
+    app.recompute_doc(0);
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &app.docs[0];
+    assert_eq!(names(d)[5..8], ["X_2", "Y", "X"].map(String::from));
+    let value = |n: &str| if let Computed(j) = at(d, n) { d.computed[j].samples[37] } else { unreachable!() };
+    let (ua, ub) = (d.osc.analog[0].samples[37], d.osc.analog[1].samples[37]);
+    assert_eq!((value("X_2"), value("Y"), value("X")), (ub * 2.0, ub * 2.0 + 1.0, ua * 5.0));
+    assert_eq!(d.rx_pairs[0].a, "X_2");
+    // Gone and back again, it is the same one.
+    app.redo();
+    assert_eq!(names(&app.docs[0])[5..], ["X", "D0", "D1", "D2", "D3"].map(String::from));
+}
+
+/// What a merge gives a channel for each of its samples is not in the settings of a file's channel that is deleted after it.
+#[test]
+fn a_channel_deleted_after_a_merge_has_the_files_settings() {
+    let (mut app, dir) = opened();
+    paste(&mut app, dir.path());
+    app.merge_records();
+    assert_eq!(app.docs[0].osc.analog[1].own_freq.len(), 495);
+    delete(&mut app, &["Ub"], true);
+    assert!(app.docs[0].set.tree.section("Ub").is_some_and(|s| !s.attrs.contains_key("NetFreq")));
+    // The channels of the other record deleted, the record differs by its times, and by the one that is missing.
+    assert!(app.docs[0].rec_diff.added);
+    delete(&mut app, &["Ua (вст.)", "D0 (вст.)"], true);
+    let diff = app.docs[0].rec_diff;
+    assert!(!diff.added && diff.retimed && diff.deleted);
+}
+
+/// What the view and the diagrams know a channel by: an edit on a lane ends, the chart chosen on the frequency diagram and
+/// the channels of the merge bar go along, one of equal names by its place among them.
+#[test]
+fn places_in_the_view_follow() {
+    let (mut app, dir) = opened();
+    let chosen = |app: &App| app.insts[PaneId::FREQUENCY].chosen.as_ref().map(|c| (c.name.clone(), c.nth, c.at.1));
+    let serial = app.docs[0].serial;
+    app.docs[0].osc.analog[2].id = "Ub".into();
+    app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { name: "Ub".into(), nth: 1, at: (serial, Analog(2)) });
+    app.drags.rename_edit = Some((2, "typed".into()));
+    app.drags.level_edit = Some((0, "1".into()));
+    app.delete_channels(0, &[Analog(1)], true);
+    assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none());
+    assert_eq!(chosen(&app), Some(("Ub".into(), 0, Analog(1))));
+    app.drags.rename_edit = Some((2, "typed".into()));
+    app.undo();
+    assert!(app.drags.rename_edit.is_none());
+    assert_eq!(chosen(&app), Some(("Ub".into(), 1, Analog(2))));
+    app.delete_channels(0, &[Analog(2)], true);
+    assert_eq!(chosen(&app), None);
+    app.undo();
+    assert_eq!(chosen(&app), Some(("Ub".into(), 1, Analog(2))));
+
+    app.docs[0].osc.analog[2].id = "Uc".into();
+    paste(&mut app, dir.path());
+    let bar = |app: &App| app.merge.as_ref().map(|b| (b.ch1, b.ch2));
+    app.merge.as_mut().unwrap().ch1 = Some(Analog(2));
+    assert_eq!(bar(&app), Some((Some(Analog(2)), Some(0))));
+    delete(&mut app, &["Ub"], true);
+    assert_eq!(bar(&app), Some((Some(Analog(1)), Some(0))));
+    delete(&mut app, &["Uc", "Ua (вст.)"], true);
+    assert_eq!(bar(&app), Some((None, None)));
+    app.undo();
+    app.undo();
+    assert_eq!(bar(&app).map(|b| b.1), Some(Some(0)));
+}
+
+/// How a kept channel's limits count from its values goes through a merge with it.
+#[test]
+fn a_kept_channels_limits_go_through_a_merge() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into())]).unwrap();
+    delete(&mut app, &["Ub"], false);
+    app.docs[0].computed[0].raw_k = Some(4.0);
+    assert!(app.docs[0].set_shown_window(Computed(0), -8.0, 8.0));
+    app.merge_records();
+    assert_eq!((app.docs[0].computed[0].raw_k, app.docs[0].shown_window(Computed(0))), (Some(4.0), Some((-8.0, 8.0))));
 }
