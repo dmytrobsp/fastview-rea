@@ -969,6 +969,9 @@ dw-visor-tip = The visor the vectors are read at
 # The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
 # visors the record's view shows.
 dw-visor-record = as in the record
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «V3», «V2, V3»):
+# the diagram reads the record's own ($read: «V1», on a plane «V1 / V2»).
+dw-visor-hidden = { $tip }. Hidden in the record: { $hidden }; the diagram reads { $read }
 dw-values = Values
 dw-values-tip = RMS values and angles in the tables
 dw-names = Names

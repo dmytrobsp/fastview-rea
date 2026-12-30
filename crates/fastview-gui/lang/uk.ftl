@@ -971,6 +971,9 @@ dw-visor-tip = За яким візиром читаються вектори
 # The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
 # record's view shows.
 dw-visor-record = як у записі
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «В3», «В2, В3»):
+# the diagram reads the record's own ($read: «В1», on a plane «В1 / В2»).
+dw-visor-hidden = { $tip }. У записі приховано: { $hidden }; діаграма читає { $read }
 dw-values = Значення
 dw-values-tip = Діючі значення та кути в таблицях
 dw-names = Назви

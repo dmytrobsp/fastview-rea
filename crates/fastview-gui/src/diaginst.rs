@@ -169,24 +169,32 @@ pub enum VisorChoice {
 }
 
 impl VisorChoice {
+    /// What is read of it in record `d`: itself, or the record's own visors where `d` does not show it, or one of its pair.
+    pub fn read(self, d: &Doc) -> VisorChoice {
+        let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
+        match self {
+            VisorChoice::One(k) if !shown(k) => VisorChoice::Follow,
+            VisorChoice::Pair(a, b) if !(shown(a) && shown(b)) => VisorChoice::Follow,
+            c => c,
+        }
+    }
+
     /// The positions read in record `d` as (cursor 1, cursor 2), and whether cursor 1 has been placed (the vector
     /// table's values wait for В1 to be placed once; a fixed visor shows).
     pub fn cursors(self, d: &Doc) -> ((usize, usize), bool) {
         let at = |k: u8| [d.main_cursor, d.aux_cursor, d.v3_cursor][usize::from(k)];
-        let shown = |k: u8| d.v_shown.get(usize::from(k)).copied().unwrap_or(false);
-        match self {
-            VisorChoice::One(k) if shown(k) => ((at(k), d.aux_cursor), true),
-            VisorChoice::Pair(a, b) if shown(a) && shown(b) => ((at(a), at(b)), true),
-            _ => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
+        match self.read(d) {
+            VisorChoice::One(k) => ((at(k), d.aux_cursor), true),
+            VisorChoice::Pair(a, b) => ((at(a), at(b)), true),
+            VisorChoice::Follow => ((d.main_cursor, d.aux_cursor), d.v1_placed || d.v_shown[0]),
         }
     }
 
     /// The visors (0, 1, 2) a plane reads as its first and second one in record `d`: the chosen pair, or В1 and В2 where
     /// the record lacks one of it, as [`VisorChoice::cursors`] does.
     pub fn pair(self, d: Option<&Doc>) -> (u8, u8) {
-        let shown = |k: u8| d.is_some_and(|d| d.v_shown.get(usize::from(k)).copied().unwrap_or(false));
-        match self {
-            VisorChoice::Pair(a, b) if shown(a) && shown(b) => (a, b),
+        match d.map_or(VisorChoice::Follow, |d| self.read(d)) {
+            VisorChoice::Pair(a, b) => (a, b),
             _ => (0, 1),
         }
     }

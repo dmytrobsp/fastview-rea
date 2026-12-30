@@ -3,6 +3,7 @@
 use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{Command, CopyFocus};
+use crate::diaginst::VisorChoice;
 use crate::docking::{Edge, Spot};
 use crate::popmenu::area_id;
 use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Harness};
@@ -347,4 +348,12 @@ fn a_record_without_settings_shows_values_and_names() {
     app.track_settings();
     let o = app.opts(P);
     assert!(o.vec_show_values && o.vec_names && !o.vec_direction_only);
+}
+
+/// A chosen visor that the record hides: the button names the one that is read.
+#[test]
+fn the_visor_button_names_what_is_read() {
+    for r in [window(OWN, 3, 3), docked(PANE, 3, 3)] {
+        r.visor_button_names_what_is_read();
+    }
 }

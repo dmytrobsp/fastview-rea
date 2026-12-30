@@ -6,7 +6,7 @@ use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::{areas, arrange, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, PaneId};
-use crate::diaginst::{ChosenChart, VisorChoice};
+use crate::diaginst::ChosenChart;
 use crate::diagram::{freq_x_label, DiagCmd, FreqValues};
 use crate::diagram_ui::{FreqLimits, FreqReading, Spectrum};
 use crate::dpi::s;
@@ -257,8 +257,8 @@ impl App {
         let reading = self.freq_reading(p);
         let uid = self.insts[p].uid;
 
-        let visor = self.insts[p].visor;
-        let which = if let VisorChoice::One(k) = visor { k.min(2) } else { 0 };
+        let visor = self.visor_button(p, "dw-freq-visor-tip");
+        let which = visor.read.0;
         let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visor(p, r, c, which, doc.is_some());
         let button = |icon, name: &str, tip: &str, choice, id| Item::Button(Button { icon, name: tr(name), choice, tip: tr(tip), kind: Kind::Drop, enabled: doc.is_some(), act: Act::List(id) });
         let values = Choice::Words(tr(match FreqValues::of(&o) {
@@ -275,7 +275,7 @@ impl App {
         let widths = [0, 1].map(|k| numfield::width(&ctx, &labels[k], most[k]));
         let items = [
             button(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),
-            button(&visor_icon, "dw-visor", "dw-freq-visor-tip", Some(Choice::Words(self.visor_short(visor))), ListId::Visor),
+            visor.item(&visor_icon, "dw-visor", doc.is_some()),
             button(&icons::percent, "dw-values", "dw-freq-values-tip", Some(values), ListId::Values),
             Item::Sep,
             Item::Field(widths[0]),

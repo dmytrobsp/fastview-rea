@@ -3,6 +3,7 @@
 use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{ChanKey, Command};
+use crate::diaginst::VisorChoice;
 use crate::docking::{Edge, Spot};
 use crate::testkit::{demo_app, event, phasor_chans, spectrum_app, Harness, HARMONICS};
 use eframe::egui::{Event, Key, PointerButton};
@@ -607,4 +608,12 @@ fn a_record_without_settings_shows_percents_of_the_fundamental() {
     app.track_settings();
     let o = app.opts(P);
     assert_eq!((FreqValues::of(o), o.freq_periods, o.freq_harmonics), (FreqValues::OfH1, 1, 10));
+}
+
+/// A chosen visor that the record hides: the button names the one that is read.
+#[test]
+fn the_visor_button_names_what_is_read() {
+    for r in [window(3, 3), docked(3, 3)] {
+        r.visor_button_names_what_is_read();
+    }
 }
