@@ -545,11 +545,17 @@ fn the_view_keeps_its_stretch_of_time() {
         app.redo();
         app.redo();
         assert_eq!((view(&app), app.active_doc().unwrap().xscale), (after, scale), "{what}: redone");
-        // Zoomed in to the largest scale on the merged record: that of the own record is not larger.
-        app.active_doc_mut().unwrap().xscale = Some(1.0);
-        app.undo();
-        app.undo();
-        assert_eq!(app.active_doc().unwrap().xscale, Some(1.0), "{what}");
+        // Zoomed in to the largest scale on the merged record, or near it: that of the own record is not larger, and the redo
+        // gives the merged one back.
+        for zoomed in [1.0, 0.9] {
+            app.active_doc_mut().unwrap().xscale = Some(zoomed);
+            app.undo();
+            app.undo();
+            assert_eq!(app.active_doc().unwrap().xscale, Some((zoomed * f64::from(higher.max(rate)) / f64::from(rate)).min(1.0)), "{what}");
+            app.redo();
+            app.redo();
+            assert_eq!(app.active_doc().unwrap().xscale, Some(zoomed), "{what}: {zoomed} redone");
+        }
     }
 }
 
