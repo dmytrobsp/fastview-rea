@@ -2986,16 +2986,19 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The circle's readout after a save that has nothing to do with it: a new record's «Z, φ» stays; an older file, whose
-    /// section lacks the key, opens with the values off and stays so.
+    /// The circle's readout and the vector diagram's values after a save that has nothing to do with them: a new record's
+    /// stay on; an older file, whose sections lack the keys, opens with them off and stays so. The differential diagram's
+    /// values are on either way.
     #[test]
-    fn the_circles_readout_survives_a_save_of_something_else() {
+    fn the_diagrams_values_survive_a_save_of_something_else() {
         for (old, want) in [(false, 2), (true, 0)] {
             let dir = temp_dir("circle_readout");
             let cfg = write_record(&dir);
             if old {
                 let mut t = recset::SetTree::default();
-                t.sections.entry("Circle Chart".into()).or_default().set_bool("SightsOnly", false);
+                for k in ["Circle Chart", "Diff Chart", "Vector Chart"] {
+                    t.sections.entry(k.into()).or_default().set_bool("SightsOnly", false);
+                }
                 std::fs::write(dir.join("rec.set"), t.to_file_bytes()).unwrap();
             }
             for _ in 0..3 {
@@ -3004,6 +3007,7 @@ mod tests {
                 open(&mut app, &cfg);
                 app.track_settings();
                 assert_eq!(app.opts(PaneId::CIRCLE).circle_readout, want, "old {old}");
+                assert_eq!((app.opts(PaneId::VECTOR).vec_show_values, app.opts(PaneId::DIFFERENTIAL).diff_values), (!old, true), "old {old}");
                 app.track_settings();
                 assert!(!app.docs[0].set.modified, "old {old}");
                 app.docs[0].v1_placed = true;
@@ -3013,8 +3017,8 @@ mod tests {
         }
     }
 
-    /// The diagrams' options are saved with the record and survive an edit of a characteristic; a file without the keys
-    /// (an older one) shows the names and the vector diagram's values.
+    /// The diagrams' options are saved with the record and survive an edit of a characteristic; a record without
+    /// saved ones shows the names and the values.
     #[test]
     fn the_diagrams_options_survive_a_characteristics_edit_and_a_reopen() {
         let dir = temp_dir("diag_opts");
