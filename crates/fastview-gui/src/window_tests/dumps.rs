@@ -971,7 +971,7 @@ fn plane_window_dump() {
 
 /// `FV_NAMES_DUMP=<folder>`: the diagrams without their values (#586), at 100 % and 165 %: `<state>-<pct>.png`, each the
 /// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names;
-/// `…-primary` with primary voltages.
+/// `…-primary` with primary voltages, `…-values…` with the values on.
 /// `FV_NAMES_ONLY=<text>`: the states with that in their name; `FV_WINDOW_LANG` the language.
 #[test]
 fn names_list_dump() {
@@ -987,7 +987,7 @@ fn names_list_dump() {
     let (own, right, bottom) = (None, Some(Edge::Right), Some(Edge::Bottom));
     /// A state: its name, the diagram, where it is docked, its size, how many channels, «Назви».
     type State = (&'static str, PaneId, Option<Edge>, (f32, f32), usize, bool);
-    let states: [State; 24] = [
+    let states: [State; 25] = [
         ("vector-6-window-names", v, own, (740.0, 820.0), 3, true),
         ("vector-6-window", v, own, (740.0, 820.0), 3, false),
         ("vector-6-docked-names", v, right, (360.0, 610.0), 3, true),
@@ -1002,6 +1002,7 @@ fn names_list_dump() {
         ("vector-20-bottom", v, bottom, (1060.0, 270.0), 10, false),
         ("vector-20-docked-primary", v, right, (360.0, 690.0), 10, false),
         ("vector-6-window-primary", v, own, (740.0, 820.0), 3, false),
+        ("vector-6-window-values-primary", v, own, (1080.0, 680.0), 3, true),
         ("vector-20-narrow-names", v, right, (205.0, 440.0), 10, true),
         ("circle-3-window-names", c, own, (1080.0, 680.0), 3, true),
         ("circle-3-window", c, own, (1080.0, 680.0), 3, false),
@@ -1031,7 +1032,7 @@ fn names_list_dump() {
                 app.ensure_block_state(p);
             }
             let o = &mut app.insts[p].opts;
-            (o.vec_show_values, o.circle_readout, o.diff_values) = (false, 0, false);
+            (o.vec_show_values, o.circle_readout, o.diff_values) = (name.contains("-values"), 0, false);
             (o.vec_names, o.circle_names, o.diff_names) = (names, names, names);
             o.vec_angle_ref = (p == v).then(|| "IA Л-1".to_string());
             let c = raster::render_input(Vec2::new(dpi::s(w), dpi::s(h)), 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
