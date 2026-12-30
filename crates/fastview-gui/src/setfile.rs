@@ -324,6 +324,12 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
     [".cfg", ".cff"].into_iter().find(|e| s.ends_with(e))
 }
 
+/// The box of a save to `path` that failed with `e`: "<reason> - <file>", then the further lines of `e`.
+fn failed_save_text(e: &str, path: &std::path::Path) -> String {
+    let (reason, rest) = e.find('\n').map_or((e, ""), |i| e.split_at(i));
+    format!("{reason} - {}{rest}", path.display())
+}
+
 /// The file name (without extension) proposed for the record `stem` in `dir` once a merge changed it (#537):
 /// `rec_merged`, then `rec_merged_2`…, the first that no file of a record has there, whichever extension: a save writes
 /// the files beside the chosen one with no question. A name that has such an ending already gets no second one.
@@ -1290,14 +1296,19 @@ impl Doc {
     /// alerts it raises are left in [`Doc::open_alerts`].
     pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) {
         self.path = Some(path.to_path_buf());
-        self.rec_path = Some(path.to_path_buf());
+        // Opened by its `.dat`, the record is the one of the `.cfg` beside it, and so are its settings: a save goes there.
+        let own = match save_kind(path) {
+            Some(_) => path.to_path_buf(),
+            None => comtrade::sibling_paths(path).map_or_else(|_| path.to_path_buf(), |(cfg, _)| cfg),
+        };
+        self.rec_path = Some(own.clone());
         self.cff = cff;
         self.init_record_text(enc);
         // Names may have been re-decoded; no flag is set yet.
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.init_set_keys();
-        self.set.tree.load_path(&recset::set_path(path));
+        self.set.tree.load_path(&recset::set_path(&own));
         let pass = self.settings_read(false);
         self.hdr_saved = self.hdr_file_bytes();
         // The one build, with the `.set`'s flags, modes, ratios and rate in place, counted (#32, #289).
@@ -1387,15 +1398,15 @@ impl App {
     }
 
     /// Save document `di` to `target`: write the record when the target is not
-    /// the file it was opened from, or when it is but a merge changed the record since
-    /// (#537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the modified flag.
+    /// the file it was opened from, or when it is but no longer holds the record (gone from the disk, or a merge changed
+    /// the record since, #537: only the Save As dialog leads there, [`App::save_path_of`]); then its `.set`; clear the
+    /// modified flag.
     pub fn save_doc_to(&mut self, di: usize, target: &std::path::Path) -> Result<(), String> {
         let d = self.docs.get(di).ok_or_else(|| crate::i18n::tr("status-no-record-save"))?;
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        // The record path (case-sensitive
-        // `wcscmp`) — the same file names the record's files are not
-        // rewritten; the `.hdr` is written either way.
-        let same = d.rec_path.as_ref().is_some_and(|p| p.to_string_lossy() == target.to_string_lossy()) && !d.rec_changed;
+        // The record's files are not written again where they hold it as it is: that would round the samples of an
+        // ASCII one. The `.hdr` is written either way.
+        let same = d.record_in_place(target);
         if !same {
             let files = match kind {
                 ".cff" => {
@@ -1440,10 +1451,9 @@ impl App {
         d.set.tree = t;
         // A failing write of the `.set` is silent.
         let _ = std::fs::write(recset::set_path(target), d.set.tree.to_file_bytes());
-        if !same {
-            d.path = Some(target.to_path_buf());
-            d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        }
+        // The document is the file saved to, whether its record had to be written or not.
+        d.path = Some(target.to_path_buf());
+        d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         d.set.modified = false;
         d.set.print = d.settings_print();
         Ok(())
@@ -1580,9 +1590,9 @@ impl App {
     fn report_save(&mut self, di: usize, path: &std::path::Path) -> bool {
         match self.save_doc_to(di, path) {
             Ok(()) => true,
-            // The writer's error is reported in an MB_OK box: "<message> - <file>".
+            // The writer's error is reported in an MB_OK box.
             Err(e) => {
-                self.dlg.push_alert(format!("{e} - {}", path.display()));
+                self.dlg.push_alert(failed_save_text(&e, path));
                 false
             }
         }
@@ -1895,10 +1905,19 @@ impl Doc {
         self.set.modified = true;
     }
 
+    /// `target` is the file the record was opened from, and holds it still: both files of a `.cfg` record are there, found
+    /// as the reader finds them, and no merge changed the record. The file goes by itself, not by the spelling of its
+    /// name; one gone from the disk has only its name to go by, but is written in any case.
+    fn record_in_place(&self, target: &std::path::Path) -> bool {
+        let there = || if save_kind(target) == Some(".cfg") { comtrade::sibling_paths(target).is_ok() } else { target.exists() };
+        !self.rec_changed && self.rec_path.as_ref().is_some_and(|p| crate::app::same_file(p, target)) && there()
+    }
+
     /// A merge changed the record, and the document's file is still the one it was opened from (#537).
     fn unsaved_merge(&self) -> bool {
-        // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in.
-        self.rec_changed && matches!((&self.path, &self.rec_path), (Some(a), Some(b)) if crate::app::same_file(a, b))
+        // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in. A path that no
+        // save writes (the record's `.dat`) is still the one it was opened by.
+        self.rec_changed && matches!((&self.path, &self.rec_path), (Some(a), Some(b)) if save_kind(a).is_none() || crate::app::same_file(a, b))
     }
 
     /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
@@ -2188,8 +2207,8 @@ mod tests {
 
     /// The same-file test uses the path the record
     /// was opened from, which a Save As elsewhere never updates — saving onto the
-    /// opened file writes only its `.set`, but after a Save As every save
-    /// to the new name writes the record again.
+    /// opened file, while it is there, writes only its `.set`, but after a Save As
+    /// every save to the new name writes the record again.
     #[test]
     fn the_record_path_is_never_updated() {
         let dir = temp_dir("recpath");
@@ -2197,9 +2216,9 @@ mod tests {
         let mut app = App::new();
         app.persist = false;
         let di = open(&mut app, &cfg);
-        std::fs::remove_file(dir.join("rec.dat")).unwrap();
+        std::fs::write(dir.join("rec.dat"), "marked").unwrap();
         app.save_doc_to(di, &cfg).unwrap();
-        assert!(!dir.join("rec.dat").exists(), "the opened file: only the .set");
+        assert_eq!(std::fs::read(dir.join("rec.dat")).unwrap(), b"marked", "the opened file: only the .set");
         let other = dir.join("other.cfg");
         app.save_doc_to(di, &other).unwrap();
         std::fs::remove_file(dir.join("other.dat")).unwrap();

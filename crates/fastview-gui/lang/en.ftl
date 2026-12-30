@@ -1652,8 +1652,10 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
-# A failed save: $error is the system's reason; the file $name could not be given its old contents back, which are in the file $kept beside it.
-error-old-file-kept = { $error } The file { $name } could not be put back. Its previous samples are kept beside it, in the file { $kept }
+# A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept =
+    { $error }
+    The file { $name } could not be put back. Its previous samples are kept beside it, in the file { $kept }.
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

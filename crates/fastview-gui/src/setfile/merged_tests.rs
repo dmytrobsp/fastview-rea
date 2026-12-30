@@ -456,6 +456,148 @@ fn a_plain_save_over_the_original_does_not_give_it_up() {
     }
 }
 
+/// Opened through its `.dat`, a record is still the one in the `.cfg` beside it: saved there unchanged and then merged, it
+/// is asked about, and so is one merged at once. `.dat` and `.cfg` in any case, where the file system ignores it.
+#[test]
+fn a_record_opened_by_its_dat_keeps_its_original() {
+    for (by, first) in [("rec.dat", Some("rec.cfg")), ("rec.dat", Some("rec.CFG")), ("rec.DAT", Some("rec.CFG")), ("rec.dat", None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        write_record(dir.path(), "rec", "cfg");
+        if !dir.path().join(by).exists() || !first.is_none_or(|f| dir.path().join(f).exists()) {
+            continue;
+        }
+        let before = record_bytes(dir.path(), "rec", "cfg");
+        let mut app = new_app();
+        open(&mut app, &dir.path().join(by));
+        let (_guard, tx) = testing::gate();
+        if let Some(first) = first {
+            // A `.dat` is no file to save onto: the dialog, the record's own `.cfg` taken in it.
+            app.dispatch(Command::Save);
+            answer(&mut app, &ctx, &tx, Some((dir.path().join(first), Some(0))));
+            assert!(app.dlg.alert().is_none() && app.docs[0].path == Some(dir.path().join(first)), "{by} {first}: the document's file now");
+            assert_eq!(channels(&dir.path().join("rec.cfg")).len(), own_count());
+        }
+        let saved = record_bytes(dir.path(), "rec", "cfg");
+        merge(&mut app);
+        let tx = testing::next();
+        app.dispatch(Command::Save);
+        assert!(app.sysdlg_busy(), "{by} {first:?}: asks");
+        assert_eq!(proposed().0.file_name().unwrap().to_str(), Some("rec_merged.cfg"), "{by} {first:?}");
+        answer(&mut app, &ctx, &tx, None);
+        assert!(is_modified(&mut app));
+        assert_eq!(record_bytes(dir.path(), "rec", "cfg"), saved, "{by} {first:?}: the original");
+        if first == Some("rec.cfg") {
+            assert_eq!(saved, before, "the save before the merge had nothing to write there");
+        }
+    }
+}
+
+/// Opened through its `.dat`, a record comes with the settings beside its `.cfg`: a save there would replace them.
+#[test]
+fn a_record_opened_by_its_dat_has_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = write_record(dir.path(), "rec", "cfg");
+    let mut app = new_app();
+    open(&mut app, &cfg);
+    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Q1").unwrap();
+    assert!(app.save_active());
+    let mut app = new_app();
+    open(&mut app, &cfg.with_extension("dat"));
+    assert_eq!(app.docs[0].osc.analog[0].id, "Q1");
+}
+
+/// After a Save As the document is the file it was saved to, the one it was opened from too, whose record is left as it
+/// is: the title, the next save and its settings go there, and a merge after it asks.
+#[test]
+fn a_save_as_back_onto_the_original_makes_it_the_documents_file() {
+    for kind in KINDS {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = write_record(dir.path(), "rec", kind);
+        let before = record_bytes(dir.path(), "rec", kind);
+        let mut app = new_app();
+        open(&mut app, &rec);
+        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+        assert_eq!((app.docs[0].title(), app.docs[0].name.as_str()), ("other.cfg".to_string(), "other"));
+        app.save_doc_to(0, &rec).unwrap();
+        assert_eq!((app.docs[0].title(), app.docs[0].name.as_str()), (format!("rec.{kind}"), "rec"));
+        assert_eq!(app.save_path_of(0).as_ref(), Some(&rec), "{kind}: the next save");
+        let set = |stem: &str| std::fs::read(dir.path().join(format!("{stem}.set"))).unwrap();
+        let (own, other) = (set("rec"), set("other"));
+        crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Q1").unwrap();
+        assert!(app.save_active());
+        assert!(set("rec") != own && set("other") == other, "{kind}: its settings");
+        assert_eq!(record_bytes(dir.path(), "rec", kind), before, "{kind}: the record as it was");
+        merge(&mut app);
+        assert_eq!(app.save_path_of(0), None, "{kind}: a merge asks");
+    }
+}
+
+/// An upper-case pair saved under its own name in lower case, as the dialog proposes it on Windows: nothing changed, so
+/// neither file is written again (the samples would be rounded to whole numbers). Where case counts it is another file.
+#[test]
+fn an_unchanged_record_is_not_written_again_in_another_case() {
+    for by in ["REC.DAT", "REC.CFG"] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        std::fs::write(dir.path().join("REC.CFG"), DEMO_CFG).unwrap();
+        std::fs::write(dir.path().join("REC.DAT"), DEMO_DAT).unwrap();
+        let mut app = new_app();
+        open(&mut app, &dir.path().join(by));
+        let (_guard, tx) = testing::gate();
+        app.dispatch(Command::SaveAs);
+        let folder = testing::PROPOSED.take().unwrap().0.unwrap();
+        answer(&mut app, &ctx, &tx, Some((Path::new(&folder).join("rec.cfg"), Some(0))));
+        assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{by}: saved");
+        assert!(dir.path().join("rec.set").exists());
+        assert_eq!(app.docs[0].title(), "rec.cfg");
+        assert!(std::fs::read(dir.path().join("REC.CFG")).unwrap() == DEMO_CFG.as_bytes(), "{by}: the .CFG");
+        assert!(std::fs::read(dir.path().join("REC.DAT")).unwrap() == DEMO_DAT, "{by}: the .DAT");
+    }
+}
+
+/// The original gone from the disk, whole or only its `.dat`: a save onto it writes the record, by Save and by Save As.
+#[test]
+fn a_record_gone_from_the_disk_is_written_again() {
+    for (kind, gone) in [("cfg", &["cfg", "dat"][..]), ("cfg", &["dat"]), ("cfg", &["cfg"]), ("cff", &["cff"])] {
+        for elsewhere in [false, true] {
+            let dir = tempfile::tempdir().unwrap();
+            let rec = write_record(dir.path(), "rec", kind);
+            let mut app = new_app();
+            open(&mut app, &rec);
+            if elsewhere {
+                app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
+            }
+            for ext in gone {
+                std::fs::remove_file(rec.with_extension(ext)).unwrap();
+            }
+            if elsewhere {
+                app.save_doc_to(0, &rec).unwrap();
+            } else {
+                assert!(app.save_active() && !app.sysdlg_busy());
+            }
+            assert!(rec.exists() && (kind == "cff" || rec.with_extension("dat").exists()), "{gone:?} {elsewhere}: written");
+            assert_holds(&rec, &app.docs[0]);
+        }
+    }
+}
+
+/// The box of a save that failed and could not put the old samples back: what failed and where first, then a line of its
+/// own for the file left behind.
+#[test]
+fn a_failed_saves_box_reads_as_sentences() {
+    let _own = crate::i18n::isolate();
+    for (lang, second) in [
+        ("uk", "Файл r.dat не вдалося повернути. Його попередні відліки збережено поруч, у файлі r.dat.castor-old-x."),
+        ("en", "The file r.dat could not be put back. Its previous samples are kept beside it, in the file r.dat.castor-old-x."),
+    ] {
+        assert!(crate::i18n::set_language(lang));
+        let e = crate::i18n::tr_args("error-old-file-kept", &[("error", "Access is denied. (os error 5)".into()), ("name", "r.dat".into()), ("kept", "r.dat.castor-old-x".into())]);
+        assert_eq!(super::failed_save_text(&e, Path::new("r.cfg")), format!("Access is denied. (os error 5) - r.cfg\n{second}"));
+    }
+    assert_eq!(super::failed_save_text("no", Path::new("r.cfg")), "no - r.cfg");
+}
+
 /// Runs a Save As of the merged record `app` to `target`, a file that is not there: whether a question followed the
 /// dialog. It is answered «Ні», and the dialog after it cancelled.
 fn asks_about_companions(app: &mut App, target: PathBuf) -> bool {

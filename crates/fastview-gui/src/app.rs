@@ -952,10 +952,10 @@ pub struct Doc {
     /// Source file path (for re-opening with a different encoding) — the
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from: the save's
-    /// same-file test compares with it, case-sensitively. A save elsewhere
-    /// does not update it; `None` once a save has written a merged record over
-    /// that file, which is then a file as any other (#537).
+    /// The path the record was opened from, the `.cfg` that was read when that was its `.dat`: a save
+    /// onto that file, however its name is spelled, does not write the record again while it is there and no merge
+    /// changed it (`Doc::record_in_place`). A save elsewhere does not update it; `None` once a save has written a
+    /// merged record over that file, which is then a file as any other (#537).
     pub rec_path: Option<std::path::PathBuf>,
     /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
     pub rec_changed: bool,
