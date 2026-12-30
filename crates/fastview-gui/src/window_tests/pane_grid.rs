@@ -394,6 +394,38 @@ fn page_keys_and_the_scroll_range_of_the_grid() {
     assert_eq!(scroll(&w).0, last, "the wheel's end");
 }
 
+/// Tab goes from field to field, Shift+Tab back, over the name of the next characteristic too; each step commits the edit
+/// it leaves, and a field out of view scrolls in.
+#[test]
+fn tab_goes_from_field_to_field() {
+    let mut w = low(600.0);
+    let b = w.app.plane(C).block_idx;
+    let n = w.app.plane(C).library.blocks[b].characteristics[0].parameters.len();
+    let names: Vec<(usize, String)> = [0, 1].into_iter().flat_map(|g| w.app.plane(C).library.blocks[b].characteristics[g].parameters.iter().map(move |p| (g, p.name.clone())).collect::<Vec<_>>()).collect();
+    let open = |w: &Win| w.app.insts[C].char_edit.as_ref().map(|e| e.place());
+    let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
+    w.press(Primary, at, at);
+    w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+    w.run(vec![egui::Event::Text("3".into())]);
+    w.app.active_doc_mut().unwrap().set.modified = false;
+    for (k, (g, name)) in names.iter().enumerate().skip(1).take(n + 1) {
+        w.key(egui::Key::Tab);
+        w.idle(2);
+        assert_eq!(open(&w), Some((*g, name.clone())), "step {k}");
+        assert_eq!(w.app.active_doc().unwrap().set.modified, true, "the first one's edit committed");
+        // The row of the field: the names of the characteristics count too.
+        let (first, _, shown) = scroll(&w);
+        let r = 1 + k + g;
+        assert!((first..first + shown).contains(&r), "step {k}: row {r} of {first}..{}", first + shown);
+    }
+    assert_eq!(w.app.plane(C).chars[&(b, 0)].settings[&names[0].1], "3");
+    w.held = egui::Modifiers::SHIFT;
+    w.key(egui::Key::Tab);
+    w.held = egui::Modifiers::NONE;
+    w.idle(2);
+    assert_eq!(open(&w), Some((names[n].0, names[n].1.clone())), "back");
+}
+
 /// An edit whose row is scrolled out of sight stays open and is committed.
 #[test]
 fn an_edit_scrolled_away_is_kept() {

@@ -30,6 +30,9 @@ const NAME_GAP: f32 = 8.0;
 const GUTTER_GAP: f32 = 6.0;
 /// Where the text before a typed character waits for its edit to open, with the pass it was typed in.
 const TYPED: &str = "fv_grid_typed";
+/// The parts of a row that are clicked: Tab passes them by and goes from field to field (the keys of the rows are the
+/// grid's own, [`PropertyGrid::keys`]).
+const ROW: egui::Sense = egui::Sense { click: true, drag: false, focusable: false };
 /// The rows a notch of the wheel moves.
 const WHEEL_ROWS: usize = 3;
 
@@ -282,7 +285,7 @@ impl PropertyGrid {
         // The second click of a double-click on a part does nothing.
         let once = |r: egui::Response| r.clicked() && !r.double_clicked();
         let cy = (r.top() + (r.height() - 1.0) / 2.0).round();
-        let tg = ui.interact(part(0.0, OPEN_END), self.gid.with(("fv_grid_tg", set, group)), egui::Sense::click());
+        let tg = ui.interact(part(0.0, OPEN_END), self.gid.with(("fv_grid_tg", set, group)), ROW);
         chevron(ui.painter(), pos2(r.left() + s(CHEVRON_X), cy), s(3.5), if open { 0 } else { 2 }, Stroke::new(crate::dpi::k() * 1.4, if tg.hovered() { theme::TEXT } else { theme::MUTED }));
         if once(tg) {
             ui.data_mut(|d| d.insert_temp(open_id, !open));
@@ -290,10 +293,10 @@ impl PropertyGrid {
         let mut toggled = false;
         if let Some(check) = check {
             check_box(ui.painter(), pos2(r.left() + s(CHECK_X), cy), &check);
-            toggled = once(ui.interact(part(OPEN_END, CHECK_END), self.gid.with(("fv_grid_vis", set, group)), egui::Sense::click()));
+            toggled = once(ui.interact(part(OPEN_END, CHECK_END), self.gid.with(("fv_grid_vis", set, group)), ROW));
         }
         // The name, bold while the group is open.
-        let resp = ui.interact(r.with_min_x(r.left() + s(CHECK_END)), key.with("name"), egui::Sense::click());
+        let resp = ui.interact(r.with_min_x(r.left() + s(CHECK_END)), key.with("name"), ROW);
         if resp.clicked() {
             self.select = Some(key);
         }
@@ -317,7 +320,7 @@ impl PropertyGrid {
         // In a narrow grid the field gives way too: it takes about a third of the row.
         let w = s(FIELD_W).min((r.width() * 0.35).floor());
         let field = Rect::from_min_size(pos2(r.right() - w, cy - (s(FIELD_H) / 2.0).floor()), vec2(w, s(FIELD_H)));
-        let resp = ui.interact(r.with_max_x(field.left()), key.with("name"), egui::Sense::click());
+        let resp = ui.interact(r.with_max_x(field.left()), key.with("name"), ROW);
         if resp.clicked() {
             self.select = Some(key);
         }
@@ -352,6 +355,10 @@ impl PropertyGrid {
             self.select = Some(key);
         }
         if resp.gained_focus() {
+            // Tab may have come to a field out of view.
+            let row = self.order.len() - 2;
+            ui.data_mut(|d| d.insert_temp(ui_grid_ensure_id(self.key), row));
+            ui.ctx().request_repaint();
             // The text of this opening, not one left from an earlier; when a typed character opened the edit, the one
             // before the character.
             let typed = ui.data_mut(|d| d.remove_temp::<(String, u64)>(resp.id.with(TYPED)));

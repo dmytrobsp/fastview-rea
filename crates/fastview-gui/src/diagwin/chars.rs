@@ -44,6 +44,14 @@ pub struct OpenEdit {
     before: String,
 }
 
+#[cfg(test)]
+impl OpenEdit {
+    /// The characteristic and the parameter.
+    pub fn place(&self) -> (usize, String) {
+        (self.characteristic, self.param.clone())
+    }
+}
+
 /// The height of the drop-down and the side of the reload button, the room between them and over the rows.
 const HEAD: f32 = 28.0;
 const HEAD_GAP: f32 = 6.0;
