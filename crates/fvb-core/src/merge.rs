@@ -1142,6 +1142,12 @@ mod tests {
                 }
             }
         }
+        // A sound record pasted into one with a stamp out of order: its times are looked for in no order.
+        let base = stamped(0, &(0..400).map(|k| if k == 100 { 390_000 } else { EVEN(k) }).collect::<Vec<_>>());
+        let sound = stamped(0, &(0..400).map(EVEN).collect::<Vec<_>>());
+        let m = done(&base, &both(&sound, &sound.time), 0.0).osc;
+        let wrong: Vec<usize> = (0..400).filter(|&k| (m.analog[1].samples[k], m.digital[1].samples[k]) != (sound.analog[0].samples[k], sound.digital[0].samples[k])).collect();
+        assert_eq!(wrong, [100], "it has the value of 0.39 s there");
     }
 
     /// Without a higher rate the own samples are all there, in one run, at their stamps, whatever those are; so are the
@@ -1226,6 +1232,17 @@ mod tests {
             let off = again.time.iter().zip(&m.time).map(|(a, b)| (a - b).abs()).fold(0.0, f64::max);
             assert!(off < 1.1e-6, "{offset} s: {} µs off", off * 1e6);
         }
+    }
+
+    /// A pasted record timed by stamps has the rate of its first step, here 1111 Hz for 1000: it is not a higher one.
+    #[test]
+    fn a_pasted_records_quick_first_step_is_not_its_rate() {
+        let (base, _) = size_pair(1000.0, 0.099);
+        let from = stamped(2, &(0..100).map(|k| if k == 1 { 900 } else { EVEN(k) }).collect::<Vec<_>>());
+        assert_eq!(from.rate_r, 1100.0);
+        let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r };
+        let m = done(&base, &[p], 0.0);
+        assert_eq!((m.shift, m.osc.time), (Some(0), base.time));
     }
 
     /// A record of 100 samples at 1 kHz and one analog channel, and the channel pasted from it with 100 samples at
