@@ -163,9 +163,10 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   DC part, RMS, hidden): those are in the `.set`. A renamed channel has its new name in the `.cfg`; a text the
   code page or a line of the `.cfg` cannot hold is there as near as it can be, and in full in the `.set`. Names that 866
   cannot hold and 1251 can go out in 1251.
-- Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses the
-  whole range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32) with zero on a whole
-  step; a constant channel has `a` = 1 and `b` = its value. What is no number is a missing sample, at 1991 a 0.
+- Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
+  the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
+  of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
+  value. What is no number is a missing sample, at 1991 a 0.
 - Pasted channels go in as «Об’єднати» puts them.
 - A channel with a complex value (an impedance) has no angle in a COMTRADE file: its formula goes into the `.set`, or
   the record gets its two parts as channels, as the user chooses.

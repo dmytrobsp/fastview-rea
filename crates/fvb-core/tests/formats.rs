@@ -441,7 +441,7 @@ fn the_extremes_of_a_channel_with_a_prefix_are_the_files() {
     }
 }
 
-/// #574: a computed series becomes a channel in the full resolution of the data file, whatever its size and offset; zero
+/// #574: a computed series becomes a channel in nine tenths of the resolution of the data file, whatever its size and offset; zero
 /// stays zero, what is no number is a missing sample, and a unit with a prefix goes without it.
 #[test]
 fn a_computed_series_as_a_channel_of_the_file() {
@@ -459,7 +459,7 @@ fn a_computed_series_as_a_channel_of_the_file() {
         ("gaps", Box::new(move |k| if k % 7 == 3 { f64::NAN } else if k == 8 { f64::INFINITY } else { 5.0 * wave(k) })),
     ];
     for (rev, most) in [("", false), ("1999", true), ("2013", true)] {
-        for (format, steps) in [("ASCII", 199_990.0), ("BINARY", 65_500.0), ("BINARY32", 4e9), ("FLOAT32", 5e6)] {
+        for (format, steps) in [("ASCII", 179_990.0), ("BINARY", 58_970.0), ("BINARY32", 3.8e9), ("FLOAT32", 5e6)] {
             let mut osc = demo();
             (osc.rev_text, osc.rev_year, osc.format) = (rev.into(), rev.parse().unwrap_or(1991), format.into());
             osc.time = (0..n).map(|k| k as f64 / 1000.0).collect();
