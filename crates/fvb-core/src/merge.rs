@@ -262,6 +262,19 @@ impl Lane {
         j
     }
 
+    /// [`Lane::after`] at each time of the `grid`. A lane whose times do not ascend (the stamps of a revision 1991 record
+    /// are taken as they stand) is searched anew for each: going on from the one before, it would stay at a stamp too far
+    /// ahead until the grid is there.
+    fn indices<'a>(&'a self, grid: &'a [f64]) -> impl Iterator<Item = usize> + 'a {
+        let later = self.t.get(1..).unwrap_or_default();
+        let ascending = later.is_sorted();
+        let mut j = 1;
+        grid.iter().map(move |&t| {
+            j = if ascending { self.after(t, j) } else { 1 + later.partition_point(|&s| s + self.shift < t) };
+            j
+        })
+    }
+
     /// The channel's own sample at grid time `t`, `j` being [`Lane::after`] of it, when there is one. A file gives its
     /// times in whole µs, and so are the padded ones, while the grid's are exact: two times up to 1 µs apart are the same
     /// one (a tenth of the step where that is less, in a record timed in ns). So a pasted record less than that off the
@@ -466,28 +479,16 @@ pub fn merge_with(base: &Oscillogram, pasted: &[Pasted], offset: f64, formula_ra
     // sample j: its own vector, else the record's track, else 0.
     let analog = |(l, v, own): (Lane, Vals, Vec<f64>)| -> (Vec<f64>, Vec<f64>) {
         match v {
-            Vals::A(x) => {
-                let mut j = 1;
-                grid.iter()
-                    .map(|&t| {
-                        j = l.after(t, j);
-                        (fit_at(&l, &x, t, j), own.get(j).or(base_track.get(j)).copied().unwrap_or(0.0))
-                    })
-                    .unzip()
-            }
+            Vals::A(x) => grid
+                .iter()
+                .zip(l.indices(&grid))
+                .map(|(&t, j)| (fit_at(&l, &x, t, j), own.get(j).or(base_track.get(j)).copied().unwrap_or(0.0)))
+                .unzip(),
             Vals::D(_) => (Vec::new(), Vec::new()),
         }
     };
     let digital = |(l, v, _): (Lane, Vals, Vec<f64>)| match v {
-        Vals::D(x) => {
-            let mut j = 1;
-            grid.iter()
-                .map(|&t| {
-                    j = l.after(t, j);
-                    pick_at(&l, &x, t, j)
-                })
-                .collect()
-        }
+        Vals::D(x) => grid.iter().zip(l.indices(&grid)).map(|(&t, j)| pick_at(&l, &x, t, j)).collect(),
         Vals::A(_) => Vec::new(),
     };
     for dst in out.analog.iter_mut().take(na) {
@@ -789,6 +790,29 @@ mod tests {
         assert_eq!(l.own(0.5 / 2400.0, l.after(0.5 / 2400.0, 1)), None);
         let ns = Lane { t: vec![0.0, 1e-6, 2e-6], step: 1e-6, shift: 0.0 };
         assert_eq!((ns.own(1e-6, ns.after(1e-6, 1)), ns.own(1.5e-6, ns.after(1.5e-6, 1))), (Some(1), None));
+    }
+
+    /// A record of revision 1991 has its times from the stamp column, whatever stands there: one stamp far ahead costs no
+    /// samples but those next to it, analog and discrete.
+    #[test]
+    fn a_stamp_out_of_order_leaves_the_other_samples_alone() {
+        for (rates, times) in [("1\n1000,400", "a rate"), ("0\n0,400", "no rate")] {
+            let cfg = format!("S,D\n2,1A,1D\n1,A,,,V,1,0,0,-32768,32767\n1,D,0\n50\n{rates}\n01/01/90,00:00:00.000000\n01/01/90,00:00:00.000000\nASCII\n");
+            let dat: String = (0..400).map(|k| format!("{},{},{},{}\n", k + 1, if k == 100 { 900_000 } else { k * 1000 }, 7 * k % 400, k / 3 % 2)).collect();
+            let base = crate::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+            assert_eq!((base.time[99], base.time[100], base.time[101]), (0.099, 0.9, 0.101), "{times}");
+            let pasted = [Pasted { channel: Ok(base.analog[0].clone()), times: base.time.clone(), rate: 1000.0 }];
+            let m = merge(&base, &pasted, 0.0);
+            assert_eq!(m.time.len(), 395);
+            let off = |is_off: &dyn Fn(usize) -> bool| (0..395).filter(|&k| is_off(k)).collect::<Vec<_>>();
+            for (what, wrong) in [
+                ("own", off(&|k| m.analog[0].samples[k] != base.analog[0].samples[k])),
+                ("pasted", off(&|k| m.analog[1].samples[k] != base.analog[0].samples[k])),
+                ("discrete", off(&|k| m.digital[0].samples[k] != base.digital[0].samples[k])),
+            ] {
+                assert!(wrong.iter().all(|k| (99..=101).contains(k)), "{times}, {what}: {} samples are not the file's, from {:?} on", wrong.len(), wrong.first());
+            }
+        }
     }
 
     /// A record of 100 samples at 1 kHz and one analog channel, and the channel pasted from it with 100 samples at

@@ -171,6 +171,14 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
     rec
 }
 
+/// The scale `mul` of the values in a unit `unit_mult` times theirs: the shortest number that gives `mul` back when
+/// multiplied. The quotient alone may be one bit off the number the channel's file has (2.7407232000000006).
+fn scale_in(mul: f64, unit_mult: f64) -> f64 {
+    let a = mul / unit_mult;
+    let rounded = (0..17usize).filter_map(|digits| format!("{a:.digits$e}").parse().ok());
+    rounded.chain([a.next_down(), a.next_up()]).find(|x| x * unit_mult == mul).unwrap_or(a)
+}
+
 /// The pasted channels of a clipboard document: times
 /// relative to the first, in seconds; past the `times` array (a text that
 /// holds fewer times than values) a channel's samples continue at 1/rate
@@ -217,7 +225,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     raw_unit: raw_unit.clone(),
                     unit_mult,
                     per_second: unit.per_second,
-                    a: c.mul / unit_mult,
+                    a: scale_in(c.mul, unit_mult),
                     b: c.offset,
                     skew: 0.0,
                     primary: c.primary_value,
