@@ -278,3 +278,27 @@ differ, the answers hold.
 | plane-view: the plane, its scale, its footer | #532 | vector-window |
 
 vector-window also splits `pane_window`, `diag_cmd` and `toolbar_buttons` by diagram type, so the last three can run at once.
+
+## Without the values: the list of names (2026-12-30, [#586](https://github.com/dmytrobsp/fastview-rea/issues/586))
+
+Chosen by the maintainer from drawn variants after the first test build; it replaces "with «Значення» off the tables keep the
+names" above. Layouts: `values-off-vector.svg`, `values-off-vector-20.svg` (10 currents and 10 voltages in seven sizes),
+`values-off-circle.svg`, `values-off-differential.svg` in this design's folder.
+
+- «Значення» off (the circle: "none"): no table in any placement; the diagram takes its room. The characteristics stay.
+- «Назви» on: no list. «Назви» off: a framed list, white, the frame of a button, 12 from the edges of the vector diagram, 10 from
+  those of a plane: the channel's line as in the table (dashed for a current, an arrow on the vector diagram) and its name in bold.
+  Currents first, then voltages, with a small gap between them.
+- «I макс» over «U макс» in a frame of the same kind in the vector diagram's upper right corner, only the scale that has channels;
+  the planes' «Клітинка» with its square in one at its present place. With the values on the scales stay in the tables' headers.
+- **The vector diagram's list finds its arrangement**: every number of rows from three up (a group's three phases stay in one column), the
+  groups one under the other or side by side, in the upper left or the lower left corner, never over the scales' frame. Taken is
+  the one that leaves the largest circle, which may move off the middle; at equal size fewer columns and the upper corner win. When the
+  best circle's radius is under a third of the free height or 84 points, the list shows fewer rows, with a slider and the wheel.
+- **A plane's list** stands inside the plane, at most a third of its height, more names go into further columns: the circle's in the upper
+  left corner, the differential's in the lower right one above the axis; when it would hide a curve there, in the first corner that
+  hides none (then the upper right, the upper left, the lower left). It does not jump while a visor is dragged: the corner is chosen
+  anew when the channels, the view or the size change.
+- The list takes no click from the diagram under it but the wheel and the slider when it has one; a name's tooltip is the table's.
+- The printed page and the copied picture keep their legend as it is.
+
