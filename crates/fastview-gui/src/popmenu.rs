@@ -1,5 +1,4 @@
-//! A Win32-style popup menu with one level of submenus, for the diagram
-//! windows' context menus and their toolbar drop-downs. Each opening gets
+//! A Win32-style popup menu: the panes' menus, the ribbon's drop-downs, a scroll bar's. Each opening gets
 //! its own areas (fresh ids per serial, sized to the
 //! items) — egui's shared context-menu area remembers its size across
 //! menus.
@@ -17,7 +16,6 @@ pub enum Mark {
 #[derive(Debug, Clone, PartialEq)]
 pub enum Entry<C> {
     Item { label: String, enabled: bool, check: Mark, cmd: C },
-    Sub { label: String, entries: Vec<Entry<C>> },
     Sep,
 }
 
@@ -25,24 +23,16 @@ impl<C> Entry<C> {
     pub fn item(label: impl Into<String>, enabled: bool, check: Mark, cmd: C) -> Self {
         Entry::Item { label: label.into(), enabled, check, cmd }
     }
-
-    pub fn sub(label: impl Into<String>, entries: Vec<Entry<C>>) -> Self {
-        Entry::Sub { label: label.into(), entries }
-    }
 }
 
-/// An open popup menu: its serial (area ids), position and open submenu.
+/// An open popup menu: its serial (area ids) and position.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct PopMenu {
     pub serial: u64,
     pub pos: Pos2,
-    pub sub: Option<usize>,
-    /// The keyboard's item in the menu and in its open submenu (none until
-    /// an arrow key is pressed, as a popup opened by the mouse); `in_sub`
-    /// = the keys act on the submenu.
+    /// The keyboard's item (none until
+    /// an arrow key is pressed, as a popup opened by the mouse).
     pub hot: Option<usize>,
-    pub sub_hot: Option<usize>,
-    pub in_sub: bool,
     /// A context menu's pixel pads above and below its rows; a ribbon
     /// button's menu has none (e.g. the scale drop-down's).
     pub pad: bool,
@@ -67,7 +57,7 @@ pub struct PopMenu {
 
 impl PopMenu {
     pub fn new(serial: u64, pos: Pos2) -> Self {
-        PopMenu { serial, pos, sub: None, hot: None, sub_hot: None, in_sub: false, pad: true, tall: false, scroll: 0.0, anchor_top: None, opened: None, shown: false }
+        PopMenu { serial, pos, hot: None, pad: true, tall: false, scroll: 0.0, anchor_top: None, opened: None, shown: false }
     }
 
     /// Opened by a click in pass `pass` (its window's `cumulative_pass_nr`) at its point ([`PopMenu::shown`]).
@@ -89,14 +79,13 @@ impl PopMenu {
     }
 }
 
-/// An item the keyboard can land on: an enabled item or a submenu.
 /// The keyboard's stops: every item, disabled ones too (↓ lands on a
-/// greyed item with a grey bar), and the submenus; not the separators.
+/// greyed item with a grey bar); not the separators.
 fn selectable<C>(e: &Entry<C>) -> bool {
-    matches!(e, Entry::Item { .. } | Entry::Sub { .. })
+    matches!(e, Entry::Item { .. })
 }
 
-/// The next (or previous) item or submenu from `from`, wrapping.
+/// The next (or previous) item from `from`, wrapping.
 pub fn step<C>(entries: &[Entry<C>], from: Option<usize>, down: bool) -> Option<usize> {
     let n = entries.len();
     if n == 0 {
@@ -396,7 +385,7 @@ fn mnemonic_entry<C>(entries: &[Entry<C>], typed: &str) -> Option<usize> {
         .enumerate()
         .filter(|(_, e)| {
             let label = match e {
-                Entry::Item { label, .. } | Entry::Sub { label, .. } => label,
+                Entry::Item { label, .. } => label,
                 Entry::Sep => return false,
             };
             let (shown, ul) = split_mnemonic(label);
@@ -437,9 +426,8 @@ pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
         .collect()
 }
 
-/// Lay out `entries`; returns the picked command and, for submenu rows, their
-/// index and rect (hovered or clicked → `open`).
-fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<usize>, sub_rect: &mut Option<Rect>, root: bool, hot: Option<usize>, pad: bool) -> Option<C> {
+/// Lay out `entries`; returns the picked command.
+fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, pad: bool) -> Option<C> {
     let mut chosen = None;
     let shown = shown_seps(entries);
     for (i, e) in entries.iter().enumerate() {
@@ -454,20 +442,8 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
             }
             Entry::Item { label, enabled, check, cmd } => {
                 let r = mark_item_hot(ui, label, *enabled, glyph(*check), hot == Some(i));
-                if root && r.hovered() {
-                    *open = None;
-                }
                 if r.clicked() {
                     chosen = Some(cmd.clone());
-                }
-            }
-            Entry::Sub { label, .. } => {
-                let r = mark_item_keys(ui, label, Some("▸"), true, None, *open == Some(i) || hot == Some(i));
-                if r.hovered() || r.clicked() {
-                    *open = Some(i);
-                }
-                if *open == Some(i) {
-                    *sub_rect = Some(r.rect);
                 }
             }
         }
@@ -779,83 +755,37 @@ pub fn reveal(ctx: &egui::Context, id: egui::Id, at: Pos2, anchor: Option<f32>, 
 /// Show an open menu for one frame.
 pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entries: &[Entry<C>]) -> Outcome<C> {
     let mut chosen = None;
-    // The keys of a Win32 popup: ↑ / ↓ over the selectable items, → into a
-    // submenu, ← back out, Enter picks, Esc leaves a submenu first.
+    // The keys of a Win32 popup: ↑ / ↓ over the selectable items, Enter picks, Esc closes (← and → do nothing here).
     // The open popup owns these keys (Win32's menu loop): taken from the
     // input, so a dialog the chosen item opens in this pass does not see
-    // the Enter that chose it (e.g. the frequency «Налаштування» by keys).
-    let (up, down, right, left, enter, esc_key, home, end) = ctx.input_mut(|i| {
+    // the Enter that chose it.
+    let (up, down, _, _, enter, esc, home, end) = ctx.input_mut(|i| {
         let mut k = |key| i.consume_key(egui::Modifiers::NONE, key);
         (k(egui::Key::ArrowUp), k(egui::Key::ArrowDown), k(egui::Key::ArrowRight), k(egui::Key::ArrowLeft), k(egui::Key::Enter), k(egui::Key::Escape), k(egui::Key::Home), k(egui::Key::End))
     });
-    let sub_entries = |i: Option<usize>| match i.and_then(|i| entries.get(i)) {
-        Some(Entry::Sub { entries, .. }) => Some(entries.as_slice()),
-        _ => None,
-    };
-    // A mnemonic's letter picks its item (or opens its submenu) when one
-    // item of the level has it (Win32's menu loop).
+    // A mnemonic's letter picks its item when one has it (Win32's menu loop).
     let typed: Option<String> = ctx.input(|i| i.events.iter().find_map(|e| if let egui::Event::Text(t) = e { Some(t.clone()) } else { None }));
     if let Some(t) = typed {
-        if menu.in_sub {
-            if let Some(Entry::Item { cmd, enabled: true, .. }) = mnemonic_entry(sub_entries(menu.sub).unwrap_or(&[]), &t).and_then(|h| sub_entries(menu.sub).and_then(|s| s.get(h))) {
-                chosen = Some(cmd.clone());
-            }
-        } else if let Some(h) = mnemonic_entry(entries, &t) {
-            match &entries[h] {
-                Entry::Item { cmd, enabled: true, .. } => chosen = Some(cmd.clone()),
-                Entry::Sub { entries: sub, .. } => {
-                    (menu.hot, menu.sub, menu.in_sub) = (Some(h), Some(h), true);
-                    menu.sub_hot = step(sub, None, true);
-                }
-                _ => {}
-            }
+        if let Some(Entry::Item { cmd, enabled: true, .. }) = mnemonic_entry(entries, &t).and_then(|h| entries.get(h)) {
+            chosen = Some(cmd.clone());
         }
     }
-    let mut esc_close = esc_key;
-    if menu.in_sub {
-        let sub = sub_entries(menu.sub).unwrap_or(&[]);
-        if up || down {
-            menu.sub_hot = step(sub, menu.sub_hot, down);
-        }
-        // Home and End: the first and the last row (e.g. the Help menu).
-        if home || end {
-            menu.sub_hot = step(sub, None, home);
-        }
-        if left || esc_key {
-            (menu.in_sub, menu.sub_hot) = (false, None);
-            if left {
-                menu.sub = None;
-            }
-            esc_close = false;
-        } else if enter {
-            if let Some(Entry::Item { cmd, enabled: true, .. }) = menu.sub_hot.and_then(|h| sub.get(h)) {
-                chosen = Some(cmd.clone());
-            }
-        }
-    } else {
-        if up || down {
-            menu.hot = step(entries, menu.hot, down);
-        }
-        if home || end {
-            menu.hot = step(entries, None, home);
-        }
-        // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
-        if let (true, Some(h), true) = (menu.tall, menu.hot, up || down || home || end) {
-            menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos, menu.anchor_top)));
-        }
-        let into_sub = (right || enter) && sub_entries(menu.hot).is_some();
-        if into_sub {
-            menu.sub = menu.hot;
-            menu.in_sub = true;
-            menu.sub_hot = step(sub_entries(menu.hot).unwrap_or(&[]), None, true);
-        } else if enter {
-            if let Some(Entry::Item { cmd, enabled: true, .. }) = menu.hot.and_then(|h| entries.get(h)) {
-                chosen = Some(cmd.clone());
-            }
+    if up || down {
+        menu.hot = step(entries, menu.hot, down);
+    }
+    // Home and End: the first and the last row (e.g. the Help menu).
+    if home || end {
+        menu.hot = step(entries, None, home);
+    }
+    // The highlight stays in view in a cut menu (the keys move it, the scroll follows).
+    if let (true, Some(h), true) = (menu.tall, menu.hot, up || down || home || end) {
+        menu.scroll = scroll_to_show(menu.scroll, row_top(entries, h, menu.pad), row_pitch(), view_height(menu_avail(ctx, area_id(base, menu.serial), menu.pos, menu.anchor_top)));
+    }
+    if enter {
+        if let Some(Entry::Item { cmd, enabled: true, .. }) = menu.hot.and_then(|h| entries.get(h)) {
+            chosen = Some(cmd.clone());
         }
     }
-    let mut open = menu.sub;
-    let mut sub_rect = None;
     let pad = menu.pad;
     let frame_ui = |ui: &mut egui::Ui, f: &mut dyn FnMut(&mut egui::Ui)| {
         menu_frame_with(ui, true, pad, |ui| {
@@ -881,7 +811,7 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
         .show(ctx, |ui| {
             frame_ui(ui, &mut |ui| {
                 let mut rows = |ui: &mut egui::Ui| {
-                    if let Some(c) = items(ui, entries, &mut open, &mut sub_rect, true, hot, pad) {
+                    if let Some(c) = items(ui, entries, hot, pad) {
                         chosen = Some(c);
                     }
                 };
@@ -893,39 +823,12 @@ pub fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu, entri
             })
         });
     menu.scroll = scroll;
-    let mut rects = vec![root.response.rect];
-    if let (Some(i), Some(at)) = (open, sub_rect) {
-        if let Some(Entry::Sub { entries: sub, .. }) = entries.get(i) {
-            // A submenu that would run past the bottom opens
-            // upward, its bottom at its item's (e.g. the frequency pane's
-            // «Канали» near the screen's foot). Its height is last frame's.
-            let sub_id = area_id(base, menu.serial).with(("sub", i));
-            let h = ctx.memory(|m| m.area_rect(sub_id)).map_or(0.0, |r| r.height());
-            // Its border a pixel inside the parent's right one and a pixel
-            // above its item (e.g. «Канали» of the vector pane).
-            let y = if at.top() - 1.0 + h > bounds(ctx, at.min).bottom() { at.bottom() + 1.0 - h } else { at.top() - 1.0 };
-            let area = egui::Area::new(sub_id)
-                .kind(egui::UiKind::Menu)
-                .order(egui::Order::Foreground)
-                .fixed_pos(Pos2::new(at.right(), y))
-                .constrain_to(bounds(ctx, at.min))
-                .show(ctx, |ui| {
-                    frame_ui(ui, &mut |ui| {
-                        let (mut none, mut r) = (None, None);
-                        if let Some(c) = items(ui, sub, &mut none, &mut r, false, if menu.in_sub { menu.sub_hot } else { None }, pad) {
-                            chosen = Some(c);
-                        }
-                    })
-                });
-            rects.push(area.response.rect);
-        }
-    }
-    menu.sub = open;
+    let rect = root.response.rect;
     // The press of the click that opened it, in this very pass, is not a press outside it.
     let first = !std::mem::replace(&mut menu.shown, true);
     let opening = first && menu.opened == Some(ctx.cumulative_pass_nr()) && ctx.input(|i| opening_click_last(&i.events) && i.pointer.interact_pos().is_some_and(|p| p.distance(menu.pos) <= OPENING_SLOP));
-    let outside = !opening && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rects.iter().any(|r| r.contains(p))));
-    Outcome { close: chosen.is_some() || esc_close || outside, chosen, eat: outside }
+    let outside = !opening && ctx.input(|i| i.pointer.any_pressed() && i.pointer.interact_pos().is_some_and(|p| !rect.contains(p)));
+    Outcome { close: chosen.is_some() || esc || outside, chosen, eat: outside }
 }
 
 #[cfg(test)]
@@ -956,16 +859,14 @@ mod tests {
     }
 
     /// A popup's keys: ↓ / ↑ stop on every item, a
-    /// disabled one too (Enter there picks nothing), separators skipped; →
-    /// opens a submenu on its first item, Esc leaves the submenu only,
-    /// Enter picks.
+    /// disabled one too (Enter there picks nothing), separators skipped; Enter picks, Esc closes.
     #[test]
     fn popups_follow_the_keyboard() {
         let e = vec![
             Entry::item("off", false, Mark::None, 0u8),
             Entry::item("a", true, Mark::None, 1),
             Entry::Sep,
-            Entry::sub("sub", vec![Entry::item("x", true, Mark::None, 7), Entry::item("y", true, Mark::None, 8)]),
+            Entry::item("b", true, Mark::None, 8),
         ];
         assert_eq!(step(&e, None, true), Some(0), "the disabled item is a stop");
         assert_eq!(step(&e, Some(1), true), Some(3), "the separator skipped");
@@ -984,14 +885,10 @@ mod tests {
         frame(&mut m, &[egui::Key::ArrowDown]);
         frame(&mut m, &[egui::Key::ArrowDown]);
         assert_eq!(m.hot, Some(3));
-        frame(&mut m, &[egui::Key::ArrowRight]);
-        assert!(m.in_sub && m.sub == Some(3) && m.sub_hot == Some(0));
-        let o = frame(&mut m, &[egui::Key::Escape]);
-        assert!(!o.close && !m.in_sub, "Esc leaves the submenu only");
-        frame(&mut m, &[egui::Key::Enter]);
-        frame(&mut m, &[egui::Key::ArrowDown]);
         let o = frame(&mut m, &[egui::Key::Enter]);
-        assert_eq!(o.chosen, Some(8), "Enter on the submenu's second item");
+        assert_eq!((o.chosen, o.close), (Some(8), true), "Enter picks");
+        let o = frame(&mut m, &[egui::Key::Escape]);
+        assert!(o.close && o.chosen.is_none(), "Esc closes");
     }
 
     /// A menu that does not fit below its point opens upward from it, its bottom edge at the point and
