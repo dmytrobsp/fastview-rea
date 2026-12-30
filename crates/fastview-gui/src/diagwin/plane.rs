@@ -265,9 +265,15 @@ fn locus_runs(f: &PlaneFrame, l: &Locus, diff: bool) -> Vec<Vec<Pos2>> {
     l.pts.split(|v| !(v[0].is_finite() && v[1].is_finite())).filter(|r| !r.is_empty()).map(|r| r.iter().map(at).collect()).collect()
 }
 
-/// What the corner of a plane's list of names goes by: the record, the plane's size, its view, the names, and whether only
-/// the part between the visors shows.
-type CornerNeed = (Option<u64>, Vec2, (f64, i32, i32, Option<crate::diagram::Fit>), Vec<String>, bool);
+/// The corner of a plane's list of names, kept from pass to pass.
+#[derive(Clone)]
+struct KeptCorner {
+    /// What it goes by: the record, the plane's size, its view, the names, and whether only the part between the visors shows.
+    need: (Option<u64>, Vec2, (f64, i32, i32, Option<crate::diagram::Fit>), Vec<String>, bool),
+    /// Where the curves were when it was looked at last: the visors' samples and the scales.
+    curves: ((usize, usize), [Option<f64>; 2]),
+    corner: usize,
+}
 
 /// Under which it is kept for diagram `uid`.
 fn corner_id(uid: u64) -> egui::Id {
@@ -505,7 +511,7 @@ impl App {
             let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look, &axes) } else { None };
             if list.is_none() {
                 // When it is back its corner is chosen anew: the curves have moved meanwhile.
-                namelist::forget::<CornerNeed, usize>(&ctx, corner_id(uid));
+                ctx.data_mut(|d| d.remove::<KeptCorner>(corner_id(uid)));
             }
             if content_of.names && !crowd {
                 let bold = mono_bold(&ctx, look.name);
@@ -567,7 +573,8 @@ impl App {
     }
 
     /// The list of the names of plane `p`, for a plane without its values whose curves are not all named: its place on the grid of
-    /// `f`, and its rows. Its corner is chosen anew with the channels, the view or the size, not as a visor moves the curves.
+    /// `f`, and its rows. Its corner is chosen anew with the channels, the view or the size. While a visor is dragged it stays,
+    /// and leaves its corner afterwards if it hides a curve there.
     #[allow(clippy::too_many_arguments)]
     fn plane_names(&self, ctx: &egui::Context, p: PaneId, plot: Rect, f: &PlaneFrame, loci: &[Locus], look: &Look, axes: &[(Rect, bool)]) -> Option<(NameList, Vec<(Sample, String)>)> {
         let diff = p.kind == Pane::Differential;
@@ -581,14 +588,34 @@ impl App {
             return None;
         }
         let v = self.insts[p].view;
-        let need: CornerNeed = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
-        let k = namelist::kept(ctx, corner_id(self.insts[p].uid), need, |_, _| {
+        let need = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
+        let (id, curves) = (corner_id(self.insts[p].uid), (self.shown(p).map_or((0, 0), |sh| sh.k), f.sc.ppu));
+        let kept = ctx.data(|d| d.get_temp::<KeptCorner>(id)).filter(|c| c.need == need);
+        let moved = kept.as_ref().is_some_and(|c| c.curves != curves);
+        // (An outside window does not see the button that drags in the main one.)
+        let dragged = self.drags.vizir_drag.is_some() || ctx.input(|i| i.pointer.any_down());
+        if moved && dragged {
+            // The release may come with no other pass after it.
+            ctx.request_repaint_after(std::time::Duration::from_millis(100));
+        }
+        let choose = |stay: Option<usize>| {
             let runs: Vec<Vec<Pos2>> = loci.iter().flat_map(|l| locus_runs(f, l, diff)).collect();
             let hides = |c: &NameList| namelist::hidden(c.rect, runs.iter().map(Vec::as_slice));
             let over_a_name = |c: &NameList| axes.iter().any(|(r, name)| *name && r.intersects(c.rect));
+            if let Some(k) = stay.filter(|k| corners.get(*k).is_some_and(|c| hides(c) == 0)) {
+                return k;
+            }
             // The first that hides no curve, else the one that hides the least; of several, one that covers no axis' name.
             (0..corners.len()).min_by_key(|k| (hides(&corners[*k]), over_a_name(&corners[*k]))).unwrap_or(0)
-        });
+        };
+        let k = match kept {
+            Some(c) if !moved || dragged => c.corner,
+            kept => {
+                let corner = choose(kept.map(|c| c.corner));
+                ctx.data_mut(|d| d.insert_temp(id, KeptCorner { need, curves, corner }));
+                corner
+            }
+        };
         corners.into_iter().nth(k).map(|c| (c, names))
     }
 

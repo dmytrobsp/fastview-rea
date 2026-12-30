@@ -1072,10 +1072,9 @@ fn without_values_a_plane_has_no_table() {
     }
 }
 
-/// The list leaves a corner where it would hide a curve, when the view is another; it stays while a visor moves the curves
-/// under it.
+/// The list leaves a corner where it would hide a curve, when the view is another.
 #[test]
-fn a_planes_list_goes_from_a_curve_but_not_from_a_visor() {
+fn a_planes_list_goes_from_a_curve() {
     let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), false);
     let left = |r: &mut Rig| {
         let grid = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().frame;
@@ -1092,13 +1091,6 @@ fn a_planes_list_goes_from_a_curve_but_not_from_a_visor() {
         reading.loci.iter().flat_map(|l| l.pts.iter().map(at).collect::<Vec<_>>()).any(|q| list.contains(q))
     };
     assert!(!left(&mut r) && !hidden(&mut r), "it went to another corner: {:?}", frames(&mut r));
-    // From there on the visor moves; the scale and the curves with it, the list not.
-    let at = frames(&mut r).0;
-    for k in [500, 420, 350, 300, 260] {
-        r.app.docs[0].main_cursor = k;
-        r.idle(1);
-        assert_eq!(frames(&mut r).0, at, "sample {k}");
-    }
     r.app.insts[CIRCLE].view = PlaneView::default();
     assert!(left(&mut r), "the view as it was");
 }
@@ -1241,4 +1233,42 @@ fn the_list_keeps_off_the_axes_names() {
     assert!(first.intersects(name) && !list.intersects(name) && list.top() == first.top(), "{first:?} {list:?} {name:?}");
     let mut r = without_values(docked(DIFF, chans(0, 0, 10), vec2(420.0, 420.0)), false);
     assert!(over(&mut r, "Iдиф"));
+}
+
+/// A visor dragged, in the main window or with the button down over this one, moves the scale and the curves, not the list.
+/// Let go, it leaves a corner where it hides a curve, and else stays; so with the keys, which have nothing to let go.
+#[test]
+fn a_list_leaves_a_curve_when_the_visor_is_let_go() {
+    let view = corner_view();
+    let mut left_it = 0;
+    for (from, to) in [(260, 500), (260, 300), (500, 260), (260, 380)] {
+        for own in [true, false] {
+            let mut r = listed_at(from, view);
+            let at = frames(&mut r).0;
+            let press = |r: &mut Rig, down: bool| {
+                if own {
+                    r.frame(vec![event::primary(pos2(300.0, 300.0), down)]);
+                } else {
+                    r.app.drags.vizir_drag = down.then_some(crate::lanes::VizDrag::V(0));
+                }
+            };
+            press(&mut r, true);
+            for by in 0..=4usize {
+                r.app.docs[0].main_cursor = (from * (4 - by) + to * by) / 4;
+                r.idle(1);
+                assert_eq!(frames(&mut r).0, at, "{from} to {to}, own {own}");
+            }
+            let covered = hides(&mut r);
+            press(&mut r, false);
+            r.idle(1);
+            assert!(!hides(&mut r), "{from} to {to}, own {own}: at rest");
+            assert!(covered || frames(&mut r).0 == at, "{from} to {to}, own {own}: it had no reason to go");
+            left_it += usize::from(covered);
+        }
+    }
+    assert!(left_it > 0, "no drag brought a curve under it");
+    let mut r = listed_at(260, view);
+    r.app.docs[0].main_cursor = 500;
+    r.idle(1);
+    assert!(!hides(&mut r), "by a key");
 }

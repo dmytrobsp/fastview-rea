@@ -522,11 +522,6 @@ pub(crate) fn kept<N: Clone + PartialEq + Send + Sync + 'static, T: Clone + Send
     out
 }
 
-/// Forgets what [`kept`] has under `id`, of the same types.
-pub(crate) fn forget<N: Clone + Send + Sync + 'static, T: Clone + Send + Sync + 'static>(ctx: &egui::Context, id: egui::Id) {
-    ctx.data_mut(|d| d.remove::<(N, T)>(id));
-}
-
 /// A yes or no that depends on what it was: `now` is asked with the last answer under `id`, at first with no.
 pub(crate) fn steady(ctx: &egui::Context, id: egui::Id, now: impl FnOnce(bool) -> bool) -> bool {
     let was = ctx.data(|d| d.get_temp::<bool>(id)).unwrap_or(false);
