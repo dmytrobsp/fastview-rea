@@ -441,6 +441,56 @@ fn window_dump() {
             app.dlg.limits = app.active_doc().and_then(limits_dlg::LimitsDlg::of);
         }
     }
+    // `axis`: added time axes below the second analog lane (from the record's start) and among the discrete rows (from
+    // visor 1, on sample 40), with `FV_WINDOW_AXIS_ZERO=0..4` the zero of the first one (`AxisZero::code`), the trigger 25.5 ms
+    // after the start; `axismenu`: the first one's menu at (`FV_WINDOW_MENU=x,y`); `axisrename`: its rename dialog;
+    // `axispage`: the page that adds one; `axischannels`: the «Канали» window.
+    if let Some(axis) = std::env::var("FV_WINDOW_STATE").ok().filter(|s| s.starts_with("axis")) {
+        use crate::app::{ChanKey, TimeUnit};
+        use crate::timeaxis::AxisZero;
+        let zero = std::env::var("FV_WINDOW_AXIS_ZERO").ok().and_then(|v| v.parse().ok()).and_then(AxisZero::of_code).unwrap_or(AxisZero::Start);
+        if let Some(d) = app.active_doc_mut() {
+            while d.osc.digital.len() < 3 {
+                let mut c = d.osc.digital[0].clone();
+                c.id = format!("Дискретний {}", d.osc.digital.len() + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            let start = "10:00:00.000000";
+            (d.osc.stamps.start_date, d.osc.stamps.trigger_date) = ("01/02/2026".into(), "01/02/2026".into());
+            (d.osc.stamps.start_time, d.osc.stamps.trigger_time) = (start.into(), "10:00:00.025500".into());
+            for i in 2..d.chans.len() {
+                d.chans[i].visible = false;
+            }
+            (d.main_cursor, d.aux_cursor, d.v3_cursor, d.v_shown) = (40, 60, 90, [true, true, true]);
+            d.selection = [ChanKey::Analog(1)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), TimeUnit::Milli, zero, true);
+            d.selection = [ChanKey::Digital(0)].into();
+            d.add_axis("Від візира 1", TimeUnit::Micro, AxisZero::Visor(0), true);
+        }
+        // The oscillogram alone, wide enough for a few values.
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
+        let (doc, id) = app.active_doc().map(|d| (d.serial, d.axes[0].id)).unwrap();
+        match axis.as_str() {
+            "axismenu" => {
+                let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 200.0));
+                app.lane_menu_serial += 1;
+                app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Axis(id) });
+            }
+            "axischannels" => app.dispatch(C::ChannelsDialog),
+            "axisrename" => app.dlg.axis_name = Some(crate::axis_page::AxisNameDlg { doc, id, text: i18n::tr("axis-default-name"), fresh: true }),
+            "axispage" => {
+                app.dispatch(C::QuickAnalysis);
+                app.analysis_tab = app::AnalysisTab::TimeAxis;
+                app.axis_page.focus = true;
+            }
+            _ => {}
+        }
+    }
     // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).
     if let Some(f) = std::env::var("FV_WINDOW_XSCALE").ok().and_then(|s| s.parse().ok()) {
         if let Some(d) = app.active_doc_mut() {

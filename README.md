@@ -14,7 +14,7 @@ views fault records (COMTRADE), computes and analyses channels, and plots protec
 **Oscillogram.** Records open in tabs, each with lanes of analog and discrete channels: per-channel scaling, every
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
 groups, five visors with their readouts in the status bar, comments (a moment, a level line, an area), rectangle
-zoom. Records load on a worker thread, so the window never waits.
+zoom, and added time axes that count from the record's start, the trigger or a visor. Records load on a worker thread, so the window never waits.
 
 **Diagrams** in docking panes beside the oscillogram: the circle (impedance) diagram with protection characteristics,
 impedance loci and R/X pairs; the differential diagram; the vector diagram; the frequency diagram. Each has its own
@@ -120,6 +120,7 @@ crates/
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
+    timeaxis.rs axis_page.rs   the added time axes, the page that adds one
     diagram.rs diagram_ui.rs popmenu.rs   diagrams, menus
     diagwin/       the diagram windows in one style: toolbar, drop-down lists, tables, the vector diagram's window
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers

@@ -103,7 +103,7 @@ fn attention_now(ctx: &egui::Context) -> bool {
 }
 
 /// The ink of a disabled label or glyph (`text` at 40 %).
-pub(super) fn off_ink() -> Color32 {
+pub(crate) fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
 }
 /// The caption: 25 px, 31 / 35 at 125 / 150 % (measured on the print dialog).

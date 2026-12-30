@@ -566,7 +566,7 @@ pub(crate) struct DiagChan {
 fn doc_chans(d: &Doc) -> Vec<DChan> {
     d.kind0_order()
         .into_iter()
-        .map(|k| match k {
+        .filter_map(|k| Some(match k {
             // The canonical unit, none in ADC mode.
             crate::app::ChanKey::Analog(i) | crate::app::ChanKey::Digital(i) => {
                 let c = &d.osc.analog[i];
@@ -586,7 +586,8 @@ fn doc_chans(d: &Doc) -> Vec<DChan> {
                     pending: d.pending_of(j).is_some(),
                 }
             }
-        })
+            crate::app::ChanKey::Axis(_) => return None,
+        }))
         .collect()
 }
 
@@ -2813,6 +2814,7 @@ impl FreqChan<'_> {
             .find(|c| match key {
                 ChanKey::Computed(j) => c.computed == Some(j),
                 ChanKey::Analog(i) | ChanKey::Digital(i) => c.analog == Some(i),
+                ChanKey::Axis(_) => false,
             })
             .map(|c| c.shown.clone())
             .unwrap_or_default();

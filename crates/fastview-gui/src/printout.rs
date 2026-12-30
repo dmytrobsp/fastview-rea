@@ -2127,6 +2127,13 @@ mod dump {
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
         app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        // `FV_PRINT_AXIS=1`: an added time axis that counts from visor 1, shown on sample 40 (#357).
+        if std::env::var("FV_PRINT_AXIS").is_ok_and(|v| v == "1") {
+            let d = &mut app.docs[0];
+            (d.main_cursor, d.v_shown[0], d.xscale) = (40, true, Some(0.25));
+            d.selection = [crate::app::ChanKey::Analog(1)].into();
+            d.add_axis("Від візира 1", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(0), true);
+        }
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
@@ -2977,6 +2984,59 @@ mod dump {
         }
         app.set_area_zoom(1.0);
         crate::dpi::set(96);
+    }
+
+    /// #357: an added time axis is printed as it is drawn; with the page break at it, its whole row goes to the next page.
+    #[test]
+    fn an_added_time_axis_at_a_page_break_goes_whole_to_the_next_page() {
+        use crate::app::{ChanKey, TimeUnit};
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [ChanKey::Analog(1)].into();
+        let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        let setup = PageSetup::default();
+        let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+        let at = rows.iter().position(|r| r.key == ChanKey::Axis(id)).unwrap();
+        assert_eq!((at, rows[at].h), (2, 64.0));
+        let above: f32 = rows[..at].iter().map(|r| r.h).sum();
+        // Half the row would fit over the page's ruler.
+        plan.page_h = above + 32.0 + lanes::band_h(&app.docs[0]);
+        plan.pages = osc_page_count(&rows.iter().map(|r| r.h).collect::<Vec<_>>(), lanes::band_h(&app.docs[0]), plan.page_h);
+        let ctx = egui::Context::default();
+        let texts = |slice: usize| -> Vec<(String, f32)> {
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos.y)) } else { None }).collect()
+        };
+        let y = |slice: usize| texts(slice).into_iter().find(|t| t.0 == "Axis").expect("the name is drawn").1;
+        assert!(y(0) > plan.page_h, "not on the first page");
+        assert!((0.0..64.0).contains(&y(1)), "at the top of the second: {}", y(1));
+        // Its values are there, over the page's own ruler.
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        assert!(texts(1).iter().any(|t| t.0 == zero && (30.0..64.0).contains(&t.1)));
+    }
+
+    /// #357: on the page too the «0» of a visor's axis stands beside the visor's line.
+    #[test]
+    fn the_printed_zero_of_a_visors_axis_stands_beside_the_visors_line() {
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [crate::app::ChanKey::Analog(0)].into();
+        (d.xscale, d.aux_cursor, d.v_shown) = (Some(0.25), 40, [false, true, false]);
+        d.add_axis("Axis", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(1), true);
+        let setup = PageSetup::default();
+        let plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let top = lanes::lane_layout_with(&app.docs[0], plan.lane_factors)[0].h;
+        let out = egui::Context::default().run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        let label = out.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == zero && (top..top + 64.0).contains(&t.pos.y)).then(|| t.pos.x + t.galley.rect.left()) } else { None }).expect("the label");
+        let line = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::VISOR[1]) => Some(points[0].x),
+            _ => None,
+        }).expect("the line");
+        assert!((1.0..8.0).contains(&(label - line)), "the line at {line}, the label from {label}");
     }
 
     /// The number of pages `setup` prints the channel area on.

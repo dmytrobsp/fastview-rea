@@ -7,6 +7,7 @@
 
 mod app;
 mod appmenu;
+mod axis_page;
 #[cfg(test)]
 mod banned_words;
 mod chandlg;
@@ -79,6 +80,7 @@ mod sysdlg;
 #[cfg(test)]
 mod testkit;
 mod theme;
+mod timeaxis;
 mod tips;
 mod util;
 mod vector;
