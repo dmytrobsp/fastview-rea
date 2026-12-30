@@ -391,12 +391,12 @@ mod tests {
         let mut r = sample();
         assert!(!r.to_text().contains("file_unit"), "absent while it is the dimension");
         let c = &mut r.channels[0];
-        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.5);
+        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.123456789);
         c.data = vec![1.23456789e-7 * 3.0, -0.004, 12.0];
         let text = r.to_text();
         assert!(text.contains("dimension=\"V\"") && text.contains("file_unit=\"mV\""));
         let back = &ClipRecord::parse(&text).unwrap().channels[0];
-        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.5));
+        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.123456789), "the scale and the offset in full");
         assert!(back.data.iter().zip(&r.channels[0].data).all(|(a, b)| (a - b).abs() < 1.3e-10), "a thousandth of a step: {:?}", back.data);
         (r.channels[0].mul, r.channels[0].data[1]) = (0.001, -0.0035);
         r.channels[0].offset = 0.0005;

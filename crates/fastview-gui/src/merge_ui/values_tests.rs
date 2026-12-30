@@ -1,9 +1,10 @@
 //! «Об’єднати» changes no value of a channel (#570): it stores the samples a channel has in its own file, however the
 //! channel is shown, and the way it is shown stays a way of showing it.
 
-use super::{has_pending_paste, scale_in, PENDING};
+use super::{clip_chans, has_pending_paste, scale_in, PENDING};
 use crate::app::{App, ChanKey, Doc, ValueMode};
 use crate::lanes::mode_raw;
+use fvb_core::clipdata::{ClipChannel, ClipRecord};
 use fvb_core::comtrade::Oscillogram;
 use std::path::Path;
 
@@ -427,4 +428,24 @@ fn a_scale_comes_back_as_the_file_has_it() {
         }
     }
     assert_eq!(scale_in(2.7407232 * 1000.0, 1000.0), 2.7407232);
+}
+
+/// The channel a clipboard document with one analog channel in volts of scale 10, its file's unit `file_unit`, pastes.
+fn clip_analog(file_unit: &str) -> fvb_core::comtrade::AnalogChannel {
+    let c = ClipChannel { dimension: "V".into(), file_unit: file_unit.into(), mul: 10.0, data: vec![20.0], ..Default::default() };
+    let rec = ClipRecord { rate: 1000.0, times_us: vec![0], num_values: "1".into(), channels: vec![c], valid: true, ..Default::default() };
+    clip_chans(&rec, 1999)[0].pasted.channel.clone().unwrap()
+}
+
+/// #582: a file's unit that is not one of the values' unit is not taken: the channel stays in the values' unit.
+#[test]
+fn a_files_unit_of_another_quantity_is_not_taken() {
+    let of = |file_unit: &str| {
+        let a = clip_analog(file_unit);
+        (a.unit.clone(), a.file_unit().to_string(), a.unit_mult, a.a, a.adc_code(20.0))
+    };
+    assert_eq!(of("kV"), ("V".into(), "kV".into(), 1000.0, 0.01, 2.0));
+    for other in ["kA", "mA", "Hz", "x", ""] {
+        assert_eq!(of(other), ("V".into(), "V".into(), 1.0, 10.0, 2.0), "{other:?}");
+    }
 }
