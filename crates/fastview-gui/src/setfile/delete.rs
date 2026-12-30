@@ -237,7 +237,7 @@ impl Doc {
     }
 
     /// The channel the computed values are corrected by.
-    fn correction_channel(&self) -> Option<ChanKey> {
+    pub(super) fn correction_channel(&self) -> Option<ChanKey> {
         let at = usize::try_from(self.osc.freq_sel).ok()?.checked_sub(1)?;
         self.corrections().get(at).copied()
     }

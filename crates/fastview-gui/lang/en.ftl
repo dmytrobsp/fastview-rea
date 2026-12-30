@@ -1284,6 +1284,14 @@ prompt-unlike-file =
     A parameter set (.set) holds no channels: to keep them,
     save a new record.
 
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to save them
+    without the deleted ones, save a new record.
+    With the parameters only, the deleted channels stay
+    in the file and are there again when it is opened.
+
 # A button of that question: only the parameters are saved.
 btn-parameters-only = Parameters only
 

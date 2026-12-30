@@ -1282,6 +1282,14 @@ prompt-unlike-file =
     Набір параметрів (.set) каналів не містить: щоб зберегти їх,
     збережіть нову осцилограму.
 
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх
+    без видалених, збережіть нову осцилограму.
+    Якщо зберегти лише параметри, видалені канали залишаться
+    у файлі й з’являться знову, коли його буде відкрито.
+
 # A button of that question: only the parameters are saved.
 btn-parameters-only = Лише параметри
 

@@ -29,6 +29,8 @@ pub struct GoneChannel {
     name: String,
     /// A discrete channel's place among the file's ones.
     digital: Option<usize>,
+    /// The computed values were corrected by it.
+    corrected: bool,
 }
 
 impl RecDiff {
@@ -115,13 +117,15 @@ fn restore(now: &mut SetNode, was: Option<&SetNode>, attr: &str) {
 }
 
 impl Doc {
-    /// How the document differs from the record in its file, pasted channels not merged yet included.
+    /// How the document differs from the record in its file, pasted channels not merged yet and channels that have only
+    /// their values ([`Computed::kept`]) included.
     pub fn unlike_file(&self) -> RecDiff {
-        RecDiff { added: self.rec_diff.added || !self.pending.is_empty(), ..self.rec_diff }
+        RecDiff { added: self.rec_diff.added || !self.pending.is_empty() || self.computed.iter().any(|c| c.kept), ..self.rec_diff }
     }
 
     /// The document's settings for the record in its file: without the channels of other records and what depends on
-    /// them, the marks at the file's samples.
+    /// them, the marks at the file's samples; with those of the channels deleted from the document, as they were then, and
+    /// the formulas over them that were kept as channels.
     pub(super) fn own_settings(&self) -> SetTree {
         let was = &self.set.tree;
         let mut t = was.clone();
@@ -137,7 +141,7 @@ impl Doc {
             }
         }
         let ours = |n: &str| !names.iter().any(|f| f == n);
-        let defs: Vec<_> = self.definition_pairs().into_iter().filter(|(n, _)| !sections.contains(n)).collect();
+        let defs: Vec<_> = self.file_definitions().into_iter().filter(|(n, _)| !sections.contains(n)).collect();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &defs);
         let marks: Vec<CommentRec> = self.comments.iter().filter_map(|c| self.own_mark(self.comment_rec(c), &ours)).collect();
         let c = t.section_mut("Comments");
@@ -155,6 +159,9 @@ impl Doc {
                 restore(s, was.section(section), attr);
             }
         }
+        if let Some(g) = self.gone.iter().find(|g| g.corrected) {
+            t.section_mut("Oscillogram").set_str("FrequencyChannel", &g.name);
+        }
         if let Some(own) = &self.own_grid {
             t.section_mut("Oscillogram").set_int("DiscretisationFrequensy", own.rate_r as i32);
             // The frequency vectors have a value for each sample of the merged record.
@@ -163,16 +170,25 @@ impl Doc {
                 restore(t.section_mut(&key), was.section(&key), "NetFreq");
             }
         }
-        let foreign_before = |k: usize| (0..k.min(self.osc.digital.len())).filter(|&i| self.dig(i).foreign).count();
         let view = t.section_mut("View");
         for a in view.children.get_mut(super::KEY_AXES).into_iter().flat_map(|n| n.children.values_mut()) {
             a.set_int("Sample", self.own_sample(a.get_int("Sample", 0)).0);
             if let Ok(before) = usize::try_from(a.get_int("Before", -1)) {
-                a.set_int("Before", (before - foreign_before(before)) as i32);
+                a.set_int("Before", self.file_digital(before.min(self.osc.digital.len())) as i32);
             }
         }
         self.own_visors(view, &ours, |k| self.own_sample(k).0);
         t
+    }
+
+    /// Leaves in the settings `t` of a new record nothing of the channels it was saved without.
+    pub(super) fn forget_gone(&self, t: &mut SetTree) {
+        for g in &self.gone {
+            let taken = (0..self.osc.analog.len() + self.osc.digital.len()).any(|i| self.file_key(i) == g.key) || self.computed.iter().any(|c| c.def_name() == g.key);
+            if !taken {
+                t.sections.remove(&g.key);
+            }
+        }
     }
 
     /// The channels `dead`, about to be deleted, noted as those the file has and the document has not. Their settings stay in
@@ -180,6 +196,7 @@ impl Doc {
     pub(super) fn note_gone(&mut self, dead: &BTreeSet<ChanKey>) {
         let na = self.osc.analog.len();
         let mut now = None;
+        let correction = self.correction_channel();
         for &k in dead {
             let (i, name, foreign, digital) = match k {
                 ChanKey::Analog(i) => (i, &self.osc.analog[i].id, self.chans[i].foreign, None),
@@ -202,7 +219,7 @@ impl Doc {
                 }
                 *self.set.tree.section_mut(&key) = s;
             }
-            self.gone.push(GoneChannel { key, name, digital });
+            self.gone.push(GoneChannel { key, name, digital, corrected: correction == Some(k) });
             self.rec_diff.deleted = true;
         }
     }
@@ -226,11 +243,21 @@ impl Doc {
             names.push(c.name.clone());
             sections.push(pending_key(c));
         }
-        let defs = self.definition_pairs();
+        let defs = self.file_definitions();
+        // What the formula of a channel that has only its values was over, and the names there are in the file.
+        let kept: Vec<(&str, Vec<String>)> = self.computed.iter().filter(|c| c.kept).map(|c| (c.def_name(), super::delete::formula_refs(&c.formula))).collect();
+        let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
+        let of_file: Vec<String> = (0..na + self.osc.digital.len()).map(|i| low(id(i))).filter(|n| !names.iter().any(|f| low(f) == *n)).chain(self.gone.iter().map(|g| low(&g.name))).collect();
         loop {
             let found = names.len();
             for (name, formula) in &defs {
-                if sections.contains(name) || !matches!(Expr::parse_channels_guarded(formula, &AnyChannel, name, &names), Err(ExprError::NotDefined { .. })) {
+                let known = |r: &String| {
+                    of_file.contains(r)
+                        || defs.iter().any(|(n, _)| !sections.contains(n) && (low(n) == *r || self.computed.iter().any(|c| c.key.as_ref() == Some(n) && low(&c.name) == *r)))
+                };
+                let lost = kept.iter().any(|(n, refs)| n == name && !refs.iter().all(known));
+                let foreign = || matches!(Expr::parse_channels_guarded(formula, &AnyChannel, name, &names), Err(ExprError::NotDefined { .. }));
+                if sections.contains(name) || !(lost || foreign()) {
                     continue;
                 }
                 sections.push(name.clone());

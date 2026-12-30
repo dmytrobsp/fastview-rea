@@ -7,6 +7,7 @@ use crate::diagram::ChanPair;
 use crate::paneid::PaneId;
 use crate::timeaxis::{AxisPlace, AxisZero};
 use eframe::egui::Color32;
+use fvb_core::recset::SetTree;
 use std::path::{Path, PathBuf};
 use ChanKey::{Analog, Computed, Digital};
 
@@ -458,4 +459,164 @@ fn pasted_lanes_can_go() {
     assert_eq!(names(&app.docs[0])[..3], ["Ua".to_string(), lanes[0].clone(), "Uc".into()]);
     app.undo();
     same(&all_of(&app), &before);
+}
+
+fn set(dir: &Path, stem: &str) -> SetTree {
+    let mut t = SetTree::default();
+    assert!(t.load_path(&dir.join(format!("{stem}.set"))));
+    t
+}
+
+fn bytes(dir: &Path, stem: &str) -> Vec<Vec<u8>> {
+    ["cfg", "dat"].iter().map(|e| std::fs::read(dir.join(format!("{stem}.{e}"))).unwrap()).collect()
+}
+
+fn reopened(dir: &Path, stem: &str) -> App {
+    let mut app = App::new();
+    app.persist = false;
+    open(&mut app, &dir.join(format!("{stem}.cfg")));
+    app
+}
+
+/// The record without a channel of its file is another record: Save asks, and says what the parameters alone mean; a
+/// deleted computed channel is a change of the parameters.
+#[test]
+fn save_asks_about_deleted_channels() {
+    let ctx = eframe::egui::Context::default();
+    let (mut app, dir) = with_formulas();
+    let files = bytes(dir.path(), "own");
+    assert!(app.save_active() && !app.docs[0].set.modified);
+    delete(&mut app, &["W"], true);
+    assert!(app.docs[0].set.modified && !app.docs[0].unlike_file().any());
+    assert!(app.save_active() && !app.docs[0].set.modified);
+    // A channel that has only its values is in no settings.
+    delete(&mut app, &["X"], false);
+    assert!(app.docs[0].unlike_file().added && !app.docs[0].rec_diff.any());
+    assert!(!app.save_active() && app.setfile.prompt.is_some_and(|p| p.unlike_file));
+    app.answer_unlike_file(&ctx, None);
+    app.undo();
+    assert!(!app.docs[0].unlike_file().any());
+    delete(&mut app, &["Ub"], true);
+    assert!(app.docs[0].rec_diff.deleted);
+    assert!(!app.save_active() && app.setfile.prompt.is_some_and(|p| p.unlike_file));
+    app.answer_unlike_file(&ctx, Some(false));
+    assert!(app.docs[0].set.modified, "the deletion is not saved");
+    assert_eq!(bytes(dir.path(), "own"), files);
+}
+
+/// «Лише параметри»: the file's channels are all there at the next opening, the deleted ones as they were shown last, the
+/// kept ones computed again; a formula over a deleted formula is not.
+#[test]
+fn the_parameters_alone_leave_the_deleted_channels() {
+    let ctx = eframe::egui::Context::default();
+    let (mut app, dir) = with_formulas();
+    let d = &mut *app.docs[0];
+    d.loose_defs.clear();
+    d.chans[1].invert = true;
+    d.dig_mut(1).invert = true;
+    for (before, order) in [(1, 0), (2, 0), (4, 0)] {
+        let id = d.add_axis("t", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        d.axis_mut(id).unwrap().place = AxisPlace::Discrete { before, order };
+    }
+    app.recompute_doc(0);
+    crate::chandlg::rename(&mut app.docs[0], Analog(0), "Phase A").unwrap();
+    app.docs[0].computed[0].formula = "\"Phase A\"*2".into();
+    app.docs[0].computed[2].formula = "i1:(\"Phase A\", Ub, Uc)/i1:(Ia, Ub, Uc) [Ohm]".into();
+    let shown = |d: &Doc, n: &str| match at(d, n) {
+        Analog(i) => d.shown_samples(i)[137],
+        Computed(j) => d.computed[j].samples[137],
+        _ => unreachable!(),
+    };
+    let was: Vec<f64> = ["Phase A", "Ub", "X", "Y", "Z"].iter().map(|n| shown(&app.docs[0], n)).collect();
+    delete(&mut app, &["D0"], true);
+    delete(&mut app, &["D2"], true);
+    delete(&mut app, &["Phase A"], false);
+    delete(&mut app, &["Ub"], false);
+    app.save_active();
+    app.answer_unlike_file(&ctx, Some(false));
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let again = reopened(dir.path(), "own");
+    let d = &again.docs[0];
+    assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
+    assert_eq!(names(d), ["Phase A", "Ub", "Uc", "Ia", "F", "X", "Y", "Z", "W", "D0", "D1", "D2", "D3"]);
+    assert_eq!((d.chans[1].invert, d.dig(1).invert, d.dig(0).invert), (true, true, false));
+    assert_eq!(["Phase A", "Ub", "X", "Y", "Z"].iter().map(|n| shown(d, n)).collect::<Vec<_>>(), was);
+    // An axis stands before the same channel, or the next one that was left.
+    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>().iter().map(|p| if let AxisPlace::Discrete { before, .. } = p { *before } else { 9 }).collect::<Vec<_>>(), [1, 3, 4]);
+    // X is gone for good, and Y, computed from it, with it.
+    delete(&mut app, &["X"], true);
+    app.save_active();
+    app.answer_unlike_file(&ctx, Some(false));
+    let again = reopened(dir.path(), "own");
+    assert_eq!(names(&again.docs[0])[5..7], ["Z", "W"]);
+    assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
+}
+
+/// Save As writes the record without the deleted channels, and nothing of them in its settings; the original stays, and the
+/// history begins at the new record.
+#[test]
+fn save_as_leaves_the_deleted_channels_out() {
+    let (mut app, dir) = with_formulas();
+    app.docs[0].loose_defs.clear();
+    app.docs[0].set_y_analog(150.0);
+    assert!(app.save_active());
+    let (files, settings) = (bytes(dir.path(), "own"), set(dir.path(), "own"));
+    delete(&mut app, &["Ub", "D1"], true);
+    delete(&mut app, &["X"], true);
+    app.docs[0].chans[0].invert = true;
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    let d = &app.docs[0];
+    assert!(!d.set.modified && !d.unlike_file().any() && d.gone.is_empty());
+    let t = set(dir.path(), "new");
+    assert!(t.section("Ub").is_none() && t.section("D1").is_none() && t.section("Ua").is_some());
+    let again = reopened(dir.path(), "new");
+    let r = &again.docs[0];
+    assert_eq!((names(r), r.osc.analog[1].samples.clone()), (names(d), d.osc.analog[1].samples.clone()));
+    assert_eq!(r.osc.digital[1].samples, d.osc.digital[1].samples);
+    assert_eq!((bytes(dir.path(), "own"), set(dir.path(), "own").to_xml()), (files, settings.to_xml()));
+    // Only the computed channel comes back: the step before it leads to a record the file is not.
+    app.undo();
+    assert_eq!(names(&app.docs[0]).iter().filter(|n| *n == "X").count(), 1);
+    assert!(app.docs[0].undo.is_empty() && !app.docs[0].unlike_file().any());
+    // The next save writes the settings beside the new record.
+    assert!(app.save_active());
+    // Undone before the save, the deletion is no redo after it.
+    delete(&mut app, &["D0"], true);
+    app.undo();
+    delete(&mut app, &["D2"], true);
+    app.undo();
+    assert!(!app.docs[0].unlike_file().any() && app.docs[0].redo.len() == 1);
+    app.save_active();
+    app.redo();
+    assert!(app.docs[0].unlike_file().deleted);
+}
+
+/// A kept channel is in no file until one is saved with it: the document stays modified after a save without it.
+#[test]
+fn a_kept_channel_is_not_lost_silently() {
+    let (mut app, dir) = with_formulas();
+    delete(&mut app, &["Ua"], false);
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    assert!(app.docs[0].set.modified && app.docs[0].unlike_file().added);
+}
+
+/// The same after a merge, with the channel of the correction deleted: the file's channels and nothing of the other record.
+#[test]
+fn the_parameters_alone_after_a_merge() {
+    let ctx = eframe::egui::Context::default();
+    let (mut app, dir) = with_formulas();
+    app.docs[0].loose_defs.clear();
+    app.append_computed(&[("G".into(), "Ub [Hz]".into())]).unwrap();
+    let was = names(&app.docs[0]);
+    delete(&mut app, &["Ua"], false);
+    paste(&mut app, dir.path());
+    app.merge_records();
+    delete(&mut app, &["D1", "F"], false);
+    assert_eq!(app.docs[0].correction_name(), Some("G".into()));
+    app.save_active();
+    app.answer_unlike_file(&ctx, Some(false));
+    let again = reopened(dir.path(), "own");
+    let d = &again.docs[0];
+    assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
+    assert_eq!((names(d), d.correction_name(), d.osc.time.len()), (was, Some("F".into()), 400));
 }

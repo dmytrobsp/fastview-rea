@@ -1441,6 +1441,7 @@ impl App {
         let same = d.record_in_place(target);
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
+        d.forget_gone(&mut t);
         let mut files = vec![(recset::set_path(target), t.to_file_bytes())];
         if !same {
             let (rec, no) = d.file_record();
@@ -1909,7 +1910,8 @@ impl App {
             .order(egui::Order::Foreground)
             .show(ctx, |ui| {
                 let (icon, text, buttons) = if p.unlike_file {
-                    (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"])
+                    let text = if d.rec_diff.deleted { "prompt-deleted-channels" } else { "prompt-unlike-file" };
+                    (crate::dialogs::MsgIcon::Exclamation, text, ["menu-save-as", "btn-parameters-only", "btn-cancel"])
                 } else {
                     (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"])
                 };
@@ -2048,9 +2050,9 @@ impl Doc {
         self.dig_flags.iter_mut().for_each(|f| f.foreign = false);
     }
 
-    /// The settings are saved as they are.
+    /// The settings are saved as they are. Channels that have only their values are in no file yet.
     fn saved(&mut self) {
-        self.set.modified = false;
+        self.set.modified = self.computed.iter().any(|c| c.kept);
         self.set.print = self.settings_print();
         self.before_paste = None;
     }

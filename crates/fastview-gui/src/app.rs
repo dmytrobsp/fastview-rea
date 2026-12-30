@@ -1428,7 +1428,12 @@ impl Doc {
     /// and the rows kill-active kept without a channel, ordered by [`Doc::def_order`] (what it does not know follows
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
-        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| crate::setfile::is_formula(&self.computed[j])).map(Def::Chan).collect();
+        self.definitions_of(crate::setfile::is_formula)
+    }
+
+    /// [`Doc::definition_list`] with the computed channels `chosen` takes.
+    fn definitions_of(&self, chosen: fn(&Computed) -> bool) -> Vec<Def> {
+        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| chosen(&self.computed[j])).map(Def::Chan).collect();
         v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.def_name() == self.loose_defs[i].0)).map(Def::Loose));
         let pos = |d: &Def| {
             let n = match d {
@@ -1443,8 +1448,17 @@ impl Doc {
 
     /// The list as (name, formula) pairs, in order: what the `.set` saves as `CalculatedChannels`.
     pub fn definition_pairs(&self) -> Vec<(String, String)> {
-        self.definition_list()
-            .into_iter()
+        self.pairs_of(self.definition_list())
+    }
+
+    /// [`Doc::definition_pairs`] with the formulas that the channels without one ([`Computed::kept`]) had: over the record
+    /// in the file they still are what those channels are.
+    pub(crate) fn file_definitions(&self) -> Vec<(String, String)> {
+        self.pairs_of(self.definitions_of(|c| c.formula != crate::merge_ui::PENDING))
+    }
+
+    fn pairs_of(&self, defs: Vec<Def>) -> Vec<(String, String)> {
+        defs.into_iter()
             .map(|d| match d {
                 Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
                 Def::Loose(i) => self.loose_defs[i].clone(),
