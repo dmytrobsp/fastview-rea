@@ -22,8 +22,9 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **Records up to 100 million analog values** (samples × analog channels). That is the size CASTOR is built and checked
   for, for now (the maintainer's decision of 2026-12-29): about 4 to 5 GB of memory, a BINARY file of 200 to 300 MB; with
   8 analog channels 12.5 million samples, with 32 about 3 million. Before a larger one is opened the program says how much
-  memory it needs and asks; if the memory does not suffice after a "yes", the program ends and unsaved work is lost. For a
-  large ASCII record the size is an estimate ([#563](https://github.com/dmytrobsp/fastview-rea/issues/563)).
+  memory it needs and asks; if the memory does not suffice after a "yes", the program ends and unsaved work is lost. Each
+  file is counted alone: several large files opened together, or records already open, are not added up. For a large ASCII
+  record the size is an estimate ([#563](https://github.com/dmytrobsp/fastview-rea/issues/563)).
 - **A merge of more than about 4 GiB is refused**, whatever the computer has: about four and a half million samples with 8
   analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)).
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
