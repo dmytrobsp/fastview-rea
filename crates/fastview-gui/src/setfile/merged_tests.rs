@@ -456,6 +456,57 @@ fn a_plain_save_over_the_original_does_not_give_it_up() {
     }
 }
 
+/// Opened through its `.dat`, a record is still the one in the `.cfg` beside it: saved there unchanged and then merged, it
+/// is asked about, and so is one merged at once. `.dat` and `.cfg` in any case, where the file system ignores it.
+#[test]
+fn a_record_opened_by_its_dat_keeps_its_original() {
+    for (by, first) in [("rec.dat", Some("rec.cfg")), ("rec.dat", Some("rec.CFG")), ("rec.DAT", Some("rec.CFG")), ("rec.dat", None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let ctx = ctx();
+        write_record(dir.path(), "rec", "cfg");
+        if !dir.path().join(by).exists() || !first.is_none_or(|f| dir.path().join(f).exists()) {
+            continue;
+        }
+        let before = record_bytes(dir.path(), "rec", "cfg");
+        let mut app = new_app();
+        open(&mut app, &dir.path().join(by));
+        let (_guard, tx) = testing::gate();
+        if let Some(first) = first {
+            // A `.dat` is no file to save onto: the dialog, the record's own `.cfg` taken in it.
+            app.dispatch(Command::Save);
+            answer(&mut app, &ctx, &tx, Some((dir.path().join(first), Some(0))));
+            assert!(app.dlg.alert().is_none() && app.docs[0].path == Some(dir.path().join(first)), "{by} {first}: the document's file now");
+            assert_eq!(channels(&dir.path().join("rec.cfg")).len(), own_count());
+        }
+        let saved = record_bytes(dir.path(), "rec", "cfg");
+        merge(&mut app);
+        let tx = testing::next();
+        app.dispatch(Command::Save);
+        assert!(app.sysdlg_busy(), "{by} {first:?}: asks");
+        assert_eq!(proposed().0.file_name().unwrap().to_str(), Some("rec_merged.cfg"), "{by} {first:?}");
+        answer(&mut app, &ctx, &tx, None);
+        assert!(is_modified(&mut app));
+        assert_eq!(record_bytes(dir.path(), "rec", "cfg"), saved, "{by} {first:?}: the original");
+        if first == Some("rec.cfg") {
+            assert_eq!(saved, before, "the save before the merge had nothing to write there");
+        }
+    }
+}
+
+/// Opened through its `.dat`, a record comes with the settings beside its `.cfg`: a save there would replace them.
+#[test]
+fn a_record_opened_by_its_dat_has_its_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let cfg = write_record(dir.path(), "rec", "cfg");
+    let mut app = new_app();
+    open(&mut app, &cfg);
+    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Q1").unwrap();
+    assert!(app.save_active());
+    let mut app = new_app();
+    open(&mut app, &cfg.with_extension("dat"));
+    assert_eq!(app.docs[0].osc.analog[0].id, "Q1");
+}
+
 /// Runs a Save As of the merged record `app` to `target`, a file that is not there: whether a question followed the
 /// dialog. It is answered «Ні», and the dialog after it cancelled.
 fn asks_about_companions(app: &mut App, target: PathBuf) -> bool {

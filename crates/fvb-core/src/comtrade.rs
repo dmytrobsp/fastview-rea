@@ -597,7 +597,8 @@ fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
     }
 }
 
-fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
+/// The `.cfg` and the `.dat` that a record opened by `path`, either of them, is read from.
+pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
     let stem = path
         .file_stem()
         .ok_or_else(|| ComtradeError::Io("no file stem".into()))?;

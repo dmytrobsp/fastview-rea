@@ -941,7 +941,7 @@ pub struct Doc {
     /// Source file path (for re-opening with a different encoding) — the
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from: the save's
+    /// The path the record was opened from, the `.cfg` that was read when that was its `.dat`: the save's
     /// same-file test compares with it, case-sensitively. A save elsewhere
     /// does not update it; `None` once a save has written a merged record over
     /// that file, which is then a file as any other (#537).

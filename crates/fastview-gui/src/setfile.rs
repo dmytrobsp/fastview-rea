@@ -1207,14 +1207,19 @@ impl Doc {
     /// alerts it raises are left in [`Doc::open_alerts`].
     pub(crate) fn finish_open(&mut self, path: &std::path::Path, cff: fvb_core::comtrade::CffSections, enc: Encoding, prog: Option<&fvb_core::comtrade::Progress>) {
         self.path = Some(path.to_path_buf());
-        self.rec_path = Some(path.to_path_buf());
+        // Opened by its `.dat`, the record is the one of the `.cfg` beside it, and so are its settings: a save goes there.
+        let own = match save_kind(path) {
+            Some(_) => path.to_path_buf(),
+            None => comtrade::sibling_paths(path).map_or_else(|_| path.to_path_buf(), |(cfg, _)| cfg),
+        };
+        self.rec_path = Some(own.clone());
         self.cff = cff;
         self.init_record_text(enc);
         // Names may have been re-decoded; no flag is set yet.
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.init_set_keys();
-        self.set.tree.load_path(&recset::set_path(path));
+        self.set.tree.load_path(&recset::set_path(&own));
         let pass = self.settings_read(false);
         self.hdr_saved = self.hdr_file_bytes();
         // The one build, with the `.set`'s flags, modes, ratios and rate in place, counted (#32, #289).
@@ -1357,7 +1362,8 @@ impl App {
         d.set.tree = t;
         // A failing write of the `.set` is silent.
         let _ = std::fs::write(recset::set_path(target), d.set.tree.to_file_bytes());
-        if !same {
+        // The record's own file left as it is becomes the document's when that was the `.dat`, no file to save onto.
+        if !same || d.path.as_ref().is_some_and(|p| save_kind(p).is_none()) {
             d.path = Some(target.to_path_buf());
             d.name = target.file_stem().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
         }
@@ -1812,8 +1818,9 @@ impl Doc {
 
     /// A merge changed the record, and the document's file is still the one it was opened from (#537).
     fn unsaved_merge(&self) -> bool {
-        // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in.
-        self.rec_changed && matches!((&self.path, &self.rec_path), (Some(a), Some(b)) if crate::app::same_file(a, b))
+        // By file, not by spelling: a Save As under the original's own name keeps the case it was typed in. A path that no
+        // save writes (the record's `.dat`) is still the one it was opened by.
+        self.rec_changed && matches!((&self.path, &self.rec_path), (Some(a), Some(b)) if save_kind(a).is_none() || crate::app::same_file(a, b))
     }
 
     /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
