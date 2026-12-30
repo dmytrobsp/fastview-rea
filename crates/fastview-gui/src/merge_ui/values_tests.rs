@@ -1,7 +1,7 @@
 //! «Об’єднати» changes no value of a channel (#570): it stores the samples a channel has in its own file, however the
 //! channel is shown, and the way it is shown stays a way of showing it.
 
-use super::{clip_chans, has_pending_paste, scale_in, PENDING};
+use super::{clip_chans, clip_record, has_pending_paste, scale_in, PENDING};
 use crate::app::{App, ChanKey, Doc, ValueMode};
 use crate::lanes::mode_raw;
 use fvb_core::clipdata::{ClipChannel, ClipRecord};
@@ -348,7 +348,7 @@ fn a_copy_takes_the_files_values_and_the_view() {
 /// scale and offset, its ADC counts and its values, in every data format, small steps too.
 #[test]
 fn a_channel_with_a_prefix_stays_whole() {
-    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("kV", 2.7407232, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
+    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0025, -2.25), ("mV", 0.5, 100.0), ("kA", 0.0123456789, 0.0), ("kV", 2.7407232, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
         for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
             let what = format!("{unit} {a} {format}");
             let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},{a},{b},0,-32768,32767,100,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
@@ -365,6 +365,8 @@ fn a_channel_with_a_prefix_stays_whole() {
             app.active_doc_mut().unwrap().selection.clear();
             app.paste_channels_for_merge();
             let src = &from.analog[0];
+            let m = fvb_core::units::normalize(unit).mult;
+            assert!((src.samples[0] - m * (a * 2927.0 + b)).abs() <= 1e-9 * src.samples[0].abs(), "{what}: the value of the file");
             let d = app.active_doc_mut().unwrap();
             let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
             d.computed[j].adc_counts = true;
@@ -424,10 +426,43 @@ fn a_scale_comes_back_as_the_file_has_it() {
         let mult = fvb_core::units::normalize(unit).mult;
         for k in 0..20_000 {
             let a = f64::from(k * 7919 + 1) / 1e7;
-            assert_eq!(scale_in(a * mult, mult), a, "{unit}");
+            assert_eq!((scale_in(a * mult, mult), scale_in(-a * mult, mult)), (a, -a), "{unit}");
         }
     }
     assert_eq!(scale_in(2.7407232 * 1000.0, 1000.0), 2.7407232);
+}
+
+/// The clipboard has the values, the scale and the offset of a channel in kV all in volts (#593), so an older release, which
+/// knows no unit with a prefix there, reads the values as they are and its ADC counts by `scale · x + offset`; and the text
+/// of an older release, which has no unit of the file, is pasted with the values it holds.
+#[test]
+fn the_clipboards_scale_and_offset_are_in_the_values_unit() {
+    let count = |k: i32| f64::from((k * 7919) % 60_001 - 30_000);
+    for (unit, a, b) in [("kV", 0.01, 0.5), ("kA", 0.0025, -2.25), ("mV", 0.5, 100.0), ("V", 0.01, 0.5), ("kV", 0.01, 0.0)] {
+        let m = fvb_core::units::normalize(unit).mult;
+        let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},{a},{b},0,-32768,32767,100,1,S\n50\n1\n1000,40\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+        let dat: String = (0..40).map(|k| format!("{},{},{}\n", k + 1, k * 1000, count(k))).collect();
+        let mut d = Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap(), "a".into());
+        d.selection = [ChanKey::Analog(0)].into();
+        let mut rec = ClipRecord::parse(&clip_record(&d).to_text()).unwrap();
+        let c = &rec.channels[0];
+        for (k, v) in c.data.iter().enumerate() {
+            let near = 1e-9 * m * 300.0;
+            assert!((v - m * (a * count(k as i32) + b)).abs() <= near, "{unit} {b}: the value of sample {k}");
+            assert!((v - (c.mul * count(k as i32) + c.offset)).abs() <= near, "{unit} {b}: sample {k} by the scale {} and the offset {}", c.mul, c.offset);
+        }
+        // Pasted here: with the file's unit, and without it, as an older release writes it.
+        for file_unit in [c.file_unit.clone(), String::new()] {
+            let own = file_unit.is_empty();
+            rec.channels[0].file_unit = file_unit;
+            let p = clip_chans(&rec, 1999)[0].pasted.channel.clone().unwrap();
+            assert_eq!(p.samples, rec.channels[0].data, "{unit} {b}: the values it holds");
+            assert!(p.samples.iter().enumerate().all(|(k, v)| p.adc_code(*v) == count(k as i32)), "{unit} {b}, {own}: the ADC counts");
+            if !own {
+                assert_eq!((p.a, p.b, p.file_unit()), (a, b, unit), "the numbers of the file");
+            }
+        }
+    }
 }
 
 /// The channel a clipboard document with one analog channel in volts of scale 10, its file's unit `file_unit`, pastes.

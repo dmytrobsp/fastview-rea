@@ -70,8 +70,7 @@ pub fn fmt_exact(v: f64) -> String {
 /// The value of `ch`'s sample `v` in the file's steps as the shortest number that is read back as that sample: with the
 /// digits it came with. `None` when that is a whole number.
 fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
-    let step = ch.unit_mult * ch.a;
-    let x = (v - ch.b) / step;
+    let x = ch.number(v);
     if !x.is_finite() {
         return None;
     }
@@ -80,7 +79,7 @@ fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
     let (mut few, mut most) = (1, 17);
     while few < most {
         let mid = (few + most) / 2;
-        if step * to(mid) + ch.b == v { most = mid } else { few = mid + 1 }
+        if ch.value(to(mid)) == v { most = mid } else { few = mid + 1 }
     }
     let y = to(most);
     (y.fract() != 0.0).then(|| if y.abs() < 1e-9 { format!("{y:e}") } else { y.to_string() })
@@ -89,7 +88,7 @@ fn decimal(ch: &AnalogChannel, v: f64) -> Option<String> {
 /// The number of the data file for the value `v` of `ch`, as the data's kind holds it. Where the revision has a marker of
 /// missing samples, a value never lands on it.
 fn coded(ch: &AnalogChannel, v: f64, kind: DataFormat, missing: bool) -> f64 {
-    let x = (v - ch.b) / (ch.unit_mult * ch.a);
+    let x = ch.number(v);
     match kind {
         // An integer, but for a channel whose file had decimals (#571): a value rounding to −0 is written «0»;
         // where 99999 is the missing marker, a value of 99999 is written 99998.
@@ -115,10 +114,10 @@ fn coded(ch: &AnalogChannel, v: f64, kind: DataFormat, missing: bool) -> f64 {
 /// The samples of `ch`, a channel of `osc`, as they are read back from the file [`write`] makes of it.
 pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
     let (kind, missing) = (written_format(osc), Rules::of(osc.rev_year).missing);
-    let mut last = ch.b;
+    let mut last = ch.offset();
     let one = |(k, &v): (usize, &f64)| {
         if !(missing && ch.missing.get(k) == Some(&true)) {
-            last = ch.unit_mult * ch.a * coded(ch, v, kind, missing) + ch.b;
+            last = ch.value(coded(ch, v, kind, missing));
         }
         last
     };
@@ -145,14 +144,16 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     }
     cfg.push_str("\r\n");
     cfg.push_str(&format!("{},{}A,{}D\r\n", na + nd, na, nd));
-    let raw = |ch: &AnalogChannel, v: f64| round_fv((v - ch.b) / (ch.unit_mult * ch.a));
+    let raw = |ch: &AnalogChannel, v: f64| round_fv(ch.number(v));
     for (i, ch) in osc.analog.iter().enumerate() {
         // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { raw(ch, v) };
+        // (A negative scale turns them round.)
+        let (lo, hi) = if ch.samples.is_empty() { (0.0, 0.0) } else { (raw(ch, lo), raw(ch, hi)) };
+        let (lo, hi) = if lo > hi { (hi, lo) } else { (lo, hi) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
-            i + 1, nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
+            i + 1, nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), lo, hi,
         ));
         if rev {
             // The token as read while it still reads as the value (its own

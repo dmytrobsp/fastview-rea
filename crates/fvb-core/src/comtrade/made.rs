@@ -13,9 +13,8 @@ pub fn field(text: &str) -> String {
 
 /// The channel `name` with the values `values` in `unit`, to be written with `osc`: its scale is the one that uses the
 /// whole range of the record's data-file type, zero being a whole step of it. A value that is no finite number is a
-/// missing sample, or 0 where the revision has none. The unit goes without its prefix (the offset of a channel is in the
-/// unit of its samples as other programs read it, while a prefix here is only the samples'); returned with it: how many
-/// times larger the channel's values are for that.
+/// missing sample, or 0 where the revision has none. The unit goes without its prefix; returned with it: how
+/// many times larger the channel's values are for that.
 pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -> (AnalogChannel, f64) {
     let norm = units::normalize(unit.trim());
     let k = norm.mult;
@@ -54,7 +53,7 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
         } else if missing {
             ch.missing.resize(values.len(), false);
             ch.missing[i] = true;
-            ch.samples.push(ch.samples.last().copied().unwrap_or(ch.b));
+            ch.samples.push(ch.samples.last().copied().unwrap_or(ch.offset()));
         } else {
             ch.samples.push(0.0);
         }

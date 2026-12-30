@@ -31,7 +31,9 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
 - **Analog lines**, `An,ch_id,ph,ccbm,uu,a,b,skew,min,max,primary,secondary,PS`. A numeric field is read by its
   leading number, so exponent notation works (`5E-1`). PS (`P` or `S`) may be in either case. A 1991 line has
   only the first ten fields; primary and secondary then default to 1 and PS to S. A sample's value is
-  `a · x + b`, where an SI prefix of the unit (`kV`) multiplies `a`. `min` and `max` are not used when reading.
+  `a · x + b` in the line's unit, `x` being the number in the data file. CASTOR keeps values in the unit without its SI
+  prefix, so for a channel in kV it is `(a · x + b) · 1000` V: the prefix goes with the offset as with the scale. ADC
+  counts and the writer go the same way back. `min` and `max` are not used when reading.
   `skew` is kept and written back, but the samples are not shifted by it.
 - **Digital lines**, `Dn,ch_id,ph,ccbm,y` (1991: `Dn,ch_id,y`). The normal state `y` is kept and written back.
 - **`lf`**, the line frequency. It may be 0 (a DC or simulated record). The record's integer rate is then its
@@ -89,7 +91,7 @@ builds wrote 1999 `BINARY32` records so).
 
 ### Missing data (from 1999)
 
-A missing analog sample holds the channel's previous value, and a missing first sample becomes `b`. Holding the
+A missing analog sample holds the channel's previous value, and a missing first sample the value of 0, `b`. Holding the
 value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
 with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
 save writes the revision's marker back for them, so a record saved and read again has the same missing samples
