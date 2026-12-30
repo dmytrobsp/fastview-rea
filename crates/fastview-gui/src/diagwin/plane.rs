@@ -5,9 +5,8 @@
 
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
-use super::{areas_least, arrange, chars, droplist, icons, table, toolbar, Act, Arrangement, ListId, Look, Sample};
+use super::{areas_least, arrange, chars, droplist, icons, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
-use crate::diaginst::VisorChoice;
 use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, locus_names, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
@@ -425,16 +424,16 @@ impl App {
         let names = if diff { o.diff_names } else { o.circle_names };
         let uid = self.insts[p].uid;
 
-        let visor = self.insts[p].visor;
-        let pair = visor.pair(self.active_doc());
+        let visor = self.visor_button(p, "dw-visors-tip");
+        let pair = visor.read;
         let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visors(p, r, c, pair, doc);
         // The first of the visors read: the values and the names are at it.
-        let first = self.visor_short(VisorChoice::One(pair.0));
+        let first = visor_name(pair.0);
         let button = |icon, name: &str, tip: &str, choice, kind, enabled, act| Item::Button(Button { icon, name: tr(name), choice, tip: tr_args(tip, &[("visor", first.as_str().into())]), kind, enabled, act });
         let list = |icon, name: &str, tip: &str, choice, id| button(icon, name, tip, choice, Kind::Drop, doc, Act::List(id));
         let mut items: Vec<Item<Act>> = vec![
             list(&icons::channels, "diag-channels", "dw-channels-tip", None, ListId::Channels),
-            list(&visor_icon, "diag-visors", "dw-visors-tip", Some(Choice::Words(self.visor_short(visor))), ListId::Visor),
+            visor.item(&visor_icon, "diag-visors", doc),
         ];
         if diff {
             items.push(Item::Sep);
@@ -557,16 +556,6 @@ impl App {
             droplist::Row::channel(pair.menu_label(), droplist::Mark::Check(pair.on), line, DiagCmd::TogglePair(j))
         };
         pairs.iter().enumerate().map(row).collect()
-    }
-
-    /// The visors a diagram reads, in a word: «В1», «В1 / В2», or the record's own.
-    pub(super) fn visor_short(&self, v: VisorChoice) -> String {
-        let name = |k: u8| tr(["visor-v1", "visor-v2", "visor-v3"][usize::from(k.min(2))]);
-        match v {
-            VisorChoice::One(k) => name(k),
-            VisorChoice::Pair(a, b) => format!("{} / {}", name(a), name(b)),
-            VisorChoice::Follow => tr("dw-visor-record"),
-        }
     }
 }
 

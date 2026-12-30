@@ -295,6 +295,9 @@ fn the_copied_pictures_are_unchanged() {
                 crate::dpi::set(dpi);
                 let mut app = demo_app();
                 app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+                app.insts[PaneId::DIFFERENTIAL].opts.diff_values = false;
+                // The whole trajectories: no visor is placed.
+                (app.insts[PaneId::CIRCLE].opts.circle_between_cursors, app.insts[PaneId::DIFFERENTIAL].opts.diff_between) = (false, false);
                 (app.insts[PaneId::CIRCLE].opts.circle_names, app.insts[PaneId::DIFFERENTIAL].opts.diff_names) = (false, false);
                 if filled {
                     flag_all(&mut app);
@@ -419,8 +422,7 @@ fn every_diagrams_text_and_pens_follow_the_display_at_each_step() {
 }
 
 #[test]
-fn the_planes_splitter_rows_are_the_scaled_five_on_screen() {
-    // `views/char_pane.rs` (`plane_strip_h`) paints the strip 1 + s(5); the plane reserves exactly s(5) under it, whatever the display.
+fn the_empty_rows_over_a_planes_page_are_the_scaled_five() {
     for dpi in [96, 120, DPI_165] {
         crate::dpi::set(dpi);
         assert_eq!(splitter_rows(), crate::dpi::s(5.0), "dpi {dpi}");
@@ -569,6 +571,7 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::from_rgb(1, 2, 3));
     (z.unit, z.on_circle) = ("Ohm".into(), true);
     d.computed.push(z);
+    app.insts[PaneId::CIRCLE].opts.circle_between_cursors = false;
     app.insts[PaneId::CIRCLE].view.z = 4.0;
     let ctx = egui::Context::default();
     let mut shapes = Vec::new();

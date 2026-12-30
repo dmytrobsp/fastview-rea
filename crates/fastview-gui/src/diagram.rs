@@ -1,8 +1,8 @@
 //! Pure model of the diagram windows:
 //! the circle / differential plane's zoom-pan state and scale,
 //! the characteristic palette, diagram eligibility
-//! by unit, the frequency diagram's context menu and the vector / frequency layout rules.
-//! Painting lives in `diagram_ui.rs`.
+//! by unit, the commands of the windows' toolbars and lists ([`DiagCmd`]) and the vector / frequency layout rules.
+//! The windows are in `diagwin`, the pages and the copied pictures in `diagram_ui.rs`.
 
 pub(crate) use crate::raster::{region_runs, scanline_spans};
 
@@ -46,7 +46,7 @@ pub const WINDOW_FILL_ALPHA: u8 = 26;
 /// A channel pair of the circle diagram (R | X) or of the
 /// differential diagram (Iдиф | Iгальм, kept in the order its texts
 /// show them): two channel names and the «enabled» flag
-/// toggled from the «Канали» submenu.
+/// toggled from the «Канали» list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChanPair {
     pub a: String,
@@ -59,7 +59,7 @@ impl ChanPair {
         ChanPair { a: a.into(), b: b.into(), on: true }
     }
 
-    /// Menu text: «a | b».
+    /// Its text in a list: «a | b».
     pub fn menu_label(&self) -> String {
         format!("{} | {}", self.a, self.b)
     }
@@ -701,9 +701,9 @@ pub fn freq_x_label(hz: f64) -> String {
     }
 }
 
-// ---- context menus --------------------------------------------------------
+// ---- the windows' commands -------------------------------------------------
 
-/// A command of a diagram window; each variant's doc gives its menu item or toolbar button.
+/// A command of a diagram window; each variant's doc gives its button or its row in a list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiagCmd {
     /// «Створити пару…»: the pair dialog (`PairDialog`).
@@ -728,9 +728,9 @@ pub enum DiagCmd {
     Pan(bool, i32),
     /// «Абсолютний кут» (None) or a channel: the angle reference.
     AngleRef(Option<String>),
-    /// «Показувати значення» (vector; menu or toolbar).
+    /// «Значення» (the vector diagram).
     ShowValues,
-    /// «Лише напрямок» (menu or toolbar).
+    /// «Лише напрямок».
     DirectionOnly,
     /// «Назви»: the channels' names at the arrows' tips, at visor В1 on a plane.
     ShowNames,

@@ -939,7 +939,7 @@ kmenu-hide = Hide the comment
 
 kmenu-edit-level = Edit the level
 
-# The diagram menus.
+# The rows of the diagrams' lists, and names on their toolbars.
 diag-show-all = Show all
 
 diag-hide-all = Hide all
@@ -952,15 +952,15 @@ diag-abs-angle = Absolute angle
 
 diag-dir-only = Direction only
 
-# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
-# record's own visors, the default).
+# The button of the visors a plane reads («Візири»), and the first row of its list (the record's own visors, the default),
+# which the lists of the vector and the frequency diagram have too.
 diag-visors = Visors
 diag-visors-record = Record's visors
 
 # The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
-# the tooltip's sentence. A drop-down's label ends with its choice («Angles from: IA»).
+# the tooltip's sentence. A drop-down's label ends with its choice («Angles: IA»).
 dw-channels-tip = What is shown; the list stays open while you tick
-dw-angle = Angles from
+dw-angle = Angles
 dw-angle-tip = Absolute angles, or the channel the angles are counted from
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = absolute
@@ -969,6 +969,9 @@ dw-visor-tip = The visor the vectors are read at
 # The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
 # visors the record's view shows.
 dw-visor-record = as in the record
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «V3», «V2, V3»):
+# the diagram reads the record's own ($read: «V1», on a plane «V1 / V2»).
+dw-visor-hidden = { $tip }. Hidden in the record: { $hidden }; the diagram reads { $read }
 dw-values = Values
 dw-values-tip = RMS values and angles in the tables
 dw-names = Names
@@ -1013,7 +1016,7 @@ dw-values-polar-row = Z, φ – RMS value and angle
 dw-values-reim-row = R + jX – real and imaginary parts
 dw-between = Between visors
 dw-between-tip = Only the part of the trajectory between the visors
-dw-reset = Reset
+dw-reset = Reset zones
 dw-reset-tip = Show the reset characteristics too
 dw-plane-names-tip = The channels' names at visor { $visor }
 dw-pair-rx = Create an R / X pair…

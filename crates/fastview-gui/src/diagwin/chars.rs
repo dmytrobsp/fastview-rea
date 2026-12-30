@@ -8,7 +8,7 @@
 
 use super::droplist::{self, List, Mark, Row};
 use super::{icons, Look, Sample};
-use crate::app::{App, PaneId};
+use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
 use crate::dpi::{font, s};
 use crate::i18n::tr;
@@ -134,6 +134,7 @@ impl App {
     fn chars_grid(&mut self, ui: &mut egui::Ui, p: PaneId, area: Rect, at: &Parts, sizes: GridLook) {
         // The rows' state by the diagram's own grid: a renumbered diagram keeps it (#426).
         let mut grid = PropertyGrid::begin(ui, self.insts[p].uid, sizes, self.plane(p).bound, self.insts[p].block_list.is_some());
+        grid.kept = std::mem::take(&mut self.insts[p].char_edit_kept);
         let prev = self.plane(p).block_idx;
         let names: Vec<String> = self.plane(p).library.blocks.iter().map(|b| crate::app::block_label(&b.name)).collect();
         let clicked = grid.choice(ui, at.block, &tr("pane-block-type"), Choice { names: &names, current: prev, text: &mut self.plane_mut(p).block_text });
@@ -237,8 +238,13 @@ impl App {
 
     /// A grid this pass has not drawn (no room for the panel, the pane hidden, another tab in front) leaves nothing open: its
     /// block's list closes, and its edit is committed, as when the focus leaves it: else its text would show later with
-    /// the zone of the old one.
-    pub(crate) fn leave_undrawn_chars(&mut self, ctx: &egui::Context) {
+    /// the zone of the old one. So is a number typed in a frequency diagram that is not drawn any more.
+    pub(crate) fn leave_undrawn_edits(&mut self, ctx: &egui::Context) {
+        for p in self.pane_ids(Pane::Frequency) {
+            if !std::mem::take(&mut self.insts[p].freq_drawn) {
+                self.keep_typed_number(p);
+            }
+        }
         for p in self.plane_panes() {
             if std::mem::take(&mut self.insts[p].chars_drawn) {
                 continue;
@@ -259,6 +265,32 @@ impl App {
         if self.plane(p).bound != Some(next) && self.take_changed_edit(p) {
             self.save_block(p);
         }
+    }
+
+    /// Record `di` is about to be saved or closed: what is typed in its diagrams' fields and not applied yet — a parameter of
+    /// a characteristic, a number of the frequency diagram — goes into it. The edits stay open. A parameter's text that does
+    /// not evaluate is left out: the record keeps the last good value, and nothing is said before the user enters the text.
+    pub(crate) fn keep_open_edits(&mut self, di: usize) {
+        let Some(serial) = self.docs.get(di).map(|d| d.serial) else { return };
+        if self.active == Some(di) {
+            self.keep_typed_number(PaneId::FREQUENCY);
+        }
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            if self.plane(p).bound == Some(serial) && self.open_edit_evaluates(p) && self.take_changed_edit(p) {
+                // (What else is wrong in the block was said when it was entered.)
+                let _ = self.plane_mut(p).recompute();
+                self.save_block(p);
+                self.insts[p].char_edit_kept = true;
+            }
+        }
+    }
+
+    /// Whether the characteristic whose parameter is being edited in plane `p` evaluates with the text as it is.
+    fn open_edit_evaluates(&self, p: PaneId) -> bool {
+        let (Some(e), c) = (&self.insts[p].char_edit, self.plane(p)) else { return false };
+        let ch = c.library.blocks.get(e.block).and_then(|b| b.characteristics.get(e.characteristic));
+        let st = c.chars.get(&(e.block, e.characteristic));
+        ch.zip(st).is_some_and(|(ch, st)| fvb_core::evaluate_block([(ch, &st.settings, &mut Vec::new())]).is_ok())
     }
 
     /// Takes the open edit of plane `p`: whether its text has changed, with its block still there.

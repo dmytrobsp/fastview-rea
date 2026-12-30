@@ -157,14 +157,16 @@ impl SetTree {
         self.sections.get(k)
     }
 
-    /// The section, created when missing: empty, but the circle's with its readout as it is without a section, since one
-    /// that lacks the key says that the values were off ([`read_plane_chart`]). (The readers of a file fill `sections`
-    /// themselves: what the file lacks stays lacking.)
+    /// The section, created when missing: empty, but the circle's and the vector diagram's with their values shown as they
+    /// are without a section, since one that lacks the key says that the values were off ([`read_plane_chart`],
+    /// [`read_vector_chart`]). (The readers of a file fill `sections` themselves: what the file lacks stays lacking.)
     pub fn section_mut(&mut self, k: &str) -> &mut SetNode {
         self.sections.entry(k.into()).or_insert_with(|| {
             let mut s = SetNode::default();
-            if k == "Circle Chart" {
-                s.set_int("ViewChannelType", CIRCLE_READOUT);
+            match k {
+                "Circle Chart" => s.set_int("ViewChannelType", CIRCLE_READOUT),
+                "Vector Chart" => s.set_bool("ShowAnglesValue", true),
+                _ => {}
             }
             s
         })
@@ -618,7 +620,8 @@ pub fn saved_char<'a>(sec: Option<&'a SetNode>, ch: &str) -> Option<&'a SetNode>
 }
 
 /// `Vector Chart`: flags true only when stored as exactly 1; ShowAnglesValue
-/// and ShowNames (0.11.0) on when they are missing.
+/// on without a section, off in a section that lacks the key (versions before
+/// 0.11.0 wrote it only when it was on); ShowNames (0.11.0) on when it is missing.
 #[derive(Debug, Clone, PartialEq)]
 pub struct VectorChart {
     pub angle_in_radians: bool,
@@ -634,7 +637,7 @@ pub fn read_vector_chart(sec: Option<&SetNode>) -> VectorChart {
     VectorChart {
         angle_in_radians: s.get_int("AngleInRadians", 0) == 1,
         only_direction: s.get_int("OnlyDirection", 0) == 1,
-        show_angles_value: s.get_int("ShowAnglesValue", 1) == 1,
+        show_angles_value: s.get_int("ShowAnglesValue", i32::from(sec.is_none())) == 1,
         angle_channel: s.get_str("AngleChannelName", ""),
         show_names: s.get_int("ShowNames", 1) == 1,
     }
@@ -829,21 +832,48 @@ mod tests {
         assert!(t.section_mut("Diff Chart").attrs.is_empty());
     }
 
-    /// The vector diagram's keys: missing ones are on (values and names), each is written alone and read back.
+    /// The vector diagram's values, as the circle's: on without a section, off in a saved section without the key, in the
+    /// ini form too; a section made now has the key. The differential diagram's values and the frequency diagram's percents
+    /// are on without their keys, as they always were.
+    #[test]
+    fn a_saved_vector_section_without_its_values_had_them_off() {
+        let of = |t: &SetTree| read_vector_chart(t.section("Vector Chart")).show_angles_value;
+        let mut t = SetTree::default();
+        assert!(of(&t), "nothing saved");
+        assert!(t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Vector Chart\" OnlyDirection=\"1\"/></settings>")));
+        assert!(!of(&t), "saved without the key");
+        t.section_mut("Vector Chart").set_bool("OnlyDirection", false);
+        assert!(!of(&t), "and kept so by another edit");
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(b"[Vector Chart]\r\nOnlyDirection=0\r\n"));
+        assert!(!of(&t), "an ini file");
+        let mut t = SetTree::default();
+        t.section_mut("Vector Chart");
+        let mut back = SetTree::default();
+        assert!(back.load_bytes(&t.to_file_bytes()));
+        assert!(of(&t) && of(&back), "a section made now");
+        let empty = SetNode::default();
+        for sec in [None, Some(&empty)] {
+            assert_eq!((read_plane_chart(sec, true).view_type, read_frequency_chart(sec, 1000.0, 50.0).show_persents), (1, 0));
+        }
+    }
+
+    /// The vector diagram's keys: the values and the names are on at first, each is written alone and read back.
     #[test]
     fn the_vector_options_are_on_until_switched_off() {
         let none = read_vector_chart(None);
         assert_eq!((none.show_angles_value, none.show_names, none.only_direction, none.angle_in_radians), (true, true, false, false));
-        let mut sec = SetNode::default();
+        let mut t = SetTree::default();
+        let sec = t.section_mut("Vector Chart");
         let off = VectorChart { show_names: false, ..none.clone() };
-        write_vector_chart(&mut sec, &none, &off);
-        assert_eq!(sec.attrs.len(), 1, "the changed key alone: {:?}", sec.attrs);
-        assert_eq!(read_vector_chart(Some(&sec)), off);
+        write_vector_chart(sec, &none, &off);
+        assert_eq!(sec.attrs.keys().collect::<Vec<_>>(), ["ShowAnglesValue", "ShowNames"], "the changed key and the values' own");
+        assert_eq!(read_vector_chart(Some(&*sec)), off);
         let both = VectorChart { show_angles_value: false, ..off.clone() };
-        write_vector_chart(&mut sec, &off, &both);
-        assert_eq!(read_vector_chart(Some(&sec)), both);
-        write_vector_chart(&mut sec, &both, &none);
-        assert_eq!(read_vector_chart(Some(&sec)), none, "and on again");
+        write_vector_chart(sec, &off, &both);
+        assert_eq!(read_vector_chart(Some(&*sec)), both);
+        write_vector_chart(sec, &both, &none);
+        assert_eq!(read_vector_chart(Some(&*sec)), none, "and on again");
     }
 
     /// `NetFreq`: `%g` joined by ","; read back
@@ -926,7 +956,7 @@ mod tests {
         // Unescaped `&amp;` first, then `&lt;`.
         assert_eq!(c[1].text, "x < y");
         let v = read_vector_chart(t.section("Vector Chart"));
-        assert_eq!(v, VectorChart { angle_in_radians: false, only_direction: true, show_angles_value: true, angle_channel: "Ua".into(), show_names: true }, "the keys it lacks are on");
+        assert_eq!(v, VectorChart { angle_in_radians: false, only_direction: true, show_angles_value: false, angle_channel: "Ua".into(), show_names: true }, "of the keys it lacks the names are on");
         // 1200 Hz / 50 Hz × ½ × 2 periods = 24 harmonics at most.
         let f = read_frequency_chart(t.section("Frequency Chart"), 1200.0, 50.0);
         assert_eq!((f.num_periods, f.num_harmonics, f.show_persents, f.use_rms), (2, 24, 0, false));

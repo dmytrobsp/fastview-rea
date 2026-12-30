@@ -71,7 +71,7 @@ impl App {
         self.outside_channel_drop(ctx);
         self.dock_drag_frame(ctx);
         self.pane_menu_frame(ctx);
-        self.leave_undrawn_chars(ctx);
+        self.leave_undrawn_edits(ctx);
         self.diagram_overlays(ctx);
         for &(p, r) in &self.geo.pane_canvas {
             match self.geo.canvas_memo.iter_mut().find(|(q, _)| *q == p) {
