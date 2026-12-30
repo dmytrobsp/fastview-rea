@@ -83,4 +83,43 @@ after. An older CASTOR opens the new files (the new key is ignored). A clone run
 
 ## The builder's questions
 
-(to be filled)
+The builder read this design against the code on 2026-12-30. The answers are the controller's unless marked; where one differs
+from the text above, the answer holds.
+
+**Agreed by the maintainer** (2026-12-30): the box when Save meets pasted or merged channels; a pasted channel with a higher
+rate raises the record's; undo starts anew after a Save As that made channels.
+
+**Asked, waiting**: how a complex computed channel is kept (one channel with its formula in the `.set`, or two channels R and X);
+Ctrl+S (today Save As; recommended: Ctrl+S is Save, Ctrl+Shift+S is Save As); samples with decimals in an ASCII file
+([#571](https://github.com/dmytrobsp/fastview-rea/issues/571)); the faults of the merge that Save As would inherit
+([#576](https://github.com/dmytrobsp/fastview-rea/issues/576), [#577](https://github.com/dmytrobsp/fastview-rea/issues/577),
+[#578](https://github.com/dmytrobsp/fastview-rea/issues/578)).
+
+1. A pasted record that begins before the own one or ends after it: the record is made longer, as «Об'єднати» does. The own
+   samples stay; the added time is marked missing (0 at revision 1991); the start time moves with the first sample.
+2. «Лише параметри» in the question at closing: the close goes on.
+3. The settings of a closed or empty diagram are left out of the file and stay in the tab. Open: its pane is shown, also behind
+   another tab, hidden at the edge or outside. Empty: no channel and no pair drawn. A channel's own marks "on the vector /
+   circle / frequency diagram" belong to the channel and are always written.
+4. The proposed name is `rec_new` (`rec_new_2`, …) whenever the new record differs from the original; it replaces `rec_merged`.
+5. The typed comment is in the `.set`. Save never writes the `.hdr`: a paste's summary of two records must not replace the
+   original's comment. Save As writes the new record's `.hdr`: the record's comment, else the summary.
+6. The own channels are the same value for value; byte for byte only for files CASTOR wrote.
+7. A renamed channel ([#579](https://github.com/dmytrobsp/fastview-rea/issues/579)): in a new oscillogram its new name goes
+   into the `.cfg`, for other programs should see the name the user gave, and everything in the `.set` that names it follows. The
+   builder's other way (the old name in the file, the new one as an alias) stays right for Save.
+8. After Save As the new file is the document's original.
+9. The complex key is written only when the channel's complex series differs from the phasor of its samples by more than rounding.
+   It is evaluated once, at opening, on the new record, and kept with the channel; the vector diagram and other formulas read the
+   same series.
+10. «Лише параметри» after a merge: every merged channel keeps its origin; marks go onto the original's samples by time, those outside
+    it are left out; no rate and no frequency vectors of the merged grid; formulas over a foreign channel are left out.
+11. Limits and level marks of a computed channel are converted when its unit has a prefix. Scale: ±32767 for BINARY, the whole range
+    of BINARY32, `a` = 1 for FLOAT32, ±99998 for ASCII; a constant channel has `a` = 1 and `b` = its value.
+12. A name made unique changes everywhere it is used, in one pass, the one «Канали» uses.
+13. The tab really reads the written file back, and the view is carried over (zoom, visors, panes, tab group, colour). When the
+    reading fails the old document stays, with an error. The question before a large record is not asked again.
+14. The `.set` and `.hdr` are written together with the record, all or none.
+15. A paste marks the document modified.
+16. Gaps of the `.set` to close: primary / secondary values, the channel of the frequency correction, the visors, the lanes
+    combined into one. The scroll position, a second diagram's options, print ticks and the tab's colour are the window's.
