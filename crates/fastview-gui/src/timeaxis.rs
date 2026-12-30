@@ -69,6 +69,14 @@ pub enum AxisPlace {
     Discrete { before: usize, order: i32 },
 }
 
+/// Where a vertical visor was last ([`Doc::visor_last`]): when it was hidden, or as a settings file read since had it;
+/// `None` before either. `hidden` counts how many times it was hidden, by which a newer place is told from an older one.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct VisorPlace {
+    pub at: Option<usize>,
+    pub hidden: u32,
+}
+
 /// An added time axis.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TimeAxis {
@@ -243,19 +251,29 @@ impl Doc {
 
     /// Where visor `k` is, or while it is not shown, was last ([`Doc::visor_last`]): what an axis with that zero counts from.
     fn visor_place(&self, k: usize) -> usize {
-        if self.v_shown[k] { self.cursor(k) } else { self.visor_last[k].unwrap_or(self.cursor(k)) }
+        if self.v_shown[k] { self.cursor(k) } else { self.visor_last[k].at.unwrap_or(self.cursor(k)) }
     }
 
     /// Visor `k` is about to be hidden: its place is kept for the axes that count from it.
     pub(crate) fn keep_visor_place(&mut self, k: usize) {
-        self.visor_last[k] = Some(self.cursor(k));
+        self.visor_last[k] = VisorPlace { at: Some(self.cursor(k)), hidden: self.visor_last[k].hidden + 1 };
     }
 
-    /// The place of a visor of zero `zero` as the settings have it: taken when this document has none for that visor.
+    /// The place of the visor of zero `zero` in the settings being read: a visor that is not shown takes it, wherever it was.
     pub(crate) fn visor_place_read(&mut self, zero: AxisZero, sample: usize) {
         if let AxisZero::Visor(k) = zero {
             if !self.v_shown[k] {
-                self.visor_last[k].get_or_insert(sample);
+                self.visor_last[k].at = Some(sample);
+            }
+        }
+    }
+
+    /// The visors' places of the other side of a settings load, for its undo or redo; a visor hidden since that side was
+    /// left has a newer place, which stays.
+    pub(crate) fn put_visor_places(&mut self, side: [VisorPlace; 3]) {
+        for (now, then) in self.visor_last.iter_mut().zip(side) {
+            if now.hidden == then.hidden {
+                *now = then;
             }
         }
     }
@@ -272,11 +290,6 @@ impl Doc {
     pub fn set_axis_zero(&mut self, id: u32, zero: AxisZero) {
         if let Some(a) = self.axis_mut(id) {
             a.zero = zero;
-        }
-        // From now on this visor has a place of its own here, whatever settings are loaded.
-        if let AxisZero::Visor(k) = zero {
-            let at = self.visor_place(k);
-            self.visor_last[k].get_or_insert(at);
         }
     }
 

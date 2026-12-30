@@ -985,9 +985,9 @@ pub struct Doc {
     /// The added time axes (`crate::timeaxis`), and the id the next one gets.
     pub axes: Vec<crate::timeaxis::TimeAxis>,
     pub next_axis: u32,
-    /// Where each vertical visor was when it was last hidden, for the axes that count from it (`None`: this document has no
-    /// place for it yet). The settings give it when they are read; no undo takes it back, as it is the visor's.
-    pub visor_last: [Option<usize>; 3],
+    /// Where each vertical visor was last, for the axes that count from it while it is not shown. No record step takes it
+    /// back, as it is the visor's; a settings load, which may bring another place, does.
+    pub visor_last: [crate::timeaxis::VisorPlace; 3],
     pub comments: Vec<Comment>,
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
@@ -1202,7 +1202,7 @@ impl Doc {
             rx_pairs: Vec::new(),
             axes: Vec::new(),
             next_axis: 1,
-            visor_last: [None; 3],
+            visor_last: Default::default(),
             comments: Vec::new(),
             comment_hot: None,
             tab_color: None,

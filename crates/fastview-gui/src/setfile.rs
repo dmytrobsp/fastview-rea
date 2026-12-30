@@ -1849,6 +1849,7 @@ pub struct SettingsSnapshot {
     rx_pairs: Vec<crate::diagram::ChanPair>,
     codepage: Encoding,
     cp_raw: Option<i32>,
+    visors: [crate::timeaxis::VisorPlace; 3],
 }
 
 impl Doc {
@@ -1867,6 +1868,7 @@ impl Doc {
             rx_pairs: self.rx_pairs.clone(),
             codepage: self.codepage,
             cp_raw: self.cp_raw,
+            visors: self.visor_last,
         }
     }
 }
@@ -1982,6 +1984,7 @@ impl App {
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
         (d.dif_pairs, d.rx_pairs) = (s.dif_pairs, s.rx_pairs);
+        d.put_visor_places(s.visors);
         d.drop_bar_position();
         d.set.modified = true;
         self.setfile.sync = None;
@@ -3382,8 +3385,74 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The undo of a settings load brings back an axis that counts from a visor where that visor was last shown; the
-    /// samples in the loaded file do not move the visor's place this document has.
+    /// #357: a loaded settings file gives a hidden visor its place, wherever the visor was in this document: opened with a
+    /// file of its own, never placed, hidden elsewhere; a shown one keeps its own. The undo puts the place from before the
+    /// load back and the redo the file's, but neither one that the visor has got since by being shown and hidden.
+    #[test]
+    fn a_loaded_settings_file_gives_a_hidden_visor_its_place() {
+        let dir = temp_dir("time_axes_file");
+        let cfg = write_record(&dir);
+        let write = |name: &str, sample: usize| {
+            let xml = format!("<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"a\" Zero=\"3\" Sample=\"{sample}\"/></category></category></settings>");
+            let p = dir.join(name);
+            std::fs::write(&p, fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+            p
+        };
+        let file = write("loaded.set", 20);
+        let at = |app: &App| {
+            let d = &app.docs[0];
+            (d.axis_origin(&d.axes[0]).unwrap().sample, d.axis_at(&d.axes[0]))
+        };
+        let hide_at = |d: &mut Doc, sample: usize| {
+            d.toggle_vizir(1, 1000.0, 100.0);
+            d.aux_cursor = sample;
+            d.toggle_vizir(1, 1000.0, 100.0);
+            assert!(!d.v_shown[1]);
+        };
+        let mut failed = Vec::new();
+        for (case, own) in [("its own file", 7), ("never placed", 0), ("hidden elsewhere", 50)] {
+            let _ = std::fs::remove_file(dir.join("rec.set"));
+            if case == "its own file" {
+                write("rec.set", own);
+            }
+            let mut app = App::new();
+            assert_eq!(open(&mut app, &cfg), 0);
+            let d = &mut app.docs[0];
+            if case == "hidden elsewhere" {
+                hide_at(d, own);
+            }
+            if d.axes.is_empty() {
+                d.add_axis("own", TimeUnit::Milli, AxisZero::Visor(1), false);
+            }
+            let mut seen = vec![at(&app)];
+            app.load_settings_from(0, &file);
+            seen.push(at(&app));
+            for back in [true, false, true] {
+                if back { app.undo() } else { app.redo() }
+                seen.push(at(&app));
+            }
+            // Shown and hidden since: its place stays over the redo and the undo.
+            hide_at(&mut app.docs[0], 33);
+            app.redo();
+            seen.push(at(&app));
+            app.undo();
+            seen.push(at(&app));
+            let want: Vec<(f64, usize)> = [own, 20, own, 20, own, 33, 33].map(|s| (s as f64, s)).to_vec();
+            if seen != want {
+                failed.push((case, seen));
+            }
+        }
+        let mut app = App::new();
+        open(&mut app, &cfg);
+        (app.docs[0].aux_cursor, app.docs[0].v_shown[1]) = (50, true);
+        app.load_settings_from(0, &file);
+        assert_eq!(at(&app).1, 50, "a shown visor's own place");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// The undo of a settings load brings back an axis that counts from a visor where that visor was last shown: shown at
+    /// the load and hidden after it, or hidden before the load, which then gave it the file's place.
     #[test]
     fn an_undone_settings_load_leaves_an_axis_at_its_visors_last_place() {
         let dir = temp_dir("time_axes_visor");
