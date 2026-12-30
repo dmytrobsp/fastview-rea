@@ -245,26 +245,6 @@ impl Doc {
     }
 }
 
-/// The complex values `z` of a channel at the times `was` as they are at the times `now`, where the first of `was` is
-/// `earlier` seconds after the first of `now`: on the line between two samples, nothing outside of them.
-pub fn at_times(z: &[Complex64], was: &[f64], earlier: f64, now: &[f64]) -> Vec<Complex64> {
-    let (Some(first), Some(start)) = (was.first(), now.first()) else { return vec![Complex64::default(); now.len()] };
-    // The same instant to within the rounding of the times.
-    let step = if was.len() > 1 { (was[was.len() - 1] - first) / (was.len() - 1) as f64 } else { 0.0 };
-    let near = 1e-6 * step;
-    now.iter()
-        .map(|t| {
-            let t = t - start - earlier + first;
-            let after = was.partition_point(|w| *w < t - near);
-            match (after.checked_sub(1), was.get(after)) {
-                (_, Some(w)) if (w - t).abs() <= near => z[after],
-                (Some(b), Some(w)) => z[b] + (z[after] - z[b]) * ((t - was[b]) / (w - was[b])),
-                _ => Complex64::default(),
-            }
-        })
-        .collect()
-}
-
 fn trim(name: &str) -> String {
     name.trim_end_matches(' ').to_string()
 }

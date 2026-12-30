@@ -518,7 +518,7 @@ fn an_inline_edit_is_settled_when_its_record_is_switched_away_or_closed() {
             }
             let own = w.app.docs[a].osc.analog[0].id.clone();
             if level {
-                w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+                w.app.docs[a].comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
                 w.app.docs[a].comment_hot = Some(0);
                 w.app.drags.level_doc = Some(w.app.docs[a].serial);
                 w.app.drags.level_seen = u64::MAX;
@@ -579,7 +579,7 @@ fn a_level_edit_acts_only_in_its_own_groups_document() {
         w.app.active = Some(a);
         w.app.touch_front();
         for d in w.app.docs.iter_mut() {
-            d.comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comments.push(comments::Comment { kind: comments::CommentKind::Level { chan: app::ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
             d.comment_hot = Some(0);
             d.set.modified = false;
         }

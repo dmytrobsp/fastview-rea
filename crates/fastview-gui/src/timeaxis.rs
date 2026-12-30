@@ -254,6 +254,11 @@ impl Doc {
         if self.v_shown[k] { self.cursor(k) } else { self.visor_last[k].at.unwrap_or(self.cursor(k)) }
     }
 
+    /// Visor `k` was never shown and stands at the first sample: it has no place of its own yet.
+    pub(crate) fn visor_unplaced(&self, k: usize) -> bool {
+        !self.v_shown[k] && self.visor_last[k].hidden == 0 && self.cursor(k) == 0
+    }
+
     /// Visor `k` is about to be hidden: its place is kept for the axes that count from it.
     pub(crate) fn keep_visor_place(&mut self, k: usize) {
         self.visor_last[k] = VisorPlace { at: Some(self.cursor(k)), hidden: self.visor_last[k].hidden + 1 };
