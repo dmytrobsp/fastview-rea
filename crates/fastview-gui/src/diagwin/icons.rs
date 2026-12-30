@@ -116,6 +116,11 @@ pub(crate) fn values(p: &egui::Painter, r: Rect, c: Color32) {
     p.text(r.center(), egui::Align2::CENTER_CENTER, "12", egui::FontId::monospace(crate::dpi::font(13.5)), c);
 }
 
+/// The frequency diagram's «Значення»: a percent sign.
+pub(crate) fn percent(p: &egui::Painter, r: Rect, c: Color32) {
+    p.text(r.center(), egui::Align2::CENTER_CENTER, "%", egui::FontId::monospace(crate::dpi::font(13.5)), c);
+}
+
 /// «Назви»: an arrow with a letter at its tip.
 pub(crate) fn names(p: &egui::Painter, r: Rect, c: Color32) {
     p.line_segment([at(r, 1.5, 14.5), at(r, 5.5, 10.5)], pen(1.4, c));

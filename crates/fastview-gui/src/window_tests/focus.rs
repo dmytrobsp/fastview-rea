@@ -230,7 +230,7 @@ fn closing_a_pane_with_its_caption_button_returns_the_focus_to_the_view() {
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
     w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
-    let at = close_button(&w, PaneId::FREQUENCY, canvas.top());
+    let at = close_button(&w, PaneId::FREQUENCY, w.under_caption(PaneId::FREQUENCY).top());
     w.press(egui::PointerButton::Primary, at, at);
     assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the caption button closed the pane");
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
@@ -263,7 +263,7 @@ fn closing_a_pane_by_the_menu_or_the_ribbon_after_a_caption_press_returns_the_fo
     use app::{Command, CopyFocus, Pane};
     use egui::PointerButton::{Primary, Secondary};
     let caption = |w: &Win| {
-        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+        let canvas = w.under_caption(PaneId::FREQUENCY);
         Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0)
     };
     // The pane menu's last entry, «Сховати».

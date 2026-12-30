@@ -4,8 +4,6 @@
 //! by unit, the frequency diagram's context menu and the vector / frequency layout rules.
 //! Painting lives in `diagram_ui.rs`.
 
-use crate::i18n::tr;
-use crate::popmenu::{Entry, Mark, MenuImage};
 pub(crate) use crate::raster::{region_runs, scanline_spans};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
@@ -728,49 +726,39 @@ pub enum DiagCmd {
     DirectionOnly,
     /// «Назви»: the channels' names at the arrows' tips, at visor В1 on a plane.
     ShowNames,
-    /// «Налаштування» (frequency): the frequency settings dialog (`FreqDialog`).
-    FreqSettings,
+    /// The frequency diagram's «Значення», «Періодів» and «Гармонік».
+    FreqValues(FreqValues),
+    FreqPeriods(usize),
+    FreqHarmonics(usize),
     /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
     Visor(crate::diaginst::VisorChoice),
 }
 
-/// A channel as a diagram menu lists it: index (analog, then computed),
-/// name, the diagram flag.
-#[derive(Debug, Clone)]
-pub struct MenuChan {
-    pub idx: usize,
-    pub name: String,
-    pub on: bool,
+/// What the bars of the frequency diagram read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreqValues {
+    Absolute,
+    /// Percent of the fundamental, of the RMS.
+    OfH1,
+    OfRms,
 }
 
-/// Insert `e` at `pos` like `InsertMenu(MF_BYPOSITION)`: past the end appends.
-fn insert_at(list: &mut Vec<Entry<DiagCmd>>, pos: usize, e: Entry<DiagCmd>) {
-    let p = pos.min(list.len());
-    list.insert(p, e);
-}
-
-fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
-    Entry::item(label, true, Mark::Check(on), cmd)
-}
-
-/// The frequency menu's «Канали» submenu: «Показати всі», «Приховати всі», ─ and the
-/// listed channels inserted at position `3 + i`, after the separator
-/// (a skipped channel leaves no hole).
-pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
-        Entry::Sep,
-    ];
-    for c in chans {
-        insert_at(&mut m, c.idx + 3, check(c.name.clone(), c.on, DiagCmd::ToggleChan(c.idx)));
+impl FreqValues {
+    pub fn of(o: &crate::diaginst::DiagOpts) -> FreqValues {
+        match (o.freq_percent, o.freq_use_rms) {
+            (false, _) => FreqValues::Absolute,
+            (true, false) => FreqValues::OfH1,
+            (true, true) => FreqValues::OfRms,
+        }
     }
-    m
-}
 
-/// The frequency diagram's menu.
-pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
-    vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
+    /// Chosen in `o`. The norm of the percents stays through absolute values: the table of harmonics has both.
+    pub fn set(self, o: &mut crate::diaginst::DiagOpts) {
+        o.freq_percent = self != FreqValues::Absolute;
+        if o.freq_percent {
+            o.freq_use_rms = self == FreqValues::OfRms;
+        }
+    }
 }
 
 /// The frequency diagram's geometry in device pixels for the

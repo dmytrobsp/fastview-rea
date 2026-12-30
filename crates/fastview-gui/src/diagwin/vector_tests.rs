@@ -1,34 +1,26 @@
 //! The vector diagram's window driven: docked in the main window, and in an outside window's pass.
 
+use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{Command, CopyFocus};
-use crate::diagram_ui::MenuKind;
 use crate::docking::{Edge, Spot};
-use super::super::rig::Rig;
 use crate::popmenu::area_id;
-use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Frame, Harness};
+use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Harness};
 use eframe::egui::{Event, PointerButton};
 
 const P: PaneId = PaneId::VECTOR;
 
 /// A window of its own, `size` large, with that many currents and voltages.
 fn window(size: Vec2, i: usize, u: usize) -> Rig {
-    rig(phasor_app(&phasor_chans(i, u)), size, true)
+    rig(phasor_app(&phasor_chans(i, u)), P, size, true)
 }
 
 /// Docked at the right edge.
 fn docked(size: Vec2, i: usize, u: usize) -> Rig {
     let mut app = phasor_app(&phasor_chans(i, u));
     app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
-    rig(app, size, false)
+    rig(app, P, size, false)
 }
-
-fn rig(app: App, size: Vec2, outside: bool) -> Rig {
-    Rig::new(app, P, size, outside)
-}
-
-const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
-const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
 
 /// Every command of the context menu that was: from the toolbar, in a window and in a docked pane, by the pointer alone.
 #[test]
@@ -172,7 +164,7 @@ fn the_list_of_a_pane_at_the_bottom_leaves_its_button_free() {
 #[test]
 fn a_list_goes_with_its_toolbar() {
     let mut r = window(OWN, 3, 3);
-    r.app.open_diag_menu(P, MenuKind::List(ListId::Channels), Pos2::ZERO);
+    r.app.open_diag_menu(P, ListId::Channels, Pos2::ZERO);
     r.idle(2);
     assert_eq!(r.open(), Some(ListId::Channels));
     let ctx = r.ctx.clone();
@@ -183,7 +175,7 @@ fn a_list_goes_with_its_toolbar() {
 /// Without a record every button is disabled and nothing is drawn below.
 #[test]
 fn without_a_record_the_toolbar_is_disabled() {
-    let mut r = rig(App::new(), OWN, true);
+    let mut r = rig(App::new(), P, OWN, true);
     let bar = r.app.insts[P].toolbar.unwrap();
     let before = r.app.opts(P).clone();
     for x in (20..800).step_by(30) {
@@ -237,7 +229,7 @@ fn long_names_are_cut_and_whole_in_the_tooltip() {
     for own in [true, false] {
         let mut app = phasor_app(&chans);
         app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        let mut r = rig(app, if own { OWN } else { PANE }, own);
+        let mut r = rig(app, P, if own { OWN } else { PANE }, own);
         let diagram = r.app.geo.pane_canvas[0].1;
         let cut: Vec<(String, Rect)> = r.texts().into_iter().filter(|(t, _)| t.starts_with("Струм фази") && t.ends_with('…')).collect();
         assert_eq!(cut.len(), 6, "three rows and three arrows: {cut:?}");
@@ -326,22 +318,6 @@ fn the_circles_values_never_touch() {
     assert!(labelled(&[5.0, 5.0, 5.0, 28.0], 5.0).is_empty());
 }
 
-/// The numbers fit their fixed column whatever they are.
-#[test]
-fn a_magnitude_fits_its_column() {
-    let _g = crate::i18n::isolate();
-    for unit in ["A", "V", "nom", ""] {
-        let shown = fvb_core::units::Shown::file(unit, false);
-        for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
-            let t = value_text(v, &shown);
-            let p = Phasor::sample(unit, v);
-            let widest = widest_value(&[&p]);
-            assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
-        }
-    }
-    assert_eq!((value_text(3.84, &"A".into()), value_text(100.351, &"V".into()), value_text(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
-}
-
 /// A press on the diagram gives it the copy focus; on the toolbar or a table, its pane.
 #[test]
 fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {
@@ -361,14 +337,6 @@ fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {
     assert!(content.height() > diagram.height() + 50.0);
     let c = w.app.diagram_picture(P).expect("the picture");
     assert_eq!((c.w, c.h), (content.width().round() as usize, content.height().round() as usize));
-}
-
-struct Whole;
-
-impl Frame for Whole {
-    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
-        app.frame_ui(ctx);
-    }
 }
 
 /// The demo record, nothing saved with it: the values and the names show as it opens.

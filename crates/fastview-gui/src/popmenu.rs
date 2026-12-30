@@ -12,34 +12,6 @@ pub enum Mark {
     None,
     Check(bool),
     Radio(bool),
-    /// An item's image in the column (the toolbar image of its command).
-    Image(MenuImage),
-}
-
-/// Our drawings of the menu images (16 × 16, blue).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum MenuImage {
-    /// «Показати всі»: the eye with a «+».
-    EyePlus,
-    /// «Приховати всі»: the eye with a «−».
-    EyeMinus,
-}
-
-/// Paint `img` into its 16 px square: an `accent` eye (outline and pupil) in its upper half, the «+» / «−» at its
-/// lower left, flat.
-fn paint_image(p: &egui::Painter, r: Rect, img: MenuImage) {
-    // Stretched with the menus' images at > 100 %.
-    let side = crate::dpi::img(16.0);
-    let k = side / 16.0;
-    let r = Rect::from_min_size(r.min.round(), Vec2::splat(side));
-    let ink = Stroke::new(1.0f32, crate::theme::ACCENT);
-    p.add(egui::Shape::ellipse_stroke(Pos2::new(r.left() + 9.0 * k, r.top() + 6.5 * k), Vec2::new(5.5, 2.5) * k, ink));
-    p.rect_filled(Rect::from_min_size(Pos2::new(r.left() + 8.0 * k, r.top() + 5.0 * k), Vec2::splat(2.0 * k)), 0.0, crate::theme::ACCENT);
-    let (y, x0, x1) = (r.bottom() - crate::dpi::half(3.5), r.left() + 1.0, r.left() + 6.0 * k);
-    p.hline(x0..=x1, y, ink);
-    if img == MenuImage::EyePlus {
-        p.vline(r.left() + crate::dpi::half(3.5), y - 2.5 * k..=y + 2.5 * k, ink);
-    }
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -481,13 +453,7 @@ fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], open: &mut Option<us
                 }
             }
             Entry::Item { label, enabled, check, cmd } => {
-                let r = match check {
-                    Mark::Image(img) => {
-                        let img = *img;
-                        mark_item_icon(ui, label, None, *enabled, None, hot == Some(i), Some(&move |p: &egui::Painter, r: Rect, _| paint_image(p, r, img)))
-                    }
-                    _ => mark_item_hot(ui, label, *enabled, glyph(*check), hot == Some(i)),
-                };
+                let r = mark_item_hot(ui, label, *enabled, glyph(*check), hot == Some(i));
                 if root && r.hovered() {
                     *open = None;
                 }

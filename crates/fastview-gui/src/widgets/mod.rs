@@ -8,6 +8,7 @@ pub(crate) mod dialog;
 mod dialog_tests;
 pub(crate) mod face;
 pub(crate) mod input;
+pub(crate) mod numfield;
 pub(crate) mod property_grid;
 pub(crate) mod scrollbar;
 pub(crate) mod slimbar;

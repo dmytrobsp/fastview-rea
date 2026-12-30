@@ -1,18 +1,16 @@
 //! The circle and the differential diagram's window driven: in an outside window's pass, and docked.
 
-use super::super::rig::Rig;
+use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{Command, CopyFocus, Doc};
 use crate::diagram::{ChanPair, Fit, PlaneView};
 use crate::diagram_ui::PlaneExtents;
 use crate::docking::{Edge, Spot};
-use crate::testkit::{demo_app, event, plane_app, Frame, Harness, PlaneChans};
+use crate::testkit::{demo_app, event, plane_app, Harness, PlaneChans};
 use eframe::egui::{Event, Modifiers, PointerButton};
 
 const CIRCLE: PaneId = PaneId::CIRCLE;
 const DIFF: PaneId = PaneId::DIFFERENTIAL;
-const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
-const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
 
 fn chans(ohms: usize, powers: usize, pairs: usize) -> PlaneChans {
     PlaneChans { ohms, powers, pairs }
@@ -27,14 +25,14 @@ fn with_block(mut app: App, p: PaneId) -> App {
 
 /// A window of its own.
 fn window(p: PaneId, n: PlaneChans) -> Rig {
-    Rig::new(with_block(plane_app(n), p), p, OWN, true)
+    rig(with_block(plane_app(n), p), p, OWN, true)
 }
 
 /// Docked at the right edge.
 fn docked(p: PaneId, n: PlaneChans, size: Vec2) -> Rig {
     let mut app = with_block(plane_app(n), p);
     app.dock.docks[p].spot = Spot::Edge { edge: Edge::Right, outer: true };
-    Rig::new(app, p, size, false)
+    rig(app, p, size, false)
 }
 
 impl Rig {
@@ -59,7 +57,7 @@ impl Rig {
     }
 
     fn view(&self) -> PlaneView {
-        self.app.insts[self.own.p].view
+        self.app.insts[self.own.pane].view
     }
 
     fn list_row(&mut self, button: &str, row: &str) {
@@ -575,7 +573,7 @@ fn the_sliders_move_a_zoomed_plane() {
 fn without_a_record_the_plane_stays() {
     let _g = crate::i18n::isolate();
     for p in [CIRCLE, DIFF] {
-        let mut r = Rig::new(with_block(App::new(), p), p, OWN, true);
+        let mut r = rig(with_block(App::new(), p), p, OWN, true);
         let bar = r.app.insts[p].toolbar.unwrap();
         let of = |r: &Rig| {
             let o = r.app.opts(p).clone();
@@ -603,12 +601,6 @@ fn without_a_record_the_plane_stays() {
 /// diagram), on the characteristics their grid.
 #[test]
 fn a_press_gives_the_focus_to_what_it_is_on() {
-    struct Whole;
-    impl Frame for Whole {
-        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
-            app.frame_ui(ctx);
-        }
-    }
     let mut app = with_block(plane_app(chans(3, 0, 0)), CIRCLE);
     app.diag.chars_shown = true;
     app.dock.docks[PaneId::VECTOR].extent = Some(660.0);
@@ -644,7 +636,7 @@ fn every_size_is_painted() {
         crate::dpi::set(dpi);
         let k = crate::dpi::k();
         for p in [CIRCLE, DIFF] {
-            let mut r = Rig::new(with_block(plane_app(chans(6, 6, 6)), p), p, OWN * k, true);
+            let mut r = rig(with_block(plane_app(chans(6, 6, 6)), p), p, OWN * k, true);
             for (edge, own) in [(Edge::Right, true), (Edge::Right, false), (Edge::Bottom, false)] {
                 r.app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
                 r.own.outside = own;

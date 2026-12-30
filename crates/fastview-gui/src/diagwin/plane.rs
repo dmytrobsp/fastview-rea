@@ -397,7 +397,7 @@ fn values_table(loci: &[Locus], scales: [bool; 2], diff: bool, readout: u8) -> T
         [false, true] => power.to_string(),
         _ => ohm.to_string(),
     };
-    let col = |head: String, widest: String| Col { head, widest };
+    let col = |head: String, widest: String| Col { head, widest, muted: false };
     let cols = match readout {
         0 => Vec::new(),
         _ if diff => ["diag-axis-diff", "diag-axis-restraint"].map(|k| col(tr(k), widest("99.999"))).to_vec(),
@@ -405,7 +405,7 @@ fn values_table(loci: &[Locus], scales: [bool; 2], diff: bool, readout: u8) -> T
         _ => vec![col(of("Z", "S"), widest("999.999")), col("φ".into(), "-180.00°".into())],
     };
     let rows = loci.iter().map(|l| Row { sample: Sample::Line(l.color), name: l.label.clone(), cells: cells(l, readout) }).collect();
-    Table { key: "v", title: tr("dw-values"), scale: String::new(), cols, rows }
+    Table { key: "v", title: tr("dw-values"), of: None, scale: String::new(), cols, rows, numbered: false }
 }
 
 impl App {

@@ -75,7 +75,7 @@ impl App {
 
     /// The documents of `serials` saved one after another; then the list is
     /// refilled and the active one selected.
-    fn save_serials_then(&mut self, ctx: &egui::Context, mut serials: Vec<u64>) {
+    pub(crate) fn save_serials_then(&mut self, ctx: &egui::Context, mut serials: Vec<u64>) {
         while !serials.is_empty() {
             let s = serials.remove(0);
             let Some(i) = self.doc_by_serial(s) else { continue };

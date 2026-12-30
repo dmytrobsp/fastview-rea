@@ -51,17 +51,35 @@ pub fn phasor_chans(currents: usize, voltages: usize) -> Vec<PhasorChan> {
 /// The application with a synthetic record of `chans` as its only document, `phasors`: a second of sines at 50 Hz and
 /// 1000 samples a second; every channel on the vector diagram, the first visor in the middle.
 pub fn phasor_app(chans: &[PhasorChan]) -> App {
+    wave_app(chans, 50, &[])
+}
+
+/// The harmonics of [`spectrum_app`], in parts of the fundamental: 0 (the mean), then the 2nd to the 10th.
+pub const HARMONICS: [f64; 10] = [0.124, 0.184, 0.092, 0.051, 0.038, 0.019, 0.014, 0.008, 0.006, 0.004];
+
+/// [`phasor_app`] of the network frequency `hz` (1200 samples a second at 60 Hz), its waves with [`HARMONICS`], less of them
+/// in each further channel; all of them on the frequency diagram.
+pub fn spectrum_app(chans: &[PhasorChan], hz: usize) -> App {
+    let mut app = wave_app(chans, hz, &HARMONICS);
+    app.docs[0].chans.iter_mut().for_each(|c| c.on_freq = true);
+    app
+}
+
+/// 1000 samples, 20 a period of `hz`.
+fn wave_app(chans: &[PhasorChan], hz: usize, harmonics: &[f64]) -> App {
     const N: usize = 1000;
     let mut cfg = format!("Synthetic station,1,1999\r\n{0},{0}A,0D\r\n", chans.len());
     for (k, (name, unit, ..)) in chans.iter().enumerate() {
         cfg += &format!("{},{name},,,{unit},0.001,0,0,-9999999,9999999,1,1,S\r\n", k + 1);
     }
-    cfg += &format!("50\r\n1\r\n1000,{N}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n");
+    cfg += &format!("{hz}\r\n1\r\n{},{N}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n", 20 * hz);
     let mut dat = String::new();
     for n in 0..N {
-        dat += &format!("{},{}", n + 1, n * 1000);
-        for (_, _, rms, deg) in chans {
-            let v = rms * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * 0.05 * n as f64 + deg.to_radians()).cos();
+        dat += &format!("{},{}", n + 1, n * 50_000 / hz);
+        for (k, (_, _, rms, deg)) in chans.iter().enumerate() {
+            let at = std::f64::consts::TAU * 0.05 * n as f64 + deg.to_radians();
+            let more: f64 = harmonics.iter().enumerate().map(|(h, part)| part / (1.0 + 0.3 * k as f64) * if h == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { ((h + 1) as f64 * at).cos() }).sum();
+            let v = rms * std::f64::consts::SQRT_2 * (at.cos() + more);
             dat += &format!(",{}", (v * 1000.0).round() as i64);
         }
         dat += "\r\n";

@@ -24,7 +24,7 @@ fn shapes_at(pane: Pane, dpi: u32, setup: impl FnOnce(&mut App)) -> Vec<ClippedS
             .run(raw, |ctx| {
                 egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane {
                     Pane::Vector => app.vector_page(ui, PaneId::VECTOR),
-                    Pane::Frequency => app.frequency_ui(ui, PaneId::FREQUENCY),
+                    Pane::Frequency => app.frequency_page(ui, PaneId::FREQUENCY),
                     _ => app.plane_page(ui, PaneId::first(pane)),
                 });
             })

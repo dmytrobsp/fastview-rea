@@ -542,11 +542,11 @@ impl App {
         match p.kind {
             Pane::Vector => self.framed_window(ui, p, App::vector_pane),
             Pane::Circle | Pane::Differential => self.framed_window(ui, p, App::plane_pane),
-            Pane::Frequency => self.frequency_window(ui, p),
+            Pane::Frequency => self.framed_window(ui, p, App::frequency_pane),
         }
     }
 
-    /// A diagram's window in the new style in its border, drawn by `pane` ([`App::vector_pane`], [`App::plane_pane`]); an
+    /// A diagram's window in its border, drawn by `pane` ([`App::vector_pane`] and its like); an
     /// outside window has the system's, and a line under its title bar. Channels are dropped anywhere under its toolbar,
     /// but on the differential diagram, which has pairs alone.
     fn framed_window(&mut self, ui: &mut egui::Ui, p: PaneId, pane: fn(&mut App, &mut egui::Ui, PaneId) -> egui::Rect) {
@@ -585,13 +585,6 @@ impl App {
         let splitter = r.with_min_y(grid.bottom());
         ui.painter().rect_filled(splitter, 0.0, crate::theme::WINDOW);
         ui.interact(splitter.with_min_y(splitter.top() - ui.style().interaction.resize_grab_radius_side), id.with("splitter"), egui::Sense::click_and_drag());
-    }
-
-    /// A frequency diagram's window: the diagram alone.
-    fn frequency_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
-        self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-        self.frequency_ui(ui, p);
-        self.pane_drop(ui, ui.max_rect(), p);
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance

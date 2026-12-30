@@ -103,9 +103,34 @@ pub struct DiagramInst {
     pub chans: HashMap<u64, ChanChoice>,
     /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
     pub visor: VisorChoice,
+    /// The frequency diagram's channel whose harmonics its table lists, clicked last.
+    pub chosen: Option<ChosenChart>,
     /// Its own name for the egui state of its content (the property grid's height, scroll, rows; its toolbar), kept
     /// for its life: a diagram whose number changes (#426) keeps its own.
     pub uid: u64,
+}
+
+/// The chart chosen on a frequency diagram.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChosenChart {
+    pub name: String,
+    /// Which one of that name in the record ([`nth_of_name`]), shown or not.
+    pub nth: usize,
+    /// The record (its serial) and the channel in it where it was seen last.
+    pub at: (u64, crate::app::ChanKey),
+}
+
+/// The name of analog-kind channel `key` of `d`, and how many before it have the same: the file's, then the formula ones.
+pub fn nth_of_name(d: &Doc, key: crate::app::ChanKey) -> Option<(&str, usize)> {
+    use crate::app::ChanKey;
+    let at = match key {
+        ChanKey::Analog(i) => i,
+        ChanKey::Computed(j) => d.osc.analog.len() + j,
+        ChanKey::Digital(_) => return None,
+    };
+    let names = || d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.computed.iter().map(|c| c.name.as_str()));
+    let name = names().nth(at)?;
+    Some((name, names().take(at).filter(|n| *n == name).count()))
 }
 
 impl DiagramInst {
@@ -119,7 +144,7 @@ impl DiagramInst {
             Pane::Vector | Pane::Frequency => None,
         };
         let uid = MADE.fetch_add(1, Ordering::Relaxed);
-        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, uid }
+        DiagramInst { opts: DiagOpts::default(), view, geom: None, toolbar: None, content: None, char_view: None, chars, chans: HashMap::new(), visor: VisorChoice::Follow, chosen: None, uid }
     }
 }
 
@@ -486,8 +511,10 @@ impl App {
     /// code page switch, a rename, an undo / redo across one. Every copy's choice of them and the pairs naming them
     /// follow ([`ChanChoice::rename_all`]), and so does every diagram's vector angle reference naming one — unless
     /// another open record has a channel of that old name (the reference is read against the active record, and
-    /// there it still names a channel). The record's own pairs (№1's) are the caller's: the code page switch renames
-    /// them itself, the others through [`App::rename_channels`].
+    /// there it still names a channel). A diagram's chosen chart last seen in this record stays on its channel
+    /// whatever the other records hold; one last seen elsewhere follows as the angle reference does. The record's own
+    /// pairs (№1's) are the caller's: the code page switch renames them itself, the others through
+    /// [`App::rename_channels`].
     pub fn rename_on_diagrams(&mut self, serial: u64, map: &[(String, String)]) {
         let map: Vec<&(String, String)> = map.iter().filter(|(o, n)| o != n).collect();
         if map.is_empty() {
@@ -499,6 +526,16 @@ impl App {
         for i in self.insts.values_mut() {
             if let Some(new) = i.opts.vec_angle_ref.as_deref().filter(|r| !elsewhere.contains(r)).and_then(by_old) {
                 i.opts.vec_angle_ref = Some(new);
+            }
+            if let Some(c) = i.chosen.as_mut() {
+                // The channels have their new names already: the chosen one is found where it was, for another may have
+                // had its name.
+                let new = by_old(&c.name);
+                let there = self.docs.iter().find(|d| d.serial == serial && c.at.0 == serial).and_then(|d| nth_of_name(d, c.at.1));
+                match there.filter(|(n, _)| *n == c.name || new.as_deref() == Some(*n)) {
+                    Some((name, nth)) => (c.name, c.nth) = (name.to_string(), nth),
+                    None => c.name = new.filter(|_| !elsewhere.contains(c.name.as_str())).unwrap_or(std::mem::take(&mut c.name)),
+                }
             }
             if let Some(c) = i.chans.get_mut(&serial) {
                 c.rename_all(&by_old);
@@ -774,7 +811,6 @@ impl App {
         };
         self.diag.menu = self.diag.menu.and_then(|m| Some(crate::diagram_ui::OpenMenu { pane: f(m.pane)?, ..m }));
         self.diag.pair_dlg = self.diag.pair_dlg.take().and_then(|d| Some(crate::diagram_ui::PairDialog { pane: f(d.pane)?, ..d }));
-        self.diag.freq_dlg = self.diag.freq_dlg.take().and_then(|d| Some(crate::diagram_ui::FreqDialog { pane: f(d.pane)?, ..d }));
         self.deferred = std::mem::take(&mut self.deferred).into_iter().filter_map(|(c, at)| c.renumbered(gone).map(|c| (c, at))).collect();
         self.outside.renumber(gone);
         if let Some(pv) = self.print.preview.as_mut() {
@@ -970,7 +1006,7 @@ mod tests {
     }
 
     /// #156: nothing done to a copy marks a record modified or changes its settings: options, list commands, the
-    /// pair and frequency dialogs, an angle reference, a drop, a block; the settings watch writes nothing either.
+    /// pair dialog, the frequency numbers, an angle reference, a drop, a block; the settings watch writes nothing either.
     #[test]
     fn a_copy_never_marks_a_record_modified() {
         let mut app = two_records();
@@ -998,10 +1034,9 @@ mod tests {
             app.ensure_block_state(p);
             app.save_block(p);
         }
-        app.diag_cmd(copies[3], DiagCmd::FreqSettings, Pos2::ZERO);
-        let mut dlg = app.diag.freq_dlg.take().expect("frequency settings dialog");
-        (dlg.percent, dlg.periods) = (false, "2".into());
-        app.apply_freq_dialog(dlg);
+        app.diag_cmd(copies[3], DiagCmd::FreqValues(crate::diagram::FreqValues::Absolute), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqPeriods(2), Pos2::ZERO);
+        app.diag_cmd(copies[3], DiagCmd::FreqHarmonics(7), Pos2::ZERO);
         assert_eq!((app.opts(copies[3]).freq_percent, app.opts(copies[3]).freq_periods), (false, 2), "the copy's own options");
         assert_eq!(app.choice_mut(c).unwrap().rx_pairs.len(), 1, "the copy's own pair");
         frames(&mut app, &ctx, 3);
@@ -1212,7 +1247,7 @@ mod tests {
         assert!(app.panes.visible(c2) && app.geo.pane_canvas.iter().any(|(p, _)| *p == c2));
         // A menu of the closed one goes with it.
         let c3 = app.add_copy(Pane::Circle);
-        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, kind: crate::diagram_ui::MenuKind::Full, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
+        app.diag.menu = Some(crate::diagram_ui::OpenMenu { pane: c3, list: crate::diagwin::ListId::Channels, pm: crate::popmenu::PopMenu::new(2, Pos2::ZERO), button: None });
         app.remove_diagram(c3);
         assert!(app.diag.menu.is_none());
     }

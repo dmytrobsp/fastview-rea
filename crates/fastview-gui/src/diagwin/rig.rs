@@ -1,16 +1,14 @@
-//! The test kit of the diagram windows: one window's content driven alone, its texts, buttons and lists found by what they
-//! say.
+//! The diagram windows driven in tests: a window's content alone, in an outside window's pass or docked where the
+//! application has it, and what a user does there.
 
-use super::ListId;
-use crate::app::{App, Pane, PaneId};
+use super::*;
 use crate::popmenu::area_id;
 use crate::testkit::{event, Frame, Harness};
-use eframe::egui::{self, pos2, Event, PointerButton, Pos2, Rect, Vec2};
+use eframe::egui::{Event, PointerButton};
 
-/// The content of diagram `p`'s window.
+/// One diagram's window alone.
 pub struct Alone {
-    pub p: PaneId,
-    /// In an outside window's pass, else docked where the application has it.
+    pub pane: PaneId,
     pub outside: bool,
 }
 
@@ -18,10 +16,11 @@ impl Frame for Alone {
     fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
         app.geo.pane_canvas.clear();
         app.geo.pane_grid.clear();
-        app.outside.drawing = self.outside.then_some(self.p);
-        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| match self.p.kind {
-            Pane::Vector => app.vector_pane(ui, self.p),
-            _ => app.plane_pane(ui, self.p),
+        app.outside.drawing = self.outside.then_some(self.pane);
+        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| match self.pane.kind {
+            crate::app::Pane::Frequency => app.frequency_pane(ui, self.pane),
+            crate::app::Pane::Vector => app.vector_pane(ui, self.pane),
+            _ => app.plane_pane(ui, self.pane),
         });
         app.diagram_popup(ctx);
         app.outside.drawing = None;
@@ -30,15 +29,28 @@ impl Frame for Alone {
 
 pub type Rig = Harness<Alone>;
 
-impl Rig {
-    /// The window of diagram `p` alone, `size` large: in an outside window's pass, or docked where `app` has it.
-    pub fn new(app: App, p: PaneId, size: Vec2, outside: bool) -> Rig {
-        let mut r = Harness::of(app, size, Alone { p, outside });
-        r.ctx.set_fonts(crate::app_fonts());
-        r.idle(3);
-        r
-    }
+/// The content of a window of its own and of a pane docked at the right, at 100 %.
+pub const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
+pub const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
 
+/// Diagram `pane` of `app`, `size` large: in a window of its own (`outside`), or docked where `app` has it.
+pub fn rig(app: App, pane: PaneId, size: Vec2, outside: bool) -> Rig {
+    let mut r = Harness::of(app, size, Alone { pane, outside });
+    r.ctx.set_fonts(crate::app_fonts());
+    r.idle(3);
+    r
+}
+
+/// The whole main window.
+pub struct Whole;
+
+impl Frame for Whole {
+    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+        app.frame_ui(ctx);
+    }
+}
+
+impl Rig {
     /// The texts painted, each with its rectangle.
     pub fn texts(&mut self) -> Vec<(String, Rect)> {
         self.idle(1);
@@ -60,7 +72,7 @@ impl Rig {
 
     /// The place of the button whose tooltip is titled `title`, found by resting on every place along the toolbar.
     pub fn button(&mut self, title: &str) -> Pos2 {
-        let bar = self.app.insts[self.own.p].toolbar.expect("the toolbar drawn");
+        let bar = self.app.insts[self.own.pane].toolbar.expect("the toolbar drawn");
         let mut y = bar.top() + 20.0;
         while y < bar.bottom() {
             let mut x = bar.left() + 14.0;
@@ -98,13 +110,12 @@ impl Rig {
     }
 
     pub fn open(&self) -> Option<ListId> {
-        self.app.open_list(self.own.p)
+        self.app.open_list(self.own.pane)
     }
 
-    /// The row of the open list with that text.
+    /// The row of the open list with that text (the list is painted over the rest).
     pub fn row(&mut self, text: &str) -> Pos2 {
         let list = self.ctx.memory(|m| m.area_rect(area_id("fv_diag_menu", self.app.diag.serial))).expect("a list open");
-        // The last one painted: the same text may lie under the list.
         self.texts().iter().rev().find(|(t, r)| t == text && list.contains(r.center())).unwrap_or_else(|| panic!("no row «{text}»")).1.center()
     }
 }

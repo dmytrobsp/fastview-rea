@@ -14,21 +14,22 @@
 //! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
 //! the docked arrangement until it is made wider.
 //!
-//! One file per diagram stands on them: `vector`, `plane` (the circle and the differential diagram). A window is built so: `App::diag_host` says where the pane is,
+//! One file per diagram stands on them: `vector`, `frequency`, `plane` (the circle and the differential diagram). A window is built so: `App::diag_host` says where the pane is,
 //! [`arrange`] and the toolbar's height give the [`areas`]; the toolbar's click is an [`Act`], run by `App::bar_act`; a
 //! list is named by a [`ListId`], and its rows are made in `App::diag_list` each time it is drawn, so a tick shows at
-//! once. The open list is `DiagState::menu` (as the context menus of the diagrams that still have one), so what closes a
+//! once. The open list is `DiagState::menu`, so what closes a
 //! menu closes it too. After drawing, `App::diag_frame` tells the rest of the program where the parts are: the channel
 //! drops, the copy focus and the copied picture's size ([`crate::diaginst::DiagramInst::content`]).
 
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
-pub(crate) mod plane;
-pub(crate) mod table;
-pub(crate) mod toolbar;
 #[cfg(test)]
 mod rig;
+pub(crate) mod table;
+pub(crate) mod toolbar;
+mod frequency;
+pub(crate) mod plane;
 mod vector;
 
 use crate::app::{App, CopyFocus, PaneId};
@@ -220,7 +221,7 @@ pub(crate) enum ListId {
     /// The vector diagram's angle reference.
     Angle,
     Visor,
-    /// What the values are: the circle diagram's.
+    /// What the values are: the circle diagram's, the frequency diagram's.
     Values,
 }
 
@@ -262,10 +263,7 @@ impl App {
     /// The list of diagram `p` that is open, if one is.
     pub(crate) fn open_list(&self, p: PaneId) -> Option<ListId> {
         match self.diag.menu {
-            Some(m) if m.pane == p => match m.kind {
-                crate::diagram_ui::MenuKind::List(id) => Some(id),
-                _ => None,
-            },
+            Some(m) if m.pane == p => Some(m.list),
             _ => None,
         }
     }
@@ -286,7 +284,7 @@ impl App {
             // Another press after the click in the same pass closes what the click would open.
             Some((Act::List(_), _)) if !crate::popmenu::click_ends_pass(ctx) => {}
             Some((Act::List(id), r)) => {
-                self.open_diag_menu(p, crate::diagram_ui::MenuKind::List(id), r.left_bottom());
+                self.open_diag_menu(p, id, r.left_bottom());
                 if let Some(m) = self.diag.menu.as_mut() {
                     m.button = Some((r, pass));
                 }

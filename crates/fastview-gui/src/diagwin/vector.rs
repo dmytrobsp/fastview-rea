@@ -56,29 +56,6 @@ fn labelled(widths: &[f32], step: f32) -> Vec<usize> {
     Vec::new()
 }
 
-/// A magnitude in the table: scaled with the SI prefix, five digits at most, so that every one fits the same column.
-fn value_text(v: f64, unit: &fvb_core::units::Shown) -> String {
-    let (x, u) = fvb_core::views::si_scaled(v, unit, &tr);
-    let t = if x.abs() >= 1e5 {
-        format!("{x:.2e}")
-    } else if x.abs() >= 9.9995 {
-        format!("{x:.2}")
-    } else {
-        format!("{x:.3}")
-    };
-    format!("{t} {u}").trim_end().to_string()
-}
-
-/// The widest [`value_text`] of these channels: by their units alone.
-fn widest_value(phasors: &[&Phasor]) -> String {
-    let unit = |p: &&Phasor| {
-        // The longest prefix, where the unit takes one.
-        let (x, u) = fvb_core::views::si_scaled(1e-6, &p.shown, &tr);
-        if x == 1e-6 { format!("99999.99 {u}") } else { format!("999.99 {u}") }
-    };
-    phasors.iter().map(unit).max_by_key(|t| t.chars().count()).unwrap_or_default()
-}
-
 pub(super) fn angle_text(rad: f64, radians: bool) -> String {
     let t = if radians { format!("{:.2}", rad / std::f64::consts::PI) } else { format!("{:.2}", rad.to_degrees()) };
     let t = if t.trim_start_matches(['-', '0', '.']).is_empty() { t.trim_start_matches('-').to_string() } else { t };
@@ -89,17 +66,17 @@ pub(super) fn angle_text(rad: f64, radians: bool) -> String {
 fn table_of(r: &VectorReading, current: bool, values: bool) -> Table {
     let group: Vec<&Phasor> = r.phasors.iter().filter(|p| p.is_current() == current).collect();
     let (key, title, name, scale) = if current { ("i", "dw-currents", "diag-header-imax", tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(r.i_scale).into())])) } else { ("u", "dw-voltages", "diag-header-umax", tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(r.u_scale).into())])) };
-    let cols = if values { vec![Col { head: String::new(), widest: widest_value(&group) }, Col { head: String::new(), widest: "-180.00°".into() }] } else { Vec::new() };
+    let cols = if values { vec![Col { widest: table::widest_value(group.iter().map(|p| &p.shown)), ..Default::default() }, Col { widest: "-180.00°".into(), ..Default::default() }] } else { Vec::new() };
     let rows = group
         .iter()
         .map(|p| Row {
             sample: sample(p.color, current),
             name: p.name.clone(),
             // The cells stay empty until the first visor has been placed.
-            cells: if values && r.placed { vec![value_text(p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
+            cells: if values && r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
         })
         .collect();
-    Table { key, title: tr(title), scale: format!("{} {scale}", tr(name)), cols, rows }
+    Table { key, title: tr(title), of: None, scale: format!("{} {scale}", tr(name)), cols, rows, numbered: false }
 }
 
 /// A channel's sample: an arrow, dashed for a current.
@@ -265,11 +242,8 @@ impl App {
     pub(crate) fn vector_list(&self, p: PaneId, id: ListId) -> droplist::List<DiagCmd> {
         use droplist::{List, Mark, Row};
         match id {
-            ListId::Channels => List {
-                fixed: vec![Row::command(tr("diag-show-all"), DiagCmd::ShowAll(true)), Row::command(tr("diag-hide-all"), DiagCmd::ShowAll(false))],
-                rows: self.diag_chans(p).into_iter().map(|c| Row::channel(c.name, Mark::Check(c.on), sample(c.color, c.current), DiagCmd::ToggleChan(c.idx))).collect(),
-                stay: true,
-            },
+            ListId::Channels => self.channel_list(p, |c| sample(c.color, c.current)),
+            ListId::Values => List { fixed: Vec::new(), rows: Vec::new(), stay: false },
             ListId::Angle => {
                 // The reference in use; one whose channel the record lacks is none.
                 let r = self.vector_reading(p);

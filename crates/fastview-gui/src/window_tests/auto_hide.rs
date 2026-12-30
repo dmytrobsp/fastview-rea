@@ -1027,7 +1027,7 @@ fn auto_hide_from_the_pane_menu_slides_out_at_the_docked_size() {
     w.app.dock.docks[PaneId::FREQUENCY].extent = Some(260.0);
     w.idle(4);
     let docked = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
-    let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+    let f = w.under_caption(PaneId::FREQUENCY);
     let at = Pos2::new(f.left() + 80.0, f.top() - 10.0);
     w.press(egui::PointerButton::Secondary, at, at);
     assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
