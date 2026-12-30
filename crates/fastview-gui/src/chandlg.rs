@@ -1283,6 +1283,10 @@ impl App {
                         };
                         let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
                         let mut right = None;
+                        // The channels the open menu is for.
+                        if st.menu.as_ref().is_some_and(|(_, keys)| keys.contains(&key)) {
+                            ui.painter().rect_filled(cell_inside(rr), 0.0, SEL_BG);
+                        }
                         for c in 0..ncols {
                             let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
                             if c == 0 {
