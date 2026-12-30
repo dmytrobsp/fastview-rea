@@ -4460,10 +4460,10 @@ mod tests {
 
     /// The frequency diagram's period and harmonic caps follow the
     /// record's integer rate and sample count, not a merged channel's own
-    /// window (the demo record, merged, then set to 2450 Hz: «від 1 до 9»
-    /// periods, «від 1 до 24» harmonics) — #104.
+    /// window (the demo record, merged, then set to 2450 Hz: 9 periods,
+    /// 24 harmonics each) — #104.
     #[test]
-    fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
+    fn the_frequency_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
         let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4473,9 +4473,8 @@ mod tests {
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
         assert_eq!(n, 475, "the merged grid");
-        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введіть ціле число від 1 до 9.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введіть ціле число від 1 до 24.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
+        let limits = crate::diagram_ui::FreqLimits::of(n, r, f);
+        assert_eq!((limits.periods, limits.harmonics(1), limits.harmonics(9)), (9, 24, 216));
     }
 
     /// Every reader of a channel's period gives an own rate its window:

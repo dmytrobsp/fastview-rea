@@ -14,7 +14,7 @@
 //! 500 × 500, not at the 1080 × 720 of an outside one ([`first_window`]), which would cover the main window: so it has
 //! the docked arrangement until it is made wider.
 //!
-//! One file per diagram stands on them: `vector`. A window is built so: `App::diag_host` says where the pane is,
+//! One file per diagram stands on them: `vector`, `frequency`. A window is built so: `App::diag_host` says where the pane is,
 //! [`arrange`] and the toolbar's height give the [`areas`]; the toolbar's click is an [`Act`], run by `App::bar_act`; a
 //! list is named by a [`ListId`], and its rows are made in `App::diag_list` each time it is drawn, so a tick shows at
 //! once. The open list is `DiagState::menu` (as the context menus of the diagrams that still have one), so what closes a
@@ -24,8 +24,11 @@
 pub(crate) mod droplist;
 pub(crate) mod icons;
 pub(crate) mod names;
+#[cfg(test)]
+mod rig;
 pub(crate) mod table;
 pub(crate) mod toolbar;
+mod frequency;
 mod vector;
 
 use crate::app::{App, CopyFocus, PaneId};
@@ -160,7 +163,6 @@ pub(crate) enum Sample {
     /// An arrow, dashed for a current: the vector diagram's.
     Arrow { color: Color32, dashed: bool },
     /// A plain line: the planes' and the frequency diagram's.
-    #[allow(dead_code)] // the frequency diagram's and the planes' windows
     Line(Color32),
     /// Visors: a short bar each.
     Visors([Option<Color32>; 2]),
@@ -213,6 +215,8 @@ pub(crate) enum ListId {
     /// The vector diagram's angle reference.
     Angle,
     Visor,
+    /// The frequency diagram's values: absolute, or in percent of a norm.
+    Values,
 }
 
 /// What a toolbar's button does.

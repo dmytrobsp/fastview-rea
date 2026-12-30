@@ -555,26 +555,22 @@ impl App {
     /// Returns where its property grid was right-clicked.
     fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) -> Option<egui::Pos2> {
         match p.kind {
-            Pane::Vector => {
-                self.vector_window(ui, p);
+            Pane::Vector | Pane::Frequency => {
+                self.sheet_window(ui, p);
                 None
             }
             Pane::Circle | Pane::Differential => self.plane_window(ui, p),
-            Pane::Frequency => {
-                self.frequency_window(ui, p);
-                None
-            }
         }
     }
 
-    /// A vector diagram's window ([`App::vector_pane`]) in its border; an outside window has the system's, and a line
-    /// under its title bar.
-    fn vector_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+    /// The window of a vector or a frequency diagram ([`App::vector_pane`], [`App::frequency_pane`]) in its border; an
+    /// outside window has the system's, and a line under its title bar.
+    fn sheet_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
         let outer = ui.available_rect_before_wrap();
         let sides = self.outside.drawing.is_none();
         let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
-        let content = self.vector_pane(&mut child, p);
+        let content = if p.kind == Pane::Frequency { self.frequency_pane(&mut child, p) } else { self.vector_pane(&mut child, p) };
         ui.advance_cursor_after_rect(outer);
         self.pane_drop(ui, content, p);
         window_border(ui, outer, [true, sides, sides, sides]);
@@ -593,13 +589,6 @@ impl App {
             self.pane_drop(ui, window, p);
         }
         grid_menu
-    }
-
-    /// A frequency diagram's window: the diagram alone.
-    fn frequency_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
-        self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-        self.frequency_ui(ui, p);
-        self.pane_drop(ui, ui.max_rect(), p);
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance

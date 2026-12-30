@@ -494,8 +494,7 @@ mod tests {
     }
 
     /// ↓ on a focused radio focuses and clicks the next one of its frame
-    /// (e.g. the frequency settings' «Абсолютні величини» → «У відсотках (нормалізовано)»), not the
-    /// next frame's.
+    /// (e.g. the program settings' UTC → local time), not the next frame's.
     #[test]
     fn an_arrow_checks_the_next_radio_of_its_frame() {
         let ctx = egui::Context::default();
@@ -598,8 +597,8 @@ mod tests {
     }
 
     /// A press on an unchecked radio gives it the focus, which it keeps as
-    /// it gets checked (the frequency settings' «Абсолютні величини» shows the
-    /// focus rect and the edit loses its selection).
+    /// it gets checked (it shows the focus rect and
+    /// the edit loses its selection).
     #[test]
     fn a_press_on_an_unchecked_radio_focuses_it() {
         let ctx = egui::Context::default();
