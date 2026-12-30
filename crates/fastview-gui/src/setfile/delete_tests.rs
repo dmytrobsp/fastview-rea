@@ -809,6 +809,24 @@ fn a_save_after_a_merge_cuts_the_deletions_before_it() {
     }
 }
 
+/// A channel comes back in the primary or secondary values the document shows by then.
+#[test]
+fn a_channel_comes_back_in_the_values_shown_now() {
+    let (mut app, _dir) = opened();
+    delete(&mut app, &["Ub"], true);
+    app.set_primary_values(true);
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| c.primary));
+    app.redo();
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| c.primary));
+    // The first channel tells which the document shows: it can be the one that went.
+    delete(&mut app, &["Ua"], true);
+    app.set_primary_values(false);
+    app.undo();
+    assert!(app.docs[0].chans.iter().all(|c| !c.primary));
+}
+
 /// What named a deleted channel together with another one names that one by the name it has when they come back.
 #[test]
 fn a_channel_renamed_since_is_named_by_its_new_name() {

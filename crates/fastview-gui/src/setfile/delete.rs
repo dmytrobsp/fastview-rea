@@ -50,6 +50,8 @@ struct Removed {
     rows: Vec<(usize, (String, String))>,
     /// What the channels were called then: names in formulas and pairs are told by it when they come back.
     names: Vec<(String, Chan)>,
+    /// Whether the document showed primary values.
+    primary: bool,
     /// The places of the pasted lanes, by the channels they stood before, and of the added time axes.
     lanes: Vec<(u64, Option<ChanKey>)>,
     axes: Vec<(u32, AxisPlace)>,
@@ -364,7 +366,7 @@ impl Doc {
         let computed = of(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None });
         let to = |k: ChanKey| after(dead, k);
         let names = self.comment_names();
-        let called = self.called();
+        let (called, primary) = (self.called(), self.primary_values());
         let on = |k: ChanKey| self.key_resolves(k).then(|| self.chan_of(k));
         let marked: Vec<[Option<Chan>; 2]> = self.comments.iter().map(|c| match c.kind {
             CommentKind::Level { chan, .. } => [on(chan), None],
@@ -473,6 +475,7 @@ impl Doc {
             kept,
             rows,
             names: called,
+            primary,
             lanes,
             axes,
             groups,
@@ -506,8 +509,13 @@ impl Doc {
         let analog: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let digital: Vec<usize> = r.digital.iter().map(|t| t.at).collect();
         let mut computed = Vec::new();
+        let primary = self.primary_values();
+        let switched = !self.chans.is_empty() && primary != r.primary;
         for t in &mut r.analog {
             self.reread(&mut t.raw, &mut t.chan.id);
+            if switched {
+                t.view.primary = primary;
+            }
         }
         for t in &mut r.digital {
             self.reread(&mut t.raw, &mut t.chan.id);
