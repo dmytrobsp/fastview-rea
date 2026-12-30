@@ -283,6 +283,10 @@ fn names_that_collide_or_do_not_fit() {
         d.computed[0].invert = true;
         (d.computed[1].invert, d.computed[1].on_vector) = (true, true);
         d.loose_defs.push(("Later".into(), "Sum*2 + Ia".into()));
+        // The channels last picked on a page of the quick analysis.
+        let page = d.set.tree.section_mut("SymmetricItemsPage");
+        page.child_mut("UA").set_str("channelName", "D1");
+        page.child_mut("UB").set_str("channelName", "Ia");
     }
     app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("D1".into());
     app.track_settings();
@@ -296,7 +300,12 @@ fn names_that_collide_or_do_not_fit() {
         assert!(d.chans[3].invert && d.chans[4].invert, "{tab}");
         assert_eq!(d.rx_pairs[0].a, "D1_2", "{tab}");
         assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("D1_2"), "{tab}");
+        let page = d.set.tree.section("SymmetricItemsPage").unwrap();
+        assert_eq!(["UA", "UB"].map(|k| page.child(k).unwrap().get_str("channelName", "")), ["D1_2", "Ia"], "{tab}");
     }
+    // The diagrams' options are read anew with the new name in them: nothing has changed since the save.
+    app.track_settings();
+    assert!(!app.docs[0].set.modified);
     // A definition without a channel is one still, and names the channel as it is called now.
     let d = &app.docs[0];
     assert!(d.computed.is_empty());
@@ -374,6 +383,50 @@ fn a_new_name_is_proposed_for_another_record() {
             app.poll_sysdlg(&ctx);
         }
     }
+}
+
+/// Two formula channels whose lanes stand the other way round than they were made: the correction's channel is found at its
+/// new place in the list, and each keeps the colour it had by its old one; a colour that is the same there stays by place.
+#[test]
+fn channels_in_another_order_than_they_were_made() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY32", 2013);
+    app.append_computed(&[("Fa".into(), "F*1.01[Hz]".into()), ("Fb".into(), "F*1.02[Hz]".into()), ("Fc".into(), "F*1.03[Hz]".into())]).unwrap();
+    let d = &mut app.docs[0];
+    assert!(d.move_lanes(&[ChanKey::Computed(1)], 3), "Fb before Fa");
+    let names = |d: &crate::app::Doc| fvb_core::freqcorr::candidate_names(&d.osc);
+    d.osc.freq_sel = names(d).iter().position(|n| n == "Fb").unwrap() as i32 + 1;
+    assert_eq!((names(d), d.osc.freq_sel), (["F", "Fa", "Fb", "Fc"].map(String::from).to_vec(), 3));
+    d.recompute_signals();
+    let was = (d.analysis.phasors[0][300], d.computed.iter().map(|c| (c.name.clone(), c.color)).collect::<Vec<_>>());
+    let to = dir.path().join("rec_new.cfg");
+    app.save_doc_to(0, &to).unwrap();
+    for (app, tab) in [(&app, true), (&again(&to), false)] {
+        let d = &app.docs[0];
+        assert_eq!((names(d), d.osc.freq_sel), (["F", "Fb", "Fa", "Fc"].map(String::from).to_vec(), 2), "{tab}");
+        assert!((d.analysis.phasors[0][300] - was.0).norm() < 1e-6 * was.0.norm(), "{tab}");
+        let colours: Vec<_> = [4, 3, 5].map(|i| (d.osc.analog[i].id.clone(), d.chans[i].color)).to_vec();
+        assert_eq!(colours, was.1, "{tab}");
+        assert_eq!([3, 4, 5].map(|i| d.chans[i].custom_color), [true, true, false], "{tab}");
+    }
+}
+
+/// What the tab knows and no file has: the channels taken for the phases, the chart chosen on the frequency diagram.
+#[test]
+fn the_tab_keeps_the_phases_and_the_chosen_chart() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    app.append_computed(&[("One".into(), "Ua+1".into()), ("Two".into(), "Ua+2".into())]).unwrap();
+    let d = &mut app.docs[0];
+    let roles = ([Some(1), None, Some(0)], [Some(2), Some(0), None], true);
+    (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = roles;
+    let serial = d.serial;
+    app.insts[PaneId::FREQUENCY].chosen = Some(crate::diaginst::ChosenChart { name: "Two".into(), nth: 0, at: (serial, ChanKey::Computed(1)) });
+    app.save_doc_to(0, &dir.path().join("rec_new.cfg")).unwrap();
+    let a = &app.docs[0].analysis;
+    assert_eq!((a.u_abc, a.i_abc, a.calc_ib), roles);
+    let c = app.insts[PaneId::FREQUENCY].chosen.as_ref().unwrap();
+    assert_eq!((c.name.as_str(), c.nth, c.at), ("Two", 0, (serial, ChanKey::Analog(4))));
 }
 
 /// The original's name in the other type: its settings would be the new record's, so the question names them, as it does
