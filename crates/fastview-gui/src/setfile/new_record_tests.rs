@@ -467,6 +467,14 @@ fn an_unreadable_new_record_leaves_the_document() {
     app.snapshot_undo();
     app.append_computed(&[("Sum".into(), "Ua+1".into())]).unwrap();
     app.docs[0].set.modified = true;
+    // A save whose file cannot be read again: one without a sample is refused at an open.
+    app.docs[0].osc.trigger_sample = 30;
+    let whole = std::mem::take(&mut app.docs[0].osc.time);
+    assert!(app.save_doc_to(0, &dir.path().join("empty.cfg")).is_err());
+    assert!(dir.path().join("empty.cfg").exists(), "written");
+    app.docs[0].osc.time = whole;
+    let d = &app.docs[0];
+    assert_eq!((d.osc.trigger_sample, d.title().as_str(), d.computed.len(), d.set.modified), (30, "rec.cfg", 1, true));
     let new = app.docs[0].new_record(super::ComplexAs::One);
     let to = dir.path().join("none.cfg");
     let e = app.open_new_record(0, &to, &new).unwrap_err();
