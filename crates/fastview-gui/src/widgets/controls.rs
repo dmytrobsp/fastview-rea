@@ -169,7 +169,7 @@ pub fn win_radio(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool) -> bool {
     let resp = ui.interact(r, radio_id(ui, r, text), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A group's checked button is its tab stop (Tab enters a group there);
-    // a press focuses an unchecked one too (as in the frequency settings), which holds
+    // a press focuses an unchecked one too (as in the program settings), which holds
     // the focus as it gets checked.
     let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.contains_pointer();
     let held = ui.memory(|m| m.has_focus(resp.id));

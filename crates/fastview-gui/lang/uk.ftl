@@ -966,8 +966,6 @@ diag-abs-angle = Абсолютний кут
 
 diag-dir-only = Лише напрямок
 
-diag-settings = Налаштування
-
 # The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
 # record's own visors, the default).
 diag-visors = Візири
@@ -993,6 +991,29 @@ dw-direction-tip = Усі стрілки однакової довжини, до
 # The tables of the vector diagram.
 dw-currents = Струми
 dw-voltages = Напруги
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = За яким візиром рахується спектр
+dw-freq-values-tip = Абсолютні величини, відсотки від H1 або від RMS
+dw-values-abs = абсолютні
+dw-values-h1 = % від H1
+dw-values-rms = % від RMS
+dw-list-abs = Абсолютні величини
+dw-list-h1 = % від основної гармоніки (H1)
+dw-list-rms = % від діючого значення (RMS)
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Періодів
+dw-periods-short = T
+dw-periods-tip = Скільки періодів обробляти
+dw-harmonics-count = Гармонік
+dw-harmonics-short = H
+dw-harmonics-tip = Скільки гармонік показувати
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: від 1 до { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Гармоніки
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Налаштування каналів
@@ -1014,8 +1035,6 @@ dtool-left = Зсув ліворуч
 dtool-right = Зсув праворуч
 
 diag-error-int = Введіть ціле число.
-
-diag-error-int-range = Введіть ціле число від 1 до { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Iгальм
@@ -1041,26 +1060,6 @@ pair-right-rx = Реактивний опір
 btn-add = Додати
 
 btn-delete = Видалити
-
-freq-title = Налаштування частотної діаграми
-
-freq-group-calc = Розрахунок значень
-
-freq-periods = Кількість оброблюваних періодів:
-
-freq-harmonics = Кількість гармонік:
-
-freq-group-values = Значення величин
-
-freq-absolute = Абсолютні величини
-
-freq-percent = У відсотках (нормалізовано)
-
-freq-group-norm = Нормалізація
-
-freq-by-fundamental = За основною гармонікою
-
-freq-by-rms = За середньоквадратичним значенням
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }

@@ -964,8 +964,6 @@ diag-abs-angle = Absolute angle
 
 diag-dir-only = Direction only
 
-diag-settings = Settings
-
 # The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
 # record's own visors, the default).
 diag-visors = Visors
@@ -991,6 +989,29 @@ dw-direction-tip = Every arrow as long as the circle's radius
 # The tables of the vector diagram.
 dw-currents = Currents
 dw-voltages = Voltages
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = The visor the spectrum is computed at
+dw-freq-values-tip = Absolute values, percent of H1 or of the RMS
+dw-values-abs = absolute
+dw-values-h1 = % of H1
+dw-values-rms = % of RMS
+dw-list-abs = Absolute values
+dw-list-h1 = % of the fundamental (H1)
+dw-list-rms = % of the RMS value
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Periods
+dw-periods-short = T
+dw-periods-tip = How many periods to process
+dw-harmonics-count = Harmonics
+dw-harmonics-short = H
+dw-harmonics-tip = How many harmonics to show
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: 1 to { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Harmonics
 
 # Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
 dtool-channels = Channel setup
@@ -1012,8 +1033,6 @@ dtool-left = Move left
 dtool-right = Move right
 
 diag-error-int = Enter a whole number.
-
-diag-error-int-range = Enter a whole number from 1 to { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Ires
@@ -1039,26 +1058,6 @@ pair-right-rx = Reactance
 btn-add = Add
 
 btn-delete = Delete
-
-freq-title = Frequency diagram settings
-
-freq-group-calc = Calculation
-
-freq-periods = Number of periods processed:
-
-freq-harmonics = Number of harmonics:
-
-freq-group-values = Values
-
-freq-absolute = Absolute values
-
-freq-percent = In percent (normalised)
-
-freq-group-norm = Normalisation
-
-freq-by-fundamental = By the fundamental
-
-freq-by-rms = By the RMS value
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }

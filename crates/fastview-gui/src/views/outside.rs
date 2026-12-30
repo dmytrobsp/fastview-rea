@@ -2958,18 +2958,18 @@ mod tests {
     #[test]
     fn a_menu_opened_in_an_outside_window_is_drawn_there() {
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::FREQUENCY);
-        w.app.panes.activate(PaneId::FREQUENCY);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let canvas = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY);
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::CIRCLE);
         let at = canvas.center();
-        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
-        w.child_of(PaneId::FREQUENCY, vec![event::button(at, egui::PointerButton::Secondary, false)]);
-        w.child_of(PaneId::FREQUENCY, vec![]);
+        w.child(vec![egui::Event::PointerMoved(at), event::button(at, egui::PointerButton::Secondary, true)]);
+        w.child(vec![event::button(at, egui::PointerButton::Secondary, false)]);
+        w.child(vec![]);
         let m = w.app.diag.menu.expect("the diagram's menu is open");
-        assert_eq!(m.pane, PaneId::FREQUENCY);
+        assert_eq!(m.pane, PaneId::CIRCLE);
         let id = crate::popmenu::area_id("fv_diag_menu", m.pm.serial);
-        let child = w.stand_in(PaneId::FREQUENCY).1.clone();
+        let child = w.stand_in(PaneId::VECTOR).1.clone();
         assert!(child.memory(|mm| mm.area_rect(id)).is_some(), "in the outside window");
         assert!(w.ctx.memory(|mm| mm.area_rect(id)).is_none(), "not in the main window");
         w.idle(2);
@@ -3083,16 +3083,17 @@ mod tests {
     #[test]
     fn a_click_in_one_outside_pass_is_not_lost() {
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::FREQUENCY);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
         let both = |at: Pos2, b: egui::PointerButton| vec![event::button(at, b, true), event::button(at, b, false)];
         // The canvas, a right click.
-        let at = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY).center();
-        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(at)]);
-        w.child_of(PaneId::FREQUENCY, both(at, egui::PointerButton::Secondary));
-        w.child_of(PaneId::FREQUENCY, vec![]);
-        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::FREQUENCY), "the canvas's menu");
-        w.child_of(PaneId::FREQUENCY, vec![event::key(egui::Key::Escape)]);
+        let at = w.canvas(PaneId::VECTOR, PaneId::CIRCLE).center();
+        w.child(vec![egui::Event::PointerMoved(at)]);
+        w.child(both(at, egui::PointerButton::Secondary));
+        w.child(vec![]);
+        assert!(w.app.diag.menu.is_some_and(|m| m.pane == PaneId::CIRCLE), "the canvas's menu");
+        w.child(vec![event::key(egui::Key::Escape)]);
         w.idle(1);
         assert!(w.app.diag.menu.is_none());
         // A toolbar's first button (the channels' list).
@@ -3360,11 +3361,11 @@ mod tests {
     fn a_one_pass_right_click_with_a_menu_open_closes_it() {
         let sec = egui::PointerButton::Secondary;
         let both = |at: Pos2| vec![egui::Event::PointerMoved(at), event::button(at, sec, true), event::button(at, sec, false)];
-        // The main window: the docked frequency diagram.
+        // The main window: the docked circle diagram.
         let mut w = W::new(false, false);
-        w.app.panes.activate(PaneId::FREQUENCY);
+        w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("docked").1;
+        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("docked").1;
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
         w.frame(vec![egui::Event::PointerMoved(a), event::button(a, sec, true)]);
         w.frame(vec![event::button(a, sec, false)]);
@@ -3379,22 +3380,22 @@ mod tests {
         assert!(w.app.diag.menu.is_none(), "main window: press, release, press in one pass");
         // An outside window.
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::FREQUENCY);
-        w.app.panes.activate(PaneId::FREQUENCY);
+        w.double_click_caption(PaneId::VECTOR);
+        w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
-        let canvas = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY);
+        let canvas = w.canvas(PaneId::VECTOR, PaneId::CIRCLE);
         let (a, b) = (canvas.center(), canvas.min + egui::vec2(12.0, 12.0));
-        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a)]);
-        w.child_of(PaneId::FREQUENCY, vec![event::button(a, sec, true), event::button(a, sec, false)]);
-        w.child_of(PaneId::FREQUENCY, vec![]);
+        w.child(vec![egui::Event::PointerMoved(a)]);
+        w.child(vec![event::button(a, sec, true), event::button(a, sec, false)]);
+        w.child(vec![]);
         assert!(w.app.diag.menu.is_some(), "outside: open (one pass)");
-        w.child_of(PaneId::FREQUENCY, both(b));
-        w.child_of(PaneId::FREQUENCY, vec![]);
-        w.child_of(PaneId::FREQUENCY, vec![]);
+        w.child(both(b));
+        w.child(vec![]);
+        w.child(vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: the one-pass right click closes it");
-        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
-        w.child_of(PaneId::FREQUENCY, vec![event::primary(b, false)]);
-        w.child_of(PaneId::FREQUENCY, vec![]);
+        w.child(vec![egui::Event::PointerMoved(a), event::button(a, sec, true), event::button(a, sec, false), event::primary(b, true)]);
+        w.child(vec![event::primary(b, false)]);
+        w.child(vec![]);
         assert!(w.app.diag.menu.is_none(), "outside: press, release, press in one pass");
     }
 
@@ -3441,7 +3442,8 @@ mod tests {
     fn a_one_pass_right_click_outside_with_a_menu_open_in_the_main_window() {
         let sec = egui::PointerButton::Secondary;
         let mut w = W::new(true, true);
-        w.double_click_caption(PaneId::FREQUENCY);
+        w.app.dock.docks.float_tab(PaneId::DIFFERENTIAL, PaneId::VECTOR, PaneId::VECTOR, Rect::from_min_size(Pos2::new(100.0, 100.0), egui::vec2(500.0, 500.0)));
+        w.app.dock.docks[PaneId::DIFFERENTIAL].place = Place::Outside;
         w.app.panes.activate(PaneId::CIRCLE);
         w.idle(2);
         let main = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the docked circle diagram").1;
@@ -3450,11 +3452,11 @@ mod tests {
         w.frame(vec![event::button(m, sec, false)]);
         w.idle(1);
         assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::CIRCLE), "open in the main window");
-        let a = w.canvas(PaneId::FREQUENCY, PaneId::FREQUENCY).center();
-        w.child_of(PaneId::FREQUENCY, vec![egui::Event::PointerMoved(a)]);
-        w.child_of(PaneId::FREQUENCY, vec![event::button(a, sec, true), event::button(a, sec, false)]);
-        w.child_of(PaneId::FREQUENCY, vec![]);
-        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::FREQUENCY), "moved to the outside window");
+        let a = w.canvas(PaneId::DIFFERENTIAL, PaneId::DIFFERENTIAL).center();
+        w.child_of(PaneId::DIFFERENTIAL, vec![egui::Event::PointerMoved(a)]);
+        w.child_of(PaneId::DIFFERENTIAL, vec![event::button(a, sec, true), event::button(a, sec, false)]);
+        w.child_of(PaneId::DIFFERENTIAL, vec![]);
+        assert_eq!(w.app.diag.menu.map(|x| x.pane), Some(PaneId::DIFFERENTIAL), "moved to the outside window");
     }
 
     /// A scene of a 1000 × 800 main window: the documents on the left, one docked group (the frequency diagram)

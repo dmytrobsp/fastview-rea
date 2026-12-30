@@ -678,15 +678,11 @@ fn every_dialogs_arrow_spans_follow_its_template() {
         let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
         assert_eq!(kinds, ["PP", "C", "P", "PPCCCCC"], "print");
     }
-    // The ratios, frequency-settings and comment dialogs.
+    // The ratios and comment dialogs.
     let mut w = Win::new();
     w.app.dispatch(app::Command::Coefficients);
     w.idle(4);
     check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
-    let mut w = Win::new();
-    w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
-    w.idle(4);
-    check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
     let mut w = Win::new();
     w.app.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
     w.idle(4);

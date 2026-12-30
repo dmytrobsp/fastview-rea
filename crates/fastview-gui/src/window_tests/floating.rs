@@ -421,7 +421,7 @@ fn a_pane_floated_for_the_first_time_opens_at_the_frames_corner() {
     let mut w = Win::new();
     w.idle(3);
     let screen = w.ctx.screen_rect();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).expect("the frequency diagram").1;
+    let canvas = w.under_caption(PaneId::FREQUENCY);
     assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
     double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
     assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating);

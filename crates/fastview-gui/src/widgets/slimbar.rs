@@ -56,18 +56,25 @@ pub(crate) fn slim_bar(ui: &egui::Ui, id: egui::Id, track: Rect, first: usize, v
 /// The first row after this frame's wheel turns over `over`: `step` rows a notch (a touchpad's movement adds up to whole
 /// notches). `None` when it stays, or when another window lies over the rows there.
 pub(crate) fn wheel_first(ui: &egui::Ui, id: egui::Id, over: Rect, first: usize, view: usize, total: usize, step: usize) -> Option<usize> {
+    let whole = wheel_notches(ui, id, over);
+    let to = (first as f32 - whole * step as f32).clamp(0.0, total.saturating_sub(view) as f32) as usize;
+    (to != first).then_some(to)
+}
+
+/// The whole notches the wheel turned over `over` in this frame, up positive; what is left of one waits under `id`. 0 when
+/// another window lies over it there.
+pub(crate) fn wheel_notches(ui: &egui::Ui, id: egui::Id, over: Rect) -> f32 {
     if !ui.rect_contains_pointer(over) {
-        return None;
+        return 0.0;
     }
     let turned: f32 = ui.input(|i| super::input::wheel_deltas(&i.events)).iter().sum();
     if turned == 0.0 {
-        return None;
+        return 0.0;
     }
     let left: f32 = ui.data(|d| d.get_temp(id)).unwrap_or(0.0) + turned / crate::oscgeom::WHEEL_NOTCH_PX;
     let whole = left.trunc();
     ui.data_mut(|d| d.insert_temp(id, left - whole));
-    let to = (first as f32 - whole * step as f32).clamp(0.0, total.saturating_sub(view) as f32) as usize;
-    (to != first).then_some(to)
+    whole
 }
 
 #[cfg(test)]
