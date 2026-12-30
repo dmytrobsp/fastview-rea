@@ -429,7 +429,7 @@ impl App {
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
                     // A cut name: the full one is the tooltip.
                     if fitted.as_ref().is_some_and(|f| f.cut) {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &name, false);
+                        crate::tips::pointer_tip(ui, &r, "", &name, false);
                     }
                     tabs.push((p, r.rect));
                     // A press (or a drag) brings the tab to the front.
@@ -566,45 +566,26 @@ impl App {
     /// The pane's window under its caption, by its diagram's type.
     fn pane_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
         match p.kind {
-            Pane::Vector => self.vector_window(ui, p),
-            Pane::Circle | Pane::Differential => self.plane_window(ui, p),
-            Pane::Frequency => self.frequency_window(ui, p),
+            Pane::Vector => self.framed_window(ui, p, App::vector_pane),
+            Pane::Circle | Pane::Differential => self.framed_window(ui, p, App::plane_pane),
+            Pane::Frequency => self.framed_window(ui, p, App::frequency_pane),
         }
     }
 
-    /// A vector diagram's window ([`App::vector_pane`]) in its border; an outside window has the system's, and a line
-    /// under its title bar.
-    fn vector_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
+    /// A diagram's window in its border, drawn by `pane` ([`App::vector_pane`] and its like); an
+    /// outside window has the system's, and a line under its title bar. Channels are dropped anywhere under its toolbar,
+    /// but on the differential diagram, which has pairs alone.
+    fn framed_window(&mut self, ui: &mut egui::Ui, p: PaneId, pane: fn(&mut App, &mut egui::Ui, PaneId) -> egui::Rect) {
         let outer = ui.available_rect_before_wrap();
         let sides = self.outside.drawing.is_none();
         let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
         let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
-        let content = self.vector_pane(&mut child, p);
+        let content = pane(self, &mut child, p);
         ui.advance_cursor_after_rect(outer);
-        self.pane_drop(ui, content, p);
-        window_border(ui, outer, [true, sides, sides, sides]);
-    }
-
-    /// A circle or differential diagram's window ([`App::plane_beside_chars`]) in its border, as a vector diagram's.
-    fn plane_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
-        let outer = ui.available_rect_before_wrap();
-        let sides = self.outside.drawing.is_none();
-        let inner = egui::Rect::from_min_max(outer.min + egui::vec2(f32::from(u8::from(sides)), 1.0), outer.max - if sides { egui::vec2(1.0, 1.0) } else { egui::Vec2::ZERO });
-        let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner).layout(*ui.layout()));
-        let content = self.plane_beside_chars(&mut child, p);
-        ui.advance_cursor_after_rect(outer);
-        // The differential diagram has no drop target.
-        if p.kind == Pane::Circle {
+        if p.kind != Pane::Differential {
             self.pane_drop(ui, content, p);
         }
         window_border(ui, outer, [true, sides, sides, sides]);
-    }
-
-    /// A frequency diagram's window: the diagram alone.
-    fn frequency_window(&mut self, ui: &mut egui::Ui, p: PaneId) {
-        self.geo.pane_canvas.push((p, ui.available_rect_before_wrap()));
-        self.frequency_ui(ui, p);
-        self.pane_drop(ui, ui.max_rect(), p);
     }
 
     /// A tab dragged out of a group's strip: at the system drag distance
@@ -1065,7 +1046,7 @@ impl App {
                     }
                     // A cut name: the full one is the tooltip.
                     if seen && fitted.cut {
-                        crate::tips::pointer_tip(ui, &r, crate::tips::TipImage::None, "", &title, false);
+                        crate::tips::pointer_tip(ui, &r, "", &title, false);
                     }
                     // The strip acts on the press, not the release.
                     let pressed = r.hovered() && ui.input(|i| i.pointer.primary_pressed());
@@ -1985,7 +1966,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     ui.painter().line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
     ui.painter().line_segment([c + egui::vec2(-d, d), c + egui::vec2(d, -d)], st);
     // Plain tips under the pointer («Close» / «Auto Hide»).
-    crate::tips::pointer_tip(ui, &close, crate::tips::TipImage::None, "", &tr("pane-tip-close"), false);
+    crate::tips::pointer_tip(ui, &close, "", &tr("pane-tip-close"), false);
     act.close = close.clicked();
     if let Some(auto_hide) = pinned {
         // The pin: upright while docked, on its side while auto-hidden.
@@ -2002,7 +1983,7 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
             pt.px_vline(c.x, (c.y + s(1.0))..=(c.y + s(4.0)), st);
         }
         let tip = tr(if auto_hide { "pane-tip-dock" } else { "pane-tip-autohide" });
-        crate::tips::pointer_tip(ui, &pin, crate::tips::TipImage::None, "", &tip, false);
+        crate::tips::pointer_tip(ui, &pin, "", &tip, false);
         act.pin = pin.clicked();
     }
     act

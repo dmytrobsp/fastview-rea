@@ -113,8 +113,8 @@ fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
     assert_eq!(lanes::drop_picture(&w.ctx), dragcursor::Drop::None, "the drag over: the picture is off");
 }
 
-/// The circle's drop target is its window (property grid and diagram), not
-/// the pane's toolbar around it; the differential pane has none; a
+/// The circle's drop target is all under its toolbar, not
+/// the toolbar; the differential pane has none; a
 /// floating window over the view is no part of the view (#73).
 #[test]
 fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
@@ -122,11 +122,10 @@ fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
     use docking::Place;
     let mut w = Win::new();
     let serial = w.app.active_doc().unwrap().serial;
-    // The vector and circle panes share a dock: the toolbar column right of the vector canvas is the circle pane's too.
-    let toolbar = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
     w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     w.idle(3);
     let circle = w.app.geo.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
+    let toolbar = w.app.insts[PaneId::CIRCLE].toolbar.expect("drawn").center();
     let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial };
     let at = |w: &mut Win, p: Pos2| {
         egui::DragAndDrop::set_payload(&w.ctx, payload());

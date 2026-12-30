@@ -942,31 +942,17 @@ kmenu-hide = Приховати коментар
 kmenu-edit-level = Змінити рівень
 
 # The diagram menus.
-diag-create = Створити
-
 diag-show-all = Показати всі
 
 diag-hide-all = Приховати всі
 
 diag-channels = Канали
 
-diag-show-reset = Відображати характеристики повернення
-
-diag-between = Діапазон між візирами
-
-diag-show-values = Показувати значення
-
-diag-show-reim = Показувати дійсну та уявну частини
-
-diag-show-polar = Показувати діюче значення та кут
-
 diag-reload = Перезавантажити бази характеристик
 
 diag-abs-angle = Абсолютний кут
 
 diag-dir-only = Лише напрямок
-
-diag-settings = Налаштування
 
 # The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
 # record's own visors, the default).
@@ -993,19 +979,56 @@ dw-direction-tip = Усі стрілки однакової довжини, до
 # The tables of the vector diagram.
 dw-currents = Струми
 dw-voltages = Напруги
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = За яким візиром рахується спектр
+dw-freq-values-tip = Абсолютні величини, відсотки від H1 або від RMS
+dw-values-abs = абсолютні
+dw-values-h1 = % від H1
+dw-values-rms = % від RMS
+dw-list-abs = Абсолютні величини
+dw-list-h1 = % від основної гармоніки (H1)
+dw-list-rms = % від діючого значення (RMS)
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Періодів
+dw-periods-short = T
+dw-periods-tip = Скільки періодів обробляти
+dw-harmonics-count = Гармонік
+dw-harmonics-short = H
+dw-harmonics-tip = Скільки гармонік показувати
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: від 1 до { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Гармоніки
+
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Значення: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = Між якими візирами будується траєкторія
+dw-plane-values-tip = Значення каналів біля візира { $visor } у таблиці
+dw-values-none = немає
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Не показувати
+dw-values-polar-row = Z, φ – діюче значення та кут
+dw-values-reim-row = R + jX – дійсна та уявна частини
+dw-between = Між візирами
+dw-between-tip = Лише ділянка траєкторії між візирами
+dw-reset = Повернення
+dw-reset-tip = Показувати й характеристики повернення
+dw-plane-names-tip = Назви каналів біля візира { $visor }
+dw-pair-rx = Створити пару R / X…
+dw-pair-diff = Створити пару Iдиф / Iгальм…
 # The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
 dw-chars = Характеристики
 dw-chars-tip = Панель характеристик збоку від діаграми
 dw-chars-no-room = Для панелі характеристик замало місця: розширте діаграму
 dw-reload = Оновити
+# Under a plane: what a cell of its grid is worth («Клітинка 2 Ом · 25 Вт»).
+dw-cell = Клітинка { $value }
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Налаштування каналів
-
-dtool-reset = Відображати характеристики повернення
-
-dtool-reset-short = Характеристики повернення
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Збільшити масштаб
 
 dtool-zoom-out = Зменшити масштаб
@@ -1019,8 +1042,6 @@ dtool-left = Зсув ліворуч
 dtool-right = Зсув праворуч
 
 diag-error-int = Введіть ціле число.
-
-diag-error-int-range = Введіть ціле число від 1 до { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Iгальм
@@ -1046,26 +1067,6 @@ pair-right-rx = Реактивний опір
 btn-add = Додати
 
 btn-delete = Видалити
-
-freq-title = Налаштування частотної діаграми
-
-freq-group-calc = Розрахунок значень
-
-freq-periods = Кількість оброблюваних періодів:
-
-freq-harmonics = Кількість гармонік:
-
-freq-group-values = Значення величин
-
-freq-absolute = Абсолютні величини
-
-freq-percent = У відсотках (нормалізовано)
-
-freq-group-norm = Нормалізація
-
-freq-by-fundamental = За основною гармонікою
-
-freq-by-rms = За середньоквадратичним значенням
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }
@@ -1265,6 +1266,13 @@ status-no-record-save = Немає осцилограми для збереже�
 error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
+
+# Save As: files the save would replace and the file dialog has not asked about; $name lists them.
+prompt-replace-file =
+    { $count ->
+        [one] Файл { $name } уже існує. Замінити його?
+       *[other] Файли { $name } уже існують. Замінити їх?
+    }
 
 # The context menu of a docking pane caption.
 pane-menu-floating = &Плаваюче
@@ -1621,6 +1629,8 @@ record-local-time = Місцевий час
 # File errors.
 error-bad-file-format = Неправильний формат файлу
 error-cff-revision = У форматі .cff можна зберігати лише осцилограми стандарту COMTRADE'13 і новіші
+# A failed save: $error is the system's reason; the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept = { $error } Файл { $name } не вдалося повернути. Його попередні відліки збережено поруч, у файлі { $kept }
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

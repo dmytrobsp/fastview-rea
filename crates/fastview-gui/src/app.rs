@@ -942,9 +942,12 @@ pub struct Doc {
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
     /// The path the record was opened from: the save's
-    /// same-file test compares with it, case-sensitively, and nothing ever
-    /// updates it.
+    /// same-file test compares with it, case-sensitively. A save elsewhere
+    /// does not update it; `None` once a save has written a merged record over
+    /// that file, which is then a file as any other (#537).
     pub rec_path: Option<std::path::PathBuf>,
+    /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
+    pub rec_changed: bool,
     /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical visor 2 — "cursor 2".
@@ -987,6 +990,8 @@ pub struct Doc {
     pub selection: BTreeSet<ChanKey>,
     /// Anchor of a Shift+click range selection.
     pub sel_anchor: Option<ChanKey>,
+    /// Waves and values as told from the channels' samples ([`crate::selkeys`]).
+    pub sorts: crate::selkeys::Sorts,
     /// Next free channel-group id («Сумістити канали»).
     pub next_group: u32,
     /// Each group's members as the document keeps them: their
@@ -1166,6 +1171,7 @@ impl Doc {
             name,
             path: None,
             rec_path: None,
+            rec_changed: false,
             main_cursor: 0,
             aux_cursor: 0,
             v3_cursor: 0,
@@ -1185,6 +1191,7 @@ impl Doc {
             front_stamp: 0,
             selection: BTreeSet::new(),
             sel_anchor: None,
+            sorts: Default::default(),
             next_group: 1,
             group_names: Default::default(),
             comment_mode: 0,
@@ -1914,6 +1921,8 @@ impl UndoStep {
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
+    /// [`Doc::rec_changed`] of this record (#537).
+    pub rec_changed: bool,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
@@ -1947,7 +1956,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -1963,6 +1972,8 @@ impl DocSnapshot {
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
             next_group: _,
+            // Kept by the samples they were read from.
+            sorts: _,
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
@@ -1985,6 +1996,7 @@ impl DocSnapshot {
         } = d;
         DocSnapshot {
             osc: osc.clone(),
+            rec_changed: *rec_changed,
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
@@ -2008,10 +2020,11 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_changed, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _,
         } = self;
         d.osc = osc;
+        d.rec_changed = rec_changed;
         d.chans = chans;
         d.computed = computed;
         d.pending = pending;
@@ -3587,8 +3600,9 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
-    /// last saved (a paste saved and undone, #519), which the change watch does not see.
+    /// is restored. No recompute of formulas, and no modified mark but two, for what the change watch does not see: when
+    /// the record comment is then not the one last saved (a paste saved and undone, #519), and when the step undid or
+    /// redid a merge (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
     /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
@@ -3619,6 +3633,7 @@ impl App {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
                 let before = d.chan_names();
+                d.set.modified |= d.rec_changed != snap.rec_changed;
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
@@ -4459,10 +4474,10 @@ mod tests {
 
     /// The frequency diagram's period and harmonic caps follow the
     /// record's integer rate and sample count, not a merged channel's own
-    /// window (the demo record, merged, then set to 2450 Hz: «від 1 до 9»
-    /// periods, «від 1 до 24» harmonics) — #104.
+    /// window (the demo record, merged, then set to 2450 Hz: 9 periods,
+    /// 24 harmonics each) — #104.
     #[test]
-    fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
+    fn the_frequency_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
         let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4472,9 +4487,8 @@ mod tests {
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
         assert_eq!(n, 475, "the merged grid");
-        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введіть ціле число від 1 до 9.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введіть ціле число від 1 до 24.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
+        let limits = crate::diagram_ui::FreqLimits::of(n, r, f);
+        assert_eq!((limits.periods, limits.harmonics(1), limits.harmonics(9)), (9, 24, 216));
     }
 
     /// Every reader of a channel's period gives an own rate its window:
@@ -5967,6 +5981,8 @@ mod undo_gap_tests {
         let mut app = opened(dir.path(), None);
         paste(&mut app, A0, A1);
         app.merge_records();
+        // The merged record written over the file it came from, as the user may choose: Save goes there again (#537).
+        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
         let first = doc(&app).hdr_file_bytes();
         paste(&mut app, A2, A1);
         assert_ne!(saved(&mut app, dir.path()).0, first);
@@ -6389,7 +6405,7 @@ mod undo_gap_tests {
     /// A 2013 record `rec.cff` in `dir` with the comment section `section`, and `hdr` as the file beside it.
     fn opened_cff(dir: &Path, section: Option<&str>, hdr: Option<&[u8]>) -> App {
         let mut osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
-        osc.rev_year = 2013;
+        (osc.rev_year, osc.rev_text) = (2013, "2013".into());
         let sections = fvb_core::comtrade::CffSections { hdr: section.map(Into::into), ..Default::default() };
         let cff = dir.join("rec.cff");
         std::fs::write(&cff, fvb_core::comtrade::write_cff(&osc, &sections, Encoding::Cp1251).unwrap()).unwrap();
@@ -6429,27 +6445,28 @@ mod undo_gap_tests {
         }
     }
 
-    /// #522: the second of two pastes undone: the `.hdr` the record's own `.cff` reads gets the first one's summary, and
-    /// that one goes in its turn.
+    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary, and that one goes in
+    /// its turn. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
+    /// (#537); the `.hdr` stays the `.cfg`'s.
     #[test]
     fn a_save_onto_the_records_own_cff_follows_each_paste() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened_cff(dir.path(), None, None);
         paste(&mut app, A0, A1);
         app.merge_records();
-        let first = doc(&app).hdr_file_bytes();
+        let first = doc(&app).hdr_text();
         paste(&mut app, A2, A1);
         save_as(&mut app, dir.path(), "rec.cfg");
-        let hdr = || std::fs::read(dir.path().join("rec.hdr")).ok();
-        assert_ne!(hdr(), first);
+        let second = std::fs::read(dir.path().join("rec.hdr")).unwrap();
         app.undo();
         save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(hdr(), first, "the second undone");
+        assert_eq!(comment_of_file(dir.path(), "rec.cff"), first, "the second undone");
         app.undo();
         app.undo();
         assert!(close_asks(&mut app));
         save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(hdr(), None, "both undone");
+        assert_eq!(comment_of_file(dir.path(), "rec.cff"), "", "both undone");
+        assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), second, "the .cfg keeps its comment");
     }
 
     /// #522: the same with a `.hdr` that changed since the document wrote it, and for a `.cff` with a comment section,

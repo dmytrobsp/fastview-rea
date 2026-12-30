@@ -1,120 +1,25 @@
 //! The vector diagram's window driven: docked in the main window, and in an outside window's pass.
 
+use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{Command, CopyFocus};
-use crate::diagram_ui::MenuKind;
 use crate::docking::{Edge, Spot};
 use crate::popmenu::area_id;
-use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Frame, Harness};
+use crate::testkit::{demo_app, event, phasor_app, phasor_chans, Harness};
 use eframe::egui::{Event, PointerButton};
 
 const P: PaneId = PaneId::VECTOR;
 
-/// The window's content alone: in an outside window's pass, or docked where the application has it.
-struct Alone(bool);
-
-impl Frame for Alone {
-    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
-        app.geo.pane_canvas.clear();
-        app.outside.drawing = self.0.then_some(P);
-        egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.vector_pane(ui, P));
-        app.diagram_popup(ctx);
-        app.outside.drawing = None;
-    }
-}
-
-type Rig = Harness<Alone>;
-
 /// A window of its own, `size` large, with that many currents and voltages.
 fn window(size: Vec2, i: usize, u: usize) -> Rig {
-    rig(phasor_app(&phasor_chans(i, u)), size, true)
+    rig(phasor_app(&phasor_chans(i, u)), P, size, true)
 }
 
 /// Docked at the right edge.
 fn docked(size: Vec2, i: usize, u: usize) -> Rig {
     let mut app = phasor_app(&phasor_chans(i, u));
     app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
-    rig(app, size, false)
-}
-
-fn rig(app: App, size: Vec2, outside: bool) -> Rig {
-    let mut r = Harness::of(app, size, Alone(outside));
-    r.ctx.set_fonts(crate::app_fonts());
-    r.idle(3);
-    r
-}
-
-const OWN: Vec2 = Vec2 { x: 1080.0, y: 680.0 };
-const PANE: Vec2 = Vec2 { x: 360.0, y: 690.0 };
-
-impl Rig {
-    /// The texts painted, each with its rectangle.
-    fn texts(&mut self) -> Vec<(String, Rect)> {
-        self.idle(1);
-        self.shapes
-            .iter()
-            .filter_map(|c| match &c.shape {
-                egui::Shape::Text(t) => {
-                    let r = Rect::from_min_size(t.pos, t.galley.size());
-                    c.clip_rect.intersects(r).then(|| (t.galley.text().to_string(), r))
-                }
-                _ => None,
-            })
-            .collect()
-    }
-
-    fn has(&mut self, t: &str) -> bool {
-        self.texts().iter().any(|(s, _)| s == t)
-    }
-
-    /// The place of the button whose tooltip is titled `title`, found by resting on every place along the toolbar.
-    fn button(&mut self, title: &str) -> Pos2 {
-        let bar = self.app.insts[P].toolbar.expect("the toolbar drawn");
-        let mut y = bar.top() + 20.0;
-        while y < bar.bottom() {
-            let mut x = bar.left() + 14.0;
-            while x < bar.right() {
-                let at = pos2(x, y);
-                self.frame(vec![Event::PointerMoved(at)]);
-                self.t += 1.0;
-                self.idle(2);
-                if self.texts().iter().any(|(t, r)| r.top() > bar.bottom() - 6.0 && t.starts_with(title) && r.left() < x + 60.0) && self.tip_is(title) {
-                    return at;
-                }
-                x += 24.0;
-            }
-            y += 34.0;
-        }
-        panic!("no button «{title}»");
-    }
-
-    /// The tooltip's own layer has a text that starts with `title`.
-    fn tip_is(&self, title: &str) -> bool {
-        let Some(tip) = self.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))) else { return false };
-        self.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if tip.contains(t.pos) && t.galley.text().starts_with(title)))
-    }
-
-    fn click(&mut self, at: Pos2) {
-        self.arrive_and_click(at, PointerButton::Primary, Default::default());
-        self.idle(2);
-    }
-
-    /// The press and the release in one pass.
-    fn click_one_pass(&mut self, at: Pos2) {
-        self.frame(vec![Event::PointerMoved(at)]);
-        self.frame(vec![event::primary(at, true), event::primary(at, false)]);
-        self.idle(2);
-    }
-
-    fn open(&self) -> Option<ListId> {
-        self.app.open_list(P)
-    }
-
-    /// The row of the open list with that text.
-    fn row(&mut self, text: &str) -> Pos2 {
-        let list = self.ctx.memory(|m| m.area_rect(area_id("fv_diag_menu", self.app.diag.serial))).expect("a list open");
-        self.texts().iter().find(|(t, r)| t == text && list.contains(r.center())).unwrap_or_else(|| panic!("no row «{text}»")).1.center()
-    }
+    rig(app, P, size, false)
 }
 
 /// Every command of the context menu that was: from the toolbar, in a window and in a docked pane, by the pointer alone.
@@ -259,7 +164,7 @@ fn the_list_of_a_pane_at_the_bottom_leaves_its_button_free() {
 #[test]
 fn a_list_goes_with_its_toolbar() {
     let mut r = window(OWN, 3, 3);
-    r.app.open_diag_menu(P, MenuKind::List(ListId::Channels), Pos2::ZERO);
+    r.app.open_diag_menu(P, ListId::Channels, Pos2::ZERO);
     r.idle(2);
     assert_eq!(r.open(), Some(ListId::Channels));
     let ctx = r.ctx.clone();
@@ -270,7 +175,7 @@ fn a_list_goes_with_its_toolbar() {
 /// Without a record every button is disabled and nothing is drawn below.
 #[test]
 fn without_a_record_the_toolbar_is_disabled() {
-    let mut r = rig(App::new(), OWN, true);
+    let mut r = rig(App::new(), P, OWN, true);
     let bar = r.app.insts[P].toolbar.unwrap();
     let before = r.app.opts(P).clone();
     for x in (20..800).step_by(30) {
@@ -324,7 +229,7 @@ fn long_names_are_cut_and_whole_in_the_tooltip() {
     for own in [true, false] {
         let mut app = phasor_app(&chans);
         app.dock.docks[P].spot = Spot::Edge { edge: Edge::Right, outer: true };
-        let mut r = rig(app, if own { OWN } else { PANE }, own);
+        let mut r = rig(app, P, if own { OWN } else { PANE }, own);
         let diagram = r.app.geo.pane_canvas[0].1;
         let cut: Vec<(String, Rect)> = r.texts().into_iter().filter(|(t, _)| t.starts_with("Струм фази") && t.ends_with('…')).collect();
         assert_eq!(cut.len(), 6, "three rows and three arrows: {cut:?}");
@@ -413,22 +318,6 @@ fn the_circles_values_never_touch() {
     assert!(labelled(&[5.0, 5.0, 5.0, 28.0], 5.0).is_empty());
 }
 
-/// The numbers fit their fixed column whatever they are.
-#[test]
-fn a_magnitude_fits_its_column() {
-    let _g = crate::i18n::isolate();
-    for unit in ["A", "V", "nom", ""] {
-        let shown = fvb_core::units::Shown::file(unit, false);
-        for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
-            let t = value_text(v, &shown);
-            let p = Phasor::sample(unit, v);
-            let widest = widest_value(&[&p]);
-            assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
-        }
-    }
-    assert_eq!((value_text(3.84, &"A".into()), value_text(100.351, &"V".into()), value_text(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
-}
-
 /// A press on the diagram gives it the copy focus; on the toolbar or a table, its pane.
 #[test]
 fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {
@@ -448,14 +337,6 @@ fn a_press_gives_the_focus_to_the_diagram_or_its_pane() {
     assert!(content.height() > diagram.height() + 50.0);
     let c = w.app.diagram_picture(P).expect("the picture");
     assert_eq!((c.w, c.h), (content.width().round() as usize, content.height().round() as usize));
-}
-
-struct Whole;
-
-impl Frame for Whole {
-    fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
-        app.frame_ui(ctx);
-    }
 }
 
 /// The demo record, nothing saved with it: the values and the names show as it opens.

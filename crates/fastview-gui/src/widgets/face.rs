@@ -32,16 +32,6 @@ pub(crate) enum FaceState {
     Checked,
 }
 
-/// A checked toolbar button (the same ground as the ribbon's).
-pub(crate) fn toolbar_checked(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
-    button_face(painter, rect, p, FaceState::Checked, false);
-}
-
-/// A small or icon-only button under the pointer.
-pub(crate) fn hot_small(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette) {
-    button_face(painter, rect, p, FaceState::Hot, false);
-}
-
 /// A chevron (a bracket pointing down, left or right) of `half` points' reach at `c`.
 pub(crate) fn chevron(painter: &egui::Painter, c: egui::Pos2, half: f32, dir: u8, stroke: egui::Stroke) {
     let (a, b, d) = match dir {

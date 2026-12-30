@@ -7,11 +7,12 @@
 
 use super::{Look, Sample};
 use crate::dpi::{font, s};
+use crate::i18n::tr;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::slimbar::{slim_bar, slim_w, wheel_first};
 use crate::widgets::text::{bold_id, cut_in, font_w, mono_bold, mono_italic};
-use eframe::egui::{self, pos2, vec2, Align2, FontId, Rect, Stroke, Vec2};
+use eframe::egui::{self, pos2, vec2, Align2, Color32, FontId, Rect, Stroke, Vec2};
 
 /// The most rows a table of a docked pane shows.
 pub(crate) const DOCKED_ROWS: usize = 4;
@@ -127,6 +128,8 @@ pub(crate) struct Col {
     pub head: String,
     /// The widest text it holds: a fixed sample, not one of its numbers.
     pub widest: String,
+    /// Its numbers in the paler ink.
+    pub muted: bool,
 }
 
 #[derive(Clone, Debug)]
@@ -143,10 +146,14 @@ pub(crate) struct Table {
     /// Tells it from the window's other tables: its slider keeps its place under it.
     pub key: &'static str,
     pub title: String,
+    /// The channel the table is of, after its title: its name in its colour.
+    pub of: Option<(String, Color32)>,
     /// The scale at the header's right end («I макс 5.0 А»), in black italics.
     pub scale: String,
     pub cols: Vec<Col>,
     pub rows: Vec<Row>,
+    /// The rows' names are numbers: never cut, the columns give way to them.
+    pub numbered: bool,
 }
 
 /// A row's columns: where the names end, and each number's (right edge, room).
@@ -167,6 +174,34 @@ fn cells(left: f32, right: f32, widths: &[f32], least: f32, gap: f32) -> Cells {
     }
     numbers.reverse();
     Cells { names_end: x.max(floor), numbers }
+}
+
+/// A magnitude in a table: with the SI prefix that `of` takes (the value itself, or the largest of the values it is read
+/// with, so that they share one), five digits at most, so that every one fits the same column. «—» for what is no number.
+pub(crate) fn value_text(v: f64, of: f64, unit: &fvb_core::units::Shown) -> String {
+    if !v.is_finite() {
+        return "—".into();
+    }
+    let (scaled, u) = fvb_core::views::si_scaled(of, unit, &tr);
+    let x = if of == v { scaled } else if of == 0.0 || !of.is_finite() { v } else { v * (scaled / of) };
+    let t = if x.abs() >= 1e5 {
+        format!("{x:.2e}")
+    } else if x.abs() >= 9.9995 {
+        format!("{x:.2}")
+    } else {
+        format!("{x:.3}")
+    };
+    format!("{t} {u}").trim_end().to_string()
+}
+
+/// The widest [`value_text`] of values in these units: by the units alone.
+pub(crate) fn widest_value<'a>(units: impl Iterator<Item = &'a fvb_core::units::Shown>) -> String {
+    let widest = |unit| {
+        // The longest prefix, where the unit takes one.
+        let (x, u) = fvb_core::views::si_scaled(1e-6, unit, &tr);
+        if x == 1e-6 { format!("99999.99 {u}") } else { format!("999.99 {u}") }
+    };
+    units.map(widest).max_by_key(|t| t.chars().count()).unwrap_or_default()
 }
 
 /// Paints the tables at their places and follows their sliders and the wheel. `uid` is the diagram's own number
@@ -197,7 +232,8 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
     let widths: Vec<f32> = t.cols.iter().map(|c| font_w(ctx, &c.widest, &mono).max(font_w(ctx, &c.head, &head)).ceil()).collect();
     let gap = s(COL_GAP);
     let name_x = r.left() + if t.rows.iter().any(|r| r.sample != Sample::None) { s(NAME_X) } else { s(PAD) };
-    let c = cells(name_x, right - s(PAD), &widths, font_w(ctx, "…", &bold).ceil(), gap);
+    let least = if t.numbered { t.rows.iter().map(|r| font_w(ctx, &r.name, &bold)).fold(0.0, f32::max) } else { font_w(ctx, "…", &bold) };
+    let c = cells(name_x, right - s(PAD), &widths, least.ceil(), gap);
 
     // The header.
     let cy = (rule - s(16.0)).round();
@@ -206,6 +242,16 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
         let f = mono_italic(ctx, font(12.0));
         let (text, _) = cut_in(ctx, &t.scale, &f, r.right() - title.right() - gap);
         p.text(pos2(r.right(), cy), Align2::RIGHT_CENTER, text, f, theme::SCALE_TEXT);
+    }
+    if let Some((name, color)) = &t.of {
+        let f = mono_bold(ctx, font(13.0));
+        let (x, end) = (title.right() + gap, t.cols.iter().zip(&c.numbers).find(|(col, _)| !col.head.is_empty()).map_or(r.right(), |(col, (edge, room))| edge - font_w(ctx, &col.head, &head).min(*room) - gap));
+        let (text, cut) = cut_in(ctx, name, &f, end - x);
+        let at = p.text(pos2(x, cy), Align2::LEFT_CENTER, text, f, *color);
+        if cut {
+            let resp = ui.interact(at, id.with("of"), egui::Sense::hover());
+            crate::tips::pointer_tip(ui, &resp, "", name, false);
+        }
     }
     for (col, (edge, room)) in t.cols.iter().zip(&c.numbers).filter(|(col, _)| !col.head.is_empty()) {
         p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, cut_in(ctx, &col.head, &head, *room).0, head.clone(), theme::MUTED);
@@ -222,10 +268,10 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
         if cut {
             let cell = Rect::from_min_max(pos2(r.left(), top), pos2(c.names_end, top + look.row));
             let resp = ui.interact(cell, id.with(("name", first + k)), egui::Sense::hover());
-            crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &row.name, false);
+            crate::tips::pointer_tip(ui, &resp, "", &row.name, false);
         }
-        for (text, (edge, room)) in row.cells.iter().zip(&c.numbers).filter(|(t, _)| !t.is_empty()) {
-            p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, cut_in(ctx, text, &mono, *room).0, mono.clone(), theme::TEXT);
+        for ((text, (edge, room)), col) in row.cells.iter().zip(&c.numbers).zip(&t.cols).filter(|((t, _), _)| !t.is_empty()) {
+            p.text(pos2(*edge, cy), Align2::RIGHT_CENTER, cut_in(ctx, text, &mono, *room).0, mono.clone(), if col.muted { theme::MUTED } else { theme::TEXT });
         }
         p.px_hline(r.left()..=right, top + look.row - 1.0, Stroke::new(1.0f32, theme::BORDER));
     }
@@ -235,7 +281,6 @@ fn one(ui: &egui::Ui, id: egui::Id, slot: &Slot, gutter: bool, t: &Table, look: 
 mod tests {
     use super::super::Arrangement;
     use super::*;
-    use eframe::egui::Color32;
 
     #[test]
     fn what_one_table_leaves_goes_to_the_other() {
@@ -303,9 +348,9 @@ mod tests {
     fn texts(w: f32, values: [&str; 2]) -> Vec<(String, f32, f32)> {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
-        let col = |widest: &str| Col { head: String::new(), widest: widest.into() };
+        let col = |widest: &str| Col { widest: widest.into(), ..Default::default() };
         let row = Row { sample: Sample::Arrow { color: Color32::RED, dashed: true }, name: "A channel with a long name".into(), cells: values.map(String::from).to_vec() };
-        let t = Table { key: "t", title: "T".into(), scale: String::new(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row] };
+        let t = Table { key: "t", title: "T".into(), of: None, scale: String::new(), cols: vec![col("999.99 кА"), col("-180.00°")], rows: vec![row], numbered: false };
         let look = Look::of(Arrangement::Below);
         let mut out = Vec::new();
         for _ in 0..2 {
@@ -345,6 +390,47 @@ mod tests {
             for k in [2, 3] {
                 assert!((a[k].2 - b[k].2).abs() < 1.0, "column {k} at {w}: {a:?} {b:?}");
             }
+        }
+    }
+
+    /// The numbers fit their fixed column whatever they are; values read together share the prefix of the largest.
+    #[test]
+    fn a_magnitude_fits_its_column() {
+        let _g = crate::i18n::isolate();
+        let same = |v: f64, unit: &fvb_core::units::Shown| value_text(v, v, unit);
+        for unit in ["A", "V", "nom", ""] {
+            let shown = fvb_core::units::Shown::file(unit, false);
+            let widest = widest_value([&shown].into_iter());
+            for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
+                for t in [same(v, &shown), value_text(v / 7.0, v, &shown), value_text(0.0, v, &shown)] {
+                    assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
+                }
+            }
+        }
+        assert_eq!((same(3.84, &"A".into()), same(100.351, &"V".into()), same(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
+        let together = |v: f64| value_text(v, 3.84, &"A".into());
+        assert_eq!((together(0.015), together(1e-14), together(f64::NAN)), ("0.015 А".into(), "0.000 А".into(), "—".into()));
+        assert_eq!(value_text(12.5, 57_735.0, &"V".into()), "0.013 кВ");
+    }
+
+    /// A table of one channel: its name after the title, in its colour, cut before a column's heading.
+    #[test]
+    fn a_table_of_one_channel_names_it() {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let look = Look::of(Arrangement::Window);
+        let row = Row { sample: Sample::None, name: "1".into(), cells: vec!["100.0 %".into()] };
+        for (name, whole) in [("IA", true), ("A channel with a very long name of its own", false)] {
+            let t = Table { key: "t", title: "Title".into(), of: Some((name.into(), Color32::RED)), scale: String::new(), cols: vec![Col { head: "Head".into(), widest: "100.0 %".into(), muted: true }], rows: vec![row.clone()], numbered: false };
+            let shapes = ctx.run(egui::RawInput::default(), |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| show(ui, 1, &stack(&[1], Rect::from_min_size(pos2(0.0, 0.0), vec2(260.0, 200.0)), &look, None), std::slice::from_ref(&t), &look));
+            });
+            let texts: Vec<(String, f32, f32, Color32)> = shapes.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos.x, t.pos.x + t.galley.size().x, t.galley.job.sections[0].format.color)) } else { None }).collect();
+            let of = texts.iter().find(|t| t.3 == Color32::RED).expect("the channel's name");
+            let (title, head, cell) = (&texts[0], texts.iter().find(|t| t.0 == "Head").unwrap(), texts.iter().find(|t| t.0 == "100.0 %").unwrap());
+            assert_eq!(of.0 == name, whole, "{texts:?}");
+            assert!(title.2 < of.1 && of.2 < head.1, "{texts:?}");
+            assert_eq!(cell.3, theme::MUTED);
         }
     }
 }

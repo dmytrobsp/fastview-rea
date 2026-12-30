@@ -62,7 +62,7 @@ fn slot_text(ui: &egui::Ui, key: &str, id: &str, at: egui::Pos2, ink: Color32, r
     let top = (at.y - g.size().y / 2.0).round();
     ui.painter().galley(egui::pos2(at.x, top), g, ink);
     if f.cut {
-        tips::pointer_tip(ui, resp, tips::TipImage::None, "", &tr(key), false);
+        tips::pointer_tip(ui, resp, "", &tr(key), false);
     }
 }
 
@@ -288,7 +288,7 @@ impl App {
                                         menu_rects.push((crate::keytips::Target::Recent(k), r.rect, true));
                                     }
                                     // The full path as a plain tip.
-                                    tips::pointer_tip(ui, &r, tips::TipImage::None, "", &path.display().to_string(), false);
+                                    tips::pointer_tip(ui, &r, "", &path.display().to_string(), false);
                                     if r.clicked() {
                                         cmds.push(Command::OpenPath(path.clone()));
                                         ui.close_menu();

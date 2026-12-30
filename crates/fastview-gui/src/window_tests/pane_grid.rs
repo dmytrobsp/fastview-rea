@@ -51,19 +51,27 @@ fn block(w: &Win) -> Rect {
     places(grid(w), false, 0).0
 }
 
-/// The differential window's initial push runs on its first paint, a
-/// plane too small to draw included: at the 944 px first
-/// run it moves x only, and the view keeps that when the frame grows.
+/// The differential window starts with quadrant I: the origin two cells in from the left and from the foot; it keeps it
+/// there as the window's size changes, until the view is moved.
 #[test]
-fn the_differential_push_runs_on_a_small_first_paint() {
+fn the_differential_window_keeps_quadrant_one_until_it_is_moved() {
     let mut app = demo(&[]);
     let ctx = egui::Context::default();
-    frames_held(&mut app, &ctx, Vec2::new(944.0, 323.0), vec![vec![]; 3], egui::Modifiers::NONE);
-    let v = app.insts[PaneId::DIFFERENTIAL].view;
-    assert!(!v.initial_pending, "pushed on the small first paint");
-    assert_eq!(v.oy, 0, "no room to push y");
-    frames_held(&mut app, &ctx, Vec2::new(1280.0, 760.0), vec![vec![]; 3], egui::Modifiers::NONE);
-    assert_eq!((app.insts[PaneId::DIFFERENTIAL].view.ox, app.insts[PaneId::DIFFERENTIAL].view.oy), (v.ox, v.oy), "kept after the frame grows");
+    let p = PaneId::DIFFERENTIAL;
+    let mut seen = Vec::new();
+    for (w, h) in [(944.0, 483.0), (1280.0, 760.0), (1500.0, 900.0)] {
+        frames_held(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 3], egui::Modifiers::NONE);
+        let (v, g) = (app.insts[p].view, app.insts[p].geom.and_then(|g| g.map).expect("painted"));
+        let cell = crate::diagram::cell_px() as f32;
+        let from = (g.origin - g.frame.left_bottom()) / cell;
+        assert!(!v.initial_pending && (2.0..3.0).contains(&from.x) && (2.0..3.0).contains(&-from.y), "{w} x {h}: {from:?}");
+        seen.push((v.ox, v.oy));
+    }
+    assert!(seen[0] != seen[2], "{seen:?}");
+    app.insts[p].view.pan(true, 1, 100);
+    let moved = app.insts[p].view;
+    frames_held(&mut app, &ctx, Vec2::new(944.0, 483.0), vec![vec![]; 3], egui::Modifiers::NONE);
+    assert_eq!(app.insts[p].view, moved, "the user's own view stays");
 }
 
 /// A group's row: a click on its check box flips the characteristic and marks the document modified, the second click
@@ -682,7 +690,7 @@ fn the_circle_grid_rows_follow_the_display_scale() {
         app.dispatch(app::Command::ActivatePane(C));
         let mut grid = None;
         let mut pass = 0;
-        let c = raster::render_native(Vec2::new(1280.0, 722.0), native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
+        let c = raster::render_native(Vec2::new(1280.0, 722.0) * native, native, |ctx| device_options(ctx, Some(native)), device_screen, Some(&fonts), vec![vec![]; 5], |ctx| {
             if pass == 2 {
                 app.plane_mut(C).block_idx = 1;
                 app.ensure_block_state(C);

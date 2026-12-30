@@ -51,17 +51,35 @@ pub fn phasor_chans(currents: usize, voltages: usize) -> Vec<PhasorChan> {
 /// The application with a synthetic record of `chans` as its only document, `phasors`: a second of sines at 50 Hz and
 /// 1000 samples a second; every channel on the vector diagram, the first visor in the middle.
 pub fn phasor_app(chans: &[PhasorChan]) -> App {
+    wave_app(chans, 50, &[])
+}
+
+/// The harmonics of [`spectrum_app`], in parts of the fundamental: 0 (the mean), then the 2nd to the 10th.
+pub const HARMONICS: [f64; 10] = [0.124, 0.184, 0.092, 0.051, 0.038, 0.019, 0.014, 0.008, 0.006, 0.004];
+
+/// [`phasor_app`] of the network frequency `hz` (1200 samples a second at 60 Hz), its waves with [`HARMONICS`], less of them
+/// in each further channel; all of them on the frequency diagram.
+pub fn spectrum_app(chans: &[PhasorChan], hz: usize) -> App {
+    let mut app = wave_app(chans, hz, &HARMONICS);
+    app.docs[0].chans.iter_mut().for_each(|c| c.on_freq = true);
+    app
+}
+
+/// 1000 samples, 20 a period of `hz`.
+fn wave_app(chans: &[PhasorChan], hz: usize, harmonics: &[f64]) -> App {
     const N: usize = 1000;
     let mut cfg = format!("Synthetic station,1,1999\r\n{0},{0}A,0D\r\n", chans.len());
     for (k, (name, unit, ..)) in chans.iter().enumerate() {
         cfg += &format!("{},{name},,,{unit},0.001,0,0,-9999999,9999999,1,1,S\r\n", k + 1);
     }
-    cfg += &format!("50\r\n1\r\n1000,{N}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n");
+    cfg += &format!("{hz}\r\n1\r\n{},{N}\r\n01/01/2024,00:00:00.000000\r\n01/01/2024,00:00:00.000000\r\nASCII\r\n1\r\n", 20 * hz);
     let mut dat = String::new();
     for n in 0..N {
-        dat += &format!("{},{}", n + 1, n * 1000);
-        for (_, _, rms, deg) in chans {
-            let v = rms * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * 0.05 * n as f64 + deg.to_radians()).cos();
+        dat += &format!("{},{}", n + 1, n * 50_000 / hz);
+        for (k, (_, _, rms, deg)) in chans.iter().enumerate() {
+            let at = std::f64::consts::TAU * 0.05 * n as f64 + deg.to_radians();
+            let more: f64 = harmonics.iter().enumerate().map(|(h, part)| part / (1.0 + 0.3 * k as f64) * if h == 0 { std::f64::consts::FRAC_1_SQRT_2 } else { ((h + 1) as f64 * at).cos() }).sum();
+            let v = rms * std::f64::consts::SQRT_2 * (at.cos() + more);
             dat += &format!(",{}", (v * 1000.0).round() as i64);
         }
         dat += "\r\n";
@@ -72,6 +90,60 @@ pub fn phasor_app(chans: &[PhasorChan]) -> App {
     let d = &mut app.docs[0];
     d.chans.iter_mut().for_each(|c| c.on_vector = true);
     (d.main_cursor, d.v_shown[0], d.v1_placed) = (N / 2, true, true);
+    app
+}
+
+/// What [`plane_app`] adds to the synthetic record: impedances and powers for the circle diagram, pairs of currents for
+/// the differential one, up to six of each.
+#[derive(Clone, Copy, Default)]
+pub struct PlaneChans {
+    pub ohms: usize,
+    pub powers: usize,
+    pub pairs: usize,
+}
+
+/// The application with a synthetic record whose computed channels run on the circle and the differential plane, from
+/// the second visor (the load) to the first (the fault), both shown; three currents and voltages beside them.
+pub fn plane_app(n: PlaneChans) -> App {
+    use num_complex::Complex64;
+    let mut app = phasor_app(&phasor_chans(3, 3));
+    let d = &mut app.docs[0];
+    let len = d.osc.sample_count();
+    let (load, fault) = (250usize, 500usize);
+    // The share of the way done at sample `k`, slower at its ends.
+    let way = |k: usize| {
+        let t = ((k as f64 - load as f64) / (fault - load) as f64).clamp(0.0, 1.0);
+        t * t * (3.0 - 2.0 * t)
+    };
+    let bend = |t: f64, by: f64| by * (std::f64::consts::PI * t).sin();
+    let mut add = |name: String, unit: &str, color: usize, at: &dyn Fn(usize) -> Complex64, circle: bool| {
+        let z: Vec<Complex64> = (0..len).map(at).collect();
+        let mut c = crate::app::Computed::new(name, "Ua".into(), z.iter().map(|z| z.re).collect(), crate::theme::PHASE[color % 3]);
+        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z));
+        d.computed.push(c);
+    };
+    let phase = |k: usize| (["AB", "BC", "CA"][k % 3], k / 3 + 1);
+    for k in 0..n.ohms {
+        let ((p, l), far) = (phase(k), 1.0 + (k / 3) as f64 * 0.3);
+        let (from, to, by) = [((21.5, 6.5), (4.2, 4.9), 5.0), ((21.0, 5.2), (13.8, -4.0), 2.0), ((20.2, 7.4), (8.6, 16.7), 3.0)][k % 3];
+        add(format!("Z{p} Л-{l}"), "Ohm", k, &|s| { let t = way(s); far * Complex64::new(from.0 + (to.0 - from.0) * t + bend(t, by * 0.4), from.1 + (to.1 - from.1) * t + bend(t, by)) }, true);
+    }
+    for k in 0..n.powers {
+        let (p, l) = (["A", "B", "C"][k % 3], k / 3 + 1);
+        let to = [(210.0, 165.0), (140.0, -55.0), (-60.0, 120.0)][k % 3];
+        add(format!("S{p} Л-{l}"), "VA", k, &|s| { let t = way(s); Complex64::new(60.0 + (to.0 - 60.0) * t + bend(t, 20.0), 20.0 + (to.1 - 20.0) * t + bend(t, 12.0)) }, true);
+    }
+    for k in 0..n.pairs {
+        let (p, l) = (["A", "B", "C"][k % 3], if k < 3 { String::new() } else { format!(" {}", k / 3 + 1) });
+        let (dif, tor) = [(4.55, 5.3), (0.86, 4.9), (1.9, 3.7)][k % 3];
+        add(format!("Iд{p}{l}"), "nom", k, &|s| Complex64::new(0.05 + (dif - 0.05) * way(s).powf(0.8), 0.0), false);
+        add(format!("Iг{p}{l}"), "nom", k, &|s| Complex64::new(1.0 + (tor - 1.0) * way(s), 0.0), false);
+    }
+    for k in 0..n.pairs {
+        let (p, l) = (["A", "B", "C"][k % 3], if k < 3 { String::new() } else { format!(" {}", k / 3 + 1) });
+        d.dif_pairs.push(crate::diagram::ChanPair::new(format!("Iд{p}{l}"), format!("Iг{p}{l}")));
+    }
+    (d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (fault, load, [true, true, false], true);
     app
 }
 

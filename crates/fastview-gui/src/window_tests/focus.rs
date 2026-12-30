@@ -141,8 +141,10 @@ fn closing_the_pane_that_holds_the_focus_returns_it_to_the_view() {
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
     // A focused property grid, in a pane of its own.
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dock.docks = docking::Docks::default();
     w.app.diag.chars_shown = true;
+    w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
     w.idle(3);
     let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
     w.press(egui::PointerButton::Primary, grid.center(), grid.center());
@@ -192,6 +194,7 @@ fn a_tabbed_pane_that_closes_keeps_the_focus() {
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::VECTOR), "the caption's window, hidden, keeps the focus");
     // A property grid, the whole group hidden: the grid's window keeps it and copy takes the document alone.
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
     w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     w.app.diag.chars_shown = true;
@@ -229,7 +232,7 @@ fn closing_a_pane_with_its_caption_button_returns_the_focus_to_the_view() {
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
     w.press(egui::PointerButton::Primary, canvas.center(), canvas.center());
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::Diagram(PaneId::FREQUENCY));
-    let at = close_button(&w, PaneId::FREQUENCY, canvas.top());
+    let at = close_button(&w, PaneId::FREQUENCY, w.under_caption(PaneId::FREQUENCY).top());
     w.press(egui::PointerButton::Primary, at, at);
     assert!(!w.app.panes.visible(PaneId::FREQUENCY), "the caption button closed the pane");
     assert_eq!(w.app.chrome.copy_focus, CopyFocus::View, "the diagram's pane closed");
@@ -238,8 +241,10 @@ fn closing_a_pane_with_its_caption_button_returns_the_focus_to_the_view() {
     assert_ne!(w.view_state(), before, "the arrow key reaches the view");
     // A focused property grid.
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dock.docks = docking::Docks::default();
     w.app.diag.chars_shown = true;
+    w.app.dock.docks[PaneId::DIFFERENTIAL].extent = Some(500.0);
     w.idle(3);
     let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the differential pane's grid");
     w.press(egui::PointerButton::Primary, grid.center(), grid.center());
@@ -262,7 +267,7 @@ fn closing_a_pane_by_the_menu_or_the_ribbon_after_a_caption_press_returns_the_fo
     use app::{Command, CopyFocus, Pane};
     use egui::PointerButton::{Primary, Secondary};
     let caption = |w: &Win| {
-        let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::FREQUENCY).expect("the frequency diagram").1;
+        let canvas = w.under_caption(PaneId::FREQUENCY);
         Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0)
     };
     // The pane menu's last entry, «Сховати».
@@ -383,6 +388,7 @@ fn a_press_on_a_tab_gives_the_front_pane_the_focus() {
     use egui::PointerButton::{Primary, Secondary};
     let tab = |w: &Win, p| w.app.geo.pane_tab_rects.iter().find(|(q, _)| *q == p).map(|(_, r)| r.center()).expect("the tab");
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     w.app.diag.chars_shown = true;
     w.idle(3);

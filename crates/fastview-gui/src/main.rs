@@ -64,6 +64,8 @@ mod printq;
 mod printstatus;
 mod quick_ui;
 mod recdlg;
+mod selkeys;
+mod recfiles;
 mod langs;
 mod ribbon;
 mod ribbon_items;
@@ -850,7 +852,7 @@ impl App {
                 // The name tooltip is not asked for while the pointer is on the close button (it has its own).
                 let on_close = active && ui.ctx().pointer_hover_pos().is_some_and(|q| rect.right() - q.x < dpi::s(TAB_CLOSE_ROOM));
                 if fitted.cut && !on_close {
-                    crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &title, false);
+                    crate::tips::pointer_tip(ui, &resp, "", &title, false);
                 }
                 if active {
                     let xr = egui::Rect::from_center_size(egui::pos2(rect.right() - dpi::s(13.0), rect.center().y), egui::vec2(dpi::s(14.0), dpi::s(14.0)));
@@ -858,7 +860,7 @@ impl App {
                     if xresp.hovered() {
                         ui.painter().rect_filled(xr, dpi::s(3.0), pal.pressed);
                     }
-                    crate::tips::pointer_tip(ui, &xresp, crate::tips::TipImage::None, "", &i18n::tr("tab-close"), false);
+                    crate::tips::pointer_tip(ui, &xresp, "", &i18n::tr("tab-close"), false);
                     let c = xr.center();
                     let st = egui::Stroke::new(1.5f32, pal.icon);
                     let d = 3.5 * dpi::k();
@@ -1053,7 +1055,7 @@ impl App {
             let rect = painter.text(egui::pos2(room - dpi::s(STATUS_INSET) * 0.5, cy), egui::Align2::RIGHT_CENTER, &f.text, egui::FontId::proportional(f.size), p.text);
             if f.cut {
                 let resp = ui.interact(rect, egui::Id::new("fv_status_message"), egui::Sense::hover());
-                crate::tips::pointer_tip(ui, &resp, crate::tips::TipImage::None, "", &message, false);
+                crate::tips::pointer_tip(ui, &resp, "", &message, false);
             }
         }
         let painter = ui.painter();
@@ -1395,6 +1397,7 @@ impl App {
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
             // Print preview swaps the main accelerators for its own.
             self.handle_keys(ctx);
+            self.select_keys(ctx);
         }
 
         let pal = theme::palette();

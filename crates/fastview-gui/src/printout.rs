@@ -614,7 +614,9 @@ impl App {
                 // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
                 // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
-                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
+                // A window with its tables beside the diagram counts whole.
+                let whole = |p: PaneId, r: Rect| self.insts.get(p).and_then(|i| i.content).unwrap_or(r);
+                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, whole(p, r))).map(|(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;

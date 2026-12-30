@@ -528,7 +528,7 @@ impl PropertyGrid {
 
 /// The whole of a text that is cut.
 fn tip(ui: &egui::Ui, resp: &egui::Response, text: &str) {
-    crate::tips::pointer_tip(ui, resp, crate::tips::TipImage::None, "", text, false);
+    crate::tips::pointer_tip(ui, resp, "", text, false);
 }
 
 /// A group's check box about `c`: a frame, a fill and a tick in the group's own colours; empty while it is off.

@@ -1,0 +1,963 @@
+//! The circle and the differential diagram's window driven: in an outside window's pass, and docked.
+
+use super::super::rig::{rig, Rig, Whole, OWN, PANE};
+use super::*;
+use crate::app::{Command, CopyFocus, Doc};
+use crate::diagram::{ChanPair, Fit, PlaneView};
+use crate::diagram_ui::PlaneExtents;
+use crate::docking::{Edge, Spot};
+use crate::testkit::{demo_app, event, plane_app, Harness, PlaneChans};
+use eframe::egui::{Event, Modifiers, PointerButton, Pos2};
+
+const CIRCLE: PaneId = PaneId::CIRCLE;
+const DIFF: PaneId = PaneId::DIFFERENTIAL;
+
+fn chans(ohms: usize, powers: usize, pairs: usize) -> PlaneChans {
+    PlaneChans { ohms, powers, pairs }
+}
+
+/// The record's plane `p` with its first block of characteristics.
+fn with_block(mut app: App, p: PaneId) -> App {
+    app.plane_mut(p).block_idx = 1;
+    app.ensure_block_state(p);
+    app
+}
+
+/// A window of its own.
+fn window(p: PaneId, n: PlaneChans) -> Rig {
+    rig(with_block(plane_app(n), p), p, OWN, true)
+}
+
+/// Docked at the right edge.
+fn docked(p: PaneId, n: PlaneChans, size: Vec2) -> Rig {
+    let mut app = with_block(plane_app(n), p);
+    app.dock.docks[p].spot = Spot::Edge { edge: Edge::Right, outer: true };
+    rig(app, p, size, false)
+}
+
+impl Rig {
+    fn diagram(&self) -> Rect {
+        self.app.geo.pane_canvas[0].1
+    }
+
+    /// The texts on the plane and its foot.
+    fn on_plane(&mut self) -> Vec<(String, Rect)> {
+        let d = self.diagram();
+        self.texts().into_iter().filter(|(_, r)| d.contains(r.center())).collect()
+    }
+
+    fn plane_has(&mut self, t: &str) -> bool {
+        self.on_plane().iter().any(|(s, _)| s == t)
+    }
+
+    /// How many regions of a characteristic's fill are painted.
+    fn zones(&self) -> usize {
+        let fills: Vec<egui::Color32> = crate::diagram::CHAR_PALETTE.iter().map(|c| theme::alpha(c[2].0, c[2].1, c[2].2, crate::diagram::WINDOW_FILL_ALPHA)).collect();
+        self.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Mesh(m) if m.vertices.first().is_some_and(|v| fills.contains(&v.color)))).count()
+    }
+
+    fn view(&self) -> PlaneView {
+        self.app.insts[self.own.pane].view
+    }
+
+    fn list_row(&mut self, button: &str, row: &str) {
+        let at = self.button(button);
+        self.click(at);
+        let at = self.row(row);
+        self.click(at);
+    }
+}
+
+/// Every command of the context menus that were: from the toolbar and the characteristics' panel, in a window and in a
+/// docked pane, by the pointer alone.
+#[test]
+fn every_command_of_the_old_menus_is_on_the_toolbar() {
+    let _g = crate::i18n::isolate();
+    for p in [CIRCLE, DIFF] {
+        let diff = p == DIFF;
+        for own in [true, false] {
+            let mut r = if own { window(p, chans(3, 0, 3)) } else { docked(p, chans(3, 0, 3), PANE) };
+            r.app.docs[0].v_shown = [true; 3];
+            r.app.docs[0].rx_pairs.push(ChanPair::new("IA Л-1", "UA СШ-1"));
+            let what = format!("{p:?}, own {own}");
+            let on = |r: &Rig| {
+                let d: &Doc = &r.app.docs[0];
+                if diff { d.dif_pairs.iter().map(|p| p.on).collect::<Vec<_>>() } else { d.computed.iter().take(3).map(|c| c.on_circle).chain(d.rx_pairs.iter().map(|p| p.on)).collect() }
+            };
+            // «Канали»: hide all, show all, one channel and one pair; still open.
+            let at = r.button("Канали");
+            r.click(at);
+            let n = on(&r).len();
+            let but = |k: usize| (0..n).map(|i| i != k).collect::<Vec<_>>();
+            let rows = if diff { [("IдB | IгB", but(1)), ("IдB | IгB", vec![true; n])] } else { [("ZBC Л-1", but(1)), ("IA Л-1 | UA СШ-1", vec![true, false, true, false])] };
+            for (row, want) in [("Приховати всі", vec![false; n]), ("Показати всі", vec![true; n])].into_iter().chain(rows) {
+                let row_at = r.row(row);
+                r.click(row_at);
+                assert_eq!((on(&r), r.open()), (want, Some(ListId::Channels)), "{what}: {row}");
+            }
+            // «Створити пару…»: the dialog in the list's place.
+            let row_at = r.row(if diff { "Створити пару Iдиф / Iгальм…" } else { "Створити пару R / X…" });
+            r.click(row_at);
+            assert!(r.open().is_none() && r.app.diag.pair_dlg.take().is_some_and(|d| d.pane == p && d.diff == diff), "{what}");
+            r.idle(2);
+            // «Візири».
+            for (row, want) in [("В2 / В3", VisorChoice::Pair(1, 2)), ("Візири запису", VisorChoice::Follow)] {
+                r.list_row("Візири", row);
+                assert_eq!((r.app.insts[p].visor, r.open()), (want, None), "{what}: {row}");
+            }
+            // The values: a list on the circle, a toggle on the differential diagram.
+            if diff {
+                let at = r.button("Значення");
+                for want in [true, false] {
+                    r.click(at);
+                    assert_eq!(r.app.opts(p).diff_values, want, "{what}");
+                }
+            } else {
+                for (row, want) in [("Не показувати", 0), ("R + jX – дійсна та уявна частини", 1), ("Z, φ – діюче значення та кут", 2)] {
+                    r.list_row("Значення", row);
+                    assert_eq!((r.app.opts(p).circle_readout, r.open()), (want, None), "{what}: {row}");
+                }
+            }
+            // The toggles, there and back.
+            let get = |r: &Rig, k: usize| {
+                let o = r.app.opts(p);
+                if diff { [o.diff_between, o.diff_show_reset, o.diff_names][k] } else { [o.circle_between_cursors, o.circle_show_reset, o.circle_names][k] }
+            };
+            for (k, name) in ["Між візирами", "Повернення", "Назви"].into_iter().enumerate() {
+                let (was, at) = (get(&r, k), r.button(name));
+                r.click(at);
+                assert_eq!(get(&r, k), !was, "{what}: {name}");
+                r.click(at);
+                assert_eq!(get(&r, k), was, "{what}: {name} back");
+            }
+            // «Оновити», on the characteristics' panel: docked behind its toggle, where there is room for it.
+            if !own {
+                r.size = Vec2::new(700.0, 690.0);
+                r.idle(2);
+                assert!(!r.has("Характеристики"), "hidden at first");
+                let at = r.button("Характеристики");
+                r.click(at);
+            }
+            let title = r.texts().into_iter().find(|t| t.0 == "Характеристики").expect("the panel").1;
+            assert_eq!(r.app.plane(p).block_idx, 1);
+            let right = if own { 1080.0 - 18.0 } else { 700.0 - 12.0 };
+            // Under the title, right of the drop-down.
+            r.click(pos2(right - 14.0, title.center().y + 26.0));
+            assert_eq!(r.app.plane(p).block_idx, 0, "{what}: a reload ends on «Немає»");
+        }
+    }
+}
+
+/// A right click does nothing: on the plane, its foot, its sliders, the toolbar, the characteristics and the table, in two
+/// passes and in one.
+#[test]
+fn a_right_click_opens_nothing() {
+    for (p, own) in [(CIRCLE, true), (CIRCLE, false), (DIFF, true)] {
+        let mut r = if own { window(p, chans(6, 6, 6)) } else { docked(p, chans(6, 6, 6), Vec2::new(700.0, 690.0)) };
+        r.app.diag.chars_shown = true;
+        r.app.insts[p].view.z = 2.25;
+        r.idle(2);
+        let (bar, content, d) = (r.app.insts[p].toolbar.unwrap(), r.app.insts[p].content.unwrap(), r.diagram());
+        let frame = r.app.insts[p].geom.and_then(|g| g.map).expect("painted").frame;
+        let grid = r.app.geo.pane_grid[0].1;
+        let table = r.texts().into_iter().find(|(t, q)| t == "Значення" && content.contains(q.center()) && !d.contains(q.center())).expect("the table").1.center() + vec2(20.0, 40.0);
+        let state = |r: &Rig| format!("{:?} {:?} {:?}", r.app.opts(p), r.view(), r.app.plane(p).block_idx);
+        let before = state(&r);
+        for at in [frame.center(), frame.right_center() + vec2(8.0, 0.0), frame.center_bottom() + vec2(0.0, 8.0), d.right_bottom() - vec2(40.0, 24.0), bar.left_top() + vec2(20.0, 20.0), bar.center(), grid.left_top() + vec2(30.0, 8.0), grid.center(), table] {
+            r.arrive_and_click(at, PointerButton::Secondary, Default::default());
+            r.idle(2);
+            assert!(r.app.diag.menu.is_none() && r.app.dock.pane_menu.is_none(), "{at:?}");
+            r.frame(vec![event::button(at, PointerButton::Secondary, true), event::button(at, PointerButton::Secondary, false)]);
+            r.idle(2);
+            assert!(r.app.diag.menu.is_none() && r.app.dock.pane_menu.is_none(), "{at:?} in one pass");
+        }
+        assert_eq!(state(&r), before);
+    }
+}
+
+/// The circle's scales by what it shows: the axes, the characteristics (ohms alone have them, and they alone give the ohm
+/// scale its extent), the value of a cell and the table's headings (#532).
+#[test]
+fn the_circles_scales_follow_the_channels_shown() {
+    let _g = crate::i18n::isolate();
+    let names = ["R, Ом", "X, Ом", "P, Вт", "Q, вар"];
+    let seen = |r: &mut Rig| names.map(|n| r.plane_has(n));
+    let cell = |r: &mut Rig| r.on_plane().into_iter().find(|t| t.0.starts_with("Клітинка")).map(|t| t.0);
+    let geom = |r: &Rig| r.app.insts[CIRCLE].geom.expect("painted");
+    // Nothing shown: ohms.
+    let mut r = window(CIRCLE, chans(0, 0, 0));
+    assert_eq!((seen(&mut r), cell(&mut r).as_deref()), ([true, true, false, false], Some("Клітинка 2 Ом")));
+    assert!(r.zones() > 0 && geom(&r).char_max > 0.0);
+    let ohm_chars = geom(&r).max[0];
+    // Ohms.
+    let mut r = window(CIRCLE, chans(3, 0, 0));
+    assert_eq!(seen(&mut r), [true, true, false, false]);
+    assert!(r.zones() > 0 && r.has("Z") && r.plane_has("10") && r.plane_has("-10"));
+    // Power: the characteristics are not drawn and scale nothing.
+    let mut r = window(CIRCLE, chans(0, 2, 0));
+    assert_eq!((seen(&mut r), cell(&mut r).as_deref()), ([false, false, true, true], Some("Клітинка 20 Вт")));
+    assert_eq!((r.zones(), geom(&r).char_max, geom(&r).max[0]), (0, 0.0, 0.0), "of {ohm_chars} Ом");
+    assert!(r.has("S") && !r.has("Z") && r.plane_has("100"));
+    // Both.
+    let mut r = window(CIRCLE, chans(1, 2, 0));
+    assert_eq!((seen(&mut r), cell(&mut r).as_deref()), ([true; 4], Some("Клітинка 2 Ом · 20 Вт")));
+    assert!(r.zones() > 0 && r.has("Z, S") && r.plane_has("10") && r.plane_has("100"));
+    // An R / X pair with a power channel: ohms too.
+    let mut r = window(CIRCLE, chans(0, 1, 0));
+    r.app.docs[0].rx_pairs.push(ChanPair::new("IA Л-1", "UA СШ-1"));
+    assert_eq!(seen(&mut r), [true; 4]);
+    r.app.docs[0].computed[0].on_circle = false;
+    assert_eq!(seen(&mut r), [true, true, false, false], "the pair alone");
+}
+
+/// The edge of a zone keeps its own colour on every pixel, though a line of the grid lies on the same row: neither the
+/// grid, an axis nor another zone's fill is painted over it.
+#[test]
+fn a_zones_edge_keeps_its_colour_over_the_grid() {
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        let mut app = with_block(plane_app(chans(0, 0, 0)), DIFF);
+        app.outside.drawing = Some(DIFF);
+        let c = crate::raster::render_input(OWN * crate::dpi::k(), 1.0, Some(&crate::app_fonts()), vec![vec![]; 3], |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_pane(ui, DIFF));
+        });
+        let m = app.insts[DIFF].geom.and_then(|g| g.map).expect("painted");
+        // The first characteristic: the differential current over 5, whatever the restraint.
+        let y = (m.origin.y - (5.0 * m.ppu[0].unwrap()).round() as f32) as usize;
+        assert!(((m.origin.y - y as f32) / (5.0 * crate::diagram::cell_px() as f32)).fract() < 0.02, "a darker line of the grid is there");
+        let blue = crate::diagram::CHAR_PALETTE[0][0];
+        for x in m.origin.x as usize + 3..m.frame.right() as usize - 3 {
+            let px = c.px[y * c.w + x];
+            assert!(px.iter().zip([blue.0, blue.1, blue.2]).all(|(a, b)| a.abs_diff(b) <= 2), "{dpi}: {px:?} at {x}, {y}");
+        }
+    }
+    crate::dpi::set(96);
+}
+
+/// A plane laid out in a window's grid of `size`.
+fn frame_of(size: Vec2, mut view: PlaneView, scales: [bool; 2], max: [f64; 2]) -> PlaneFrame {
+    PlaneFrame::new(Rect::from_min_size(pos2(30.0, 20.0), size), PlaneLayout::Window, &mut view, PlaneExtents { scales, max, char_max: 0.0 }, 1.0)
+}
+
+/// A name is 7 × 14 a character, a number 6 × 10.
+fn measured(t: &str, name: bool) -> Vec2 {
+    let n = t.chars().count() as f32;
+    if name { vec2(7.0 * n, 14.0) } else { vec2(6.0 * n, 10.0) }
+}
+
+/// The numbers of a plane stand at every fifth line, ohms under the horizontal axis and left of the vertical one, power on
+/// the other sides; none at the origin.
+#[test]
+fn the_numbers_stand_at_every_fifth_line() {
+    let _g = crate::i18n::isolate();
+    let f = frame_of(vec2(600.0, 500.0), PlaneView::default(), [true, true], [20.0, 200_000.0]);
+    assert_eq!(f.sc.upc, [2.0, 20_000.0]);
+    let t = axis_texts(&f, false, measured);
+    let five = 5.0 * f.sc.cell_pt;
+    let of = |s: &str| t.iter().find(|x| x.text == s).unwrap_or_else(|| panic!("{s}: {t:?}")).at;
+    for (ohm, power, k) in [("10", "100", 1.0), ("20", "200", 2.0)] {
+        let (a, b) = (of(ohm), of(power));
+        // The first found is on the horizontal axis.
+        assert_eq!((a.center().x, b.center().x), (f.origin.x + k * five, f.origin.x + k * five));
+        assert!(a.top() > f.origin.y && b.bottom() < f.origin.y, "{a:?} {b:?}");
+    }
+    let up: Vec<&AxisText> = t.iter().filter(|x| !x.name && x.at.center().y < f.origin.y - 30.0).collect();
+    assert_eq!(up.iter().map(|x| x.text.as_str()).collect::<Vec<_>>(), ["20", "10", "200", "100"], "the upper half of the vertical axis");
+    assert!(up[1].at.right() < f.origin.x && up[3].at.left() > f.origin.x);
+    assert_eq!(t.iter().filter(|x| x.name).map(|x| x.text.as_str()).collect::<Vec<_>>(), ["R, Ом", "X, Ом", "P, кВт", "Q, квар"], "the power in its prefix");
+    assert!(t.iter().all(|x| x.text != "0"));
+    assert_eq!(cell_value(&f, false).as_deref(), Some("2 Ом · 20 кВт"));
+}
+
+/// The numbers of a view a zoom rectangle left are written to their scale's precision, never as an exponent; a plane
+/// without a scale has none.
+#[test]
+fn a_fitted_views_numbers_are_readable() {
+    let _g = crate::i18n::isolate();
+    let at = |upc: f64| PlaneView { z: 3.0, ox: 0, oy: 0, fit: Some(Fit { upc: [upc, 0.0], mag: 3.0, sub: [0.3, -0.2] }), ..PlaneView::default() };
+    for (upc, numbers, cell) in [(0.613_27, ["3.07", "6.13"], "0.613 Ом"), (0.000_123_4, ["0.000617", "0.001234"], "0.000123 Ом"), (43_210.0, ["216050", "432100"], "43210 Ом")] {
+        let f = frame_of(vec2(600.0, 400.0), at(upc), [true, false], [20.0, 0.0]);
+        let t = axis_texts(&f, false, measured);
+        for n in numbers {
+            assert!(t.iter().any(|x| x.text == n), "{upc}: {n} in {t:?}");
+        }
+        assert_eq!(cell_value(&f, false).as_deref(), Some(cell));
+        // The axes lie on the grid's lines: a number stands whole cells from the origin.
+        for x in t.iter().filter(|x| !x.name && x.at.top() > f.origin.y && x.at.center().x > f.origin.x + 1.0) {
+            let cells = (x.at.center().x - f.origin.x) / f.sc.cell_pt;
+            assert!((cells / 5.0 - (cells / 5.0).round()).abs() < 1e-3, "{x:?}");
+        }
+    }
+    let f = frame_of(vec2(600.0, 400.0), PlaneView::default(), [true, false], [0.0; 2]);
+    assert_eq!((axis_texts(&f, false, measured).len(), cell_value(&f, false)), (2, None), "the names alone");
+}
+
+/// Wherever the view is moved the texts lie on the plane and clear of each other, the names always there; an axis out of
+/// view has its numbers at the nearest edge.
+#[test]
+fn the_axes_texts_stay_on_the_plane_and_apart() {
+    let _g = crate::i18n::isolate();
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        for size in [vec2(700.0, 550.0), vec2(320.0, 420.0), vec2(200.0, 100.0)] {
+            for scales in [[true, false], [false, true], [true, true]] {
+                for (ox, oy) in [(0, 0), (3, -4), (-30, 3), (30, 3), (2, 40), (-2, -40), (-40, 40), (40, -40), (-17, 13)] {
+                    let f = frame_of((size * crate::dpi::k()).floor(), PlaneView { z: 4.0, ox, oy, ..PlaneView::default() }, scales, [55.0, 1234.0]);
+                    let t = axis_texts(&f, false, |t, name| measured(t, name) * crate::dpi::k());
+                    let what = format!("{dpi} {size:?} {scales:?} {ox},{oy}: {t:?} in {:?}", f.frame);
+                    assert_eq!(t.iter().filter(|x| x.name).count(), 2 * scales.iter().filter(|s| **s).count(), "{what}");
+                    for (i, a) in t.iter().enumerate() {
+                        assert!(f.frame.contains_rect(a.at), "{what}: {a:?}");
+                        assert!(t[i + 1..].iter().all(|b| !a.at.shrink(0.5).intersects(b.at)), "{what}: {a:?}");
+                    }
+                    if size.x > 600.0 {
+                        let of = |power: bool| t.iter().filter(|x| !x.name && x.text.trim_start_matches('-').len() >= if power { 3 } else { 1 }).count();
+                        assert!(of(scales[1]) >= 6, "{what}");
+                    }
+                }
+            }
+        }
+    }
+    crate::dpi::set(96);
+}
+
+/// The names stand at visor В1, a pair's too, while «Назви» is on, В1 has been placed and the point is on the plane.
+#[test]
+fn the_names_stand_at_the_first_visor() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(CIRCLE, chans(3, 0, 0));
+    r.app.docs[0].rx_pairs.push(ChanPair::new("ZAB Л-1", "ZBC Л-1"));
+    let point = |r: &Rig, v: [f64; 2]| {
+        let m = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap();
+        m.origin + vec2((v[0] * m.ppu[0].unwrap()) as f32, -(v[1] * m.ppu[0].unwrap()) as f32)
+    };
+    let near = |r: &mut Rig, name: &str, v: [f64; 2]| {
+        let (t, at) = (r.on_plane(), point(r, v));
+        t.iter().any(|(s, q)| s == name && q.distance_to_pos(at) < 30.0 && !q.contains(at))
+    };
+    for (name, v) in [("ZAB Л-1", [4.2, 4.9]), ("ZBC Л-1", [13.8, -4.0]), ("ZCA Л-1", [8.6, 16.7]), ("ZAB Л-1 | ZBC Л-1", [4.2, 13.8])] {
+        assert!(near(&mut r, name, v), "{name}: {:?}", r.on_plane());
+    }
+    // Zoomed on the first alone: the others' points are off the plane.
+    r.app.insts[CIRCLE].view = PlaneView { z: 6.0, ox: -8, oy: 9, fit: Some(Fit { upc: [0.5, 0.0], mag: 6.0, sub: [0.0; 2] }), ..PlaneView::default() };
+    assert!(r.plane_has("ZAB Л-1") && !r.plane_has("ZCA Л-1"));
+    r.app.insts[CIRCLE].view = PlaneView::default();
+    r.app.insts[CIRCLE].opts.circle_names = false;
+    assert!(!r.plane_has("ZAB Л-1") && r.has("ZAB Л-1"), "in the table alone");
+    r.app.insts[CIRCLE].opts.circle_names = true;
+    (r.app.docs[0].v_shown, r.app.docs[0].v1_placed) = ([false; 3], false);
+    assert!(!r.plane_has("ZAB Л-1"), "В1 not placed");
+    // The differential diagram's pairs.
+    let mut r = window(DIFF, chans(0, 0, 3));
+    assert!(["IдA | IгA", "IдB | IгB", "IдC | IгC"].iter().all(|n| r.plane_has(n)));
+}
+
+/// The table: magnitude and angle, the parts, or the names alone; a pair's two currents. A narrow one cuts the names, not
+/// the numbers.
+#[test]
+fn the_values_table_shows_what_is_chosen() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(CIRCLE, chans(3, 1, 0));
+    for t in ["6.454 Ом", "49.40°", "14.368 Ом", "-16.16°", "267.067 ВА"] {
+        assert!(r.has(t), "{t}");
+    }
+    r.app.insts[CIRCLE].opts.circle_readout = 1;
+    for t in ["4.200+j4.900 Ом", "13.800-j4.000 Ом", "210.000+j165.000 ВА", "R + jX, P + jQ"] {
+        assert!(r.has(t), "{t}");
+    }
+    r.app.insts[CIRCLE].opts.circle_readout = 0;
+    let title = r.texts().into_iter().find(|t| t.0 == "Значення").expect("the table").1;
+    let t: Vec<String> = r.texts().into_iter().filter(|(_, q)| q.left() >= title.left() - 1.0 && q.top() >= title.top()).map(|t| t.0).collect();
+    assert_eq!(t, ["Значення", "ZAB Л-1", "ZBC Л-1", "ZCA Л-1", "SA Л-1"], "the names stay");
+    // The visor moves: the numbers follow.
+    r.app.insts[CIRCLE].opts.circle_readout = 2;
+    r.app.docs[0].main_cursor = 250;
+    assert!(r.has("22.461 Ом"));
+    let mut r = window(DIFF, chans(0, 0, 3));
+    r.app.insts[DIFF].opts.diff_values = true;
+    for t in ["4.550 ном", "5.300 ном", "0.860 ном", "4.900 ном"] {
+        assert!(r.has(t), "{t}: {:?}", r.texts());
+    }
+    // The pairs' names whole beside their two currents, in the panel, in a docked pane and beside a low one.
+    let low = |app: &mut App| app.dock.docks[DIFF].spot = Spot::Edge { edge: Edge::Bottom, outer: true };
+    let mut bottom = docked(DIFF, chans(0, 0, 3), vec2(1320.0, 180.0));
+    low(&mut bottom.app);
+    for (r, what) in [(&mut r, "window"), (&mut docked(DIFF, chans(0, 0, 3), PANE), "docked"), (&mut bottom, "bottom")] {
+        r.app.insts[DIFF].opts.diff_names = false;
+        r.app.insts[DIFF].opts.diff_values = true;
+        assert!(["IдA | IгA", "IдB | IгB", "IдC | IгC", "4.550 ном"].iter().all(|n| r.has(n)), "{what}: {:?}", r.texts());
+    }
+    let mut r = docked(CIRCLE, chans(3, 0, 0), vec2(240.0, 600.0));
+    let d = r.diagram();
+    let t: Vec<String> = r.texts().into_iter().filter(|(_, q)| q.top() > d.bottom()).map(|t| t.0).collect();
+    assert!(t.contains(&"49.40°".to_string()) && t.contains(&"14.368 Ом".to_string()) && !t.contains(&"ZAB Л-1".to_string()), "{t:?}");
+}
+
+/// Every number has at most the characters its column is made for.
+#[test]
+fn a_number_fits_its_column() {
+    for v in [0.0, -0.0, 0.0004, -0.0004, 6.454, 99.9994, 99.9996, 999.9996, -999.9996, 12_345.678, 99_999.96, 1.0e6, 3.21e9, 1.0e120] {
+        for most in [PAIR_DIGITS, DIGITS] {
+            let t = digits(v, most);
+            assert!(t.len() <= most && t.parse::<f64>().is_ok_and(|x| (x - v).abs() <= 0.06 * v.abs() + 5e-4), "{v} in {most}: {t}");
+        }
+    }
+    assert_eq!([digits(6.454, 6), digits(100.5, 6), digits(-0.0001, 6), digits(1234.56, 7), digits(-16.7, 6)], ["6.454", "100.50", "0.000", "1234.56", "-16.70"]);
+}
+
+/// The foot's six buttons zoom and move the plane as the old toolbar's did, press and release in one pass too; the wheel
+/// over the plane, its foot and its toolbar moves it, not over a list.
+#[test]
+fn the_foot_and_the_wheel_move_the_plane() {
+    let _g = crate::i18n::isolate();
+    for own in [true, false] {
+        let mut r = if own { window(CIRCLE, chans(3, 0, 0)) } else { docked(CIRCLE, chans(3, 0, 0), PANE) };
+        let row = r.on_plane().into_iter().find(|t| t.0.starts_with("Клітинка")).expect("the value of a cell").1.center().y;
+        let d = r.diagram();
+        // The buttons from the right: down, up, right, left, more, less.
+        let right = if own { d.right() - 24.0 } else { d.right() - 12.0 };
+        let at = |k: usize| pos2(right - 14.0 - 32.0 * k as f32 - if k > 3 { 10.0 } else { 0.0 }, row);
+        for (k, want) in [(4, (1.5, 0, 0)), (0, (1.5, 0, 2)), (0, (1.5, 0, 4)), (1, (1.5, 0, 2)), (2, (1.5, 2, 2)), (3, (1.5, 0, 2)), (5, (1.0, 0, 0))] {
+            if k == 0 { r.click_one_pass(at(k)) } else { r.click(at(k)) }
+            let v = r.view();
+            assert_eq!((v.z, v.ox, v.oy), want, "own {own}, button {k}");
+        }
+        let bar = r.app.insts[CIRCLE].toolbar.unwrap();
+        for (n, over) in [d.center(), pos2(d.left() + 60.0, row), bar.center()].into_iter().enumerate() {
+            r.wheel(over, 1.0, Modifiers::NONE);
+            assert_eq!(r.view().oy, 2 * (n as i32 + 1), "over {over:?}");
+        }
+        r.wheel(d.center(), -1.0, Modifiers::SHIFT);
+        assert_eq!(r.view().ox, -2);
+        let before = r.view();
+        let button = r.button("Канали");
+        r.click(button);
+        let row = r.row("ZAB Л-1");
+        r.wheel(row, 1.0, Modifiers::NONE);
+        assert_eq!(r.view(), before, "over a list");
+    }
+}
+
+/// The foot's buttons keep apart and inside, whatever the width; the value of a cell gives up its word, then goes.
+#[test]
+fn the_foot_fits_every_width() {
+    let _g = crate::i18n::isolate();
+    for w in 60..700 {
+        let rect = Rect::from_min_size(pos2(10.0, 100.0), vec2(w as f32, 40.0));
+        let (b, room) = foot_parts(rect, false, (rect.left() + 20.0, rect.right() - 12.0));
+        assert!(b.iter().all(|r| rect.contains_rect(*r)) && b.windows(2).all(|p| p[0].right() <= p[1].left()), "{w}: {b:?}");
+        assert!(room.width() < 1.0 || room.right() < b[0].left(), "{w}: {room:?}");
+    }
+    let seen = |w: f32| docked(CIRCLE, chans(1, 1, 0), vec2(w, 690.0)).on_plane().into_iter().find(|t| t.0.ends_with(" Вт") && !t.0.starts_with('P')).map(|t| t.0);
+    assert!(seen(500.0).is_some_and(|t| t.starts_with("Клітинка 2 Ом · ")));
+    assert!(seen(360.0).is_some_and(|t| t.ends_with("0 Вт") && !t.starts_with("Клітинка")));
+    assert_eq!(seen(260.0), None);
+}
+
+/// The parts lie inside the window and apart, the plane keeps its least room; docked the panel takes 300, less where the
+/// plane would have under 240, and none where 180 are not left.
+#[test]
+fn the_parts_share_the_window() {
+    for arr in [Arrangement::Window, Arrangement::Below, Arrangement::Beside] {
+        for (w, h) in [(1080.0, 632.0), (660.0, 640.0), (640.0, 200.0), (480.0, 135.0), (420.0, 640.0), (360.0, 640.0), (200.0, 200.0), (1320.0, 135.0), (1320.0, 63.0), (500.0, 90.0)] {
+            if arr == Arrangement::Window && w < 640.0 {
+                continue;
+            }
+            for rows in [0usize, 3, 12] {
+                for (chars, char_rows) in [(false, 4), (true, 4), (true, 41), (true, 0)] {
+                    let c = Rect::from_min_size(pos2(5.0, 45.0), vec2(w, h));
+                    let a = plane_areas(arr, c, rows, chars, char_rows);
+                    let what = format!("{arr:?} {w}x{h} {rows} rows, chars {chars} {char_rows}: {a:?}");
+                    let mut parts = vec![a.plane];
+                    parts.extend(a.foot);
+                    parts.extend(a.chars);
+                    parts.extend(a.tables.slots.iter().map(|s| s.rect));
+                    for (i, p) in parts.iter().enumerate() {
+                        assert!(c.expand(0.01).contains_rect(*p), "{what}");
+                        assert!(parts[i + 1..].iter().all(|q| { let x = p.intersect(*q); x.width() < 0.01 || x.height() < 0.01 }), "{what}");
+                    }
+                    assert!(a.diagram.contains_rect(a.plane), "{what}");
+                    if arr == Arrangement::Window {
+                        let (panel, table) = (a.chars.expect("always there"), a.tables.slots.first());
+                        assert_eq!(panel.width(), 340.0, "{what}");
+                        // The table right under the characteristics; these are whole, or have about half of the height.
+                        assert!(table.is_none_or(|t| (t.rect.top() - panel.bottom() - 12.0).abs() < 1.0), "{what}");
+                        let whole = 38.0 + 28.0 + 6.0 + 28.0 * char_rows as f32 + 8.0;
+                        assert!(panel.height() >= whole.min(h / 2.0 - 30.0 - 28.0) - 1.0, "{what}");
+                        // The table has its rows whole, or about half.
+                        assert!(rows == 0 || table.is_some_and(|t| t.shown == rows || t.rect.height() >= h / 2.0 - 12.0 - 12.0 - 30.0 - 1.0) || h < 250.0, "{what}");
+                    } else {
+                        assert_eq!(a.chars.is_some(), chars && w >= 420.0, "{what}");
+                        if let Some(p) = a.chars {
+                            assert_eq!((p.width(), p.height()), ((w - 240.0).min(300.0), h), "{what}");
+                        }
+                        assert!(a.diagram.width() >= w.min(240.0) - 0.01 || arr == Arrangement::Beside && a.diagram.width() >= 200.0, "{what}");
+                        if arr == Arrangement::Below {
+                            assert!(a.plane.height() >= h.min(76.0) - 0.01 && (a.tables.slots.is_empty() || a.plane.height() >= 120.0), "{what}");
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// In a window of its own the values stand right under the characteristics: no gap while these are closed, and with many of
+/// them opened these scroll and the table stays in sight, whole.
+#[test]
+fn the_values_stand_right_under_the_characteristics() {
+    use crate::widgets::property_grid::{grid_scroll_id, open_id};
+    let _g = crate::i18n::isolate();
+    for (p, n) in [(CIRCLE, chans(3, 0, 0)), (DIFF, chans(0, 0, 3))] {
+        let mut r = window(p, n);
+        let uid = r.app.insts[p].uid;
+        let names: Vec<String> = r.app.plane(p).library.blocks[r.app.plane(p).block_idx].characteristics.iter().map(|c| c.name.clone()).collect();
+        let b = r.app.plane(p).block_idx;
+        let mut last = 0.0;
+        for open in 0..=names.len() {
+            r.ctx.data_mut(|d| (0..open).for_each(|g| d.insert_temp(open_id(uid, b, g), true)));
+            r.idle(3);
+            let grid = r.app.geo.pane_grid.last().expect("the panel").1;
+            let (_, total) = r.ctx.data(|d| d.get_temp::<(usize, usize)>(grid_scroll_id(uid))).expect("drawn");
+            let head = r.texts().into_iter().filter(|t| t.0 == "Значення" && t.1.left() > 740.0).map(|t| t.1).next().expect("the table");
+            let what = format!("{p:?}, {open} open: {grid:?} {head:?}");
+            // Its rows end 8 over the grid's end, the table's title is 25 under it.
+            assert!((head.center().y - grid.bottom() - 25.0).abs() < 2.0, "{what}");
+            let whole = 28.0 + 6.0 + 28.0 * total as f32 + 8.0;
+            assert!((grid.height() - whole).abs() < 1.0 || grid.height() < whole && head.top() > OWN.y * 0.6, "{what}: whole, or as much as there is");
+            // Three rows of values after the header, inside the window.
+            assert!(head.center().y + 16.0 + 3.0 * 30.0 <= OWN.y && head.top() >= last, "{what}: in sight");
+            last = head.top();
+        }
+    }
+}
+
+/// The characteristics beside a docked plane: hidden at first, shown and hidden by the toggle at the toolbar's right end;
+/// disabled where there is no room, with the reason in its tooltip. A window of its own has them always, without a toggle.
+#[test]
+fn the_characteristics_stand_beside_a_docked_plane() {
+    let _g = crate::i18n::isolate();
+    let mut r = docked(CIRCLE, chans(3, 0, 0), vec2(700.0, 690.0));
+    assert!(r.app.geo.pane_grid.is_empty());
+    let at = pos2(700.0 - 26.0, 22.0);
+    r.click(at);
+    let grid = r.app.geo.pane_grid[0].1;
+    assert!(grid.left() >= 400.0 && grid.right() <= 700.0 && grid.height() > 500.0 && r.diagram().right() == 400.0, "{grid:?}");
+    // A press on it is the grid's.
+    r.click(grid.center());
+    assert!(!r.diagram().contains(grid.center()));
+    r.click(at);
+    assert!(r.app.geo.pane_grid.is_empty() && r.diagram().right() == 700.0);
+    r.size.x = 400.0;
+    r.idle(2);
+    r.click(pos2(400.0 - 26.0, 22.0));
+    assert!(!r.app.diag.chars_shown);
+    let at = r.button("Характеристики");
+    r.frame(vec![Event::PointerMoved(at)]);
+    r.t += 1.0;
+    r.idle(2);
+    assert!(r.texts().iter().any(|(t, _)| t.starts_with("Для панелі")), "{:?}", r.texts());
+    let mut r = window(CIRCLE, chans(3, 0, 0));
+    assert!(r.has("Характеристики") && r.app.geo.pane_grid.len() == 1);
+}
+
+/// The sliders of a zoomed plane: a press beside the thumb moves the view by a page, the thumb stays where it was put
+/// though the view moves by whole cells (#279), and any other move puts it back where the view says; the thumb is
+/// dragged; the view reaches both ends. No sliders at the whole view.
+#[test]
+fn the_sliders_move_a_zoomed_plane() {
+    let mut r = window(CIRCLE, chans(3, 0, 0));
+    let tracks = |r: &Rig| r.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Rect(q) if q.fill == theme::SCROLL_TRACK && (q.rect.width() == 8.0 || q.rect.height() == 8.0) && r.diagram().contains_rect(q.rect))).count();
+    assert_eq!(tracks(&r), 0);
+    r.app.insts[CIRCLE].view.z = 2.25;
+    r.idle(2);
+    assert_eq!(tracks(&r), 2);
+    let g = r.app.insts[CIRCLE].geom.unwrap();
+    let frame = g.map.unwrap().frame;
+    let (page, m) = crate::diagram::scroll_range(2.25).unwrap();
+    // Under the plane, right of the thumb.
+    let at = pos2(frame.right() - 10.0, frame.bottom() + 8.0);
+    r.click(at);
+    let v = r.view();
+    assert_eq!(v.thumb, [Some((m / 2 + page).min(m)), None]);
+    assert!(v.ox < 0 && v.oy == 0, "{v:?}");
+    r.wheel(frame.center(), 1.0, Modifiers::NONE);
+    assert_eq!(r.view().thumb, [None; 2]);
+    // The vertical one dragged to its end and past it.
+    let from = pos2(frame.right() + 8.0, frame.center().y);
+    let oy = r.view().oy;
+    r.frame(vec![Event::PointerMoved(from)]);
+    r.frame(vec![event::primary(from, true)]);
+    r.frame(vec![Event::PointerMoved(from + vec2(0.0, 900.0))]);
+    r.frame(vec![event::primary(from + vec2(0.0, 900.0), false)]);
+    let v = r.view();
+    assert!(v.oy < -10 && oy == 2 && v.thumb[1] == Some(m), "{v:?}");
+    // The right button's drag from a slider onto the plane draws no zoom rectangle; one from the plane's margin does.
+    for (from, zooms) in [(pos2(frame.right() + 8.0, frame.top() + 40.0), false), (pos2(frame.right() + 2.0, frame.top() + 40.0), true)] {
+        let (before, to) = (r.view(), frame.center());
+        r.frame(vec![Event::PointerMoved(from)]);
+        r.frame(vec![event::button(from, PointerButton::Secondary, true)]);
+        r.frame(vec![Event::PointerMoved(to)]);
+        r.frame(vec![event::button(to, PointerButton::Secondary, false)]);
+        assert_eq!(r.view() != before, zooms, "from {from:?}");
+    }
+}
+
+/// Without a record the channels, the visors, the values, «Між візирами» and «Назви» are disabled; the plane shows its
+/// characteristics, «Повернення» and the foot still work.
+#[test]
+fn without_a_record_the_plane_stays() {
+    let _g = crate::i18n::isolate();
+    for p in [CIRCLE, DIFF] {
+        let mut r = rig(with_block(App::new(), p), p, OWN, true);
+        let bar = r.app.insts[p].toolbar.unwrap();
+        let of = |r: &Rig| {
+            let o = r.app.opts(p).clone();
+            (o.circle_show_reset, o.diff_show_reset)
+        };
+        let (options, reset) = (r.app.opts(p).clone(), of(&r));
+        let at = r.button("Повернення");
+        r.click(at);
+        assert_ne!(of(&r), reset, "{p:?}");
+        r.click(at);
+        for x in (20..900).step_by(12).filter(|x| (*x as f32 - at.x).abs() > 130.0) {
+            r.click(pos2(x as f32, bar.center().y));
+            assert!(r.app.diag.menu.is_none(), "{p:?} {x}");
+        }
+        assert_eq!(*r.app.opts(p), options, "{p:?}");
+        assert!(r.zones() > 0 && !r.has("Значення") || p == DIFF, "{p:?}");
+        let v = r.view();
+        r.app.diag_cmd(p, DiagCmd::Zoom(true));
+        r.idle(1);
+        assert!(r.view().z > v.z, "{p:?}");
+    }
+}
+
+/// A press on the plane gives it the copy focus, on its toolbar or table its pane (the group's, here headed by the vector
+/// diagram), on the characteristics their grid.
+#[test]
+fn a_press_gives_the_focus_to_what_it_is_on() {
+    let mut app = with_block(plane_app(chans(3, 0, 0)), CIRCLE);
+    app.diag.chars_shown = true;
+    app.dock.docks[PaneId::VECTOR].extent = Some(660.0);
+    app.dispatch(Command::ActivatePane(CIRCLE));
+    let mut w = Harness::of(app, Vec2::new(1500.0, 860.0), Whole);
+    w.idle(4);
+    let i = &w.app.insts[CIRCLE];
+    let (bar, content) = (i.toolbar.unwrap(), i.content.unwrap());
+    let plane = w.app.geo.pane_canvas.iter().find(|c| c.0 == CIRCLE).unwrap().1;
+    let grid = w.app.geo.pane_grid.iter().find(|c| c.0 == CIRCLE).unwrap().1;
+    for (at, want) in [
+        (plane.center(), CopyFocus::Diagram(CIRCLE)),
+        (grid.center(), CopyFocus::Grid(CIRCLE)),
+        (content.left_bottom() + vec2(60.0, -40.0), CopyFocus::Pane(PaneId::VECTOR)),
+        (bar.center(), CopyFocus::Pane(PaneId::VECTOR)),
+        (grid.left_top() - vec2(-20.0, 16.0), CopyFocus::Pane(PaneId::VECTOR)),
+    ] {
+        w.app.chrome.copy_focus = CopyFocus::View;
+        w.arrive_and_click(at, PointerButton::Primary, Default::default());
+        w.idle(1);
+        assert_eq!(w.app.chrome.copy_focus, want, "{at:?}");
+    }
+    // Copy's picture is as large as all under the toolbar.
+    let c = w.app.diagram_picture(CIRCLE).expect("the picture");
+    assert_eq!((c.w, c.h), (content.width().round() as usize, content.height().round() as usize));
+}
+
+/// Every size of a window and of a pane, docked at the side and at the bottom, with and without the characteristics, at
+/// two scales: painted without a slip, the toolbar whole and the texts of the foot and the table inside.
+#[test]
+fn every_size_is_painted() {
+    for dpi in [96u32, 158] {
+        crate::dpi::set(dpi);
+        let k = crate::dpi::k();
+        for p in [CIRCLE, DIFF] {
+            let mut r = rig(with_block(plane_app(chans(6, 6, 6)), p), p, OWN * k, true);
+            for (edge, own) in [(Edge::Right, true), (Edge::Right, false), (Edge::Bottom, false)] {
+                r.app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
+                r.own.outside = own;
+                for chars in [false, true] {
+                    r.app.diag.chars_shown = chars;
+                    for (w, h) in [(1080.0, 680.0), (640.0, 300.0), (500.0, 180.0), (420.0, 130.0), (240.0, 400.0), (120.0, 90.0), (60.0, 60.0), (20.0, 20.0)] {
+                        r.size = vec2(w, h) * k;
+                        r.idle(2);
+                        let c = r.app.insts[p].content.expect("drawn");
+                        assert!(c.width() <= w * k + 0.5 && c.bottom() <= h * k + 0.5, "{dpi} {w}x{h}: {c:?}");
+                    }
+                }
+            }
+        }
+    }
+    crate::dpi::set(96);
+}
+
+/// The page and the copied picture: the names at В1 while they are on, the scales by the channels shown, no
+/// characteristics on a page in watts; the readout of a record without settings.
+#[test]
+fn the_page_has_the_names_and_the_scales_shown() {
+    let _g = crate::i18n::isolate();
+    let texts = |app: &mut App, p: PaneId| {
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let mut out = Vec::new();
+        for _ in 0..2 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(700.0, 600.0))), ..Default::default() };
+            let shapes = ctx.run(raw, |ctx| {
+                egui::CentralPanel::default().show(ctx, |ui| app.plane_page(ui, p));
+            });
+            out = shapes.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+        }
+        out
+    };
+    let count = |t: &[String], s: &str| t.iter().filter(|x| *x == s).count();
+    let mut app = with_block(plane_app(chans(1, 0, 3)), CIRCLE);
+    let t = texts(&mut app, CIRCLE);
+    assert_eq!(count(&t, "ZAB Л-1"), 2, "in the table and at the point: {t:?}");
+    assert!(t.iter().any(|x| x.starts_with(" R: ") && x.ends_with(" Ом")) && !t.iter().any(|x| x.contains("Вт") || x.contains("вар")), "{t:?}");
+    app.insts[CIRCLE].opts.circle_names = false;
+    assert_eq!(count(&texts(&mut app, CIRCLE), "ZAB Л-1"), 1);
+    let mut app = with_block(plane_app(chans(0, 1, 0)), CIRCLE);
+    let t = texts(&mut app, CIRCLE);
+    assert!(t.iter().any(|x| x.starts_with(" P: ") && x.ends_with(" Вт")) && t.iter().any(|x| x.starts_with(" Q: ")) && !t.iter().any(|x| x.contains("Ом")), "{t:?}");
+    assert_eq!(app.plane_reading(CIRCLE).ext.char_max, 0.0);
+    let mut app = plane_app(chans(1, 1, 3));
+    let t = texts(&mut app, CIRCLE);
+    assert!(t.iter().any(|x| x.starts_with(" R: ") && x.contains(" Ом, ") && x.ends_with(" Вт")), "{t:?}");
+    assert_eq!(count(&texts(&mut app, DIFF), "IдA | IгA"), 1);
+}
+
+/// What the page of plane `p`, `size` large, shows: its frame (its corners in the units of the ohm scale: left, bottom,
+/// right, top) and its texts.
+fn page(app: &mut App, p: PaneId, size: Vec2) -> ([f64; 4], Vec<String>) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::app_fonts());
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+        let run = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, p));
+        });
+        out = run.shapes;
+    }
+    let texts: Vec<String> = out.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+    let edge = |name: &str, right: bool| {
+        let of = |t: &String| t.strip_prefix(&format!(" {name}: ")).and_then(|t| t.split(' ').next()).and_then(|t| t.parse::<f64>().ok());
+        let v: Vec<f64> = texts.iter().filter_map(of).collect();
+        assert_eq!(v.len(), 2, "{name}: {texts:?}");
+        if right { v[0].max(v[1]) } else { v[0].min(v[1]) }
+    };
+    let (x, y) = if p == DIFF { ("Iгальм", "Iдиф") } else { ("R", "X") };
+    ([edge(x, false), edge(y, false), edge(x, true), edge(y, true)], texts)
+}
+
+/// What the window of plane `p` shows of the ohm scale: left, bottom, right, top.
+fn seen(app: &App, p: PaneId) -> [f64; 4] {
+    let m = app.insts[p].geom.and_then(|g| g.map).expect("painted");
+    let ppu = m.ppu[0].expect("a scale");
+    let x = |x: f32| f64::from(x - m.origin.x) / ppu;
+    let y = |y: f32| f64::from(m.origin.y - y) / ppu;
+    [x(m.frame.left()), y(m.frame.bottom()), x(m.frame.right()), y(m.frame.top())]
+}
+
+/// Copying or printing a zoomed plane leaves its window as it is, though the picture, as large as the whole window, is
+/// larger than the plane; and the picture is zoomed as the window: the same place in its middle, about as much round it.
+#[test]
+fn a_copied_picture_leaves_the_window_zoomed_and_is_zoomed_as_it() {
+    let _g = crate::i18n::isolate();
+    for size in [vec2(480.0, 690.0), vec2(540.0, 690.0), vec2(560.0, 760.0), vec2(700.0, 690.0), OWN] {
+        let mut r = docked(CIRCLE, chans(3, 0, 0), size);
+        r.app.diag.chars_shown = true;
+        r.idle(2);
+        for _ in 0..8 {
+            r.app.diag_cmd(CIRCLE, DiagCmd::Zoom(true));
+            r.idle(1);
+        }
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2));
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(false, 4));
+        r.idle(1);
+        let (before, window) = (r.view(), seen(&r.app, CIRCLE));
+        assert!(before.z > 1.0, "{size:?}: {before:?}");
+        r.app.diagram_picture(CIRCLE).expect("the picture");
+        assert_eq!(r.view(), before, "{size:?}: the copied picture");
+        let content = r.app.insts[CIRCLE].content.unwrap().size();
+        let (picture, _) = page(&mut r.app, CIRCLE, content);
+        assert_eq!(r.view(), before, "{size:?}: the page");
+        let cell = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().upc[0];
+        for k in 0..2 {
+            let (a, b) = ((window[k] + window[k + 2]) / 2.0, (picture[k] + picture[k + 2]) / 2.0);
+            assert!((a - b).abs() <= 1.5 * cell, "{size:?} axis {k}: the middle {b} of {picture:?}, the window's {a} of {window:?}");
+        }
+        let least = |v: [f64; 4]| (v[2] - v[0]).min(v[3] - v[1]);
+        let ratio = least(picture) / least(window);
+        assert!((0.5..=2.0).contains(&ratio), "{size:?}: {picture:?} of {window:?}");
+        r.idle(2);
+        assert_eq!(r.view(), before, "{size:?}: painted again");
+    }
+}
+
+/// The picture and the printed page of a differential diagram whose window has been seen show quadrant I as the window
+/// does, though their grids are larger: the axes stand at the left and at the foot, with no empty cells before them. Once
+/// the view is moved they show what the window does.
+#[test]
+fn a_differentials_page_starts_at_quadrant_one() {
+    let _g = crate::i18n::isolate();
+    for (size, own, chars) in [(OWN, true, false), (PANE, false, false), (vec2(700.0, 690.0), false, true)] {
+        let mut r = if own { window(DIFF, chans(0, 0, 3)) } else { docked(DIFF, chans(0, 0, 3), size) };
+        r.app.diag.chars_shown = chars;
+        r.idle(2);
+        let content = r.app.insts[DIFF].content.unwrap().size();
+        for print in [None, Some(3.0)] {
+            let before = r.view();
+            let ([left, bottom, right, top], t) = crate::diagram_ui::with_print_scale(print, None, || page(&mut r.app, DIFF, content));
+            let cell: f64 = t.iter().find(|t| t.ends_with(" ном") && !t.contains(':')).and_then(|t| t.trim().split(' ').next()?.parse().ok()).expect("a cell's value");
+            let what = format!("{size:?} print {print:?}: {left}..{right} by {bottom}..{top}, a cell {cell}");
+            assert!((-3.0 * cell..=0.0).contains(&left) && (-3.0 * cell..=0.0).contains(&bottom), "{what}");
+            assert_eq!(r.view(), before, "{what}");
+        }
+        // Moved: the middle is the window's.
+        r.app.diag_cmd(DIFF, DiagCmd::Pan(true, 2));
+        r.idle(1);
+        let (w, (p, _)) = (seen(&r.app, DIFF), page(&mut r.app, DIFF, content));
+        let cell = r.app.insts[DIFF].geom.and_then(|g| g.map).unwrap().upc[0];
+        assert!((0..2).all(|k| ((w[k] + w[k + 2]) - (p[k] + p[k + 2])).abs() <= 3.0 * cell), "{size:?}: {p:?} of {w:?}");
+    }
+}
+
+/// Zoomed far in on power alone and moved, then an impedance shown: the characteristics come back and with them the limit
+/// of the zoom; the view goes back to the whole plane, its origin in the middle, and moves and zooms again. The wheel stops
+/// at the zoom's ceiling.
+#[test]
+fn showing_an_impedance_after_a_deep_zoom_keeps_the_plane() {
+    let mut r = window(CIRCLE, chans(1, 1, 0));
+    r.app.docs[0].computed[0].on_circle = false;
+    r.idle(2);
+    let at = r.diagram().center();
+    for _ in 0..5 {
+        r.wheel(at, 1.0, Modifiers::CTRL);
+    }
+    for _ in 0..12 {
+        r.wheel(at, 1.0, Modifiers::NONE);
+    }
+    assert!(r.view().z > 5.0 && r.view().oy == 24, "{:?}", r.view());
+    r.app.docs[0].computed[0].on_circle = true;
+    r.idle(2);
+    let v = r.view();
+    let m = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap();
+    assert_eq!((v.z, v.ox, v.oy), (1.0, 0, 0));
+    assert!(m.frame.contains(m.origin), "{m:?}");
+    r.wheel(at, 1.0, Modifiers::NONE);
+    r.wheel(at, 1.0, Modifiers::CTRL);
+    assert_eq!((r.view().z, r.view().oy), (1.5, 2));
+    let mut r = window(CIRCLE, chans(0, 1, 0));
+    let at = r.diagram().center();
+    for _ in 0..60 {
+        r.wheel(at, 1.0, Modifiers::CTRL);
+    }
+    let z = r.view().z;
+    assert!((1.0e3..=crate::diagram::ZOOM_MAX).contains(&z), "{z}");
+    r.wheel(at, -1.0, Modifiers::CTRL);
+    assert!(r.view().z < z, "and out again");
+}
+
+/// A plane made smaller than its pans still moves back.
+#[test]
+fn a_view_past_its_limits_moves_back() {
+    let mut v = PlaneView { ox: 9, oy: -9, ..PlaneView::default() };
+    assert!(!v.pan(true, 2, 4) && !v.pan(false, -2, 4), "not further");
+    assert!(v.pan(true, -2, 4) && v.pan(false, 2, 4));
+    assert_eq!((v.ox, v.oy), (7, -7));
+}
+
+/// Zooming a differential plane in and out again shows quadrant I as at first.
+#[test]
+fn a_differential_zoomed_out_is_back_at_quadrant_one() {
+    let mut r = window(DIFF, chans(0, 0, 3));
+    let first = r.view();
+    for zin in [true, false] {
+        r.app.diag_cmd(DIFF, DiagCmd::Zoom(zin));
+        r.idle(1);
+    }
+    let v = r.view();
+    assert!(first.ox < 0 && v.at_home() && (v.ox, v.oy) == (first.ox, first.oy), "{v:?} after {first:?}");
+}
+
+/// A part of R + jX that rounds to zero has no sign.
+#[test]
+fn a_rounded_zero_has_no_sign_in_the_parts() {
+    let of = |re: f64, im: f64| {
+        let unit = fvb_core::units::Shown::file("Ohm", false);
+        let l = Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], markers: true, pair_units: None };
+        cells(&l, 1)[0].split(' ').next().unwrap().to_string()
+    };
+    let _g = crate::i18n::isolate();
+    assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
+}
+
+/// A chosen pair of visors gives the marks and the button's picture their colours and the tooltips its first one's name;
+/// a pair the record lacks is read as В1 and В2.
+#[test]
+fn a_chosen_pair_of_visors_has_its_colours_and_its_name() {
+    let _g = crate::i18n::isolate();
+    let mut r = window(CIRCLE, chans(1, 0, 0));
+    r.app.insts[CIRCLE].visor = VisorChoice::Pair(1, 2);
+    for (shown, pair, first) in [([true, true, false], [0usize, 1], "В1"), ([true; 3], [1, 2], "В2")] {
+        r.app.docs[0].v_shown = shown;
+        r.idle(2);
+        let bar = r.app.insts[CIRCLE].toolbar.unwrap();
+        let plane = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().frame;
+        let lines = |r: &Rig, k: usize, area: Rect| {
+            let is = |c: &egui::epaint::ClippedShape| matches!(&c.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == egui::epaint::ColorMode::Solid(theme::VISOR[k]) && area.contains(points[0]));
+            r.shapes.iter().filter(|c| is(c)).count()
+        };
+        for k in 0..3 {
+            let used = pair.contains(&k);
+            assert_eq!((lines(&r, k, plane), lines(&r, k, bar)), (if used { 2 } else { 0 }, if used { 3 } else { 0 }), "{shown:?}: visor {k}");
+        }
+        for name in ["Значення", "Назви"] {
+            r.button(name);
+            // The tooltip's lines, as it wraps them.
+            let tip = r.ctx.memory(|m| m.area_rect(egui::Id::new("fv_rtip_area"))).expect("a tooltip");
+            let t = r.texts().into_iter().filter(|(_, q)| tip.contains_rect(*q)).map(|t| t.0).collect::<Vec<_>>().join(" ");
+            assert!(t.contains(&format!("візира {first}")), "{name}, {first}: {t}");
+        }
+    }
+}
+
+/// `FV_PLANE_DUMP=<folder>`: the copied pictures and the printed pages of a zoomed circle and of an untouched differential
+/// diagram whose windows have been seen, beside the window: `copied-…`, `printed-…`.
+#[test]
+fn plane_page_dump() {
+    let Ok(dir) = std::env::var("FV_PLANE_DUMP") else { return };
+    let save = |name: &str, c: crate::raster::Canvas| {
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("{name}.png")), crate::util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    };
+    for (p, name) in [(CIRCLE, "circle-zoomed"), (DIFF, "diff")] {
+        let mut r = docked(p, chans(3, 0, 3), vec2(700.0, 690.0));
+        r.app.diag.chars_shown = true;
+        r.app.print.fonts = crate::app_fonts();
+        r.idle(2);
+        for _ in 0..if p == CIRCLE { 3 } else { 0 } {
+            r.app.diag_cmd(p, DiagCmd::Zoom(true));
+            r.idle(1);
+        }
+        save(&format!("copied-{name}"), r.app.diagram_picture(p).expect("the picture"));
+        use crate::printout::{Device, PageKind, PageSetup};
+        r.app.docs[0].print_ticks = [true; 5];
+        r.app.geo.view_width = 1700.0;
+        r.app.panes.set(p, true);
+        let setup = PageSetup::default();
+        let job = r.app.print_job(0, Device::sheet(&setup, 96.0), setup);
+        let i = job.pages.iter().position(|q| matches!(q, PageKind::Diagram(q) if *q == p)).expect("its page");
+        save(&format!("printed-{name}"), r.app.render_page(&crate::app_fonts(), &job, i, false));
+    }
+}
+
+/// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
+#[test]
+fn a_record_without_settings_shows_the_values_and_the_names() {
+    let mut app = demo_app();
+    app.dispatch(Command::ActivatePane(CIRCLE));
+    app.track_settings();
+    assert_eq!((app.opts(CIRCLE).circle_readout, app.opts(CIRCLE).circle_names, app.opts(DIFF).diff_names), (2, true, true));
+}

@@ -2,28 +2,23 @@
 
 use super::*;
 
-/// A short tab group keeps its pane inside: the toolbar stops at the
-/// tab strip instead of growing over it (and the canvas with it); the
-/// vector diagram's, on top, and all under it too.
+/// A short tab group keeps its pane inside: the toolbar on top and all under it stop at the
+/// tab strip instead of growing over it.
 #[test]
 fn diagram_pane_toolbar_stays_above_the_tab_strip() {
     use egui::containers::panel::PanelState;
     for h in [860.0, 700.0, 560.0] {
         let ctx = egui::Context::default();
         let mut app = demo(&[]);
-        app.dispatch(app::Command::ActivatePane(PaneId::CIRCLE));
-        frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-        let bar = PanelState::load(&ctx, egui::Id::new(("pane_toolbar", app.insts[PaneId::CIRCLE].uid))).expect("the circle toolbar").rect;
-        let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
-        // Either it ends above the tabs or it is too short for a button.
-        assert!(bar.bottom() <= tabs.top() + 0.5 || bar.height() < 22.0, "h {h}: toolbar {bar:?} over tabs {tabs:?}");
-        app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
-        frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
-        let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
-        let i = &app.insts[PaneId::VECTOR];
-        for (what, r) in [("toolbar", i.toolbar), ("content", i.content)] {
-            let r = r.expect("the vector diagram drawn");
-            assert!(r.bottom() <= tabs.top() + 0.5, "h {h}: the vector diagram's {what} {r:?} over tabs {tabs:?}");
+        for p in [PaneId::CIRCLE, PaneId::VECTOR] {
+            app.dispatch(app::Command::ActivatePane(p));
+            frames(&mut app, &ctx, Vec2::new(1320.0, h), vec![vec![]; 3]);
+            let tabs = PanelState::load(&ctx, egui::Id::new(("pane_tabs", PaneId::VECTOR))).expect("the tab strip").rect;
+            let i = &app.insts[p];
+            for (what, r) in [("toolbar", i.toolbar), ("content", i.content)] {
+                let r = r.expect("the diagram drawn");
+                assert!(r.bottom() <= tabs.top() + 0.5, "h {h}: {p:?}'s {what} {r:?} over tabs {tabs:?}");
+            }
         }
     }
 }
@@ -37,7 +32,6 @@ fn smart_docking_drops_on_the_markers() {
     use docking::{Edge, Place, Spot};
     let mut w = Win::new();
     let ev = |pos, pressed| event::primary(pos, pressed);
-    let canvas = |w: &Win, p: app::PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).map(|(_, r)| *r);
     // Press on a caption, pull it out over the lanes (it detaches),
     // then over the marker `target` picks from the layout, release.
     let drag = |w: &mut Win, from: Pos2, target: &dyn Fn(&App) -> Pos2| {
@@ -54,13 +48,13 @@ fn smart_docking_drops_on_the_markers() {
         w.run(vec![ev(to, false)]);
         w.idle(3);
     };
-    let f = canvas(&w, app::PaneId::FREQUENCY).expect("the frequency diagram drawn");
+    let f = w.under_caption(PaneId::FREQUENCY);
     let centre = |a: &App| docking::five_way(a.geo.dock_rects.at(PaneId::VECTOR).expect("the group's pane"), true)[4].0.center();
     drag(&mut w, Pos2::new(f.left() + 80.0, f.top() - 10.0), &centre);
     assert_eq!((w.app.dock.docks[PaneId::FREQUENCY].place, w.app.dock.docks[PaneId::FREQUENCY].spot), (Place::Docked, Spot::Tab(PaneId::VECTOR)));
     assert_eq!(w.app.dock_views_shown(), 1, "one tabbed group");
     // The group's caption out to the left edge marker.
-    let v = canvas(&w, app::PaneId::VECTOR).or_else(|| canvas(&w, app::PaneId::FREQUENCY)).expect("the group's pane");
+    let v = w.under_caption(if w.app.panes.visible(PaneId::VECTOR) { PaneId::VECTOR } else { PaneId::FREQUENCY });
     let left = |_: &App| docking::edge_markers(Rect::from_min_size(Pos2::ZERO, Vec2::new(1320.0, 860.0)).expand(8.0))[0].0.center();
     drag(&mut w, Pos2::new(v.left() + 80.0, v.top() - 10.0), &left);
     assert_eq!((w.app.dock.docks[PaneId::VECTOR].place, w.app.dock.docks[PaneId::VECTOR].spot), (Place::Docked, Spot::Edge { edge: Edge::Left, outer: true }));
@@ -118,7 +112,7 @@ fn a_pane_sharing_its_slot_docks_back_at_its_size() {
             w.idle(3);
         }
         let before = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").width();
-        let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+        let r = w.under_caption(PaneId::FREQUENCY);
         let at = Pos2::new(w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - dpi::s(26.0), r.top() - dpi::s(10.0));
         let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
@@ -158,7 +152,7 @@ fn a_dragged_block_keeps_its_size_through_a_pin_and_unpin() {
     let h1 = w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().height();
     assert!((h1 - h0 - 60.0).abs() < 2.0, "the grip drag grew the block: {h0} -> {h1}");
     // Pin the frequency diagram by its caption; the differential diagram keeps the block's size.
-    let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the pane");
+    let r = w.under_caption(PaneId::FREQUENCY);
     let at = Pos2::new(w.app.geo.dock_rects.at(PaneId::FREQUENCY).unwrap().right() - 26.0, r.top() - 10.0);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(at, true), ev(at, false)]);

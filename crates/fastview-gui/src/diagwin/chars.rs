@@ -10,28 +10,17 @@ use super::droplist::{self, List, Mark, Row};
 use super::{icons, Look, Sample};
 use crate::app::{App, PaneId};
 use crate::diagram::DiagCmd;
-use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, s};
 use crate::i18n::tr;
 use crate::popmenu::PopMenu;
 use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
-use crate::widgets::property_grid::{Choice, GridKey, GridLook, GroupCheck, PropertyGrid};
+use crate::widgets::property_grid::{open_id, Choice, GridKey, GridLook, GroupCheck, PropertyGrid};
 use crate::widgets::text::{bold_id, cut_in};
 use eframe::egui::{self, pos2, Align2, Pos2, Rect, Sense, Vec2};
 
 /// Where the program's settings keep whether the characteristics are shown.
 const SHOWN_KEY: &str = "Diagrams/CharacteristicsShown";
-
-/// A docked plane's `content` (what the toolbar left), split for the characteristics' panel: the rest, and the panel at
-/// its right, [`CHARS_W`] wide or as much as the plane's least width leaves. None in a content too narrow for both.
-pub(crate) fn split(content: Rect) -> (Rect, Option<Rect>) {
-    if content.width() < s(PLANE_LEAST_W) + s(CHARS_LEAST) {
-        return (content, None);
-    }
-    let x = (content.right() - s(CHARS_W).min(content.width() - s(PLANE_LEAST_W))).round();
-    (content.with_max_x(x), Some(content.with_min_x(x)))
-}
 
 /// An edit open in a plane's grid: whose parameter it is, and its text before.
 #[derive(Clone, Debug, PartialEq)]
@@ -52,9 +41,11 @@ impl OpenEdit {
     }
 }
 
-/// The height of the drop-down and the side of the reload button, the room between them and over the rows.
+/// The height of the drop-down and the side of the reload button, the room between them and over the rows, and under the
+/// last row.
 const HEAD: f32 = 28.0;
 const HEAD_GAP: f32 = 6.0;
+const FOOT: f32 = 8.0;
 
 /// Where the panel's parts lie in it.
 struct Parts {
@@ -65,16 +56,39 @@ struct Parts {
     rows: Rect,
 }
 
-fn parts(r: Rect, wide: bool, row: f32) -> Parts {
-    let (side, title, foot) = if wide { (s(18.0), s(38.0), s(8.0)) } else { (s(14.0), s(34.0), s(8.0)) };
+/// A row's height in a window (`wide`) and in a docked pane.
+fn row_height(wide: bool) -> f32 {
+    s(if wide { 28.0 } else { 26.0 })
+}
+
+/// The height over the drop-down in a panel `height` high for `rows` rows: the title's, or without it when three rows (or
+/// all of fewer) would have no room under it; and whether the title is there.
+fn over(wide: bool, rows: usize, height: f32) -> (f32, bool) {
+    let title = s(if wide { 38.0 } else { 34.0 });
+    if height - title - under() >= rows.min(3) as f32 * row_height(wide) - 0.01 { (title, true) } else { (s(8.0), false) }
+}
+
+/// The drop-down, the room under it and under the last row.
+fn under() -> f32 {
+    s(HEAD) + s(HEAD_GAP) + s(FOOT)
+}
+
+/// How high the panel is with `rows` rows in at most `room`: all of them when they fit, else as many whole ones as do.
+pub(crate) fn height(wide: bool, rows: usize, room: f32) -> f32 {
+    let fixed = over(wide, rows, room).0 + under();
+    let shown = ((room - fixed) / row_height(wide) + 1e-3).floor().max(0.0).min(rows as f32);
+    (fixed + shown * row_height(wide)).min(room)
+}
+
+fn parts(r: Rect, wide: bool, rows: usize) -> Parts {
+    let side = s(if wide { 18.0 } else { 14.0 });
     let (left, right) = (r.left() + side, (r.right() - side).max(r.left() + side));
-    let rows_with = |head: f32| r.height() - head - s(HEAD) - s(HEAD_GAP) - foot;
-    let titled = rows_with(title) >= 3.0 * row;
-    let top = r.top() + if titled { title } else { s(8.0) };
+    let (top, titled) = over(wide, rows, r.height());
+    let top = r.top() + top;
     let reload = Rect::from_min_size(pos2(right - s(HEAD), top), Vec2::splat(s(HEAD)));
     let block = Rect::from_min_max(pos2(left, top), pos2((reload.left() - s(HEAD_GAP)).max(left), reload.bottom()));
     let first = reload.bottom() + s(HEAD_GAP);
-    Parts { title: titled.then(|| pos2(left, top - s(12.5))), block, reload, rows: Rect::from_min_max(pos2(left, first), pos2(right, (r.bottom() - foot).max(first))) }
+    Parts { title: titled.then(|| pos2(left, top - s(12.5))), block, reload, rows: Rect::from_min_max(pos2(left, first), pos2(right, (r.bottom() - s(FOOT)).max(first))) }
 }
 
 impl App {
@@ -82,8 +96,8 @@ impl App {
     /// reads the libraries again, a row per characteristic (a chevron, a check box in its colour, its name) and the open
     /// ones' parameters. An edit evaluates the whole block again. A right click does nothing.
     pub(crate) fn chars_panel(&mut self, ui: &mut egui::Ui, p: PaneId, r: Rect, look: &Look) {
-        let sizes = GridLook { row: s(if look.wide { 28.0 } else { 26.0 }), words: font(12.5), name: font(if look.wide { 12.0 } else { 11.5 }), value: font(if look.wide { 12.5 } else { 12.0 }) };
-        let at = parts(r, look.wide, sizes.row);
+        let sizes = GridLook { row: row_height(look.wide), words: font(12.5), name: font(if look.wide { 12.0 } else { 11.5 }), value: font(if look.wide { 12.5 } else { 12.0 }) };
+        let at = parts(r, look.wide, self.chars_rows(ui.ctx(), p));
         // Taken whole, so that a press in it is not the diagram's.
         ui.interact(r, egui::Id::new(("fv_chars", self.insts[p].uid)), Sense::click());
         ui.painter().rect_filled(r, 0.0, theme::WINDOW);
@@ -104,8 +118,16 @@ impl App {
         self.geo.pane_grid.push((p, area));
         self.chars_grid(ui, p, area, &at, sizes);
         if resp.clicked() {
-            self.diag_cmd(p, DiagCmd::Reload, at.reload.left_bottom());
+            self.diag_cmd(p, DiagCmd::Reload);
         }
+    }
+
+    /// The rows of plane `p`'s grid: a row per characteristic of its block, and the parameters of the open ones.
+    pub(crate) fn chars_rows(&self, ctx: &egui::Context, p: PaneId) -> usize {
+        let (c, uid) = (self.plane(p), self.insts[p].uid);
+        let open = |g: usize| ctx.data(|d| d.get_temp::<bool>(open_id(uid, c.block_idx, g))).unwrap_or(false);
+        let block = c.library.blocks.get(c.block_idx);
+        block.map_or(0, |b| b.characteristics.iter().enumerate().map(|(g, ch)| 1 + if open(g) { ch.parameters.len() } else { 0 }).sum())
     }
 
     /// The property grid of plane `p`: the block's drop-down, then the characteristics and their parameters.
@@ -284,56 +306,14 @@ impl App {
     pub(crate) fn apply_stored_chars(&mut self) {
         self.diag.chars_shown = self.store.view.get(SHOWN_KEY).is_some_and(|v| v == "1");
     }
-
-    /// A plane with its characteristics in what `ui` has left: in a window of its own beside a side panel, docked under the
-    /// toggle's bar. Gives back all of it but the bar.
-    ///
-    /// Until the planes have their own toolbar and values' table (#532, the unit plane-view) the plane, its toolbar and its
-    /// table are the ones they had; `plane_pane` takes the place of this then, with [`App::chars_panel`],
-    /// [`App::chars_have_room`] for the toggle and [`split`] for the panel's place.
-    pub(crate) fn plane_beside_chars(&mut self, ui: &mut egui::Ui, p: PaneId) -> Rect {
-        use super::toolbar::{self, Button, Item, Kind};
-        let full = ui.available_rect_before_wrap();
-        let arr = super::arrange(self.diag_host(p), full.width());
-        let look = Look::of(arr);
-        let ctx = ui.ctx().clone();
-        let (bar, content, (rest, panel)) = if arr == super::Arrangement::Window {
-            let a = super::areas(arr, full, &[]);
-            (None, full, (a.diagram, a.panel))
-        } else {
-            let fits = self.chars_have_room(p, full.width());
-            let tip = tr(if fits { "dw-chars-tip" } else { "dw-chars-no-room" });
-            let toggle = Button { icon: &icons::side_panel, name: tr("dw-chars"), choice: None, tip, kind: Kind::Toggle(self.diag.chars_shown && fits), enabled: fits, act: super::Act::Characteristics };
-            let items = [Item::Spring, Item::Button(toggle)];
-            let r = full.with_max_y((full.top() + toolbar::height(&ctx, look.wide, &items, full.width())).min(full.bottom()));
-            let bar = toolbar::show(ui, egui::Id::new(("fv_chars_bar", self.insts[p].uid)), r, look.wide, &items, None);
-            let content = full.with_min_y(r.bottom());
-            (Some(bar), content, if self.diag.chars_shown { split(content) } else { (content, None) })
-        };
-        let mut left = ui.new_child(egui::UiBuilder::new().max_rect(rest).layout(*ui.layout()));
-        left.set_clip_rect(rest.intersect(ui.clip_rect()));
-        left.painter().rect_filled(rest, 0.0, theme::WINDOW);
-        self.pane_toolbar(&mut left, p);
-        self.geo.pane_canvas.push((p, left.available_rect_before_wrap()));
-        self.plane_ui(&mut left, p);
-        if let Some(r) = panel {
-            self.chars_panel(ui, p, r, &look);
-            crate::oscgeom::PixelLines::px_vline(ui.painter(), r.left(), r.y_range(), egui::Stroke::new(1.0f32, theme::LINE));
-        }
-        if let Some(bar) = bar {
-            self.bar_act(&ctx, p, bar);
-        }
-        content
-    }
 }
 
 /// The drop-down and row `k` of the grid drawn in `area` (`geo.pane_grid`), its first row shown; `wide`: in a window.
 #[cfg(test)]
 pub(crate) fn places(area: Rect, wide: bool, k: usize) -> (Rect, Rect) {
-    let row = s(if wide { 28.0 } else { 26.0 });
-    let title = if wide { 38.0 } else { 34.0 };
-    // The panel over the grid's area, with its title or without: the grid is the same.
-    let p = parts(area.with_min_y(area.top() - s(title)), wide, row);
+    let row = row_height(wide);
+    // The panel over the grid's area as if it had its title: the grid is the same without.
+    let p = parts(Rect::from_min_max(pos2(area.left(), area.top() - s(if wide { 38.0 } else { 34.0 })), pos2(area.right(), area.top() + s(1000.0))), wide, 0);
     (p.block, Rect::from_min_size(p.rows.min + eframe::egui::vec2(0.0, k as f32 * row), eframe::egui::vec2(p.rows.width(), row)))
 }
 
@@ -342,21 +322,25 @@ mod tests {
     use super::*;
     use eframe::egui::vec2;
 
-    /// The panel's place is 300 wide where the plane keeps its 240, less down to 180, then none.
+    /// The panel is as high as its rows need, with whole rows where they do not fit, and its parts then hold just those.
     #[test]
-    fn the_panel_takes_its_room_from_the_plane_down_to_240() {
-        for dpi in [96u32, 158] {
-            crate::dpi::set(dpi);
-            for (w, want) in [(900.0, Some(300.0)), (540.0, Some(300.0)), (500.0, Some(260.0)), (420.0, Some(180.0)), (418.0, None), (200.0, None)] {
-                let c = Rect::from_min_size(pos2(7.0, 50.0), vec2(s(w), s(600.0)));
-                let (rest, panel) = split(c);
-                assert_eq!(panel.map(|p| (p.width() - s(want.unwrap_or(0.0))).abs() < 1.5), want.map(|_| true), "{w} at {dpi}: {panel:?}");
-                assert!(rest.width() >= s(240.0).min(c.width()) - 0.5, "{w} at {dpi}");
-                assert_eq!((rest.left(), panel.map_or(rest.right(), |p| p.right())), (c.left(), c.right()));
-                assert!(panel.is_none_or(|p| p.left() == rest.right() && p.y_range() == c.y_range()));
+    fn the_panel_is_as_high_as_its_rows() {
+        for wide in [true, false] {
+            for rows in [0usize, 1, 2, 4, 41] {
+                for room in 60..900 {
+                    let room = room as f32;
+                    let h = height(wide, rows, room);
+                    let p = parts(Rect::from_min_size(Pos2::ZERO, vec2(340.0, h)), wide, rows);
+                    let shown = p.rows.height() / row_height(wide);
+                    let what = format!("{wide} {rows} rows in {room}: {h}");
+                    assert!(h <= room && (shown - shown.round()).abs() < 0.01 && shown <= rows as f32 + 0.01, "{what}");
+                    let whole = height(wide, rows, 1e6);
+                    assert_eq!(h == whole, room >= whole, "{what}");
+                    assert!(h == whole || room - h < row_height(wide) + s(30.0), "{what}: nothing wasted");
+                    assert!(h < whole || p.title.is_some(), "{what}: the title of a whole one");
+                }
             }
         }
-        crate::dpi::set(96);
     }
 
     /// The parts stay in the panel; a low one gives its title up for the rows.
@@ -364,7 +348,7 @@ mod tests {
     fn a_low_panel_gives_up_its_title_first() {
         for h in 60..700 {
             let r = Rect::from_min_size(Pos2::ZERO, vec2(300.0, h as f32));
-            let p = parts(r, false, 26.0);
+            let p = parts(r, false, 9);
             assert_eq!(p.title.is_some(), h >= 34 + 28 + 6 + 3 * 26 + 8, "{h}");
             assert!(p.block.right() < p.reload.left() && p.reload.right() == 286.0 && p.block.left() == 14.0);
             assert!(p.rows.top() >= p.block.bottom() && p.rows.bottom() <= (h as f32).max(p.rows.top()), "{h}: {:?}", p.rows);

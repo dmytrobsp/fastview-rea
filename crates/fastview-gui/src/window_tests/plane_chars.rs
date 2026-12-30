@@ -480,6 +480,13 @@ fn chars_dump() {
         let r = crate::diagwin::chars::places(g, wide, 0).1;
         click(Pos2::new(r.left() + dpi::s(6.5), r.center().y))
     }
+    /// The second one, then the first: both open.
+    fn two(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
+        let r = crate::diagwin::chars::places(g, wide, 1).1;
+        let mut v = click(Pos2::new(r.left() + dpi::s(6.5), r.center().y));
+        v.extend(open(g, wide));
+        v
+    }
     fn edit(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
         let mut v = open(g, wide);
         let r = crate::diagwin::chars::places(g, wide, 2).1;
@@ -495,9 +502,12 @@ fn chars_dump() {
         State { name: "window-list", then: list, ..w },
         State { name: "window-edit", then: edit, ..w },
         State { name: "window-opened", then: open, ..w },
+        State { name: "window-two-opened", then: two, ..w },
+        State { name: "window-two-opened-diff", pane: PaneId::DIFFERENTIAL, then: two, ..w },
         State { name: "window-narrow-shown", size: (460.0, 600.0), shown: true, ..w },
         State { name: "window-small", size: (220.0, 260.0), shown: true, ..w },
         State { name: "docked-hidden", shown: false, ..d },
+        State { name: "docked-hidden-diff", pane: PaneId::DIFFERENTIAL, shown: false, ..d },
         d,
         State { name: "docked-shown-diff", pane: PaneId::DIFFERENTIAL, ..d },
         State { name: "docked-shown-list", then: list, ..d },
@@ -515,7 +525,8 @@ fn chars_dump() {
             dpi::set(dpi_v);
             let size = Vec2::new(dpi::s(st.size.0), dpi::s(st.size.1));
             let make = || {
-                let mut app = testkit::phasor_app(&testkit::phasor_chans(3, 3));
+                let n = if st.pane == C { testkit::PlaneChans { ohms: 3, powers: 0, pairs: 0 } } else { testkit::PlaneChans { ohms: 0, powers: 0, pairs: 3 } };
+                let mut app = testkit::plane_app(n);
                 app.chrome.own_caption = true;
                 app.track_settings();
                 for q in PaneId::FIRST {
@@ -536,7 +547,7 @@ fn chars_dump() {
                 }
                 app.geo.pane_grid.clear();
                 app.outside.drawing = Some(st.pane);
-                egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_beside_chars(ui, st.pane));
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_pane(ui, st.pane));
                 app.outside.drawing = None;
             };
             // Where the grid comes out, for the clicks.

@@ -20,6 +20,7 @@ mod plane_bars;
 mod plane_chars;
 mod record_tabs;
 mod scaling;
+mod select_keys;
 mod tab_groups;
 mod tree_focus;
 
@@ -85,6 +86,15 @@ impl Win {
         w.app.dock.docks = docking::Docks::one_group();
         w.idle(3);
         w
+    }
+
+    /// All that diagram `p`'s window shows under its caption: the toolbar with what is under it, or the diagram alone.
+    fn under_caption(&self, p: PaneId) -> Rect {
+        let i = &self.app.insts[p];
+        match (i.toolbar, i.content) {
+            (Some(bar), Some(content)) => bar.union(content),
+            _ => self.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).expect("the diagram drawn").1,
+        }
     }
 
     /// [`Harness::frame`], by the name the window tests use.

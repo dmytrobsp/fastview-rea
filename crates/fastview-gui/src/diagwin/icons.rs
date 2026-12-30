@@ -47,6 +47,35 @@ pub(crate) fn visor(p: &egui::Painter, r: Rect, c: Color32, which: u8, enabled: 
     }
 }
 
+/// The two visors `pair` a plane reads, each in its own colour; in the ink of a disabled button.
+pub(crate) fn visors(p: &egui::Painter, r: Rect, c: Color32, pair: (u8, u8), enabled: bool) {
+    for (x, which) in [(4.0, pair.0), (12.0, pair.1)] {
+        let pen = pen(1.6, if enabled { VISOR[usize::from(which.min(2))] } else { c });
+        p.line_segment([at(r, x, 2.0), at(r, x, 14.0)], pen);
+        for y in [2.0, 14.0] {
+            p.line_segment([at(r, x - 2.5, y), at(r, x + 2.5, y)], pen);
+        }
+    }
+}
+
+/// «Між візирами»: an arrow both ways between two lines.
+pub(crate) fn between(p: &egui::Painter, r: Rect, c: Color32) {
+    for x in [1.5, 14.5] {
+        p.line_segment([at(r, x, 2.0), at(r, x, 14.0)], pen(1.4, c));
+    }
+    p.line_segment([at(r, 5.0, 8.0), at(r, 11.0, 8.0)], pen(1.4, c));
+    tri(p, r, [(3.0, 8.0), (6.5, 5.4), (6.5, 10.6)], c);
+    tri(p, r, [(13.0, 8.0), (9.5, 5.4), (9.5, 10.6)], c);
+}
+
+/// «Повернення»: a zone in a dashed wider one.
+pub(crate) fn reset(p: &egui::Painter, r: Rect, c: Color32) {
+    let ring = |pts: [(f32, f32); 4]| pts.iter().chain(&pts[..1]).map(|&(x, y)| at(r, x, y)).collect::<Vec<_>>();
+    let k = crate::dpi::k();
+    p.extend(egui::Shape::dashed_line(&ring([(1.0, 4.0), (11.0, 1.0), (15.0, 12.0), (4.0, 15.0)]), pen(1.3, c), 2.5 * k, 2.0 * k));
+    p.add(egui::Shape::line(ring([(4.6, 6.0), (9.4, 4.6), (11.6, 10.4), (6.0, 11.8)]), pen(1.2, c)));
+}
+
 /// «Характеристики»: a window with a panel at its right.
 pub(crate) fn side_panel(p: &egui::Painter, r: Rect, c: Color32) {
     p.rect_stroke(Rect::from_min_max(at(r, 1.2, 2.2), at(r, 14.8, 13.8)), 2.0 * crate::dpi::k(), pen(1.4, c));
@@ -64,9 +93,32 @@ pub(crate) fn reload(p: &egui::Painter, r: Rect, c: Color32) {
     tri(p, r, [(14.4, 5.6), (9.4, 5.2), (13.2, 0.9)], c);
 }
 
+/// The buttons under a plane: less and more, and the way it moves.
+pub(crate) fn minus(p: &egui::Painter, r: Rect, c: Color32) {
+    p.line_segment([at(r, 3.0, 8.0), at(r, 13.0, 8.0)], pen(1.6, c));
+}
+
+pub(crate) fn plus(p: &egui::Painter, r: Rect, c: Color32) {
+    minus(p, r, c);
+    p.line_segment([at(r, 8.0, 3.0), at(r, 8.0, 13.0)], pen(1.6, c));
+}
+
+/// A triangle pointing along (`x`, `y`), one of them ±1 and the other 0.
+pub(crate) fn way(p: &egui::Painter, r: Rect, c: Color32, x: f32, y: f32) {
+    let (tip, base, half) = (4.0, 3.2, 4.6);
+    // The base stands across the way.
+    let end = |side: f32| (8.0 - base * x + half * side * y.abs(), 8.0 - base * y + half * side * x.abs());
+    tri(p, r, [(8.0 + tip * x, 8.0 + tip * y), end(-1.0), end(1.0)], c);
+}
+
 /// «Значення»: a number.
 pub(crate) fn values(p: &egui::Painter, r: Rect, c: Color32) {
     p.text(r.center(), egui::Align2::CENTER_CENTER, "12", egui::FontId::monospace(crate::dpi::font(13.5)), c);
+}
+
+/// The frequency diagram's «Значення»: a percent sign.
+pub(crate) fn percent(p: &egui::Painter, r: Rect, c: Color32) {
+    p.text(r.center(), egui::Align2::CENTER_CENTER, "%", egui::FontId::monospace(crate::dpi::font(13.5)), c);
 }
 
 /// «Назви»: an arrow with a letter at its tip.

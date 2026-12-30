@@ -940,31 +940,17 @@ kmenu-hide = Hide the comment
 kmenu-edit-level = Edit the level
 
 # The diagram menus.
-diag-create = Create
-
 diag-show-all = Show all
 
 diag-hide-all = Hide all
 
 diag-channels = Channels
 
-diag-show-reset = Show the reset characteristics
-
-diag-between = Range between the visors
-
-diag-show-values = Show values
-
-diag-show-reim = Show the real and imaginary parts
-
-diag-show-polar = Show the RMS value and the angle
-
 diag-reload = Reload the characteristic databases
 
 diag-abs-angle = Absolute angle
 
 diag-dir-only = Direction only
-
-diag-settings = Settings
 
 # The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
 # record's own visors, the default).
@@ -991,19 +977,56 @@ dw-direction-tip = Every arrow as long as the circle's radius
 # The tables of the vector diagram.
 dw-currents = Currents
 dw-voltages = Voltages
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = The visor the spectrum is computed at
+dw-freq-values-tip = Absolute values, percent of H1 or of the RMS
+dw-values-abs = absolute
+dw-values-h1 = % of H1
+dw-values-rms = % of RMS
+dw-list-abs = Absolute values
+dw-list-h1 = % of the fundamental (H1)
+dw-list-rms = % of the RMS value
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Periods
+dw-periods-short = T
+dw-periods-tip = How many periods to process
+dw-harmonics-count = Harmonics
+dw-harmonics-short = H
+dw-harmonics-tip = How many harmonics to show
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: 1 to { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Harmonics
+
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Values: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = The visors the trajectory runs between
+dw-plane-values-tip = The channels' values at visor { $visor } in the table
+dw-values-none = none
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Do not show
+dw-values-polar-row = Z, φ – RMS value and angle
+dw-values-reim-row = R + jX – real and imaginary parts
+dw-between = Between visors
+dw-between-tip = Only the part of the trajectory between the visors
+dw-reset = Reset
+dw-reset-tip = Show the reset characteristics too
+dw-plane-names-tip = The channels' names at visor { $visor }
+dw-pair-rx = Create an R / X pair…
+dw-pair-diff = Create an Idiff / Ires pair…
 # The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
 dw-chars = Characteristics
 dw-chars-tip = The characteristics' panel beside the diagram
 dw-chars-no-room = No room for the characteristics' panel: make the diagram wider
 dw-reload = Reload
+# Under a plane: what a cell of its grid is worth («Cell 2 Ohm · 25 W»).
+dw-cell = Cell { $value }
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Channel setup
-
-dtool-reset = Show the reset characteristics
-
-dtool-reset-short = Reset characteristics
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Zoom in
 
 dtool-zoom-out = Zoom out
@@ -1017,8 +1040,6 @@ dtool-left = Move left
 dtool-right = Move right
 
 diag-error-int = Enter a whole number.
-
-diag-error-int-range = Enter a whole number from 1 to { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Ires
@@ -1044,26 +1065,6 @@ pair-right-rx = Reactance
 btn-add = Add
 
 btn-delete = Delete
-
-freq-title = Frequency diagram settings
-
-freq-group-calc = Calculation
-
-freq-periods = Number of periods processed:
-
-freq-harmonics = Number of harmonics:
-
-freq-group-values = Values
-
-freq-absolute = Absolute values
-
-freq-percent = In percent (normalised)
-
-freq-group-norm = Normalisation
-
-freq-by-fundamental = By the fundamental
-
-freq-by-rms = By the RMS value
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }
@@ -1267,6 +1268,13 @@ status-no-record-save = No record to save.
 error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
+
+# Save As: files the save would replace and the file dialog has not asked about; $name lists them.
+prompt-replace-file =
+    { $count ->
+        [one] The file { $name } already exists. Replace it?
+       *[other] The files { $name } already exist. Replace them?
+    }
 
 # The context menu of a docking pane caption.
 pane-menu-floating = &Floating
@@ -1626,6 +1634,8 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+# A failed save: $error is the system's reason; the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept = { $error } The file { $name } could not be put back. Its previous samples are kept beside it, in the file { $kept }
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

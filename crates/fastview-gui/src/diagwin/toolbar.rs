@@ -58,8 +58,7 @@ pub(crate) enum Item<'a, A> {
     Button(Button<'a, A>),
     /// A line between two groups.
     Sep,
-    /// A room of this width (points at 100 %) for the owner's own widget.
-    #[allow(dead_code)] // the frequency diagram's number fields
+    /// A room this wide on this display for the owner's own widget (`widgets::numfield`).
     Field(f32),
     /// What follows stands at the right end.
     Spring,
@@ -71,7 +70,7 @@ pub(crate) struct Bar<A> {
     pub clicked: Option<(A, Rect)>,
     /// Where the button of the open list is.
     pub open_at: Option<Rect>,
-    #[allow(dead_code)] // the frequency diagram's number fields
+    /// The fields' rooms, in their order.
     pub fields: Vec<Rect>,
 }
 
@@ -163,7 +162,7 @@ fn part<A>(ctx: &egui::Context, wide: bool, item: &Item<A>) -> Part {
     match item {
         Item::Sep => Part::Sep,
         Item::Spring => Part::Spring,
-        Item::Field(w) => Part::Box(s(*w)),
+        Item::Field(w) => Part::Box(*w),
         Item::Button(b) => {
             let drop = b.kind == Kind::Drop;
             Part::Box(match (wide, drop) {

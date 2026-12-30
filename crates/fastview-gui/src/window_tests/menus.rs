@@ -220,7 +220,7 @@ fn shortcuts_as_egui_winit_sends_them() {
 fn the_pane_menu_floats_and_docks() {
     use docking::Place;
     let mut w = Win::new();
-    let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+    let f = w.under_caption(PaneId::FREQUENCY);
     w.press(egui::PointerButton::Secondary, Pos2::new(f.left() + 80.0, f.top() - 10.0), Pos2::new(f.left() + 80.0, f.top() - 10.0));
     assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
     w.key(egui::Key::ArrowDown);
