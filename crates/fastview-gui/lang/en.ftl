@@ -1311,7 +1311,7 @@ diag-header-volts = { $value } V
 diag-header-amps = { $value } A
 
 
-# Quick analysis (the property sheet with six pages). Page titles in the Outlook bar on the left.
+# Quick analysis (the property sheet with seven pages). Page titles in the Outlook bar on the left.
 quick-title = Quick analysis
 quick-calc = Calculate
 quick-cancel = Cancel
@@ -1321,6 +1321,31 @@ quick-page-phase-phase = Phase-to-phase impedances
 quick-page-phase = Phase impedances
 quick-page-differential = Differential currents
 quick-page-formula = Formula editor
+
+# The page of the «Quick analysis» sheet that adds a time axis among the channels (its title in the bar), and its fields.
+quick-page-time-axis = Time axis
+axis-page-title = Additional time axis
+# The name a new axis gets, shown at the left of its row.
+axis-default-name = Time axis
+axis-name = Name
+axis-unit = Units
+# The moment an added time axis counts from: the field on the page and the submenu of the axis' menu.
+axis-zero = Zero of the axis
+axis-zero-start = Start of the record
+axis-zero-trigger = Trigger moment
+axis-zero-v1 = Vertical visor 1
+axis-zero-v2 = Vertical visor 2
+axis-zero-v3 = Vertical visor 3
+# Where the new axis goes.
+axis-place = Place
+axis-place-below = Below the selected channel
+axis-place-end = At the end
+# The button that adds the axis.
+axis-add = Add
+# The menu of an added time axis and the dialog that renames it.
+axis-rename = Rename…
+axis-rename-title = Name of the time axis
+axis-delete = Delete
 # The short caption on the page's icon (differential current).
 quick-glyph-differential = Idiff
 quick-currents = Currents

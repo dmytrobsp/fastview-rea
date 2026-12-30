@@ -23,6 +23,8 @@ pub struct DialogState {
     pub coef: Option<crate::chandlg::CoefDlg>,
     /// «Границі відображення» (#533).
     pub limits: Option<crate::limits_dlg::LimitsDlg>,
+    /// An added time axis being renamed (#357).
+    pub axis_name: Option<crate::axis_page::AxisNameDlg>,
     /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
@@ -84,6 +86,7 @@ impl Default for DialogState {
             channels: None,
             coef: None,
             limits: None,
+            axis_name: None,
             alerts: Default::default(),
             alert_frames: 0,
             names_offers: Default::default(),
@@ -870,6 +873,7 @@ impl App {
         self.channels_window(ctx);
         self.coef_window(ctx);
         self.limits_window(ctx);
+        self.axis_name_window(ctx);
         self.alert_window(ctx);
         self.names_offer_window(ctx);
     }

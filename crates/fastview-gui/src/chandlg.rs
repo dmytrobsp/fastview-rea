@@ -100,7 +100,7 @@ pub fn digital_row(doc: &Doc, k: ChanKey) -> bool {
     match k {
         ChanKey::Digital(_) => true,
         ChanKey::Computed(j) => doc.pending_digital(j),
-        ChanKey::Analog(_) => false,
+        ChanKey::Analog(_) | ChanKey::Axis(_) => false,
     }
 }
 
@@ -117,10 +117,12 @@ pub enum PairRow {
 pub enum DlgRow {
     Chan(ChanKey),
     Pair(PairRow),
+    /// An added time axis (its id, #357): its name and the box that shows or hides it.
+    Axis(u32),
 }
 
 /// Every row in the dialog's order: the analog channels, one row per
-/// differential pair, one per R/X pair, then the discrete channels.
+/// differential pair, one per R/X pair, then the discrete channels, then the added time axes.
 pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
     let (dig, chan): (Vec<ChanKey>, Vec<ChanKey>) = rows(doc).into_iter().partition(|&k| digital_row(doc, k));
     chan.into_iter()
@@ -128,6 +130,7 @@ pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
         .chain((0..doc.dif_pairs.len()).map(|i| DlgRow::Pair(PairRow::Dif(i))))
         .chain((0..doc.rx_pairs.len()).map(|i| DlgRow::Pair(PairRow::Rx(i))))
         .chain(dig.into_iter().map(DlgRow::Chan))
+        .chain(doc.axes.iter().map(|a| DlgRow::Axis(a.id)))
         .collect()
 }
 
@@ -176,6 +179,7 @@ pub fn row_name(doc: &Doc, key: ChanKey) -> String {
         ChanKey::Analog(i) => doc.osc.analog[i].id.clone(),
         ChanKey::Computed(j) => doc.computed[j].name.clone(),
         ChanKey::Digital(k) => doc.osc.digital[k].id.clone(),
+        ChanKey::Axis(id) => doc.axis(id).map_or_else(String::new, |a| a.name.clone()),
     }
 }
 
@@ -184,7 +188,7 @@ fn unit_of(doc: &Doc, key: ChanKey) -> Option<String> {
     match key {
         ChanKey::Analog(i) => Some(if doc.chans[i].adc_counts { String::new() } else { doc.osc.analog[i].unit.clone() }),
         ChanKey::Computed(j) => Some(doc.computed[j].canon_unit().to_string()),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -218,7 +222,7 @@ pub fn circle_refresh_flags(doc: &mut Doc) {
                 let c = &mut doc.computed[j];
                 Some((&mut c.on_circle, &mut c.on_vector))
             }
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         };
         if let Some((c, v)) = flags {
             if !circle {
@@ -280,16 +284,16 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                 match m {
                     ChanKey::Analog(i) => doc.chans[i].visible = false,
                     ChanKey::Computed(j) => doc.computed[j].visible = false,
-                    ChanKey::Digital(_) => {}
+                    ChanKey::Digital(_) | ChanKey::Axis(_) => {}
                 }
-                doc.selection.remove(&m);
+                doc.deselect(m);
             }
         }
         (ChanKey::Analog(i), 1) => doc.chans[i].visible = true,
         (ChanKey::Computed(j), 1) => {
             doc.computed[j].visible = v;
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Digital(k), 1) => {
@@ -297,7 +301,7 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                 *f = v;
             }
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Analog(i), 2) => doc.chans[i].on_freq = v,
@@ -374,9 +378,10 @@ pub fn toggle_column(doc: &mut Doc, col: usize) {
                             *f = v;
                         }
                     }
+                    ChanKey::Axis(_) => {}
                 }
                 if !v {
-                    doc.selection.remove(&k);
+                    doc.deselect(k);
                 }
             }
         }
@@ -407,7 +412,7 @@ pub fn toggle_column(doc: &mut Doc, col: usize) {
             let set = eligible.iter().filter(|&&k| match k {
                 ChanKey::Computed(j) => doc.computed[j].on_circle && !pending(doc, j),
                 ChanKey::Analog(i) => doc.chans[i].on_circle,
-                ChanKey::Digital(_) => false,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => false,
             }).count() + doc.rx_pairs.iter().filter(|p| p.on).count();
             let v = set < eligible.len() + doc.rx_pairs.len();
             for k in eligible {
@@ -461,7 +466,7 @@ pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
 pub fn shown_after_rename(doc: &Doc, key: ChanKey, name: &str) -> String {
     match key {
         _ if !name.is_empty() => name.to_string(),
-        ChanKey::Analog(_) | ChanKey::Digital(_) => doc.original_name(key).unwrap_or_else(|| row_name(doc, key)),
+        ChanKey::Analog(_) | ChanKey::Digital(_) | ChanKey::Axis(_) => doc.original_name(key).unwrap_or_else(|| row_name(doc, key)),
         // A pasted lane: its name as pasted, decoded now.
         ChanKey::Computed(j) => doc.computed[j].name_raw.as_ref().map_or_else(|| row_name(doc, key), |r| r.seen.clone()),
     }
@@ -499,6 +504,7 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     match key {
         ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
         ChanKey::Digital(k) => doc.osc.digital[k].id = name.to_string(),
+        ChanKey::Axis(_) => return Ok(()),
         // A pasted lane: its pasted channel is renamed along, so the paste
         // keeps its link (the two are found by bit 14).
         ChanKey::Computed(j) => {
@@ -569,7 +575,7 @@ fn coef_channel(doc: &Doc, k: ChanKey) -> Option<&fvb_core::comtrade::AnalogChan
     match k {
         ChanKey::Analog(i) => doc.osc.analog.get(i),
         ChanKey::Computed(j) => doc.pending_of(j)?.pasted.channel.as_ref().ok(),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -577,7 +583,7 @@ fn coef_channel_mut(doc: &mut Doc, k: ChanKey) -> Option<&mut fvb_core::comtrade
     match k {
         ChanKey::Analog(i) => doc.osc.analog.get_mut(i),
         ChanKey::Computed(j) => doc.pending_of_mut(j)?.pasted.channel.as_mut().ok(),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -975,8 +981,11 @@ fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     p.add(egui::Shape::line(pts, Stroke::new(1.3f32, c)));
 }
 
+/// The image of an added time axis' row ([`row_icon`]).
+const AXIS_IMAGE: u8 = 10;
+
 /// The row's image at x + 5, by its index: a channel 8 (a
-/// discrete one 9), a differential pair 4, an R/X pair 3 — our drawings.
+/// discrete one 9), a differential pair 4, an R/X pair 3, a time axis [`AXIS_IMAGE`] — our drawings.
 fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     let at = Rect::from_min_size(Pos2::new(r.left() + 5.0, r.center().y - 8.0), Vec2::splat(16.0));
     match image {
@@ -987,6 +996,7 @@ fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
             p.add(egui::Shape::line(pts.iter().map(|&(x, y)| m + Vec2::new(x, y)).collect(), Stroke::new(1.3f32, c)));
         }
         3 => header_glyph(p, at, 4, c),
+        AXIS_IMAGE => crate::axis_page::paint_glyph(p, at.center(), c),
         _ => header_glyph(p, at, 5, c),
     }
 }
@@ -1242,6 +1252,26 @@ impl App {
                                             // Every click ends in the refresh-all.
                                             circle_refresh_flags(doc);
                                         }
+                                    }
+                                }
+                                continue;
+                            }
+                            DlgRow::Axis(id) => {
+                                let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
+                                for c in 0..ncols {
+                                    let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
+                                    if c == 0 {
+                                        let p = ui.painter().with_clip_rect(r);
+                                        row_icon(&p, r, AXIS_IMAGE, pal.accent);
+                                        p.text(r.left_center() + Vec2::new(26.0, 0.0), egui::Align2::LEFT_CENTER, row_name(doc, ChanKey::Axis(id)), crate::dialogs::dlg_font(), ink);
+                                        continue;
+                                    }
+                                    let shown = (c == 1).then(|| doc.lane_visible(ChanKey::Axis(id)));
+                                    let b = cell_mark(ui.painter(), r, shown, pal.accent);
+                                    st.marks.push((cell_inside(r), b));
+                                    if let (Some(on), true) = (shown, ui.interact(r, ui.id().with(("fv_ch_axis", id, c)), Sense::click()).clicked()) {
+                                        crate::timeaxis::axis_step(doc, |d| d.show_axis(id, !on));
+                                        doc.drop_bar_position();
                                     }
                                 }
                                 continue;
@@ -2061,6 +2091,7 @@ mod ui_tests {
         assert!(grid.iter().all(|&r| match r {
             DlgRow::Chan(k) => (6..=8).all(|c| cell(d, k, c) == Some(false)),
             DlgRow::Pair(p) => (6..=8).all(|c| pair_cell(d, p, c).is_none()),
+            DlgRow::Axis(_) => true,
         }), "every channel plain");
         let undo0 = d.undo.len();
         h.click(ch_cell(h.ch_origin(), Some(0), 6));
@@ -2088,6 +2119,71 @@ mod ui_tests {
         // The dialog's cells show the state.
         h.frame(vec![]);
         assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
+    }
+
+    /// A row hidden by its box, by its column's header or by «Приховати» is no start of a Shift+click range any more: of an
+    /// analog channel, one hidden with its group, a formula channel and a discrete one.
+    #[test]
+    fn a_channel_hidden_in_the_window_or_by_the_menu_is_no_anchor_of_a_range() {
+        let doc = || {
+            let mut app = crate::testkit::demo_app();
+            app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+            let d = app.active_doc_mut().unwrap();
+            d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
+            assert!(d.combine_selected());
+            app
+        };
+        let (a0, a1, a2, f, g) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Digital(0));
+        type Hide = fn(&mut Doc, ChanKey);
+        let cell: Hide = |d, k| set_cell(d, k, 1, false);
+        let column: Hide = |d, _| toggle_column(d, 1);
+        let menu: Hide = |d, k| {
+            d.selection = [k].into();
+            d.hide_selected();
+        };
+        let mut failed = Vec::new();
+        for (how, hide, hidden, anchor) in [("cell", cell, a0, a0), ("cell", cell, a1, a2), ("cell", cell, f, f), ("cell", cell, g, g), ("column", column, a0, f), ("menu", menu, a0, a0), ("menu", menu, a1, a2)] {
+            // Another row's anchor stays, unless every row is hidden.
+            for (at, want) in [(anchor, None), (ChanKey::Analog(3), (how != "column").then_some(ChanKey::Analog(3)))] {
+                let mut app = doc();
+                let d = app.active_doc_mut().unwrap();
+                d.sel_anchor = Some(at);
+                hide(d, hidden);
+                assert!(!d.lane_visible(anchor), "{how} {hidden:?}");
+                if d.sel_anchor != want {
+                    failed.push((how, hidden, at, d.sel_anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "the anchor after hiding: {failed:?}");
+    }
+
+    /// #357: an added time axis has a row of its own after the channels, with its name; a click on its box in the
+    /// oscillogram's column hides it and shows it again, an undo step each; the other columns, the column's header and a
+    /// click on its name change nothing.
+    #[test]
+    fn an_added_time_axis_is_listed_with_its_visibility_box() {
+        use crate::timeaxis::AxisZero;
+        let mut h = Harness::new();
+        let id = h.app.docs[0].add_axis("Axis", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = dlg_rows(&h.app.docs[0]).len() - 1;
+        assert_eq!(dlg_rows(&h.app.docs[0])[row], DlgRow::Axis(id));
+        assert!(!rows(&h.app.docs[0]).contains(&ChanKey::Axis(id)), "it is no channel");
+        for (on, steps) in [(false, 1), (true, 2)] {
+            h.click(ch_cell(h.ch_origin(), Some(row), 1));
+            assert_eq!((h.app.docs[0].axes[0].visible, h.app.docs[0].undo.len()), (on, steps));
+        }
+        for c in [0, 2, 5, 6, CURVE_COLOR_COL, NAME_COLOR_COL] {
+            h.click(ch_cell(h.ch_origin(), Some(row), c));
+        }
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        let d = &h.app.docs[0];
+        assert!(d.axes[0].visible && d.undo.len() == 2 && h.app.slots.color_dialog.is_none() && h.app.dlg.alerts.is_empty());
+        assert!(h.app.dlg.channels.as_ref().is_some_and(|c| c.rename.is_none()));
     }
 
     /// Round 2 (the maintainer): the name-colour column (9) shows each channel's name colour; a click opens the colour

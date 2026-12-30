@@ -124,7 +124,7 @@ fn lane_view_timing() {
                                 let c = &doc.computed[j];
                                 draw_series(&p, span, &|k| c.shown(k), &x_of, top, h, range, Color32::RED, f, true);
                             }
-                            Lane::Digital(_) => continue,
+                            Lane::Digital(_) | Lane::Axis(_) => continue,
                         }
                         curves += 1;
                     }
@@ -692,7 +692,7 @@ mod before {
                 // out of it and a lane of none has the flat range (#243).
                 None => doc.computed[i].shown_series().iter().filter(|v| v.is_finite()).for_each(|&v| take(v)),
             },
-            Lane::Digital(_) => return (0.0, 1.0),
+            Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
         }
         if lo > hi {
             (0.0, 0.0)
@@ -713,7 +713,7 @@ mod before {
                     (lo, hi)
                 }
             }
-            Lane::Digital(_) => (0.0, 1.0),
+            Lane::Digital(_) | Lane::Axis(_) => (0.0, 1.0),
         }
     }
 

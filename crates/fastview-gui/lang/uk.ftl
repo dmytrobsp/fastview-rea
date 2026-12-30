@@ -1309,7 +1309,7 @@ diag-header-volts = { $value } В
 diag-header-amps = { $value } А
 
 
-# Quick analysis (the property sheet with six pages). Page titles in the Outlook bar on the left.
+# Quick analysis (the property sheet with seven pages). Page titles in the Outlook bar on the left.
 quick-title = Швидкий аналіз
 quick-calc = Розрахувати
 quick-cancel = Скасувати
@@ -1319,6 +1319,31 @@ quick-page-phase-phase = Міжфазні опори
 quick-page-phase = Фазні опори
 quick-page-differential = Диференційні струми
 quick-page-formula = Редактор формул
+
+# The page of the «Quick analysis» sheet that adds a time axis among the channels (its title in the bar), and its fields.
+quick-page-time-axis = Вісь часу
+axis-page-title = Додаткова вісь часу
+# The name a new axis gets, shown at the left of its row.
+axis-default-name = Вісь часу
+axis-name = Назва
+axis-unit = Одиниці
+# The moment an added time axis counts from: the field on the page and the submenu of the axis' menu.
+axis-zero = Нуль осі
+axis-zero-start = Початок запису
+axis-zero-trigger = Момент пуску
+axis-zero-v1 = Вертикальний візир 1
+axis-zero-v2 = Вертикальний візир 2
+axis-zero-v3 = Вертикальний візир 3
+# Where the new axis goes.
+axis-place = Розташування
+axis-place-below = Під вибраним каналом
+axis-place-end = У кінці
+# The button that adds the axis.
+axis-add = Додати
+# The menu of an added time axis and the dialog that renames it.
+axis-rename = Перейменувати…
+axis-rename-title = Назва осі часу
+axis-delete = Видалити
 # The short caption on the page's icon (differential current).
 quick-glyph-differential = Iдиф
 quick-currents = Струми

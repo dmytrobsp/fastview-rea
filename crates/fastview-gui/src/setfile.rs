@@ -19,6 +19,7 @@
 use crate::app::{App, ChanKey, Command, Doc, NameStyle, PaneId, TimeUnit, ValueMode};
 use crate::comments::{Comment, CommentKind};
 use crate::oscgeom::Window;
+use crate::timeaxis::{AxisPlace, AxisZero, TimeAxis};
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::{self, flag, ChannelRec, CommentKindRec, CommentRec, PairRec, SetNode, SetTree};
@@ -201,6 +202,68 @@ fn read_limits(sec: &SetNode) -> Option<Window> {
     (w.lo.is_finite() && w.hi.is_finite() && w.lo < w.hi && w.kind <= 2).then_some(w)
 }
 
+/// The added time axes (#357), a child of `View` ([`crate::timeaxis`]): one node each, named by its place in the list,
+/// with `Name`, `Units` (as `RulerState`), `Zero` (`AxisZero::code`), `Sample` (where the visor of a visor's zero was
+/// last), `Visible`, and its place: `Before`, the discrete channel it stands before (their number: after the last one),
+/// with `Order` among the axes there, or for an axis among the analog-kind lanes `LaneOrder` as a channel has it. The node
+/// is there only while there are axes; a version that does not know it leaves it as it is.
+const KEY_AXES: &str = "TimeAxes";
+
+/// `print`: for the change detector, which a visor moved does not concern (no `Sample`).
+fn write_axes(view: &mut SetNode, d: &Doc, print: bool) {
+    if d.axes.is_empty() {
+        view.children.remove(KEY_AXES);
+        return;
+    }
+    let node = view.child_mut(KEY_AXES);
+    *node = SetNode::default();
+    for (i, a) in d.axes.iter().enumerate() {
+        let n = node.child_mut(&i.to_string());
+        n.set_str("Name", &a.name);
+        n.set_int("Units", i32::from(crate::persist::ruler_state(a.unit)));
+        n.set_int("Zero", a.zero.code());
+        n.set_bool("Visible", a.visible);
+        if !print {
+            n.set_int("Sample", i32::try_from(d.axis_at(a)).unwrap_or(i32::MAX));
+        }
+        match a.place {
+            AxisPlace::Analog(Some(o)) => n.set_int(KEY_LANE_ORDER, o),
+            AxisPlace::Analog(None) => {}
+            AxisPlace::Discrete { before, order } => {
+                n.set_int("Before", i32::try_from(before).unwrap_or(i32::MAX));
+                n.set_int("Order", order);
+            }
+        }
+    }
+}
+
+/// The axes [`write_axes`] wrote, without ids (`next` gives them), for a record of `digital` discrete channels. A value
+/// that is missing or damaged is the default one; a node without a name is no axis. With each its `Sample`.
+fn read_axes(view: &SetNode, digital: usize, mut next: impl FnMut() -> u32) -> Vec<(TimeAxis, usize)> {
+    let mut nodes: Vec<(i32, &SetNode)> = view.child(KEY_AXES).map(|n| n.children.iter().filter_map(|(k, c)| Some((k.parse().ok()?, c))).collect()).unwrap_or_default();
+    nodes.sort_by_key(|n| n.0);
+    let place = |n: &SetNode| match usize::try_from(n.get_int("Before", -1)) {
+        Ok(before) => AxisPlace::Discrete { before: before.min(digital), order: n.get_int("Order", 0) },
+        Err(_) => AxisPlace::Analog(n.attrs.contains_key(KEY_LANE_ORDER).then(|| n.get_int(KEY_LANE_ORDER, 0)).filter(|o| *o >= 0)),
+    };
+    nodes
+        .into_iter()
+        .filter_map(|(_, n)| {
+            let name = n.get_str("Name", "");
+            let sample = usize::try_from(n.get_int("Sample", 0)).unwrap_or(0);
+            let axis = (!name.trim().is_empty()).then(|| TimeAxis {
+                id: next(),
+                name,
+                unit: u8::try_from(n.get_int("Units", 1)).ok().and_then(crate::persist::time_unit).unwrap_or(TimeUnit::Milli),
+                zero: AxisZero::of_code(n.get_int("Zero", 0)).unwrap_or(AxisZero::Start),
+                place: place(n),
+                visible: n.get_bool("Visible", true),
+            });
+            axis.map(|a| (a, sample))
+        })
+        .collect()
+}
+
 /// The view keys of a channel's section: (height factor, name colour, name format, lane order).
 fn read_view_extras(sec: &SetNode) -> (Option<f32>, Option<egui::Color32>, NameStyle, Option<i32>) {
     let height = sec.attrs.contains_key(KEY_LANE_HEIGHT).then(|| sec.get_dbl(KEY_LANE_HEIGHT, 0.0) as f32).filter(|h| h.is_finite() && *h > 0.0).map(|h| h.clamp(0.08, 12.0));
@@ -370,6 +433,8 @@ impl Doc {
             ChanKey::Analog(i) => self.file_key(i),
             ChanKey::Computed(j) => self.computed[j].name.clone(),
             ChanKey::Digital(d) => self.file_key(self.osc.analog.len() + d),
+            // In no group.
+            ChanKey::Axis(_) => String::new(),
         };
         comtrade::encode_text(&text, Encoding::Cp1251)
     }
@@ -441,6 +506,7 @@ impl Doc {
         let p = match k {
             ChanKey::Analog(i) => 2 + i,
             ChanKey::Digital(d) => 2 + self.osc.analog.len() + d,
+            ChanKey::Axis(_) => return,
             ChanKey::Computed(j) => {
                 let cp = self.codepage;
                 if let Some(c) = self.computed.get_mut(j).filter(|c| c.formula == crate::merge_ui::PENDING) {
@@ -472,6 +538,7 @@ impl Doc {
             ChanKey::Digital(d) => (self.osc.analog.len() + d, &self.osc.digital.get(d)?.id),
             // A formula channel shows its definition's name after an AliasName (#256).
             ChanKey::Computed(j) => return self.computed.get(j).and_then(|c| c.key.clone()),
+            ChanKey::Axis(_) => return None,
         };
         // After a switch the name's bytes decoded now (the keys are lossy
         // once an 866 reading best-fitted them: «¦» comes back as «?»).
@@ -500,6 +567,7 @@ impl Doc {
             ChanKey::Analog(i) => i < self.osc.analog.len() && i < self.chans.len(),
             ChanKey::Computed(j) => j < self.computed.len(),
             ChanKey::Digital(i) => i < self.osc.digital.len(),
+            ChanKey::Axis(id) => self.axis(id).is_some(),
         }
     }
 
@@ -805,6 +873,7 @@ impl Doc {
         for k in ["Circle Chart", "Diff Chart"] {
             t.section_mut(k).child_mut("Selected Block");
         }
+        write_axes(t.section_mut("View"), self, print);
         // The calculation manager's list (kill-active's rows and their order included).
         let calc = self.definition_pairs();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &calc);
@@ -1128,6 +1197,20 @@ impl Doc {
             d.xscale = Some(x);
         }
         d.y_analog = view.y_analog as f32;
+        // The axes are the file's too: new ones, with ids of their own.
+        d.selection.retain(|k| k.is_channel());
+        let axes = d.set.tree.section("View").map(|v| {
+            let next = &mut d.next_axis;
+            read_axes(v, d.osc.digital.len(), || {
+                *next += 1;
+                *next - 1
+            })
+        }).unwrap_or_default();
+        d.axes.clear();
+        for (a, sample) in axes {
+            d.visor_place_read(a.zero, sample);
+            d.axes.push(a);
+        }
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
         SettingsPass { comment_recs, calc, swept }
@@ -1766,6 +1849,7 @@ pub struct SettingsSnapshot {
     rx_pairs: Vec<crate::diagram::ChanPair>,
     codepage: Encoding,
     cp_raw: Option<i32>,
+    visors: [crate::timeaxis::VisorPlace; 3],
 }
 
 impl Doc {
@@ -1784,6 +1868,7 @@ impl Doc {
             rx_pairs: self.rx_pairs.clone(),
             codepage: self.codepage,
             cp_raw: self.cp_raw,
+            visors: self.visor_last,
         }
     }
 }
@@ -1899,6 +1984,7 @@ impl App {
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
         (d.dif_pairs, d.rx_pairs) = (s.dif_pairs, s.rx_pairs);
+        d.put_visor_places(s.visors);
         d.drop_bar_position();
         d.set.modified = true;
         self.setfile.sync = None;
@@ -3193,6 +3279,201 @@ mod tests {
         let mut old = App::new();
         let oi = open(&mut old, &cfg);
         assert_eq!(order(&old, oi), own, "a file without the key loads in the record's order");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #357: the added time axes are saved with the record, each with its place among the lanes and the sample its visor was
+    /// left on; a file without them has none, one written with them keeps every key it had, and a moved visor alone does not
+    /// mark the document.
+    #[test]
+    fn added_time_axes_survive_save_and_reopen_and_older_files_open_as_before() {
+        let dir = temp_dir("time_axes");
+        let cfg = write_record(&dir);
+        let text = |dir: &Path| fvb_core::decode_fvb(&std::fs::read(dir.join("rec.set")).unwrap());
+        let order = |a: &App, i: usize| {
+            let d = &a.docs[i];
+            crate::lanes::lane_layout(d).iter().map(|r| crate::chandlg::row_name(d, r.key)).collect::<Vec<_>>()
+        };
+        let mut app = App::new();
+        let di = open(&mut app, &cfg);
+        app.track_settings();
+        assert!(app.docs[di].axes.is_empty() && !app.docs[di].osc.digital.is_empty());
+        app.docs[di].set.modified = true;
+        assert!(app.save_active());
+        let without = text(&dir);
+        assert!(!without.contains("TimeAxes"));
+        let d = &mut app.docs[di];
+        (d.aux_cursor, d.v_shown[1]) = (3, true);
+        d.selection = [ChanKey::Analog(0)].into();
+        d.add_axis("Вісь \"1\" <&>", TimeUnit::Sec, AxisZero::Visor(1), true);
+        d.selection = [ChanKey::Digital(0)].into();
+        let hidden = d.add_axis("2", TimeUnit::Samples, AxisZero::Trigger, true);
+        d.add_axis("3", TimeUnit::Absolute, AxisZero::Start, false);
+        d.add_axis("4", TimeUnit::Micro, AxisZero::Start, false);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "an added axis marks the document");
+        app.docs[di].set.modified = false;
+        app.docs[di].aux_cursor = 5;
+        app.track_settings();
+        assert!(!app.docs[di].set.modified, "a moved visor does not");
+        app.docs[di].show_axis(hidden, false);
+        app.track_settings();
+        assert!(app.docs[di].set.modified, "hiding does");
+        let shown = order(&app, di);
+        assert_eq!(shown[1], "Вісь \"1\" <&>");
+        assert!(app.save_active());
+        let with = text(&dir);
+        let mut back = App::new();
+        let bi = open(&mut back, &cfg);
+        assert_eq!(order(&back, bi), shown);
+        let state = |d: &Doc| d.axes.iter().map(|a| (a.name.clone(), a.unit, a.zero, d.axis_at(a), a.place, a.visible)).collect::<Vec<_>>();
+        assert_eq!(state(&back.docs[bi]), state(&app.docs[di]));
+        assert_eq!((back.docs[bi].axis_at(&back.docs[bi].axes[0]), back.docs[bi].v_shown), (5, [false; 3]), "the visor's place, the visor not shown");
+        assert!(!back.docs[bi].set.modified);
+        // The keys are the older ones and the axes' node: a version that does not know it reads the rest.
+        let (mut old, mut new) = (SetTree::default(), SetTree::default());
+        old.load_bytes(&fvb_core::settree::utf16le_crlf(&without));
+        new.load_bytes(&fvb_core::settree::utf16le_crlf(&with));
+        assert!(new.section_mut("View").children.remove("TimeAxes").is_some());
+        for (name, sec) in &old.sections {
+            for (k, v) in &sec.attrs {
+                assert_eq!(new.section(name).and_then(|s| s.attrs.get(k)), Some(v), "{name}/{k}");
+            }
+        }
+        // Damaged values are the defaults; a node without a name is no axis.
+        let xml = "<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"a\" Units=\"77\" Zero=\"-3\" Sample=\"-1\" Before=\"99\"/>\
+            <category name=\"1\" Units=\"1\"/><category name=\"x\" Name=\"b\"/><category name=\"10\" Name=\"d\"/><category name=\"2\" Name=\"c\" LaneOrder=\"-4\"/></category></category></settings>";
+        std::fs::write(dir.join("rec.set"), fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        let mut bad = App::new();
+        let i = open(&mut bad, &cfg);
+        let nd = bad.docs[i].osc.digital.len();
+        let got = state(&bad.docs[i]);
+        assert_eq!(got.iter().map(|a| a.0.as_str()).collect::<Vec<_>>(), ["a", "c", "d"]);
+        assert_eq!(got[0], ("a".into(), TimeUnit::Milli, AxisZero::Start, 0, AxisPlace::Discrete { before: nd, order: 0 }, true));
+        assert_eq!(got[1].4, AxisPlace::Analog(None));
+        // The last axis deleted: its node goes.
+        let d = &mut back.docs[bi];
+        d.axes.clear();
+        d.set.modified = true;
+        assert!(back.save_active());
+        assert!(!text(&dir).contains("TimeAxes"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #357, #478: a load of the settings brings the file's axes, its undo the ones from before it.
+    #[test]
+    fn a_settings_load_replaces_the_added_time_axes_and_its_undo_brings_them_back() {
+        let dir = temp_dir("time_axes_load");
+        let mut app = App::new();
+        let di = open(&mut app, &write_record(&dir));
+        let d = &mut app.docs[di];
+        d.selection = [ChanKey::Analog(0)].into();
+        let id = d.add_axis("own", TimeUnit::Milli, AxisZero::Start, true);
+        d.selection = [ChanKey::Axis(id)].into();
+        let own = d.axes.clone();
+        let p = dir.join("loaded.set");
+        let xml = "<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"theirs\" Before=\"0\"/></category></category></settings>";
+        std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        app.load_settings_from(di, &p);
+        let loaded = app.docs[di].axes.clone();
+        assert_eq!(loaded.iter().map(|a| a.name.as_str()).collect::<Vec<_>>(), ["theirs"]);
+        assert!(loaded[0].id != id && !app.docs[di].selection.contains(&ChanKey::Axis(id)));
+        app.undo();
+        assert_eq!(app.docs[di].axes, own);
+        app.redo();
+        assert_eq!(app.docs[di].axes, loaded);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// #357: a loaded settings file gives a hidden visor its place, wherever the visor was in this document: opened with a
+    /// file of its own, never placed, hidden elsewhere; a shown one keeps its own. The undo puts the place from before the
+    /// load back and the redo the file's, but neither one that the visor has got since by being shown and hidden.
+    #[test]
+    fn a_loaded_settings_file_gives_a_hidden_visor_its_place() {
+        let dir = temp_dir("time_axes_file");
+        let cfg = write_record(&dir);
+        let write = |name: &str, sample: usize| {
+            let xml = format!("<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"a\" Zero=\"3\" Sample=\"{sample}\"/></category></category></settings>");
+            let p = dir.join(name);
+            std::fs::write(&p, fvb_core::settree::utf16le_crlf(&xml)).unwrap();
+            p
+        };
+        let file = write("loaded.set", 20);
+        let at = |app: &App| {
+            let d = &app.docs[0];
+            (d.axis_origin(&d.axes[0]).unwrap().sample, d.axis_at(&d.axes[0]))
+        };
+        let hide_at = |d: &mut Doc, sample: usize| {
+            d.toggle_vizir(1, 1000.0, 100.0);
+            d.aux_cursor = sample;
+            d.toggle_vizir(1, 1000.0, 100.0);
+            assert!(!d.v_shown[1]);
+        };
+        let mut failed = Vec::new();
+        for (case, own) in [("its own file", 7), ("never placed", 0), ("hidden elsewhere", 50)] {
+            let _ = std::fs::remove_file(dir.join("rec.set"));
+            if case == "its own file" {
+                write("rec.set", own);
+            }
+            let mut app = App::new();
+            assert_eq!(open(&mut app, &cfg), 0);
+            let d = &mut app.docs[0];
+            if case == "hidden elsewhere" {
+                hide_at(d, own);
+            }
+            if d.axes.is_empty() {
+                d.add_axis("own", TimeUnit::Milli, AxisZero::Visor(1), false);
+            }
+            let mut seen = vec![at(&app)];
+            app.load_settings_from(0, &file);
+            seen.push(at(&app));
+            for back in [true, false, true] {
+                if back { app.undo() } else { app.redo() }
+                seen.push(at(&app));
+            }
+            // Shown and hidden since: its place stays over the redo and the undo.
+            hide_at(&mut app.docs[0], 33);
+            app.redo();
+            seen.push(at(&app));
+            app.undo();
+            seen.push(at(&app));
+            let want: Vec<(f64, usize)> = [own, 20, own, 20, own, 33, 33].map(|s| (s as f64, s)).to_vec();
+            if seen != want {
+                failed.push((case, seen));
+            }
+        }
+        let mut app = App::new();
+        open(&mut app, &cfg);
+        (app.docs[0].aux_cursor, app.docs[0].v_shown[1]) = (50, true);
+        app.load_settings_from(0, &file);
+        assert_eq!(at(&app).1, 50, "a shown visor's own place");
+        let _ = std::fs::remove_dir_all(&dir);
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+
+    /// The undo of a settings load brings back an axis that counts from a visor where that visor was last shown: shown at
+    /// the load and hidden after it, or hidden before the load, which then gave it the file's place.
+    #[test]
+    fn an_undone_settings_load_leaves_an_axis_at_its_visors_last_place() {
+        let dir = temp_dir("time_axes_visor");
+        let mut app = App::new();
+        let di = open(&mut app, &write_record(&dir));
+        let d = &mut app.docs[di];
+        (d.aux_cursor, d.v_shown[1]) = (10, true);
+        let id = d.add_axis("own", TimeUnit::Milli, AxisZero::Visor(1), false);
+        d.aux_cursor = 50;
+        let p = dir.join("loaded.set");
+        let xml = "<settings><category name=\"View\"><category name=\"TimeAxes\"><category name=\"0\" Name=\"theirs\" Zero=\"3\" Sample=\"7\"/></category></category></settings>";
+        std::fs::write(&p, fvb_core::settree::utf16le_crlf(xml)).unwrap();
+        for shown in [true, false] {
+            app.load_settings_from(di, &p);
+            if shown {
+                app.docs[di].toggle_vizir(1, 1000.0, 100.0);
+            }
+            app.undo();
+            let d = &app.docs[di];
+            assert_eq!(d.axis_origin(d.axis(id).unwrap()).map(|o| o.sample), Some(50.0), "visor shown at the load: {shown}");
+        }
         let _ = std::fs::remove_dir_all(&dir);
     }
 
