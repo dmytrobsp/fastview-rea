@@ -102,11 +102,11 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
     }
     cfg.push_str("\r\n");
     cfg.push_str(&format!("{},{}A,{}D\r\n", na + nd, na, nd));
-    let raw = |ch: &AnalogChannel, v: f64| round_fv((v - ch.b) / (ch.unit_mult * ch.a));
+    let raw = |ch: &AnalogChannel, v: f64| round_fv(ch.number(v));
     for (i, ch) in osc.analog.iter().enumerate() {
         // Half-way-down rounding over the stored values, from ±DBL_MAX.
         let (lo, hi) = ch.samples.iter().fold((f64::MAX, f64::MIN), |(lo, hi), &v| (lo.min(v), hi.max(v)));
-        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.b) / ch.a) };
+        let ext = |v: f64| if ch.samples.is_empty() { 0.0 } else { round_fv((v - ch.offset()) / ch.a) };
         cfg.push_str(&format!(
             "{},{},{},{},{},{},{},{},{},{}",
             nums.analog.get(i).copied().unwrap_or(i + 1), nm(&ch.id), ch.phase, ch.ccbm, ch.file_unit(), fmt_exact(ch.a), fmt_exact(ch.b), fmt_exact(ch.skew), ext(lo), ext(hi),
@@ -225,7 +225,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, nums: &Numbers, kin
                         // Finite at both ends (a cast past f32::MAX would be
                         // ±inf); where −f32::MAX is the marker, one step short of it.
                         let lowest = if rules.missing { f32::from_bits(0xFF7F_FFFE) } else { -f32::MAX };
-                        let x = ch.samples.get(k).map_or(0.0, |&v| (v - ch.b) / (ch.unit_mult * ch.a));
+                        let x = ch.samples.get(k).map_or(0.0, |&v| ch.number(v));
                         let x = if x.is_nan() { 0.0 } else { x.clamp(f64::from(lowest), f64::from(f32::MAX)) as f32 };
                         dat.extend_from_slice(&x.to_le_bytes());
                     }

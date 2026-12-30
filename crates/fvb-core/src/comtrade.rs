@@ -65,8 +65,8 @@ pub fn next_freq_gen() -> u64 {
     GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One analog channel definition and its samples (already scaled to primary
-/// engineering units via `a*raw + b`).
+/// One analog channel definition and its samples (already scaled to
+/// engineering units without a prefix, [`AnalogChannel::value`]).
 #[derive(Debug, Clone)]
 pub struct AnalogChannel {
     pub index: u32,
@@ -83,6 +83,8 @@ pub struct AnalogChannel {
     pub unit_mult: f64,
     /// The unit ended in «/с» or "/s": shown with «/с».
     pub per_second: bool,
+    /// The scale and the offset of the `.cfg` line: a value in the file's unit is `a·x + b`. Between the file's numbers and
+    /// `samples` go only [`AnalogChannel::value`] and [`AnalogChannel::number`], which know the unit's prefix (#593).
     pub a: f64,
     pub b: f64,
     /// The skew field, written back with `%g`.
@@ -120,8 +122,27 @@ impl AnalogChannel {
         crate::units::Shown::file(&self.unit, self.per_second)
     }
 
-    /// The ADC code of a stored value: `(v − b) / (m·a)`, the
-    /// unit multiplier `m` with `a` — the raw sample back —, rounded by
+    /// One step of the data file in the samples' unit: `a` with the prefix of the file's unit.
+    pub fn step(&self) -> f64 {
+        self.unit_mult * self.a
+    }
+
+    /// The value of the data file's 0 in the samples' unit: `b` with the prefix of the file's unit.
+    pub fn offset(&self) -> f64 {
+        self.unit_mult * self.b
+    }
+
+    /// The sample for the data file's number `x`: `(a·x + b)` times the prefix.
+    pub fn value(&self, x: f64) -> f64 {
+        self.step() * x + self.offset()
+    }
+
+    /// The data file's number for the sample `v`, not rounded: the inverse of [`AnalogChannel::value`].
+    pub fn number(&self, v: f64) -> f64 {
+        (v - self.offset()) / self.step()
+    }
+
+    /// The ADC code of a stored value: [`AnalogChannel::number`] — the raw sample back —, rounded by
     /// the half-way-down rounding (down unless at least half-way), whatever the size of
     /// `a` (a 2013 export's float samples have `a` ≈ 1e‑37). A 32-bit int
     /// would truncate it: a code beyond ±2³¹ (those
@@ -129,11 +150,10 @@ impl AnalogChannel {
     /// as its ASCII writer does (a binary one saturates it to 32 bits). A
     /// zero divisor gives the value back.
     pub fn adc_code(&self, v: f64) -> f64 {
-        let d = self.unit_mult * self.a;
-        if d == 0.0 {
+        if self.step() == 0.0 {
             v
         } else {
-            round_fv((v - self.b) / d)
+            round_fv(self.number(v))
         }
     }
 

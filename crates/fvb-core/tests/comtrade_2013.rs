@@ -152,19 +152,19 @@ fn the_2013_time_lines() {
 }
 
 /// Float samples over the whole float32 range with `a` ≈ 1e‑37: the value
-/// is `m·a·x + b` in f64 — a few tens of volts here; the cfg's
+/// is `m·a·x + m·b` in f64 — a few tens of volts here; the cfg's
 /// min / max (±3.4·10³⁸) are not used; the ADC code gives
 /// the raw sample back, `m` included, however small `a`.
 #[test]
 fn float32_range_samples_with_tiny_scale_factors() {
     let rec = load("float", &with_bom(&cfg("2013")));
     let [ia, ur] = [&rec.analog[0], &rec.analog[1]];
-    let v = |c: &comtrade::AnalogChannel, x: f64| c.unit_mult * c.a * x + c.b;
+    let v = |c: &comtrade::AnalogChannel, x: f64| c.unit_mult * c.a * x + c.unit_mult * c.b;
     assert_eq!(ia.samples, [v(ia, -2.8e+38), v(ia, 2.4e+38), v(ia, 3.4028235e+38), v(ia, -3.4028235e+38)]);
     assert!((ia.samples[0] - -81.1939).abs() < 1e-4 && (ia.samples[2] - 98.6880).abs() < 1e-4, "{:?}", ia.samples);
     assert_eq!(ur.unit_mult, 1000.0, "kV");
-    assert_eq!(ur.samples[1], 1000.0 * ur.a * -3.2e+38 + ur.b, "kV: × 1000");
-    assert!((ur.samples[1] - -63999.99).abs() < 0.01, "{}", ur.samples[1]);
+    assert_eq!(ur.samples[1], 1000.0 * ur.a * -3.2e+38 + 1000.0 * ur.b, "kV: × 1000");
+    assert!((ur.samples[1] - -63987.5).abs() < 0.01, "{}", ur.samples[1]);
     for (c, raw) in [(ia, [-2.8e+38, 2.4e+38, 3.4028235e+38, -3.4028235e+38]), (ur, [7.0e+37, -3.2e+38, 1.0e-3, 0.0])] {
         for (s, x) in c.samples.iter().zip(raw as [f64; 4]) {
             let code = c.adc_code(*s);
