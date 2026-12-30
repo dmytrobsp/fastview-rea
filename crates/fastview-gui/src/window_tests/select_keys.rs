@@ -277,3 +277,30 @@ fn the_keys_answer_on_a_long_record() {
     println!("six channels of a million samples: {first:?}, again {again:?}");
     assert!(first < std::time::Duration::from_secs(2) && again < std::time::Duration::from_millis(20), "{first:?} {again:?}");
 }
+
+/// #357: an added time axis is no channel: neither key selects it, among the analog lanes, among the discrete rows or
+/// selected before, and with an axis alone selected Ctrl+A takes the analog channels, Ctrl+Shift+A nothing.
+#[test]
+fn neither_key_selects_an_added_time_axis() {
+    use crate::timeaxis::AxisZero;
+    let mut w = win();
+    let d = doc(&mut w);
+    let mut add = |below: ChanKey| {
+        d.selection = set(&[below]);
+        ChanKey::Axis(d.add_axis("x", app::TimeUnit::Milli, AxisZero::Start, true))
+    };
+    let (upper, lower) = (add(UA), add(D[0]));
+    assert_eq!(ctrl_a(&mut w, &[UA]), set(&ANALOG));
+    assert_eq!(ctrl_a(&mut w, &[D[1]]), set(&D));
+    assert_eq!(ctrl_a(&mut w, &[UA, upper, lower]), set(&ANALOG));
+    assert_eq!(ctrl_a(&mut w, &[D[1], upper]), set(&D), "the axis is of no kind");
+    assert_eq!(ctrl_a(&mut w, &[upper]), set(&ANALOG));
+    assert_eq!(ctrl_shift_a(&mut w, &[IA]), set(&[IA, IB]));
+    assert_eq!(ctrl_shift_a(&mut w, &[IA, upper, lower]), set(&[IA, IB]));
+    assert_eq!(ctrl_shift_a(&mut w, &[D[1], lower]), set(&D));
+    assert_eq!(ctrl_shift_a(&mut w, &[lower]), set(&[lower]), "nothing to look for");
+    // The axis clicked last is no anchor of the channels chosen.
+    doc(&mut w).sel_anchor = Some(lower);
+    assert_eq!(ctrl_a(&mut w, &[D[1]]), set(&D));
+    assert_eq!(doc(&mut w).sel_anchor, Some(D[0]));
+}
