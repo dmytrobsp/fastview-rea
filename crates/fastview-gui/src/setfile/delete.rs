@@ -270,6 +270,21 @@ impl Doc {
         self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
     }
 
+    /// Channel `k` is about to be called `name`: the formulas over it, and the rows of the formula editor that have no
+    /// channel, name it so. The formula of a channel that has only its values is not in use, and keeps the names it was
+    /// left with (what brings it back knows them, [`Removed::names`]).
+    pub(crate) fn formulas_follow(&mut self, k: ChanKey, name: &str) {
+        let names = self.channel_names();
+        let name = name.trim_end_matches(' ');
+        let new = |f: &str| fvb_core::expr::rename_channel_refs(f, &|r| (found(&names, r) == Some(&k)).then(|| name.to_string()));
+        for c in self.computed.iter_mut().filter(|c| super::is_formula(c)) {
+            c.formula = new(&c.formula);
+        }
+        for (_, f) in &mut self.loose_defs {
+            *f = new(f);
+        }
+    }
+
     /// Every channel by the names formulas and pairs have for it.
     fn called(&self) -> Vec<(String, Chan)> {
         self.channel_names().into_iter().map(|(n, k)| (n, self.chan_of(k))).collect()

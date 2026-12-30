@@ -317,3 +317,44 @@ fn half_a_record_is_not_written_over() {
         assert_eq!(files(dir.path(), "own"), before, "{gone}");
     }
 }
+
+/// A channel renamed that formulas are over: they name it by its new name, so they are evaluated still, by a merge, by a
+/// change of the record, and when it is opened again with its settings.
+#[test]
+fn a_formula_follows_the_new_name_of_its_channel() {
+    for on_the_lane in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = pasted(dir.path(), 0.0);
+        app.append_computed(&[("S".into(), "U1*2 + I1".into()), ("T".into(), "S - \"U1\"".into())]).unwrap();
+        app.docs[0].loose_defs.push(("Later".into(), "u1+1".into()));
+        if on_the_lane {
+            app.finish_rename(0, 0, "Напруга 1", true);
+        } else {
+            crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга 1").unwrap();
+        }
+        let d = &app.docs[0];
+        let formulas: Vec<_> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| c.formula.as_str()).collect();
+        assert_eq!(formulas, ["\"Напруга 1\"*2 + I1", "S - \"Напруга 1\""], "{on_the_lane}");
+        assert_eq!(d.loose_defs[0].1, "\"Напруга 1\"+1");
+        // The parameters for its own record.
+        app.docs[0].loose_defs.clear();
+        app.dispatch(Command::Save);
+        app.answer_unlike_file(&egui::Context::default(), Some(false));
+        let mut file = new_app();
+        open(&mut file, &dir.path().join("own.cfg"));
+        assert!(file.dlg.alert().is_none(), "{:?}", file.dlg.alert());
+        let twice = |d: &Doc| {
+            let s = d.computed.iter().find(|c| c.name == "S").unwrap();
+            assert_eq!(s.raw.len(), d.osc.time.len());
+            assert!(s.raw.iter().zip(&d.osc.analog[0].samples).zip(&d.osc.analog[if d.osc.analog.len() > 2 { 3 } else { 1 }].samples).all(|((s, u), i)| (s - 2.0 * u - i).abs() < 1e-9));
+        };
+        twice(&file.docs[0]);
+        app.merge_records();
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        twice(&app.docs[0]);
+        // The name of the file again.
+        crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "").unwrap();
+        app.recompute_doc(0);
+        twice(&app.docs[0]);
+    }
+}
