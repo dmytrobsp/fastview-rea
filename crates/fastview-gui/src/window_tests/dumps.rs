@@ -971,7 +971,7 @@ fn plane_window_dump() {
 
 /// `FV_NAMES_DUMP=<folder>`: the diagrams without their values (#586), at 100 % and 165 %: `<state>-<pct>.png`, each the
 /// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names;
-/// `…-primary` with primary voltages, `…-values…` with the values on.
+/// `…-primary` with primary voltages, `…-values…` with the values on; `scales-<n>`: five pairs of scales.
 /// `FV_NAMES_ONLY=<text>`: the states with that in their name; `FV_WINDOW_LANG` the language.
 #[test]
 fn names_list_dump() {
@@ -1044,6 +1044,21 @@ fn names_list_dump() {
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
         }
+    }
+    if !"scales".contains(&only) && !only.contains("scales") {
+        return;
+    }
+    // The frame of the scales with five pairs of them, in a pane of the usual width.
+    for (k, (i, u)) in [(1.0, 1.0), (1.0, 1100.0), (0.1, 1e-5), (260.0, 2.6), (0.0, 0.0)].into_iter().enumerate() {
+        let mut app = testkit::phasor_app(&testkit::phasor_chans(3, 3));
+        app.dock.docks[v].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        app.docs[0].analysis.phasors.iter_mut().enumerate().for_each(|(c, z)| z.iter_mut().for_each(|z| *z *= if c < 3 { i } else { u }));
+        (app.insts[v].opts.vec_show_values, app.insts[v].opts.vec_names) = (false, false);
+        let c = raster::render_input(Vec2::new(360.0, 610.0), 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.vector_pane(ui, v));
+        });
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("scales-{k}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
     }
 }
 
