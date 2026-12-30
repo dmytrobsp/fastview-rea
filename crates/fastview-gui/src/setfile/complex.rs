@@ -6,7 +6,7 @@
 //! complex values kept with the channels ([`Angle::Series`]); a channel they do not fit has no phasor
 //! ([`Angle::Unknown`]) rather than a wrong one.
 
-use super::delete::formula_refs;
+use super::delete::{formula_refs, found};
 use super::is_formula;
 use crate::app::{ChanKey, Computed, Doc};
 use crate::merge_ui::PENDING;
@@ -128,31 +128,19 @@ impl Doc {
     /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
     /// themselves.
     fn sources(&self, made: &[usize]) -> BTreeSet<ChanKey> {
-        let names = self.names_for_formulas();
-        let find = |n: &str| names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n.to_lowercase())).map(|x| x.1);
+        let names = self.channel_names();
         let mut used: BTreeSet<ChanKey> = BTreeSet::new();
         let mut open: Vec<ChanKey> = made.iter().map(|&j| ChanKey::Computed(j)).collect();
         while let Some(k) = open.pop() {
             if used.insert(k) {
                 if let ChanKey::Computed(j) = k {
                     if is_formula(&self.computed[j]) {
-                        open.extend(formula_refs(&self.computed[j].formula).iter().filter_map(|n| find(n)));
+                        open.extend(formula_refs(&self.computed[j].formula).iter().filter_map(|n| found(&names, n).copied()));
                     }
                 }
             }
         }
         used
-    }
-
-    /// Every name a formula can call a channel by, in the order they are looked through.
-    fn names_for_formulas(&self) -> Vec<(String, ChanKey)> {
-        let mut names: Vec<(String, ChanKey)> = self.osc.analog.iter().enumerate().map(|(i, c)| (trim(&c.id), ChanKey::Analog(i))).collect();
-        for (j, c) in self.computed.iter().enumerate().filter(|(_, c)| c.formula != PENDING) {
-            names.push((c.name.clone(), ChanKey::Computed(j)));
-            names.extend(c.key.iter().map(|k| (k.clone(), ChanKey::Computed(j))));
-        }
-        names.extend(self.osc.digital.iter().enumerate().map(|(d, c)| (trim(&c.id), ChanKey::Digital(d))));
-        names
     }
 
     /// The group of the formula channels `made` (each with its place among the analog channels of the new file): the

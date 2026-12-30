@@ -201,3 +201,64 @@ fn a_paste_too_large_is_refused_at_once() {
     assert!(testing::PROPOSED.take().is_none(), "no file dialog");
     assert!(app.save_doc_to(0, &dir.path().join("new.cfg")).is_err() && app.docs[0].pending.len() == 3 && app.docs[0].undo.len() == 1);
 }
+
+/// A channel deleted while a paste waits (#584): a save that fails leaves both to be undone, the paste at its place in time;
+/// one that is done has the record without the channel, and nothing leads back over it. The same with the paste merged
+/// first: the undo stays within the record in the file.
+#[test]
+fn a_deletion_between_a_paste_and_its_save() {
+    for merged in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = pasted(dir.path(), 0.05);
+        let names = |app: &App| crate::chandlg::rows(&app.docs[0]).into_iter().map(|k| app.docs[0].key_name(k)).collect::<Vec<_>>();
+        let (all, offset) = (names(&app), app.docs[0].merge_offset);
+        let i1 = at(&app.docs[0], "I1");
+        app.delete_channels(0, &[i1], false);
+        std::fs::create_dir(dir.path().join("bad.set")).unwrap();
+        assert!(app.save_doc_to(0, &dir.path().join("bad.cfg")).is_err());
+        assert_eq!((app.docs[0].merge_offset, app.docs[0].undo.len(), app.docs[0].pending.len()), (offset, 2, 3));
+        app.undo();
+        assert_eq!((names(&app), app.docs[0].osc.time.len()), (all.clone(), 400), "the deletion undone");
+        app.redo();
+        // The lanes too, deleted and brought back where they were in time.
+        let lanes: Vec<ChanKey> = (0..3).map(ChanKey::Computed).collect();
+        app.delete_channels(0, &lanes, false);
+        app.undo();
+        assert_eq!((app.docs[0].merge_offset, app.docs[0].pending.len()), (offset, 3));
+        if merged {
+            app.merge_records();
+        }
+        let to = dir.path().join("new.cfg");
+        app.save_doc_to(0, &to).unwrap();
+        let mut file = new_app();
+        open(&mut file, &to);
+        let left: Vec<String> = all.iter().filter(|n| *n != "I1").cloned().collect();
+        assert_eq!((names(&app), names(&file)), (left.clone(), left.clone()), "{merged}");
+        assert!(!app.docs[0].set.modified && !app.docs[0].unlike_file().any());
+        assert!(set(dir.path(), "new").section("I1").is_none(), "nothing of it in the settings");
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            assert_eq!((names(&app), &app.docs[0].osc.time), (left.clone(), &file.docs[0].osc.time), "{merged}: the file's record still");
+        }
+    }
+}
+
+/// A computed channel deleted before a save that gives another channel its new name in the file comes back into its
+/// combined lane.
+#[test]
+fn a_deleted_channel_finds_its_lane_after_a_new_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = new_app();
+    open(&mut app, &record(dir.path(), "own", 1000, 400, "1"));
+    app.append_computed(&[("S".into(), "I1*2".into())]).unwrap();
+    app.docs[0].make_group(&[ChanKey::Analog(0), ChanKey::Computed(0)]);
+    app.delete_channels(0, &[ChanKey::Computed(0)], false);
+    assert!(app.docs[0].group_of(ChanKey::Analog(0)).is_none());
+    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга і струм").unwrap();
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    assert!(app.docs[0].original_name(ChanKey::Analog(0)).is_none());
+    app.undo();
+    let d = &mut app.docs[0];
+    d.prune_groups();
+    assert!(d.computed.len() == 1 && d.group_of(ChanKey::Analog(0)).is_some() && d.group_of(ChanKey::Analog(0)) == d.group_of(ChanKey::Computed(0)));
+}

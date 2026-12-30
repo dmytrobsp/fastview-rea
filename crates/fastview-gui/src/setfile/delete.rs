@@ -1,8 +1,8 @@
 //! Channels deleted from the document (#584): the channels of its record, computed and pasted ones, and what names them.
 //! The undo step keeps what went, once, and where it was; the record itself is not copied.
 
-use super::{own_set::GoneChannel, DroppedComment};
-use crate::app::{App, ChanKey, ChanView, Computed, DigFlags, Doc, HVizir, RawName, UndoStep};
+use super::{own_set::GoneChannel, DroppedComment, OwnGrid};
+use crate::app::{App, ChanKey, ChanView, Computed, Def, DigFlags, Doc, HVizir, RawName, UndoStep};
 use crate::comments::CommentKind;
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
@@ -12,6 +12,7 @@ use eframe::egui;
 use fvb_core::comtrade::{AnalogChannel, DigitalChannel, Encoding};
 use fvb_core::freqcorr;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// A channel told apart while the computed channels' list changes: that one changes outside the history too, the record's
 /// channels only by its steps.
@@ -47,13 +48,18 @@ struct Removed {
     kept: Vec<u64>,
     /// Rows of the formula editor that have no channel yet.
     rows: Vec<(usize, (String, String))>,
+    /// What the channels were called then: names in formulas and pairs are told by it when they come back.
+    names: Vec<(String, Chan)>,
+    /// Whether the document showed primary values.
+    primary: bool,
     /// The places of the pasted lanes, by the channels they stood before, and of the added time axes.
     lanes: Vec<(u64, Option<ChanKey>)>,
     axes: Vec<(u32, AxisPlace)>,
     /// The combined lanes a deleted channel was in: their members, and the members' names as the group kept them.
     groups: Vec<(Vec<Chan>, Vec<Vec<u8>>)>,
     levels: [Option<(Chan, HVizir)>; 2],
-    comments: Vec<DroppedComment>,
+    /// The marks, each with the channels it is on.
+    comments: Vec<(DroppedComment, [Option<Chan>; 2])>,
     rx_pairs: Vec<(usize, ChanPair)>,
     dif_pairs: Vec<(usize, ChanPair)>,
     /// The channels taken for Ua, Ub, Uc and Ia, Ib, Ic.
@@ -65,6 +71,8 @@ struct Removed {
     comment: Option<RecordComment>,
     offset: f64,
     diagrams: Vec<DiagramLoss>,
+    /// The merge bar's first channel, when it was one of them.
+    synced: Option<Chan>,
 }
 
 /// What a diagram, known by its [`crate::diaginst::DiagramInst::uid`], had of the deleted channels.
@@ -72,7 +80,7 @@ struct Removed {
 struct DiagramLoss {
     uid: u64,
     angle: Option<String>,
-    chosen: Option<ChosenChart>,
+    chosen: Option<(ChosenChart, Chan)>,
     rx_pairs: Vec<(usize, ChanPair)>,
     dif_pairs: Vec<(usize, ChanPair)>,
 }
@@ -83,18 +91,22 @@ pub struct DeleteStep {
     /// The channels the user deleted, and whether those computed from them were to go too.
     chans: Vec<Chan>,
     dependents: bool,
+    /// [`Doc::own_grid`] of the record the channels are deleted from.
+    grid: Option<Arc<OwnGrid>>,
     /// What went; `None` in a redo.
     removed: Option<Box<Removed>>,
 }
 
 impl DeleteStep {
-    /// Whether the record has other channels on the other side of the step.
-    pub(super) fn changes_record(&self) -> bool {
-        self.chans.iter().any(|c| matches!(c, Chan::Record(_)))
+    /// Whether the step is of a record that is not the one with the times `grid`, or that has other channels on its other
+    /// side.
+    pub(super) fn of_another_record(&self, grid: &Option<Arc<OwnGrid>>) -> bool {
+        self.chans.iter().any(|c| matches!(c, Chan::Record(_))) || !super::same_grid(&self.grid, grid)
     }
 
     /// The document is the record's file now ([`Doc::is_file_now`]).
     pub(super) fn is_file_now(&mut self) {
+        self.grid = None;
         if let Some(r) = &mut self.removed {
             (r.rec_diff, r.gone) = (Default::default(), Vec::new());
         }
@@ -145,6 +157,12 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     refs.into_inner()
 }
 
+/// What the name `n`, in small letters as a formula asks for it, stands for: the first of just that name, else the first in
+/// any case ([`fvb_core::channels::OscChannels`]).
+pub(super) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
+    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n)).map(|x| &x.1)
+}
+
 /// The channel `k` once the channels `dead` have gone; `None`: it is one of them.
 fn after(dead: &BTreeSet<ChanKey>, k: ChanKey) -> Option<ChanKey> {
     let less = |f: fn(&ChanKey) -> Option<usize>, i: usize| i - dead.iter().filter_map(f).filter(|d| *d < i).count();
@@ -168,6 +186,13 @@ fn drop_pairs(pairs: &mut Vec<ChanPair>, names: &(Vec<String>, Vec<String>)) -> 
     let kept: Vec<(usize, ChanPair)> = kept;
     *pairs = kept.into_iter().map(|(_, p)| p).collect();
     gone
+}
+
+/// The chart chosen on a frequency diagram is another one of its name when one before it comes or goes.
+fn count_among_equals(d: &Doc, c: &mut ChosenChart) {
+    if let Some((_, nth)) = crate::diaginst::nth_of_name(d, c.at.1).filter(|(n, _)| *n == c.name) {
+        c.nth = nth;
+    }
 }
 
 /// Puts back what was taken from the places given, in ascending order.
@@ -196,14 +221,19 @@ impl Doc {
         !dead.is_empty() && (own == 0 || own < self.osc.analog.len() + self.osc.digital.len())
     }
 
-    /// The names formulas know the channels by, in the order they are looked up, and the formula editor's rows that have no
-    /// channel.
+    /// The names formulas know the channels by, in the order they are looked up: the analog channels, the computed ones as
+    /// a batch has them ready, the discrete ones; then the formula editor's rows that have no channel.
     fn formula_names(&self) -> Vec<(String, Source)> {
-        let trimmed = |id: &String| id.trim_end_matches(' ').to_lowercase();
+        let trimmed = |id: &String| id.trim_end_matches(' ').to_string();
         let analog = self.osc.analog.iter().enumerate().map(|(i, a)| (trimmed(&a.id), Source::Chan(ChanKey::Analog(i))));
-        let computed = self.computed.iter().enumerate().flat_map(|(j, c)| std::iter::once(&c.name).chain(&c.key).map(move |n| (n.to_lowercase(), Source::Chan(ChanKey::Computed(j)))));
+        let valued = (0..self.computed.len()).filter(|&j| !super::is_formula(&self.computed[j]));
+        let formulas = self.definition_list().into_iter().filter_map(|d| if let Def::Chan(j) = d { Some(j) } else { None });
+        let computed = valued.chain(formulas).flat_map(|j| {
+            let c = &self.computed[j];
+            std::iter::once(&c.name).chain(&c.key).map(move |n| (n.clone(), Source::Chan(ChanKey::Computed(j))))
+        });
         let digital = self.osc.digital.iter().enumerate().map(|(i, c)| (trimmed(&c.id), Source::Chan(ChanKey::Digital(i))));
-        let rows = self.loose_defs.iter().enumerate().map(|(i, (n, _))| (n.to_lowercase(), Source::Row(i)));
+        let rows = self.loose_defs.iter().enumerate().map(|(i, (n, _))| (n.clone(), Source::Row(i)));
         analog.chain(computed).chain(digital).chain(rows).collect()
     }
 
@@ -211,8 +241,7 @@ impl Doc {
     /// of the formula editor that have no channel yet.
     pub fn dependents(&self, dead: &BTreeSet<ChanKey>) -> Dependents {
         let names = self.formula_names();
-        // Exactly, else in any case (the names come in small letters here: of two that differ in that only, both count).
-        let of = |formula: &str| -> Vec<Source> { formula_refs(formula).iter().flat_map(|r| names.iter().filter(move |(n, _)| n == r).map(|(_, s)| *s)).collect() };
+        let of = |formula: &str| -> Vec<Source> { formula_refs(formula).iter().filter_map(|r| found(&names, r).copied()).collect() };
         let formulas = self.computed.iter().enumerate().filter(|(_, c)| super::is_formula(c)).map(|(j, c)| (Source::Chan(ChanKey::Computed(j)), of(&c.formula)));
         let rows = self.loose_defs.iter().enumerate().map(|(i, (_, f))| (Source::Row(i), of(f)));
         let mut open: Vec<(Source, Vec<Source>)> = formulas.chain(rows).filter(|(s, _)| !matches!(s, Source::Chan(k) if dead.contains(k))).collect();
@@ -233,6 +262,51 @@ impl Doc {
                 };
             }
             open = rest;
+        }
+    }
+
+    /// The channels by the names formulas know them by, in the order they are looked up ([`found`]).
+    pub(super) fn channel_names(&self) -> Vec<(String, ChanKey)> {
+        self.formula_names().into_iter().filter_map(|(n, s)| if let Source::Chan(k) = s { Some((n, k)) } else { None }).collect()
+    }
+
+    /// Every channel by the names formulas and pairs have for it.
+    fn called(&self) -> Vec<(String, Chan)> {
+        self.channel_names().into_iter().map(|(n, k)| (n, self.chan_of(k))).collect()
+    }
+
+    /// What the channel that `names` has as `n` is called now, when that is something else.
+    fn called_now(&self, names: &[(String, Chan)], n: &str) -> Option<String> {
+        let now = self.key_name(self.key_of_chan(names.iter().find(|x| x.0 == n)?.1)?);
+        (now != n).then_some(now)
+    }
+
+    /// The formula with the channels it names called as they are now; `names`: as they were when it was written.
+    fn formula_now(&self, names: &[(String, Chan)], formula: &str) -> String {
+        fvb_core::expr::rename_channel_refs(formula, &|r| {
+            let k = self.key_of_chan(*found(names, r)?)?;
+            let now = self.key_name(k);
+            let now = now.trim_end_matches(' ');
+            let known = now.to_lowercase() == r || matches!(k, ChanKey::Computed(j) if self.computed[j].key.as_ref().is_some_and(|n| n.to_lowercase() == r));
+            (!known).then(|| now.to_string())
+        })
+    }
+
+    /// The pairs with the channels called as they are now.
+    fn pairs_now(&self, names: &[(String, Chan)], pairs: Vec<(usize, ChanPair)>) -> Vec<(usize, ChanPair)> {
+        let now = |n: String| self.called_now(names, &n).unwrap_or(n);
+        pairs.into_iter().map(|(at, p)| (at, ChanPair { a: now(p.a), b: now(p.b), on: p.on })).collect()
+    }
+
+    /// The name `id` of a channel that comes back, whose bytes are `raw`, in the record's code page of now; one that was
+    /// not the bytes' stays.
+    fn reread(&self, raw: &mut Option<RawName>, id: &mut String) {
+        if let Some(r) = raw {
+            let seen = crate::recdlg::decode_name(&r.bytes, self.read_enc, self.codepage);
+            if !r.alias && r.seen == *id {
+                id.clone_from(&seen);
+            }
+            r.seen = seen;
         }
     }
 
@@ -312,6 +386,13 @@ impl Doc {
         let computed = of(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None });
         let to = |k: ChanKey| after(dead, k);
         let names = self.comment_names();
+        let (called, primary) = (self.called(), self.primary_values());
+        let on = |k: ChanKey| self.key_resolves(k).then(|| self.chan_of(k));
+        let marked: Vec<[Option<Chan>; 2]> = self.comments.iter().map(|c| match c.kind {
+            CommentKind::Level { chan, .. } => [on(chan), None],
+            CommentKind::Area { chan_from, chan_to, .. } => [on(chan_from), on(chan_to)],
+            _ => [None, None],
+        }).collect();
         let levels = self.hviz.map(|h| h.chan.filter(|&k| self.key_resolves(k)).map(|k| (self.chan_of(k), h)));
         let (correction, corrected_by) = (self.osc.freq_sel, self.correction_channel());
         let roles = [self.analysis.u_abc, self.analysis.i_abc];
@@ -382,7 +463,7 @@ impl Doc {
         let of_lane = |p: &ClipChan| computed.iter().any(|(_, c)| c.formula == PENDING && c.seq == p.lane);
         let pasted: Vec<usize> = (0..self.pending.len()).filter(|&i| of_lane(&self.pending[i])).collect();
         let pending = take_at(&mut self.pending, &pasted);
-        let comments = self.rekey(names, &to);
+        let comments = self.rekey(names, &to).into_iter().map(|c| (marked[c.at], c)).map(|(on, c)| (c, on)).collect();
         let levels = [0, 1].map(|n| levels[n].filter(|_| self.hviz[n].chan.is_none()));
         let left = self.chan_names();
         let (rx_pairs, dif_pairs) = (drop_pairs(&mut self.rx_pairs, &left), drop_pairs(&mut self.dif_pairs, &left));
@@ -413,6 +494,8 @@ impl Doc {
             pending,
             kept,
             rows,
+            names: called,
+            primary,
             lanes,
             axes,
             groups,
@@ -427,6 +510,7 @@ impl Doc {
             comment,
             offset,
             diagrams: Vec::new(),
+            synced: None,
         }
     }
 
@@ -439,15 +523,42 @@ impl Doc {
         Some(self.put_record_comment(before))
     }
 
-    /// Puts what [`Doc::take_channels`] took back where it was.
-    fn put_channels_back(&mut self, r: Removed) {
+    /// Puts what [`Doc::take_channels`] took back where it was; the computed channels' places are given back.
+    fn put_channels_back(&mut self, mut r: Removed) -> Vec<usize> {
         let names = self.comment_names();
         let na = self.osc.analog.len() + r.analog.len();
         let analog: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let digital: Vec<usize> = r.digital.iter().map(|t| t.at).collect();
         let mut computed = Vec::new();
-        // The formula channels may have become fewer since.
-        for (at, c) in r.computed {
+        let primary = self.primary_values();
+        let switched = !self.chans.is_empty() && primary != r.primary;
+        for t in &mut r.analog {
+            self.reread(&mut t.raw, &mut t.chan.id);
+            if switched {
+                t.view.primary = primary;
+            }
+        }
+        for t in &mut r.digital {
+            self.reread(&mut t.raw, &mut t.chan.id);
+        }
+        for (_, c) in r.computed.iter_mut().filter(|c| c.1.formula == PENDING) {
+            self.reread(&mut c.name_raw, &mut c.name);
+            if let Some((_, p)) = r.pending.iter_mut().find(|p| p.1.lane == c.seq) {
+                match &mut p.pasted.channel {
+                    Ok(a) => a.id.clone_from(&c.name),
+                    Err(d) => d.id.clone_from(&c.name),
+                }
+            }
+        }
+        // The formula channels, which change outside the history, may have become fewer since, or have one of the names.
+        for (at, mut c) in r.computed {
+            if c.formula != PENDING {
+                let taken: Vec<String> = fvb_core::quick::taken_names(&self.osc, self.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(self.loose_defs.iter().map(|l| l.0.as_str())));
+                if taken.contains(&c.name) {
+                    c.name = fvb_core::quick::unique_name(&c.name, &taken);
+                }
+                c.key = c.key.map(|k| if taken.contains(&k) { fvb_core::quick::unique_name(&k, &taken) } else { k });
+            }
             let at = at.min(self.computed.len());
             computed.push(at);
             self.computed.insert(at, c);
@@ -497,10 +608,15 @@ impl Doc {
                 a.place = place;
             }
         }
-        for c in self.computed.iter_mut().filter(|c| r.kept.contains(&c.seq)) {
-            c.kept = false;
+        for j in 0..self.computed.len() {
+            let kept = r.kept.contains(&self.computed[j].seq);
+            if kept || (computed.contains(&j) && super::is_formula(&self.computed[j])) {
+                let formula = self.formula_now(&r.names, &self.computed[j].formula);
+                (self.computed[j].kept, self.computed[j].formula) = (false, formula);
+            }
         }
-        put_in(&mut self.loose_defs, r.rows);
+        let rows = r.rows.into_iter().map(|(at, (n, f))| (at, (n, self.formula_now(&r.names, &f)))).collect();
+        put_in(&mut self.loose_defs, rows);
         for (members, names) in r.groups {
             let keys: Vec<ChanKey> = members.iter().filter_map(|&c| self.key_of_chan(c)).collect();
             // Combined anew since, or a formula gone: that stays.
@@ -514,10 +630,26 @@ impl Doc {
                 self.hviz[n] = HVizir { chan: Some(k), ..h };
             }
         }
-        self.put_back_comments(r.comments);
-        put_in(&mut self.rx_pairs, r.rx_pairs);
-        put_in(&mut self.dif_pairs, r.dif_pairs);
-        [self.analysis.u_abc, self.analysis.i_abc] = r.roles;
+        for (DroppedComment { at, comment: mut c, .. }, on) in r.comments {
+            let [a, b] = on.map(|c| self.key_of_chan(c?));
+            let there = match &mut c.kind {
+                CommentKind::Level { chan, .. } => a.map(|k| *chan = k),
+                CommentKind::Area { chan_from, chan_to, .. } => a.zip(b).map(|(a, b)| (*chan_from, *chan_to) = (a, b)),
+                CommentKind::Moment { .. } | CommentKind::Kept(_) => None,
+            };
+            if there.is_some() {
+                self.comments.insert(at.min(self.comments.len()), c);
+            }
+        }
+        let (rx, dif) = (self.pairs_now(&r.names, r.rx_pairs), self.pairs_now(&r.names, r.dif_pairs));
+        put_in(&mut self.rx_pairs, rx);
+        put_in(&mut self.dif_pairs, dif);
+        // A deleted channel is taken for its phase again, unless another one has been taken for it.
+        for (now, was) in [&mut self.analysis.u_abc, &mut self.analysis.i_abc].into_iter().zip(r.roles) {
+            for (now, was) in now.iter_mut().zip(was) {
+                *now = now.or(was.filter(|i| analog.contains(i)));
+            }
+        }
         (self.rec_diff, self.gone) = (r.rec_diff, r.gone);
         if let Some(c) = r.comment {
             self.put_record_comment(c);
@@ -525,6 +657,7 @@ impl Doc {
         self.merge_offset = r.offset;
         self.channels_changed();
         self.osc.freq_sel = r.correction;
+        computed
     }
 }
 
@@ -624,12 +757,12 @@ impl App {
 
     /// The other side of `step`, once it is done.
     pub(crate) fn step_deletion(&mut self, ai: usize, step: DeleteStep) -> DeleteStep {
-        let DeleteStep { chans, dependents, removed } = step;
+        let DeleteStep { chans, dependents, grid, removed } = step;
         let step = match removed {
             None => self.run_deletion(ai, chans, dependents),
             Some(r) => {
                 self.undo_deletion(ai, *r);
-                DeleteStep { chans, dependents, removed: None }
+                DeleteStep { chans, dependents, grid, removed: None }
             }
         };
         self.docs[ai].set.modified = true;
@@ -651,18 +784,17 @@ impl App {
             dead.append(&mut over.chans);
         }
         let mut removed = d.take_channels(&dead, &over.chans, &over.rows);
-        removed.diagrams = self.take_from_diagrams(ai, &dead);
+        (removed.diagrams, removed.synced) = self.take_from_diagrams(ai, &dead, &removed.computed);
         self.rebuilt(ai);
-        DeleteStep { chans, dependents, removed: Some(Box::new(removed)) }
+        DeleteStep { chans, dependents, grid: self.docs[ai].own_grid.clone(), removed: Some(Box::new(removed)) }
     }
 
     fn undo_deletion(&mut self, ai: usize, mut r: Removed) {
         self.drop_view_edits();
-        let diagrams = std::mem::take(&mut r.diagrams);
+        let (diagrams, synced, names) = (std::mem::take(&mut r.diagrams), r.synced, r.names.clone());
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
-        let formulas: Vec<usize> = r.computed.iter().map(|c| c.0).collect();
-        self.docs[ai].put_channels_back(r);
-        self.give_to_diagrams(ai, diagrams, &shift, &formulas);
+        let formulas = self.docs[ai].put_channels_back(r);
+        self.give_to_diagrams(ai, (diagrams, synced), &names, &shift, &formulas);
         self.rebuilt(ai);
     }
 
@@ -682,11 +814,18 @@ impl App {
         }
     }
 
-    /// The diagrams let go of the channels `dead`, which document `ai` has not any more.
-    fn take_from_diagrams(&mut self, ai: usize, dead: &BTreeSet<ChanKey>) -> Vec<DiagramLoss> {
+    /// The diagrams and the merge bar let go of the channels `dead`, which document `ai` has not any more; `computed`: the
+    /// computed ones of them, by the places they had.
+    fn take_from_diagrams(&mut self, ai: usize, dead: &BTreeSet<ChanKey>, computed: &[(usize, Computed)]) -> (Vec<DiagramLoss>, Option<Chan>) {
         let (d, active) = (&self.docs[ai], self.active == Some(ai));
         let (serial, names) = (d.serial, d.chan_names());
+        let chan = |k: ChanKey| match k {
+            ChanKey::Computed(j) => computed.iter().find(|c| c.0 == j).map(|c| Chan::Computed(c.1.seq)),
+            k => Some(Chan::Record(k)),
+        };
+        let mut synced = None;
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
+            synced = bar.ch1.filter(|k| dead.contains(k)).and_then(chan);
             bar.ch1 = bar.ch1.and_then(|k| after(dead, k));
             bar.ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
         }
@@ -699,22 +838,23 @@ impl App {
             if let Some(c) = i.chosen.as_mut().filter(|c| c.at.0 == serial) {
                 match after(dead, c.at.1) {
                     Some(k) => c.at.1 = k,
-                    None => loss.chosen = i.chosen.take(),
+                    None => loss.chosen = chan(c.at.1).and_then(|k| Some((i.chosen.take()?, k))),
                 }
             }
             if let Some(c) = i.chosen.as_mut().filter(|c| c.at.0 == serial) {
-                c.nth = crate::diaginst::nth_of_name(d, c.at.1).map_or(0, |(_, n)| n);
+                count_among_equals(d, c);
             }
             if let Some(c) = i.chans.get_mut(&serial) {
                 (loss.rx_pairs, loss.dif_pairs) = (drop_pairs(&mut c.rx_pairs, &names), drop_pairs(&mut c.dif_pairs, &names));
             }
             out.push(loss);
         }
-        out
+        (out, synced)
     }
 
-    /// The diagrams get back what [`App::take_from_diagrams`] took, the channels in again at `analog` and `computed`.
-    fn give_to_diagrams(&mut self, ai: usize, lost: Vec<DiagramLoss>, analog: &[usize], computed: &[usize]) {
+    /// The diagrams and the merge bar get back what [`App::take_from_diagrams`] took, the channels in again at `analog` and
+    /// `computed`; `names`: what they were called.
+    fn give_to_diagrams(&mut self, ai: usize, (lost, synced): (Vec<DiagramLoss>, Option<Chan>), names: &[(String, Chan)], analog: &[usize], computed: &[usize]) {
         let (d, active) = (&self.docs[ai], self.active == Some(ai));
         let back = |k: ChanKey| match k {
             ChanKey::Analog(i) => ChanKey::Analog(before(analog, i)),
@@ -722,23 +862,28 @@ impl App {
             k => k,
         };
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
-            bar.ch1 = bar.ch1.map(back);
+            bar.ch1 = bar.ch1.map(back).or(synced.and_then(|c| d.key_of_chan(c)));
+            bar.ch2 = bar.ch2.or(d.pending.iter().position(|p| p.pasted.channel.is_ok()));
         }
-        for i in self.insts.values_mut() {
-            if let Some(c) = i.chosen.as_mut().filter(|c| c.at.0 == d.serial) {
-                c.at.1 = back(c.at.1);
-                c.nth = crate::diaginst::nth_of_name(d, c.at.1).map_or(0, |(_, n)| n);
-            }
+        for c in self.insts.values_mut().filter_map(|i| i.chosen.as_mut()).filter(|c| c.at.0 == d.serial) {
+            c.at.1 = back(c.at.1);
+            count_among_equals(d, c);
         }
         for l in lost {
             let Some(i) = self.insts.values_mut().find(|i| i.uid == l.uid) else { continue };
             if active && i.opts.vec_angle_ref.is_none() {
-                i.opts.vec_angle_ref = l.angle;
+                i.opts.vec_angle_ref = l.angle.map(|n| d.called_now(names, &n).unwrap_or(n));
             }
-            i.chosen = i.chosen.take().or(l.chosen);
+            if i.chosen.is_none() {
+                i.chosen = l.chosen.and_then(|(c, k)| {
+                    let mut c = ChosenChart { name: d.called_now(names, &c.name).unwrap_or(c.name), at: (d.serial, d.key_of_chan(k)?), ..c };
+                    count_among_equals(d, &mut c);
+                    Some(c)
+                });
+            }
             if let Some(c) = i.chans.get_mut(&d.serial) {
-                put_in(&mut c.rx_pairs, l.rx_pairs);
-                put_in(&mut c.dif_pairs, l.dif_pairs);
+                put_in(&mut c.rx_pairs, d.pairs_now(names, l.rx_pairs));
+                put_in(&mut c.dif_pairs, d.pairs_now(names, l.dif_pairs));
             }
         }
     }
