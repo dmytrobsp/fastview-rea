@@ -880,6 +880,7 @@ impl Doc {
             t.section_mut(k).child_mut("Selected Block");
         }
         write_axes(t.section_mut("View"), self, print);
+        self.write_view_state(t, print);
         // The calculation manager's list (kill-active's rows and their order included).
         let calc = self.definition_pairs();
         recset::write_calculated(t.section_mut("CalculatedChannels"), &calc);
@@ -1078,6 +1079,9 @@ pub(crate) fn mode_of(f: u32) -> ValueMode {
 pub(crate) struct SettingsPass {
     comment_recs: Option<Vec<CommentRec>>,
     calc: Vec<(String, String)>,
+    /// What is read once the formula channels are there ([`view_state`]), and the correction's channel until then.
+    late: view_state::LateState,
+    used: i32,
     /// The review elements dropped with the formula channels the read deleted (#478).
     swept: Vec<DroppedComment>,
 }
@@ -1203,6 +1207,8 @@ impl Doc {
             d.xscale = Some(x);
         }
         d.y_analog = view.y_analog as f32;
+        let late = d.read_view_state(!from_command);
+        let used = d.osc.freq_sel;
         // The axes are the file's too: new ones, with ids of their own.
         d.selection.retain(|k| k.is_channel());
         let axes = d.set.tree.section("View").map(|v| {
@@ -1219,14 +1225,14 @@ impl Doc {
         }
         d.time_unit = crate::persist::time_unit(view.ruler_state.clamp(0, 255) as u8).unwrap_or(TimeUnit::Milli);
         d.show_grid = view.sells;
-        SettingsPass { comment_recs, calc, swept }
+        SettingsPass { comment_recs, calc, late, used, swept }
     }
 
     /// The second half: the formula channels (the batch), then the new channels' own sections and the
     /// comments. The alerts it raises (a failing batch) are returned for the caller to show.
     pub(crate) fn settings_formulas(&mut self, pass: SettingsPass, prog: Option<&fvb_core::comtrade::Progress>) -> Vec<String> {
         let d = self;
-        let SettingsPass { comment_recs, calc, .. } = pass;
+        let SettingsPass { comment_recs, calc, late, used, .. } = pass;
         let mut alerts = Vec::new();
         if !calc.is_empty() {
             // The rows join the record's definition list in the file's order and the batch runs over the whole
@@ -1282,6 +1288,7 @@ impl Doc {
             }
             d.reflag_computed(j);
         }
+        alerts.extend(d.read_view_state_late(&late, used));
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
@@ -2024,8 +2031,12 @@ pub struct DroppedComment {
     names: [Option<String>; 2],
 }
 
+mod view_state;
+
 #[cfg(test)]
 mod merged_tests;
+#[cfg(test)]
+mod view_state_tests;
 
 #[cfg(test)]
 mod tests {
@@ -3193,8 +3204,6 @@ mod tests {
         assert!(app.docs[di].set.modified, "limits mark the document");
         assert!(app.save_active());
         assert_eq!(text(&dir).matches("DisplayLimits=").count(), 3, "{}", text(&dir));
-        // Every record opens with secondary values.
-        app.dispatch(Command::SetPrimaryValues(false));
         let bits = |d: &Doc| keys.map(|k| d.shown_window(k).map(|(a, b)| (a.to_bits(), b.to_bits())));
         let mut back = App::new();
         let bi = open(&mut back, &cfg);
@@ -3203,10 +3212,13 @@ mod tests {
         for i in 0..2 {
             assert_eq!(back.docs[bi].shown_samples(i), app.docs[di].shown_samples(i), "the same curve");
         }
-        for app in [&mut app, &mut back] {
-            app.dispatch(Command::SetPrimaryValues(true));
+        // It opened with the primary values it was saved with (#574).
+        for primary in [false, true] {
+            for app in [&mut app, &mut back] {
+                app.dispatch(Command::SetPrimaryValues(primary));
+            }
+            assert_eq!(bits(&back.docs[bi]), bits(&app.docs[di]), "primary values: {primary}");
         }
-        assert_eq!(bits(&back.docs[bi]), bits(&app.docs[di]), "also in primary values");
         let x = back.docs[bi].shown_window(keys[2]).unwrap();
         assert!((x.0 + 1.0 / 3.0).abs() < 1e-12 && (x.1 - 200.0 / 7.0).abs() < 1e-12, "the formula channel's as they were set: {x:?}");
         // Loaded over a record that shows primary values, the file's limits are the same ones.
@@ -3220,6 +3232,9 @@ mod tests {
         assert!(app.save_active());
         let mut third = App::new();
         let ti = open(&mut third, &cfg);
+        let y = third.docs[ti].shown_window(ChanKey::Computed(j)).unwrap();
+        assert!((y.0 + 6000.0).abs() < 1e-6 && (y.1 - 12000.0).abs() < 1e-6, "{y:?}");
+        third.dispatch(Command::SetPrimaryValues(false));
         let y = third.docs[ti].shown_window(ChanKey::Computed(j)).unwrap();
         assert!((y.0 + 7.0).abs() < 1e-9 && (y.1 - 14.0).abs() < 1e-9, "{y:?}");
         // Dropped: the keys go. A damaged key is none.
@@ -3374,7 +3389,7 @@ mod tests {
         assert_eq!(order(&back, bi), shown);
         let state = |d: &Doc| d.axes.iter().map(|a| (a.name.clone(), a.unit, a.zero, d.axis_at(a), a.place, a.visible)).collect::<Vec<_>>();
         assert_eq!(state(&back.docs[bi]), state(&app.docs[di]));
-        assert_eq!((back.docs[bi].axis_at(&back.docs[bi].axes[0]), back.docs[bi].v_shown), (5, [false; 3]), "the visor's place, the visor not shown");
+        assert_eq!((back.docs[bi].axis_at(&back.docs[bi].axes[0]), back.docs[bi].v_shown), (5, app.docs[di].v_shown), "the visor's place and the visor (#574)");
         assert!(!back.docs[bi].set.modified);
         // The keys are the older ones and the axes' node: a version that does not know it reads the rest.
         let (mut old, mut new) = (SetTree::default(), SetTree::default());

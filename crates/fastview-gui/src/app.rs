@@ -877,8 +877,7 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
 }
 
 /// A horizontal visor: shown, the analog-kind channel (a record channel or a computed one,
-/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
-/// saved in `.set`.
+/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HVizir {
     pub shown: bool,

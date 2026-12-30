@@ -212,8 +212,9 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
     assert!(grouped(&w), "the control: a drop on the record's own view");
     w.app.docs[b].chans[c0].group = None;
     w.app.docs[b].chans[cs].group = None;
-    w.app.docs[b].set.modified = false;
+    // The lanes taken apart are a change to save (#574): the watch sees it first.
     w.idle(2);
+    w.app.docs[b].set.modified = false;
     // From the other record: nothing.
     assert_eq!(drop_from(&mut w, sa), egui::CursorIcon::NoDrop, "the cursor over another record's view");
     assert!(!grouped(&w), "no combine on the other record");
