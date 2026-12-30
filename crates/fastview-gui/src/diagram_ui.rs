@@ -324,12 +324,12 @@ impl FreqLimits {
     }
 }
 
-/// The diagram windows' menus and dialogs (each diagram's own state is its [`crate::diaginst::DiagramInst`]).
+/// The diagram windows' lists and dialogs (each diagram's own state is its [`crate::diaginst::DiagramInst`]).
 #[derive(Default)]
 pub struct DiagState {
     pub menu: Option<OpenMenu>,
     pub serial: u64,
-    /// A press that dismissed a menu is swallowed until the buttons are up.
+    /// A press that closed a list is swallowed until the buttons are up.
     pub menu_eat: bool,
     /// The characteristics stand beside the docked planes (`diagwin::chars`); hidden as the program first starts.
     pub chars_shown: bool,
@@ -667,7 +667,7 @@ fn set_chan_flag(d: &mut Doc, w: Window, c: &DChan, v: bool) {
     }
 }
 
-/// Is a channel listed in a window's «Канали» submenu.
+/// Is a channel listed in a window's «Канали» list.
 fn listed(w: Window, c: &DChan) -> bool {
     match w {
         Window::Vector => dg::vector_unit_ok(&c.unit),
@@ -4233,7 +4233,7 @@ mod tests {
         assert!(!l.power && !l.pts.is_empty());
         h.idle(2);
         assert!(h.app.insts[PaneId::CIRCLE].geom.unwrap().max[0] > 0.0);
-        // Disabled from the «Канали» submenu: gone.
+        // Disabled from the «Канали» list: gone.
         h.app.diag_cmd(PaneId::CIRCLE, DiagCmd::TogglePair(0));
         let label = format!("{} {}", names[0], names[1]);
         assert!(plane_loci(Shown::record(h.app.active_doc().unwrap(), Pane::Circle), false, false).iter().all(|l| l.name != label));
@@ -4829,7 +4829,8 @@ mod tests {
     /// are painted; their texts and places are unchanged. In 0.10.0, #370, the pages at 120 / 158 / 192 dpi were
     /// re-made: each is now its 96 dpi twin. In 0.11.0 (#532) the circle page, the third, on which nothing is shown,
     /// gives its edges and its cell in ohms alone, no more in watts and vars beside them (the filled one, which has both
-    /// scales, is as it was).
+    /// scales, is as it was). The grey strip along the top edge of the circle and the differential sheets at print scale 1 (to
+    /// 150 dpi) went there too, in both tables: with its pixels painted white the old pages had the new hashes.
     ///
     /// The pages with every diagram filled (`GOLDEN_RICH`, see `page_hashes`) were made on the milestone tip d1703e4
     /// (the circle and differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text
@@ -4880,8 +4881,8 @@ mod tests {
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
     (96, 96, false, 1, 4468952163419122464),
     (96, 96, false, 2, 3422094879517752064),
-    (96, 96, false, 3, 414518558691629137),
-    (96, 96, false, 4, 4949979727902058378),
+    (96, 96, false, 3, 13512807416014875298),
+    (96, 96, false, 4, 14160892643171291953),
     (96, 192, false, 1, 8832186698478733362),
     (96, 192, false, 2, 14703064189859268549),
     (96, 192, false, 3, 11178490647370052034),
@@ -4911,44 +4912,44 @@ mod tests {
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
     (96, 110, true, 1, 6249004196838408498),
     (96, 110, true, 2, 11535502309521546083),
-    (96, 110, true, 3, 15860875685999074180),
-    (96, 110, true, 4, 17211578997050649264),
+    (96, 110, true, 3, 2344993185966038107),
+    (96, 110, true, 4, 6451927070580494519),
     (96, 150, false, 1, 2090805391101425069),
     (96, 150, false, 2, 17357797001796820817),
-    (96, 150, false, 3, 7770567433562560536),
-    (96, 150, false, 4, 1181439644249389048),
+    (96, 150, false, 3, 11422824316039974631),
+    (96, 150, false, 4, 10530798699212939263),
     (96, 300, false, 1, 6027757247220426794),
     (96, 300, false, 2, 13603460489670233203),
     (96, 300, false, 3, 2609020823713417124),
     (96, 300, false, 4, 13120135967502545371),
     (120, 110, true, 1, 6249004196838408498),
     (120, 110, true, 2, 11535502309521546083),
-    (120, 110, true, 3, 15860875685999074180),
-    (120, 110, true, 4, 17211578997050649264),
+    (120, 110, true, 3, 2344993185966038107),
+    (120, 110, true, 4, 6451927070580494519),
     (120, 150, false, 1, 2090805391101425069),
     (120, 150, false, 2, 17357797001796820817),
-    (120, 150, false, 3, 7770567433562560536),
-    (120, 150, false, 4, 1181439644249389048),
+    (120, 150, false, 3, 11422824316039974631),
+    (120, 150, false, 4, 10530798699212939263),
     (120, 300, false, 1, 6027757247220426794),
     (120, 300, false, 2, 13603460489670233203),
     (120, 300, false, 3, 2609020823713417124),
     (120, 300, false, 4, 13120135967502545371),
     (158, 110, true, 1, 6249004196838408498),
     (158, 110, true, 2, 11535502309521546083),
-    (158, 110, true, 3, 15860875685999074180),
-    (158, 110, true, 4, 17211578997050649264),
+    (158, 110, true, 3, 2344993185966038107),
+    (158, 110, true, 4, 6451927070580494519),
     (158, 150, false, 1, 2090805391101425069),
     (158, 150, false, 2, 17357797001796820817),
-    (158, 150, false, 3, 7770567433562560536),
-    (158, 150, false, 4, 1181439644249389048),
+    (158, 150, false, 3, 11422824316039974631),
+    (158, 150, false, 4, 10530798699212939263),
     (192, 110, true, 1, 6249004196838408498),
     (192, 110, true, 2, 11535502309521546083),
-    (192, 110, true, 3, 15860875685999074180),
-    (192, 110, true, 4, 17211578997050649264),
+    (192, 110, true, 3, 2344993185966038107),
+    (192, 110, true, 4, 6451927070580494519),
     (192, 150, false, 1, 2090805391101425069),
     (192, 150, false, 2, 17357797001796820817),
-    (192, 150, false, 3, 7770567433562560536),
-    (192, 150, false, 4, 1181439644249389048),
+    (192, 150, false, 3, 11422824316039974631),
+    (192, 150, false, 4, 10530798699212939263),
     ];
 
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.

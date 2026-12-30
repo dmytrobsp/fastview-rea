@@ -114,7 +114,7 @@ pub struct DiagramInst {
     /// A copy's own choice of channels, per record (its serial); the first diagram of a type has none (it shows the
     /// record's own).
     pub chans: HashMap<u64, ChanChoice>,
-    /// The visors it reads (decision 16; chosen from its menu, unit more-diagrams).
+    /// The visors it reads (decision 16; chosen in its «Візир» list).
     pub visor: VisorChoice,
     /// The frequency diagram's channel whose harmonics its table lists, clicked last.
     pub chosen: Option<ChosenChart>,
@@ -209,7 +209,7 @@ impl VisorChoice {
 
 /// A copy's choice of what it shows of one record: its channels by name (an analog channel's id, a formula
 /// channel's name — the names the pair lists use too) and its own pair lists. A channel it has not seen yet is not
-/// chosen ([`ChanChoice::take_new`]) until its menu or lists choose it.
+/// chosen ([`ChanChoice::take_new`]) until its lists or the lane menu choose it.
 /// Keyed by name (accepted, review of #156): two channels of one record with the same name share one entry.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ChanChoice {

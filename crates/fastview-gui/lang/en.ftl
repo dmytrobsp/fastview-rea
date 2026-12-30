@@ -939,7 +939,7 @@ kmenu-hide = Hide the comment
 
 kmenu-edit-level = Edit the level
 
-# The diagram menus.
+# The rows of the diagrams' lists, and names on their toolbars.
 diag-show-all = Show all
 
 diag-hide-all = Hide all
@@ -952,8 +952,8 @@ diag-abs-angle = Absolute angle
 
 diag-dir-only = Direction only
 
-# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
-# record's own visors, the default).
+# The button of the visors a plane reads («Візири»), and the first row of its list (the record's own visors, the default),
+# which the lists of the vector and the frequency diagram have too.
 diag-visors = Visors
 diag-visors-record = Record's visors
 
