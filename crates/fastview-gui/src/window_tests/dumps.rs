@@ -969,6 +969,75 @@ fn plane_window_dump() {
     }
 }
 
+/// `FV_NAMES_DUMP=<folder>`: the diagrams without their values (#586), at 100 % and 165 %: `<state>-<pct>.png`, each the
+/// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names.
+/// `FV_NAMES_ONLY=<text>`: the states with that in their name; `FV_WINDOW_LANG` the language.
+#[test]
+fn names_list_dump() {
+    use docking::{Edge, Spot};
+    use testkit::PlaneChans;
+    let Ok(dir) = std::env::var("FV_NAMES_DUMP") else { return };
+    let only = std::env::var("FV_NAMES_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    let (v, c, d) = (PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL);
+    let (own, right, bottom) = (None, Some(Edge::Right), Some(Edge::Bottom));
+    /// A state: its name, the diagram, where it is docked, its size, how many channels, «Назви».
+    type State = (&'static str, PaneId, Option<Edge>, (f32, f32), usize, bool);
+    let states: [State; 21] = [
+        ("vector-6-window-names", v, own, (740.0, 820.0), 3, true),
+        ("vector-6-window", v, own, (740.0, 820.0), 3, false),
+        ("vector-6-docked-names", v, right, (360.0, 610.0), 3, true),
+        ("vector-6-docked", v, right, (360.0, 610.0), 3, false),
+        ("vector-20-wide", v, own, (1080.0, 680.0), 10, false),
+        ("vector-20-wide-names", v, own, (1080.0, 680.0), 10, true),
+        ("vector-20-high", v, own, (740.0, 820.0), 10, false),
+        ("vector-20-small", v, own, (560.0, 420.0), 10, false),
+        ("vector-20-tiny", v, own, (420.0, 300.0), 10, false),
+        ("vector-20-docked", v, right, (360.0, 610.0), 10, false),
+        ("vector-20-docked-half", v, right, (360.0, 390.0), 10, false),
+        ("vector-20-bottom", v, bottom, (1060.0, 270.0), 10, false),
+        ("circle-3-window-names", c, own, (1080.0, 680.0), 3, true),
+        ("circle-3-window", c, own, (1080.0, 680.0), 3, false),
+        ("circle-10-window", c, own, (1080.0, 680.0), 10, false),
+        ("circle-3-docked", c, right, (360.0, 690.0), 3, false),
+        ("circle-10-docked", c, right, (360.0, 690.0), 10, false),
+        ("circle-10-bottom", c, bottom, (1060.0, 220.0), 10, false),
+        ("differential-3-window-names", d, own, (1080.0, 680.0), 3, true),
+        ("differential-3-window", d, own, (1080.0, 680.0), 3, false),
+        ("differential-3-docked", d, right, (360.0, 690.0), 3, false),
+    ];
+    let fonts = app_fonts();
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, p, edge, (w, h), n, names) in states.into_iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if p == v { testkit::phasor_app(&testkit::phasor_chans(n, n)) } else { testkit::plane_app(PlaneChans { ohms: n, powers: 0, pairs: n }) };
+            app.track_settings();
+            if let Some(edge) = edge {
+                app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
+            }
+            if p != v {
+                app.plane_mut(p).block_idx = 1;
+                app.ensure_block_state(p);
+            }
+            let o = &mut app.insts[p].opts;
+            (o.vec_show_values, o.circle_readout, o.diff_values) = (false, 0, false);
+            (o.vec_names, o.circle_names, o.diff_names) = (names, names, names);
+            o.vec_angle_ref = (p == v).then(|| "IA Л-1".to_string());
+            let c = raster::render_input(Vec2::new(dpi::s(w), dpi::s(h)), 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
+                app.outside.drawing = edge.is_none().then_some(p);
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| if p == v { app.vector_pane(ui, p) } else { app.plane_pane(ui, p) });
+                app.outside.drawing = None;
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
 /// `FV_TABLE_DUMP=<file.png>`: a diagram pane alone with its values table (#445): `FV_TABLE_PANE=vector` (default) or
 /// `circle` (the polar readout), the demo record's first three channels shown, В1 placed, `FV_WINDOW_SIZE` device
 /// pixels at `FV_WINDOW_NATIVE`, language `FV_WINDOW_LANG`.
