@@ -67,7 +67,7 @@ impl Default for DiagOpts {
             circle_names: true,
             diff_between: false,
             diff_show_reset: true,
-            diff_values: false,
+            diff_values: true,
             diff_names: true,
             freq_periods: 1,
             freq_harmonics: 10,
@@ -1553,6 +1553,27 @@ mod tests {
         assert!(app.dock.docks.ids().all(|p| !matches!(app.dock.docks[p].spot, crate::docking::Spot::Tab(q) | crate::docking::Spot::Beside(q, _) if q == c)));
         assert_eq!(app.add_copy(Pane::Vector).n, 1, "N + 1 again");
         assert_eq!(app.add_copy(Pane::Circle).n, 1, "each type counts its own");
+    }
+
+    /// A second diagram shows its values as the first one does on a record without settings.
+    #[test]
+    fn a_second_diagram_starts_with_its_values_on() {
+        let mut app = demo_app();
+        app.track_settings();
+        for kind in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency] {
+            let c = app.add_copy(kind);
+            let values = |app: &App, p: PaneId| {
+                let o = app.opts(p);
+                match kind {
+                    Pane::Vector => (u8::from(o.vec_show_values), o.vec_names),
+                    Pane::Circle => (o.circle_readout, o.circle_names),
+                    Pane::Differential => (u8::from(o.diff_values), o.diff_names),
+                    Pane::Frequency => (u8::from(o.freq_percent), o.freq_use_rms),
+                }
+            };
+            assert_eq!(values(&app, c), values(&app, PaneId::first(kind)), "{kind:?}");
+            assert_ne!(values(&app, c).0, 0, "{kind:?}: on");
+        }
     }
 
     /// #156: channels dropped on a copy go on the copy's own choice (the same test of the channel as the record's

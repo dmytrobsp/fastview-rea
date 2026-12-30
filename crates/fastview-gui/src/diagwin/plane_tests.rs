@@ -109,7 +109,7 @@ fn every_command_of_the_old_menus_is_on_the_toolbar() {
             // The values: a list on the circle, a toggle on the differential diagram.
             if diff {
                 let at = r.button("Значення");
-                for want in [true, false] {
+                for want in [false, true] {
                     r.click(at);
                     assert_eq!(r.app.opts(p).diff_values, want, "{what}");
                 }

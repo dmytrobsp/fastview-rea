@@ -295,6 +295,7 @@ fn the_copied_pictures_are_unchanged() {
                 crate::dpi::set(dpi);
                 let mut app = demo_app();
                 app.insts[PaneId::CIRCLE].opts.circle_readout = 0;
+                app.insts[PaneId::DIFFERENTIAL].opts.diff_values = false;
                 (app.insts[PaneId::CIRCLE].opts.circle_names, app.insts[PaneId::DIFFERENTIAL].opts.diff_names) = (false, false);
                 if filled {
                     flag_all(&mut app);
