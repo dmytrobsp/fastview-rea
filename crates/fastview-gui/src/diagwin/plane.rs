@@ -234,8 +234,9 @@ fn paint_grid(p: &egui::Painter, f: &PlaneFrame) {
     p.px_vline(r, frame.top()..=b, f.frame_pen);
 }
 
-/// Paints the axes with their names and numbers over the characteristics; gives back the places of the texts.
-fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec<Rect> {
+/// Paints the axes with their names and numbers over the characteristics; gives back the places of the texts, and whether
+/// each is a name.
+fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec<(Rect, bool)> {
     let ctx = p.ctx();
     let (name, number) = (axis_font(ctx, look), FontId::monospace(look.label));
     let pen = Stroke::new(line(1.0), theme::OUTLINE);
@@ -252,7 +253,7 @@ fn paint_axes(p: &egui::Painter, f: &PlaneFrame, look: &Look, diff: bool) -> Vec
         p.rect_filled(ground, 0.0, theme::WINDOW);
         let (face, ink) = if t.name { (&name, theme::TEXT) } else { (&number, theme::MUTED) };
         p.text(t.at.center(), Align2::CENTER_CENTER, t.text, face.clone(), ink);
-        taken.push(ground);
+        taken.push((ground, t.name));
     }
     taken
 }
@@ -497,19 +498,18 @@ impl App {
             let clip = painter.with_clip_rect(f.plot);
             paint_grid(&painter, &f);
             self.paint_plane_chars(&clip, p, &f, &content_of);
-            let mut taken = paint_axes(&clip, &f, &look, diff);
+            let axes = paint_axes(&clip, &f, &look, diff);
             paint_loci(&clip, &f, &content_of.loci, diff, pair);
             // Without the values the list stands in for the names that cannot stand at the curves.
             let (crowd, lost) = if table.is_none() && names { self.lost_names(&ctx, p, &f, &content_of.loci, content_of.names, &look) } else { (false, false) };
-            let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look) } else { None };
+            let list = if table.is_none() && (!names || lost) { self.plane_names(&ctx, p, plot, &f, &content_of.loci, &look, &axes) } else { None };
             if list.is_none() {
                 // When it is back its corner is chosen anew: the curves have moved meanwhile.
                 namelist::forget::<CornerNeed, usize>(&ctx, corner_id(uid));
             }
             if content_of.names && !crowd {
                 let bold = mono_bold(&ctx, look.name);
-                taken.extend(list.iter().map(|(l, _)| l.rect));
-                taken.retain(|r| f.plot.intersects(*r));
+                let taken: Vec<Rect> = axes.iter().map(|a| a.0).chain(list.iter().map(|(l, _)| l.rect)).filter(|r| f.plot.intersects(*r)).collect();
                 paint_locus_names(&clip, locus_names(&ctx, &f, &content_of.loci, diff, &bold, s(6.0), &taken), &bold);
             }
             if let Some((list, texts)) = &list {
@@ -568,7 +568,8 @@ impl App {
 
     /// The list of the names of plane `p`, for a plane without its values whose curves are not all named: its place on the grid of
     /// `f`, and its rows. Its corner is chosen anew with the channels, the view or the size, not as a visor moves the curves.
-    fn plane_names(&self, ctx: &egui::Context, p: PaneId, plot: Rect, f: &PlaneFrame, loci: &[Locus], look: &Look) -> Option<(NameList, Vec<(Sample, String)>)> {
+    #[allow(clippy::too_many_arguments)]
+    fn plane_names(&self, ctx: &egui::Context, p: PaneId, plot: Rect, f: &PlaneFrame, loci: &[Locus], look: &Look, axes: &[(Rect, bool)]) -> Option<(NameList, Vec<(Sample, String)>)> {
         let diff = p.kind == Pane::Differential;
         let names: Vec<(Sample, String)> = loci.iter().map(|l| (Sample::Line(l.color), l.label.clone())).collect();
         let bold = mono_bold(ctx, namelist::text_size(look.wide));
@@ -583,9 +584,10 @@ impl App {
         let need: CornerNeed = (self.active_doc().map(|d| d.serial), plot.size(), (v.z, v.ox, v.oy, v.fit), names.iter().map(|n| n.1.clone()).collect::<Vec<_>>(), self.plane_opts(p).0);
         let k = namelist::kept(ctx, corner_id(self.insts[p].uid), need, |_, _| {
             let runs: Vec<Vec<Pos2>> = loci.iter().flat_map(|l| locus_runs(f, l, diff)).collect();
-            let hidden: Vec<usize> = corners.iter().map(|c| namelist::hidden(c.rect, runs.iter().map(Vec::as_slice))).collect();
-            // The first that hides nothing, else the one that hides the least.
-            (0..corners.len()).min_by_key(|k| hidden[*k]).unwrap_or(0)
+            let hides = |c: &NameList| namelist::hidden(c.rect, runs.iter().map(Vec::as_slice));
+            let over_a_name = |c: &NameList| axes.iter().any(|(r, name)| *name && r.intersects(c.rect));
+            // The first that hides no curve, else the one that hides the least; of several, one that covers no axis' name.
+            (0..corners.len()).min_by_key(|k| (hides(&corners[*k]), over_a_name(&corners[*k]))).unwrap_or(0)
         });
         corners.into_iter().nth(k).map(|c| (c, names))
     }

@@ -1221,3 +1221,24 @@ fn a_list_that_comes_back_chooses_its_corner_anew() {
         }
     }
 }
+
+/// Of the corners where the list hides no curve it takes one where it covers no axis' name: here the vertical axis is out of
+/// view, and its name stands in the upper left corner. Where every other corner hides a curve it stays over the name.
+#[test]
+fn the_list_keeps_off_the_axes_names() {
+    let _g = crate::i18n::isolate();
+    let over = |r: &mut Rig, name: &str| {
+        let (list, texts) = (frames(r).0[0], r.on_plane());
+        let name = texts.iter().find(|t| t.0.starts_with(name)).expect("the axis' name").1;
+        list.intersects(name.shrink(2.0))
+    };
+    let mut r = without_values(window(CIRCLE, chans(3, 0, 0)), false);
+    let first = frames(&mut r).0[0];
+    r.app.insts[CIRCLE].view = PlaneView { z: 2.0, ox: -24, oy: 6, ..PlaneView::default() };
+    r.idle(2);
+    let list = frames(&mut r).0[0];
+    let name = r.on_plane().into_iter().find(|t| t.0.starts_with("X, ")).unwrap().1;
+    assert!(first.intersects(name) && !list.intersects(name) && list.top() == first.top(), "{first:?} {list:?} {name:?}");
+    let mut r = without_values(docked(DIFF, chans(0, 0, 10), vec2(420.0, 420.0)), false);
+    assert!(over(&mut r, "Iдиф"));
+}
