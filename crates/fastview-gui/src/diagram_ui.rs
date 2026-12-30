@@ -230,8 +230,9 @@ impl PlaneFrame {
         let ps = print_s().unwrap_or(1.0);
         let mut sc = view.scale(w, h, max, ps);
         // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
-        // past it on purpose (#424; the plot is clipped to the grid), and not on a page, which shows what its window does.
-        if matches!(layout, PlaneLayout::Window) && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
+        // past it on purpose (#424; the plot is clipped to the grid), not at z = 1, whatever a very large plane makes of
+        // it, and not on a page, which shows what its window does.
+        if matches!(layout, PlaneLayout::Window) && view.z > 1.0 && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
             view.whole(1.0);
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
@@ -1799,10 +1800,8 @@ impl App {
 
     /// The characteristics of plane `pane` over its plot.
     pub(crate) fn paint_plane_chars(&self, clip: &egui::Painter, pane: PaneId, f: &PlaneFrame, content: &PlaneContent) {
-        // Characteristics, last first so the first ends on top,
-        // only while their extent stays under 800 px (always in a view a zoom rectangle left and on a page: they are
-        // clipped, #424).
-        let Some(ppu) = f.sc.ppu[0].filter(|ppu| f.fitted || matches!(f.layout, PlaneLayout::Page { .. }) || f.ext.char_max * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) else { return };
+        // Characteristics, last first so the first ends on top, clipped to the plot whatever they reach (#424).
+        let Some(ppu) = f.sc.ppu[0] else { return };
         // The world box the plot shows, as `char_view` measures it.
         let wbox = f.world_box(ppu);
         for d in content.draws.iter().rev() {

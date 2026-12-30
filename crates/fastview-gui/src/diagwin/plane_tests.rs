@@ -835,6 +835,21 @@ fn showing_an_impedance_after_a_deep_zoom_keeps_the_plane() {
     assert!(r.view().z < z, "and out again");
 }
 
+/// On a very large plane the whole view, whose characteristics alone reach past the zoom's limit, moves like any other and
+/// shows its characteristics.
+#[test]
+fn a_very_large_plane_moves() {
+    for (size, n) in [(vec2(3840.0, 2100.0), 0), (vec2(5120.0, 2800.0), 3)] {
+        let mut r = rig(with_block(plane_app(chans(n, 0, 0)), CIRCLE), CIRCLE, size, true);
+        let at = r.diagram().center();
+        r.wheel(at, 1.0, Modifiers::NONE);
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2));
+        r.idle(3);
+        assert_eq!((r.view().z, r.view().ox, r.view().oy), (1.0, -2, 2), "{size:?}");
+        assert!(r.zones() > 0, "{size:?}");
+    }
+}
+
 /// A plane made smaller than its pans still moves back.
 #[test]
 fn a_view_past_its_limits_moves_back() {
