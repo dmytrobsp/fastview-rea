@@ -418,6 +418,46 @@ fn small_values_of_a_float_file_stay_whole() {
     }
 }
 
+/// A formula channel saved as a channel of its own has room above its greatest sample: a paste at a higher rate puts values
+/// between its samples, larger ones at the crests, and they are in the file of the merge, not cut to the largest number.
+#[test]
+fn a_saved_formula_channel_has_room_for_a_later_merge() {
+    for format in ["ASCII", "BINARY", "BINARY32"] {
+        let dir = tempfile::tempdir().unwrap();
+        // The crests of the signal are half-way between two samples.
+        let mut own = record(1000, 20 * N, std::f64::consts::TAU / 40.0);
+        own.format = format.into();
+        let mut app = App::new();
+        app.add_doc(Doc::new(own, "a".into()));
+        app.append_computed(&[("X".into(), "Ux*2".into())]).unwrap();
+        let first = dir.path().join("first.cfg");
+        app.save_doc_to(0, &first).unwrap();
+        let mut app = open(&first);
+        app.add_doc(Doc::new(record(2000, 40 * N, 1.0), "b".into()));
+        app.active = Some(1);
+        copy_all(&mut app);
+        app.active = Some(0);
+        app.active_doc_mut().unwrap().selection.clear();
+        app.paste_channels_for_merge();
+        let x = |app: &App| {
+            let c = app.docs[0].osc.analog.iter().find(|c| c.id == "X").unwrap();
+            (c.samples.clone(), c.a)
+        };
+        let top = |v: &[f64]| v.iter().fold(f64::MIN, |m, v| m.max(*v));
+        let before = top(&x(&app).0);
+        app.merge_records();
+        let (merged, step) = x(&app);
+        assert!(top(&merged) > before + 0.1, "{format}: {} between samples up to {before}", top(&merged));
+        let second = dir.path().join("second.cfg");
+        app.save_doc_to(0, &second).unwrap();
+        let file = x(&open(&second)).0;
+        assert_eq!(file.len(), merged.len(), "{format}");
+        for (k, (is, was)) in file.iter().zip(&merged).enumerate() {
+            assert!((is - was).abs() <= step, "{format}, sample {k}: {was} merged, {is} in the file");
+        }
+    }
+}
+
 /// #582: a scale of the file comes back as it was, to the bit, though its product with the unit's factor is rounded: the
 /// `.cfg` of the merged record has the number the channel's own file has.
 #[test]
