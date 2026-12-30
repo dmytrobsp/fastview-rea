@@ -115,9 +115,9 @@ impl Doc {
                 let k = display_k(ch, v.primary);
                 let (mean, mean_code) = self.dc_mean.get(i).copied().unwrap_or_default();
                 let (mul, div, off) = if v.adc_counts {
-                    let (d, b) = match ch.unit_mult * ch.a {
+                    let (d, b) = match ch.step() {
                         0.0 => (1.0, 0.0),
-                        d => (d, ch.b),
+                        d => (d, ch.offset()),
                     };
                     // With the DC removed from both the codes and the values the offset goes with it. The codes lose k
                     // times their mean (`flag_series`), so a ratio leaves a part of it.
@@ -394,6 +394,23 @@ mod tests {
             same(&was, &places(&app, 0), tol, &format!("{what}, ADC counts"));
             app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
             assert_eq!((places(&app, 0), chan_range(app.active_doc().unwrap(), 0)), (was, range), "{what}: values again");
+        }
+    }
+
+    /// A channel in kV with an offset: the limits go through its scale to ADC counts with the offset in volts (#593).
+    #[test]
+    fn the_limits_of_a_channel_in_kv_follow_its_offset() {
+        for (unit, m, b) in [("kV", 1e3, 0.5), ("kA", 1e3, -2.25), ("mV", 1e-3, 100.0)] {
+            let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},0.01,{b},0,-32768,32767,1,1,S\n50\n1\n1000,40\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+            let dat: String = (0..40).map(|k| format!("{},{},{}\n", k + 1, k * 1000, 100 * k - 2000)).collect();
+            let mut app = App::new();
+            app.add_doc(crate::app::Doc::new(fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap(), "a".into()));
+            sel(&mut app, &[ChanKey::Analog(0)]);
+            let volts = |x: f64| m * (0.01 * x + b);
+            assert!(app.active_doc_mut().unwrap().set_shown_window(ChanKey::Analog(0), volts(-1000.0), volts(1500.0)));
+            app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
+            let (lo, hi) = app.active_doc().unwrap().shown_window(ChanKey::Analog(0)).unwrap();
+            assert!((lo + 1000.0).abs() < 1e-6 && (hi - 1500.0).abs() < 1e-6, "{unit} {b}: {lo} to {hi} counts");
         }
     }
 
