@@ -1675,10 +1675,11 @@ impl App {
             // The dialog asks before an existing file is written over, but it saw the name as typed: without its
             // extension, or with the other type's, it names no file there. Nor does it know of the files beside a new
             // record. So that question is ours; No goes back to the dialog.
-            let replaced = match path.exists() {
-                true if crate::app::same_file(&asked, &path) => Vec::new(),
-                true => vec![path.clone()],
-                false => app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_beside(&path)).unwrap_or_default(),
+            let Some(d) = app.doc_by_serial(serial).map(|ai| &app.docs[ai]) else { return then(app, ctx, false) };
+            let replaced: Vec<std::path::PathBuf> = match path.exists() {
+                true if crate::app::same_file(&asked, &path) => d.originals_set(&path).into_iter().collect(),
+                true => std::iter::once(path.clone()).chain(d.originals_set(&path)).collect(),
+                false => d.replaced_beside(&path),
             };
             if replaced.is_empty() {
                 return app.save_picked(ctx, serial, &path, then);
@@ -2172,6 +2173,14 @@ impl Doc {
             out.push(set);
         }
         out
+    }
+
+    /// The document's own `.set`, when a save to `target`, a file that is there, would put another record's settings in its
+    /// place: the document's file is another one of that name, of the other type, and is left with them.
+    fn originals_set(&self, target: &std::path::Path) -> Option<std::path::PathBuf> {
+        let set = recset::set_path(target);
+        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && crate::app::same_file(&recset::set_path(p), &set);
+        (set.exists() && self.is_new_record() && self.rec_path.as_ref().is_some_and(beside)).then_some(set)
     }
 
     /// The comment a new record gets (`.hdr` text): the one the user typed, else the record's (the summary of two records

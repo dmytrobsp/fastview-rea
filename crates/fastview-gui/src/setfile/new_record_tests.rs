@@ -495,6 +495,45 @@ fn the_originals_settings_are_not_replaced_unasked() {
     assert_eq!(again(&path).docs[0].computed.len(), 1);
 }
 
+/// An older file of the original's name in the other type, taken in the dialog, which asks about that file only: the
+/// original's settings beside it are asked about as well; not when the record saved is the one they are for.
+#[test]
+fn an_older_file_of_the_other_type_does_not_take_the_settings() {
+    use crate::sysdlg::testing;
+    for (formula, typed) in [(true, "rec.cff"), (true, "rec"), (false, "rec.cff")] {
+        let dir = tempfile::tempdir().unwrap();
+        let path = record(dir.path(), "BINARY", 2013);
+        let mut app = again(&path);
+        app.append_computed(&[("Sum".into(), "Ua*2".into())]).unwrap();
+        app.docs[0].set.modified = true;
+        assert!(app.save_active());
+        if !formula {
+            app.docs[0].computed = Default::default();
+        }
+        let before = std::fs::read(dir.path().join("rec.set")).unwrap();
+        std::fs::write(dir.path().join("rec.cff"), "older").unwrap();
+        let ctx = egui::Context::default();
+        let (_guard, tx) = testing::gate();
+        app.save_active_as();
+        tx.send(Some((dir.path().join(typed), Some(1)))).unwrap();
+        // No answer waits for a question: «Ні», and the dialog after it is cancelled.
+        for _ in 0..200 {
+            app.poll_sysdlg(&ctx);
+            std::thread::sleep(std::time::Duration::from_millis(1));
+        }
+        assert!(!app.sysdlg_busy() && app.setfile.prompt.is_none());
+        let kept = std::fs::read(dir.path().join("rec.cff")).unwrap() == b"older" && std::fs::read(dir.path().join("rec.set")).unwrap() == before;
+        assert_eq!(kept, formula, "{typed}");
+        if formula {
+            let own = again(&path);
+            assert_eq!(own.docs[0].computed.len(), 1);
+            assert_eq!(own.docs[0].originals_set(&dir.path().join("rec.cff")), Some(dir.path().join("rec.set")));
+            assert_eq!(own.docs[0].originals_set(&path), None, "onto itself: the dialog has asked");
+            assert_eq!(own.docs[0].originals_set(&dir.path().join("other.cff")), None);
+        }
+    }
+}
+
 /// The new record's comment file holds the comment the user typed, the one it came with when none was; with the record all
 /// of its files are written or none.
 #[test]
