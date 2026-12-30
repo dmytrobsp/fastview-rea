@@ -419,15 +419,14 @@ fn chars_dump() {
     fn list(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
         click(crate::diagwin::chars::places(g, wide, 0).0.center())
     }
-    fn edit(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
-        let r = crate::diagwin::chars::places(g, wide, 2).1;
-        click(Pos2::new(r.right() - dpi::s(20.0), r.center().y))
-    }
-    fn folded(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
+    fn open(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
         let r = crate::diagwin::chars::places(g, wide, 0).1;
-        let mut v = click(Pos2::new(r.left() + dpi::s(60.0), r.center().y));
-        v.extend([egui::Key::ArrowLeft, egui::Key::ArrowDown].map(|k| vec![event::key(k)]));
-        v.push(vec![]);
+        click(Pos2::new(r.left() + dpi::s(6.5), r.center().y))
+    }
+    fn edit(g: Rect, wide: bool) -> Vec<Vec<egui::Event>> {
+        let mut v = open(g, wide);
+        let r = crate::diagwin::chars::places(g, wide, 2).1;
+        v.extend(click(Pos2::new(r.right() - dpi::s(20.0), r.center().y)));
         v
     }
     let main = (1320.0, 860.0);
@@ -438,13 +437,15 @@ fn chars_dump() {
         State { name: "window-diff", pane: PaneId::DIFFERENTIAL, ..w },
         State { name: "window-list", then: list, ..w },
         State { name: "window-edit", then: edit, ..w },
-        State { name: "window-folded", then: folded, ..w },
+        State { name: "window-opened", then: open, ..w },
         State { name: "window-narrow-shown", size: (460.0, 600.0), shown: true, ..w },
         State { name: "window-small", size: (220.0, 260.0), shown: true, ..w },
         State { name: "docked-hidden", shown: false, ..d },
         d,
         State { name: "docked-shown-diff", pane: PaneId::DIFFERENTIAL, ..d },
         State { name: "docked-shown-list", then: list, ..d },
+        State { name: "docked-shown-opened", then: open, ..d },
+        State { name: "docked-shown-opened-diff", pane: PaneId::DIFFERENTIAL, then: open, ..d },
         State { name: "docked-shown-little-room", size: (900.0, 640.0), ..d },
         State { name: "docked-no-room", size: (600.0, 640.0), ..d },
         State { name: "docked-bottom", at: Some((Edge::Bottom, 260.0)), ..d },

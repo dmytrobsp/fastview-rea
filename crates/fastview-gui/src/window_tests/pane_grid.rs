@@ -2,7 +2,7 @@
 
 use super::*;
 use crate::diagwin::chars::places;
-use crate::widgets::property_grid::{grid_rows_id, grid_scroll_id};
+use crate::widgets::property_grid::{grid_rows_id, grid_scroll_id, open_id};
 use egui::PointerButton::Primary;
 
 const C: PaneId = PaneId::CIRCLE;
@@ -17,6 +17,16 @@ fn circle(b: usize) -> Win {
     w.idle(2);
     w.app.plane_mut(C).block_idx = b;
     w.app.ensure_block_state(C);
+    w.idle(3);
+    w
+}
+
+/// [`circle`] with every characteristic of the block opened.
+fn opened(b: usize) -> Win {
+    let mut w = circle(b);
+    let n = w.app.plane(C).library.blocks[b].characteristics.len();
+    let uid = w.app.insts[C].uid;
+    w.ctx.data_mut(|d| (0..n).for_each(|g| d.insert_temp(open_id(uid, b, g), true)));
     w.idle(3);
     w
 }
@@ -60,7 +70,7 @@ fn the_differential_push_runs_on_a_small_first_paint() {
 /// of a double click does nothing; one on the chevron opens and closes it; one on the name selects it and flips nothing.
 #[test]
 fn a_groups_row_ticks_opens_and_selects() {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     w.app.active_doc_mut().unwrap().set.modified = false;
     let b = w.app.plane(C).block_idx;
     let vis = |w: &Win| w.app.plane(C).chars[&(b, 0)].visible;
@@ -93,10 +103,58 @@ fn a_groups_row_ticks_opens_and_selects() {
     assert_eq!(w.app.plane(C).selected_char, Some(1));
 }
 
+/// No characteristic is open at the start, on either plane, docked and in a window of its own: a row per name, right under
+/// each other, all in view without a slider. What is opened stays open over another tab and the panel hidden and shown; a
+/// block picked in the list comes closed.
+#[test]
+fn every_characteristic_starts_closed() {
+    let rows = |w: &Win, p: PaneId| w.ctx.data(|d| d.get_temp::<(usize, usize)>(grid_scroll_id(w.app.insts[p].uid))).expect("drawn").1;
+    for p in [C, PaneId::DIFFERENTIAL] {
+        let mut w = Win::new();
+        w.app.diag.chars_shown = true;
+        w.app.dispatch(app::Command::ActivatePane(p));
+        w.app.plane_mut(p).block_idx = 1;
+        w.app.ensure_block_state(p);
+        w.idle(3);
+        let names: Vec<String> = w.app.plane(p).library.blocks[1].characteristics.iter().map(|c| c.name.clone()).collect();
+        let params: Vec<usize> = w.app.plane(p).library.blocks[1].characteristics.iter().map(|c| c.parameters.len()).collect();
+        assert!(names.len() >= 2 && params[1] > 0);
+        assert_eq!(rows(&w, p), names.len(), "{p:?}");
+        let texts: Vec<(String, f32)> = w.shapes().iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_string(), t.visual_bounding_rect().center().y)) } else { None }).collect();
+        for (k, n) in names.iter().enumerate() {
+            let y = row(&w, k).center().y;
+            // (A long name is cut.)
+            assert!(texts.iter().any(|(t, at)| (at - y).abs() < 4.0 && n.starts_with(t.trim_end_matches('…'))), "{p:?}: {n} at {y}");
+        }
+        // The second one opened: its parameters alone.
+        let at = Pos2::new(row(&w, 1).left() + 6.0, row(&w, 1).center().y);
+        w.press(Primary, at, at);
+        assert_eq!(rows(&w, p), names.len() + params[1], "{p:?}");
+        w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+        w.idle(2);
+        w.app.dispatch(app::Command::ActivatePane(p));
+        w.app.toggle_chars();
+        w.idle(2);
+        w.app.toggle_chars();
+        w.idle(2);
+        assert_eq!(rows(&w, p), names.len() + params[1], "{p:?}: still open");
+        // Another block and back, by the list.
+        for (k, b) in [(0usize, 0usize), (1, 1)] {
+            let at = block(&w).center();
+            w.press(Primary, at, at);
+            let list = w.ctx.memory(|m| m.area_rect(crate::popmenu::area_id("fv_block_list", w.app.insts[p].uid))).expect("the list");
+            let at = Pos2::new(list.center().x, list.top() + 6.0 + (k as f32 + 0.5) * 27.0);
+            w.press(Primary, at, at);
+            assert_eq!(w.app.plane(p).block_idx, b);
+        }
+        assert_eq!(rows(&w, p), names.len(), "{p:?}: a block picked comes closed");
+    }
+}
+
 /// A right click on the characteristics opens nothing, wherever it lands.
 #[test]
 fn a_right_click_on_the_characteristics_opens_nothing() {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     let g = grid(&w);
     for at in [row(&w, 0).center(), row(&w, 1).center(), Pos2::new(row(&w, 1).right() - 20.0, row(&w, 1).center().y), block(&w).center(), g.center_top() - Vec2::new(0.0, 12.0), g.right_center() - Vec2::new(4.0, 0.0)] {
         w.press(egui::PointerButton::Secondary, at, at);
@@ -188,7 +246,7 @@ fn the_block_type_alone_steps_its_text() {
 /// the next group.
 #[test]
 fn grid_keys_move_edit_and_fold() {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     let b = w.app.plane(C).block_idx;
     let at = Pos2::new(row(&w, 0).left() + 60.0, row(&w, 0).center().y);
     w.press(Primary, at, at);
@@ -215,7 +273,7 @@ fn grid_keys_move_edit_and_fold() {
 /// text stands at the field's right end.
 #[test]
 fn a_fields_edit_is_committed_by_enter() {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     let b = w.app.plane(C).block_idx;
     let p0 = w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone();
     w.app.active_doc_mut().unwrap().set.modified = false;
@@ -241,7 +299,7 @@ fn a_fields_edit_is_committed_by_enter() {
 
 /// A window with `h` left for the whole program, so that the rows overflow the panel.
 fn low(h: f32) -> Win {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     w.app.panes.set(PaneId::FREQUENCY, false);
     w.size = Vec2::new(1320.0, h);
     w.idle(3);
@@ -323,7 +381,7 @@ fn an_edit_scrolled_away_is_kept() {
 
 /// The circle diagram docked 360 wide: a main window 600 wide has no room for its panel.
 fn narrow() -> Win {
-    let mut w = circle(full_block());
+    let mut w = opened(full_block());
     let d = &mut w.app.dock.docks[PaneId::VECTOR];
     (d.extent, d.gen) = (Some(360.0), d.gen + 1);
     w.idle(3);
@@ -375,6 +433,8 @@ fn esc_puts_back_the_rows_own_text() {
     assert!(w.app.geo.pane_grid.is_empty(), "no room");
     w.app.plane_mut(C).block_idx = other;
     w.app.ensure_block_state(C);
+    let uid = w.app.insts[C].uid;
+    w.ctx.data_mut(|d| d.insert_temp(open_id(uid, other, 0), true));
     set(&mut w, other, "1.0");
     w.size = Vec2::new(1320.0, 860.0);
     w.idle(3);

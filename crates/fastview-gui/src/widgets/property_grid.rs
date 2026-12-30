@@ -48,6 +48,11 @@ pub(crate) fn grid_id(key: u64) -> egui::Id {
     egui::Id::new(("char_grid", key))
 }
 
+/// Where group `group` of the groups `set` (another choice, other groups) of the grid `key` keeps whether it is open.
+pub(crate) fn open_id(key: u64, set: usize, group: usize) -> egui::Id {
+    grid_id(key).with(("fv_grid_open", set, group))
+}
+
 /// The rows in view of the grid's window, passed to its keys.
 pub(crate) fn grid_rows_id(key: u64) -> egui::Id {
     egui::Id::new(("fv_grid_rows_in_view", key))
@@ -262,20 +267,15 @@ impl PropertyGrid {
         r
     }
 
-    /// Where group `group` of the groups `set` (another choice, other groups) keeps whether it is open.
-    fn open_id(&self, set: usize, group: usize) -> egui::Id {
-        self.gid.with(("fv_grid_open", set, group))
-    }
-
-    /// The first `n` groups of `set` open.
-    pub(crate) fn expand_all(&self, ui: &egui::Ui, set: usize, n: usize) {
-        ui.data_mut(|d| (0..n).for_each(|g| d.remove::<bool>(self.open_id(set, g))));
+    /// The first `n` groups of `set` closed, as every group is until it is opened.
+    pub(crate) fn close_all(&self, ui: &egui::Ui, set: usize, n: usize) {
+        ui.data_mut(|d| (0..n).for_each(|g| d.remove::<bool>(open_id(self.key, set, g))));
     }
 
     /// The row of group `group` of the groups `set`: its chevron, its check box and its name.
     pub(crate) fn group_row(&mut self, ui: &mut egui::Ui, set: usize, group: usize, name: &str, check: Option<GroupCheck>) -> GroupHit {
-        let open_id = self.open_id(set, group);
-        let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(true);
+        let open_id = open_id(self.key, set, group);
+        let open = ui.data(|d| d.get_temp::<bool>(open_id)).unwrap_or(false);
         let key = self.sel_id.with(("group", group));
         let r = self.row(ui, key);
         self.order.push((key, GridRow::Group(open_id, open, group)));

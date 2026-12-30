@@ -117,10 +117,10 @@ impl App {
             // The rebuild evaluates, then saves.
             self.ensure_block_state(p);
             self.save_block(p);
-            // Another block comes with every group open.
+            // A block comes with its characteristics closed: their names and boxes, and the user opens what they need.
             let c = self.plane(p);
             if let Some(blk) = c.library.blocks.get(c.block_idx) {
-                grid.expand_all(ui, c.block_idx, blk.characteristics.len());
+                grid.close_all(ui, c.block_idx, blk.characteristics.len());
             }
         }
         let b = self.plane(p).block_idx;

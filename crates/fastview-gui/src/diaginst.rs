@@ -1266,7 +1266,7 @@ mod tests {
         let c3 = app.add_copy(Pane::Circle);
         app.dock.docks.drop_on(c3, Drop::Edge(Edge::Bottom, true), None, 500.0);
         frames(&mut app, &ctx, 3);
-        // №3's grid: a block, its first group collapsed (a click on its expand box), that group's row selected.
+        // №3's grid: a block, its first group opened (a click on its chevron), that group's row selected.
         let b = blocks_with_chars(&app)[0];
         app.plane_mut(c3).block_idx = b;
         app.ensure_block_state(c3);
@@ -1280,7 +1280,7 @@ mod tests {
             });
             out.shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == param)).count()
         };
-        let open = count(&mut app);
+        let closed = count(&mut app);
         let g = app.geo.pane_grid.iter().find(|(q, _)| *q == c3).expect("drawn").1;
         let r = crate::diagwin::chars::places(g, false, 0).1;
         for at in [Pos2::new(r.left() + 6.0, r.center().y), Pos2::new(r.left() + 60.0, r.center().y)] {
@@ -1290,8 +1290,8 @@ mod tests {
             frame_with(&mut app, &ctx, vec![ev(false)]);
             frames(&mut app, &ctx, 1);
         }
-        let collapsed = count(&mut app);
-        assert!(collapsed < open, "the group collapsed: {open} → {collapsed}");
+        let open = count(&mut app);
+        assert!(open > closed, "the group opened: {closed} → {open}");
         let u3 = app.insts[c3].uid;
         let sel = |app: &App, p: PaneId| ctx.data(|d| d.get_temp::<egui::Id>(crate::widgets::property_grid::grid_id(app.insts[p].uid).with("fv_grid_sel")));
         let selected = sel(&app, c3);
@@ -1299,7 +1299,7 @@ mod tests {
         app.remove_diagram(c2);
         frames(&mut app, &ctx, 2);
         assert_eq!(app.insts[c2].uid, u3);
-        assert_eq!(count(&mut app), collapsed, "its group still collapsed");
+        assert_eq!(count(&mut app), open, "its group still open");
         assert_eq!(sel(&app, c2), selected, "its row still selected");
     }
 
