@@ -374,3 +374,17 @@ fn every_channel_copied() {
     let _ = record(dir.path(), "other");
     assert_eq!(names(&reopened(dir.path(), "own").docs[0]), names(&app.docs[0]));
 }
+
+/// The channel the values are corrected by stays, though a copy of another one comes before it in the choice.
+#[test]
+fn the_correction_stays() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("G".into(), "Ub [Hz]".into())]).unwrap();
+    for (sel, name) in [(1, Some("F")), (2, Some("G")), (0, None)] {
+        app.docs[0].osc.freq_sel = sel;
+        copy(&mut app, &["F"]);
+        assert_eq!(app.docs[0].correction_name().as_deref(), name);
+        app.undo();
+        assert_eq!(app.docs[0].correction_name().as_deref(), name);
+    }
+}
