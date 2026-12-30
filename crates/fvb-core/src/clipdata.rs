@@ -409,7 +409,7 @@ mod tests {
     #[test]
     fn a_value_between_steps_has_nine_digits() {
         let mut r = sample();
-        let floats: Vec<f32> = vec![1.234568e-4, -9.87654321e-7, 3.4e-12, 0.1, -1.5, 12.345678, 123_456.79, 7.0, 0.0, f32::MIN_POSITIVE, f32::MAX];
+        let floats: Vec<f32> = vec![1.234568e-4, -9.876543e-7, 3.4e-12, 0.1, -1.5, 12.345678, 123_456.79, 7.0, 0.0, f32::MIN_POSITIVE, f32::MAX];
         for (mul, offset) in [(1.0, 0.0), (0.01, 0.0), (1000.0, 0.0), (0.0, 0.0)] {
             let c = &mut r.channels[0];
             (c.mul, c.offset, c.data) = (mul, offset, floats.iter().map(|&v| f64::from(v)).collect());
