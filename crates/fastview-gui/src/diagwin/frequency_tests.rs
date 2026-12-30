@@ -3,6 +3,7 @@
 use super::super::rig::{rig, Rig, Whole, OWN, PANE};
 use super::*;
 use crate::app::{ChanKey, Command};
+use crate::diaginst::VisorChoice;
 use crate::docking::{Edge, Spot};
 use crate::testkit::{demo_app, event, phasor_chans, spectrum_app, Harness, HARMONICS};
 use eframe::egui::{Event, Key, PointerButton};
@@ -540,9 +541,11 @@ fn a_typed_number_stays_with_its_record() {
     write(&mut r, "6");
     let other = crate::app::Doc::new(r.app.docs[0].osc.clone(), "other".into());
     r.app.add_doc(other);
-    let before = numbers(&r);
     r.idle(3);
-    assert_eq!((numbers(&r), r.ctx.memory(|m| m.focused())), (before, None));
+    r.app.track_settings();
+    assert_eq!((numbers(&r), r.ctx.memory(|m| m.focused())), ((1, 10), None));
+    let first = r.app.docs[0].set.tree.section("Frequency Chart").expect("the first record's");
+    assert_eq!((first.get_int("NumPeriods", 0), r.app.docs[1].set.modified), (6, false));
 }
 
 /// Without a record the toolbar is disabled and nothing is drawn under it; without a shown channel nothing either.
@@ -607,4 +610,12 @@ fn a_record_without_settings_shows_percents_of_the_fundamental() {
     app.track_settings();
     let o = app.opts(P);
     assert_eq!((FreqValues::of(o), o.freq_periods, o.freq_harmonics), (FreqValues::OfH1, 1, 10));
+}
+
+/// A chosen visor that the record hides: the button names the one that is read.
+#[test]
+fn the_visor_button_names_what_is_read() {
+    for r in [window(3, 3), docked(3, 3)] {
+        r.visor_button_names_what_is_read();
+    }
 }

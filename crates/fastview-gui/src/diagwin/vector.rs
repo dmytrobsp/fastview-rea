@@ -5,7 +5,6 @@ use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::{areas, arrange, droplist, icons, names, table, toolbar, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, PaneId};
-use crate::diaginst::VisorChoice;
 use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, Phasor, VectorReading};
 use crate::dpi::s;
@@ -198,8 +197,8 @@ impl App {
         let reading = self.vector_reading(p);
         let uid = self.insts[p].uid;
 
-        let visor = self.insts[p].visor;
-        let which = if let VisorChoice::One(k) = visor { k.min(2) } else { 0 };
+        let visor = self.visor_button(p, "dw-visor-tip");
+        let which = visor.read.0;
         let visor_icon = move |p: &egui::Painter, r: Rect, c: egui::Color32| icons::visor(p, r, c, which, doc);
         let angle = match reading.as_ref().and_then(|r| r.reference.and(r.angle_ref.clone())) {
             Some(name) => Choice::Name(name),
@@ -210,7 +209,7 @@ impl App {
         let items = [
             button(&icons::channels, "diag-channels", "dw-channels-tip", None, Kind::Drop, Act::List(ListId::Channels)),
             button(&icons::angle, "dw-angle", "dw-angle-tip", Some(angle), Kind::Drop, Act::List(ListId::Angle)),
-            button(&visor_icon, "dw-visor", "dw-visor-tip", Some(Choice::Words(self.visor_short(visor))), Kind::Drop, Act::List(ListId::Visor)),
+            visor.item(&visor_icon, "dw-visor", doc),
             Item::Sep,
             toggle(&icons::values, "dw-values", "dw-values-tip", o.vec_show_values, DiagCmd::ShowValues),
             toggle(&icons::names, "dw-names", "dw-names-tip", o.vec_names, DiagCmd::ShowNames),

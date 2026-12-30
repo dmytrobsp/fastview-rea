@@ -384,6 +384,24 @@ fn no_shortcuts_under_a_message_box() {
     assert!(!w.app.dlg.alerts.is_empty(), "the box is still up");
 }
 
+/// A message box that comes up over an open list of a diagram's toolbar closes the list, and the keys are the box's.
+#[test]
+fn a_message_box_closes_a_diagrams_list() {
+    let mut w = Win::new();
+    w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+    w.idle(2);
+    let bar = w.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar drawn");
+    let at = bar.left_top() + Vec2::new(24.0, 20.0);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert!(w.app.diag.menu.is_some(), "«Канали» open");
+    w.app.dlg.push_alert("Повідомлення.");
+    w.idle(2);
+    assert!(w.app.diag.menu.is_none() && !w.app.dlg.alerts.is_empty(), "the list closes");
+    w.key(egui::Key::Enter);
+    w.idle(1);
+    assert!(w.app.dlg.alerts.is_empty(), "Enter is the box's");
+}
+
 /// Enter in an open drop-down picks its highlighted item and the
 /// dialog stays (the quick-analysis sheet's arm combos; Enter used to run
 /// the dialog's default button).

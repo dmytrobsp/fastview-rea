@@ -610,8 +610,7 @@ impl App {
                 // never take the channel-area scale). The preview takes the printer's scale too: the page laid out as
                 // on paper, then shown at the preview's resolution.
                 let s = diagram_scale(job.attrib_dpi);
-                // The live panes the page reads (the frequency page tiles by its pane's size, the circle's strip is as
-                // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
+                // The live panes the page reads (the frequency page tiles by its pane's size) at 100 %, as the page is laid out: their screen sizes over the display scale.
                 // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
                 // A window with its tables beside the diagram counts whole.
@@ -647,14 +646,6 @@ impl App {
                 };
                 scene.layers.push(layer);
                 scene.layers.push(decor(self));
-                // At s = 1 the circle / differential page also carries the pane's 5 px splitter strip at the page's
-                // (0, 0), as wide as the live window at 100 % (a solid brush: `theme::SPLITTER`).
-                if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                    let live = panes_100.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
-                    let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-                    let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
-                    scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
-                }
             }
         }
         if target == Target::Vector {
@@ -1444,20 +1435,24 @@ mod tests {
         assert_eq!(dev.margin_rect(&PageSetup::default()), Rect::from_min_max(Pos2::new(76.0, 76.0), Pos2::new(718.0, 1047.0)));
     }
 
-    /// A circle page printed at s = 1 carries the live
-    /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
+    /// Nothing is printed along the top edge of a plane's sheet: a strip of its window's old splitter was, at print scale 1.
     #[test]
-    fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
+    fn the_top_edge_of_a_planes_page_is_white() {
+        use crate::app::PaneId;
         let mut app = demo_app();
-        app.docs[0].print_ticks = [false, false, false, true, false];
-        app.geo.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        app.docs[0].print_ticks = [true; 5];
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            app.geo.pane_canvas.push((p, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        }
         let fonts = egui::FontDefinitions::default();
-        let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-        for (dpi, strip) in [(150.0, true), (300.0, false)] {
+        for dpi in [110.0, 150.0, 300.0] {
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, dpi), setup);
-            let c = app.render_page(&fonts, &job, 0, false);
-            assert_eq!(c.get(3, 2) == [r, g, b], strip, "{dpi} dpi");
+            for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+                let page = job.pages.iter().position(|q| *q == PageKind::Diagram(p)).expect("its page");
+                let c = app.render_page(&fonts, &job, page, false);
+                assert!(c.px[..5 * c.w].iter().all(|q| *q == [255; 3]), "{p:?} at {dpi} dpi");
+            }
         }
     }
 
@@ -2266,16 +2261,6 @@ mod dump {
                         let img = crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.render_diagram(fonts, job.di, pane, size, kd))));
                         canvas.blit(&img, rdev.min.x as i64, rdev.min.y as i64);
                     }
-                    // At s = 1 the circle / differential painter's screen branch
-                    // also paints its 5 px splitter strip after RestoreDC: a
-                    // PatBlt at the DC's (0, 0), as wide as the live window
-                    // (a solid brush: `theme::SPLITTER`).
-                    if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                        let live = self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
-                        let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-                        let w = ((live / to_printer) as usize).clamp(1, canvas.w.max(1));
-                        canvas.blit(&Canvas { w, h: 5, px: vec![[r, g, b]; w * 5] }, 0, 0);
-                    }
                 }
             }
             canvas
@@ -2288,7 +2273,6 @@ mod dump {
         app.docs[0].print_ticks = [true; 5];
         app.geo.view_width = client_w;
         app.geo.view_rects = None;
-        // A live circle window narrower than the sheet's 5 px strip's cap, for the s = 1 splitter strip.
         app.geo.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
         app
     }
@@ -2383,7 +2367,7 @@ mod dump {
 
     /// A page's layers carry their scales, offsets and clips (§2.1): an oscillogram page is the decor at `k`, a white
     /// R, the slice (clip R, the scale R's width over the client width, oversampled below a pixel a point), the frame
-    /// in device pixels; a diagram page the diagram, the decor, and at s = 1 the splitter strip.
+    /// in device pixels; a diagram page the diagram and the decor.
     #[test]
     fn a_pages_layers_carry_their_scales_and_clips() {
         let fonts = egui::FontDefinitions::default();
@@ -2417,7 +2401,7 @@ mod dump {
         assert!((slice.scale - rb.width().floor() / big.plan.client_w).abs() < 1e-4);
         assert!(slice.scale > 1.0 && slice.oversample == 1.0 && (slice.density() - slice.scale).abs() < 1e-6, "{} {}", slice.scale, slice.oversample);
         // Diagram pages: the preview's layer is R, clipped to it; a real print's vector page is the sheet, unclipped,
-        // a circle page clipped to R; the splitter strip only at s = 1.
+        // a circle page clipped to R.
         let (vector, circle) = (page_of(&job, PaneId::VECTOR), page_of(&job, PaneId::CIRCLE));
         for idx in [vector, circle] {
             let p = app.page_scene(&fonts, &job, idx, true, Target::Raster);
@@ -2433,10 +2417,10 @@ mod dump {
         assert_eq!(v.layers.len(), 2);
         let c = app.page_scene(&fonts, &j150, circle, false, Target::Raster);
         assert_eq!((c.layers[0].offset, c.layers[0].clip), (r150.min.to_vec2(), Some(r150)));
-        assert_eq!(c.layers.len(), 3, "the diagram, the decor, the splitter strip at s = 1");
+        assert_eq!(c.layers.len(), 2, "the diagram, the decor");
         assert!(c.layers[0].crisp);
         let c300 = app.page_scene(&fonts, &big, 3, false, Target::Raster);
-        assert_eq!(c300.layers.len(), 2, "no strip at s = 3");
+        assert_eq!(c300.layers.len(), 2);
         assert_eq!(c300.layers[0].scale, 3.0, "the integer scale over the printer's ratio (1 at the sheet's own dpi)");
         // The vector target keeps shapes only and carries the fonts.
         let v = app.page_scene(&fonts, &job, 0, false, Target::Vector);
@@ -2536,7 +2520,7 @@ mod dump {
         assert_eq!(smooth_factor([2000, 3000]), 1);
     }
 
-    /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
+    /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame) are
     /// written into the page directly, so the only accumulators copied from the page are the decor's (and a diagram's):
     /// R at 600 dpi was ~30 Mpx through f32 twice more (a real print's page 2.5 times slower). And the flat context is
     /// built once per thread, not per page. (The oversampled slice of a view wider than R replaces what is under it;
@@ -3363,7 +3347,7 @@ mod dump {
 
     /// #370: a diagram page does not depend on the display scale. Each of the four diagram pages, with its pane shown on
     /// screen as wide as the screen's scale makes it, prints the same at 100 %, 125 % and 165 % on a printer that gives
-    /// scale 1 (110 dpi: the circle's splitter strip too) and one that gives scale 2 (200 dpi).
+    /// scale 1 (110 dpi) and one that gives scale 2 (200 dpi).
     #[test]
     fn a_diagram_page_is_identical_at_every_display_scale() {
         let fonts = crate::app_fonts();

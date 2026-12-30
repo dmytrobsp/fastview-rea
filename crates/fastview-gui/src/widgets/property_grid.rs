@@ -156,6 +156,8 @@ pub(crate) struct PropertyGrid {
     type_edit: Option<Option<String>>,
     /// The rows in order, for the keys: the drop-down, then those of the window.
     order: Vec<(egui::Id, GridRow)>,
+    /// The owner has committed the open edit's text meanwhile: it is the one before the edit from now on.
+    pub(crate) kept: bool,
 }
 
 impl PropertyGrid {
@@ -182,6 +184,7 @@ impl PropertyGrid {
             focused: ui.data(|d| d.get_temp::<bool>(focus_id)).unwrap_or(false),
             type_edit: ui.data(|d| d.get_temp(type_edit_id)),
             order: Vec::new(),
+            kept: false,
         }
     }
 
@@ -347,6 +350,10 @@ impl PropertyGrid {
         // A value longer than the field shows whole as its tip.
         let long = font_w(ui.ctx(), text, &font) > field.width() - 2.0 * s(FIELD_PAD);
         let margin = egui::Margin { left: s(FIELD_PAD), right: s(FIELD_PAD), top, bottom: 0.0 };
+        let before_id = edit.with("fv_grid_before");
+        if self.kept && on {
+            ui.data_mut(|d| d.insert_temp(before_id, text.clone()));
+        }
         let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(field));
         let resp = cell.add_sized(field.size(), egui::TextEdit::singleline(text).id(edit).frame(false).text_color(theme::TEXT).font(font).horizontal_align(egui::Align::RIGHT).margin(margin));
         self.order.push((key, GridRow::Param(resp.id, group, row)));
@@ -356,7 +363,6 @@ impl PropertyGrid {
         // The grid's in-place edit: Esc restores the text, a
         // commit (Enter, focus lost) counts only
         // when the text changed.
-        let before_id = resp.id.with("fv_grid_before");
         if resp.clicked() || resp.gained_focus() {
             self.select = Some(key);
         }
