@@ -147,7 +147,7 @@ impl Dependents {
     }
 }
 
-/// The channels a formula names, in small letters, as the evaluation asks for them.
+/// The channels a formula names, in small letters but for what is in square brackets, as the evaluation asks for them.
 pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     let refs = std::cell::RefCell::new(Vec::new());
     fvb_core::expr::rename_channel_refs(formula, &|n| {
@@ -157,10 +157,11 @@ pub(super) fn formula_refs(formula: &str) -> Vec<String> {
     refs.into_inner()
 }
 
-/// What the name `n`, in small letters as a formula asks for it, stands for: the first of just that name, else the first in
-/// any case ([`fvb_core::channels::OscChannels`]).
+/// What the name `n` stands for as a formula asks for it, in small letters but for what is in square brackets: the first
+/// of just that name, else the first in any case ([`fvb_core::channels::OscChannels`]).
 pub(super) fn found<'a, T>(names: &'a [(String, T)], n: &str) -> Option<&'a T> {
-    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == n)).map(|x| &x.1)
+    let low = n.to_lowercase();
+    names.iter().find(|x| x.0 == n).or_else(|| names.iter().find(|x| x.0.to_lowercase() == low)).map(|x| &x.1)
 }
 
 /// The channel `k` once the channels `dead` have gone; `None`: it is one of them.
@@ -302,6 +303,7 @@ impl Doc {
             let k = self.key_of_chan(*found(names, r)?)?;
             let now = self.key_name(k);
             let now = now.trim_end_matches(' ');
+            let r = r.to_lowercase();
             let known = now.to_lowercase() == r || matches!(k, ChanKey::Computed(j) if self.computed[j].key.as_ref().is_some_and(|n| n.to_lowercase() == r));
             (!known).then(|| now.to_string())
         })

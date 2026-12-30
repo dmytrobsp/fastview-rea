@@ -381,7 +381,7 @@ impl Doc {
 
         // The definitions without a channel stay; they name a formula channel as it is shown now.
         let refs = |n: &str| -> Option<String> {
-            let is = |c: &str| c.to_lowercase() == n;
+            let is = |c: &str| c.to_lowercase() == n.to_lowercase();
             if own_names.iter().any(|o| is(o)) {
                 return None;
             }
