@@ -35,7 +35,7 @@ pub struct GoneChannel {
     name: String,
     alias: bool,
     /// Whether it is a discrete one, and its place among the file's ones of its kind.
-    digital: bool,
+    pub(super) digital: bool,
     at: usize,
     /// What its copies know it by.
     mark: Option<u64>,
@@ -257,7 +257,7 @@ impl Doc {
     }
 
     /// Whether the channel `k` of the record is one of the file's.
-    fn in_file(&self, k: ChanKey) -> bool {
+    pub(super) fn in_file(&self, k: ChanKey) -> bool {
         let foreign = match k {
             ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.foreign),
             ChanKey::Digital(i) => self.dig(i).foreign,

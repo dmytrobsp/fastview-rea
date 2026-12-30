@@ -683,6 +683,41 @@ fn too_many_copies() {
     assert_eq!((analog, digital, alert), (5 + 21, 4 + 19, None));
 }
 
+/// A copy that the next opening would leave out is not made: the command has the opening's limit.
+#[test]
+fn no_more_copies_than_an_opening_makes() {
+    let most = |n: u64| super::copies::MOST_VALUES.with(|m| m.set(n));
+    let open = |dir: &std::path::Path| {
+        let doc = crate::app::open_file(&dir.join("own.cfg"), fvb_core::comtrade::Encoding::Cp1251, None).unwrap();
+        (names(&doc), doc.open_alerts.clone())
+    };
+    let (mut app, dir) = opened();
+    // Room for thirteen channels, five and a half of which the record has.
+    most(400 * 13);
+    copy(&mut app, &["Ua", "Ub", "Uc", "Ia", "F"]);
+    assert_eq!(app.docs[0].osc.analog.len(), 10);
+    let was = (names(&app.docs[0]), app.docs[0].undo.len());
+    assert!(!app.docs[0].can_duplicate(&[Analog(0), Analog(2), Analog(4)]) && app.docs[0].can_duplicate(&[Analog(0), Analog(2)]));
+    app.duplicate_channels(0, &[Analog(0), Analog(2), Analog(4)]);
+    assert_eq!((names(&app.docs[0]), app.docs[0].undo.len()), was);
+    copy(&mut app, &["Ua", "Ub", "D0", "D1", "D2", "D3"]);
+    // A deleted original is still in the file, and so are the copies kept of it.
+    delete(&mut app, &["D3"], false);
+    assert!(!app.docs[0].can_duplicate(&[Digital(0)]));
+    app.undo();
+    assert!(!app.docs[0].can_duplicate(&[Digital(0)]));
+    // A computed channel's copy is no channel of the record.
+    app.append_computed(&[("X".into(), "Ua".into())]).unwrap();
+    assert!(app.docs[0].can_duplicate(&[Computed(0)]) && !app.docs[0].can_duplicate(&[]));
+    assert!(app.save_active());
+    assert_eq!(open(dir.path()), (names(&app.docs[0]), vec![]));
+    // With less room the opening leaves some out and says so, and there is none for more.
+    most(400);
+    let (left, alerts) = open(dir.path());
+    assert_eq!(left.iter().filter(|n| n.ends_with(')')).count(), 5);
+    assert!(alerts.len() == 1 && alerts[0].contains("own.set"), "{alerts:?}");
+}
+
 /// What a copy does to the rest of the document: the redo goes, an open edit on a lane ends, the names of deleted channels
 /// and of the editor's rows are taken, the settings of a deleted copy go; a copy makes the record another one for Save As.
 #[test]

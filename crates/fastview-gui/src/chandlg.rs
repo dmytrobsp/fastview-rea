@@ -1432,7 +1432,7 @@ impl App {
             let d = &self.docs[ai];
             let count = d.channels_of(&keys).len();
             let entry = |key: &str, enabled: bool, delete: bool| crate::popmenu::Entry::item(crate::lanes::count_label(key, count), enabled, crate::popmenu::Mark::None, delete);
-            let entries = [entry("cmenu-duplicate", count > 0, false), entry("cmenu-delete", d.can_delete(&keys), true)];
+            let entries = [entry("cmenu-duplicate", d.can_duplicate(&keys), false), entry("cmenu-delete", d.can_delete(&keys), true)];
             let out = crate::popmenu::show(ctx, "fv_channels_menu", &mut menu, &entries);
             if let Some(delete) = out.chosen {
                 st.rename = None;

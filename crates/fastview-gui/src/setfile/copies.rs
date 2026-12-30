@@ -117,6 +117,29 @@ impl Doc {
         }
     }
 
+    /// The room a channel takes, in eighths of an analog value: a discrete one takes an eighth of an analog one's.
+    fn room_of(&self, digital: bool) -> u64 {
+        self.osc.time.len().max(1) as u64 * if digital { 1 } else { 8 }
+    }
+
+    /// The room left for copies, so that the file, deleted channels too, opens with them without the question about its
+    /// size; a file past that may have as many copies as channels.
+    fn room_for_copies(&self) -> u64 {
+        let room = |k: ChanKey| self.room_of(matches!(k, ChanKey::Digital(_)));
+        let own: u64 = self.record_channels().filter(|&k| self.in_file(k)).map(room).chain(self.gone.iter().map(|g| self.room_of(g.digital))).sum();
+        let there: u64 = self.record_channels().filter(|&k| self.copied(k)).map(room).sum();
+        (most_values() * 8).saturating_sub(own).max(own).saturating_sub(there)
+    }
+
+    /// Whether the channels `keys` can be duplicated: there are some, and the next opening makes all the copies
+    /// ([`Doc::read_copies`]).
+    pub fn can_duplicate(&self, keys: &[ChanKey]) -> bool {
+        let keys = self.channels_of(keys);
+        let of_record = keys.iter().filter(|k| !matches!(k, ChanKey::Computed(_)));
+        let takes: u64 = of_record.map(|k| self.room_of(matches!(k, ChanKey::Digital(_)))).sum();
+        !keys.is_empty() && (takes == 0 || takes <= self.room_for_copies())
+    }
+
     /// Makes the copies the settings say, in place of those there are; the marks that were on these. What is not a copy of a
     /// channel of the record, or has the name of one, is none; more than a record can have without the question about its
     /// size, or than it has channels, are not made, which [`super::DocSet::cut`] says.
@@ -128,14 +151,11 @@ impl Doc {
         let mut keys: Vec<String> = (0..na + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
         let of_file = keys.clone();
         let mut new = New::default();
-        // In analog values, of which a discrete channel takes the room of an eighth.
-        let one = self.osc.time.len().max(1) as u64 * 8;
-        let own = na as u64 * one + self.osc.digital.len() as u64 * one / 8;
-        let mut room = (most_values() * 8).saturating_sub(own).max(own);
+        let mut room = self.room_for_copies();
         for n in nodes {
             let name = n.get_str("Name", "");
             let Some(at) = complex::place_of(&n, &of_file).filter(|_| !name.is_empty() && !keys.contains(&name)) else { continue };
-            let takes = if at < na { one } else { one / 8 };
+            let takes = self.room_of(at >= na);
             if takes > room {
                 self.set.cut = true;
                 break;
@@ -328,7 +348,7 @@ struct New {
 impl App {
     /// «Дублювати канал»: a copy of each of the channels `keys` of document `ai`, one step of its history together.
     pub fn duplicate_channels(&mut self, ai: usize, keys: &[ChanKey]) {
-        let Some(keys) = self.docs.get(ai).map(|d| d.channels_of(keys)).filter(|k| !k.is_empty()) else { return };
+        let Some(keys) = self.docs.get(ai).filter(|d| d.can_duplicate(keys)).map(|d| d.channels_of(keys)) else { return };
         let lane = self.synced_lane(ai);
         let d = &mut self.docs[ai];
         d.ensure_name_raw();

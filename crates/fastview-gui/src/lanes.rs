@@ -3505,7 +3505,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     crate::popmenu::separator(ui);
     let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
     let count = doc.channels_of(&keys).len();
-    if menu_item(ui, &count_label("cmenu-duplicate", count), count > 0) {
+    if menu_item(ui, &count_label("cmenu-duplicate", count), doc.can_duplicate(&keys)) {
         pick(MenuCmd::Duplicate);
     }
     if menu_item(ui, &count_label("cmenu-delete", count), doc.can_delete(&keys)) {
