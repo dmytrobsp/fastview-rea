@@ -958,9 +958,9 @@ diag-visors = Visors
 diag-visors-record = Record's visors
 
 # The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
-# the tooltip's sentence. A drop-down's label ends with its choice («Angles from: IA»).
+# the tooltip's sentence. A drop-down's label ends with its choice («Angles: IA»).
 dw-channels-tip = What is shown; the list stays open while you tick
-dw-angle = Angles from
+dw-angle = Angles
 dw-angle-tip = Absolute angles, or the channel the angles are counted from
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = absolute
@@ -1016,7 +1016,7 @@ dw-values-polar-row = Z, φ – RMS value and angle
 dw-values-reim-row = R + jX – real and imaginary parts
 dw-between = Between visors
 dw-between-tip = Only the part of the trajectory between the visors
-dw-reset = Reset
+dw-reset = Reset zones
 dw-reset-tip = Show the reset characteristics too
 dw-plane-names-tip = The channels' names at visor { $visor }
 dw-pair-rx = Create an R / X pair…
