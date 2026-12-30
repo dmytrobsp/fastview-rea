@@ -2152,6 +2152,8 @@ pub use own_set::{OwnGrid, RecDiff};
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]
+mod own_set_tests;
+#[cfg(test)]
 mod view_state_tests;
 
 #[cfg(test)]
