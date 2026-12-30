@@ -591,9 +591,16 @@ impl Doc {
     fn apply_merge(&mut self, plan: MergePlan, merged: fvb_core::Oscillogram) -> Option<String> {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, .. } = plan;
         let d = self;
+        // The times of the record in the file, from the first merge on; an earlier pasted record puts samples in front.
+        let earlier = (-d.merge_offset).max(0.0);
+        let own = match &d.own_grid {
+            Some(g) => crate::setfile::OwnGrid { time: g.time.clone(), shift: g.shift + earlier, rate_r: g.rate_r },
+            None => crate::setfile::OwnGrid { time: d.osc.time.clone(), shift: earlier, rate_r: d.osc.rate_r },
+        };
+        d.own_grid = Some(std::sync::Arc::new(own));
         d.osc = merged;
         // Before the undo snapshot below, which holds the merged channels too.
-        d.rec_changed = true;
+        d.rec_diff = crate::setfile::RecDiff { added: d.rec_diff.added || !pend_a.is_empty() || !pend_d.is_empty(), retimed: true };
         // The formula channels present get the merged rate too.
         for c in d.computed.iter_mut().filter(|c| c.formula != PENDING) {
             c.own_rate = d.osc.sample_rate;
@@ -616,13 +623,14 @@ impl Doc {
             // Pasted at the block's end or before a formula channel: the
             // merged channel stays there, among the formula channels.
             v.merged_after = p.after.clone();
+            v.foreign = true;
             d.chans.push(v);
         }
         d.digital_visible.resize(d.osc.digital.len(), true);
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);
@@ -786,6 +794,8 @@ impl App {
         if rec.channels.is_empty() {
             return;
         }
+        let clean = !self.docs[ai].set.modified;
+        self.docs[ai].before_paste = clean.then(|| self.docs[ai].settings_print());
         self.snapshot_undo();
         let rev = self.docs[ai].osc.rev_year;
         let clip = clip_chans(&rec, rev);
@@ -862,6 +872,8 @@ impl App {
         // to their first entry; the method and the status text untouched.
         let ch1 = d.base_channels().first().copied();
         let ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
+        // The pasted channels are nowhere but in the document.
+        d.set.modified = true;
         let kept = self.merge.take().unwrap_or_default();
         self.merge = Some(MergeBar { ch1, ch2, ..kept });
     }

@@ -676,11 +676,11 @@ fn a_merge_redone_after_a_save_marks_the_document() {
     app.merge_records();
     app.undo();
     app.undo();
-    assert!(!app.docs[0].rec_changed && !app.docs[0].pending.is_empty(), "before the merge, still pasted");
+    assert!(!app.docs[0].rec_diff.any() && !app.docs[0].pending.is_empty(), "before the merge, still pasted");
     assert!(app.save_active());
     assert!(!app.docs[0].set.modified);
     app.redo();
-    assert!(app.docs[0].rec_changed && app.docs[0].set.modified, "no frame in between");
+    assert!(app.docs[0].rec_diff.any() && app.docs[0].set.modified, "no frame in between");
 }
 
 /// With the merge undone the record is the file's again: the plain save, which leaves the record's file alone. The first

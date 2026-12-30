@@ -346,7 +346,7 @@ pub struct ChanView {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name in its header (default plain).
     pub name_style: NameStyle,
-    /// A merge brought the channel in: it is not in the document's own record file ([`Doc::has_foreign`]).
+    /// A merge brought the channel in: it is not in the document's file ([`Doc::unlike_file`]).
     pub foreign: bool,
 }
 
@@ -456,6 +456,7 @@ impl ChanView {
             order: None,
             name_color: None,
             name_style: NameStyle::default(),
+            foreign: false,
         }
     }
 }
@@ -958,9 +959,9 @@ pub struct Doc {
     /// changed it (`Doc::record_in_place`). A save elsewhere does not update it; `None` once a save has written a
     /// merged record over that file, which is then a file as any other (#537).
     pub rec_path: Option<std::path::PathBuf>,
-    /// The record is not the one in `rec_path` any more: a merge changed its channels or its time grid (#537).
-    pub rec_changed: bool,
-    /// Then the times of the record as `rec_path` has it, to take the marks back to it ([`crate::setfile::OwnGrid`]).
+    /// How the record differs from the one in `rec_path` (#537, #574).
+    pub rec_diff: crate::setfile::RecDiff,
+    /// The times of the record in `rec_path` when the document's are others, to take the marks back to them.
     pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
     /// The settings as they were before the paste that is not merged yet, when nothing was to be saved then: its undo
     /// leaves the document unmodified again.
@@ -1194,7 +1195,7 @@ impl Doc {
             name,
             path: None,
             rec_path: None,
-            rec_changed: false,
+            rec_diff: Default::default(),
             own_grid: None,
             before_paste: None,
             main_cursor: 0,
@@ -1955,8 +1956,8 @@ impl UndoStep {
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
-    /// [`Doc::rec_changed`] of this record (#537), and [`Doc::own_grid`].
-    pub rec_changed: bool,
+    /// [`Doc::rec_diff`] of this record, and [`Doc::own_grid`].
+    pub rec_diff: crate::setfile::RecDiff,
     pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
@@ -1996,7 +1997,7 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, rec_changed, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             group_names, hdr, hdr_cp, hdr_pasted, axes,
             // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
             // the comment the user types (`Doc::type_record_comment`), which no step takes back.
@@ -2036,7 +2037,7 @@ impl DocSnapshot {
         } = d;
         DocSnapshot {
             osc: osc.clone(),
-            rec_changed: *rec_changed,
+            rec_diff: *rec_diff,
             own_grid: own_grid.clone(),
             chans: chans.clone(),
             computed: computed.clone(),
@@ -2063,12 +2064,12 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_changed, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
-        d.rec_changed = rec_changed;
+        d.rec_diff = rec_diff;
         d.own_grid = own_grid;
         d.chans = chans;
         d.computed = computed;
@@ -2125,7 +2126,7 @@ pub enum Command {
     Save,          // onto the document's file, else Save As
     /// «Зберегти як…».
     SaveAs,        // Ctrl+Shift+S
-    /// «Налаштування з файлу…».
+    /// «Завантажити набір параметрів…».
     LoadSettings,
     Print,         // Ctrl+P: the print dialog
     PrintPreview,  // the print preview
@@ -2606,7 +2607,7 @@ impl App {
     // ---------- command dispatch ----------
     /// A command chosen in a menu: one that opens a system file dialog
     /// waits for the next pass, so the menu is gone from the window behind
-    /// the dialog («Налаштування з файлу…» from the application menu, say).
+    /// the dialog («Завантажити набір параметрів…» from the application menu, say).
     pub fn dispatch_from_menu(&mut self, ctx: &egui::Context, cmd: Command) {
         if matches!(cmd, Command::Open | Command::SaveAs | Command::LoadSettings | Command::ExportCsv | Command::Archive | Command::OpenFvb | Command::ExportImage) {
             self.deferred.push((cmd, ctx.cumulative_pass_nr()));
@@ -2723,7 +2724,7 @@ impl App {
         // Nearly every command ends in the views' refresh, which sets the horizontal bar from
         // the first sample again (`lanes::hscroll_page`).
         // Copy (it returns before the refresh) and the commands that only
-        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Налаштування з файлу…», the exports)
+        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Завантажити набір параметрів…», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
         // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
         // commands (#258): each drops it where its handler reaches the views' refresh, which is
@@ -3689,7 +3690,7 @@ impl App {
                 let mut cur = Self::snapshot_of_doc(d);
                 cur.places = snap.places;
                 let before = d.chan_names();
-                d.set.modified |= d.rec_changed != snap.rec_changed;
+                d.set.modified |= d.rec_diff != snap.rec_diff;
                 cur.dropped = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);

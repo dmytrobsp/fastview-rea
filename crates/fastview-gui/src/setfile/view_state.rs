@@ -148,6 +148,23 @@ impl Doc {
         failed
     }
 
+    /// The visors in the settings' `view` for the record in the document's file: at its samples (`sample`), and none on a
+    /// channel it does not have.
+    pub(super) fn own_visors(&self, view: &mut SetNode, ours: &dyn Fn(&str) -> bool, sample: impl Fn(i32) -> i32) {
+        let Some(v) = view.children.get_mut(VISORS) else { return };
+        for n in 1..=3 {
+            let key = format!("Sample{n}");
+            v.set_int(&key, sample(v.get_int(&key, 0)));
+        }
+        for n in 1..=2 {
+            if !ours(&v.get_str(&format!("Channel{n}"), "")) {
+                for key in ["Channel", "Value", "Level"] {
+                    v.attrs.remove(&format!("{key}{n}"));
+                }
+            }
+        }
+    }
+
     fn read_groups(&mut self) {
         let keys: Vec<ChanKey> = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.computed.len()).map(ChanKey::Computed)).collect();
         self.dissolve_groups(&keys);

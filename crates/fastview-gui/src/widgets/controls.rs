@@ -639,7 +639,10 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     let g = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), font.clone(), Color32::BLACK));
     let n = buttons.len() as f32;
     let side = crate::dpi::img(32.0);
-    let (bw, bh, gap) = (s(75.0), s(23.0), s(10.0));
+    // Every button as wide as the longest text needs.
+    let text_w = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), dlg_font(), Color32::BLACK).size().x);
+    let bw = buttons.iter().map(|b| text_w(b) + s(20.0)).fold(s(75.0), f32::max).ceil();
+    let (bh, gap) = (s(23.0), s(10.0));
     let w = (s(61.0) + g.size().x + s(31.0)).max(s(15.0) + bw * n + gap * (n - 1.0) + s(15.0)).ceil();
     let white_h = (s(23.0) + side + s(23.0)).max(g.size().y + s(46.0)).ceil();
     let (client, _) = ui.allocate_exact_size(Vec2::new(w, white_h + s(42.0)), egui::Sense::hover());

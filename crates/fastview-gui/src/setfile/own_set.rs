@@ -1,0 +1,222 @@
+//! The settings of a document whose record is no longer the one in its file: what a `.set` beside that file can say about
+//! it (#574). A pasted or merged channel is not in the file, and a merge has given the document other times.
+
+use crate::app::{Computed, Doc};
+use crate::merge_ui::PENDING;
+use fvb_core::comtrade::{self, Encoding};
+use fvb_core::expr::{Channels, Expr, ExprError};
+use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
+use num_complex::Complex64;
+
+/// How the document's record differs from the one in its file ([`Doc::rec_path`]): what a parameter set cannot hold.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct RecDiff {
+    /// It has channels of other records.
+    pub added: bool,
+    /// Its samples are at other times: a merge has worked them out for a grid of its own.
+    pub retimed: bool,
+}
+
+impl RecDiff {
+    pub fn any(self) -> bool {
+        self != RecDiff::default()
+    }
+}
+
+/// The times of the record in the document's file, taken when the document's own ones changed first.
+#[derive(Debug)]
+pub struct OwnGrid {
+    /// As read, in seconds.
+    pub time: Vec<f64>,
+    /// How much later its first sample is than the document's, in seconds.
+    pub shift: f64,
+    /// Its sample rate as set then.
+    pub rate_r: f64,
+}
+
+impl OwnGrid {
+    /// The file's sample nearest to `t`, a time of the document from its first sample; outside the file's record the
+    /// nearest end and `false`.
+    fn sample_at(&self, t: f64) -> (usize, bool) {
+        let (Some(first), Some(last)) = (self.time.first(), self.time.last()) else { return (0, false) };
+        let t = t - self.shift + first;
+        let step = if self.time.len() > 1 { (last - first) / (self.time.len() - 1) as f64 } else { 0.0 };
+        let after = self.time.partition_point(|s| *s < t);
+        let at = match (after.checked_sub(1), self.time.get(after)) {
+            (Some(b), Some(s)) if t - self.time[b] <= s - t => b,
+            (Some(b), None) => b,
+            _ => after,
+        };
+        (at, t >= first - step / 2.0 && t <= last + step / 2.0)
+    }
+}
+
+/// Every name is a channel: only the names a formula uses are asked for.
+struct AnyChannel;
+
+impl Channels for AnyChannel {
+    fn resolve(&self, _name: &str) -> Option<usize> {
+        Some(0)
+    }
+    fn sample(&self, _ch: usize, _idx: usize) -> f64 {
+        0.0
+    }
+    fn phasor(&self, _ch: usize, _idx: usize) -> Complex64 {
+        Complex64::default()
+    }
+    fn rms(&self, _ch: usize, _idx: usize) -> f64 {
+        0.0
+    }
+    fn a0(&self, _ch: usize, _idx: usize) -> f64 {
+        0.0
+    }
+    fn fourie(&self, _ch: usize, _n: i32, _idx: usize) -> f64 {
+        0.0
+    }
+    fn fault(&self, _ch: usize, _idx: usize) -> f64 {
+        0.0
+    }
+    fn frequency(&self, _idx: usize) -> f64 {
+        0.0
+    }
+    fn warmup(&self) -> usize {
+        0
+    }
+}
+
+/// The settings section of the pasted lane `c`: its raw name's bytes read as 1251, as a file channel's («(вст.)» pasted
+/// in a record shown in 866 is saved as «(ўбв.)»).
+pub(super) fn pending_key(c: &Computed) -> String {
+    c.name_raw.as_ref().map_or_else(|| c.name.clone(), |r| comtrade::decode_bytes(&r.bytes, Encoding::Cp1251))
+}
+
+/// Attribute `attr` of `now` as it was in `was`.
+fn restore(now: &mut SetNode, was: Option<&SetNode>, attr: &str) {
+    match was.and_then(|s| s.attrs.get(attr)) {
+        Some(v) => now.set_str(attr, v),
+        None => {
+            now.attrs.remove(attr);
+        }
+    }
+}
+
+impl Doc {
+    /// How the document differs from the record in its file, pasted channels not merged yet included.
+    pub fn unlike_file(&self) -> RecDiff {
+        RecDiff { added: self.rec_diff.added || !self.pending.is_empty(), ..self.rec_diff }
+    }
+
+    /// The document's settings for the record in its file: without the channels of other records and what depends on
+    /// them, the marks at the file's samples.
+    pub(super) fn own_settings(&self) -> SetTree {
+        let was = &self.set.tree;
+        let mut t = was.clone();
+        self.store_settings(&mut t, false);
+        let (names, sections) = self.foreign_channels();
+        for key in &sections {
+            match was.section(key) {
+                // Of another channel of that name, before the paste.
+                Some(s) => *t.section_mut(key) = s.clone(),
+                None => {
+                    t.sections.remove(key);
+                }
+            }
+        }
+        let ours = |n: &str| !names.iter().any(|f| f == n);
+        let defs: Vec<_> = self.definition_pairs().into_iter().filter(|(n, _)| !sections.contains(n)).collect();
+        recset::write_calculated(t.section_mut("CalculatedChannels"), &defs);
+        let marks: Vec<CommentRec> = self.comments.iter().filter_map(|c| self.own_mark(self.comment_rec(c), &ours)).collect();
+        let c = t.section_mut("Comments");
+        recset::write_comments(c, &marks);
+        // The code page of the summary of two records, which is in no settings.
+        restore(c, was.section("Comments"), "Codepage");
+        for (chart, keys) in [("Diff Chart", recset::DIFF_KEYS), ("Circle Chart", recset::CIRCLE_KEYS)] {
+            let s = t.section_mut(chart);
+            let pairs: Vec<_> = recset::read_pairs(s, keys).into_iter().filter(|p| ours(&p.a) && ours(&p.b)).collect();
+            recset::write_pairs(s, keys, &pairs);
+        }
+        for (section, attr) in [("Vector Chart", "AngleChannelName"), ("Oscillogram", "FrequencyChannel")] {
+            let s = t.section_mut(section);
+            if !ours(&s.get_str(attr, "")) {
+                restore(s, was.section(section), attr);
+            }
+        }
+        if let Some(own) = &self.own_grid {
+            t.section_mut("Oscillogram").set_int("DiscretisationFrequensy", own.rate_r as i32);
+            // The frequency vectors have a value for each sample of the merged record.
+            for i in (0..self.osc.analog.len()).filter(|&i| !self.chans[i].foreign) {
+                let key = self.file_key(i);
+                restore(t.section_mut(&key), was.section(&key), "NetFreq");
+            }
+        }
+        let foreign_before = |k: usize| (0..k.min(self.osc.digital.len())).filter(|&i| self.dig(i).foreign).count();
+        let view = t.section_mut("View");
+        for a in view.children.get_mut(super::KEY_AXES).into_iter().flat_map(|n| n.children.values_mut()) {
+            a.set_int("Sample", self.own_sample(a.get_int("Sample", 0)).0);
+            if let Ok(before) = usize::try_from(a.get_int("Before", -1)) {
+                a.set_int("Before", (before - foreign_before(before)) as i32);
+            }
+        }
+        self.own_visors(view, &ours, |k| self.own_sample(k).0);
+        t
+    }
+
+    /// The shown names of the channels that are not in the file, those of the formula channels over them (also by way of
+    /// another formula) included, and the settings' sections of all of them.
+    fn foreign_channels(&self) -> (Vec<String>, Vec<String>) {
+        let na = self.osc.analog.len();
+        let id = |i: usize| if i < na { &self.osc.analog[i].id } else { &self.osc.digital[i - na].id };
+        let file = (0..na).filter(|&i| self.chans[i].foreign).chain((0..self.osc.digital.len()).filter(|&k| self.dig(k).foreign).map(|k| na + k));
+        let (mut names, mut sections): (Vec<String>, Vec<String>) = file.map(|i| (id(i).clone(), self.file_key(i))).unzip();
+        for c in self.computed.iter().filter(|c| c.formula == PENDING) {
+            names.push(c.name.clone());
+            sections.push(pending_key(c));
+        }
+        let defs = self.definition_pairs();
+        loop {
+            let found = names.len();
+            for (name, formula) in &defs {
+                if sections.contains(name) || !matches!(Expr::parse_channels_guarded(formula, &AnyChannel, name, &names), Err(ExprError::NotDefined { .. })) {
+                    continue;
+                }
+                sections.push(name.clone());
+                names.push(name.clone());
+                names.extend(self.computed.iter().filter(|c| c.key.as_ref() == Some(name)).map(|c| c.name.clone()));
+            }
+            if names.len() == found {
+                return (names, sections);
+            }
+        }
+    }
+
+    /// Sample `k` of the document as a sample of its file ([`OwnGrid::sample_at`]).
+    fn own_sample(&self, k: i32) -> (i32, bool) {
+        let Some(own) = &self.own_grid else { return (k, true) };
+        let at = usize::try_from(k).unwrap_or(0).min(self.osc.time.len().saturating_sub(1));
+        let t = self.osc.time.get(at).copied().unwrap_or(0.0) - self.osc.time.first().copied().unwrap_or(0.0);
+        let (k, inside) = own.sample_at(t);
+        (i32::try_from(k).unwrap_or(i32::MAX), inside)
+    }
+
+    /// The mark `m` on the file's record: one on a channel of another record, or wholly outside the file's time, is none;
+    /// one that sticks out ends with it.
+    fn own_mark(&self, mut m: CommentRec, ours: &dyn Fn(&str) -> bool) -> Option<CommentRec> {
+        let span = |from: &mut i32, to: &mut i32| {
+            let (a, b) = (self.own_sample(*from), self.own_sample(*to));
+            // Both ends outside, on one side.
+            let gone = !a.1 && !b.1 && a.0 == b.0;
+            (*from, *to) = (a.0, b.0);
+            !gone
+        };
+        let kept = match &mut m.kind {
+            CommentKindRec::Moment { position } => {
+                let (k, inside) = self.own_sample(*position);
+                *position = k;
+                inside
+            }
+            CommentKindRec::Level { channel, from, to, .. } => ours(channel) && span(from, to),
+            CommentKindRec::Area { channel_from, channel_to, from, to } => ours(channel_from) && ours(channel_to) && span(from, to),
+        };
+        kept.then_some(m)
+    }
+}

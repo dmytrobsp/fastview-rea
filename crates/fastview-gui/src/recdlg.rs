@@ -2671,7 +2671,7 @@ mod tests {
         assert!(app.dlg.names_offers.is_empty());
     }
 
-    /// #321: «Налаштування з файлу…» is a batch too: its box counts as the record's one.
+    /// #321: «Завантажити набір параметрів…» is a batch too: its box counts as the record's one.
     #[test]
     fn loading_settings_shows_the_bad_name_box_once() {
         let mut app = mojibake_app();
