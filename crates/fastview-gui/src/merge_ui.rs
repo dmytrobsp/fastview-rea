@@ -527,7 +527,7 @@ impl Doc {
 
     /// Why «Об’єднати» is refused: the merged record would not fit into memory ([`merge::MERGE_LIMIT_BYTES`]).
     /// Asked before anything of the merge is allocated: running out of memory ends the program (#527).
-    fn merge_refusal(&self) -> Option<String> {
+    pub(crate) fn merge_refusal(&self) -> Option<String> {
         // With nothing pasted «Об’єднати» is never refused.
         if !has_pending_paste(self) {
             return None;

@@ -1127,9 +1127,6 @@ pub struct Doc {
     /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
     /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark (#519).
     pub hdr_saved: Option<Vec<u8>>,
-    /// The summaries of pastes the saves wrote to `.hdr` files, each once: the only texts a save may take back from the
-    /// disk (#519), never a comment the record came with.
-    pub hdr_summaries: Vec<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1263,7 +1260,6 @@ impl Doc {
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
             hdr_saved: None,
-            hdr_summaries: Vec::new(),
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -2081,7 +2077,7 @@ impl DocSnapshot {
             // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
             merge_offset: _,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _, hdr_summaries: _, before_paste: _,
+            hdr_saved: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
@@ -2128,7 +2124,7 @@ impl DocSnapshot {
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
     /// taken `dropped` and `carried` out before.
-    fn put(self, d: &mut Doc) {
+    pub(crate) fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, rec_diff, own_grid, gone, front, carried: _, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
@@ -6020,40 +6016,6 @@ mod undo_gap_tests {
         }
     }
 
-    /// #519: a save between the paste and its undo wrote the summary and its code page; after the undo the next save
-    /// writes the record's own again, and a record that had no comment has no `.hdr` left with the summary.
-    #[test]
-    fn a_paste_saved_and_undone_leaves_no_summary_behind() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), own.as_deref());
-            let before = comment(&app);
-            let unpasted = saved(&mut app, dir.path());
-            paste(&mut app, A0, A1);
-            let pasted = saved(&mut app, dir.path());
-            assert!(pasted.0.is_some() && pasted.0 != own && pasted.1.as_deref() == Some("1"), "{tag}");
-            let print = doc(&app).settings_print();
-            app.undo();
-            assert_eq!(comment(&app), before, "{tag}");
-            app.redo();
-            assert_eq!(doc(&app).settings_print(), print, "{tag}: the redo is the saved state");
-            app.undo();
-            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
-        }
-    }
-
-    /// #519: the save removes only the summary it wrote itself: a `.hdr` changed since then stays.
-    #[test]
-    fn a_comment_file_changed_by_another_hand_is_not_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        std::fs::write(dir.path().join("rec.hdr"), "a note of the user's").unwrap();
-        app.undo();
-        assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(b"a note of the user's".as_slice()));
-    }
-
     /// #519: two pastes, each merged: the merge's own undo point keeps the comment of its paste, each paste's undo gives
     /// back the comment from before it, and the redos bring the summaries in order.
     #[test]
@@ -6103,10 +6065,11 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
     }
 
-    /// #519: a paste saved and undone leaves the summary in the file, so closing asks, whatever the record's own comment
-    /// is; the save clears the mark. A paste undone without a save changed nothing: closing does not ask.
+    /// #519: a paste undone without a save changed nothing: closing does not ask. One saved is in the file with its summary,
+    /// whatever the record's own comment was, and there is no way back over the save (#574); the record it was pasted into
+    /// keeps its comment.
     #[test]
-    fn closing_asks_after_a_saved_paste_is_undone() {
+    fn closing_asks_while_a_paste_is_not_saved() {
         for (tag, own) in comments() {
             let dir = tempfile::tempdir().unwrap();
             let mut app = opened(dir.path(), own.as_deref());
@@ -6118,97 +6081,13 @@ mod undo_gap_tests {
             paste(&mut app, A0, A1);
             saved(&mut app, dir.path());
             assert!(!close_asks(&mut app), "{tag}: saved");
-            app.undo();
-            assert!(close_asks(&mut app), "{tag}: the file holds the summary, the record does not");
-            app.request_close(0);
-            assert!(app.setfile.prompt.is_some() && app.docs.len() == 1, "{tag}: the question");
-            app.setfile.prompt = None;
-            saved(&mut app, dir.path());
-            assert!(!close_asks(&mut app), "{tag}: saved without the paste");
+            assert!(doc(&app).undo.is_empty() && doc(&app).pending.is_empty(), "{tag}");
+            let summary = doc(&app).hdr_text();
+            for name in ["rec.cfg", "rec_2.cfg"] {
+                app.save_doc_to(0, &dir.path().join(name)).unwrap();
+                assert_eq!(comment_of_file(dir.path(), name), summary, "{tag} {name}");
+            }
         }
-    }
-
-    /// #519: the second of two pastes undone after a save: the file holds its summary, the record the first one's.
-    #[test]
-    fn closing_asks_after_the_second_paste_is_undone() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        app.merge_records();
-        // The merged record written over the file it came from, as the user may choose: Save goes there again (#537).
-        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
-        let first = doc(&app).hdr_file_bytes();
-        paste(&mut app, A2, A1);
-        assert_ne!(saved(&mut app, dir.path()).0, first);
-        assert!(!close_asks(&mut app));
-        app.undo();
-        assert!(close_asks(&mut app));
-        assert_eq!(saved(&mut app, dir.path()).0, first);
-        assert!(!close_asks(&mut app));
-    }
-
-    /// #519: the same for a record saved as `.cff`, whose comment is a section of the file.
-    #[test]
-    fn a_paste_saved_as_cff_and_undone_is_asked_about() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), own.as_deref());
-            app.active_doc_mut().unwrap().osc.rev_year = 2013;
-            let text = doc(&app).hdr_text();
-            let cff = dir.path().join("rec.cff");
-            paste(&mut app, A0, A1);
-            app.save_doc_to(0, &cff).unwrap();
-            assert!(!close_asks(&mut app), "{tag}: saved");
-            app.undo();
-            assert!(close_asks(&mut app), "{tag}: undone");
-            app.save_doc_to(0, &cff).unwrap();
-            assert!(!close_asks(&mut app), "{tag}: saved again");
-            app.close_doc_now(0);
-            open(&mut app, &cff);
-            assert_eq!(doc(&app).hdr_text(), text, "{tag}: opened again");
-        }
-    }
-
-    /// #519: the summary goes by its bytes, not by how the file was named: saved elsewhere and back, and (where the
-    /// file system ignores case) under another spelling.
-    #[test]
-    fn the_summary_goes_however_the_file_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
-        app.undo();
-        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
-        assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
-        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
-        assert!(!dir.path().join("other.hdr").exists(), "a save in between forgets nothing");
-
-        // Two pastes, each summary saved under its own name.
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        app.merge_records();
-        app.save_doc_to(0, &dir.path().join("one.cfg")).unwrap();
-        paste(&mut app, A0, A1);
-        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
-        let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
-        assert_ne!(read("one.hdr"), read("two.hdr"));
-        // The merged record saved is the file's: the undo goes back to it, and its comment is the first summary.
-        while !doc(&app).undo.is_empty() {
-            app.undo();
-        }
-        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
-        assert_eq!(read("one.hdr"), read("two.hdr"), "the second summary gone");
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        app.undo();
-        let one_file = dir.path().join("REC.HDR").exists();
-        app.save_doc_to(0, &dir.path().join("REC.cfg")).unwrap();
-        assert_eq!(dir.path().join("rec.hdr").exists(), !one_file, "another spelling of the same file");
     }
 
     /// #519: a save takes back only a summary it wrote. The comment the record came with stays on the disk, whatever
@@ -6505,52 +6384,17 @@ mod undo_gap_tests {
         doc(&app).hdr_text()
     }
 
-    /// #522: a paste saved as `.cfg`, undone and saved as `.cff` beside it: the `.cff` opens with the record's own
-    /// comment, not with the summary still in the `.hdr`. The files of the `.cfg` saved before stay as they were.
-    #[test]
-    fn a_cff_beside_a_leftover_summary_has_the_records_own_comment() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), own.as_deref());
-            app.active_doc_mut().unwrap().osc.rev_year = 2013;
-            let text = doc(&app).hdr_text();
-            paste(&mut app, A0, A1);
-            let summary = doc(&app).hdr_file_bytes().unwrap();
-            save_as(&mut app, dir.path(), "out.cfg");
-            app.undo();
-            assert!(!doc(&app).hdr_pasted && close_asks(&mut app), "{tag}: undone");
-            save_as(&mut app, dir.path(), "out.cff");
-            assert_eq!(comment_of_file(dir.path(), "out.cff"), text, "{tag}");
-            assert_eq!(std::fs::read(dir.path().join("out.hdr")).unwrap(), summary, "{tag}: the .cfg keeps its comment");
-            // The paste done again is in the next save, and its undo out of the one after.
-            app.redo();
-            save_as(&mut app, dir.path(), "out.cff");
-            assert_ne!(comment_of_file(dir.path(), "out.cff"), text, "{tag}: the summary");
-            app.undo();
-            save_as(&mut app, dir.path(), "out.cff");
-            assert_eq!(comment_of_file(dir.path(), "out.cff"), text, "{tag}: again");
-        }
-    }
-
     /// #522: a `.hdr` the document did not write is neither changed nor hidden by a `.cff` saved beside it.
     #[test]
     fn a_cff_leaves_a_comment_file_of_another_hand() {
-        for changed in [false, true] {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), None);
-            app.active_doc_mut().unwrap().osc.rev_year = 2013;
-            let hdr = dir.path().join("out.hdr");
-            if changed {
-                // The summary written, then changed by the user.
-                paste(&mut app, A0, A1);
-                save_as(&mut app, dir.path(), "out.cfg");
-                app.undo();
-            }
-            std::fs::write(&hdr, "a note of the user's").unwrap();
-            save_as(&mut app, dir.path(), "out.cff");
-            assert_eq!(std::fs::read(&hdr).unwrap(), b"a note of the user's", "{changed}");
-            assert_eq!(comment_of_file(dir.path(), "out.cff"), "a note of the user's", "{changed}");
-        }
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        app.active_doc_mut().unwrap().osc.rev_year = 2013;
+        let hdr = dir.path().join("out.hdr");
+        std::fs::write(&hdr, "a note of the user's").unwrap();
+        save_as(&mut app, dir.path(), "out.cff");
+        assert_eq!(std::fs::read(&hdr).unwrap(), b"a note of the user's");
+        assert_eq!(comment_of_file(dir.path(), "out.cff"), "a note of the user's");
     }
 
     /// A 2013 record `rec.cff` in `dir` with the comment section `section`, and `hdr` as the file beside it.
@@ -6569,87 +6413,22 @@ mod undo_gap_tests {
         app
     }
 
-    /// #522: a record opened from a `.cff` without a comment section, a paste saved as `.cfg` beside it and undone: the
-    /// save onto the `.cff`, which is not rewritten, gives the `.hdr` it reads its comment from back as it was.
+    /// #522: a `.cff` that is not rewritten leaves the `.hdr` beside it alone; one written with a paste has the summary in it.
     #[test]
-    fn a_save_onto_the_records_own_cff_takes_the_summary_back() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened_cff(dir.path(), None, own.as_deref());
-            let bytes = std::fs::read(dir.path().join("rec.cff")).unwrap();
-            let text = doc(&app).hdr_text();
-            paste(&mut app, A0, A1);
-            save_as(&mut app, dir.path(), "rec.cfg");
-            assert_ne!(std::fs::read(dir.path().join("rec.hdr")).ok(), own, "{tag}: the summary");
-            app.undo();
-            assert!(close_asks(&mut app), "{tag}: undone");
-            save_as(&mut app, dir.path(), "rec.cff");
-            assert_eq!(std::fs::read(dir.path().join("rec.cff")).unwrap(), bytes, "{tag}: not rewritten");
-            assert_eq!(std::fs::read(dir.path().join("rec.hdr")).ok(), own, "{tag}");
-            assert_eq!(comment_of_file(dir.path(), "rec.cff"), text, "{tag}: opened again");
-            // The disk holds the record's comment: the undo of another step asks nothing.
-            bold(&mut app, A0);
-            save_as(&mut app, dir.path(), "rec.cff");
-            app.active_doc_mut().unwrap().set.modified = false;
-            app.undo();
-            assert!(!doc(&app).set.modified, "{tag}: the comment is the saved one");
-        }
-    }
-
-    /// #522: the second of two pastes undone: the record's own `.cff` gets the first one's summary. The first is merged, so the save the user sends onto that `.cff` writes it whole, the comment in it
-    /// (#537); the `.hdr` stays the `.cfg`'s.
-    #[test]
-    fn a_save_onto_the_records_own_cff_follows_each_paste() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened_cff(dir.path(), None, None);
-        paste(&mut app, A0, A1);
-        app.merge_records();
-        let first = doc(&app).hdr_text();
-        paste(&mut app, A2, A1);
-        save_as(&mut app, dir.path(), "rec.cfg");
-        let second = std::fs::read(dir.path().join("rec.hdr")).unwrap();
-        app.undo();
-        save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(comment_of_file(dir.path(), "rec.cff"), first, "the second undone");
-        assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), second, "the .cfg keeps its comment");
-    }
-
-    /// #522: the same with a `.hdr` that changed since the document wrote it, and for a `.cff` with a comment section,
-    /// which does not read the `.hdr`: the file stays.
-    #[test]
-    fn a_save_onto_the_records_own_cff_leaves_the_other_comment_files() {
+    fn a_save_onto_the_records_own_cff_leaves_the_comment_files() {
         let note = b"a note of the user's".as_slice();
-        for own in [None, Some(note)] {
+        for (section, hdr) in [(None, None), (None, Some(note)), (Some("of the section"), Some(note))] {
             let dir = tempfile::tempdir().unwrap();
-            let mut app = opened_cff(dir.path(), None, own);
+            let mut app = opened_cff(dir.path(), section, hdr);
+            let on_disk = || std::fs::read(dir.path().join("rec.hdr")).ok();
             save_as(&mut app, dir.path(), "rec.cff");
-            assert_eq!(std::fs::read(dir.path().join("rec.hdr")).ok().as_deref(), own, "never written");
+            assert_eq!(on_disk().as_deref(), hdr, "never written");
             paste(&mut app, A0, A1);
-            save_as(&mut app, dir.path(), "rec.cfg");
-            std::fs::write(dir.path().join("rec.hdr"), "changed since").unwrap();
-            app.undo();
+            let summary = doc(&app).hdr_text();
             save_as(&mut app, dir.path(), "rec.cff");
-            assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"changed since");
+            assert_eq!(on_disk().as_deref(), hdr, "nor now");
+            assert_eq!(comment_of_file(dir.path(), "rec.cff"), summary);
         }
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened_cff(dir.path(), Some("of the section"), None);
-        paste(&mut app, A0, A1);
-        save_as(&mut app, dir.path(), "rec.cfg");
-        let summary = std::fs::read(dir.path().join("rec.hdr")).unwrap();
-        app.undo();
-        save_as(&mut app, dir.path(), "rec.cff");
-        assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), summary, "the .cfg's comment");
-        assert_eq!(comment_of_file(dir.path(), "rec.cff"), "of the section");
-        // The section is the comment the record has again: the undo of another step asks nothing.
-        bold(&mut app, A0);
-        app.active_doc_mut().unwrap().set.modified = false;
-        app.undo();
-        assert!(!doc(&app).set.modified);
-        // A summary is not written into the file: with the paste undone the comment is the file's still.
-        paste(&mut app, A0, A1);
-        save_as(&mut app, dir.path(), "rec.cff");
-        app.undo();
-        assert!(!doc(&app).set.modified);
     }
 
     /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.

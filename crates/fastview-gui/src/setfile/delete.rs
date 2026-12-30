@@ -100,13 +100,17 @@ impl DeleteStep {
         }
     }
 
-    /// The combined lanes it puts back know their members by the names `new_of` gives.
-    pub(super) fn rename_members(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>) {
-        for m in self.removed.iter_mut().flat_map(|r| &mut r.groups).flat_map(|g| &mut g.1) {
+    /// The document is a new record's file now, where channels have other names ([`Doc::names_are_the_files`]): the
+    /// combined lanes the step puts back know their members by the ones `new_of` gives, a pasted lane has its name in the
+    /// code page `page` when that is another one. What else names a channel here goes by the name it is shown by, which stays.
+    pub(super) fn follow_names(&mut self, new_of: &dyn Fn(&[u8]) -> Option<Vec<u8>>, page: Option<Encoding>) {
+        let Some(r) = &mut self.removed else { return };
+        for m in r.groups.iter_mut().flat_map(|g| &mut g.1) {
             if let Some(new) = new_of(m) {
                 *m = new;
             }
         }
+        r.computed.iter_mut().for_each(|c| c.1.name_in(page));
     }
 }
 

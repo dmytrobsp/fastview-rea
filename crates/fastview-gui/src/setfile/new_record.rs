@@ -2,7 +2,7 @@
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
 use super::complex::{self, ComplexAs};
-use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
+use crate::app::{App, ChanKey, ChanView, Doc, DocSnapshot, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
@@ -149,6 +149,15 @@ fn rename_values(n: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
         }
     }
     n.children.values_mut().for_each(|c| rename_values(c, new_of));
+}
+
+impl crate::app::Computed {
+    /// A pasted lane's name goes to the code page `page`, when the record's names have.
+    pub(super) fn name_in(&mut self, page: Option<Encoding>) {
+        if let (Some(r), Some(page)) = (&mut self.name_raw, page) {
+            r.bytes = comtrade::encode_text(&r.seen, page);
+        }
+    }
 }
 
 impl Doc {
@@ -467,7 +476,8 @@ impl Doc {
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
         self.name_raw.clone_from(&new.name_raw);
-        if self.codepage != new.codepage {
+        let page = (self.codepage != new.codepage).then_some(new.codepage);
+        if page.is_some() {
             (self.codepage, self.cp_raw) = (new.codepage, None);
         }
         let keys: Vec<(String, String, bool)> = new.keys.iter().map(|(a, b)| (a.clone(), b.clone(), false)).collect();
@@ -491,7 +501,7 @@ impl Doc {
                     &mut s.record
                 }
                 UndoStep::Delete(s) => {
-                    s.rename_members(&new_member);
+                    s.follow_names(&new_member, page);
                     continue;
                 }
                 UndoStep::View(_) => continue,
@@ -500,6 +510,7 @@ impl Doc {
                 continue;
             }
             r.keys.clone_from(&new.set_keys);
+            r.computed.iter_mut().for_each(|c| c.name_in(page));
             member(&mut r.group_names);
             let ids = r.osc.analog.iter().map(|c| &c.id).chain(r.osc.digital.iter().map(|c| &c.id));
             if r.name_raw.len() == new.name_raw.len() {
@@ -555,6 +566,81 @@ fn moved_comment(c: &Comment, to: &dyn Fn(ChanKey) -> ChanKey, times: &dyn Fn(Ch
 /// The diagrams with their sections in the settings.
 const CHARTS: [(Pane, &str); 4] = [(Pane::Circle, "Circle Chart"), (Pane::Differential, "Diff Chart"), (Pane::Vector, "Vector Chart"), (Pane::Frequency, "Frequency Chart")];
 
+/// A document set aside before its pasted channels go into its record for a save, to be as it was when that fails.
+pub(super) struct SetAside {
+    record: DocSnapshot,
+    history: [Vec<UndoStep>; 2],
+    cursors: [usize; 3],
+    visors: [crate::timeaxis::VisorPlace; 3],
+    hviz: [HVizir; 2],
+    comments: Vec<Comment>,
+    first: usize,
+    xscale: Option<f64>,
+    sel_anchor: Option<ChanKey>,
+    offset: f64,
+    set: super::DocSet,
+    hdr_saved: Option<Vec<u8>>,
+    roles: ([Option<usize>; 3], [Option<usize>; 3]),
+}
+
+impl Doc {
+    pub(super) fn set_aside(&mut self) -> SetAside {
+        SetAside {
+            record: App::snapshot_of_doc(self),
+            history: [std::mem::take(&mut self.undo), std::mem::take(&mut self.redo)],
+            cursors: [self.main_cursor, self.aux_cursor, self.v3_cursor],
+            visors: self.visor_last,
+            hviz: self.hviz,
+            comments: self.comments.clone(),
+            first: self.first,
+            xscale: self.xscale,
+            sel_anchor: self.sel_anchor,
+            offset: self.merge_offset,
+            set: self.set.clone(),
+            hdr_saved: self.hdr_saved.clone(),
+            roles: (self.analysis.u_abc, self.analysis.i_abc),
+        }
+    }
+
+    /// The pasted channels go into the record as «Об'єднати» puts them; the document as it was before, for a save that
+    /// fails. A formula channel that cannot be evaluated any more (what it names has another name now) goes to the record's
+    /// new times with the values it has. Refused, the document is as it was.
+    pub(super) fn put_pasted_in(&mut self) -> Result<SetAside, String> {
+        let before = self.set_aside();
+        if let Err(why) = self.merge_pending() {
+            self.put_back(before);
+            return Err(why);
+        }
+        let n = self.osc.time.len();
+        let stale: Vec<u64> = self.computed.iter().filter(|c| c.raw.len() != n).map(|c| c.seq).collect();
+        if stale.is_empty() {
+            return Ok(before);
+        }
+        self.put_back(before);
+        let before = self.set_aside();
+        self.computed.iter_mut().filter(|c| stale.contains(&c.seq)).for_each(|c| c.kept = true);
+        match self.merge_pending() {
+            Ok(_) => Ok(before),
+            Err(why) => {
+                self.put_back(before);
+                Err(why)
+            }
+        }
+    }
+
+    pub(super) fn put_back(&mut self, was: SetAside) {
+        was.record.put(self);
+        [self.undo, self.redo] = was.history;
+        [self.main_cursor, self.aux_cursor, self.v3_cursor] = was.cursors;
+        (self.visor_last, self.hviz, self.comments, self.first) = (was.visors, was.hviz, was.comments, was.first);
+        (self.xscale, self.sel_anchor, self.merge_offset) = (was.xscale, was.sel_anchor, was.offset);
+        (self.set, self.hdr_saved) = (was.set, was.hdr_saved);
+        (self.analysis.u_abc, self.analysis.i_abc) = was.roles;
+        self.recompute_signals();
+        self.refresh_pending();
+    }
+}
+
 impl App {
     /// The sections of the diagrams that say nothing about document `di`: a diagram that is not open (its pane is nowhere:
     /// not behind another tab either, nor hidden at the edge), or that no channel and no pair of it is on.
@@ -600,7 +686,6 @@ impl App {
         (d.first, d.hscroll_pos, d.xscale, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.vscroll, was.vbar_pos);
         (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
         d.visor_last = was.visor_last;
-        d.hdr_summaries.clone_from(&was.hdr_summaries);
         d.selection = was.selection.iter().filter(|k| k.is_channel()).map(|&k| new.key(k)).collect();
         d.sel_anchor = was.sel_anchor.filter(|k| k.is_channel()).map(|k| new.key(k));
         // The channels' roles, which the file does not have.
