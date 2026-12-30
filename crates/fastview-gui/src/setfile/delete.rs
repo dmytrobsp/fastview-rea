@@ -71,6 +71,8 @@ struct Removed {
     comment: Option<RecordComment>,
     offset: f64,
     diagrams: Vec<DiagramLoss>,
+    /// The merge bar's first channel, when it was one of them.
+    synced: Option<Chan>,
 }
 
 /// What a diagram, known by its [`crate::diaginst::DiagramInst::uid`], had of the deleted channels.
@@ -490,6 +492,7 @@ impl Doc {
             comment,
             offset,
             diagrams: Vec::new(),
+            synced: None,
         }
     }
 
@@ -763,17 +766,17 @@ impl App {
             dead.append(&mut over.chans);
         }
         let mut removed = d.take_channels(&dead, &over.chans, &over.rows);
-        removed.diagrams = self.take_from_diagrams(ai, &dead, &removed.computed);
+        (removed.diagrams, removed.synced) = self.take_from_diagrams(ai, &dead, &removed.computed);
         self.rebuilt(ai);
         DeleteStep { chans, dependents, grid: self.docs[ai].own_grid.clone(), removed: Some(Box::new(removed)) }
     }
 
     fn undo_deletion(&mut self, ai: usize, mut r: Removed) {
         self.drop_view_edits();
-        let (diagrams, names) = (std::mem::take(&mut r.diagrams), r.names.clone());
+        let (diagrams, synced, names) = (std::mem::take(&mut r.diagrams), r.synced, r.names.clone());
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let formulas = self.docs[ai].put_channels_back(r);
-        self.give_to_diagrams(ai, diagrams, &names, &shift, &formulas);
+        self.give_to_diagrams(ai, (diagrams, synced), &names, &shift, &formulas);
         self.rebuilt(ai);
     }
 
@@ -793,16 +796,18 @@ impl App {
         }
     }
 
-    /// The diagrams let go of the channels `dead`, which document `ai` has not any more; `computed`: the
+    /// The diagrams and the merge bar let go of the channels `dead`, which document `ai` has not any more; `computed`: the
     /// computed ones of them, by the places they had.
-    fn take_from_diagrams(&mut self, ai: usize, dead: &BTreeSet<ChanKey>, computed: &[(usize, Computed)]) -> Vec<DiagramLoss> {
+    fn take_from_diagrams(&mut self, ai: usize, dead: &BTreeSet<ChanKey>, computed: &[(usize, Computed)]) -> (Vec<DiagramLoss>, Option<Chan>) {
         let (d, active) = (&self.docs[ai], self.active == Some(ai));
         let (serial, names) = (d.serial, d.chan_names());
         let chan = |k: ChanKey| match k {
             ChanKey::Computed(j) => computed.iter().find(|c| c.0 == j).map(|c| Chan::Computed(c.1.seq)),
             k => Some(Chan::Record(k)),
         };
+        let mut synced = None;
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
+            synced = bar.ch1.filter(|k| dead.contains(k)).and_then(chan);
             bar.ch1 = bar.ch1.and_then(|k| after(dead, k));
             bar.ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
         }
@@ -826,12 +831,12 @@ impl App {
             }
             out.push(loss);
         }
-        out
+        (out, synced)
     }
 
-    /// The diagrams get back what [`App::take_from_diagrams`] took, the channels in again at `analog` and
+    /// The diagrams and the merge bar get back what [`App::take_from_diagrams`] took, the channels in again at `analog` and
     /// `computed`; `names`: what they were called.
-    fn give_to_diagrams(&mut self, ai: usize, lost: Vec<DiagramLoss>, names: &[(String, Chan)], analog: &[usize], computed: &[usize]) {
+    fn give_to_diagrams(&mut self, ai: usize, (lost, synced): (Vec<DiagramLoss>, Option<Chan>), names: &[(String, Chan)], analog: &[usize], computed: &[usize]) {
         let (d, active) = (&self.docs[ai], self.active == Some(ai));
         let back = |k: ChanKey| match k {
             ChanKey::Analog(i) => ChanKey::Analog(before(analog, i)),
@@ -839,7 +844,8 @@ impl App {
             k => k,
         };
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
-            bar.ch1 = bar.ch1.map(back);
+            bar.ch1 = bar.ch1.map(back).or(synced.and_then(|c| d.key_of_chan(c)));
+            bar.ch2 = bar.ch2.or(d.pending.iter().position(|p| p.pasted.channel.is_ok()));
         }
         for c in self.insts.values_mut().filter_map(|i| i.chosen.as_mut()).filter(|c| c.at.0 == d.serial) {
             c.at.1 = back(c.at.1);

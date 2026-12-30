@@ -951,3 +951,68 @@ fn a_name_taken_since() {
     app.redo();
     assert_eq!(names(&app.docs[0])[5..], ["X", "D0", "D1", "D2", "D3"].map(String::from));
 }
+
+/// What a merge gives a channel for each of its samples is not in the settings of a file's channel that is deleted after it.
+#[test]
+fn a_channel_deleted_after_a_merge_has_the_files_settings() {
+    let (mut app, dir) = opened();
+    paste(&mut app, dir.path());
+    app.merge_records();
+    assert_eq!(app.docs[0].osc.analog[1].own_freq.len(), 495);
+    delete(&mut app, &["Ub"], true);
+    assert!(app.docs[0].set.tree.section("Ub").is_some_and(|s| !s.attrs.contains_key("NetFreq")));
+    // The channels of the other record deleted, the record differs by its times, and by the one that is missing.
+    assert!(app.docs[0].rec_diff.added);
+    delete(&mut app, &["Ua (вст.)", "D0 (вст.)"], true);
+    let diff = app.docs[0].rec_diff;
+    assert!(!diff.added && diff.retimed && diff.deleted);
+}
+
+/// What the view and the diagrams know a channel by: an edit on a lane ends, the chart chosen on the frequency diagram and
+/// the channels of the merge bar go along, one of equal names by its place among them.
+#[test]
+fn places_in_the_view_follow() {
+    let (mut app, dir) = opened();
+    let chosen = |app: &App| app.insts[PaneId::FREQUENCY].chosen.as_ref().map(|c| (c.name.clone(), c.nth, c.at.1));
+    let serial = app.docs[0].serial;
+    app.docs[0].osc.analog[2].id = "Ub".into();
+    app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { name: "Ub".into(), nth: 1, at: (serial, Analog(2)) });
+    app.drags.rename_edit = Some((2, "typed".into()));
+    app.drags.level_edit = Some((0, "1".into()));
+    app.delete_channels(0, &[Analog(1)], true);
+    assert!(app.drags.rename_edit.is_none() && app.drags.level_edit.is_none());
+    assert_eq!(chosen(&app), Some(("Ub".into(), 0, Analog(1))));
+    app.drags.rename_edit = Some((2, "typed".into()));
+    app.undo();
+    assert!(app.drags.rename_edit.is_none());
+    assert_eq!(chosen(&app), Some(("Ub".into(), 1, Analog(2))));
+    app.delete_channels(0, &[Analog(2)], true);
+    assert_eq!(chosen(&app), None);
+    app.undo();
+    assert_eq!(chosen(&app), Some(("Ub".into(), 1, Analog(2))));
+
+    app.docs[0].osc.analog[2].id = "Uc".into();
+    paste(&mut app, dir.path());
+    let bar = |app: &App| app.merge.as_ref().map(|b| (b.ch1, b.ch2));
+    app.merge.as_mut().unwrap().ch1 = Some(Analog(2));
+    assert_eq!(bar(&app), Some((Some(Analog(2)), Some(0))));
+    delete(&mut app, &["Ub"], true);
+    assert_eq!(bar(&app), Some((Some(Analog(1)), Some(0))));
+    delete(&mut app, &["Uc", "Ua (вст.)"], true);
+    assert_eq!(bar(&app), Some((None, None)));
+    app.undo();
+    app.undo();
+    assert_eq!(bar(&app).map(|b| b.1), Some(Some(0)));
+}
+
+/// How a kept channel's limits count from its values goes through a merge with it.
+#[test]
+fn a_kept_channels_limits_go_through_a_merge() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into())]).unwrap();
+    delete(&mut app, &["Ub"], false);
+    app.docs[0].computed[0].raw_k = Some(4.0);
+    assert!(app.docs[0].set_shown_window(Computed(0), -8.0, 8.0));
+    app.merge_records();
+    assert_eq!((app.docs[0].computed[0].raw_k, app.docs[0].shown_window(Computed(0))), (Some(4.0), Some((-8.0, 8.0))));
+}
