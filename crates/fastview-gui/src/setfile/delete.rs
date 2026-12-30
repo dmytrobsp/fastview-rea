@@ -666,11 +666,14 @@ impl Doc {
                 a.place = place;
             }
         }
+        // The channels deleted before may be read in another code page by now, too.
+        let renamed = self.reread_gone(&mut r.gone);
         for j in 0..self.computed.len() {
-            let kept = r.kept.contains(&self.computed[j].seq);
-            if kept || (computed.contains(&j) && super::is_formula(&self.computed[j])) {
-                let formula = self.formula_now(&r.names, &self.computed[j].formula);
-                (self.computed[j].kept, self.computed[j].formula) = (false, formula);
+            let again = r.kept.contains(&self.computed[j].seq);
+            if again || (computed.contains(&j) && self.computed[j].formula != PENDING) {
+                let formula = super::own_set::rename_gone(&self.formula_now(&r.names, &self.computed[j].formula), &renamed);
+                self.computed[j].formula = formula;
+                self.computed[j].kept &= !again;
             }
         }
         let rows = r.rows.into_iter().map(|(at, (n, f))| (at, (n, self.formula_now(&r.names, &f)))).collect();

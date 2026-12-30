@@ -906,6 +906,34 @@ fn names_read_in_another_code_page_meanwhile() {
     }
 }
 
+/// So for a channel that had only its values when it was deleted itself, and for a row of the formula editor.
+#[test]
+fn formulas_not_in_use_are_read_in_another_code_page_too() {
+    let (mut app, _dir) = cyrillic();
+    app.append_computed(&[("X".into(), "\"Шб\"*2".into())]).unwrap();
+    app.docs[0].undo.clear();
+    delete(&mut app, &["Шб"], false);
+    delete(&mut app, &["X"], true);
+    app.docs[0].loose_defs = vec![("R".into(), "\"Шв\"+1".into())];
+    delete(&mut app, &["Шв"], true);
+    assert!(app.docs[0].loose_defs.is_empty());
+    app.apply_codepage(0, Encoding::Cp866);
+    app.undo();
+    let third = names(&app.docs[0])[1].clone();
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), format!("\"{third}\"+1"))]);
+    app.undo();
+    let kept = app.docs[0].computed[0].clone();
+    app.undo();
+    let second = names(&app.docs[0])[1].clone();
+    assert!(second != "Шб" && third != "Шв");
+    assert_eq!((kept.kept, kept.formula), (true, format!("\"{second}\"*2")));
+    app.docs[0].chans[1].invert = true;
+    app.recompute_doc(0);
+    let d = &app.docs[0];
+    assert!(app.dlg.alert().is_none() && !d.computed[0].kept);
+    assert_eq!(d.computed[0].samples[37], -2.0 * d.osc.analog[1].samples[37], "computed again");
+}
+
 /// The parameters alone after a switch of the code page: a kept channel is computed again from the file's channel, which is
 /// read in that page then.
 #[test]
