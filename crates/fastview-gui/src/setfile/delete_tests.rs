@@ -711,3 +711,99 @@ fn long_lists_of_names_are_cut() {
     assert!(many.lines().last().unwrap().contains("86") && many.contains("Channel 13,\n"), "{many}");
     assert_eq!(name_lines(&["x".repeat(200)]).lines().count(), 1);
 }
+
+/// Every channel has a value for each sample of the record, and every list goes with the channels.
+#[track_caller]
+fn whole(app: &App) {
+    let d = &app.docs[0];
+    let (n, na, nd) = (d.osc.time.len(), d.osc.analog.len(), d.osc.digital.len());
+    let analog = d.osc.analog.iter().map(|a| (&a.id, a.samples.len()));
+    let digital = d.osc.digital.iter().map(|a| (&a.id, a.samples.len()));
+    let computed = d.computed.iter().filter(|c| c.formula != crate::merge_ui::PENDING).map(|c| (&c.name, c.samples.len()));
+    let odd: Vec<_> = analog.chain(digital).chain(computed).filter(|(_, len)| *len != n).collect();
+    assert!(odd.is_empty(), "{n} samples but {odd:?}");
+    assert_eq!((d.chans.len(), d.rms.len(), d.digital_visible.len()), (na, na, nd));
+    assert!(d.dig_flags.len() <= nd, "(made as they are needed)");
+    assert_eq!((d.set.keys.len(), d.name_raw.len()), (na + nd, na + nd + 2));
+}
+
+/// A deletion between a paste and its merge: the undo goes back over the merge first, so a channel comes back into the
+/// record it was taken from, a channel of the record and a pasted lane alike; all the way back and forth again.
+#[test]
+fn a_deletion_between_a_paste_and_its_merge() {
+    for (gone, between) in [("Ub", false), ("Ub", true), ("D0", false), ("X", false), ("Ua (вст.)", false)] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("X".into(), "Uc*2".into())]).unwrap();
+        let mut states = vec![(all_of(&app), app.docs[0].unlike_file())];
+        paste(&mut app, dir.path());
+        states.push((all_of(&app), app.docs[0].unlike_file()));
+        delete(&mut app, &[gone], true);
+        states.push((all_of(&app), app.docs[0].unlike_file()));
+        if between {
+            // A step of the view does not bring the record back.
+            let serial = app.docs[0].serial;
+            app.lane_step(serial, |d| d.set_height_factor(Analog(0), Some(2.0)));
+            states.push((all_of(&app), app.docs[0].unlike_file()));
+        }
+        app.merge_records();
+        whole(&app);
+        let merged = (all_of(&app), app.docs[0].unlike_file());
+        assert!(merged.1.retimed);
+        // The first undo of a merge gives back the rate only.
+        app.undo();
+        for (state, unlike) in states.iter().rev() {
+            app.undo();
+            // (As the merge bar does with the next frame.)
+            app.docs[0].prune_pending();
+            whole(&app);
+            assert_eq!(app.docs[0].unlike_file(), *unlike, "{gone}");
+            same(&all_of(&app), state);
+        }
+        assert!(app.docs[0].undo.is_empty());
+        for (state, unlike) in &states[1..] {
+            app.redo();
+            whole(&app);
+            assert_eq!(app.docs[0].unlike_file(), *unlike, "{gone}");
+            same(&all_of(&app), state);
+        }
+        app.redo();
+        app.redo();
+        app.docs[0].prune_pending();
+        whole(&app);
+        assert!(app.docs[0].redo.is_empty());
+        assert_eq!(app.docs[0].unlike_file(), merged.1);
+        same(&all_of(&app), &merged.0);
+    }
+}
+
+/// «Об'єднати» with nothing pasted gives the record new times too.
+#[test]
+fn a_deletion_before_a_merge_of_nothing() {
+    let (mut app, _dir) = opened();
+    delete(&mut app, &["Ub"], true);
+    app.merge_records();
+    while !app.docs[0].undo.is_empty() {
+        app.undo();
+        whole(&app);
+    }
+    assert!(names(&app.docs[0]).len() == 9 && !app.docs[0].unlike_file().any());
+}
+
+/// After a save the history does not lead over a merge to the file before, though the deletion was of a computed channel or
+/// of a pasted lane.
+#[test]
+fn a_save_after_a_merge_cuts_the_deletions_before_it() {
+    for gone in ["X", "Ua (вст.)"] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("X".into(), "Uc*2".into())]).unwrap();
+        paste(&mut app, dir.path());
+        delete(&mut app, &[gone], true);
+        app.merge_records();
+        app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            whole(&app);
+            assert!(!app.docs[0].unlike_file().any(), "{gone}");
+        }
+    }
+}

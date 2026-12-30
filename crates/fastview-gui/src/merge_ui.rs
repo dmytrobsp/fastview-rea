@@ -4,7 +4,7 @@
 //! component or pre-fault mode, a pending lane can be dragged in time, and
 //! «Об’єднати» resamples everything onto one grid.
 
-use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
+use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, UndoStep, ValueMode};
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
@@ -627,10 +627,14 @@ impl Doc {
     /// Puts the merged record in the document's place, the pending channels into the record's channels with their
     /// lanes' flags, names and places, and rebuilds the values; returns the definition batch's failure. The undo
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
-    /// the first undo only reverts the rate and a second one the paste.
+    /// the first undo only reverts the rate and a second one the paste (the merge, when channels were deleted in between).
     fn apply_merge(&mut self, plan: MergePlan, mut merged: fvb_core::Oscillogram) -> Option<String> {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, kept, .. } = plan;
         let d = self;
+        // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
+        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else).
+        let deleted = matches!(d.undo.iter().rev().find(|s| !matches!(s, UndoStep::View(_))), Some(UndoStep::Delete(_)));
+        let unmerged = deleted.then(|| App::snapshot_of_doc(d));
         let series = kept.iter().map(|k| if k.1 { 3 } else { 1 }).sum::<usize>();
         let mut series = merged.analog.drain(nb..nb + series).map(|a| a.samples).collect::<Vec<_>>().into_iter();
         for (seq, complex) in kept {
@@ -772,6 +776,9 @@ impl Doc {
         d.recolor();
         d.channels_changed();
         d.merge_offset = 0.0;
+        if let Some(s) = unmerged {
+            App::push_undo(d, s);
+        }
         let mut snap = App::snapshot_of_doc(d);
         snap.osc.sample_rate = old_rate;
         App::push_undo(d, snap);
@@ -1173,7 +1180,7 @@ impl App {
     pub(crate) fn drop_paste(&mut self) {
         let Some(ai) = self.active.filter(|&a| self.docs.get(a).is_some_and(|d| has_pending_paste(d))) else { return };
         let d = &self.docs[ai];
-        if matches!(d.undo.last(), Some(crate::app::UndoStep::Record(r)) if r.pending.is_empty()) {
+        if matches!(d.undo.last(), Some(UndoStep::Record(r)) if r.pending.is_empty()) {
             return self.dispatch(crate::app::Command::Undo);
         }
         let lanes: Vec<ChanKey> = (0..d.computed.len()).filter(|&j| d.computed[j].formula == PENDING).map(ChanKey::Computed).collect();

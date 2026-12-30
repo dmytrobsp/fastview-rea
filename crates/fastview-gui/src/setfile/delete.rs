@@ -1,7 +1,7 @@
 //! Channels deleted from the document (#584): the channels of its record, computed and pasted ones, and what names them.
 //! The undo step keeps what went, once, and where it was; the record itself is not copied.
 
-use super::{own_set::GoneChannel, DroppedComment};
+use super::{own_set::GoneChannel, DroppedComment, OwnGrid};
 use crate::app::{App, ChanKey, ChanView, Computed, DigFlags, Doc, HVizir, RawName, UndoStep};
 use crate::comments::CommentKind;
 use crate::diaginst::ChosenChart;
@@ -12,6 +12,7 @@ use eframe::egui;
 use fvb_core::comtrade::{AnalogChannel, DigitalChannel, Encoding};
 use fvb_core::freqcorr;
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// A channel told apart while the computed channels' list changes: that one changes outside the history too, the record's
 /// channels only by its steps.
@@ -83,18 +84,22 @@ pub struct DeleteStep {
     /// The channels the user deleted, and whether those computed from them were to go too.
     chans: Vec<Chan>,
     dependents: bool,
+    /// [`Doc::own_grid`] of the record the channels are deleted from.
+    grid: Option<Arc<OwnGrid>>,
     /// What went; `None` in a redo.
     removed: Option<Box<Removed>>,
 }
 
 impl DeleteStep {
-    /// Whether the record has other channels on the other side of the step.
-    pub(super) fn changes_record(&self) -> bool {
-        self.chans.iter().any(|c| matches!(c, Chan::Record(_)))
+    /// Whether the step is of a record that is not the one with the times `grid`, or that has other channels on its other
+    /// side.
+    pub(super) fn of_another_record(&self, grid: &Option<Arc<OwnGrid>>) -> bool {
+        self.chans.iter().any(|c| matches!(c, Chan::Record(_))) || !super::same_grid(&self.grid, grid)
     }
 
     /// The document is the record's file now ([`Doc::is_file_now`]).
     pub(super) fn is_file_now(&mut self) {
+        self.grid = None;
         if let Some(r) = &mut self.removed {
             (r.rec_diff, r.gone) = (Default::default(), Vec::new());
         }
@@ -611,12 +616,12 @@ impl App {
 
     /// The other side of `step`, once it is done.
     pub(crate) fn step_deletion(&mut self, ai: usize, step: DeleteStep) -> DeleteStep {
-        let DeleteStep { chans, dependents, removed } = step;
+        let DeleteStep { chans, dependents, grid, removed } = step;
         let step = match removed {
             None => self.run_deletion(ai, chans, dependents),
             Some(r) => {
                 self.undo_deletion(ai, *r);
-                DeleteStep { chans, dependents, removed: None }
+                DeleteStep { chans, dependents, grid, removed: None }
             }
         };
         self.docs[ai].set.modified = true;
@@ -640,7 +645,7 @@ impl App {
         let mut removed = d.take_channels(&dead, &over.chans, &over.rows);
         removed.diagrams = self.take_from_diagrams(ai, &dead);
         self.rebuilt(ai);
-        DeleteStep { chans, dependents, removed: Some(Box::new(removed)) }
+        DeleteStep { chans, dependents, grid: self.docs[ai].own_grid.clone(), removed: Some(Box::new(removed)) }
     }
 
     fn undo_deletion(&mut self, ai: usize, mut r: Removed) {

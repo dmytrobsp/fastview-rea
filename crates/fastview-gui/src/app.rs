@@ -1975,7 +1975,7 @@ impl UndoStep {
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
 /// header, the channels' groups and the record comment a paste rewrites. The lanes' heights, places and limits are the lane
-/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
+/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset of lanes that stay and the
 /// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
 /// dropped with its channel comes back with this one (#414).
 #[derive(Clone)]
@@ -1988,6 +1988,8 @@ pub struct DocSnapshot {
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
+    /// Their offset in time: lanes that are there already keep theirs, which is changed outside the history.
+    pub offset: f64,
     pub selection: BTreeSet<ChanKey>,
     pub digital_visible: Vec<bool>,
     pub dig_flags: Vec<DigFlags>,
@@ -2041,8 +2043,7 @@ impl DocSnapshot {
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.
             sorts: _,
-            // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
-            merge_offset: _,
+            merge_offset,
             // What the open or the last save left on the disk, which an undo does not change.
             hdr_saved: _, hdr_summaries: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
@@ -2069,6 +2070,7 @@ impl DocSnapshot {
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
+            offset: *merge_offset,
             selection: selection.clone(),
             digital_visible: digital_visible.clone(),
             dig_flags: dig_flags.clone(),
@@ -2091,7 +2093,7 @@ impl DocSnapshot {
     /// taken `dropped` out before.
     fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, rec_diff, own_grid, gone, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            osc, rec_diff, own_grid, gone, chans, computed, pending, offset, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
             keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
         d.axes = axes;
@@ -2101,6 +2103,9 @@ impl DocSnapshot {
         d.gone = gone;
         d.chans = chans;
         d.computed = computed;
+        if d.pending.is_empty() && !pending.is_empty() {
+            d.merge_offset = offset;
+        }
         d.pending = pending;
         d.selection = selection;
         d.digital_visible = digital_visible;
