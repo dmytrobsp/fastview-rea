@@ -8,6 +8,7 @@ use crate::app::{App, ChanKey, ChanView, Computed, CopyFocus, Doc, ValueMode};
 use eframe::egui;
 use fvb_core::clipdata::{merged_header, ClipChannel, ClipRecord, HeaderSide};
 use fvb_core::merge::{self, Pasted, SyncChan, SyncMsg};
+use fvb_core::recset::flag;
 
 /// A channel on the merge clipboard: its data with its own times, the
 /// colour, and its record's start time and network frequency.
@@ -29,6 +30,8 @@ pub struct ClipChan {
     /// The copied channel's name colour (its own, if it had one) and name format: the pasted lane shows them.
     pub name_color: Option<egui::Color32>,
     pub name_style: crate::app::NameStyle,
+    /// How the copied channel showed its values ([`ClipChannel::show_flags`]): the pasted lane shows its own so (#570).
+    pub show_flags: u32,
 }
 
 impl ClipChan {
@@ -83,8 +86,14 @@ fn from_colorref(v: u32) -> egui::Color32 {
     egui::Color32::from_rgb(v as u8, (v >> 8) as u8, (v >> 16) as u8)
 }
 
+/// A channel's view as [`ClipChannel::show_flags`] has it.
+fn view_flags(invert: bool, remove_dc: bool, adc_counts: bool, mode: ValueMode) -> u32 {
+    let bit = |on: bool, b: u32| if on { b } else { 0 };
+    (crate::setfile::mode_bits(mode) & fvb_core::clipdata::VIEW_FLAGS) | bit(invert, flag::INVERT) | bit(remove_dc, flag::REMOVE_DC) | bit(adc_counts, flag::ADC)
+}
+
 /// The clipboard document of the selected file channels (one entry per
-/// channel).
+/// channel): the values of the channels' own files, however they are shown, and how they are shown (#570).
 pub fn clip_record(d: &Doc) -> ClipRecord {
     let s = &d.osc.stamps;
     let n = d.osc.time.len();
@@ -135,6 +144,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     color: v.custom_color.then(|| colorref(v.color)),
                     name_color: v.name_color.map(colorref),
                     name_format: v.name_style.bits(),
+                    show_flags: view_flags(v.invert, v.remove_dc, v.adc_counts, v.mode),
                     data: a.samples.clone(),
                     ..common(&a.id)
                 });
@@ -148,6 +158,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
                     color: d.dig(i).color.map(colorref),
                     name_color: d.dig(i).name_color.map(colorref),
                     name_format: d.dig(i).name_style.bits(),
+                    show_flags: view_flags(d.dig(i).invert, d.dig(i).remove_dc, false, d.dig(i).mode),
                     data: x.samples.iter().map(|&b| f64::from(u8::from(b))).collect(),
                     ..common(&x.id)
                 });
@@ -212,7 +223,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     missing: Vec::new(),
                 })
             };
-            ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format) }
+            ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
         })
         .collect()
 }
@@ -798,8 +809,10 @@ impl App {
             // A colour the clipboard carries stays the lane's own; so do its name's colour and format.
             lane.custom_color = c.color != egui::Color32::TRANSPARENT;
             (lane.name_color, lane.name_style) = (c.name_color, c.name_style);
+            (lane.invert, lane.remove_dc, lane.mode) = (c.show_flags & flag::INVERT != 0, c.show_flags & flag::REMOVE_DC != 0, crate::setfile::mode_of(c.show_flags));
             if let Ok(a) = &c.pasted.channel {
                 lane.unit = a.unit.clone();
+                lane.adc_counts = c.show_flags & flag::ADC != 0;
             }
             lane.before = if c.pasted.channel.is_ok() { at_analog } else { Some(at_digital) };
             c.lane = lane.seq;

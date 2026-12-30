@@ -312,9 +312,10 @@ fn a_missing_sample_keeps_the_value_in_its_place() {
     assert!(a.missing.is_empty());
 }
 
-/// A copy takes the values of the channel's own file, however it is shown.
+/// A copy takes the values of the channel's own file, however it is shown, and how it is shown: the pasted lane looks as
+/// the channel does.
 #[test]
-fn a_copy_takes_the_files_values() {
+fn a_copy_takes_the_files_values_and_the_view() {
     for view in views() {
         let osc = record(1000, 20 * N, 0.0);
         let mut app = App::new();
@@ -334,6 +335,10 @@ fn a_copy_takes_the_files_values() {
                 Ok(a) => same(&osc.analog[i].samples, &a.samples, "copied"),
                 Err(x) => assert_eq!(x.samples, osc.digital[i].samples),
             }
+        }
+        let keys = lanes(d);
+        for (own, lane) in keys[..4].iter().zip(&keys[4..]) {
+            same(&shown(d, *own), &shown(d, *lane), &format!("{view:?}: {own:?} pasted"));
         }
     }
 }

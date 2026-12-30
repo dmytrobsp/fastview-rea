@@ -1056,7 +1056,7 @@ impl Doc {
 }
 
 /// The display-mode bits 7–9.
-fn mode_bits(m: ValueMode) -> u32 {
+pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
         ValueMode::Instant => flag::MODE_INSTANT,
         ValueMode::Rms => flag::MODE_RMS,
@@ -1064,7 +1064,7 @@ fn mode_bits(m: ValueMode) -> u32 {
     }
 }
 
-fn mode_of(f: u32) -> ValueMode {
+pub(crate) fn mode_of(f: u32) -> ValueMode {
     if f & flag::MODE_RMS != 0 {
         ValueMode::Rms
     } else if f & flag::MODE_HARMONIC != 0 {
