@@ -266,7 +266,8 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
 /// The copied picture of each diagram (Ctrl+C on it), its pixels' hash per (display dpi, diagram, filled): the page's
 /// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
 /// flagged, a pair of each kind, the readouts on, the first visor placed; the planes without their names (new in 0.11.0,
-/// #532). The empty circle changed there: ohms alone where watts stood beside them. `FV_GOLDEN=1` prints the rows.
+/// #532). The empty circle changed there: ohms alone where watts stood beside them. The filled differential at 96 dpi changed
+/// by one grey level on 8 pixels of its texts: its page is painted moved to quadrant I from the first pass on. `FV_GOLDEN=1` prints the rows.
 #[test]
 fn the_copied_pictures_are_unchanged() {
     const GOLDEN: &[(u32, usize, bool, u64)] = &[
@@ -275,7 +276,7 @@ fn the_copied_pictures_are_unchanged() {
         (96, 1, false, 2314199872657860816),
         (96, 1, true, 13600092675142501120),
         (96, 2, false, 11317224928657620196),
-        (96, 2, true, 6651447215360514364),
+        (96, 2, true, 2647501126310485732),
         (96, 3, false, 14626065727903760117),
         (96, 3, true, 9412575528316233584),
         (158, 0, false, 1125056549686310697),
@@ -463,9 +464,9 @@ fn zoomed(dpi: u32, z: f64, events: Vec<egui::Event>, paint: impl Fn(&mut App, &
 }
 
 /// How many shapes are the first characteristic's operate fill.
-fn char_fills(shapes: &[ClippedShape]) -> usize {
+fn char_fills(shapes: &[ClippedShape], alpha: u8) -> usize {
     let (r, g, b) = crate::diagram::CHAR_PALETTE[0][2];
-    let fill = crate::theme::alpha(r, g, b, crate::diagram::FILL_ALPHA);
+    let fill = crate::theme::alpha(r, g, b, alpha);
     shapes
         .iter()
         .filter(|s| match &s.shape {
@@ -480,11 +481,19 @@ fn char_fills(shapes: &[ClippedShape]) -> usize {
 fn the_zoom_reset_and_the_characteristics_gates_read_the_display_scale() {
     // The shipped Ω block at z = 5 reaches between 800 px and 800·1.65 px: at 100 % the painted view resets to z = 1 (and then draws the
     // characteristics at that zoom); at 165 % the zoom stays and the characteristics are still drawn (their limit is 800·k too).
-    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
-    let (b, b_shapes) = zoomed_circle(DPI_165, 5.0, vec![]);
+    let window = |dpi| {
+        zoomed(dpi, 5.0, vec![], |app, ui| {
+            app.plane_pane(ui, PaneId::CIRCLE);
+        })
+    };
+    let ((a, a_shapes), (b, b_shapes)) = (window(96), window(DPI_165));
     assert_eq!(a.insts[PaneId::CIRCLE].view.z, 1.0, "100 %: reset");
     assert_eq!(b.insts[PaneId::CIRCLE].view.z, 5.0, "165 %: kept");
-    assert!(char_fills(&a_shapes) > 0 && char_fills(&b_shapes) > 0, "{} / {} characteristic fills", char_fills(&a_shapes), char_fills(&b_shapes));
+    let fills = [&a_shapes, &b_shapes].map(|s| char_fills(s, crate::diagram::WINDOW_FILL_ALPHA));
+    assert!(fills.iter().all(|n| *n > 0), "{fills:?} characteristic fills");
+    // A page keeps the zoom at either scale, and draws them.
+    let (a, a_shapes) = zoomed_circle(96, 5.0, vec![]);
+    assert!(a.insts[PaneId::CIRCLE].view.z == 5.0 && char_fills(&a_shapes, crate::diagram::FILL_ALPHA) > 0);
 }
 
 #[test]

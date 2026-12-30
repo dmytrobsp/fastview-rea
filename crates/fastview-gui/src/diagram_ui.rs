@@ -233,7 +233,8 @@ pub(crate) struct PlaneFrame {
 
 impl PlaneFrame {
     /// Lays out `view` in the window `full` for what reaches as far as `ext`, at `ppp` device pixels a
-    /// point. A round view zoomed past the characteristics' limit goes back to z = 1 (`bars` are still the ones it had).
+    /// point. A window's round view zoomed past the characteristics' limit goes back to z = 1 (`bars` are still the ones
+    /// it had).
     pub fn new(full: Rect, layout: PlaneLayout, view: &mut PlaneView, ext: PlaneExtents, ppp: f32) -> PlaneFrame {
         let PlaneExtents { max, char_max, .. } = ext;
         let bars = dg::scroll_range(view.z);
@@ -243,8 +244,8 @@ impl PlaneFrame {
         let ps = print_s().unwrap_or(1.0);
         let mut sc = view.scale(w, h, max, ps);
         // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
-        // past it on purpose (#424; the plot is clipped to the grid).
-        if view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
+        // past it on purpose (#424; the plot is clipped to the grid), and not on a page, which shows what its window does.
+        if matches!(layout, PlaneLayout::Window) && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
             view.z = 1.0;
             view.thumb = [None; 2];
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
@@ -1907,8 +1908,9 @@ impl App {
     /// The characteristics of plane `pane` over its plot.
     pub(crate) fn paint_plane_chars(&self, clip: &egui::Painter, pane: PaneId, f: &PlaneFrame, content: &PlaneContent) {
         // Characteristics, last first so the first ends on top,
-        // only while their extent stays under 800 px (always in a view a zoom rectangle left: they are clipped, #424).
-        let Some(ppu) = f.sc.ppu[0].filter(|ppu| f.fitted || f.ext.char_max * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) else { return };
+        // only while their extent stays under 800 px (always in a view a zoom rectangle left and on a page: they are
+        // clipped, #424).
+        let Some(ppu) = f.sc.ppu[0].filter(|ppu| f.fitted || matches!(f.layout, PlaneLayout::Page { .. }) || f.ext.char_max * ppu < dg::ZOOM_RESET_PX * f64::from(dk())) else { return };
         // The world box the plot shows, as `char_view` measures it.
         let wbox = f.world_box(ppu);
         for d in content.draws.iter().rev() {
@@ -2059,43 +2061,49 @@ impl App {
     pub fn plane_ui(&mut self, _ui: &mut egui::Ui, _pane: PaneId) {}
 
     /// The plane of `pane` on its printed page and in its copied picture, which its window has parted from
-    /// (`diagwin::plane`). The live window's geometry stays the live window's.
+    /// (`diagwin::plane`). The page has a view of its own ([`App::page_view`]): the window's stays as it is.
     pub fn plane_page(&mut self, ui: &mut egui::Ui, pane: PaneId) {
         let full = ui.available_rect_before_wrap();
         let painter = ui.painter_at(full);
-        let Some((f, mut view)) = self.plane_paint(ui, &painter, pane, full) else { return };
-        // A zoomed plane's page carries its bars.
-        plane_scroll_bars(&painter, &f, &view);
-        // The differential window's initial push has no print test: a print consumes it too, after its page is drawn,
-        // with the limits from the live window's client; a copied picture, as large as the window, with its own.
-        if pane.kind == Pane::Differential && view.initial_pending {
-            let live = if print_s().is_some() { self.insts[pane].geom.map(|g| g.limits(&view)) } else { Some(f.lim) };
-            if let Some(l) = live {
-                view.push_lower_left(l.0, l.1);
-                ui.ctx().request_repaint();
-            }
-        }
-        *self.plane_view(pane) = view;
-    }
-
-    /// The page's paint of plane `pane` in `full`: its layout and the view it was painted
-    /// with (reset where the zoom had to go back), which the caller keeps. `None` when it is too small.
-    fn plane_paint(&mut self, ui: &egui::Ui, painter: &egui::Painter, pane: PaneId, full: Rect) -> Option<(PlaneFrame, PlaneView)> {
         let readout = self.plane_opts(pane).2;
-        let mut view = *self.plane_view(pane);
-        let bars = dg::scroll_range(view.z);
-        let client = plane_client(full, bars.is_some());
+        let client = plane_client(full, dg::scroll_range(self.insts[pane].view.z).is_some());
         // White below the empty rows at its top.
         painter.rect_filled(Rect::from_min_max(full.min + Vec2::new(0.0, splitter_rows()), full.max), 0.0, Color32::WHITE);
         if client.width() < dpx(121.0) || client.height() < dpx(121.0) {
-            return None;
+            return;
         }
         let content = self.plane_reading(pane);
         let layout = PlaneLayout::page(readout, content.loci.len());
+        let mut view = self.page_view(pane, &layout, full, content.ext.max);
         let f = PlaneFrame::new(full, layout, &mut view, content.ext, ui.ctx().pixels_per_point());
-        self.paint_plane_content(ui, painter, pane, &f, &content);
+        self.paint_plane_content(ui, &painter, pane, &f, &content);
         self.plane_saw(ui.ctx(), pane, &f);
-        Some((f, view))
+        // A zoomed plane's page carries its bars.
+        plane_scroll_bars(&painter, &f, &view);
+    }
+
+    /// The view plane `pane` has on a page `full` for the extents `max`: its window's zoom, moved so that the middle is
+    /// the window's too, though the page's grid has another size and so another round scale (a view a zoom rectangle left
+    /// brings its own scale, and with it its middle).
+    fn page_view(&self, pane: PaneId, layout: &PlaneLayout, full: Rect, max: [f64; 2]) -> PlaneView {
+        let mut view = self.insts[pane].view;
+        let (rect, pan, _) = layout.place(layout.client(full, dg::scroll_range(view.z).is_some()));
+        // The differential window's initial push where the window has not been seen: a copied picture makes its own, a
+        // print has none.
+        if view.initial_pending {
+            if print_s().is_none() {
+                view.push_lower_left(dg::max_pan(pan.0, view.z), dg::max_pan(pan.1, view.z));
+            }
+            return view;
+        }
+        let k = dg::zoom_scale(max);
+        let page = view.scale(rect.width() as i32, rect.height() as i32, max, print_s().unwrap_or(1.0)).upc[k];
+        let window = self.insts[pane].geom.and_then(|g| g.map).map_or(0.0, |m| m.upc[k]);
+        if view.fit.is_none() && page > 0.0 && window > 0.0 {
+            let to = |o: i32| (f64::from(o) * window / page).round() as i32;
+            (view.ox, view.oy) = (to(view.ox), to(view.oy));
+        }
+        view
     }
 
     /// Keeps the world view of the plot of the painted plane `f`, for the open polypoints of its next paint.

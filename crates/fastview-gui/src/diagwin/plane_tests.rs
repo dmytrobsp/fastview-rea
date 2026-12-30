@@ -698,6 +698,75 @@ fn the_page_has_the_names_and_the_scales_shown() {
     assert_eq!(count(&texts(&mut app, DIFF), "IдA | IгA"), 1);
 }
 
+/// What the page of plane `p`, `size` large, shows: its frame (its corners in the units of the ohm scale: left, bottom,
+/// right, top) and its texts.
+fn page(app: &mut App, p: PaneId, size: Vec2) -> ([f64; 4], Vec<String>) {
+    let ctx = egui::Context::default();
+    ctx.set_fonts(crate::app_fonts());
+    let mut out = Vec::new();
+    for _ in 0..3 {
+        let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, size)), ..Default::default() };
+        let run = ctx.run(raw, |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_page(ui, p));
+        });
+        out = run.shapes;
+    }
+    let texts: Vec<String> = out.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+    let edge = |name: &str, right: bool| {
+        let of = |t: &String| t.strip_prefix(&format!(" {name}: ")).and_then(|t| t.split(' ').next()).and_then(|t| t.parse::<f64>().ok());
+        let v: Vec<f64> = texts.iter().filter_map(of).collect();
+        assert_eq!(v.len(), 2, "{name}: {texts:?}");
+        if right { v[0].max(v[1]) } else { v[0].min(v[1]) }
+    };
+    let (x, y) = if p == DIFF { ("Iгальм", "Iдиф") } else { ("R", "X") };
+    ([edge(x, false), edge(y, false), edge(x, true), edge(y, true)], texts)
+}
+
+/// What the window of plane `p` shows of the ohm scale: left, bottom, right, top.
+fn seen(app: &App, p: PaneId) -> [f64; 4] {
+    let m = app.insts[p].geom.and_then(|g| g.map).expect("painted");
+    let ppu = m.ppu[0].expect("a scale");
+    let x = |x: f32| f64::from(x - m.origin.x) / ppu;
+    let y = |y: f32| f64::from(m.origin.y - y) / ppu;
+    [x(m.frame.left()), y(m.frame.bottom()), x(m.frame.right()), y(m.frame.top())]
+}
+
+/// Copying or printing a zoomed plane leaves its window as it is, though the picture, as large as the whole window, is
+/// larger than the plane; and the picture is zoomed as the window: the same place in its middle, about as much round it.
+#[test]
+fn a_copied_picture_leaves_the_window_zoomed_and_is_zoomed_as_it() {
+    let _g = crate::i18n::isolate();
+    for size in [vec2(480.0, 690.0), vec2(540.0, 690.0), vec2(560.0, 760.0), vec2(700.0, 690.0), OWN] {
+        let mut r = docked(CIRCLE, chans(3, 0, 0), size);
+        r.app.diag.chars_shown = true;
+        r.idle(2);
+        for _ in 0..8 {
+            r.app.diag_cmd(CIRCLE, DiagCmd::Zoom(true), Pos2::ZERO);
+            r.idle(1);
+        }
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(true, -2), Pos2::ZERO);
+        r.app.diag_cmd(CIRCLE, DiagCmd::Pan(false, 4), Pos2::ZERO);
+        r.idle(1);
+        let (before, window) = (r.view(), seen(&r.app, CIRCLE));
+        assert!(before.z > 1.0, "{size:?}: {before:?}");
+        r.app.diagram_picture(CIRCLE).expect("the picture");
+        assert_eq!(r.view(), before, "{size:?}: the copied picture");
+        let content = r.app.insts[CIRCLE].content.unwrap().size();
+        let (picture, _) = page(&mut r.app, CIRCLE, content);
+        assert_eq!(r.view(), before, "{size:?}: the page");
+        let cell = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap().upc[0];
+        for k in 0..2 {
+            let (a, b) = ((window[k] + window[k + 2]) / 2.0, (picture[k] + picture[k + 2]) / 2.0);
+            assert!((a - b).abs() <= 1.5 * cell, "{size:?} axis {k}: the middle {b} of {picture:?}, the window's {a} of {window:?}");
+        }
+        let least = |v: [f64; 4]| (v[2] - v[0]).min(v[3] - v[1]);
+        let ratio = least(picture) / least(window);
+        assert!((0.5..=2.0).contains(&ratio), "{size:?}: {picture:?} of {window:?}");
+        r.idle(2);
+        assert_eq!(r.view(), before, "{size:?}: painted again");
+    }
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {
