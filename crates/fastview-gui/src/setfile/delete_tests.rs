@@ -912,3 +912,20 @@ fn equal_names() {
     d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400], Color32::RED));
     assert_eq!((over(d, Digital(0)), over(d, Computed(0))), (0, 1));
 }
+
+/// The channels taken for the phases since the deletion stay; the deleted one is taken for its phase again when no other is.
+#[test]
+fn the_phases_chosen_since_stay() {
+    let (mut app, _dir) = opened();
+    app.docs[0].analysis.u_abc = [Some(0), Some(1), Some(2)];
+    app.docs[0].analysis.i_abc = [Some(3), None, None];
+    delete(&mut app, &["Ub"], true);
+    app.docs[0].analysis.u_abc = [None, None, Some(0)];
+    app.docs[0].analysis.i_abc = [None, Some(2), None];
+    app.undo();
+    assert_eq!((app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc), ([None, Some(1), Some(0)], [None, Some(3), None]));
+    app.redo();
+    app.docs[0].analysis.u_abc[1] = Some(1);
+    app.undo();
+    assert_eq!(app.docs[0].analysis.u_abc, [None, Some(2), Some(0)]);
+}

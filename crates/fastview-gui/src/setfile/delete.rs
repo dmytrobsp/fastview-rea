@@ -616,7 +616,12 @@ impl Doc {
         let (rx, dif) = (self.pairs_now(&r.names, r.rx_pairs), self.pairs_now(&r.names, r.dif_pairs));
         put_in(&mut self.rx_pairs, rx);
         put_in(&mut self.dif_pairs, dif);
-        [self.analysis.u_abc, self.analysis.i_abc] = r.roles;
+        // A deleted channel is taken for its phase again, unless another one has been taken for it.
+        for (now, was) in [&mut self.analysis.u_abc, &mut self.analysis.i_abc].into_iter().zip(r.roles) {
+            for (now, was) in now.iter_mut().zip(was) {
+                *now = now.or(was.filter(|i| analog.contains(i)));
+            }
+        }
         (self.rec_diff, self.gone) = (r.rec_diff, r.gone);
         if let Some(c) = r.comment {
             self.put_record_comment(c);
