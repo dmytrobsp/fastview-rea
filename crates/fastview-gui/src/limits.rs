@@ -186,17 +186,26 @@ impl Doc {
 
     /// The quantity channel `k` shows; `None` for a discrete channel.
     pub fn quantity_of(&self, k: ChanKey) -> Option<Quantity> {
+        let measured = self.measured_of(k)?;
+        let adc = match k {
+            ChanKey::Analog(i) => self.chans.get(i)?.adc_counts,
+            ChanKey::Computed(j) => self.computed.get(j)?.adc_counts,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        };
+        Some(if adc { Quantity::Adc } else { measured })
+    }
+
+    /// The quantity channel `k` measures, however it is shown (in ADC counts too); `None` for a discrete channel.
+    pub fn measured_of(&self, k: ChanKey) -> Option<Quantity> {
         let of = |unit: &str, per_second| match unit.trim() {
             u if u.is_empty() || u.eq_ignore_ascii_case("none") => Quantity::None,
             u => Quantity::Unit { canon: u.to_owned(), per_second },
         };
         match k {
-            ChanKey::Analog(i) if self.chans.get(i)?.adc_counts => Some(Quantity::Adc),
             ChanKey::Analog(i) => self.osc.analog.get(i).map(|a| of(&a.unit, a.per_second)),
             ChanKey::Computed(j) if self.pending_digital(j) => None,
-            ChanKey::Computed(j) if self.computed.get(j)?.adc_counts => Some(Quantity::Adc),
             ChanKey::Computed(j) => {
-                let u = fvb_core::units::normalize(self.computed[j].unit.trim());
+                let u = fvb_core::units::normalize(self.computed.get(j)?.unit.trim());
                 Some(of(&u.unit, u.per_second))
             }
             ChanKey::Digital(_) | ChanKey::Axis(_) => None,

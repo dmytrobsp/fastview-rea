@@ -27,6 +27,7 @@ pub mod signal;
 pub mod trig;
 pub mod units;
 pub mod views;
+pub mod wave;
 
 /// The language service the texts of this crate go through: an interface key in, its text out. `fvb-core` does not
 /// know the interface languages (design 6.1); the GUI passes its translator where a function makes text for the screen

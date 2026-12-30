@@ -65,6 +65,8 @@ mod printq;
 mod printstatus;
 mod quick_ui;
 mod recdlg;
+mod selkeys;
+mod recfiles;
 mod langs;
 mod ribbon;
 mod ribbon_items;
@@ -1397,6 +1399,7 @@ impl App {
         } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
             // Print preview swaps the main accelerators for its own.
             self.handle_keys(ctx);
+            self.select_keys(ctx);
         }
 
         let pal = theme::palette();
