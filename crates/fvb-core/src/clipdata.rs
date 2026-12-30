@@ -9,7 +9,7 @@
 //! (`1e+006`), rounded to 6 digits, and says nothing about the count: the
 //! lists are then read whole (#551). `times` are whole µs written in full
 //! (64-bit: a record may be longer than the 35.8 minutes 32 bits hold, #547),
-//! the samples `%f,` with a trailing comma.
+//! the samples `%f,` with a trailing comma, with more decimals where six would cut a value.
 
 use crate::comtrade::fmt_exact;
 use crate::recset::flag;
@@ -198,7 +198,18 @@ impl ClipRecord {
             // Six decimals, and more for a channel of small steps: a thousandth of one.
             let step = c.mul.abs();
             let decimals = if step > 0.0 && step < 1e-3 { (3.0 - step.log10().floor()).min(17.0) as usize } else { 6 };
-            n.set("data", &c.data.iter().map(|v| format!("{v:.decimals$},")).collect::<String>());
+            // A value between the steps is no ADC count but a FLOAT32 file's own: nine significant digits, all such a file
+            // holds. (A whole number of steps to within the rounding of value = scale × count + offset.)
+            let decimals_of = |v: f64| {
+                let count = (v - c.offset) / c.mul;
+                let rounding = 8.0 * f64::EPSILON * (v.abs() + c.offset.abs()) / step;
+                if c.discrete || v == 0.0 || (count - count.round()).abs() <= rounding {
+                    decimals
+                } else {
+                    (8.0 - v.abs().log10().floor()).max(decimals as f64) as usize
+                }
+            };
+            n.set("data", &c.data.iter().map(|&v| format!("{v:.0$},", decimals_of(v))).collect::<String>());
             root.children.push(n);
         }
         // The document starts with the declaration line (seen
@@ -340,7 +351,7 @@ mod tests {
         // has it).
         assert!(t.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<channels blockID=\"7\" discr_frequency=\"1000\" hdrFile=\"\" net_frequency=\"50,50,50\" num_values=\"3\""));
         assert!(t.contains("stationID=\"ПС &lt;1&gt;\""));
-        assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.250000,0.000000,\""));
+        assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.25000000,0.000000100000000,\""));
         assert!(t.contains(" mul=\"0.5\" "));
         assert!(t.ends_with("</channels>\r\n"));
     }
@@ -380,15 +391,41 @@ mod tests {
         let mut r = sample();
         assert!(!r.to_text().contains("file_unit"), "absent while it is the dimension");
         let c = &mut r.channels[0];
-        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.5);
+        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.123456789);
         c.data = vec![1.23456789e-7 * 3.0, -0.004, 12.0];
         let text = r.to_text();
         assert!(text.contains("dimension=\"V\"") && text.contains("file_unit=\"mV\""));
         let back = &ClipRecord::parse(&text).unwrap().channels[0];
-        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.5));
+        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.123456789), "the scale and the offset in full");
         assert!(back.data.iter().zip(&r.channels[0].data).all(|(a, b)| (a - b).abs() < 1.3e-10), "a thousandth of a step: {:?}", back.data);
-        r.channels[0].mul = 0.01;
-        assert!(r.to_text().contains(" data=\"0.000000,-0.004000,12.000000,\""), "six decimals else");
+        (r.channels[0].mul, r.channels[0].data[1]) = (0.001, -0.0035);
+        r.channels[0].offset = 0.0005;
+        assert!(r.to_text().contains(",-0.003500,"), "six decimals else");
+    }
+
+    /// A value that is not a whole number of steps (a FLOAT32 file's, whatever its scale) has nine significant digits at
+    /// least, all that such a file holds; one that is keeps the decimals of the step, so the text of an ordinary channel
+    /// does not grow. A discrete channel's stay as they were.
+    #[test]
+    fn a_value_between_steps_has_nine_digits() {
+        let mut r = sample();
+        let floats: Vec<f32> = vec![1.234568e-4, -9.87654321e-7, 3.4e-12, 0.1, -1.5, 12.345678, 123_456.79, 7.0, 0.0, f32::MIN_POSITIVE, f32::MAX];
+        for (mul, offset) in [(1.0, 0.0), (0.01, 0.0), (1000.0, 0.0), (0.0, 0.0)] {
+            let c = &mut r.channels[0];
+            (c.mul, c.offset, c.data) = (mul, offset, floats.iter().map(|&v| f64::from(v)).collect());
+            let back = ClipRecord::parse(&r.to_text()).unwrap().channels[0].data.iter().map(|&v| v as f32).collect::<Vec<_>>();
+            assert_eq!(back, floats, "the scale {mul}");
+        }
+        for (mul, offset) in [(0.01, 0.5), (0.0123456789, -250.0), (2.7407232e3, 0.0), (0.001, 1e6)] {
+            let c = &mut r.channels[0];
+            c.data = (-32767..32768).step_by(13).map(|n| mul * f64::from(n) + offset).collect();
+            let six: String = c.data.iter().map(|v| format!("{v:.6},")).collect();
+            (c.mul, c.offset) = (mul, offset);
+            assert!(r.to_text().contains(&format!(" data=\"{six}\"")), "six decimals for the scale {mul}");
+        }
+        let c = &mut r.channels[0];
+        (c.discrete, c.mul, c.offset, c.data) = (true, 0.0, 0.0, vec![0.0, 1.0]);
+        assert!(r.to_text().contains(" data=\"0.000000,1.000000,\""));
     }
 
     /// #570: how a channel is shown goes with it, absent while plain; bits that say no view, and text, read as none.
@@ -409,7 +446,7 @@ mod tests {
     #[test]
     fn round_trip_with_the_older_quirks() {
         let back = ClipRecord::parse(&sample().to_text()).unwrap();
-        assert_eq!(back.channels[0].data, [1.0, -2.25, 0.0], "%f drops values below 5e-7");
+        assert_eq!(back.channels[0].data, [1.0, -2.25, 1e-7], "%f would drop a value below 5e-7");
         assert_eq!(back.times_us, [0, 1000, 2000]);
         assert_eq!(back.station_id, "ПС <1>");
         // 10⁶ samples: num_values "1e+006" (MSVC 12) is no count, the lists are read whole (#551).

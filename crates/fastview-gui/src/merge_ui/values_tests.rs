@@ -1,9 +1,10 @@
 //! «Об’єднати» changes no value of a channel (#570): it stores the samples a channel has in its own file, however the
 //! channel is shown, and the way it is shown stays a way of showing it.
 
-use super::{has_pending_paste, PENDING};
+use super::{clip_chans, has_pending_paste, scale_in, PENDING};
 use crate::app::{App, ChanKey, Doc, ValueMode};
 use crate::lanes::mode_raw;
+use fvb_core::clipdata::{ClipChannel, ClipRecord};
 use fvb_core::comtrade::Oscillogram;
 use std::path::Path;
 
@@ -347,7 +348,7 @@ fn a_copy_takes_the_files_values_and_the_view() {
 /// scale and offset, its ADC counts and its values, in every data format, small steps too.
 #[test]
 fn a_channel_with_a_prefix_stays_whole() {
-    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
+    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("kV", 2.7407232, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
         for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
             let what = format!("{unit} {a} {format}");
             let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},{a},{b},0,-32768,32767,100,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
@@ -383,5 +384,68 @@ fn a_channel_with_a_prefix_stays_whole() {
                 assert!(src.samples.iter().zip(&m.samples).all(|(x, y)| (x - y).abs() <= near), "{what}, {state}: {} is {}", src.samples[0], m.samples[0]);
             }
         }
+    }
+}
+
+/// A FLOAT32 file holds its values as they are, whatever its scale: with the scale 1 a small one comes through the copy,
+/// the merge and the save whole too.
+#[test]
+fn small_values_of_a_float_file_stay_whole() {
+    let value = |k: u32| 1.234568e-4_f32 * (k as f32 * 0.7).sin();
+    let cfg = "S,D,1999\n1,1A,0D\n1,Ux,A,,V,1,0,0,-99999,99999,1,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nFLOAT32\n1\n";
+    let dat: Vec<u8> = (0..400u32).flat_map(|k| [(k + 1).to_le_bytes(), (k * 1000).to_le_bytes(), value(k).to_le_bytes()]).flatten().collect();
+    let mut base = record(1000, 400, 0.0);
+    base.format = "FLOAT32".into();
+    let mut app = App::new();
+    app.add_doc(Doc::new(base, "a".into()));
+    app.add_doc(Doc::new(fvb_core::comtrade::parse(cfg, &dat).unwrap(), "b".into()));
+    app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.active = Some(0);
+    app.active_doc_mut().unwrap().selection.clear();
+    app.paste_channels_for_merge();
+    app.merge_records();
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("m.cfg");
+    app.save_doc_to(0, &path).unwrap();
+    let again = open(&path);
+    let m = &again.active_doc().unwrap().osc.analog[2].samples;
+    assert!(m.len() > 390);
+    for (k, &v) in m.iter().enumerate() {
+        assert_eq!(v as f32, value(k as u32), "sample {k}");
+    }
+}
+
+/// #582: a scale of the file comes back as it was, to the bit, though its product with the unit's factor is rounded: the
+/// `.cfg` of the merged record has the number the channel's own file has.
+#[test]
+fn a_scale_comes_back_as_the_file_has_it() {
+    for unit in ["kV", "mA", "MW", "V"] {
+        let mult = fvb_core::units::normalize(unit).mult;
+        for k in 0..20_000 {
+            let a = f64::from(k * 7919 + 1) / 1e7;
+            assert_eq!(scale_in(a * mult, mult), a, "{unit}");
+        }
+    }
+    assert_eq!(scale_in(2.7407232 * 1000.0, 1000.0), 2.7407232);
+}
+
+/// The channel a clipboard document with one analog channel in volts of scale 10, its file's unit `file_unit`, pastes.
+fn clip_analog(file_unit: &str) -> fvb_core::comtrade::AnalogChannel {
+    let c = ClipChannel { dimension: "V".into(), file_unit: file_unit.into(), mul: 10.0, data: vec![20.0], ..Default::default() };
+    let rec = ClipRecord { rate: 1000.0, times_us: vec![0], num_values: "1".into(), channels: vec![c], valid: true, ..Default::default() };
+    clip_chans(&rec, 1999)[0].pasted.channel.clone().unwrap()
+}
+
+/// #582: a file's unit that is not one of the values' unit is not taken: the channel stays in the values' unit.
+#[test]
+fn a_files_unit_of_another_quantity_is_not_taken() {
+    let of = |file_unit: &str| {
+        let a = clip_analog(file_unit);
+        (a.unit.clone(), a.file_unit().to_string(), a.unit_mult, a.a, a.adc_code(20.0))
+    };
+    assert_eq!(of("kV"), ("V".into(), "kV".into(), 1000.0, 0.01, 2.0));
+    for other in ["kA", "mA", "Hz", "x", ""] {
+        assert_eq!(of(other), ("V".into(), "V".into(), 1.0, 10.0, 2.0), "{other:?}");
     }
 }
