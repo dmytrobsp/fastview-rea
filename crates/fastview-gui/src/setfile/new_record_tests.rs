@@ -376,6 +376,51 @@ fn a_new_name_is_proposed_for_another_record() {
     }
 }
 
+/// The original's name in the other type: its settings would be the new record's, so the question names them, as it does
+/// after a deletion; a record that stays what it is keeps its own unasked.
+#[test]
+fn the_originals_settings_are_not_replaced_unasked() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record(dir.path(), "BINARY", 2013);
+    let mut app = again(&path);
+    app.append_computed(&[("Sum".into(), "Ua+1".into())]).unwrap();
+    app.docs[0].set.modified = true;
+    assert!(app.save_active());
+    let beside = |app: &App, ext: &str| app.docs[0].replaced_beside(&dir.path().join(format!("rec.{ext}")));
+    let mut app = again(&path);
+    assert_eq!(app.docs[0].computed.len(), 1);
+    assert_eq!(beside(&app, "cff"), [dir.path().join("rec.set")]);
+    app.docs[0].computed = Default::default();
+    assert!(beside(&app, "cff").is_empty(), "the same record");
+    app.delete_channels(0, &[ChanKey::Analog(1)], false);
+    assert_eq!(beside(&app, "cff"), [dir.path().join("rec.set")]);
+
+    // By way of the dialog: «Ні» leaves the original its channel.
+    use crate::sysdlg::testing;
+    let ctx = egui::Context::default();
+    let mut app = again(&path);
+    let before = std::fs::read(dir.path().join("rec.set")).unwrap();
+    let (_guard, tx) = testing::gate();
+    app.save_active_as();
+    tx.send(Some((dir.path().join("rec.cff"), Some(1)))).unwrap();
+    let ask = testing::next();
+    let step = |app: &mut App| {
+        app.poll_sysdlg(&ctx);
+        std::thread::sleep(std::time::Duration::from_millis(5));
+    };
+    testing::PROPOSED.take();
+    (0..20).for_each(|_| step(&mut app));
+    assert!(app.sysdlg_busy() && !dir.path().join("rec.cff").exists(), "asked");
+    let again_asked = testing::next();
+    ask.send(None).unwrap();
+    (0..20).for_each(|_| step(&mut app));
+    assert!(testing::PROPOSED.take().is_some(), "«Ні»: the dialog again");
+    again_asked.send(None).unwrap();
+    (0..20).for_each(|_| step(&mut app));
+    assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), before);
+    assert_eq!(again(&path).docs[0].computed.len(), 1);
+}
+
 /// The new record's comment file holds the comment the user typed, the one it came with when none was; with the record all
 /// of its files are written or none.
 #[test]

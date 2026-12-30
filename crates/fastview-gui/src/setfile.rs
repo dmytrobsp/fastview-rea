@@ -2151,8 +2151,8 @@ impl Doc {
     }
 
     /// The files beside `target`, a record file that is not there yet, whose contents a save to it would replace: another
-    /// record's `.dat`, a `.hdr` with another comment, a `.set` that is not this
-    /// document's own.
+    /// record's `.dat`, a `.hdr` with another comment, a `.set` that is not this document's own. When another record is
+    /// saved than the one in the document's file, that one's `.set` is none of its own either.
     fn replaced_beside(&self, target: &std::path::Path) -> Vec<std::path::PathBuf> {
         let mut out = Vec::new();
         if save_kind(target) == Some(".cfg") {
@@ -2167,7 +2167,7 @@ impl Doc {
         }
         let set = recset::set_path(target);
         let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::set_path(p), &set));
-        if set.exists() && !own {
+        if set.exists() && (!own || self.is_new_record()) {
             out.push(set);
         }
         out
