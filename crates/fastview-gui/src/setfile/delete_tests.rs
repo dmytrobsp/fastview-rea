@@ -1086,7 +1086,7 @@ fn places_in_the_view_follow() {
     assert_eq!(bar(&app), Some((None, None)));
     app.undo();
     app.undo();
-    assert_eq!(bar(&app).map(|b| b.1), Some(Some(0)));
+    assert_eq!(bar(&app), Some((Some(Analog(2)), Some(0))));
 }
 
 /// How a kept channel's limits count from its values goes through a merge with it.
