@@ -36,6 +36,8 @@ pub struct DocSet {
     /// Section keys of the file channels (analog, then digital): the file's
     /// name bytes read in the ANSI code page.
     pub keys: Vec<String>,
+    /// The last read left copies out: a damaged file has more than a record can have ([`Doc::read_copies`]).
+    pub cut: bool,
 }
 
 /// The answer pending in the «save changes» question.
@@ -1346,6 +1348,9 @@ impl Doc {
         }
         let mut alerts: Vec<String> = self.batch_error.take().into_iter().collect();
         alerts.extend(self.settings_formulas(pass, prog));
+        if std::mem::take(&mut self.set.cut) {
+            alerts.push(crate::i18n::tr_args("error-read-file", &[("path", recset::set_path(&own).display().to_string().into())]));
+        }
         self.set.modified = false;
         if !self.osc.analog.is_empty() {
             self.selection.insert(ChanKey::Analog(0));
@@ -1418,6 +1423,9 @@ impl App {
         d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
         d.redo.clear();
         d.set.modified = true;
+        if std::mem::take(&mut d.set.cut) {
+            self.dlg.push_alert(crate::i18n::tr_args("error-read-file", &[("path", path.display().to_string().into())]));
+        }
         // Then the diagrams' refresh: the block re-picked by name (the
         // values stay — the same document).
         if self.active == Some(di) {

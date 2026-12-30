@@ -16,6 +16,20 @@ use std::collections::{BTreeSet, HashSet};
 /// `Nth`, its original among the channels of the file.
 const COPIES: &str = "Copies";
 
+#[cfg(test)]
+thread_local! {
+    /// In the place of [`comtrade::LARGE_RECORD_ANALOG_VALUES`] on this thread.
+    pub static MOST_VALUES: std::cell::Cell<u64> = const { std::cell::Cell::new(comtrade::LARGE_RECORD_ANALOG_VALUES) };
+}
+
+/// The most analog values of a record that is opened without a question.
+fn most_values() -> u64 {
+    #[cfg(test)]
+    return MOST_VALUES.with(|m| m.get());
+    #[cfg(not(test))]
+    comtrade::LARGE_RECORD_ANALOG_VALUES
+}
+
 /// The number the copies of a channel know it by.
 fn new_mark() -> u64 {
     static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -104,7 +118,8 @@ impl Doc {
     }
 
     /// Makes the copies the settings say, in place of those there are; the marks that were on these. What is not a copy of a
-    /// channel of the record, or has the name of one, is none.
+    /// channel of the record, or has the name of one, is none; more than a record can have without the question about its
+    /// size, or than it has channels, are not made, which [`super::DocSet::cut`] says.
     pub(super) fn read_copies(&mut self) -> Vec<DroppedComment> {
         let there = self.copies();
         let dropped = if there.is_empty() { Vec::new() } else { self.take_copies(&there) };
@@ -113,9 +128,19 @@ impl Doc {
         let mut keys: Vec<String> = (0..na + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
         let of_file = keys.clone();
         let mut new = New::default();
+        // In analog values, of which a discrete channel takes the room of an eighth.
+        let one = self.osc.time.len().max(1) as u64 * 8;
+        let own = na as u64 * one + self.osc.digital.len() as u64 * one / 8;
+        let mut room = (most_values() * 8).saturating_sub(own).max(own);
         for n in nodes {
             let name = n.get_str("Name", "");
             let Some(at) = complex::place_of(&n, &of_file).filter(|_| !name.is_empty() && !keys.contains(&name)) else { continue };
+            let takes = if at < na { one } else { one / 8 };
+            if takes > room {
+                self.set.cut = true;
+                break;
+            }
+            room -= takes;
             keys.push(name.clone());
             let bytes = comtrade::encode_text(&name, Encoding::Cp1251);
             let seen = crate::recdlg::decode_name(&bytes, self.read_enc, self.codepage);

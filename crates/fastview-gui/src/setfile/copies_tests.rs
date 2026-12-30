@@ -601,3 +601,35 @@ fn many_copies_are_watched_at_ease() {
     d.write_copies(&mut view, false);
     assert_eq!((super::own_set::PLACES_WORKED_OUT.with(|n| n.get()), view.child("Copies").unwrap().children.len()), (1, 600));
 }
+
+/// A damaged parameter set does not fill the memory: as many copies as the record can have without the question about its
+/// size, or as it has channels; the box of a file that cannot be read says so.
+#[test]
+fn too_many_copies() {
+    let (mut app, dir) = opened();
+    copy(&mut app, &["Ub"]);
+    assert!(app.save_active());
+    let mut t = set(dir.path(), "own");
+    let copies = t.section_mut("View").child_mut("Copies");
+    for n in 2..=40 {
+        let c = copies.child_mut(&n.to_string());
+        c.set_str("Name", &format!("N{n}"));
+        c.set_str("File", if n % 2 == 0 { "Ua" } else { "D0" });
+    }
+    std::fs::write(dir.path().join("many.set"), t.to_file_bytes()).unwrap();
+    let load = |app: &mut App, most: u64| {
+        super::copies::MOST_VALUES.with(|m| m.set(most));
+        app.load_settings_from(0, &dir.path().join("many.set"));
+        whole(app);
+        (app.docs[0].osc.analog.len(), app.docs[0].osc.digital.len(), app.dlg.alerts.pop_front().map(|a| a.0))
+    };
+    // Room for thirteen channels, a discrete one counting as an eighth: twelve and an eighth, and no place for one more.
+    let (analog, digital, alert) = load(&mut app, 400 * 13);
+    assert_eq!((analog, digital), (11, 9));
+    assert!(alert.is_some_and(|a| a.contains("many.set")));
+    // A record past the limit may have as many copies as channels.
+    let (analog, _, alert) = load(&mut app, 400);
+    assert!(analog == 10 && alert.is_some());
+    let (analog, digital, alert) = load(&mut app, fvb_core::comtrade::LARGE_RECORD_ANALOG_VALUES);
+    assert_eq!((analog, digital, alert), (5 + 21, 4 + 19, None));
+}
