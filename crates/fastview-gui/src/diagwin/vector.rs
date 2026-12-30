@@ -59,9 +59,9 @@ fn scale_of(r: &VectorReading, current: bool) -> f64 {
 /// tables have it.
 fn scale_parts(current: bool, v: f64) -> [String; 3] {
     let (name, unit) = if current { ("diag-header-imax", "A") } else { ("diag-header-umax", "V") };
-    // (A scale has two digits. A hair more than it is: 1000 is 1 with the next prefix, so before it are three digits at most.)
-    let (v, unit) = fvb_core::views::si_scaled(v * (1.0 + 1e-9), unit, &tr);
-    [tr(name), format!("{v:.1}"), unit]
+    let number = |v: f64| format!("{v:.1}");
+    let (v, unit) = fvb_core::views::si_shown(v, unit, &tr, number);
+    [tr(name), number(v), unit]
 }
 
 /// The scale as its table's header has it: «U макс 150.0 кВ».
@@ -74,7 +74,7 @@ fn scale_text(current: bool, v: f64) -> String {
 fn ring_values(current: bool, v: f64) -> [String; RINGS - 1] {
     let part = |k: usize| v * k as f64 / RINGS as f64;
     let last = part(RINGS - 1);
-    let (shown, unit) = fvb_core::views::si_scaled(last, if current { "A" } else { "V" }, &tr);
+    let (shown, unit) = fvb_core::views::si_shown(last, if current { "A" } else { "V" }, &tr, |x| fit_num(x, x / (RINGS - 1) as f64));
     let by = if last > 0.0 { shown / last } else { 1.0 };
     std::array::from_fn(|k| {
         let t = fit_num(part(k + 1) * by, part(1) * by);
