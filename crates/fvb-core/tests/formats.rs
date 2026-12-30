@@ -406,3 +406,82 @@ fn the_extremes_of_a_channel_with_a_prefix_are_the_files() {
         assert!(text.contains(&format!("1,X,,,{unit},0.01,0.5,0,-120,2927,1,1,S\r\n")), "{text}");
     }
 }
+
+/// #574: a computed series becomes a channel in the full resolution of the data file, whatever its size and offset; zero
+/// stays zero, what is no number is a missing sample, and a unit with a prefix goes without it.
+#[test]
+fn a_computed_series_as_a_channel_of_the_file() {
+    let n = 2000;
+    let wave = |k: usize| (k as f64 * 0.0314).sin();
+    let series: [(&str, Box<dyn Fn(usize) -> f64>); 7] = [
+        ("small", Box::new(move |k| 1e-7 * wave(k))),
+        ("large", Box::new(move |k| 3e9 * wave(k) + 1e9)),
+        ("off zero", Box::new(move |k| 50.0 + 0.001 * wave(k))),
+        ("one side", Box::new(move |k| if k < 700 { 0.0 } else { 17.3 * wave(k).abs() })),
+        ("constant", Box::new(|_| -230.94)),
+        ("zero", Box::new(|_| 0.0)),
+        ("gaps", Box::new(move |k| if k % 7 == 3 { f64::NAN } else if k == 8 { f64::INFINITY } else { 5.0 * wave(k) })),
+    ];
+    for (rev, most) in [("", false), ("1999", true), ("2013", true)] {
+        for (format, steps) in [("ASCII", 199_990.0), ("BINARY", 65_500.0), ("BINARY32", 4e9), ("FLOAT32", 5e6)] {
+            let mut osc = demo();
+            (osc.rev_text, osc.rev_year, osc.format) = (rev.into(), rev.parse().unwrap_or(1991), format.into());
+            osc.time = (0..n).map(|k| k as f64 / 1000.0).collect();
+            osc.rate_segs = vec![(1000.0, n)];
+            osc.analog.clear();
+            osc.digital.clear();
+            for (name, f) in &series {
+                let v: Vec<f64> = (0..n).map(f).collect();
+                let (ch, k) = comtrade::made_channel(&osc, name, "", &v);
+                assert_eq!((k, ch.a > 0.0), (1.0, true));
+                osc.analog.push(ch);
+            }
+            let (cfg, dat) = comtrade::write(&osc, Encoding::Cp1251);
+            let back = comtrade::parse(&String::from_utf8_lossy(&cfg), &dat).unwrap();
+            for ((name, f), ch) in series.iter().zip(&back.analog) {
+                let tag = format!("{rev} {format} {name}");
+                assert_eq!((ch.primary, ch.secondary, ch.is_primary), (1.0, 1.0, false), "{tag}");
+                let v: Vec<f64> = (0..n).map(f).collect();
+                let seen = || v.iter().copied().filter(|x| x.is_finite());
+                let span = seen().fold(f64::MIN, f64::max) - seen().fold(f64::MAX, f64::min);
+                let mut step = span / steps;
+                if format == "FLOAT32" {
+                    step = 1e-7 * seen().fold(0.0, |m, x| x.abs().max(m));
+                }
+                for (k, &x) in v.iter().enumerate() {
+                    let gone = ch.missing.get(k) == Some(&true);
+                    assert_eq!(gone, most && !x.is_finite(), "{tag} {k}");
+                    if x.is_finite() {
+                        assert!((ch.samples[k] - x).abs() <= step, "{tag} {k}: {} for {x}", ch.samples[k]);
+                        assert!(x != 0.0 || ch.samples[k] == 0.0, "{tag} {k}: zero is {}", ch.samples[k]);
+                    } else if !gone {
+                        assert!(ch.samples[k].abs() <= step, "{tag} {k}");
+                    }
+                }
+            }
+        }
+    }
+    let osc = demo();
+    for (unit, want, k) in [("kV", "V", 1e3), ("мкА/с", "A/s", 1e-6), ("Ohm", "Ohm", 1.0), ("p. u.", "p. u.", 1.0), ("a, b", "a  b", 1.0), (" MW ", "W", 1e6), ("", "", 1.0)] {
+        let (ch, by) = comtrade::made_channel(&osc, "X", unit, &[1.0, 2.0]);
+        assert_eq!((ch.raw_unit.as_str(), by), (want, k), "{unit}");
+        assert!((ch.samples[1] - 2.0 * k).abs() < 1e-12 * k, "{unit}");
+        let read = fvb_core::units::normalize(&ch.raw_unit);
+        assert_eq!((read.mult, read.per_second, unit == "a, b" || read.unit == ch.unit), (1.0, ch.per_second, true), "{unit}");
+    }
+}
+
+/// Every unit a channel can have is read back as itself from a channel made of computed values.
+#[test]
+fn a_units_own_name_is_read_as_that_unit() {
+    let osc = demo();
+    for unit in ["A", "V", "VA", "W", "var", "Ohm", "F", "H", "DEG", "nom", "p. u.", "Hz", "m", "s", "S"] {
+        assert!(fvb_core::units::is_canonical(unit));
+        for unit in [unit.to_string(), format!("{unit}/s"), format!("k{unit}")] {
+            let was = fvb_core::units::normalize(&unit);
+            let (ch, k) = comtrade::made_channel(&osc, "X", &unit, &[1.0]);
+            let read = fvb_core::units::normalize(&ch.raw_unit);
+            assert_eq!((&read.unit, read.mult, read.per_second, k), (&was.unit, 1.0, was.per_second, was.mult), "{unit}");
+        }
+    }
+}

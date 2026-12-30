@@ -1,0 +1,88 @@
+//! A channel made of computed values, for a record that is written as a new file (#574).
+
+use super::cfg::DataFormat;
+use super::write::written_format;
+use super::{AnalogChannel, Oscillogram, Rules};
+use crate::units;
+
+/// A field of a `.cfg` line that holds `text`: without the commas and line breaks that would end it, and without the
+/// blanks around it, which are not read back.
+pub fn field(text: &str) -> String {
+    text.chars().map(|c| if c == ',' || c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
+}
+
+/// The channel `name` with the values `values` in `unit`, to be written with `osc`: its scale is the one that uses the
+/// whole range of the record's data-file type, zero being a whole step of it. A value that is no finite number is a
+/// missing sample, or 0 where the revision has none. The unit goes without its prefix (the offset of a channel is in the
+/// unit of its samples as other programs read it, while a prefix here is only the samples'); returned with it: how many
+/// times larger the channel's values are for that.
+pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -> (AnalogChannel, f64) {
+    let norm = units::normalize(unit.trim());
+    let k = norm.mult;
+    let mut ch = AnalogChannel {
+        index: 0,
+        id: name.to_string(),
+        phase: String::new(),
+        ccbm: String::new(),
+        raw_unit: field(&if norm.per_second { format!("{}/s", norm.unit) } else { norm.unit.clone() }),
+        unit: norm.unit,
+        unit_mult: 1.0,
+        per_second: norm.per_second,
+        a: 1.0,
+        b: 0.0,
+        skew: 0.0,
+        primary: 1.0,
+        secondary: 1.0,
+        primary_tok: String::new(),
+        secondary_tok: String::new(),
+        is_primary: false,
+        samples: Vec::with_capacity(values.len()),
+        own_freq: Vec::new(),
+        own_freq_gen: 0,
+        own_rate: 0.0,
+        missing: Vec::new(),
+        decimals: false,
+    };
+    let (lo, hi) = values.iter().map(|v| v * k).filter(|v| v.is_finite()).fold((f64::MAX, f64::MIN), |(lo, hi), v| (lo.min(v), hi.max(v)));
+    (ch.a, ch.b) = if lo > hi { (1.0, 0.0) } else { scale(lo, hi, written_format(osc)) };
+    let missing = Rules::of(osc.rev_year).missing;
+    for (i, v) in values.iter().map(|v| v * k).enumerate() {
+        if v.is_finite() {
+            ch.samples.push(v);
+        } else if missing {
+            ch.missing.resize(values.len(), false);
+            ch.missing[i] = true;
+            ch.samples.push(ch.samples.last().copied().unwrap_or(ch.b));
+        } else {
+            ch.samples.push(0.0);
+        }
+    }
+    (ch, k)
+}
+
+/// The scale and the offset for values from `lo` to `hi` in a data file of `kind`.
+fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {
+    if lo == hi {
+        return (1.0, lo);
+    }
+    let most = match kind {
+        DataFormat::Ascii => 99_998.0,
+        DataFormat::Int16 => f64::from(i16::MAX),
+        DataFormat::Int32 => f64::from(i32::MAX),
+        DataFormat::Float32 => {
+            let peak = lo.abs().max(hi.abs());
+            return (if peak > f64::from(f32::MAX) { peak / f64::from(f32::MAX) * (1.0 + 1e-6) } else { 1.0 }, 0.0);
+        }
+    };
+    // One step is kept for the offset, a whole number of them where zero is among the values. (Halves first: the
+    // difference may be more than a number can hold.)
+    let a = up((hi / 2.0 - lo / 2.0) / (most - 1.0));
+    let mid = lo / 2.0 + hi / 2.0;
+    let steps = (mid / a).round();
+    (a, if steps.abs() <= most { a * steps } else { mid })
+}
+
+/// The next number up with six significant digits, when it is one.
+fn up(x: f64) -> f64 {
+    format!("{:.5e}", x * (1.0 + 5e-6)).parse().ok().filter(|y: &f64| *y >= x && y.is_finite()).unwrap_or(x)
+}
