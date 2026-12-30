@@ -529,6 +529,10 @@ fn an_older_file_of_the_other_type_does_not_take_the_settings() {
             assert_eq!(own.docs[0].computed.len(), 1);
             assert_eq!(own.docs[0].originals_set(&dir.path().join("rec.cff")), Some(dir.path().join("rec.set")));
             assert_eq!(own.docs[0].originals_set(&path), None, "onto itself: the dialog has asked");
+            // What the question names: the file too, when the dialog saw another name.
+            let [cff, set] = ["rec.cff", "rec.set"].map(|n| dir.path().join(n));
+            assert_eq!(own.docs[0].replaced_unasked(&cff, &cff), [set.clone()]);
+            assert_eq!(own.docs[0].replaced_unasked(&dir.path().join("rec"), &cff), [cff, set]);
             assert_eq!(own.docs[0].originals_set(&dir.path().join("other.cff")), None);
         }
     }

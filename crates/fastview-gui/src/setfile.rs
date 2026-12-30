@@ -1672,15 +1672,8 @@ impl App {
                 }
                 _ => path,
             };
-            // The dialog asks before an existing file is written over, but it saw the name as typed: without its
-            // extension, or with the other type's, it names no file there. Nor does it know of the files beside a new
-            // record. So that question is ours; No goes back to the dialog.
-            let Some(d) = app.doc_by_serial(serial).map(|ai| &app.docs[ai]) else { return then(app, ctx, false) };
-            let replaced: Vec<std::path::PathBuf> = match path.exists() {
-                true if crate::app::same_file(&asked, &path) => d.originals_set(&path).into_iter().collect(),
-                true => std::iter::once(path.clone()).chain(d.originals_set(&path)).collect(),
-                false => d.replaced_beside(&path),
-            };
+            // (No goes back to the dialog.)
+            let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path)).unwrap_or_default();
             if replaced.is_empty() {
                 return app.save_picked(ctx, serial, &path, then);
             }
@@ -2173,6 +2166,17 @@ impl Doc {
             out.push(set);
         }
         out
+    }
+
+    /// The files that a save to `target` would replace and the file dialog has not asked about. It asks before an existing
+    /// file is written over, but saw the name as typed, `asked`: without its extension, or with the other type's, it names
+    /// no file there. Nor does it know of the files beside the record.
+    fn replaced_unasked(&self, asked: &std::path::Path, target: &std::path::Path) -> Vec<std::path::PathBuf> {
+        if !target.exists() {
+            return self.replaced_beside(target);
+        }
+        let file = (!crate::app::same_file(asked, target)).then(|| target.to_path_buf());
+        file.into_iter().chain(self.originals_set(target)).collect()
     }
 
     /// The document's own `.set`, when a save to `target`, a file that is there, would put another record's settings in its
