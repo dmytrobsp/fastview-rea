@@ -19,7 +19,7 @@ pub fn cell_px() -> i32 {
 pub const ZOOM_IN_LIMIT_PX: f64 = 400.0;
 pub const ZOOM_RESET_PX: f64 = 800.0;
 
-/// The farthest a drag-drawn rectangle zooms (#424): well inside where f32 pixel positions and i32 pans stay exact.
+/// The farthest a plane zooms, by the wheel or a drawn rectangle (#424): well inside where f32 pixel positions and i32 pans stay exact.
 pub const ZOOM_MAX: f64 = 1.0e4;
 
 /// A characteristic's colours: operate frame, reset frame, fill and the
@@ -321,10 +321,12 @@ impl PlaneView {
         [f64::from(self.ox) + sub[0], f64::from(self.oy) + sub[1]]
     }
 
-    /// Pan one axis by `delta` cells, refused when `|o + delta| > limit`.
+    /// Pan one axis by `delta` cells, refused past `limit`, but not on the way back from past it (the plane was made
+    /// smaller).
     pub fn pan(&mut self, x_axis: bool, delta: i32, limit: i32) -> bool {
         let o = if x_axis { &mut self.ox } else { &mut self.oy };
-        if o.saturating_add(delta).saturating_abs() > limit {
+        let to = o.saturating_add(delta);
+        if to.saturating_abs() > limit && to.saturating_abs() >= o.saturating_abs() {
             return false;
         }
         *o += delta;
@@ -350,14 +352,22 @@ impl PlaneView {
         self.thumb[usize::from(!x_axis)] = Some(pos);
     }
 
+    /// The whole plane again at the zoom `z` (≤ 1), where it was at first: its origin in the middle, the differential
+    /// diagram's at quadrant I.
+    pub fn whole(&mut self, z: f64) {
+        (self.ox, self.oy) = self.home.unwrap_or((0, 0));
+        (self.z, self.fit, self.thumb) = (z, None, [None; 2]);
+    }
+
     /// Zoom ×1.5 (in) or ×0.666… (out, as a double) about the
     /// origin, either way only when the gate allows it
     /// (on both planes): the pixels per unit of the zoom's scale ([`zoom_scale`]: Ω, or power on a plane without an Ω
     /// scale) at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
-    /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
+    /// no finite scale and refuses both; at `z′ ≤ 1` the pans go back ([`PlaneView::whole`]).
     ///
-    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
+    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper). A plane without characteristics has no
+    /// such gate and stops at [`ZOOM_MAX`].
     ///
     /// From a view a zoom rectangle left (#424) the step is the same factor on its own scale (no snapping to a round
     /// one), about the plot's centre (the whole origin offset scales with it, so what is in the middle stays there):
@@ -369,7 +379,7 @@ impl PlaneView {
         if let Some(mut f) = self.fit {
             let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
             if !zoom_in && self.z * m <= 1.0 {
-                (self.z, self.fit, self.ox, self.oy, self.thumb) = (self.z * m, None, 0, 0, [None; 2]);
+                self.whole(self.z * m);
                 return true;
             }
             let o = self.origin_cells();
@@ -391,14 +401,13 @@ impl PlaneView {
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
-        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k {
+        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k || zoom_in && z > ZOOM_MAX {
             return false;
         }
         self.z = z;
         self.thumb = [None; 2];
         if z <= 1.0 {
-            self.ox = 0;
-            self.oy = 0;
+            self.whole(z);
         }
         true
     }

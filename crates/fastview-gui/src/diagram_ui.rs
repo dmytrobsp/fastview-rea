@@ -246,8 +246,7 @@ impl PlaneFrame {
         // Device px against 800·s — in points against 800. Not in a view a zoom rectangle left, which goes
         // past it on purpose (#424; the plot is clipped to the grid), and not on a page, which shows what its window does.
         if matches!(layout, PlaneLayout::Window) && view.fit.is_none() && dg::zoom_resets(char_max, sc.ppu[dg::zoom_scale(max)], f64::from(dk())) {
-            view.z = 1.0;
-            view.thumb = [None; 2];
+            view.whole(1.0);
             sc = dg::plane_scale_s(w, h, 1.0, max, ps);
         }
         let cell = sc.cell_pt;

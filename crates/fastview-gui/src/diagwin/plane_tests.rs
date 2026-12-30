@@ -795,6 +795,64 @@ fn a_differentials_page_starts_at_quadrant_one() {
     }
 }
 
+/// Zoomed far in on power alone and moved, then an impedance shown: the characteristics come back and with them the limit
+/// of the zoom; the view goes back to the whole plane, its origin in the middle, and moves and zooms again. The wheel stops
+/// at the zoom's ceiling.
+#[test]
+fn showing_an_impedance_after_a_deep_zoom_keeps_the_plane() {
+    let mut r = window(CIRCLE, chans(1, 1, 0));
+    r.app.docs[0].computed[0].on_circle = false;
+    r.idle(2);
+    let at = r.diagram().center();
+    for _ in 0..5 {
+        r.wheel(at, 1.0, Modifiers::CTRL);
+    }
+    for _ in 0..12 {
+        r.wheel(at, 1.0, Modifiers::NONE);
+    }
+    assert!(r.view().z > 5.0 && r.view().oy == 24, "{:?}", r.view());
+    r.app.docs[0].computed[0].on_circle = true;
+    r.idle(2);
+    let v = r.view();
+    let m = r.app.insts[CIRCLE].geom.and_then(|g| g.map).unwrap();
+    assert_eq!((v.z, v.ox, v.oy), (1.0, 0, 0));
+    assert!(m.frame.contains(m.origin), "{m:?}");
+    r.wheel(at, 1.0, Modifiers::NONE);
+    r.wheel(at, 1.0, Modifiers::CTRL);
+    assert_eq!((r.view().z, r.view().oy), (1.5, 2));
+    let mut r = window(CIRCLE, chans(0, 1, 0));
+    let at = r.diagram().center();
+    for _ in 0..60 {
+        r.wheel(at, 1.0, Modifiers::CTRL);
+    }
+    let z = r.view().z;
+    assert!((1.0e3..=crate::diagram::ZOOM_MAX).contains(&z), "{z}");
+    r.wheel(at, -1.0, Modifiers::CTRL);
+    assert!(r.view().z < z, "and out again");
+}
+
+/// A plane made smaller than its pans still moves back.
+#[test]
+fn a_view_past_its_limits_moves_back() {
+    let mut v = PlaneView { ox: 9, oy: -9, ..PlaneView::default() };
+    assert!(!v.pan(true, 2, 4) && !v.pan(false, -2, 4), "not further");
+    assert!(v.pan(true, -2, 4) && v.pan(false, 2, 4));
+    assert_eq!((v.ox, v.oy), (7, -7));
+}
+
+/// Zooming a differential plane in and out again shows quadrant I as at first.
+#[test]
+fn a_differential_zoomed_out_is_back_at_quadrant_one() {
+    let mut r = window(DIFF, chans(0, 0, 3));
+    let first = r.view();
+    for zin in [true, false] {
+        r.app.diag_cmd(DIFF, DiagCmd::Zoom(zin), Pos2::ZERO);
+        r.idle(1);
+    }
+    let v = r.view();
+    assert!(first.ox < 0 && v.at_home() && (v.ox, v.oy) == (first.ox, first.oy), "{v:?} after {first:?}");
+}
+
 /// The demo record, nothing saved with it: the circle's values as magnitude and angle, the names on.
 #[test]
 fn a_record_without_settings_shows_the_values_and_the_names() {
