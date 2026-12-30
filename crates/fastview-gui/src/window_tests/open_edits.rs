@@ -83,6 +83,37 @@ fn a_typed_number_stays_with_its_record() {
     }
 }
 
+/// The diagram hidden, by another tab in front of it or closed, with the record the same and with another one at once: the
+/// number goes into the record it was typed for, and the diagram has it when it is back.
+#[test]
+fn a_typed_number_is_kept_when_the_diagram_is_hidden() {
+    for closed in [false, true] {
+        for switched in [false, true] {
+            let mut w = over(2, F);
+            w.app.dock.docks[F].spot = docking::Spot::Tab(PaneId::VECTOR);
+            w.idle(3);
+            type_in(&mut w, F, 0, "3");
+            if closed {
+                w.app.close_pane(F);
+            } else {
+                w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+            }
+            if switched {
+                w.app.dispatch(app::Command::ActivateDoc(1));
+            }
+            w.idle(3);
+            let what = format!("closed {closed}, switched {switched}");
+            assert!(w.app.geo.pane_canvas.iter().all(|(p, _)| *p != F), "{what}: not drawn");
+            assert_eq!((saved(&w, 0), w.app.docs[0].set.modified), ((3, 10), true), "{what}");
+            assert_eq!((saved(&w, 1), w.app.docs[1].set.modified), ((1, 10), false), "{what}: the second record");
+            w.app.dispatch(app::Command::ActivateDoc(0));
+            w.app.dispatch(app::Command::ActivatePane(F));
+            w.idle(3);
+            assert_eq!(shown(&w, F), (3, 10), "{what}: back");
+        }
+    }
+}
+
 /// A second diagram's numbers are its own: applied to it, no record touched.
 #[test]
 fn a_typed_number_of_a_second_diagram_is_its_own() {
