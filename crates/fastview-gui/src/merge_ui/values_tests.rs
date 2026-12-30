@@ -96,7 +96,7 @@ fn views() -> Vec<View> {
         View { mode: ValueMode::FirstHarmonic, ..PLAIN },
     ];
     let mut all = one.to_vec();
-    // Not the DC part off ADC counts by a ratio: a file channel takes the ratio times the counts' mean off (`flag_series`),
+    // Not the DC part off ADC counts by a ratio (#580): a file channel takes the ratio times the counts' mean off (`flag_series`),
     // a pasted lane the mean.
     all.push(View { invert: true, adc: true, primary: true, ..PLAIN });
     all.push(View { invert: true, no_dc: true, adc: true, ..PLAIN });
@@ -339,6 +339,49 @@ fn a_copy_takes_the_files_values_and_the_view() {
         let keys = lanes(d);
         for (own, lane) in keys[..4].iter().zip(&keys[4..]) {
             same(&shown(d, *own), &shown(d, *lane), &format!("{view:?}: {own:?} pasted"));
+        }
+    }
+}
+
+/// A channel whose unit has a prefix (#582): copied, pasted, merged and saved it is the channel of its file, with its unit,
+/// scale and offset, its ADC counts and its values, in every data format, small steps too.
+#[test]
+fn a_channel_with_a_prefix_stays_whole() {
+    for (unit, a, b) in [("kV", 0.01, 0.0), ("кВ", 0.01, 0.5), ("kA", 0.0123456789, 0.0), ("mV", 0.01, 0.0), ("mA", 0.0001, 0.0), ("MW", 0.5, 0.0), ("V", 1e-7, 0.0), ("kV/s", 0.01, 0.0)] {
+        for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
+            let what = format!("{unit} {a} {format}");
+            let cfg = format!("S,D,1999\n1,1A,0D\n1,Ux,A,,{unit},{a},{b},0,-32768,32767,100,1,S\n50\n1\n1000,400\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+            let dat: String = (0..400).map(|k| format!("{},{},{}\n", k + 1, k * 1000, if k % 2 == 0 { 2927 } else { -31111 + k })).collect();
+            let from = fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+            let mut base = record(1000, 400, 0.0);
+            base.format = format.into();
+            let mut app = App::new();
+            app.add_doc(Doc::new(base, "a".into()));
+            app.add_doc(Doc::new(from.clone(), "b".into()));
+            app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+            app.copy_channels_for_merge();
+            app.active = Some(0);
+            app.active_doc_mut().unwrap().selection.clear();
+            app.paste_channels_for_merge();
+            let src = &from.analog[0];
+            let d = app.active_doc_mut().unwrap();
+            let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
+            d.computed[j].adc_counts = true;
+            d.reflag_computed(j);
+            let codes: Vec<f64> = src.samples.iter().map(|&v| src.adc_code(v)).collect();
+            assert_eq!(d.computed[j].pending_own, codes, "{what}: the lane's ADC counts");
+            app.merge_records();
+            let dir = tempfile::tempdir().unwrap();
+            let path = dir.path().join("m.cfg");
+            app.save_doc_to(0, &path).unwrap();
+            let again = open(&path);
+            for (d, state) in [(app.active_doc().unwrap(), "merged"), (again.active_doc().unwrap(), "opened again")] {
+                let m = d.osc.analog.last().unwrap();
+                assert_eq!((m.file_unit(), m.unit.as_str(), m.per_second, m.a, m.b), (src.file_unit(), src.unit.as_str(), src.per_second, src.a, src.b), "{what}, {state}");
+                // A FLOAT32 file holds seven digits.
+                let near = if format == "FLOAT32" { 1e-6 } else { 1e-9 } * src.samples.iter().fold(0.0f64, |x, v| x.max(v.abs()));
+                assert!(src.samples.iter().zip(&m.samples).all(|(x, y)| (x - y).abs() <= near), "{what}, {state}: {} is {}", src.samples[0], m.samples[0]);
+            }
         }
     }
 }
