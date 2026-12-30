@@ -540,6 +540,7 @@ impl Doc {
                 c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
             }
         }
+        self.gone_follow_codepage();
         for p in self.dif_pairs.iter_mut().chain(self.rx_pairs.iter_mut()) {
             for n in [&mut p.a, &mut p.b] {
                 if let Some(new) = by_row(n) {

@@ -850,22 +850,28 @@ fn a_channel_renamed_since_is_named_by_its_new_name() {
     assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
 }
 
+/// The record with Cyrillic names, read in 1251.
+fn cyrillic() -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record(dir.path(), "own");
+    let mut cfg = std::fs::read_to_string(&path).unwrap();
+    for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
+        cfg = cfg.replace(latin, cyrillic);
+    }
+    std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
+    let mut app = App::new();
+    app.persist = false;
+    open(&mut app, &path);
+    app.apply_codepage(0, Encoding::Cp1251);
+    assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+    (app, dir)
+}
+
 /// «Кодування» between a deletion and its undo: all is as if nothing had been deleted when it was switched.
 #[test]
 fn names_read_in_another_code_page_meanwhile() {
     let start = || {
-        let dir = tempfile::tempdir().unwrap();
-        let path = record(dir.path(), "own");
-        let mut cfg = std::fs::read_to_string(&path).unwrap();
-        for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
-            cfg = cfg.replace(latin, cyrillic);
-        }
-        std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
-        let mut app = App::new();
-        app.persist = false;
-        open(&mut app, &path);
-        app.apply_codepage(0, Encoding::Cp1251);
-        assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+        let (mut app, dir) = cyrillic();
         app.append_computed(&[("X".into(), "\"Шб\"*2".into()), ("Y".into(), "\"X\"+\"Шв\"".into())]).unwrap();
         let d = &mut *app.docs[0];
         d.comments = vec![Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 })];
@@ -898,6 +904,24 @@ fn names_read_in_another_code_page_meanwhile() {
         assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
         same(&text(&app), &text(&plain));
     }
+}
+
+/// The parameters alone after a switch of the code page: a kept channel is computed again from the file's channel, which is
+/// read in that page then.
+#[test]
+fn the_parameters_alone_in_another_code_page() {
+    let (mut app, dir) = cyrillic();
+    app.append_computed(&[("X".into(), "\"Шб\"*2".into())]).unwrap();
+    let was = app.docs[0].computed[0].samples.clone();
+    delete(&mut app, &["Шб"], false);
+    app.apply_codepage(0, Encoding::Cp866);
+    app.save_active();
+    app.answer_unlike_file(&eframe::egui::Context::default(), Some(false));
+    let again = reopened(dir.path(), "own");
+    let d = &again.docs[0];
+    assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
+    assert_eq!((d.osc.analog.len(), d.computed.len()), (5, 1));
+    assert_eq!(d.computed[0].samples, was);
 }
 
 /// Of channels with one name a formula reads the first: only that one has channels computed from it.

@@ -3,6 +3,7 @@
 
 use crate::app::{ChanKey, Doc};
 use crate::merge_ui::PENDING;
+use fvb_core::comtrade::{self, Encoding};
 use fvb_core::expr::{Channels, Expr, ExprError};
 use fvb_core::recset::{self, CommentKindRec, CommentRec, SetNode, SetTree};
 use num_complex::Complex64;
@@ -24,8 +25,9 @@ pub struct RecDiff {
 pub struct GoneChannel {
     /// Its section in the settings.
     key: String,
-    /// Its name as it was shown, which the formulas over it use.
+    /// Its name as it was shown, which the formulas over it use; whether that was not the file's.
     name: String,
+    alias: bool,
     /// Whether it is a discrete one, and its place among the file's ones of its kind.
     digital: bool,
     at: usize,
@@ -111,6 +113,12 @@ impl Channels for AnyChannel {
     fn warmup(&self) -> usize {
         0
     }
+}
+
+/// The formula with the deleted channels it names called as `renamed` (the old name, the new one) says.
+pub(super) fn rename_gone(formula: &str, renamed: &[(String, String)]) -> String {
+    let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
+    fvb_core::expr::rename_channel_refs(formula, &|n| renamed.iter().find(|(old, _)| low(old) == n).map(|(_, new)| new.trim_end_matches(' ').to_string()))
 }
 
 /// Attribute `attr` of `now` as it was in `was`.
@@ -214,8 +222,31 @@ impl Doc {
                 }
                 *self.set.tree.section_mut(&key) = s;
             }
-            self.gone.push(GoneChannel { key, name, digital, at, mark, corrected: correction == Some(k) });
+            self.gone.push(GoneChannel { key, name, alias: self.original_name(k).is_some(), digital, at, mark, corrected: correction == Some(k) });
             self.rec_diff.deleted = true;
+        }
+    }
+
+    /// The channels `gone` have the names of the file as they read in the record's code page now. The names that are others
+    /// by that, the old and the new ones.
+    pub(super) fn reread_gone(&self, gone: &mut [GoneChannel]) -> Vec<(String, String)> {
+        let mut renamed = Vec::new();
+        for g in gone.iter_mut().filter(|g| !g.alias) {
+            let now = crate::recdlg::decode_name(&comtrade::encode_text(&g.key, Encoding::Cp1251), self.read_enc, self.codepage);
+            if now != g.name {
+                renamed.push((std::mem::replace(&mut g.name, now.clone()), now));
+            }
+        }
+        renamed
+    }
+
+    /// The code page is another one: the channels deleted from the document follow it, and the formulas over them.
+    pub(crate) fn gone_follow_codepage(&mut self) {
+        let mut gone = std::mem::take(&mut self.gone);
+        let renamed = self.reread_gone(&mut gone);
+        self.gone = gone;
+        for c in self.computed.iter_mut().filter(|c| c.kept) {
+            c.formula = rename_gone(&c.formula, &renamed);
         }
     }
 
