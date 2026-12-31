@@ -526,6 +526,24 @@ fn notes(app: &mut App, how: SaveHow) -> Vec<String> {
     notes
 }
 
+/// A 1991 file has 0 before the first value of an impedance, and the window says it: of a curve, and of the two parts of a
+/// quotient, whose own curve begins at once.
+#[test]
+fn the_window_says_what_an_impedance_begins_with() {
+    let start = crate::i18n::tr("save-note-ohms-start");
+    for (formula, one, two) in [("Mod:(U/I)[Ohm]", true, true), ("(U/I)[Ohm]", false, true), ("U*2", false, false)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = new_app();
+        open(&mut app, &high_voltage(dir.path(), file(1999, DataFormat::Ascii), 423.0));
+        app.append_computed(&[("Z".into(), formula.into())]).unwrap();
+        for (complex, said) in [(ComplexAs::One, one), (ComplexAs::Two, two)] {
+            for (rev, said) in [(1991, said), (2013, false)] {
+                assert_eq!(notes(&mut app, SaveHow { file: file(rev, DataFormat::Ascii), complex }).contains(&start), said, "{formula} {complex:?} {rev}");
+            }
+        }
+    }
+}
+
 /// Where the angle cannot be kept the window says so, and only there: a load under a step of a
 /// BINARY file, beside a fault of thousands of amperes.
 #[test]

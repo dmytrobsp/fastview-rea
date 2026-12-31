@@ -204,7 +204,11 @@ impl SaveWindow {
             if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {
                 out.push(tr("save-note-missing"));
             }
-            let begins = d.osc.analog.iter().any(|c| is_ohm(c.file_unit()) && c.is_missing(0)) || d.computed.iter().any(|c| c.formula != crate::merge_ui::PENDING && is_ohm(&c.unit) && c.raw.first().is_some_and(|v| !v.is_finite()));
+            let computed = |c: &crate::app::Computed| match (one, &c.raw_phasors) {
+                (false, Some(z)) => z.first().is_some_and(|z| !z.is_finite()),
+                _ => c.raw.first().is_some_and(|v| !v.is_finite()),
+            };
+            let begins = d.osc.analog.iter().any(|c| is_ohm(c.file_unit()) && c.is_missing(0)) || d.computed.iter().any(|c| c.formula != crate::merge_ui::PENDING && is_ohm(&c.unit) && computed(c));
             if begins {
                 out.push(tr("save-note-ohms-start"));
             }
