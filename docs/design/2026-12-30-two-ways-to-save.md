@@ -133,3 +133,16 @@ rate raises the record's; undo starts anew after a Save As that made channels.
 15. A paste marks the document modified.
 16. Gaps of the `.set` to close: primary / secondary values, the channel of the frequency correction, the visors, the lanes
     combined into one. The scroll position, a second diagram's options, print ticks and the tab's colour are the window's.
+
+### Save As: the standard and the data format (#624, the maintainer, 2026-12-31)
+
+Every «Зберегти як…» opens one window before the system's file dialog: «Стандарт» (1991, 1999, 2013), «Формат даних» (ASCII, BINARY,
+BINARY32, FLOAT32), «Файли» (.cfg + .dat or one .cff), «Векторні канали» (one channel or two; only when there are channels with a
+magnitude and an angle), and notes on what the present choice cannot keep. It takes the place of the question about one or two
+channels. What does not exist in a standard is off with a tip, and so is a type whose file could not say the times of the samples;
+another standard moves such a choice to BINARY and .cfg + .dat. It starts with the record's own type; when impedances do not fit
+into that, with 2013 and FLOAT32, and says why. A new name is proposed for a file of another type.
+
+A channel keeps its scale and numbers while the new type can have them, else it gets a scale made for it. The document is the new
+record afterwards, opened from its file: its undo history ends with a save in another type, as with computed channels. The rules are in
+[comtrade.md](../comtrade.md#another-standard-or-data-format).

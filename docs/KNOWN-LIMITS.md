@@ -31,9 +31,16 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **Save As of a long record** takes some seconds without showing its progress and holds several copies of the record in memory
   ([#596](https://github.com/dmytrobsp/fastview-rea/issues/596)).
 - **Impedances in a new oscillogram.** Written as one channel, an impedance has its curve in the file and its formula in the `.set`:
-  without the `.set`, and in other programs, the circle diagram cannot show it rightly. In BINARY and ASCII files the curve of a
-  quotient with rare huge peaks is coarse; the diagrams stay exact, for they use the formula. Copied into another record such a
+  without the `.set`, and in other programs, the circle diagram cannot show it rightly. In a file of
+  BINARY or ASCII data an impedance is kept up to a limit that the program finds for each channel, never under 100 Ohm: larger
+  values, over a dead line above all, are written as missing, and in a revision 1991 file, which cannot mark that, as the limit.
+  Save As offers FLOAT32 for such a record, which keeps them all ([#616](https://github.com/dmytrobsp/fastview-rea/issues/616)).
+  Copied into another record such a
   channel has no angle there ([#574](https://github.com/dmytrobsp/fastview-rea/issues/574)).
+- **Save As in another standard or data format** ([#624](https://github.com/dmytrobsp/fastview-rea/issues/624)). FLOAT32 has about 7
+  significant digits, so an ASCII sample with more is rounded. Revision 1991 has no transformer ratios, no mark for missing samples
+  and no time zone. Where the currents and voltages of a vector channel are rounded by more than about 5 %, its angle is not kept;
+  the window says so. A date with two digits of the year is one of 1970 to 2069.
 - **Copies of channels in older versions.** CASTOR 0.10.1 and older do not show the copies a `.set` names, and a formula over a copy
   gives their message about a wrong channel name ([#591](https://github.com/dmytrobsp/fastview-rea/issues/591)).
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
