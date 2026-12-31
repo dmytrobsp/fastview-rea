@@ -1350,7 +1350,7 @@ save-note-ohms-each =
         [no] Найбільші опори буде записано як межу для каналу: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
        *[yes] Найбільші опори буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
     }
-save-note-ohms-limit = { $name } — { $limit } Ом
+save-note-ohms-limit = { $name } — { $limit } Ом
 # $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
 save-note-ohms-stand =
     { $marks ->

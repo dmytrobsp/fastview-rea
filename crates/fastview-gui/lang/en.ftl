@@ -1352,7 +1352,7 @@ save-note-ohms-each =
         [no] The largest impedances are written as the limit of the channel: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
        *[yes] The largest impedances are written as “no data”: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
     }
-save-note-ohms-limit = { $name } — { $limit } Ω
+save-note-ohms-limit = { $name } — { $limit } Ω
 # $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
 save-note-ohms-stand =
     { $marks ->

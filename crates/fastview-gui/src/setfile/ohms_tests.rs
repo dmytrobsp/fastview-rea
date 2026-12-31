@@ -388,7 +388,7 @@ fn no_data_does_not_become_a_load() {
             };
             let to = FileType { rev: 1991, data };
             let said = stand(&mut app, to);
-            let (shown, least) = if complex == ComplexAs::One { ("Z — 300", 299.0) } else { ("Z R — 100 Ом, Z X — 100", 141.0) };
+            let (shown, least) = if complex == ComplexAs::One { ("Z —\u{a0}300", 299.0) } else { ("Z R —\u{a0}100\u{a0}Ом, Z X —\u{a0}100", 141.0) };
             assert!(said.contains("1991") && said.contains(shown), "{tag}: {said}");
             app.save_doc_with(0, &old, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
             let mut app = again(&old);
@@ -400,7 +400,7 @@ fn no_data_does_not_become_a_load() {
             }
             if complex == ComplexAs::One {
                 for file in [binary(1999), FileType { rev: 2013, data: DataFormat::Float32 }] {
-                    assert!(stand(&mut app, file).contains(" — 300"), "{tag}: back");
+                    assert!(stand(&mut app, file).contains(" —\u{a0}300"), "{tag}: back");
                 }
                 app.save_doc_with(0, &back, SaveHow { file: binary(1999), complex }).unwrap();
                 assert_eq!(magnitude(&again(&back).docs[0], complex, dead), None, "{tag}: back");
