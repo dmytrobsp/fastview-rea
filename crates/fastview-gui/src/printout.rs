@@ -2752,8 +2752,8 @@ mod dump {
             // The page really has what the test is about.
             let meshes: Vec<&egui::epaint::Mesh> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Mesh(m) => Some(m), _ => None }).collect();
             assert!(meshes.len() >= 3, "xscale {xscale}: the curves are on the page");
-            let with_marks = meshes.iter().filter(|m| m.vertices.iter().any(|v| v.color == Color32::WHITE)).count();
-            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (a white inside) only while zoomed in");
+            let with_marks = meshes.iter().filter(|m| m.vertices.len() == 12 && m.calc_bounds().size() == Vec2::splat(3.0)).count();
+            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (dots of 3 x 3) only while zoomed in");
             let bar_h = 2.0 * 11.0;
             let bars: Vec<f32> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect.width()), _ => None }).collect();
             assert!(!bars.is_empty(), "xscale {xscale}: discrete bars on the page");
