@@ -10050,6 +10050,32 @@ ASCII
         }
     }
 
+    /// #627, #630: the line under a row of a mixed view is grey between two discrete neighbours only, wherever they stand.
+    #[test]
+    fn the_grey_line_of_a_mixed_view_is_between_two_discrete_rows_only() {
+        let (mut h, x) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        // Two discrete rows below the first lane, one between an axis and a lane below them.
+        assert!(doc.move_lanes(&[d(0), d(2)], 1) && doc.move_lanes(&[d(1)], 4));
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert_eq!(rows[..6].iter().map(|r| r.key).collect::<Vec<_>>(), [a(0), d(0), d(2), x, d(1), a(1)]);
+        let grey: Vec<usize> = (0..rows.len() - 1)
+            .filter(|&li| {
+                let y = border_y(&h, li) - 0.5;
+                let line = h.shapes.iter().rev().find_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke } if points[0].y == points[1].y && (points[0].y - y).abs() < 0.6 && points[1].x - points[0].x > 1000.0 => Some(stroke.color.clone()),
+                    _ => None,
+                });
+                let line = line.unwrap_or_else(|| panic!("no line under row {li}"));
+                assert!([crate::theme::DISCRETE_LINE, crate::theme::LANE_BORDER].map(eframe::epaint::ColorMode::Solid).contains(&line), "row {li}");
+                line == eframe::epaint::ColorMode::Solid(crate::theme::DISCRETE_LINE)
+            })
+            .collect();
+        assert_eq!(grey, [1], "under the first of the two neighbours only");
+    }
+
     /// #627: a discrete channel dragged with an analog one onto a diagram: the diagram takes the analog one; of discrete
     /// ones alone it takes none.
     #[test]
