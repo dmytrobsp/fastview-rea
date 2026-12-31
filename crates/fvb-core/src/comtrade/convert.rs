@@ -3,7 +3,7 @@
 
 use super::cfg::{data_format, format_name, DataFormat, RateSection};
 use super::write::{time_lines, written_format};
-use super::{comtrade_rate, encode_text, rate_times, round_fv, stamp_date, stamp_date_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
+use super::{comtrade_rate, encode_text, rate_times, round_fv, stamp_date, stamp_date_text, year_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
 
 /// A standard's revision and a data-file type.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -45,8 +45,7 @@ fn six_digits(time: &str) -> String {
 /// A day/month/year date as revision 1991 has it, month/day/year: with two digits of the year where these are read as that year.
 fn month_first(date: &str, rev_year: i32) -> Option<String> {
     let (y, m, d) = stamp_date(date, rev_year)?;
-    let year = if (2000..2100).contains(&y) { format!("{:02}", y - 2000) } else { format!("{y:04}") };
-    Some(format!("{m:02}/{d:02}/{year}"))
+    Some(format!("{m:02}/{d:02}/{}", year_text(y, true)))
 }
 
 impl Oscillogram {

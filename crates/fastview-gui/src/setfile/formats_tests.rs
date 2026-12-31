@@ -244,7 +244,8 @@ fn changed(dir: &Path, t: FileType, change: &[(&str, &str)]) -> App {
     app
 }
 
-/// The start and the trigger are the same moments: a year that two digits cannot say has four in a 1991 file, digits past a
+/// The start and the trigger are the same moments: a year that two digits cannot say has four in a 1991 file (one of 1998 has
+/// two), digits past a
 /// microsecond are cut before 2013, a date that is none stays, and at 2013 the zone of a record that says none is not made up.
 #[test]
 fn the_moments_of_a_record_go_along() {
@@ -253,7 +254,7 @@ fn the_moments_of_a_record_go_along() {
         [&s.start_date, &s.start_time, &s.trigger_date, &s.time_code, &s.tmq_code].map(|t| t.to_string())
     };
     let whole = file(1999, DataFormat::Ascii);
-    for (date, to, want) in [("25/03/1998", 1991, "03/25/1998"), ("05/03/2024", 1991, "03/05/24"), ("05/03/2024", 2013, "05/03/2024"), ("", 1991, ""), ("00/00/0000", 2013, "00/00/0000")] {
+    for (date, to, want) in [("25/03/1998", 1991, "03/25/98"), ("25/03/1968", 1991, "03/25/1968"), ("05/03/2024", 1991, "03/05/24"), ("05/03/2024", 2013, "05/03/2024"), ("", 1991, ""), ("00/00/0000", 2013, "00/00/0000")] {
         let dir = tempfile::tempdir().unwrap();
         let mut app = changed(dir.path(), whole, &[("25/03/2024", date)]);
         save_as(&mut app, file(to, DataFormat::Ascii), &dir.path().join("new.cfg"));
@@ -265,6 +266,27 @@ fn the_moments_of_a_record_go_along() {
     assert_eq!(app.docs[0].osc.stamp_per_second(), 1e9);
     save_as(&mut app, whole, &dir.path().join("new.cfg"));
     assert_eq!(stamps(&app), ["25/03/2024", "10:20:30.123456", "25/03/2024", "", ""]);
+}
+
+/// A record of 1998 whose date has two digits is one of 1998: as it is shown, in another standard, and beside a record that
+/// says the year in full.
+#[test]
+fn a_record_of_the_last_century() {
+    let (old, new) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let mut app = changed(old.path(), file(1991, DataFormat::Ascii), &[("03/25/24", "03/25/98")]);
+    assert_eq!(crate::recdlg::stamp_texts(&app.docs[0].osc, true).0, "25/03/1998, 10:20:30.123456");
+    save_as(&mut app, file(2013, DataFormat::Ascii), &old.path().join("new.cfg"));
+    assert_eq!(app.docs[0].osc.stamps.start_date, "25/03/1998");
+    let mut app = changed(old.path(), file(1991, DataFormat::Ascii), &[("03/25/24", "03/25/98")]);
+    app.docs[0].selection = [crate::app::ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    let text = app.clip.get().unwrap();
+    let mut into = changed(new.path(), file(1999, DataFormat::Ascii), &[("25/03/2024,10:20:30.123456", "25/03/1998,10:20:30.023456")]);
+    assert!(into.clip.put(Some(&text), None));
+    into.paste_channels_for_merge();
+    let own = &into.docs[0].osc.stamps;
+    let own = comtrade::stamp_seconds(&own.start_date, &own.start_time, 1999).unwrap();
+    assert!((into.docs[0].pending[0].start.unwrap() - own - 0.1).abs() < 1e-5, "by their start times");
 }
 
 /// A file that cannot say when the samples are is not offered: 1991 has one rate for a binary record and counts 35 minutes in an

@@ -1,6 +1,6 @@
 //! The start stamp of a record that gets samples in front.
 
-use super::{civil_from_days, days_from_civil, stamp_date, Oscillogram, Rules};
+use super::{civil_from_days, days_from_civil, stamp_date, year_text, Oscillogram, Rules};
 
 /// A time field `h:m:s[.fraction]` in units of 10⁻ᵈ s of the day, `d` its fraction's digits.
 fn time_units(time: &str) -> Option<(i128, usize)> {
@@ -28,9 +28,7 @@ fn time_text(units: i128, d: usize) -> String {
 fn moved_date(date: &str, rev_year: i32, days: i64) -> Option<String> {
     let (y, m, d) = stamp_date(date, rev_year)?;
     let (y, m, d) = civil_from_days(days_from_civil(y, m, d) + days);
-    let year = date.rsplit('/').next()?.trim();
-    // Two digits are a year of 2000–2099.
-    let year = if year.len() <= 2 && (2000..2100).contains(&y) { format!("{:02}", y - 2000) } else { format!("{y:04}") };
+    let year = year_text(y, date.rsplit('/').next()?.trim().len() <= 2);
     Some(if Rules::of(rev_year).day_first { format!("{d:02}/{m:02}/{year}") } else { format!("{m:02}/{d:02}/{year}") })
 }
 
@@ -96,7 +94,7 @@ mod tests {
             ("1999", "04/03/2024,00:00:10.000000", 100_000.0, "02/03/2024", "20:13:30.000000"),
             // Revision 1991: the month first, two digits of the year.
             ("1991", "03/01/24,00:00:00.010000", 0.02, "02/29/24", "23:59:59.990000"),
-            ("1991", "01/01/00,00:00:00.010000", 0.02, "12/31/1999", "23:59:59.990000"),
+            ("1991", "01/01/00,00:00:00.010000", 0.02, "12/31/99", "23:59:59.990000"),
             // A day over 12 in the month's place: the new date is written in the revision's order.
             ("1991", "13/01/2024,00:00:00.010000", 0.02, "01/12/2024", "23:59:59.990000"),
             ("1999", "03/13/2024,00:00:00.010000", 0.02, "12/03/2024", "23:59:59.990000"),

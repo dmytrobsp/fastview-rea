@@ -44,7 +44,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   from 1. With `nrates = 0` one `0,endsamp` line follows, and the time-stamp column is the time axis.
 - **The two time stamps** (first sample, trigger) are `date,time`, kept as written. From 1999 the date is
   dd/mm/yyyy; in 1991 it is mm/dd/yy. If the second field is above 12 the two are swapped, so a date written the
-  other way round still reads. A two-digit year gets 2000 added. The time is `hh:mm:ss.ffffff` and may have any
+  other way round still reads. A two-digit year is one of 1970 to 2069 (`98` is 1998, `24` is 2024). The time is `hh:mm:ss.ffffff` and may have any
   number of fractional digits (2013 allows nanoseconds). Both fields may be empty.
 - **The data-file type**: `ASCII`, `BINARY`, `BINARY32` or `FLOAT32`, in any letter case. Any other type is
   refused with "invalid file format". The line is written back as read.
@@ -195,7 +195,7 @@ and format nothing here applies: the file is as it has always been.
 - **Missing samples** stay missing. 1991 has no mark: the value before stands there, for an impedance the limit or its
   largest value.
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
-  year that is not 20xx), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
+  year that is not one of 1970 to 2069), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
   show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
   and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
