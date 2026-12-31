@@ -542,8 +542,9 @@ mod tests {
             let button = |down: bool| event::primary(next, down);
             if click {
                 h.frame(vec![egui::Event::PointerMoved(next), button(true), button(false)]);
+                // (Down before the time is over, up after it, soon enough for a click.)
                 h.frame(vec![button(true)]);
-                h.t += 1.0;
+                h.t += 0.5;
                 h.frame(vec![button(false)]);
             } else {
                 h.frame(vec![enter(false)]);
