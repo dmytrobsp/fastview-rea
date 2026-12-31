@@ -1171,7 +1171,9 @@ impl Doc {
             let key = d.file_key(i);
             let Some(sec) = d.set.tree.section(&key).cloned() else {
                 // (A number from before the read counts in another order.)
-                if i >= na && d.dig(i - na).order.is_some() {
+                if i < na {
+                    d.chans[i].order = None;
+                } else if d.dig(i - na).order.is_some() {
                     d.dig_mut(i - na).order = None;
                 }
                 continue;

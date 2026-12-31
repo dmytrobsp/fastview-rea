@@ -388,6 +388,15 @@ fn a_settings_load_and_a_rename() {
     app.load_settings_from(0, &part);
     assert_eq!(rows(&app.docs[0]), list(OWN));
     app.undo();
+    // Nor for an analog one.
+    t.sections.remove("Ua");
+    std::fs::write(&part, t.to_file_bytes()).unwrap();
+    drag(&mut app, "Ua", "D2");
+    app.load_settings_from(0, &part);
+    assert_eq!(rows(&app.docs[0]), list(OWN));
+    assert!(app.docs[0].lane_orders().iter().all(Option::is_none));
+    app.undo();
+    app.undo();
     crate::chandlg::rename(&mut app.docs[0], Digital(3), "Trip").unwrap();
     let named: Vec<String> = was.iter().map(|n| if n == "D3" { "Trip".into() } else { n.clone() }).collect();
     assert_eq!(rows(&app.docs[0]), named);
@@ -550,5 +559,197 @@ fn a_random_run_agrees_with_a_simple_model() {
             assert_eq!(rows(&app.docs[0]), model, "run {run}: {log:#?}");
             assert_eq!(app.docs[0].undo.len(), back.len(), "run {run}: {log:#?}");
         }
+    }
+}
+
+fn copied_and_undone(app: &mut App, n: &str) {
+    let k = at(&app.docs[0], n);
+    app.duplicate_channels(0, &[k]);
+    app.undo();
+}
+
+/// A copy gives the rows below it other numbers, which its undo leaves: the undo of a drag made before it gives the order
+/// back all the same, and the redo makes the drag again; in a mixed view and with analog lanes alone.
+#[test]
+fn a_drag_is_undone_after_a_copy_was_made_and_undone() {
+    let mut failed = Vec::new();
+    for (drags, copy, was, moved) in [
+        (vec![("D3", "D1"), ("D2", "D1")], "Ua", "Ua Ub Uc Ia F D0 D3 D1 D2", "Ua Ub Uc Ia F D0 D3 D2 D1"),
+        (vec![("Uc Ia", "Ua"), ("F", "Uc"), ("Ub", "Ua")], "F", "F Uc Ia Ua Ub D0 D1 D2 D3", "F Uc Ia Ub Ua D0 D1 D2 D3"),
+    ] {
+        let (mut app, _dir) = opened();
+        for (what, before) in &drags {
+            drag(&mut app, what, before);
+        }
+        assert_eq!(rows(&app.docs[0]), list(moved));
+        copied_and_undone(&mut app, copy);
+        app.undo();
+        let undone = rows(&app.docs[0]);
+        app.redo();
+        if (&undone, &rows(&app.docs[0])) != (&list(was), &list(moved)) {
+            failed.push((copy, undone, rows(&app.docs[0])));
+        }
+        (0..drags.len()).for_each(|_| app.undo());
+        assert_eq!(rows(&app.docs[0]), list(OWN));
+    }
+    assert!(failed.is_empty(), "(the copy, undone, redone): {failed:#?}");
+}
+
+/// An axis put into a mixed view gives the rows below it other numbers: its undo and redo have those of each side, where
+/// only discrete rows are below it too.
+#[test]
+fn an_axis_added_to_a_mixed_view_and_undone() {
+    for below in ["Ua", "Ia"] {
+        let (mut app, _dir) = opened();
+        drag(&mut app, "D1", "Ub");
+        app.docs[0].selection = [at(&app.docs[0], below)].into();
+        if below == "Ia" {
+            // D0 D2 D3 stand below Ia.
+            drag(&mut app, "F", "Ua");
+        }
+        let state = |app: &App| {
+            let d = &app.docs[0];
+            (rows(d), d.chans.iter().map(|c| c.order).collect::<Vec<_>>(), (0..4).map(|i| d.dig(i).order).collect::<Vec<_>>(), d.axes.clone())
+        };
+        let was = state(&app);
+        app.axis_step(0, |d| {
+            d.add_axis("t", TimeUnit::Milli, AxisZero::Start, true);
+        });
+        let with = state(&app);
+        let i = with.0.iter().position(|n| n == "t").unwrap();
+        assert_eq!(with.0[i - 1], below);
+        for _ in 0..2 {
+            app.undo();
+            assert_eq!(state(&app), was, "below {below}: undone");
+            app.redo();
+            assert_eq!(state(&app), with, "below {below}: redone");
+        }
+    }
+}
+
+/// A computed channel made in a mixed view stays where it came when the lane above it is deleted or its drag undone.
+#[test]
+fn a_computed_lane_of_a_mixed_view_keeps_its_place() {
+    let (mut app, dir) = opened();
+    app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+    drag(&mut app, "X", "D2");
+    app.append_computed(&[("Y".into(), "Ub*2".into())]).unwrap();
+    let now = list("Ua Ub Uc Ia F D0 D1 X Y D2 D3");
+    assert_eq!(rows(&app.docs[0]), now);
+    delete(&mut app, &["X"], true);
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia F D0 D1 Y D2 D3"));
+    app.docs[0].set.modified = true;
+    assert!(app.save_active());
+    assert_eq!(rows(&reopened(dir.path(), "own").docs[0]), list("Ua Ub Uc Ia F D0 D1 Y D2 D3"));
+    app.undo();
+    assert_eq!(rows(&app.docs[0]), now);
+    // The step of the drag does not know Y, which goes after the last lane.
+    app.undo();
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia F X Y D0 D1 D2 D3"));
+    app.redo();
+    assert_eq!(rows(&app.docs[0]), now);
+    app.undo();
+    // One that has another name now is known.
+    app.docs[0].computed[0].name = "Z".into();
+    app.redo();
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia F D0 D1 Z Y D2 D3"));
+    // An undo to a view that is mixed still: Y does not keep a number of the other count.
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+    drag(&mut app, "D3", "Ub");
+    drag(&mut app, "X", "");
+    app.append_computed(&[("Y".into(), "Ub*2".into())]).unwrap();
+    assert_eq!(rows(&app.docs[0]), list("Ua D3 Ub Uc Ia F D0 D1 D2 X Y"));
+    app.undo();
+    assert_eq!(rows(&app.docs[0]), list("Ua D3 Ub Uc Ia F X Y D0 D1 D2"));
+    // Made in the formula editor, and of a definition that had no channel.
+    let (mut app, _dir) = opened();
+    drag(&mut app, "F", "D2");
+    app.dispatch(crate::app::Command::QuickAnalysis);
+    app.fp_add_row("P".into(), "Ua*2".into());
+    app.quick_calc();
+    app.docs[0].loose_defs.push(("Q".into(), "Ub*2".into()));
+    let primary = app.docs[0].primary_values();
+    app.docs[0].run_batch(primary).unwrap();
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia D0 D1 F P Q D2 D3"));
+    delete(&mut app, &["F"], true);
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia D0 D1 P Q D2 D3"));
+    delete(&mut app, &["P"], true);
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia D0 D1 Q D2 D3"));
+}
+
+/// An axis that moves among the discrete rows changes its own place only: the lanes get no numbers, the other axes keep
+/// theirs. One right above the first discrete row stays one of these when others are moved.
+#[test]
+fn an_axis_moved_among_the_discrete_rows_leaves_the_other_numbers() {
+    let (mut app, dir) = opened();
+    for n in ["p", "q", "r"] {
+        app.docs[0].add_axis(n, TimeUnit::Milli, AxisZero::Start, false);
+    }
+    drag(&mut app, "p", "D1");
+    let places = |app: &App| app.docs[0].axes.iter().map(|a| a.place).collect::<Vec<_>>();
+    let before = |before, order| AxisPlace::Discrete { before, order };
+    assert_eq!(places(&app), [before(1, 0), before(4, 1), before(4, 2)]);
+    assert!(app.docs[0].lane_orders().iter().all(Option::is_none));
+    app.docs[0].set.modified = true;
+    assert!(app.save_active());
+    assert!(!text(dir.path()).contains("LaneOrder"));
+    delete(&mut app, &["D0"], true);
+    assert_eq!(places(&app)[0], before(0, 0));
+    drag(&mut app, "Ua", "Uc");
+    assert_eq!(places(&app)[0], before(0, 0));
+    app.append_computed(&[("X".into(), "Ub*2".into())]).unwrap();
+    assert_eq!(rows(&app.docs[0]), list("Ub Ua Uc Ia F X p D1 D2 D3 q r"));
+}
+
+/// A row dropped below a combined lane goes below all its channels, which is seen when they are taken apart; an axis
+/// dropped between two discrete rows with a hidden one between goes below that, as a discrete row does.
+#[test]
+fn a_drop_below_a_combined_lane_and_by_a_hidden_row() {
+    let (mut app, _dir) = opened();
+    app.docs[0].selection = [Analog(0), Analog(2)].into();
+    assert!(app.docs[0].combine_selected());
+    drag(&mut app, "F", "Ub");
+    app.docs[0].selection = [Analog(0)].into();
+    app.docs[0].split_selected();
+    assert_eq!(rows(&app.docs[0]), list("Ua Uc F Ub Ia D0 D1 D2 D3"));
+    let (mut app, _dir) = opened();
+    app.docs[0].add_axis("t", TimeUnit::Milli, AxisZero::Start, false);
+    app.docs[0].set_lane_visible(Digital(1), false);
+    drag(&mut app, "t", "D2");
+    app.docs[0].set_lane_visible(Digital(1), true);
+    assert_eq!(rows(&app.docs[0]), list("Ua Ub Uc Ia F D0 D1 t D2 D3"));
+}
+
+/// The undo of a merge where the discrete channels cannot be told by their names: no row takes a number of the merged
+/// record, which counts more rows.
+#[test]
+fn a_merge_undone_with_discrete_channels_of_one_name() {
+    let (mut app, _dir) = opened();
+    let d = &mut *app.docs[0];
+    d.osc.digital[3].id = "D0".into();
+    let last = d.set.keys.len() - 1;
+    d.set.keys[last] = "D0".into();
+    let keys = |app: &App| crate::lanes::lane_layout(&app.docs[0]).iter().map(|r| r.key).collect::<Vec<_>>();
+    assert!(d.move_lanes(&[Digital(3)], 1) && d.move_lanes(&[Digital(1)], 3));
+    d.undo.clear();
+    let own = keys(&app);
+    assert_eq!(own[..5], [Analog(0), Digital(3), Analog(1), Digital(1), Analog(2)]);
+    app.docs[0].selection = [Digital(1), Digital(2)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection = [Digital(3)].into();
+    app.paste_channels_for_merge();
+    app.merge_records();
+    let merged = keys(&app);
+    assert_eq!(merged[..6], [Analog(0), Digital(3), Digital(4), Digital(5), Analog(1), Digital(1)]);
+    for _ in 0..2 {
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+        }
+        assert_eq!(keys(&app), own);
+        while !app.docs[0].redo.is_empty() {
+            app.redo();
+        }
+        assert_eq!(keys(&app), merged);
     }
 }

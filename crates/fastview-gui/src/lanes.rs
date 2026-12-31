@@ -1669,12 +1669,12 @@ fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -
 }
 
 /// [`hviz_at`] for a visor moved by a key a pixel `down` or up to `y`: over the rows it cannot sit on, to the next lane it
-/// can, whose edge it takes.
-fn hviz_step(doc: &crate::app::Doc, y: f32, down: bool, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(ChanKey, f64)> {
+/// can, whose edge it takes; up only to an edge below the view's top `view_top`.
+fn hviz_step(doc: &crate::app::Doc, y: f32, down: bool, view_top: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(ChanKey, f64)> {
     let on = |y: f32| hviz_at(doc, y, geo, ranges);
     on(y).or_else(|| {
         let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
-        if down { geo.tops[li + 1..].iter().find_map(|&t| on(t)) } else { (0..li).rev().find_map(|l| on(geo.tops[l] + geo.rows[l].h - 1.0)) }
+        if down { geo.tops[li + 1..].iter().find_map(|&t| on(t)) } else { (0..li).rev().map(|l| geo.tops[l] + geo.rows[l].h - 1.0).filter(|&y| y >= view_top).find_map(on) }
     })
 }
 
@@ -2759,7 +2759,7 @@ impl App {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
                 if let (Some(y), Some(down)) = (y[vk], moved_h[vk]) {
-                    if let Some((ch, v)) = hviz_step(doc, y, down, &geo, vranges) {
+                    if let Some((ch, v)) = hviz_step(doc, y, down, client.top(), &geo, vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -7874,8 +7874,9 @@ ASCII
             let at = of.iter().position(|&r| r == first).unwrap();
             k.enabled[at..at + n].to_vec()
         };
-        let open = |kind: &str| {
+        let open_with = |kind: &str, copies: usize| {
             let mut h = Harness::new();
+            (0..copies).for_each(|_| h.app.dispatch(Command::AddCopy(crate::app::Pane::Vector)));
             h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
             h.idle(2);
             let li = lane_layout(h.doc()).iter().position(|r| match r.key {
@@ -7889,6 +7890,7 @@ ASCII
             assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Channels), "{kind}");
             h
         };
+        let open = |kind: &str| open_with(kind, 0);
         for (kind, curves, adc) in [("analog", true, true), ("computed", true, false), ("discrete", false, false)] {
             let h = open(kind);
             assert_eq!(on(&h, "cmenu-on-freq", 1), [curves], "{kind}: on the frequency diagram");
@@ -7899,6 +7901,10 @@ ASCII
             if !curves {
                 assert_eq!(on(&h, "cmenu-on-vector", 2), [false; 2], "{kind}: on the other diagrams");
             }
+            // The list of several diagrams of a type.
+            let h = open_with(kind, 1);
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            assert_eq!(k.subs.iter().find(|s| s.1 == 1).map(|s| s.2), Some(curves), "{kind}: the vector diagrams");
         }
     }
 
@@ -9828,6 +9834,29 @@ ASCII
                 assert!(n < 12, "{key:?}: still on {:?}", on(&h));
             }
         }
+        // Up to the lane above when that has been scrolled out: it stays.
+        let tall = |h: &mut Harness, y: f32| {
+            h.app.active_doc_mut().unwrap().set_y_analog(y);
+            h.idle(2);
+        };
+        let y_analog = h.doc().y_analog;
+        tall(&mut h, 400.0);
+        let scroll = lane_layout(h.doc())[0].h + 10.0;
+        h.app.active_doc_mut().unwrap().vscroll = -scroll;
+        h.idle(2);
+        assert_eq!(h.doc().vscroll, -scroll, "the lanes are taller than the view");
+        h.held = egui::Modifiers::SHIFT;
+        let at = Pos2::new(640.0, border_y(&h, 2) - scroll + 5.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)));
+        for _ in 0..12 {
+            h.frame(vec![event::key(egui::Key::ArrowUp)]);
+            h.frame(vec![]);
+        }
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)), "no lane out of the view");
+        h.app.active_doc_mut().unwrap().vscroll = 0.0;
+        tall(&mut h, y_analog);
         // Dragged down over the discrete row: it stays on the lane above.
         let hv = |h: &Harness| h.doc().hviz[0].value;
         let (from, before) = (Pos2::new(700.0, border_y(&h, 0) - 20.0), hv(&h));

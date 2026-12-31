@@ -1558,6 +1558,7 @@ impl Doc {
                         let mut cc = Computed::new(c.name.clone(), c.formula, Vec::new(), color);
                         cc.unit = c.unit;
                         cc.set_values(c.samples, c.phasors);
+                        cc.order = self.new_lane_number();
                         self.computed.push(cc);
                         created.push(c.name);
                         let j = self.computed.len() - 1;
@@ -2513,6 +2514,7 @@ impl Doc {
                     let mut cc = Computed::new(c.name, c.formula, Vec::new(), color);
                     cc.unit = c.unit;
                     cc.set_values(c.samples, c.phasors);
+                    cc.order = d.new_lane_number();
                     d.computed.push(cc);
                 }
                 d.channels_changed();
@@ -3852,7 +3854,7 @@ impl App {
             }
             UndoStep::View(v) => {
                 match &v {
-                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_step(if back { before } else { after }),
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
                 }
