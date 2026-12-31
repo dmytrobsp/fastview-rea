@@ -1333,6 +1333,25 @@ prompt-complex-lost =
     There is no formula any more for { $names }: channels they were computed from have been deleted.
     With “One channel” the angle of these is lost.
 
+# Save As, below prompt-complex-channels or alone (btn-ok, btn-cancel): impedances whose largest values the file cannot hold beside the others. $limit: a number of ohms, $names: the channels, by commas. $marks: yes, the file marks missing samples; no, it cannot (revision 1991) and has the limit there.
+prompt-ohms-cut =
+    { $marks ->
+        [no] In a file of this format impedances over { $limit } Ω ({ $names })
+             are written as { $limit } Ω: there is practically no current there.
+       *[yes] In a file of this format impedances over { $limit } Ω ({ $names })
+              are written as “no data”: there is practically no current there.
+    }
+
+# The same for channels with different limits. $limits: prompt-ohms-limit of each, by commas.
+prompt-ohms-cut-each =
+    { $marks ->
+        [no] In a file of this format impedances that are too large are written as the largest
+             it holds: there is practically no current there. The limits: { $limits }.
+       *[yes] In a file of this format impedances that are too large are written
+              as “no data”: there is practically no current there. The limits: { $limits }.
+    }
+prompt-ohms-limit = { $name } — { $limit } Ω
+
 # The buttons of prompt-complex-channels.
 btn-one-channel = One channel
 btn-two-channels = Two channels

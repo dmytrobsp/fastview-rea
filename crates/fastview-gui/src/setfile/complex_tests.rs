@@ -395,7 +395,7 @@ fn channels_without_a_formula_are_saved() {
         app.append_computed(&[("Zf".into(), "Mod:(K/Ia)[kOhm]".into()), ("Zz".into(), "Mod:(Zk/2)[Ohm]".into())]).unwrap();
         app.docs[0].computed[1].on_circle = true;
         assert!(app.docs[0].computed[0].kept && app.docs[0].computed[1].kept);
-        assert_eq!(app.docs[0].complex_names(), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
         let raw: Vec<_> = app.docs[0].computed.iter().map(|c| c.raw.clone()).collect();
         let (zk, zf) = (app.docs[0].computed[1].raw_phasors.clone().unwrap(), app.docs[0].computed[2].raw_phasors.clone().unwrap());
         let to = saved(&mut app, dir.path(), complex);
@@ -443,7 +443,7 @@ fn an_angle_whose_source_was_deleted() {
         assert!(app.docs[0].orphans().is_empty());
         app.delete_channels(0, &[ChanKey::Analog(0)], false);
         same(&phasors(&app.docs[0], "Z"), &z, 1.0, "still in the tab");
-        assert_eq!(app.docs[0].complex_names(), ["Z", "Z"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Z", "Z"].map(String::from));
         let next = dir.path().join("next.cfg");
         app.save_doc_as(0, &next, complex).unwrap();
         for (app, tab) in [(&app, true), (&again(&next), false)] {

@@ -1331,6 +1331,25 @@ prompt-complex-lost =
     Для { $names } формули вже немає: канали, з яких їх обчислено, видалено.
     Якщо вибрати «Один канал», кут цих каналів буде втрачено.
 
+# Save As, below prompt-complex-channels or alone (btn-ok, btn-cancel): impedances whose largest values the file cannot hold beside the others. $limit: a number of ohms, $names: the channels, by commas. $marks: yes, the file marks missing samples; no, it cannot (revision 1991) and has the limit there.
+prompt-ohms-cut =
+    { $marks ->
+        [no] У файлі цього формату опори понад { $limit } Ом ({ $names })
+             буде записано як { $limit } Ом: струму там практично немає.
+       *[yes] У файлі цього формату опори понад { $limit } Ом ({ $names })
+              буде записано як «немає даних»: струму там практично немає.
+    }
+
+# The same for channels with different limits. $limits: prompt-ohms-limit of each, by commas.
+prompt-ohms-cut-each =
+    { $marks ->
+        [no] У файлі цього формату завеликі опори буде записано як найбільшу,
+             яку він вміщує: струму там практично немає. Межі: { $limits }.
+       *[yes] У файлі цього формату завеликі опори буде записано
+              як «немає даних»: струму там практично немає. Межі: { $limits }.
+    }
+prompt-ohms-limit = { $name } — { $limit } Ом
+
 # The buttons of prompt-complex-channels.
 btn-one-channel = Один канал
 btn-two-channels = Два канали

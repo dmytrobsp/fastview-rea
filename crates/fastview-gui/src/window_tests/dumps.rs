@@ -292,8 +292,8 @@ fn window_dump() {
         if std::env::var_os("FV_WINDOW_LOST").is_some() {
             app.delete_channels(0, &[app::ChanKey::Analog(4)], false);
         }
-        app.setfile.names = app.docs[0].complex_names();
-        app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Complex });
+        let about = app.question_of_channels(0);
+        app.setfile.prompt = about.map(|about| crate::setfile::SavePrompt { doc: 0, exit: false, about });
     }
     // `deletebox`: the question about the channels computed from those to be deleted (#584).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "deletebox") {

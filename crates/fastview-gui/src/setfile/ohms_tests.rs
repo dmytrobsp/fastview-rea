@@ -2,7 +2,7 @@
 
 use super::new_record_tests::again;
 use super::own_set_tests::{new_app, open};
-use super::ComplexAs;
+use super::{About, ComplexAs};
 use crate::app::{App, ChanKey, Doc, PaneId};
 use fvb_core::comtrade::AnalogChannel;
 use num_complex::Complex64;
@@ -268,4 +268,36 @@ fn a_pasted_impedance_is_kept_too() {
     for (n, want) in [(0, 20.0), (1, 1.0)] {
         assert!((c.samples[within(&s, n)] - want).abs() < 0.02 * want, "{} for {want}, a step is {}", c.samples[within(&s, n)], c.step());
     }
+}
+
+/// The box of Save As names the limit and the channels, each limit where they differ; it says nothing when nothing is cut, and
+/// it comes for an impedance without an angle too, to go on or not.
+#[test]
+fn the_box_says_what_is_cut() {
+    let cut = |format: &str, rev: i32, stretches: &[Stretch], formulas: &[(&str, &str)], delete: bool| {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = line(dir.path(), format, rev, stretches);
+        app.append_computed(&formulas.iter().map(|(n, f)| (n.to_string(), f.to_string())).collect::<Vec<_>>()).unwrap();
+        if delete {
+            app.delete_channels(0, &[ChanKey::Analog(1)], false);
+        }
+        let about = app.question_of_channels(0);
+        (about, app.setfile.cut)
+    };
+    let of = |key: &str, args: &[(&str, &str)]| crate::i18n::tr_args(key, &args.iter().map(|(k, v)| (*k, (*v).into())).collect::<Vec<_>>());
+    let s = switched_off();
+    let (z, half) = (("Z", "Mod:(U/I)[Ohm]"), ("Zk", "Mod:(U/I/2)[kOhm]"));
+    let one = |marks: &str| of("prompt-ohms-cut", &[("limit", "300"), ("names", "Z"), ("marks", marks)]);
+    assert_eq!(cut("BINARY", 1999, &s, &[z], false), (Some(About::Complex), one("yes")));
+    assert_eq!(cut("ASCII", 1991, &s, &[z], false), (Some(About::Complex), one("no")));
+    assert_eq!(cut("BINARY", 1999, &s, &[z], true), (Some(About::Complex), one("yes")), "its source deleted");
+    assert_eq!(cut("BINARY32", 1999, &s, &[z], false), (Some(About::Complex), String::new()));
+    assert_eq!(cut("BINARY", 1999, &s[..2], &[z], false), (Some(About::Complex), String::new()));
+    let (about, text) = cut("BINARY", 1999, &s, &[z, half], false);
+    let limits = [("Z", "300"), ("Zk", "150 000")].map(|(n, l)| of("prompt-ohms-limit", &[("name", n), ("limit", l)])).join(", ");
+    assert_eq!((about, text), (Some(About::Complex), of("prompt-ohms-cut-each", &[("limits", limits.as_str()), ("marks", "yes")])));
+    // No angle: the curve of two effective values.
+    let rms = ("Zr", "rms:(U)/rms:(I)[Ohm]");
+    assert_eq!(cut("BINARY", 1999, &s, &[rms], false).0, Some(About::Ohms));
+    assert_eq!(cut("BINARY", 1999, &s[..2], &[rms], false).0, None);
 }

@@ -160,17 +160,11 @@ impl Doc {
 
     /// The names of the channels the question of Save As is about, a few of them, and of those that lose their angle as
     /// one channel.
-    pub(crate) fn complex_names(&self) -> [String; 2] {
-        const MOST: usize = 8;
+    /// (`all`: [`Doc::complex_formulas`].)
+    pub(super) fn complex_names(&self, all: &[usize]) -> [String; 2] {
         let computed = |list: Vec<usize>| list.into_iter().map(|j| self.computed[j].name.clone()).collect::<Vec<_>>();
         let own: Vec<String> = self.orphans().into_iter().map(|i| self.osc.analog[i].id.clone()).collect();
-        let all = self.complex_formulas();
-        let lost = computed(self.formula_lost(&all));
-        [computed(all), lost].map(|names| {
-            let names: Vec<&str> = names.iter().chain(&own).map(String::as_str).collect();
-            let more = if names.len() > MOST { ", …" } else { "" };
-            names[..names.len().min(MOST)].join(", ") + more
-        })
+        [all.to_vec(), self.formula_lost(all)].map(|list| some_of(computed(list).into_iter().chain(own.iter().cloned())))
     }
 
     /// The channels the computed ones `made` are worked out from, by way of other computed ones too, with those and
@@ -288,6 +282,14 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
             }
         }
     }
+}
+
+/// A few of the names, by commas.
+pub(super) fn some_of(names: impl Iterator<Item = String>) -> String {
+    const MOST: usize = 8;
+    let names: Vec<String> = names.collect();
+    let more = if names.len() > MOST { ", …" } else { "" };
+    names[..names.len().min(MOST)].join(", ") + more
 }
 
 fn trim(name: &str) -> String {

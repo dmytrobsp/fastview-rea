@@ -245,6 +245,34 @@ impl Doc {
         Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
     }
 
+    /// What the box of Save As says of the impedances that lose values in the file ([`comtrade::ohm_curve`]): the limit and
+    /// the channels, each limit by itself where they differ. Empty when nothing is cut. `complex`: [`Doc::complex_formulas`].
+    pub(super) fn cut_ohms(&self, complex: &[usize]) -> String {
+        let computed = (0..self.computed.len()).filter(|&j| is_made(&self.computed[j])).filter_map(|j| Some((self.computed[j].name.clone(), self.kept_curve(j, complex.contains(&j)).1?)));
+        let orphans = self.orphans().into_iter().filter_map(|i| Some((self.osc.analog[i].id.clone(), self.kept_orphan(i)?.1?)));
+        // Pasted ones: put into the record already, and still to be.
+        let pasted = |c: &AnalogChannel, rate: f64| {
+            let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+            let limit = comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.osc.period_of(rate)).1;
+            limit.filter(|_| c.unit == "Ohm" && !c.per_second && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c)))
+        };
+        let merged = (0..self.osc.analog.len()).filter(|&i| self.chans[i].foreign).filter_map(|i| Some((self.osc.analog[i].id.clone(), pasted(&self.osc.analog[i], self.osc.analog[i].own_rate)?)));
+        let pending = self.pending.iter().filter_map(|p| {
+            let lane = self.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane)?;
+            Some((lane.name.clone(), pasted(p.pasted.channel.as_ref().ok()?, p.pasted.rate)?))
+        });
+        let all: Vec<(String, f64)> = computed.chain(orphans).chain(merged).chain(pending).collect();
+        let Some(&(_, first)) = all.first() else { return String::new() };
+        let ohms = crate::merge_ui::merge_number;
+        let marks = if self.osc.rev_year >= 1999 { "yes" } else { "no" };
+        if all.iter().all(|(_, l)| *l == first) {
+            let names = complex::some_of(all.into_iter().map(|(n, _)| n));
+            return crate::i18n::tr_args("prompt-ohms-cut", &[("limit", ohms(first).into()), ("names", names.into()), ("marks", marks.into())]);
+        }
+        let limits = complex::some_of(all.into_iter().map(|(n, l)| crate::i18n::tr_args("prompt-ohms-limit", &[("name", n.into()), ("limit", ohms(l).into())])));
+        crate::i18n::tr_args("prompt-ohms-cut-each", &[("limits", limits.into()), ("marks", marks.into())])
+    }
+
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
     /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's); one with a complex
     /// value of its own `as_complex`.

@@ -58,6 +58,9 @@ pub enum About {
     UnlikeFile,
     /// The new record's channels with a complex value of their own ([`App::answer_complex`]).
     Complex,
+    /// Impedances that lose their largest values in the file ([`Doc::cut_ohms`]), without a channel that [`About::Complex`]
+    /// asks about: go on or not. Its answer goes the same way.
+    Ohms,
 }
 
 /// What goes on once a question of a save is answered, given whether the document was saved.
@@ -82,6 +85,8 @@ pub struct SetUi {
     target: Option<std::path::PathBuf>,
     /// The channels the question about an angle names ([`Doc::complex_names`]), told once: that takes the values of all.
     pub names: [String; 2],
+    /// What is said of the impedances that lose values in the file ([`Doc::cut_ohms`]), told once too.
+    pub cut: String,
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -1739,16 +1744,25 @@ impl App {
     /// With formula channels that have a complex value of their own the user is asked first what they shall be in the file.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, then: impl FnOnce(&mut App, &egui::Context, bool) + 'static) {
         let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        let names = self.docs[ai].complex_names();
-        if !names[0].is_empty() {
-            self.setfile.names = names;
-            self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about: About::Complex });
+        if let Some(about) = self.question_of_channels(ai) {
+            self.setfile.prompt = Some(SavePrompt { doc: ai, exit: false, about });
             self.setfile.then = Then(Some(Box::new(then)));
             self.setfile.target = Some(path.to_path_buf());
             return;
         }
         let ok = self.report_save(ai, path, ComplexAs::One);
         then(self, ctx, ok);
+    }
+
+    /// What a Save As of document `ai` asks about its channels, with the texts for it; `None` when there is nothing to ask.
+    pub(crate) fn question_of_channels(&mut self, ai: usize) -> Option<About> {
+        let d = &self.docs[ai];
+        let complex = d.complex_formulas();
+        let (names, cut) = (d.complex_names(&complex), d.cut_ohms(&complex));
+        let about = if names[0].is_empty() { About::Ohms } else { About::Complex };
+        let any = !names[0].is_empty() || !cut.is_empty();
+        (self.setfile.names, self.setfile.cut) = (names, cut);
+        any.then_some(about)
     }
 
     /// The answer to the box about channels with a complex value of their own: `Some(true)` one channel each, `Some(false)`
@@ -2012,7 +2026,7 @@ impl App {
             return;
         };
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
-        let [names, lost] = self.setfile.names.clone();
+        let ([names, lost], cut) = (self.setfile.names.clone(), self.setfile.cut.clone());
         let mut answer: Option<Option<bool>> = None;
         crate::dialogs::modal_backdrop(ctx, "fv_save_prompt_block", egui::Order::Middle);
         crate::dialogs::dlg(ctx, crate::app::APP_TITLE)
@@ -2026,15 +2040,20 @@ impl App {
                     About::UnlikeFile if d.rec_diff.deleted => (crate::dialogs::MsgIcon::Exclamation, "prompt-deleted-channels", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::UnlikeFile => (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::Complex => (crate::dialogs::MsgIcon::Question, "prompt-complex-channels", ["btn-one-channel", "btn-two-channels", "btn-cancel"]),
+                    About::Ohms => (crate::dialogs::MsgIcon::Exclamation, "", ["btn-ok", "btn-cancel", ""]),
                     About::Changes => (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"]),
                 };
-                let buttons = buttons.map(crate::i18n::tr);
-                let mut text = crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]);
+                let buttons: Vec<String> = buttons.into_iter().filter(|b| !b.is_empty()).map(crate::i18n::tr).collect();
+                let mut text = if p.about == About::Ohms { cut.clone() } else { crate::i18n::tr_args(text, &[("title", title.as_str().into()), ("names", names.as_str().into())]) };
                 if p.about == About::Complex && !lost.is_empty() {
                     text = format!("{text}\n\n{}", crate::i18n::tr_args("prompt-complex-lost", &[("names", lost.as_str().into())]));
                 }
-                match crate::dialogs::message_box(ui, icon, &text, &buttons.each_ref().map(String::as_str)) {
+                if p.about == About::Complex && !cut.is_empty() {
+                    text = format!("{text}\n\n{cut}");
+                }
+                match crate::dialogs::message_box(ui, icon, &text, &buttons.iter().map(String::as_str).collect::<Vec<_>>()) {
                     Some(0) => answer = Some(Some(true)),
+                    Some(1) if p.about == About::Ohms => answer = Some(None),
                     Some(1) => answer = Some(Some(false)),
                     Some(_) => answer = Some(None),
                     None => {}
@@ -2046,7 +2065,7 @@ impl App {
         if let Some(a) = answer {
             match p.about {
                 About::UnlikeFile => self.answer_unlike_file(ctx, a),
-                About::Complex => self.answer_complex(ctx, a),
+                About::Complex | About::Ohms => self.answer_complex(ctx, a),
                 About::Changes => self.answer_save_prompt(ctx, a),
             }
         }
