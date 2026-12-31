@@ -13,7 +13,7 @@ use std::collections::VecDeque;
 const STEADY: f64 = 0.2;
 /// A level that is to be kept whatever else is there stays this many periods, as a load does; a count of noise makes a
 /// level too, but for the period it is in the window.
-const LASTING: usize = 3;
+const LASTING: f64 = 1.5;
 /// The range asked for: this many times the largest lasting level, and the smallest level.
 const WANTED: (f64, f64) = (3.0, 300.0);
 /// The ohms asked for at least where only a resistance or a reactance is known: that is nearly nothing beside the other one.
@@ -24,7 +24,9 @@ const FINE: (f64, f64) = (0.06, 0.01);
 const LEAST: f64 = 1.2;
 /// The step that a lasting level may cost at most: beyond it that level is given up for the smallest one. (The second one, in
 /// ohms, keeps a load beside a level of nearly nothing.)
-const COARSE: (f64, f64) = (0.1, 0.04);
+const COARSE: (f64, f64) = (0.1, 0.05);
+/// No limit is lower, whatever the levels are: a fault of nearly nothing gives up no load and no other fault.
+const FLOOR: f64 = 100.0;
 /// A step under this part of the smallest level is no reason to give anything up.
 const EXACT: f64 = 0.01;
 
@@ -33,25 +35,34 @@ fn step(range: f64, most: f64) -> f64 {
     range / (ROOM * most - 1.0)
 }
 
+/// Up to where a file has an impedance.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OhmLimit {
+    pub ohms: f64,
+    /// The smallest level that lasts and is given up: no noise, but a load beside a fault too small for the two.
+    pub lasting: Option<f64>,
+}
+
 /// The largest magnitude that a channel in ohms has in a file of `osc`'s data-file type; `None` when it can have all its
 /// values, up to `peak`. `levels` are the magnitudes of its complex values (`whole`), or its samples' if it has none; `period`
 /// samples of them are the network's period.
 ///
 /// The limit is 3 times the largest lasting level or 300 times the smallest one, whichever is more, with two digits; less
-/// where the step would be too coarse for the smallest level. Where nothing is steady the 5th and the 50th percentile stand
+/// where the step would be too coarse for the smallest level, but 100 Ohm at least. Where nothing is steady the 5th and the 50th percentile stand
 /// for the two.
-pub fn ohm_limit(osc: &Oscillogram, levels: &[f64], peak: f64, whole: bool, period: usize) -> Option<f64> {
+pub fn ohm_limit(osc: &Oscillogram, levels: &[f64], peak: f64, whole: bool, period: usize) -> Option<OhmLimit> {
     let most = coarse_numbers(osc)?;
     let (low, lasting) = steady(levels, period.max(2)).or_else(|| percentiles(levels))?;
     if step(peak, most) <= EXACT * low {
         return None;
     }
     let bearable = |level: &f64| step(LEAST * level, most) <= (COARSE.0 * low).max(COARSE.1);
-    let high = lasting.into_iter().filter(bearable).fold(low, f64::max);
+    let high = lasting.iter().copied().filter(bearable).fold(low, f64::max);
     let wanted = (WANTED.0 * high).max(WANTED.1 * low).max(if whole { 0.0 } else { ALONE });
     let fine = (FINE.0 * low).max(FINE.1) / step(1.0, most);
-    let limit = two_digits(wanted.min(fine.max(LEAST * high)));
-    (limit > 0.0 && limit < peak).then_some(limit)
+    let ohms = two_digits(wanted.min(fine.max(LEAST * high))).max(FLOOR);
+    let lasting = lasting.into_iter().filter(|l| *l > ohms).min_by(f64::total_cmp);
+    (ohms < peak).then_some(OhmLimit { ohms, lasting })
 }
 
 /// The numbers on a side of the data-file types that have few.
@@ -68,7 +79,7 @@ fn coarse_numbers(osc: &Oscillogram) -> Option<f64> {
 pub fn too_coarse(osc: &Oscillogram, levels: &[f64], now: f64, period: usize) -> bool {
     let (Some(most), Some((low, _))) = (coarse_numbers(osc), steady(levels, period.max(2)).or_else(|| percentiles(levels))) else { return false };
     let peak = largest(levels.iter().copied());
-    now > EXACT * low && now > 2.0 * step(ohm_limit(osc, levels, peak, false, period).unwrap_or(peak), most)
+    now > EXACT * low && now > 2.0 * step(ohm_limit(osc, levels, peak, false, period).map_or(peak, |l| l.ohms), most)
 }
 
 fn largest(v: impl Iterator<Item = f64>) -> f64 {
@@ -93,12 +104,12 @@ where
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
 /// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
 /// limit there is no data: no number, or the limit where the revision has no missing samples.
-pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize) -> (Vec<f64>, Option<f64>) {
+pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize) -> (Vec<f64>, Option<OhmLimit>) {
     let mut out = values.to_vec();
     let levels: Vec<f64> = z.map_or_else(|| values.iter().map(|v| (v * k).abs()).collect(), |z| z.iter().map(|z| (z * k).norm()).collect());
     let peak = largest(values.iter().map(|v| (v * k).abs()).chain(levels.iter().copied()));
     let limit = ohm_limit(osc, &levels, peak, z.is_some(), period);
-    if let Some(l) = limit {
+    if let Some(OhmLimit { ohms: l, .. }) = limit {
         let marks = Rules::of(osc.rev_year).missing;
         for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {
             if marks && ((*v * k).abs() > l || levels.get(i).is_some_and(|z| *z > l)) {
@@ -108,24 +119,24 @@ pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: 
             }
         }
     }
-    no_data(osc, &mut out, |v| !v.is_finite(), limit.unwrap_or(peak) / k, 0.0);
+    no_data(osc, &mut out, |v| !v.is_finite(), limit.map_or(peak, |l| l.ohms) / k, 0.0);
     (out, limit)
 }
 
 /// [`ohm_curve`] of an impedance written as its two parts: at a sample beyond the limit neither has data, or without missing
 /// samples the two are those of the limit at its angle.
-pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<f64>) {
+pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
     let mut out = z.to_vec();
     let levels: Vec<f64> = z.iter().map(|z| (z * k).norm()).collect();
     let peak = largest(levels.iter().copied());
     let limit = ohm_limit(osc, &levels, peak, true, period);
-    if let Some(l) = limit {
+    if let Some(OhmLimit { ohms: l, .. }) = limit {
         let marks = Rules::of(osc.rev_year).missing;
         for (z, level) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
             *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { *z * (l / level) };
         }
     }
-    no_data(osc, &mut out, |z| !z.is_finite(), Complex64::new(limit.unwrap_or(peak) / k, 0.0), Complex64::default());
+    no_data(osc, &mut out, |z| !z.is_finite(), Complex64::new(limit.map_or(peak, |l| l.ohms) / k, 0.0), Complex64::default());
     (out, limit)
 }
 
@@ -172,7 +183,8 @@ fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
         windows += 1;
         let level = a / 2.0 + b / 2.0;
         low = low.min(level);
-        if windows > (LASTING - 1) * period {
+        // (A stretch has a period more samples than windows, but one.)
+        if windows as f64 > (LASTING - 1.0) * period as f64 {
             lasting.push(level);
         }
     }
@@ -198,7 +210,7 @@ mod tests {
 
     fn limit(format: &str, levels: &[f64]) -> Option<f64> {
         let osc = osc(format);
-        ohm_limit(&osc, levels, levels.iter().copied().filter(|x| x.is_finite()).fold(0.0, f64::max), true, 20)
+        ohm_limit(&osc, levels, levels.iter().copied().filter(|x| x.is_finite()).fold(0.0, f64::max), true, 20).map(|l| l.ohms)
     }
 
     /// Stretches of `(ohms, samples)`.
@@ -219,14 +231,19 @@ mod tests {
             (vec![(20.0, 200), (1.0, 60)], 300.0, 300.0),
             (vec![(500.0, 200), (1.0, 60)], 1500.0, 1500.0),
             // A load and next to nothing.
-            (vec![(20.0, 200), (0.01, 60)], 60.0, 60.0),
+            (vec![(20.0, 200), (0.01, 60)], 100.0, 100.0),
             (vec![(500.0, 200), (0.1, 60)], 600.0, 900.0),
-            (vec![(20.0, 200), (1e-9, 60)], 60.0, 60.0),
+            (vec![(20.0, 200), (1e-9, 60)], 100.0, 100.0),
             // A steady charging current, or a count of noise that stays in the window for its period.
             (vec![(20.0, 200), (1.0, 60), (50_000.0, 300)], 300.0, 300.0),
             (vec![(20.0, 200), (1.0, 60), (8e5, 22)], 300.0, 300.0),
             // As much as can be had of both.
             (vec![(2000.0, 200), (1.0, 60)], 2400.0, 5400.0),
+            // A load of three periods is steady for two of them; a fault of nearly nothing gives up nothing under 100 Ohm.
+            (vec![(20.0, 40), (0.05, 60)], 100.0, 100.0),
+            (vec![(20.0, 40), (0.01, 60)], 100.0, 100.0),
+            (vec![(100.0, 40), (5.0, 40), (0.002, 60)], 290.0, 300.0),
+            (vec![(1000.0, 180), (0.01, 60)], 1200.0, 1200.0),
         ] {
             assert_eq!((limit("BINARY", &with(&s)), limit("ASCII", &with(&s))), (Some(binary), Some(ascii)), "{s:?}");
             assert_eq!((limit("BINARY32", &with(&s)), limit("FLOAT32", &with(&s))), (None, None));
@@ -235,9 +252,13 @@ mod tests {
         assert_eq!((limit("BINARY", &with(&[(1000.0, 200)])), limit("ASCII", &with(&[(1000.0, 200)]))), (Some(300_000.0), None));
         assert_eq!(limit("BINARY", &of(&[(20.0, 200), (1.0, 60), (290.0, 3)])), None);
         assert_eq!(limit("BINARY", &noise(300)), None);
+        // A load that has to be given up is told of.
+        let levels = with(&[(5000.0, 200), (1.0, 60)]);
+        assert_eq!(ohm_limit(&osc("BINARY"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 300.0, lasting: Some(5000.0) }));
+        assert_eq!(ohm_limit(&osc("ASCII"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 6000.0, lasting: None }));
         // The part alone of a fault of 1 Ohm that is mostly the other one.
         let part = with(&[(20.0, 200), (0.01, 60)]);
-        assert_eq!(ohm_limit(&osc("BINARY"), &part, 5e5, false, 20), Some(290.0));
+        assert_eq!(ohm_limit(&osc("BINARY"), &part, 5e5, false, 20).map(|l| l.ohms), Some(290.0));
         assert_eq!((limit("BINARY", &[]), limit("BINARY", &[f64::NAN; 90]), limit("BINARY", &[0.0; 90])), (None, None, None));
     }
 
@@ -246,7 +267,7 @@ mod tests {
     fn a_level_lasts_a_period() {
         let v = [noise(30), vec![5.0; 20], vec![f64::NAN; 3], vec![2.0; 19], noise(30), vec![7.0; 60]].concat();
         let (low, lasting) = steady(&v, 20).unwrap();
-        assert_eq!((low, lasting), (5.0, vec![7.0]));
+        assert!(low == 5.0 && lasting.len() == 31 && lasting.iter().all(|l| *l == 7.0), "{lasting:?}");
         assert!(steady(&noise(100), 20).is_none());
     }
 }

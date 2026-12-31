@@ -134,7 +134,8 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     let n = osc.sample_count();
     let rev = !osc.rev_text.is_empty();
     let mut cfg = nm(&osc.station);
-    if !osc.device.is_empty() {
+    // (Without the device the revision would stand in its place.)
+    if !osc.device.is_empty() || rev {
         cfg.push(',');
         cfg.push_str(&nm(&osc.device));
     }

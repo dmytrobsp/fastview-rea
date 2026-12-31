@@ -172,8 +172,33 @@ fn a_high_load_and_a_metallic_fault() {
     each(&s, &FORMATS, |d, complex, was, tag| {
         kept(d, complex, was, within(&s, 0), 0.01, tag);
         let k = within(&s, 1);
-        assert!((magnitude(d, complex, k).unwrap() - was[k]).abs() < 0.002, "{tag}: {:?} for {}", magnitude(d, complex, k), was[k]);
+        assert!((magnitude(d, complex, k).unwrap() - was[k]).abs() < 0.003, "{tag}: {:?} for {}", magnitude(d, complex, k), was[k]);
     });
+}
+
+/// A fault of nearly nothing takes nothing under 100 Ohm from the file, however short the load before it was and whatever else
+/// there is.
+#[test]
+fn a_metallic_fault_takes_no_level_with_it() {
+    let z = |ohms: f64| Some(Complex64::from_polar(ohms, 0.6));
+    for (s, kept_in_all) in [
+        (vec![(z(20.0), 40.0, 3), (z(0.05), 1.0, 5), (None, 81.6, 15)], vec![0]),
+        (vec![(z(20.0), 40.0, 3), (z(0.01), 0.3, 5), (None, 81.6, 15)], vec![0]),
+        (vec![(z(98.0), 81.6, 3), (z(5.0), 50.0, 3), (z(0.01), 0.3, 5), (None, 81.6, 15)], vec![0, 1]),
+        (vec![(z(1000.0), 81.6, 10), (z(0.01), 0.3, 5), (None, 81.6, 15)], vec![0]),
+    ] {
+        each(&s, &FORMATS, |d, complex, was, tag| {
+            for &n in &kept_in_all {
+                // (The window is filled a period after the stretch begins.)
+                let from: usize = s[..n].iter().map(|s| s.2).sum::<usize>() + 1;
+                for k in from * PERIOD..(from + s[n].2 - 1) * PERIOD {
+                    kept(d, complex, was, k, 0.01, tag);
+                }
+            }
+            let last = (s[..s.len() - 1].iter().map(|s| s.2).sum::<usize>()) * PERIOD - 1;
+            assert!((magnitude(d, complex, last).unwrap() - was[last]).abs() < 0.03, "{tag}");
+        });
+    }
 }
 
 /// Without a dead line nothing is cut, and a dead line alone is what it is: every value the formula has is in the file.
@@ -267,6 +292,26 @@ fn a_pasted_impedance_is_kept_too() {
     let c = file.docs[0].osc.analog.iter().find(|c| c.id.starts_with("Z")).unwrap();
     for (n, want) in [(0, 20.0), (1, 1.0)] {
         assert!((c.samples[within(&s, n)] - want).abs() < 0.02 * want, "{} for {want}, a step is {}", c.samples[within(&s, n)], c.step());
+    }
+}
+
+/// An impedance whose every value the scale it is pasted with can say, but in steps of whole ohms: it gets one made for it.
+#[test]
+fn a_pasted_scale_of_whole_ohms_is_not_kept() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = line(dir.path(), "BINARY", 1999, &[(ohms(LOAD.0, LOAD.1), 81.6, 10)]);
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    let mut clip = crate::merge_ui::clip_record(&app.docs[0]);
+    let c = &mut clip.channels[0];
+    (c.name, c.dimension, c.file_unit, c.mul, c.offset) = ("Z".into(), "Ohm".into(), String::new(), 1.0, 0.0);
+    c.data.iter_mut().enumerate().for_each(|(k, v)| *v = if k < 100 { 20.3 } else { 1.4 });
+    assert!(app.clip.put(Some(&clip.to_text()), None));
+    app.paste_channels_for_merge();
+    let to = dir.path().join("new.cfg");
+    app.save_doc_to(0, &to).unwrap();
+    for d in [&app.docs[0], &again(&to).docs[0]] {
+        let c = d.osc.analog.iter().find(|c| c.unit == "Ohm").unwrap();
+        assert!((c.samples[50] - 20.3).abs() < 0.001 && (c.samples[150] - 1.4).abs() < 0.001, "{} {}, a step is {}", c.samples[50], c.samples[150], c.step());
     }
 }
 

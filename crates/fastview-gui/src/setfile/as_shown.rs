@@ -43,13 +43,23 @@ impl Ohms {
         if self.part { v * (self.limit / self.levels[k]).min(1.0) } else { v.clamp(-self.limit, self.limit) }
     }
 
+    /// The least and the largest value of each window of a period in which it is steady, with the window's first sample.
+    fn steady(&self) -> impl Iterator<Item = (usize, f64, f64)> + '_ {
+        let ends = |w: &[f64]| w.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| if v.is_finite() { (a.min(v), b.max(v)) } else { (0.0, 0.0) });
+        self.levels.windows(self.period).enumerate().map(move |(k, w)| (k, ends(w))).filter(|(_, (a, b))| *a > 0.0 && *b <= 1.2 * a).map(|(k, (a, b))| (k, a, b))
+    }
+
     /// The smallest level that lasts a period.
     fn smallest(&self) -> Option<f64> {
-        let level = |w: &[f64]| {
-            let (a, b) = w.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| if v.is_finite() { (a.min(v), b.max(v)) } else { (0.0, 0.0) });
-            (a > 0.0 && b <= 1.2 * a).then_some(a)
-        };
-        self.levels.windows(self.period).filter_map(level).min_by(f64::total_cmp)
+        self.steady().map(|s| s.1).min_by(f64::total_cmp)
+    }
+
+    /// Which samples have to be in any file, whatever the program finds the limit to be: those of a level under 100 Ohm that
+    /// is steady for a period.
+    fn needed(&self) -> Vec<bool> {
+        let mut all = vec![false; self.levels.len()];
+        self.steady().filter(|s| s.2 < 100.0).for_each(|(k, _, _)| all[k..k + self.period].fill(true));
+        all
     }
 }
 
@@ -72,7 +82,7 @@ impl Shown {
                 ohms: (d.chans[at].foreign && c.unit == "Ohm").then(|| {
                     let values: Vec<f64> = whole(c);
                     let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, None, 1.0, d.period_of(at)).1;
-                    Ohms { levels: values.iter().map(|v| v.abs()).collect(), limit: limit.unwrap_or(f64::INFINITY), part: false, foreign: true, period: d.period_of(at) }
+                    Ohms { levels: values.iter().map(|v| v.abs()).collect(), limit: limit.map_or(f64::INFINITY, |l| l.ohms), part: false, foreign: true, period: d.period_of(at) }
                 }),
             })
             .collect();
@@ -87,7 +97,7 @@ impl Shown {
                 Some(z) => z.iter().map(|z| z.norm() * k).collect(),
                 None => c.raw.iter().map(|v| (v * k).abs()).collect(),
             };
-            let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.unwrap_or(f64::INFINITY), part, foreign: false, period: d.computed_period(j) });
+            let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part, foreign: false, period: d.computed_period(j) });
             let one = |name: String, at, values: Vec<f64>| Was { name, computed: true, at, values: values.into_iter().map(|v| v * k).collect(), scale: None, ohms: ohms.clone() };
             if part {
                 let z = c.raw_phasors.as_deref().unwrap();
@@ -119,10 +129,15 @@ impl Shown {
                 }
                 let marks = d.osc.rev_year >= 1999;
                 if let Some(s) = w.ohms.as_ref().filter(|_| !float && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
-                    assert!(c.step() <= (0.11 * s).max(0.04) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
+                    assert!(c.step() <= (0.11 * s).max(0.05) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
                 }
+                let needed = w.ohms.as_ref().map(Ohms::needed).unwrap_or_default();
                 for (k, (&x, &v)) in c.samples.iter().zip(&w.values).enumerate() {
                     let missing = c.is_missing(k);
+                    // (The curve of a quotient has its poles there too.)
+                    if needed.get(k) == Some(&true) && v.abs() < 100.0 {
+                        assert!(!missing && (x - v).abs() <= c.step().abs() * 0.5 + 1e-6 * v.abs(), "{} in {what} at {k}: {x} for {v} of a steady level", w.name);
+                    }
                     let as_it_is = |o: &Ohms| o.foreign && !missing && (x - v).abs() <= c.step().abs() * 0.5 + 1e-6 * v.abs();
                     let ohms = w.ohms.as_ref().filter(|o| v.is_finite() && o.beyond(k, v) && !as_it_is(o));
                     if ohms.is_some() && marks {

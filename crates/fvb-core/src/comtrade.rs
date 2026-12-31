@@ -22,7 +22,7 @@ pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSec
 pub use cfg::read_int;
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
-pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse};
+pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{as_written, fmt_exact, write};
 use cfg::{parse_cfg, RateSection};
@@ -954,7 +954,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 
 /// A record time stamp as the parameters bar shows it.
 ///
-/// Without a COMTRADE 2013 `time_code` or `local_code` (trimmed) the raw form
+/// Without a COMTRADE 2013 `time_code` or `local_code` (both empty or `x`) the raw form
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction's digits as
 /// written + « (UTC)» or the local-time mark in the interface language
@@ -964,7 +964,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 /// offset (an unknown local code leaves the stamps' own zone).
 pub fn format_stamp(date: &str, time: &str, rev_year: i32, time_code: &str, local_code: &str, utc: bool, tr: crate::Tr) -> String {
     let code = local_code.trim();
-    if code.is_empty() && time_code.trim().is_empty() {
+    if [code, time_code.trim()].iter().all(|c| c.is_empty() || c.eq_ignore_ascii_case("x")) {
         return raw_stamp(date, time, rev_year);
     }
     let Some((y, mo, d)) = stamp_date(date, rev_year) else {

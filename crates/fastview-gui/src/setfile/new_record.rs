@@ -7,7 +7,7 @@ use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
 use crate::oscgeom::Window;
-use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding};
+use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding, OhmLimit};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
@@ -219,7 +219,7 @@ impl Doc {
 
     /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
     /// ones ([`comtrade::ohm_curve`]). `complex`: it has a complex value of its own.
-    pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<f64>) {
+    pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
             return (c.raw.clone(), None);
@@ -229,7 +229,7 @@ impl Doc {
     }
 
     /// [`Doc::kept_curve`] of its complex value, for the two parts.
-    pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<f64>) {
+    pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         let z = c.raw_phasors.as_deref().unwrap_or_default();
         if !is_ohm(&c.unit) {
@@ -239,7 +239,7 @@ impl Doc {
     }
 
     /// The complex value of the record's channel `i`, for the parts it gets when its formula is gone.
-    fn kept_orphan(&self, i: usize) -> Option<(Vec<Complex64>, Option<f64>)> {
+    fn kept_orphan(&self, i: usize) -> Option<(Vec<Complex64>, Option<OhmLimit>)> {
         let c = &self.osc.analog[i];
         let z = c.known_phasors()?;
         Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
@@ -261,15 +261,15 @@ impl Doc {
             let lane = self.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane)?;
             Some((lane.name.clone(), pasted(p.pasted.channel.as_ref().ok()?, p.pasted.rate)?))
         });
-        let all: Vec<(String, f64)> = computed.chain(orphans).chain(merged).chain(pending).collect();
-        let Some(&(_, first)) = all.first() else { return String::new() };
+        let all: Vec<(String, OhmLimit)> = computed.chain(orphans).chain(merged).chain(pending).collect();
+        let Some(&(_, OhmLimit { ohms: first, .. })) = all.first() else { return String::new() };
         let ohms = crate::merge_ui::merge_number;
         let marks = if self.osc.rev_year >= 1999 { "yes" } else { "no" };
-        if all.iter().all(|(_, l)| *l == first) {
+        if all.iter().all(|(_, l)| l.ohms == first) {
             let names = complex::some_of(all.into_iter().map(|(n, _)| n));
             return crate::i18n::tr_args("prompt-ohms-cut", &[("limit", ohms(first).into()), ("names", names.into()), ("marks", marks.into())]);
         }
-        let limits = complex::some_of(all.into_iter().map(|(n, l)| crate::i18n::tr_args("prompt-ohms-limit", &[("name", n.into()), ("limit", ohms(l).into())])));
+        let limits = complex::some_of(all.into_iter().map(|(n, l)| crate::i18n::tr_args("prompt-ohms-limit", &[("name", n.into()), ("limit", ohms(l.ohms).into())])));
         crate::i18n::tr_args("prompt-ohms-cut-each", &[("limits", limits.into()), ("marks", marks.into())])
     }
 
@@ -372,7 +372,7 @@ impl Doc {
             if of_own.contains(&j) {
                 ch.angle = Angle::Unknown;
                 if !without.contains(&j) {
-                    complex.push((j, i, limit));
+                    complex.push((j, i, limit.map(|l| l.ohms)));
                 }
             }
             let mut v = ChanView::new(&ch, i);
