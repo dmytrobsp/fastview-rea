@@ -195,7 +195,7 @@ impl Shown {
                     }
                     let v = ohms.map_or(v, |o| o.instead(k, v));
                     if !v.is_finite() {
-                        if let Some(o) = w.ohms.as_ref().filter(|_| !marks && w.values[..k].iter().any(|v| v.is_finite())) {
+                        if let Some(o) = w.ohms.as_ref().filter(|_| !marks) {
                             // What stands for it is no less than any value there is.
                             let most = w.values.iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs())).min(o.limit);
                             assert!(x.abs() >= most - c.step().abs(), "{} in {what} at {k}: {x} for none, among values up to {most}", w.name);

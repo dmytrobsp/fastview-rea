@@ -526,19 +526,44 @@ fn notes(app: &mut App, how: SaveHow) -> Vec<String> {
     notes
 }
 
-/// A 1991 file has 0 before the first value of an impedance, and the window says it: of a curve, and of the two parts of a
-/// quotient, whose own curve begins at once.
+/// No data from the first sample on, a load over the limit before a fault: nothing in a 1991 file reads as 0 Ohm there, of the curve
+/// or of the two parts, the angle is kept, and the window tells of what stands there.
 #[test]
-fn the_window_says_what_an_impedance_begins_with() {
-    let start = crate::i18n::tr("save-note-ohms-start");
-    for (formula, one, two) in [("Mod:(U/I)[Ohm]", true, true), ("(U/I)[Ohm]", false, true), ("U*2", false, false)] {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = new_app();
-        open(&mut app, &high_voltage(dir.path(), file(1999, DataFormat::Ascii), 423.0));
-        app.append_computed(&[("Z".into(), formula.into())]).unwrap();
-        for (complex, said) in [(ComplexAs::One, one), (ComplexAs::Two, two)] {
-            for (rev, said) in [(1991, said), (2013, false)] {
-                assert_eq!(notes(&mut app, SaveHow { file: file(rev, DataFormat::Ascii), complex }).contains(&start), said, "{formula} {complex:?} {rev}");
+fn no_data_from_the_start_is_no_fault() {
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        for data in [DataFormat::Int16, DataFormat::Ascii] {
+            let tag = format!("{complex:?} {data:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut cfg = "S,D,1999\r\n2,2A,0D\r\n1,U,,,V,1,0,0,0,0,1,1,S\r\n2,I,,,A,1,0,0,0,0,1,1,S\r\n50\r\n1\r\n1000,2200\r\n".to_string();
+            cfg += "25/03/2024,10:20:30.0\r\n25/03/2024,10:20:32.0\r\nASCII\r\n1\r\n";
+            let row = |k: u32| {
+                let wave = |amp: f64, deg: f64| amp * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * f64::from(k) / 20.0 + deg.to_radians()).sin();
+                let (u, i) = if k < 2000 { (wave(90_000.0, 10.0), wave(5.0, -21.0)) } else { (wave(20_000.0, 10.0), wave(6100.0, -65.0)) };
+                format!("{},{},{u:.4},{i:.4}\r\n", k + 1, k * 1000)
+            };
+            let path = dir.path().join("rec.cfg");
+            std::fs::write(&path, cfg).unwrap();
+            std::fs::write(path.with_extension("dat"), (0..2200).map(row).collect::<String>()).unwrap();
+            let mut app = new_app();
+            open(&mut app, &path);
+            app.append_computed(&[("Z".into(), "Mod:(U/I)[Ohm]".into())]).unwrap();
+            let (first, old) = (dir.path().join("first.cfg"), dir.path().join("old.cfg"));
+            app.save_doc_with(0, &first, SaveHow { file: file(1999, DataFormat::Int16), complex }).unwrap();
+            let mut app = again(&first);
+            assert!((0..1990).all(|k| app.docs[0].osc.analog[2].is_missing(k)), "{tag}: no data");
+            let how = SaveHow { file: file(1991, data), complex: ComplexAs::One };
+            let said = notes(&mut app, how).join("\n");
+            assert!(said.contains("1991") && said.contains(if complex == ComplexAs::One { "Z —" } else { "Z R —" }), "{tag}: {said}");
+            app.save_doc_with(0, &old, how).unwrap();
+            for d in [&app.docs[0], &again(&old).docs[0]] {
+                let parts = &d.osc.analog[2..];
+                assert_eq!(parts.len(), if complex == ComplexAs::One { 1 } else { 2 });
+                for c in parts {
+                    assert!((0..1990).all(|k| c.samples[k] >= 99.0), "{tag}: {} from {}", c.id, c.samples[0]);
+                }
+                let fault = parts.iter().map(|c| c.samples[2150] * c.samples[2150]).sum::<f64>().sqrt();
+                assert!((fault - 20_000.0 / 6100.0).abs() < 0.1, "{tag}: {fault}");
+                assert_eq!(parts[0].known_phasors().is_some(), complex == ComplexAs::One, "{tag}: the angle");
             }
         }
     }

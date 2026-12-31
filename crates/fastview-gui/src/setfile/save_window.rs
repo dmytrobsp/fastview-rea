@@ -34,6 +34,8 @@ pub struct SaveWindow {
     merged: Copied,
     /// The standard has not taken the focus yet.
     fresh: bool,
+    /// «Далі…» has found something more to say, and stays to say it.
+    news: Option<News>,
     pub then: Then,
 }
 
@@ -44,6 +46,30 @@ struct Copied(Option<Box<Doc>>);
 impl std::fmt::Debug for Copied {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         write!(f, "Copied({})", self.0.is_some())
+    }
+}
+
+/// Notes that came with «Далі…»: until when no answer is one to them, once they have been drawn, and when the pointer went down
+/// last.
+#[derive(Debug, Default)]
+struct News {
+    until: Option<f64>,
+    pressed: f64,
+}
+
+/// How long new notes are there before «Далі…» counts again, s: what was typed or clicked meanwhile was for the ones before.
+const UNREAD: f64 = 0.5;
+
+impl News {
+    /// Whether a «Далі…» of this pass was meant for them: not in the time after they came, nor by a key held or a button pressed
+    /// since before its end.
+    fn answered(&self, i: &egui::InputState) -> bool {
+        let Some(until) = self.until.filter(|t| i.time >= *t) else { return false };
+        let held = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: true, .. });
+        let typed = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: false, .. });
+        let (held, typed) = (i.events.iter().any(held), i.events.iter().any(typed));
+        let clicked = i.pointer.primary_released();
+        !(held && !typed) && !(clicked && self.pressed < until)
     }
 }
 
@@ -101,7 +127,7 @@ impl SaveWindow {
         let names = merged.as_deref().unwrap_or(d).complex_names(&complex);
         let how = SaveHow { file: own, complex: ComplexAs::One };
         let cff = cff && own.rev >= LAST;
-        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, then };
+        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, news: None, then };
         w.look(d, page, false);
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
         if own != whole && w.offers(whole) && w.found.iter().any(|(_, f)| f.limits.iter().any(|(_, l)| l.cut)) {
@@ -204,14 +230,6 @@ impl SaveWindow {
             if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {
                 out.push(tr("save-note-missing"));
             }
-            let computed = |c: &crate::app::Computed| match (one, &c.raw_phasors) {
-                (false, Some(z)) => z.first().is_some_and(|z| !z.is_finite()),
-                _ => c.raw.first().is_some_and(|v| !v.is_finite()),
-            };
-            let begins = d.osc.analog.iter().any(|c| is_ohm(c.file_unit()) && c.is_missing(0)) || d.computed.iter().any(|c| c.formula != crate::merge_ui::PENDING && is_ohm(&c.unit) && computed(c));
-            if begins {
-                out.push(tr("save-note-ohms-start"));
-            }
             if d.osc.analog.iter().any(|c| c.is_primary || c.primary != 1.0 || c.secondary != 1.0) {
                 out.push(tr("save-note-ratios"));
             }
@@ -313,6 +331,7 @@ impl App {
                 w.look(d, page, true);
             }
             if w.notes() != said {
+                w.news = Some(News::default());
                 return;
             }
         }
@@ -356,7 +375,17 @@ impl App {
         });
         self.note_save_choice();
         let answer = if open { answer.or_else(|| self.dialog_keys(ctx)) } else { Some(false) };
-        if let Some(go_on) = answer {
+        // New notes are drawn in this pass for the first time: what was queued while they were found out comes with it.
+        let meant = self.setfile.window.as_mut().and_then(|w| w.news.as_mut()).is_none_or(|n| {
+            ctx.input(|i| {
+                n.until.get_or_insert(i.time + UNREAD);
+                if i.pointer.primary_pressed() {
+                    n.pressed = i.time;
+                }
+                n.answered(i)
+            })
+        });
+        if let Some(go_on) = answer.filter(|go_on| meant || !go_on) {
             self.answer_save_window(ctx, go_on);
         }
     }
@@ -489,5 +518,71 @@ mod tests {
         }
         assert_eq!(press(Key::Enter), None);
         assert!(h.app.sysdlg_busy(), "the file dialog");
+    }
+
+    /// What was typed or clicked while «Далі…» worked on a long record does not pass the note it found, nor does the key held
+    /// down; half a second after the note was drawn a new Enter or a new click goes on.
+    #[test]
+    fn a_new_note_is_not_passed_unseen() {
+        let of = |click: bool, held: bool| {
+            let mut app = demo_app();
+            app.save_active_as();
+            let mut h = testkit::Harness::of(app, egui::vec2(1200.0, 800.0), Window);
+            h.idle(3);
+            // The state after a «Далі…» that found something.
+            let said = |h: &testkit::Harness<Window>| h.app.setfile.window.is_some();
+            h.app.setfile.window.as_mut().unwrap().news = Some(News::default());
+            let next = {
+                h.idle(1);
+                let at = next_button(&h.app, &h.ctx);
+                h.app.setfile.window.as_mut().unwrap().news = Some(News::default());
+                at
+            };
+            let enter = |repeat: bool| egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE };
+            let button = |down: bool| event::primary(next, down);
+            if click {
+                h.frame(vec![egui::Event::PointerMoved(next), button(true), button(false)]);
+                h.frame(vec![button(true)]);
+                h.t += 1.0;
+                h.frame(vec![button(false)]);
+            } else {
+                h.frame(vec![enter(false)]);
+                h.idle(2);
+                if !held {
+                    h.frame(vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+                }
+                h.t += 1.0;
+                if held {
+                    h.frame(vec![enter(true)]);
+                }
+            }
+            assert!(said(&h), "click {click} held {held}: the note is still there");
+            h.t += 1.0;
+            if click {
+                h.frame(vec![button(true)]);
+                h.frame(vec![button(false)]);
+            } else {
+                h.frame(vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+                h.frame(vec![enter(false)]);
+            }
+            assert!(!said(&h) && h.app.sysdlg_busy(), "click {click} held {held}: a new answer goes on");
+        };
+        of(false, false);
+        of(false, true);
+        of(true, false);
+        // Esc is an answer at any time.
+        let mut app = demo_app();
+        app.save_active_as();
+        app.setfile.window.as_mut().unwrap().news = Some(News::default());
+        let mut h = testkit::Harness::of(app, egui::vec2(1200.0, 800.0), Window);
+        h.frame(vec![event::key(Key::Escape)]);
+        assert!(h.app.setfile.window.is_none() && !h.app.sysdlg_busy());
+    }
+
+    /// The middle of «Далі…», by where the window was drawn: found by trying the places where a click is taken.
+    fn next_button(_app: &App, ctx: &egui::Context) -> egui::Pos2 {
+        let window = ctx.memory(|m| m.area_rect(egui::Id::new("fv_save_window"))).expect("the window");
+        // (As the body lays it out: the button's right edge is 110 from the text's, its middle 28 from the bottom.)
+        egui::pos2(window.right() - crate::dpi::dlg_x(LEFT + 212.0 - 51.0), window.bottom() - crate::dpi::dlg_y(28.0))
     }
 }

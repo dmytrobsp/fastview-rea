@@ -96,13 +96,13 @@ fn largest(v: impl Iterator<Item = f64>) -> f64 {
     v.filter(|x| x.is_finite()).fold(0.0, f64::max)
 }
 
-/// The samples that have no value and need one, in a file that cannot mark them: all after the first value. (Before it there is
-/// 0, as for any channel.)
+/// The samples that have no value and need one, in a file that cannot mark them. (Those before the first value too: 0
+/// would be a fault.)
 fn unsaid(osc: &Oscillogram, none: impl Iterator<Item = bool>) -> Vec<usize> {
     if Rules::of(osc.rev_year).missing {
         return Vec::new();
     }
-    none.enumerate().skip_while(|(_, none)| *none).filter(|(_, none)| *none).map(|(k, _)| k).collect()
+    none.enumerate().filter(|(_, none)| *none).map(|(k, _)| k).collect()
 }
 
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if

@@ -195,7 +195,8 @@ the comma for it in the first line (else the revision would be read as the devic
   file are exact. Else the channel gets a scale made for it, as a computed one; an impedance then has its limit.
 - **Missing samples** stay missing. 1991 has no mark: the value before stands there. For an impedance it is the limit, or a value
   far over its levels, in both parts of a pair, so that it is no load; of one channel it is a missing sample again in a file that has the
-  mark, of two channels it stays. Before the first value there is 0. The window says so.
+  mark, of two channels it stays. So it is before the first value too, in the first period: 0
+  would be a fault. The window says so.
 - **The angle of a vector channel.** What its formula is over may be rounded in the new file, and the formula then gives not
   quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
   `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
