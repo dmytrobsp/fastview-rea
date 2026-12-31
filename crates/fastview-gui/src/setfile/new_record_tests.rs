@@ -59,6 +59,19 @@ pub(super) fn again(path: &Path) -> App {
     app
 }
 
+/// Runs the system dialogs' answers until `done`, however long the threads that bring them take.
+fn answered(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
+    let ctx = egui::Context::default();
+    for _ in 0..2000 {
+        app.poll_sysdlg(&ctx);
+        if done(app) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("{what}");
+}
+
 fn show_all(app: &mut App, shown: bool) {
     for kind in [Pane::Vector, Pane::Circle, Pane::Differential, Pane::Frequency] {
         app.panes.set(PaneId::first(kind), shown);
@@ -471,26 +484,23 @@ fn the_originals_settings_are_not_replaced_unasked() {
 
     // By way of the dialog: «Ні» leaves the original its channel.
     use crate::sysdlg::testing;
-    let ctx = egui::Context::default();
+    // A dialog has come up once it has taken the answer that waits for it.
+    let taken = |_: &App| testing::ANSWER.lock().unwrap().is_none();
     let mut app = again(&path);
     let before = std::fs::read(dir.path().join("rec.set")).unwrap();
     let (_guard, tx) = testing::gate();
     app.save_active_as();
     tx.send(Some((dir.path().join("rec.cff"), Some(1)))).unwrap();
     let ask = testing::next();
-    let step = |app: &mut App| {
-        app.poll_sysdlg(&ctx);
-        std::thread::sleep(std::time::Duration::from_millis(5));
-    };
     testing::PROPOSED.take();
-    (0..20).for_each(|_| step(&mut app));
+    answered(&mut app, "the question did not come up", taken);
     assert!(app.sysdlg_busy() && !dir.path().join("rec.cff").exists(), "asked");
     let again_asked = testing::next();
     ask.send(None).unwrap();
-    (0..20).for_each(|_| step(&mut app));
+    answered(&mut app, "no dialog after «Ні»", taken);
     assert!(testing::PROPOSED.take().is_some(), "«Ні»: the dialog again");
     again_asked.send(None).unwrap();
-    (0..20).for_each(|_| step(&mut app));
+    answered(&mut app, "the dialog did not end", |app| !app.sysdlg_busy());
     assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), before);
     assert_eq!(again(&path).docs[0].computed.len(), 1);
 }
@@ -512,16 +522,12 @@ fn an_older_file_of_the_other_type_does_not_take_the_settings() {
         }
         let before = std::fs::read(dir.path().join("rec.set")).unwrap();
         std::fs::write(dir.path().join("rec.cff"), "older").unwrap();
-        let ctx = egui::Context::default();
         let (_guard, tx) = testing::gate();
         app.save_active_as();
         tx.send(Some((dir.path().join(typed), Some(1)))).unwrap();
         // No answer waits for a question: «Ні», and the dialog after it is cancelled.
-        for _ in 0..200 {
-            app.poll_sysdlg(&ctx);
-            std::thread::sleep(std::time::Duration::from_millis(1));
-        }
-        assert!(!app.sysdlg_busy() && app.setfile.prompt.is_none());
+        answered(&mut app, "the dialogs did not end", |app| !app.sysdlg_busy());
+        assert!(app.setfile.prompt.is_none());
         let kept = std::fs::read(dir.path().join("rec.cff")).unwrap() == b"older" && std::fs::read(dir.path().join("rec.set")).unwrap() == before;
         assert_eq!(kept, formula, "{typed}");
         if formula {

@@ -360,7 +360,7 @@ mod tests {
         let lane = |v: f64, unit: &str| stats_value_text(v, unit, &en).unwrap();
         assert_eq!([lane(0.999_998, "A"), lane(0.999_999_8, "A"), lane(-0.999_999_8, "A")], [" 999.998 mA", " 1      A", "-1      A"]);
         assert_eq!([lane(999.999_6, "V"), lane(-999.999_6, "V"), lane(1000.0, "V"), lane(999.999, "V")], [" 1      kV", "-1      kV", " 1      kV", " 999.999 V"]);
-        assert_eq!([lane(9.999_999_9e-7, "A"), lane(9.999_999_9e8, "W")], [" 1      \u{b5}A", " 1      GW"]);
+        assert_eq!([lane(9.999_999_9e-7, "A"), lane(9.999_999_9e8, "W"), lane(9.999_999_9e14, "W")], [" 1      \u{b5}A", " 1      GW", " 1      PW"]);
         assert_eq!([lane(9.999_999_9e17, "W"), lane(3e18, "W"), lane(999.999_9, "nom")], [" 1000   PW", " 3000   PW", " 1000   nom"]);
         assert_eq!((readout_text(-0.999_999_8, "A", &en), readout_text(999.999_6, "V", &en)), ("-1       A".into(), " 1        kV".into()));
         assert_eq!([0.999_998, 0.317, 999.996, 999.99].map(|v| vector_value_text(v, "V", &en)), ["1.00 V", "317.00 mV", "1.00 kV", "999.99 V"]);

@@ -936,14 +936,17 @@ fn a_number_rounded_to_1000_has_the_next_prefix() {
     };
     let v = 0.999_999_8;
     assert_eq!((cells(&locus(v, 0.0, false), 2)[0].as_str(), cells(&locus(v, 0.0, false), 1)[0].as_str()), ("1.000 А", "1.000+j0.000 А"));
-    // Its columns are for six characters: 999.96 is 1000.0 in them.
+    // Its columns are for six characters: 999.9996 is 1000.0 in them.
     assert_eq!(cells(&locus(-v, 999.999_6, true), 2), ["1.000 кА", "-1.000 А"]);
     let paper = |l: &Locus, mode: u8| crate::diagram_ui::circle_cells(l, mode);
     assert_eq!((paper(&locus(v, 0.0, false), 2)[0].as_str(), paper(&locus(v, 0.0, false), 1)[0].as_str()), ("1.000 А", "1.000+j0.000 А"));
     assert_eq!(paper(&locus(-v, 999.999_6, true), 2), ["1.000 кА", "-1.000 А"]);
     let at = |upc: f64| PlaneView { z: 3.0, ox: 0, oy: 0, fit: Some(Fit { upc: [1.0, upc], mag: 3.0, sub: [0.0; 2] }), ..PlaneView::default() };
     let f = frame_of(vec2(600.0, 400.0), at(999.7), [false, true], [0.0, 2.0e4]);
-    assert_eq!(cell_value(&f, false).as_deref(), Some("1 кВт"));
+    assert_eq!((cell_value(&f, false).as_deref(), f.cell_text(false).as_str()), (Some("1 кВт"), " 1 кВт"));
+    // The printed circle's edges: half of the grid's cells away.
+    let f = frame_of(vec2(600.0, 400.0), at(999.96 / f64::from(f.sc.half_cells.0)), [false, true], [0.0, 2.0e4]);
+    assert_eq!(f.edge_texts(false).map(|t| t.1)[..2], [" 1 кВт", " -1 кВт"]);
     let f = frame_of(vec2(600.0, 400.0), at(999.7 / 5.0), [false, true], [0.0, 4.0e3]);
     let t = axis_texts(&f, false, measured);
     assert!(t.iter().any(|x| x.text == "P, кВт") && t.iter().any(|x| x.text == "1") && !t.iter().any(|x| x.text == "1000"), "{t:?}");
