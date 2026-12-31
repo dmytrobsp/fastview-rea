@@ -167,7 +167,7 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
-  value. What is no number is a missing sample, at 1991 a 0.
+  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit).
 - An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
   up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
