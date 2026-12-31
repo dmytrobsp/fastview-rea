@@ -621,6 +621,11 @@ fn inst_by_name<'a>(d: &'a Doc, name: &str) -> Option<(Series<'a>, Color32)> {
     Some((Box::new(move |k| c.samples.get(k).copied().unwrap_or(f64::NAN)), c.color))
 }
 
+/// Whether the record marks sample `k` of its channel `name` as missing: the value there is only what stands for one.
+fn missing_at(d: &Doc, name: &str, k: usize) -> bool {
+    d.osc.analog.iter().find(|c| c.id == name).is_some_and(|c| c.is_missing(k))
+}
+
 /// The colour of a channel, by name.
 pub(crate) fn chan_color(d: &Doc, name: &str) -> Option<Color32> {
     inst_by_name(d, name).map(|c| c.1)
@@ -798,8 +803,17 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
 
 /// The channels and pairs that the circle diagram draws.
 #[cfg(test)]
-pub(crate) fn loci_names(app: &App) -> Vec<String> {
-    plane_loci(app.shown(PaneId::CIRCLE).unwrap(), false, false).into_iter().map(|l| l.name).collect()
+pub(crate) fn loci_names(app: &App, p: PaneId) -> Vec<String> {
+    plane_loci(app.shown(p).unwrap(), false, false).into_iter().map(|l| l.name).collect()
+}
+
+/// Each channel and pair of the circle diagram: its values at the first visor, and the point of its path there if the path
+/// has one.
+#[cfg(test)]
+pub(crate) fn loci_at_visor(app: &App) -> Vec<([f64; 2], Option<[f64; 2]>)> {
+    let sh = app.shown(PaneId::CIRCLE).unwrap();
+    let at = circle_range(sh.d, false, sh.k).position(|k| k == sh.k.0);
+    plane_loci(sh, false, false).into_iter().map(|l| (l.c1, at.map(|i| l.pts[i]))).collect()
 }
 
 /// The loci of a plane as diagram `sh` shows the record.
@@ -838,7 +852,8 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
             // The scale by the canonical unit, "" in ADC mode (→ power).
             let canon = if d.chans[i].adc_counts { "" } else { ch.unit.trim() };
             let unit = fvb_core::units::Shown::file(canon, ch.per_second);
-            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &|k| ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]));
+            let at = |k| if ch.is_missing(k) { [f64::NAN; 2] } else { ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]) };
+            push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &at);
         }
     }
     for (j, c) in d.computed.iter().enumerate().filter(|(j, _)| sh.computed(*j) && d.has_angle(ChanKey::Computed(*j))) {
@@ -858,10 +873,11 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         push((c.name.clone(), c.name.clone()), fvb_core::units::Shown::computed(unit), c.color, power, true, &series);
     }
     // R/X pairs: instantaneous values (as the channel math reads them: 0 past
-    // the values or NaN, per coordinate), the Ω scale, the R channel's unit, no marks.
+    // the values or NaN, per coordinate), the Ω scale, the R channel's unit, no marks. No point where a sample is missing.
     for p in sh.rx_pairs().iter().filter(|p| p.on) {
         if let (Some((r, col)), Some((x, _))) = (inst_by_name(d, &p.a), inst_by_name(d, &p.b)) {
-            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| [inst(&r, k), inst(&x, k)]);
+            let missing = |k| missing_at(d, &p.a, k) || missing_at(d, &p.b, k);
+            push((p.legend_label(), p.menu_label()), shown_by_name(d, &p.a), col, false, false, &|k| if missing(k) { [f64::NAN; 2] } else { [inst(&r, k), inst(&x, k)] });
         }
     }
     out
@@ -2543,7 +2559,7 @@ impl VectorReading {
 /// The phasor of channel `name` at sample `k`.
 fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
     if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
-        if !d.has_angle(ChanKey::Analog(i)) {
+        if !d.has_angle(ChanKey::Analog(i)) || d.osc.analog[i].is_missing(k) {
             return None;
         }
         return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();

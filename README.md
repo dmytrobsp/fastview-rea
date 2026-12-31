@@ -16,7 +16,9 @@ sample drawn, value modes per channel (instantaneous, RMS, first harmonic), inve
 groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
 their readouts in the status bar, comments (a moment, a level line, an area), rectangle zoom, and added time axes that
 count from the record's start, the trigger or a visor. Ctrl+A selects the channels of a kind (analog or discrete),
-Ctrl+Shift+A those of the selected quantity. Records load on a worker thread, so the window never waits.
+Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left
+as they are, and duplicated, each copy shown in a way of its own; the record's own file is not changed by either. Records
+load on a worker thread, so the window never waits.
 
 **Diagrams** in docking panes beside the oscillogram: the circle (impedance) diagram with protection characteristics,
 impedance loci and R/X pairs; the differential diagram; the vector diagram; the frequency diagram, a chart per channel.
@@ -35,6 +37,9 @@ library can be loaded with **File → Characteristics library .fvb…**.
 **Analysis.** Quick analysis generates computed channels — symmetric and zero-sequence components, impedances,
 differential currents, formulas — in a complete formula language. Two records can be merged, synchronised by start
 time, by the fault component or by the pre-fault state, with resampling.
+
+**Saving.** Save writes only the settings beside the record (`.set`); Save as… writes a new oscillogram, with the computed,
+pasted and duplicated channels as channels of its own, and the settings that go with it.
 
 **Output.** Print and print preview of the oscillogram and the diagrams, Save as PDF, channels to CSV, the window as a
 PNG.

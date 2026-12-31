@@ -359,6 +359,11 @@ pub struct Merged {
 }
 
 impl Merged {
+    /// The record's own samples are worked out for a grid of a higher rate; else they stay as they are.
+    pub fn resampled(&self) -> bool {
+        self.put.is_none()
+    }
+
     /// The sample of the merged record for sample `k` of the record it was made from, whose times are `old`: the same one,
     /// or on a grid of a higher rate the nearest to its moment.
     pub fn place(&self, old: &[f64], k: usize) -> usize {

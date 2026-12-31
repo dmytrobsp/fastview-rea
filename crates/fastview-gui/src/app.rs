@@ -1417,7 +1417,7 @@ impl Doc {
     }
 
     /// Digital channels as the accessor reads them: inverted with the flag.
-    pub(crate) fn flag_digital(&mut self, copy: bool) {
+    fn flag_digital(&mut self, copy: bool) {
         if copy {
             self.flagged.digital.clone_from(&self.osc.digital);
         }

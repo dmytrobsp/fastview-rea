@@ -1310,7 +1310,7 @@ filter-save-cfg = Осцилограми COMTRADE (*.cfg)
 
 filter-save-cff = Осцилограми COMTRADE'13 (*.cff)
 
-filter-set = Налаштування осцилограми CASTOR (*.set)
+filter-set = Набір параметрів CASTOR (*.set)
 
 status-no-record-save = Немає осцилограми для збереження.
 

@@ -1461,6 +1461,8 @@ impl App {
     fn save_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool) -> Result<(), String> {
         let d = &self.docs[di];
         let new = d.new_record(complex);
+        #[cfg(test)]
+        let shown = as_shown::Shown::of(d, &new, complex);
         let same = new.as_before() && d.copies().is_empty() && d.record_in_place(target);
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         let record = (!same).then(|| new.record(d));
@@ -1491,6 +1493,10 @@ impl App {
             d.saved();
         }
         self.setfile.watched = None;
+        #[cfg(test)]
+        if !same {
+            shown.check(&self.docs[di], target);
+        }
         Ok(())
     }
 
@@ -2294,6 +2300,8 @@ pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
 #[cfg(test)]
+mod as_shown;
+#[cfg(test)]
 mod copies_tests;
 #[cfg(test)]
 pub(crate) use copies::MOST_VALUES;
@@ -2309,6 +2317,8 @@ mod new_record_tests;
 mod own_set_tests;
 #[cfg(test)]
 mod pasted_tests;
+#[cfg(test)]
+mod values_tests;
 #[cfg(test)]
 mod view_state_tests;
 

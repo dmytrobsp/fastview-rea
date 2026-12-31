@@ -178,6 +178,11 @@ impl AnalogChannel {
         crate::units::Shown::file(&self.unit, self.per_second)
     }
 
+    /// Whether the data file marks sample `k` as missing.
+    pub fn is_missing(&self, k: usize) -> bool {
+        self.missing.get(k) == Some(&true)
+    }
+
     /// One step of the data file in the samples' unit: `a` with the prefix of the file's unit.
     pub fn step(&self) -> f64 {
         self.unit_mult * self.a

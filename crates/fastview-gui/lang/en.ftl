@@ -1312,7 +1312,7 @@ filter-save-cfg = COMTRADE records (*.cfg)
 
 filter-save-cff = COMTRADE'13 records (*.cff)
 
-filter-set = CASTOR record settings (*.set)
+filter-set = CASTOR parameter set (*.set)
 
 status-no-record-save = No record to save.
 

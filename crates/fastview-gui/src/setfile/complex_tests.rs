@@ -147,7 +147,7 @@ fn a_channel_without_its_formula_has_no_angle() {
             assert_eq!(d.osc.analog[4].angle, Angle::Unknown, "{lost}");
             assert_eq!(lost, d.osc.analog[5].angle == Angle::Unknown, "the other one is found: {lost}");
             assert!(!d.has_angle(ChanKey::Analog(4)) && d.chans[4].on_circle);
-            let circle = crate::diagram_ui::loci_names(&file);
+            let circle = crate::diagram_ui::loci_names(&file, crate::app::PaneId::CIRCLE);
             assert!(!circle.iter().any(|n| n == "Z"), "{circle:?}");
             assert!(d.osc.analog[4].samples.iter().any(|v| *v != 0.0));
             // A copy of it neither.
@@ -224,6 +224,102 @@ fn two_channels_have_the_parts() {
             assert!(d.dif_pairs.is_empty(), "{tab}");
         }
         assert_eq!(app.docs[0].selection, [ChanKey::Analog(4)].into());
+    }
+}
+
+/// A second diagram of a type shows what it did, as the first does: the pair where the impedance was, on a vector diagram
+/// no arrow of a channel that has no phasor now, and the angles from the default one.
+#[test]
+fn the_parts_are_on_every_diagram() {
+    use crate::app::{Pane, PaneId};
+    use crate::diagram::ChanPair;
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into()), ("W".into(), "Mod:(Ua*2)".into())]).unwrap();
+        for kind in [Pane::Circle, Pane::Vector] {
+            app.panes.set(PaneId::first(kind), true);
+            app.dispatch(crate::app::Command::AddCopy(kind));
+        }
+        let (circle, vector) = ([PaneId::CIRCLE, PaneId { n: 1, ..PaneId::CIRCLE }], [PaneId::VECTOR, PaneId { n: 1, ..PaneId::VECTOR }]);
+        app.docs[0].computed[0].on_circle = true;
+        (app.docs[0].computed[1].on_vector, app.docs[0].chans[0].on_vector) = (true, true);
+        for (p, names) in [(circle[1], vec!["Z"]), (vector[1], vec!["W", "Ua"])] {
+            let c = app.choice_in(p, 0).unwrap();
+            c.on.extend(names.into_iter().map(|n| (n.to_string(), true)));
+        }
+        app.choice_in(circle[1], 0).unwrap().dif_pairs = vec![ChanPair { a: "Z".into(), b: "Ia".into(), on: true }];
+        for p in vector {
+            app.opts_mut(p).vec_angle_ref = Some("W".into());
+        }
+        app.track_settings();
+        saved(&mut app, dir.path(), complex);
+        app.track_settings();
+        let two = complex == ComplexAs::Two;
+        for p in circle {
+            let names = crate::diagram_ui::loci_names(&app, p);
+            assert_eq!(names, [if two { ChanPair { a: "Z R".into(), b: "Z X".into(), on: true }.legend_label() } else { "Z".into() }], "{p:?}");
+        }
+        for p in vector {
+            let r = app.vector_reading(p).unwrap();
+            let names: Vec<_> = r.phasors.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!((names, r.angle_ref.as_deref()), if two { (vec!["Ua"], None) } else { (vec!["Ua", "W"], Some("W")) }, "{p:?}");
+        }
+        // The modulus is the curve no more: no pair of the second diagram has other values for it.
+        assert_eq!(app.shown(circle[1]).unwrap().dif_pairs().len(), usize::from(!two));
+    }
+}
+
+/// A sample marked as missing has a value only to stand for one: an impedance has none in the first period, and neither
+/// the circle nor the vector diagram shows one there, whatever was made of it; nor for any channel of the record.
+#[test]
+fn a_missing_sample_is_on_no_diagram() {
+    use crate::app::PaneId;
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+        for p in [PaneId::CIRCLE, PaneId::VECTOR] {
+            app.panes.set(p, true);
+        }
+        let d = &mut app.docs[0];
+        (d.computed[0].on_circle, d.main_cursor, d.v_shown[0], d.v1_placed) = (true, 5, true, true);
+        let nothing = |app: &App, tag: &str| {
+            let loci = crate::diagram_ui::loci_at_visor(app);
+            assert!(loci.len() == 1 && loci[0].0.iter().all(|v| v.is_nan()), "{complex:?} {tag}: {loci:?}");
+        };
+        nothing(&app, "before");
+        let to = saved(&mut app, dir.path(), complex);
+        nothing(&app, "saved");
+        let mut file = again(&to);
+        file.panes.set(PaneId::CIRCLE, true);
+        file.docs[0].main_cursor = 5;
+        nothing(&file, "opened");
+
+        // One in the middle, of the impedance and then of a channel the record had.
+        let shows = |app: &mut App, k: usize| {
+            app.docs[0].main_cursor = k;
+            let (values, point) = crate::diagram_ui::loci_at_visor(app)[0];
+            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap() != [0.0; 2], "{complex:?} {k}");
+            values[0].is_finite()
+        };
+        if complex == ComplexAs::Two {
+            // (Of the reactance alone.)
+            let c = &mut file.docs[0].osc.analog[4];
+            c.missing.resize(c.samples.len(), false);
+            c.missing[50] = true;
+            assert_eq!([49, 50, 51].map(|k| shows(&mut file, k)), [true, false, true]);
+        }
+        app.panes.set(PaneId::VECTOR, true);
+        let d = &mut app.docs[0];
+        d.osc.analog[0].missing = (0..d.osc.time.len()).map(|k| k == 50).collect();
+        d.chans.iter_mut().for_each(|c| (c.on_vector, c.on_circle) = (false, false));
+        d.rx_pairs.clear();
+        (d.chans[0].on_vector, d.chans[0].on_circle) = (true, true);
+        for (k, shown) in [(49, true), (50, false), (51, true)] {
+            assert_eq!(shows(&mut app, k), shown, "{k}");
+            assert_eq!(app.vector_reading(PaneId::VECTOR).unwrap().phasors[0].z.norm() > 0.0, shown, "{k}");
+        }
     }
 }
 
@@ -368,8 +464,8 @@ fn an_angle_whose_source_was_deleted() {
     }
 }
 
-/// A merge gives the record other times: the curve of a channel with an angle is what the formula gives there, so the new
-/// record has the angle too, with formula channels made in the same save or without.
+/// A merge gives the record other times: a channel with an angle keeps the curve it was shown with, which is not quite what
+/// the formula gives there, and the new record has the angle too, with formula channels made in the same save or without.
 #[test]
 fn a_merged_records_angle_is_saved() {
     for formula in [false, true] {
