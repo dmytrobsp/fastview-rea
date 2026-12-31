@@ -1467,15 +1467,15 @@ impl App {
     /// [`App::save_doc_with`] of a document without pasted channels; `put_in`: they have just been put into it.
     fn save_new_record(&mut self, di: usize, target: &std::path::Path, how: SaveHow, put_in: bool) -> Result<(), String> {
         let old = self.docs[di].set_file_type(how.file, self.encoding);
-        let done = self.write_new_record(di, target, how.complex, put_in, old.as_ref().map(|o| o.data));
+        let done = self.write_new_record(di, target, how.complex, put_in, old.as_ref().map(|o| o.file));
         if let (Err(_), Some(old)) = (&done, old) {
             self.docs[di].put_file_type(old);
         }
         done
     }
 
-    /// `converted`: the document's record has the header of another file type now; the data-file type it had.
-    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: Option<comtrade::DataFormat>) -> Result<(), String> {
+    /// `converted`: the document's record has the header of another file type now; the one it had.
+    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: Option<comtrade::FileType>) -> Result<(), String> {
         let d = &self.docs[di];
         let mut new = d.new_record(complex);
         #[cfg(test)]

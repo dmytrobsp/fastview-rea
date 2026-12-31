@@ -325,6 +325,10 @@ fn the_window_moves_a_choice_that_is_not_there() {
     let path = source(dir.path(), file(2013, DataFormat::Float32), true, true);
     let mut app = new_app();
     open(&mut app, &path);
+    app.docs[0].chans[3].adc_counts = true;
+    app.docs[0].recompute_signals();
+    app.track_settings();
+    app.docs[0].set.modified = false;
     app.ask_save_as(0, |_, _, _| {});
     let w = app.setfile.window.as_mut().unwrap();
     assert_eq!((w.how.file, w.cff, w.notes()), (file(2013, DataFormat::Float32), true, vec![]));
@@ -339,7 +343,7 @@ fn the_window_moves_a_choice_that_is_not_there() {
     app.note_save_choice();
     let tr = |key: &str| crate::i18n::tr(key);
     let rounded = crate::i18n::tr_args("save-note-rounded", &[("count", 2.into()), ("part", "0.0003".into())]);
-    assert_eq!(app.setfile.window.as_ref().unwrap().notes(), [rounded, tr("save-note-missing"), tr("save-note-ratios"), tr("save-note-zone")]);
+    assert_eq!(app.setfile.window.as_ref().unwrap().notes(), [rounded, crate::i18n::tr_args("save-note-counts", &[("names", "Тиск".into())]), tr("save-note-missing"), tr("save-note-ratios"), tr("save-note-zone")]);
     // The window changed nothing of the document, nor does Esc.
     app.answer_save_window(&eframe::egui::Context::default(), false);
     let own = again(&path);
@@ -428,8 +432,8 @@ fn a_paste_and_a_merge_with_another_type() {
     }
 }
 
-/// A line of 90 kV with a load of 423 A and a fault of 6.1 kA in numbers of many digits, as a record of `t`.
-fn high_voltage(dir: &Path, t: FileType) -> PathBuf {
+/// A line of 90 kV with a load of `load` amperes and a fault of 6.1 kA in numbers of many digits, as a record of `t`.
+fn high_voltage(dir: &Path, t: FileType, load: f64) -> PathBuf {
     let marks = t.rev >= 1999;
     let end = if marks { ",1,1,S" } else { "" };
     let date = if marks { "25/03/2024" } else { "03/25/24" };
@@ -442,7 +446,7 @@ fn high_voltage(dir: &Path, t: FileType) -> PathBuf {
     let mut dat = Vec::new();
     for k in 0..600u32 {
         let wave = |amp: f64, deg: f64| amp * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * f64::from(k) / 20.0 + deg.to_radians()).sin();
-        let (u, i) = if k < 350 { (wave(90_000.0, 10.0), wave(423.0, -21.0)) } else { (wave(20_000.0, 10.0), wave(6100.0, -65.0)) };
+        let (u, i) = if k < 350 { (wave(90_000.0, 10.0), wave(load, -21.0)) } else { (wave(20_000.0, 10.0), wave(6100.0, -65.0)) };
         if t.data == DataFormat::Ascii {
             dat.extend(format!("{},{},{u:.4},{i:.4}\r\n", k + 1, k * 1000).into_bytes());
         } else {
@@ -468,7 +472,7 @@ fn an_angle_outlives_the_rounding_of_its_channels() {
                 let tag = format!("{formula} {from:?} to {to:?}");
                 let dir = tempfile::tempdir().unwrap();
                 let mut app = new_app();
-                open(&mut app, &high_voltage(dir.path(), from));
+                open(&mut app, &high_voltage(dir.path(), from, 423.0));
                 app.append_computed(&[("Z".into(), formula.into())]).unwrap();
                 let c = &app.docs[0].computed[0];
                 let k = fvb_core::units::normalize(&c.unit).mult;
@@ -497,4 +501,125 @@ fn an_angle_outlives_the_rounding_of_its_channels() {
         }
     }
     assert!(lost.is_empty(), "{} are lost:\n{}", lost.len(), lost.join("\n"));
+}
+
+/// Notes of the window for `how` chosen.
+fn notes(app: &mut App, how: SaveHow) -> Vec<String> {
+    app.ask_save_as(0, |_, _, _| {});
+    app.setfile.window.as_mut().unwrap().how = how;
+    app.note_save_choice();
+    let notes = app.setfile.window.as_ref().unwrap().notes();
+    app.answer_save_window(&eframe::egui::Context::default(), false);
+    notes
+}
+
+/// Where the angle cannot be kept the window says so, and only there: a load under a step of a
+/// BINARY file, beside a fault of thousands of amperes.
+#[test]
+fn the_window_says_that_an_angle_is_lost() {
+    let mut seen = [0, 0];
+    for load in [0.1, 1.0, 423.0] {
+        for formula in VECTORS {
+            for to in types().filter(|t| t.exists() && *t != file(2013, DataFormat::Float32)) {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = new_app();
+                open(&mut app, &high_voltage(dir.path(), file(2013, DataFormat::Float32), load));
+                app.append_computed(&[("Z".into(), formula.into())]).unwrap();
+                let how = SaveHow { file: to, complex: ComplexAs::One };
+                let said = notes(&mut app, how).contains(&crate::i18n::tr_args("save-note-no-angle", &[("names", "Z".into())]));
+                let new = dir.path().join("new.cfg");
+                save_as(&mut app, to, &new);
+                let lost = again(&new).docs[0].osc.analog[2].known_phasors().is_none();
+                assert_eq!(said, lost, "{formula} {load} A to {to:?}");
+                seen[usize::from(lost)] += 1;
+            }
+        }
+    }
+    assert!(seen[0] > 60 && seen[1] > 0, "{seen:?}");
+}
+
+/// The settings of the channels go along whatever the names are: some read as another code page when the record is opened, and
+/// their sections are found as they are then.
+#[test]
+fn settings_are_found_under_names_that_read_as_another_code_page() {
+    for names in [["3І0", "Іа/Ів", "Лі/Ї", "3Ї0"], ["Іа", "Ів", "Іс", "3І0"], ["Ua", "Ia", "Лі", "Тиск"]] {
+        for (from, utf8) in [(2013, true), (2013, false), (1999, false)] {
+            for to in [1991, 1999, 2013] {
+                let tag = format!("{names:?} {from} utf8 {utf8} to {to}");
+                let dir = tempfile::tempdir().unwrap();
+                let path = source(dir.path(), file(from, DataFormat::Int16), false, utf8);
+                let page = if utf8 { Encoding::Utf8 } else { Encoding::Cp1251 };
+                let mut text = comtrade::decode_bytes(&std::fs::read(&path).unwrap(), page).replace("Підстанція", "S").replace("Реєстратор", "D").replace("Вимикач", "Q").replace("ПЛ", "L").replace(",В,", ",V,");
+                for (i, (old, new)) in ["Ua", "Ia", "Лі", "Тиск"].into_iter().zip(names).enumerate() {
+                    text = text.replace(&format!("{},{old},", i + 1), &format!("{},{new},", i + 1));
+                }
+                std::fs::write(&path, comtrade::encode_text(&text, page)).unwrap();
+                let mut app = new_app();
+                open(&mut app, &path);
+                app.apply_codepage(0, page);
+                let shown: Vec<String> = app.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
+                let d = &mut app.docs[0];
+                (d.chans[0].invert, d.chans[1].adc_counts, d.chans[2].remove_dc, d.chans[3].invert) = (true, true, true, true);
+                d.recompute_signals();
+                let new = dir.path().join("new.cfg");
+                save_as(&mut app, file(to, DataFormat::Ascii), &new);
+                for (app, what) in [(&app, "tab"), (&again(&new), "opened")] {
+                    let d = &app.docs[0];
+                    let flags: Vec<_> = d.chans.iter().map(|c| (c.invert, c.adc_counts, c.remove_dc)).collect();
+                    assert_eq!(flags, [(true, false, false), (false, true, false), (false, false, true), (true, false, false)], "{tag}, {what}");
+                    let now: Vec<String> = d.osc.analog.iter().map(|c| c.id.clone()).collect();
+                    assert_eq!(now, shown, "{tag}, {what}");
+                }
+            }
+        }
+    }
+}
+
+/// A record without a station or a device is read back as it is, of every revision: the revision keeps its place in the first
+/// line, and the line is there.
+#[test]
+fn a_record_without_a_station_is_read_back() {
+    for (station, device) in [("", ""), ("S", ""), ("", "D")] {
+        for to in [1991, 1999, 2013] {
+            for from in [1991, 1999, 2013] {
+                let dir = tempfile::tempdir().unwrap();
+                let first = format!("{station},{device}");
+                let mut app = changed(dir.path(), file(from, DataFormat::Int16), &[("Підстанція,Реєстратор", if from == 1991 && first == "," { " ,x" } else { &first })]);
+                (app.docs[0].osc.station, app.docs[0].osc.device) = (station.into(), device.into());
+                save_as(&mut app, file(to, DataFormat::Ascii), &dir.path().join("new.cfg"));
+                for app in [&app, &again(&dir.path().join("new.cfg"))] {
+                    let o = &app.docs[0].osc;
+                    assert_eq!((o.station.as_str(), o.device.as_str(), o.file_type().rev), (station, device, to), "{first:?} {from} to {to}");
+                }
+            }
+        }
+    }
+}
+
+/// With a paste that waits the choices are judged by the times after the merge: one that gives the record a second rate, or
+/// takes it past what a file can count.
+#[test]
+fn a_waiting_paste_counts_in_the_choices() {
+    let offers = |app: &mut App| types().filter(|t| SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default()).offers(*t)).collect::<Vec<_>>();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(1991, DataFormat::Ascii), &[]);
+    // Stamps 20 s apart from the start on: less than 35 minutes, then the paste takes it past them.
+    let d = &mut app.docs[0];
+    d.osc.rate_segs = vec![(0.05, 100)];
+    d.osc.time.truncate(100);
+    d.osc.time.iter_mut().enumerate().for_each(|(k, t)| *t = k as f64 * 20.0);
+    d.osc.analog.iter_mut().for_each(|c| c.samples.truncate(100));
+    d.osc.digital.iter_mut().for_each(|c| c.samples.truncate(100));
+    d.osc.set_rate_r(0.0);
+    d.recompute_signals();
+    let before = offers(&mut app);
+    app.docs[0].selection = [crate::app::ChanKey::Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    app.docs[0].set_merge_offset(1000.0);
+    let waiting = offers(&mut app);
+    let pending = app.docs[0].pending.len();
+    app.merge_records();
+    assert_eq!(waiting, offers(&mut app), "as after the merge");
+    assert!(pending == 1 && waiting != before && !waiting.contains(&file(1991, DataFormat::Int16)), "{before:?} {waiting:?}");
 }

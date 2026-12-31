@@ -158,7 +158,7 @@ impl Doc {
         }
     }
 
-    fn file_keys(&self) -> Vec<String> {
+    pub(super) fn file_keys(&self) -> Vec<String> {
         (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect()
     }
 
@@ -375,8 +375,9 @@ fn formulas_of<'a>(t: &'a mut SetTree, keys: &'a [String], at: usize) -> impl It
 }
 
 /// The limit that a file before gave the channel ([`LIMIT`]).
-pub(super) fn limit_of(t: &mut SetTree, keys: &[String], at: usize) -> Option<f64> {
-    formulas_of(t, keys, at).find_map(|n| n.attrs.get(LIMIT)?.parse().ok())
+pub(super) fn limit_of(t: &SetTree, keys: &[String], at: usize) -> Option<f64> {
+    let formulas = groups_of(t).into_iter().flat_map(|g| g.children.into_iter().filter(|(name, _)| name.starts_with("Formula")));
+    formulas.filter(|(_, n)| place_of(n, keys) == Some(at)).find_map(|(_, n)| n.attrs.get(LIMIT)?.parse().ok())
 }
 
 /// The groups say themselves which of the channels `analog` have primary numbers, for a file that has no field for it.
@@ -443,9 +444,10 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool, rou
     off <= if merged { n / 4 } else { 0 }
 }
 
-/// Whether sample `k` of `c` says nothing of the formula of `w`: one is missing, or stands at the limit for a missing one.
+/// Whether sample `k` of `c` says nothing of the formula of `w`: one is missing, or stands for a missing one, the limit or 0.
 fn stands(c: &comtrade::AnalogChannel, w: &Worked, step: f64, k: usize) -> bool {
-    c.is_missing(k) || !w.values[k].is_finite() || c.samples[k].abs() >= w.limit - step
+    let x = c.samples[k].abs();
+    c.is_missing(k) || x >= w.limit - step || !w.values[k].is_finite() && x <= step
 }
 
 /// How far from its value a sample of `c` may be in a file of `format`. (A FLOAT32 file holds the whole numbers of a channel
@@ -463,7 +465,7 @@ fn distances(format: &str, c: &comtrade::AnalogChannel, w: &Worked) -> Vec<f64> 
     let mid = sizes.len() / 2;
     let middle = if sizes.is_empty() { 1.0 } else { *sizes.select_nth_unstable_by(mid, f64::total_cmp).1 };
     let one = |(k, (&x, &v)): (usize, (&f64, &f64))| {
-        if stands(c, w, step, k) { 0.0 } else { ((x - v).abs() - step - 1e-6 * x.abs()).max(0.0) / (x.abs() + middle) }
+        if stands(c, w, step, k) { 0.0 } else if !v.is_finite() { f64::INFINITY } else { ((x - v).abs() - step - 1e-6 * x.abs()).max(0.0) / (x.abs() + middle) }
     };
     c.samples.iter().zip(&w.values).enumerate().map(one).collect()
 }

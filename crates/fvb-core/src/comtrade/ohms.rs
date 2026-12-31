@@ -41,6 +41,10 @@ pub struct OhmLimit {
     pub ohms: f64,
     /// The smallest level that lasts and is given up: no noise, but a load beside a fault too small for the two.
     pub lasting: Option<f64>,
+    /// Larger values are given up for it.
+    pub cut: bool,
+    /// It stands for samples without a value, in a file that cannot mark them.
+    pub stands: bool,
 }
 
 /// The largest magnitude that a channel in ohms has in a file of `osc`'s data-file type; `None` when it can have all its
@@ -53,16 +57,22 @@ pub struct OhmLimit {
 pub fn ohm_limit(osc: &Oscillogram, levels: &[f64], peak: f64, whole: bool, period: usize) -> Option<OhmLimit> {
     let most = coarse_numbers(osc)?;
     let (low, lasting) = steady(levels, period.max(2)).or_else(|| percentiles(levels))?;
-    if step(peak, most) <= EXACT * low {
-        return None;
-    }
     let bearable = |level: &f64| step(LEAST * level, most) <= (COARSE.0 * low).max(COARSE.1);
     let high = lasting.iter().copied().filter(bearable).fold(low, f64::max);
     let wanted = (WANTED.0 * high).max(WANTED.1 * low).max(if whole { 0.0 } else { ALONE });
     let fine = (FINE.0 * low).max(FINE.1) / step(1.0, most);
     let ohms = two_digits(wanted.min(fine.max(LEAST * high))).max(FLOOR);
     let lasting = lasting.into_iter().filter(|l| *l > ohms).min_by(f64::total_cmp);
-    (ohms < peak).then_some(OhmLimit { ohms, lasting })
+    (step(peak, most) > EXACT * low && ohms < peak).then_some(OhmLimit { ohms, lasting, cut: true, stands: false })
+}
+
+/// What stands for a sample without a value in a file that cannot mark one, where nothing is cut: 3 times the largest lasting
+/// level, so that it is none of them, or half as much again where that would cost more than [`EXACT`]; no less than any value.
+fn far(osc: &Oscillogram, levels: &[f64], peak: f64, period: usize) -> f64 {
+    let Some((low, lasting)) = steady(levels, period.max(2)).or_else(|| percentiles(levels)) else { return FLOOR.max(peak) };
+    let high = lasting.into_iter().fold(low, f64::max);
+    let free = EXACT * low / step(1.0, coarse_numbers(osc).unwrap_or(f64::from(i32::MAX)));
+    two_digits((WANTED.0 * high).min(free).max(1.5 * high)).max(FLOOR).max(peak)
 }
 
 /// The numbers on a side of the data-file types that have few.
@@ -86,59 +96,68 @@ fn largest(v: impl Iterator<Item = f64>) -> f64 {
     v.filter(|x| x.is_finite()).fold(0.0, f64::max)
 }
 
-/// What stands in a file of `osc`'s revision for the values that are none: a missing sample; without a mark for one, a value
-/// that is as far as the largest there is (0 would be a fault), but at the start, where there has been no value yet.
-fn no_data<T>(osc: &Oscillogram, values: &mut [T], none: impl Fn(&T) -> bool, far: T, start: T)
-where
-    T: Copy,
-{
+/// The samples that have no value and need one, in a file that cannot mark them: all after the first value. (Before it there is
+/// 0, as for any channel.)
+fn unsaid(osc: &Oscillogram, none: impl Iterator<Item = bool>) -> Vec<usize> {
     if Rules::of(osc.rev_year).missing {
-        return;
+        return Vec::new();
     }
-    let first = values.iter().position(|v| !none(v)).unwrap_or(values.len());
-    for (k, v) in values.iter_mut().enumerate().filter(|(_, v)| none(v)) {
-        *v = if k < first { start } else { far };
-    }
+    none.enumerate().skip_while(|(_, none)| *none).filter(|(_, none)| *none).map(|(k, _)| k).collect()
 }
 
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
 /// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
-/// limit there is no data: no number, or the limit where the revision has no missing samples.
+/// limit there is no data: no number, or the limit where the revision has no missing samples. There the limit stands for a
+/// sample without a value too.
 ///
 /// `was`: the limit it has from a file before, where it has no values already.
 pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize, was: Option<f64>) -> (Vec<f64>, Option<OhmLimit>) {
     let mut out = values.to_vec();
     let levels: Vec<f64> = z.map_or_else(|| values.iter().map(|v| (v * k).abs()).collect(), |z| z.iter().map(|z| (z * k).norm()).collect());
     let peak = largest(values.iter().map(|v| (v * k).abs()).chain(levels.iter().copied()));
-    let limit = ohm_limit(osc, &levels, peak, z.is_some(), period).or(was.map(|ohms| OhmLimit { ohms, lasting: None }));
+    let marks = Rules::of(osc.rev_year).missing;
+    let none = unsaid(osc, values.iter().map(|v| !v.is_finite()));
+    let mut limit = ohm_limit(osc, &levels, peak, z.is_some(), period).or(was.map(|ohms| OhmLimit { ohms, lasting: None, cut: peak > ohms * (1.0 + 1e-6), stands: false }));
+    if !none.is_empty() {
+        let mut l = limit.unwrap_or_else(|| OhmLimit { ohms: far(osc, &levels, peak, period), lasting: None, cut: false, stands: true });
+        l.stands = true;
+        limit = Some(l);
+    }
     if let Some(OhmLimit { ohms: l, .. }) = limit {
-        let marks = Rules::of(osc.rev_year).missing;
+        // (A value at the limit it has from before may be a step or a bit over it.)
+        let over = if was.is_some() { l * (1.0 + 1e-6) } else { l };
         for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {
-            if marks && ((*v * k).abs() > l || levels.get(i).is_some_and(|z| *z > l)) {
+            if marks && ((*v * k).abs() > over || levels.get(i).is_some_and(|z| *z > over)) {
                 *v = f64::NAN;
             } else if !marks {
                 *v = v.clamp(-l / k, l / k);
             }
         }
+        none.into_iter().for_each(|i| out[i] = l / k);
     }
-    no_data(osc, &mut out, |v| !v.is_finite(), limit.map_or(peak, |l| l.ohms) / k, 0.0);
     (out, limit)
 }
 
 /// [`ohm_curve`] of an impedance written as its two parts: at a sample beyond the limit neither has data, or without missing
-/// samples the two are those of the limit at its angle.
+/// samples the two are those of the limit at its angle; for a sample without a value both are at the limit.
 pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
     let mut out = z.to_vec();
     let levels: Vec<f64> = z.iter().map(|z| (z * k).norm()).collect();
     let peak = largest(levels.iter().copied());
-    let limit = ohm_limit(osc, &levels, peak, true, period);
+    let marks = Rules::of(osc.rev_year).missing;
+    let none = unsaid(osc, z.iter().map(|z| !z.is_finite()));
+    let mut limit = ohm_limit(osc, &levels, peak, true, period);
+    if !none.is_empty() {
+        let mut l = limit.unwrap_or_else(|| OhmLimit { ohms: far(osc, &levels, peak, period), lasting: None, cut: false, stands: true });
+        l.stands = true;
+        limit = Some(l);
+    }
     if let Some(OhmLimit { ohms: l, .. }) = limit {
-        let marks = Rules::of(osc.rev_year).missing;
         for (z, level) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
             *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { *z * (l / level) };
         }
+        none.into_iter().for_each(|i| out[i] = Complex64::new(l / k, l / k));
     }
-    no_data(osc, &mut out, |z| !z.is_finite(), Complex64::new(limit.map_or(peak, |l| l.ohms) / k, 0.0), Complex64::default());
     (out, limit)
 }
 
@@ -256,8 +275,8 @@ mod tests {
         assert_eq!(limit("BINARY", &noise(300)), None);
         // A load that has to be given up is told of.
         let levels = with(&[(5000.0, 200), (1.0, 60)]);
-        assert_eq!(ohm_limit(&osc("BINARY"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 300.0, lasting: Some(5000.0) }));
-        assert_eq!(ohm_limit(&osc("ASCII"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 6000.0, lasting: None }));
+        assert_eq!(ohm_limit(&osc("BINARY"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 300.0, lasting: Some(5000.0), cut: true, stands: false }));
+        assert_eq!(ohm_limit(&osc("ASCII"), &levels, 5e5, true, 20), Some(OhmLimit { ohms: 6000.0, lasting: None, cut: true, stands: false }));
         // The part alone of a fault of 1 Ohm that is mostly the other one.
         let part = with(&[(20.0, 200), (0.01, 60)]);
         assert_eq!(ohm_limit(&osc("BINARY"), &part, 5e5, false, 20).map(|l| l.ohms), Some(290.0));

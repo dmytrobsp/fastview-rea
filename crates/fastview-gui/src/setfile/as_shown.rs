@@ -93,25 +93,36 @@ fn holds(d: &Doc, c: &AnalogChannel, from: fvb_core::comtrade::DataFormat) -> bo
 }
 
 impl Shown {
-    /// `converted`: `d` has the header of another file type than the record had (its data-file type), `new` is made for it.
-    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs, converted: Option<fvb_core::comtrade::DataFormat>) -> Shown {
+    /// `converted`: `d` has the header of another file type than the record had (that one), `new` is made for it.
+    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs, converted: Option<fvb_core::comtrade::FileType>) -> Shown {
         let marks = d.osc.file_type().rev > 1991;
         let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
         let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| {
                 let ohm = c.unit == "Ohm" && !c.per_second;
                 let unmarked = !marks && c.missing.contains(&true);
-                let kept = if let Some(from) = converted { holds(d, c, from) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
+                let stood = converted.filter(|from| ohm && marks && from.rev < 1999).and_then(|_| super::complex::limit_of(&d.set.tree, &d.file_keys(), at));
+                let kept = if let Some(from) = converted { holds(d, c, from.data) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
                 Was {
                     name: c.id.clone(),
                     computed: false,
                     at,
-                    // (Without a mark a sample that is missing is the one before it.)
-                    values: if unmarked && !ohm { c.samples.clone() } else { whole(c) },
+                    // (Without a mark a sample that is missing is the one before it; what stood for one in such a file is
+                    // none again.)
+                    values: match stood {
+                        Some(l) => c.samples.iter().map(|v| if v.abs() >= l - c.step().abs() { f64::NAN } else { *v }).collect(),
+                        None if unmarked && !ohm => c.samples.clone(),
+                        None => whole(c),
+                    },
                     scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
                     ohms: (ohm && (d.chans[at].foreign || converted.is_some() && !kept)).then(|| {
                         let values: Vec<f64> = whole(c);
-                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, c.known_phasors(), 1.0, d.period_of(at), None).1;
-                        let levels = c.known_phasors().map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());
+                        let pair = d.other_part(at).filter(|_| converted.is_some()).map(|(j, _)| {
+                            let z = values.iter().zip(whole(&d.osc.analog[j])).map(|(a, b): (&f64, f64)| num_complex::Complex64::new(*a, b));
+                            z.map(|z| if z.is_finite() { z } else { num_complex::Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()
+                        });
+                        let z = pair.as_deref().or(c.known_phasors());
+                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, z, 1.0, d.period_of(at), None).1.filter(|l| l.cut);
+                        let levels = z.map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());
                         Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part: false, foreign: true, period: d.period_of(at) }
                     }),
                 }
@@ -123,7 +134,7 @@ impl Shown {
             let ChanKey::Analog(at) = new.key(ChanKey::Computed(j)) else { continue };
             let k = units::normalize(c.unit.trim()).mult;
             let part = two.contains(&j);
-            let limit = if part { d.kept_parts(j).1 } else { d.kept_curve(j, complex_ones.contains(&j)).1 };
+            let limit = if part { d.kept_parts(j).1 } else { d.kept_curve(j, complex_ones.contains(&j)).1 }.filter(|l| l.cut);
             let levels: Vec<f64> = match c.raw_phasors.as_ref().filter(|_| complex_ones.contains(&j)) {
                 Some(z) => z.iter().map(|z| z.norm() * k).collect(),
                 None => c.raw.iter().map(|v| (v * k).abs()).collect(),
@@ -180,7 +191,10 @@ impl Shown {
                     }
                     let v = ohms.map_or(v, |o| o.instead(k, v));
                     if !v.is_finite() {
-                        if w.ohms.is_some() && !marks && w.values[..k].iter().any(|v| v.is_finite()) {
+                        if let Some(o) = w.ohms.as_ref().filter(|_| !marks && w.values[..k].iter().any(|v| v.is_finite())) {
+                            // What stands for it is no less than any value there is.
+                            let most = w.values.iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs())).min(o.limit);
+                            assert!(x.abs() >= most - c.step().abs(), "{} in {what} at {k}: {x} for none, among values up to {most}", w.name);
                             continue;
                         }
                         assert!(missing || x == 0.0, "{} in {what} at {k}: {x} for none", w.name);
@@ -195,7 +209,9 @@ impl Shown {
                             continue;
                         }
                         if !self.added[k] {
-                            assert!(!missing && x == v, "{} in {what} at {k}: {x} for {v}", w.name);
+                            // (But for the last bits of a sum with an offset.)
+                            let same = (x - v).abs() <= 1e-13 * (v.abs() + c.offset().abs());
+                            assert!(!missing && same, "{} in {what} at {k}: {x} for {v}", w.name);
                             continue;
                         }
                     }

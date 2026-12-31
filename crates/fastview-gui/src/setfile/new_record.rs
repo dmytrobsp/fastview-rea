@@ -7,7 +7,7 @@ use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
 use crate::oscgeom::Window;
-use fvb_core::comtrade::{self, AnalogChannel, Angle, DataFormat, Encoding, FileType, OhmLimit};
+use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding, FileType, OhmLimit};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
@@ -68,9 +68,9 @@ impl NewRecord {
     /// not `d`'s after a merge: whose values the file has a step apart, or whose complex value the settings' formulas give
     /// at the new times.
     ///
-    /// `converted`: the data-file type the record has been of, when the file is of another one or another revision. Then a
+    /// `converted`: the type the record has been of, when the file is of another one or another revision. Then a
     /// channel keeps its scale while the file can have its numbers, and gets one made for it else.
-    pub fn record(&mut self, d: &Doc, converted: Option<DataFormat>) -> (Oscillogram, Vec<usize>) {
+    pub fn record(&mut self, d: &Doc, converted: Option<FileType>) -> (Oscillogram, Vec<usize>) {
         let mut osc = d.osc.clone();
         osc.extra_freq.clear();
         osc.analog.extend(self.made.iter().cloned());
@@ -84,20 +84,16 @@ impl NewRecord {
         // resampled gets another scale when its own has no number for a value of it. A channel whose samples stayed keeps the
         // scale and the numbers it has in its file: the time added to it has the nearest value to 0 that these can say.
         if d.rec_diff.any() || converted.is_some() {
-            let marks = d.osc.file_type().rev >= 1999;
             for i in 0..d.osc.analog.len() {
-                // (What an impedance lacks may not read as the value before it.)
-                let unmarked = !marks && osc.analog[i].missing.contains(&true) && is_ohm(osc.analog[i].file_unit());
-                if converted.is_some_and(|from| unmarked || !osc.keeps_numbers(i, from)) {
-                    let was = complex::limit_of(&mut self.tree, &self.set_keys, i);
-                    if let Some(l) = rescale(&mut osc, i, true, was) {
+                if let Some(from) = converted {
+                    if let Some(l) = d.put_into_type(&mut osc, i, i, from) {
                         complex::set_limit(&mut self.tree, &self.set_keys, i, l.ohms);
                     }
                 }
                 let mut read = comtrade::as_written(&osc, &osc.analog[i]);
                 let foreign = d.chans[i].foreign;
                 if converted.is_none() && ((d.rec_diff.resampled || foreign) && is_cut(&osc.analog[i], &read) || foreign && is_coarse(&osc, &osc.analog[i])) {
-                    rescale(&mut osc, i, foreign, None);
+                    rescale(&mut osc, i, foreign.then_some(Known::default()));
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }
                 if read != osc.analog[i].samples {
@@ -163,15 +159,25 @@ fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
     c.samples.iter().zip(read).enumerate().any(far)
 }
 
-/// Gives channel `i` of `osc` the scale of a channel made with its values. `limited`: an impedance that has not been cut for a file
-/// like this one; `was`: the limit it has from another one. Returns the limit it has now.
-fn rescale(osc: &mut Oscillogram, i: usize, limited: bool, was: Option<f64>) -> Option<OhmLimit> {
+/// What is known of an impedance that goes into another file: its complex value, and the limit it has from the file before.
+#[derive(Default)]
+struct Known {
+    z: Option<Vec<Complex64>>,
+    limit: Option<f64>,
+}
+
+/// Gives channel `i` of `osc` the scale of a channel made with its values; `known`: an impedance that has not been cut for a
+/// file like this one is, and its limit returned.
+fn rescale(osc: &mut Oscillogram, i: usize, known: Option<Known>) -> Option<OhmLimit> {
     let c = &osc.analog[i];
     let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
     // (Without a mark a missing sample is the one before it; an impedance has its own way.)
     let held = osc.file_type().rev < 1999 && !is_ohm(&unit);
     let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) && !held { f64::NAN } else { *v }).collect();
-    let (values, limit) = if limited && is_ohm(&unit) { comtrade::ohm_curve(osc, &values, c.known_phasors(), 1.0, osc.period_of(c.own_rate), was) } else { (values, None) };
+    let (values, limit) = match known.filter(|_| is_ohm(&unit)) {
+        Some(known) => comtrade::ohm_curve(osc, &values, known.z.as_deref().or(c.known_phasors()), 1.0, osc.period_of(c.own_rate), known.limit),
+        None => (values, None),
+    };
     let (made, _) = comtrade::made_channel(osc, &c.id, &unit, &values);
     let c = &mut osc.analog[i];
     (c.a, c.b, c.unit_mult, c.raw_unit, c.decimals) = (made.a, made.b, made.unit_mult, made.raw_unit, false);
@@ -196,9 +202,14 @@ fn is_made(c: &crate::app::Computed) -> bool {
     c.formula != PENDING
 }
 
-/// The name bytes of a file read back, as a settings key.
-fn section_key(name: &str, names: Encoding) -> String {
-    comtrade::decode_bytes(&comtrade::encode_text(name, names), Encoding::Cp1251)
+/// The section keys of the channels, `texts` being the station, the recorder and their names in the file: what an open makes of
+/// the names in the code page `names`, the program reading them in `read` ([`Doc::init_record_text`], [`Doc::file_key`]).
+fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> {
+    let read = if names == Encoding::Utf8 { names } else { read };
+    let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
+    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.concat()) } else { read };
+    let key = |b: &Vec<u8>| comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess), Encoding::Cp1251);
+    bytes.iter().skip(2).map(key).collect()
 }
 
 /// The sections of `t` under the keys `keys` (the old one, the new one, whether it was a formula channel's), all at once.
@@ -249,7 +260,7 @@ impl crate::app::Computed {
 
 /// A document's record as it was before [`Doc::set_file_type`].
 pub(super) struct OldType {
-    pub data: DataFormat,
+    pub file: FileType,
     header: comtrade::OldHeader,
     pages: (Encoding, Encoding, Option<i32>),
 }
@@ -263,7 +274,7 @@ impl Doc {
         if from == to {
             return None;
         }
-        let old = OldType { data: from.data, header: self.osc.set_file_type(to), pages: (self.codepage, self.read_enc, self.cp_raw) };
+        let old = OldType { file: from, header: self.osc.set_file_type(to), pages: (self.codepage, self.read_enc, self.cp_raw) };
         if from.rev < 2013 && to.rev >= 2013 && self.osc.looks_utf8(self.codepage) {
             (self.codepage, self.cp_raw, self.osc.text_enc) = (Encoding::Utf8, None, Some(Encoding::Utf8));
         }
@@ -285,6 +296,59 @@ impl Doc {
     pub(super) fn is_new_record(&self) -> bool {
         let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
         self.unlike_file().any() || !self.copies().is_empty() || self.computed.iter().any(is_made) || keys.into_iter().any(|k| self.original_name(k).is_some())
+    }
+
+    /// The channel that the record's impedance `i` is an R / X pair with: by the pairs of the circle diagram, or by the names
+    /// that a save as two channels gives. With whether `i` is the R.
+    pub(super) fn other_part(&self, i: usize) -> Option<(usize, bool)> {
+        let at = |name: &str| self.osc.analog.iter().position(|c| c.id == name && is_ohm(c.file_unit())).filter(|&j| j != i);
+        let name = self.osc.analog[i].id.as_str();
+        let paired = self.rx_pairs.iter().find_map(|p| if p.a == name { Some((at(&p.b)?, true)) } else if p.b == name { Some((at(&p.a)?, false)) } else { None });
+        let named = |mine: &str, other: &str| at(&(name.strip_suffix(mine)?.to_string() + other));
+        paired.or_else(|| Some((named(" R", " X")?, true))).or_else(|| Some((named(" X", " R")?, false)))
+    }
+
+    /// Puts the record's channel `i`, which is channel `at` of `osc`, into the file type `osc` has now, `from` that of the
+    /// record before: it keeps its scale while the file can have its numbers. What an impedance lacks does not read as the
+    /// value before it where the file cannot mark it, and what stood for it in such a file is no value again in another one.
+    /// Returns the limit of an impedance that has one there.
+    pub(super) fn put_into_type(&self, osc: &mut Oscillogram, i: usize, at: usize, from: FileType) -> Option<OhmLimit> {
+        let own = &self.osc.analog[i];
+        if !is_ohm(own.file_unit()) {
+            if !osc.keeps_numbers(at, from.data) {
+                rescale(osc, at, None);
+            }
+            return None;
+        }
+        let marks = osc.file_type().rev >= 1999;
+        let limit = complex::limit_of(&self.set.tree, &self.file_keys(), i);
+        let c = &mut osc.analog[at];
+        let mut stood = None;
+        if let Some(l) = limit.filter(|_| marks && from.rev < 1999) {
+            let step = c.step().abs();
+            let far: Vec<usize> = (0..c.samples.len()).filter(|&k| c.samples[k].abs() >= l - step).collect();
+            if !far.is_empty() {
+                c.missing.resize(c.samples.len(), false);
+                far.into_iter().for_each(|k| c.missing[k] = true);
+                stood = Some(OhmLimit { ohms: l, lasting: None, cut: false, stands: true });
+            }
+        }
+        // Of a pair both lack a value where one does, and the magnitude counts.
+        let z = self.other_part(i).map(|(j, first)| {
+            let value = |i: usize, k: usize| Some(&self.osc.analog[i]).filter(|c| !c.is_missing(k)).and_then(|c| c.samples.get(k)).copied().unwrap_or(f64::NAN);
+            let one = |k: usize| if first { Complex64::new(value(i, k), value(j, k)) } else { Complex64::new(value(j, k), value(i, k)) };
+            (0..own.samples.len()).map(one).map(|z| if z.is_finite() { z } else { Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()
+        });
+        if let Some(z) = z.as_ref().filter(|z| z.iter().any(|z| z.is_nan())) {
+            c.missing.resize(c.samples.len(), false);
+            c.missing.iter_mut().zip(z).for_each(|(m, z)| *m |= z.is_nan());
+        }
+        let unmarked = !marks && c.missing.contains(&true);
+        if unmarked || !osc.keeps_numbers(at, from.data) {
+            let now = rescale(osc, at, Some(Known { z, limit }));
+            return now.map(|l| OhmLimit { stands: l.stands || stood.is_some(), ..l }).or(stood);
+        }
+        stood
     }
 
     /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
@@ -315,48 +379,70 @@ impl Doc {
         Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
     }
 
-    /// What the window of Save As says of the impedances that lose values in a file of the record's type
-    /// ([`comtrade::ohm_curve`]): the limit and the channels, each limit by itself where they differ. Empty when nothing is
-    /// cut. `complex`: [`Doc::complex_formulas`], `converted`: the data-file type of the
-    /// record when it has been of another type.
-    pub(super) fn cut_ohms(&self, complex: &[usize], how: ComplexAs, converted: Option<DataFormat>) -> String {
+    /// The channels whose angle is lost in a file of the record's type, `from` being the one it has been of, by name.
+    pub(super) fn angles_lost(&self, how: ComplexAs, from: FileType) -> String {
+        let mut new = self.new_record(how);
+        let _ = new.record(self, Some(from));
+        complex::some_of(new.lost.iter().map(|&i| new.names[i].clone()))
+    }
+
+    /// The impedances that a file of the record's type cuts or lets stand for samples without a value
+    /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`], `converted`: the type the record has been of
+    /// when that was another one.
+    pub(super) fn ohm_limits(&self, complex: &[usize], how: ComplexAs, converted: Option<FileType>) -> Vec<(String, OhmLimit)> {
         let limit = |j: usize| if how == ComplexAs::Two && complex.contains(&j) { self.kept_parts(j).1 } else { self.kept_curve(j, complex.contains(&j)).1 };
         let computed = (0..self.computed.len()).filter(|&j| is_made(&self.computed[j])).filter_map(|j| Some((self.computed[j].name.clone(), limit(j)?)));
         let orphans: Vec<usize> = if how == ComplexAs::Two { self.orphans() } else { Vec::new() };
         let orphans = orphans.into_iter().filter_map(|i| Some((self.osc.analog[i].id.clone(), self.kept_orphan(i)?.1?)));
-        // Pasted ones: put into the record already, and still to be.
-        let pasted = |c: &AnalogChannel, rate: f64| {
-            let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
-            let limit = comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.osc.period_of(rate), None).1;
-            limit.filter(|_| c.unit == "Ohm" && !c.per_second && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c)))
-        };
-        let merged = (0..self.osc.analog.len()).filter(|&i| self.chans[i].foreign && converted.is_none()).filter_map(|i| Some((self.osc.analog[i].id.clone(), pasted(&self.osc.analog[i], self.osc.analog[i].own_rate)?)));
-        // The record's own ones that get another scale.
-        let own = converted.into_iter().flat_map(|from| (0..self.osc.analog.len()).map(move |i| (i, from))).filter_map(|(i, from)| {
-            let mut osc = self.osc.header();
-            osc.time.clone_from(&self.osc.time);
-            osc.analog = vec![self.osc.analog[i].clone()];
-            let limit = if is_ohm(self.osc.analog[i].file_unit()) && !osc.keeps_numbers(0, from) { rescale(&mut osc, 0, true, None) } else { None };
-            Some((self.osc.analog[i].id.clone(), limit?))
+        let own = (0..self.osc.analog.len()).filter(|&i| is_ohm(self.osc.analog[i].file_unit())).filter_map(|i| {
+            let c = &self.osc.analog[i];
+            let limit = match converted {
+                Some(from) => {
+                    let mut osc = self.osc.header();
+                    osc.time.clone_from(&self.osc.time);
+                    osc.analog = vec![c.clone()];
+                    self.put_into_type(&mut osc, i, 0, from)
+                }
+                // One that has been pasted.
+                None => {
+                    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+                    let anew = self.chans[i].foreign && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c));
+                    anew.then(|| comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.period_of(i), None).1).flatten()
+                }
+            };
+            Some((c.id.clone(), limit?))
         });
-        let pending = self.pending.iter().filter_map(|p| {
-            let lane = self.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane)?;
-            Some((lane.name.clone(), pasted(p.pasted.channel.as_ref().ok()?, p.pasted.rate)?))
-        });
-        let all: Vec<(String, OhmLimit)> = computed.chain(orphans).chain(merged).chain(own).chain(pending).collect();
-        let Some(&(_, OhmLimit { ohms: first, .. })) = all.first() else { return String::new() };
+        computed.chain(orphans).chain(own).collect()
+    }
+
+    /// What the window of Save As says of the impedances `all` ([`Doc::ohm_limits`]), a line each: the limit and the channels
+    /// that are cut, each limit by itself where they differ; what stands for samples without a value, or stood for them.
+    pub(super) fn ohm_notes(&self, all: &[(String, OhmLimit)]) -> Vec<String> {
+        use crate::i18n::tr_args;
         let ohms = crate::merge_ui::merge_number;
-        let marks = if self.osc.rev_year >= 1999 { "yes" } else { "no" };
-        // A level that lasts is no noise.
-        let lasting = all.iter().filter_map(|(_, l)| l.lasting).min_by(f64::total_cmp);
-        let lasting = lasting.map(|l| format!(" {}", crate::i18n::tr_args("save-note-ohms-lasting", &[("ohms", ohms(format!("{l:.1e}").parse().unwrap_or(l)).into())]))).unwrap_or_default();
+        let marks = self.osc.rev_year >= 1999;
+        let marked = if marks { "yes" } else { "no" };
         let format = self.osc.file_type().data.name();
-        if all.iter().all(|(_, l)| l.ohms == first) {
-            let names = complex::some_of(all.into_iter().map(|(n, _)| n));
-            return crate::i18n::tr_args("save-note-ohms", &[("limit", ohms(first).into()), ("names", names.into()), ("marks", marks.into()), ("format", format.into())]) + &lasting;
+        let limits = |of: &[&(String, OhmLimit)]| complex::some_of(of.iter().map(|(n, l)| tr_args("save-note-ohms-limit", &[("name", n.as_str().into()), ("limit", ohms(l.ohms).into())])));
+        let mut out = Vec::new();
+        let cut: Vec<_> = all.iter().filter(|(_, l)| l.cut).collect();
+        if let Some(first) = cut.first().map(|c| c.1.ohms) {
+            // A level that lasts is no noise.
+            let lasting = cut.iter().filter_map(|(_, l)| l.lasting).min_by(f64::total_cmp);
+            let lasting = lasting.map(|l| format!(" {}", tr_args("save-note-ohms-lasting", &[("ohms", ohms(format!("{l:.1e}").parse().unwrap_or(l)).into())]))).unwrap_or_default();
+            let text = if cut.iter().all(|(_, l)| l.ohms == first) {
+                let names = complex::some_of(cut.iter().map(|(n, _)| n.clone()));
+                tr_args("save-note-ohms", &[("limit", ohms(first).into()), ("names", names.into()), ("marks", marked.into()), ("format", format.into())])
+            } else {
+                tr_args("save-note-ohms-each", &[("limits", limits(&cut).into()), ("marks", marked.into()), ("format", format.into())])
+            };
+            out.push(text + &lasting);
         }
-        let limits = complex::some_of(all.into_iter().map(|(n, l)| crate::i18n::tr_args("save-note-ohms-limit", &[("name", n.into()), ("limit", ohms(l.ohms).into())])));
-        crate::i18n::tr_args("save-note-ohms-each", &[("limits", limits.into()), ("marks", marks.into()), ("format", format.into())]) + &lasting
+        let stands: Vec<_> = all.iter().filter(|(_, l)| l.stands).collect();
+        if !stands.is_empty() {
+            out.push(tr_args("save-note-ohms-stand", &[("limits", limits(&stands).into()), ("marks", marked.into())]));
+        }
+        out
     }
 
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
@@ -506,7 +592,8 @@ impl Doc {
         in_file.extend(digital_files);
 
         // The keys of the settings' sections.
-        let set_keys: Vec<String> = in_file.iter().map(|n| section_key(n, cp)).collect();
+        let texts: Vec<&str> = [&self.osc.station, &self.osc.device].into_iter().chain(&in_file).map(String::as_str).collect();
+        let set_keys = section_keys(&texts, cp, self.read_enc);
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         for i in 0..na + self.osc.digital.len() {
             let new = &set_keys[if i < na { i } else { i + made.len() }];

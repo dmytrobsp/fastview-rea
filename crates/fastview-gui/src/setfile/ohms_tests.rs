@@ -152,7 +152,9 @@ fn a_fault_before_a_dead_line_is_in_the_file() {
             if !coarse && z.is_finite() {
                 assert!((now.unwrap() - z).abs() <= 1e-6 * z, "{tag}: {now:?} for {z} at {k}");
             } else if tag.contains("1991") {
-                assert!((299.0..=301.0).contains(&now.unwrap()) || !coarse, "{tag}: {now:?} for {z} at {k}");
+                // (For a sample without a value both parts are at the limit.)
+                let most = if z.is_finite() || complex == ComplexAs::One { 301.0 } else { 426.0 };
+                assert!((299.0..=most).contains(&now.unwrap()) || !coarse, "{tag}: {now:?} for {z} at {k}");
             } else {
                 assert_eq!(now, None, "{tag}: {z} at {k}");
             }
@@ -359,6 +361,54 @@ fn a_whole_impedance_goes_into_every_type() {
     }
 }
 
+/// What has no value in a file that can mark it is no value a 1991 file could be taken at: an impedance no load has, of both
+/// parts; back from there it is none again. The window says both.
+#[test]
+fn no_data_does_not_become_a_load() {
+    let s = switched_off();
+    let binary = |rev: i32| FileType { rev, data: DataFormat::Int16 };
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        for data in [DataFormat::Int16, DataFormat::Ascii] {
+            let tag = format!("{complex:?} {data:?}");
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = line(dir.path(), "BINARY", 1999, &s);
+            with_z(&mut app, "Mod:(U/I)[Ohm]");
+            let (first, old, back) = (dir.path().join("first.cfg"), dir.path().join("old.cfg"), dir.path().join("back.cfg"));
+            app.save_doc_as(0, &first, complex).unwrap();
+            let mut app = again(&first);
+            let dead = within(&s, 2);
+            assert_eq!(magnitude(&app.docs[0], complex, dead), None, "{tag}");
+            let stand = |app: &mut App, file: FileType| {
+                app.ask_save_as(0, |_, _, _| {});
+                app.setfile.window.as_mut().unwrap().how.file = file;
+                app.note_save_choice();
+                let notes = app.setfile.window.as_ref().unwrap().notes().join("\n");
+                app.answer_save_window(&eframe::egui::Context::default(), false);
+                notes
+            };
+            let to = FileType { rev: 1991, data };
+            let said = stand(&mut app, to);
+            let (shown, least) = if complex == ComplexAs::One { ("Z — 300", 299.0) } else { ("Z R — 100 Ом, Z X — 100", 141.0) };
+            assert!(said.contains("1991") && said.contains(shown), "{tag}: {said}");
+            app.save_doc_with(0, &old, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
+            let mut app = again(&old);
+            for (k, was) in [(within(&s, 0), 20.0), (within(&s, 1), 1.0)] {
+                assert!((magnitude(&app.docs[0], complex, k).unwrap() - was).abs() < 0.02 * was, "{tag}");
+            }
+            for k in 16 * PERIOD..30 * PERIOD {
+                assert!(magnitude(&app.docs[0], complex, k).unwrap() >= least, "{tag} at {k}: {:?}", magnitude(&app.docs[0], complex, k));
+            }
+            if complex == ComplexAs::One {
+                for file in [binary(1999), FileType { rev: 2013, data: DataFormat::Float32 }] {
+                    assert!(stand(&mut app, file).contains(" — 300"), "{tag}: back");
+                }
+                app.save_doc_with(0, &back, SaveHow { file: binary(1999), complex }).unwrap();
+                assert_eq!(magnitude(&again(&back).docs[0], complex, dead), None, "{tag}: back");
+            }
+        }
+    }
+}
+
 /// What the window of a Save As starts with and says: the record's own type, or FLOAT32 when impedances do not fit into it.
 #[test]
 fn the_window_says_what_is_cut() {
@@ -386,7 +436,8 @@ fn the_window_says_what_is_cut() {
     let (first, notes, cut) = shown("BINARY", 1999, &s, &[z], false);
     assert_eq!((first, cut), (float, vec![one("BINARY", "yes")]));
     assert_eq!(notes, [of("save-note-beforehand", &[("format", "BINARY")]), crate::i18n::tr("save-note-newer")]);
-    assert_eq!(shown("ASCII", 1991, &s, &[z], false).2, [one("ASCII", "no")]);
+    let stands = |marks: &str| of("save-note-ohms-stand", &[("limits", &of("save-note-ohms-limit", &[("name", "Z"), ("limit", "300")])), ("marks", marks)]);
+    assert_eq!(shown("ASCII", 1991, &s, &[z], false).2, [one("ASCII", "no"), stands("no")]);
     let lost = shown("BINARY", 1999, &s, &[z], true).2;
     assert_eq!(lost, [one("BINARY", "yes"), of("save-note-lost", &[("names", "Z")])], "its source deleted");
     for (format, rev, data, s) in [("BINARY32", 2013, DataFormat::Int32, &s[..]), ("BINARY", 1999, DataFormat::Int16, &s[..2])] {

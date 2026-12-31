@@ -35,6 +35,11 @@ const LAST: i32 = 2013;
 
 impl SaveWindow {
     pub fn of(d: &mut Doc, page: Encoding, then: Then) -> SaveWindow {
+        d.as_saved(|d| SaveWindow::of_merged(d, page, then))
+    }
+
+    /// Of a document without pasted channels.
+    fn of_merged(d: &mut Doc, page: Encoding, then: Then) -> SaveWindow {
         let own = d.osc.file_type();
         let cff = d.path.as_ref().and_then(|p| super::save_kind(p)) == Some(".cff");
         let types = FileType::REVISIONS.into_iter().flat_map(|rev| FileType::DATA.map(|data| FileType { rev, data }));
@@ -52,12 +57,11 @@ impl SaveWindow {
         let complex = d.complex_formulas();
         let names = d.complex_names(&complex);
         let mut w = SaveWindow { how: SaveHow { file: own, complex: ComplexAs::One }, cff: cff && own.rev >= LAST, own: (own, cff && own.rev >= LAST), timed, complex, names, beforehand: false, notes: Vec::new(), fresh: true, then };
-        // (The curve alone may be cut at its poles: that is no reason for another file.)
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
-        if own != whole && w.offers(whole) && !d.cut_ohms(&w.complex, ComplexAs::One, None).is_empty() {
+        if own != whole && w.offers(whole) && d.ohm_limits(&w.complex, ComplexAs::One, None).iter().any(|(_, l)| l.cut) {
             (w.how.file, w.beforehand) = (whole, true);
         }
-        w.look(d, page);
+        w.look_merged(d, page);
         w
     }
 
@@ -86,9 +90,13 @@ impl SaveWindow {
     /// The notes of the present choice, found when it is made first.
     fn look(&mut self, d: &mut Doc, page: Encoding) {
         if !self.notes.iter().any(|n| n.0 == self.how) {
-            let notes = d.losses(self.how, &self.complex, page);
-            self.notes.push((self.how, notes));
+            d.as_saved(|d| self.look_merged(d, page));
         }
+    }
+
+    fn look_merged(&mut self, d: &mut Doc, page: Encoding) {
+        let notes = d.losses(self.how, &self.complex, page);
+        self.notes.push((self.how, notes));
     }
 
     /// What is said of the present choice.
@@ -110,24 +118,45 @@ impl SaveWindow {
 }
 
 impl Doc {
+    /// `f` of the document as a Save As has it, with its pasted channels put into the record; it is as it was afterwards.
+    fn as_saved<R>(&mut self, f: impl FnOnce(&mut Doc) -> R) -> R {
+        let before = if self.pending.is_empty() { None } else { self.put_pasted_in().ok() };
+        let done = f(self);
+        if let Some(before) = before {
+            self.put_back(before);
+        }
+        done
+    }
+
     /// What a file of the choice `how` does not keep of the document, a line each.
     fn losses(&mut self, how: SaveHow, complex: &[usize], page: Encoding) -> Vec<String> {
         let mut out = Vec::new();
         let zoned = [&self.osc.stamps.time_code, &self.osc.stamps.local_code].into_iter().any(|c| comtrade::zone_offset(c).is_some());
         let old = self.set_file_type(how.file, page);
-        let cut = self.cut_ohms(complex, how.complex, old.as_ref().map(|o| o.data));
-        if !cut.is_empty() {
-            out.push(cut);
-        }
-        let Some(old) = old else { return out };
+        let from = old.as_ref().map(|o| o.file);
+        out.extend(self.ohm_notes(&self.ohm_limits(complex, how.complex, from)));
+        let (Some(old), Some(from)) = (old, from) else { return out };
         // The record's own channels whose numbers the file cannot have.
         let decimals: Vec<bool> = self.osc.analog.iter().map(|c| c.decimals).collect();
         let single = how.file.data == DataFormat::Float32;
-        let rounded = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, old.data) }).count();
+        let rounded: Vec<usize> = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, from.data) }).collect();
         self.osc.analog.iter_mut().zip(decimals).for_each(|(c, d)| c.decimals = d);
-        if rounded > 0 {
+        if !rounded.is_empty() {
             let part = format!("{:.0e}", self.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
-            out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", rounded.into()), ("part", part.into())]));
+            out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", rounded.len().into()), ("part", part.into())]));
+        }
+        // Another scale has other counts for the same values.
+        let counts = super::complex::some_of(rounded.iter().filter(|&&i| !single && self.chans[i].adc_counts).map(|&i| self.osc.analog[i].id.clone()));
+        if !counts.is_empty() {
+            out.push(tr_args("save-note-counts", &[("names", counts.into())]));
+        }
+        // What the formulas in the settings give no angle of there; the whole save is tried for that.
+        let angled = how.complex == ComplexAs::One && !complex.is_empty() || self.osc.analog.iter().any(|c| c.known_phasors().is_some());
+        if angled {
+            let lost = self.angles_lost(how.complex, from);
+            if !lost.is_empty() {
+                out.push(tr_args("save-note-no-angle", &[("names", lost.into())]));
+            }
         }
         if how.file.rev < 1999 {
             if self.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {

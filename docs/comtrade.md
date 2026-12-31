@@ -185,15 +185,21 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 
 Every standard (1991, 1999, 2013) and data format can be chosen, from any record. `BINARY32`, `FLOAT32` and `.cff` belong to
 2013 (a record of an older revision that has one of the types may be saved in its own again). With the record's own standard
-and format nothing here applies: the file is as it has always been.
+and format nothing here applies, and the file is as before this choice came, but for one thing: a record with no device has
+the comma for it in the first line (else the revision would be read as the device), one with no station either in a 1991 file too.
 
 - **The numbers.** A channel keeps `a`, `b`, unit, ratio and skew and its numbers in the data file when the new type can have
   them all: whole ones within ±32767 (`BINARY`), ±(2³¹ − 1) (`BINARY32`), five digits (`ASCII` before 2013; from an ASCII file
   they stay as they are), any number with its decimals (`ASCII` at 2013; an ASCII record's own decimals at every revision).
   `FLOAT32` has the nearest number it holds, about 7 significant digits: whole ones up to 2²⁴ and what came from a `FLOAT32`
   file are exact. Else the channel gets a scale made for it, as a computed one; an impedance then has its limit.
-- **Missing samples** stay missing. 1991 has no mark: the value before stands there, for an impedance the limit or its
-  largest value.
+- **Missing samples** stay missing. 1991 has no mark: the value before stands there. For an impedance it is the limit, or a value
+  far over its levels, in both parts of a pair, so that it is no load; it is a missing sample again in a file that has the
+  mark. The window says so.
+- **The angle of a vector channel.** What its formula is over may be rounded in the new file, and the formula then gives not
+  quite the curve: how far it is from it is kept beside it in the `.set`. Where that is over 5 % the channel has no angle, and
+  the window says it before.
+- **ADC counts** are the numbers of the file: a channel with a scale made for it has others.
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
   year that is not one of 1970 to 2069), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
@@ -203,7 +209,8 @@ and format nothing here applies: the file is as it has always been.
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
 - **The times** are written as above. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
-  step), cannot be chosen: `BINARY` at 1991 has one rate for the whole record, `ASCII` at 1991 counts microseconds to about
+  step: a 1991 file with a multiplier of 10 may move them by 3 to 5 microseconds in another standard), cannot be chosen, with a paste
+  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record, `ASCII` at 1991 counts microseconds to about
   35 minutes, and only a nanosecond record of 2013 has steps under a few microseconds.
 
 ## `.cff` (2013)

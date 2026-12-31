@@ -1353,11 +1353,19 @@ save-note-ohms-each =
        *[yes] The largest impedances are written as “no data”: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
     }
 save-note-ohms-limit = { $name } — { $limit } Ω
+# $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
+save-note-ohms-stand =
+    { $marks ->
+        [no] The 1991 standard does not mark missing data: large impedances stand there ({ $limits }).
+       *[yes] Impedances that stood for missing data ({ $limits }) are written as “no data”.
+    }
 save-note-ohms-lasting = Among them is a lasting value of about { $ohms } Ω.
 save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the largest impedances beside the smaller ones.
 # $count: channels; $part: percent of a channel's range.
 save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
 save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
+save-note-counts = Channels shown in ADC counts ({ $names }) will have other counts: they get a new scale in the file.
+save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from are rounded too much in this format.
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
 save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
 save-note-zone = Only the 2013 standard has the time zone: it is not in the file.

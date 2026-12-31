@@ -1351,11 +1351,19 @@ save-note-ohms-each =
        *[yes] Найбільші опори буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
     }
 save-note-ohms-limit = { $name } — { $limit } Ом
+# $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
+save-note-ohms-stand =
+    { $marks ->
+        [no] Стандарт 1991 не позначає пропущених даних: на їх місці будуть великі опори ({ $limits }).
+       *[yes] Опори, які досі стояли замість пропущених даних ({ $limits }), буде записано як «немає даних».
+    }
 save-note-ohms-lasting = Серед них і тривале значення близько { $ohms } Ом.
 save-note-beforehand = FLOAT32 вибрано тому, що у { $format } найбільші опори не вмістяться поруч із меншими.
 # $count: channels; $part: percent of a channel's range.
 save-note-rounded = Буде округлено каналів: { $count }. Похибка — до { $part } % розмаху каналу.
 save-note-digits = Буде округлено каналів: { $count }. FLOAT32 має 7 значущих цифр.
+save-note-counts = Канали у відліках АЦП ({ $names }) матимуть інші відліки: у файлі в них буде нова шкала.
+save-note-no-angle = Кут каналів { $names } не збережеться: струми й напруги, з яких їх обчислено, у цьому форматі округлюються надто сильно.
 save-note-missing = Стандарт 1991 не позначає пропущених даних: на їх місці буде попереднє значення.
 save-note-ratios = Стандарт 1991 не має коефіцієнтів трансформації: їх у файлі не буде.
 save-note-zone = Часовий пояс є лише в стандарті 2013: у файлі його не буде.
