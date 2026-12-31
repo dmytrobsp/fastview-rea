@@ -42,6 +42,11 @@ pub(super) struct NewRecord {
     keys: Vec<(String, String)>,
     /// The record's own channels that lose their complex value.
     pub orphans: Vec<usize>,
+    /// The channels made with a complex value that a formula of the settings gives.
+    angled: Vec<usize>,
+    /// The channels that had a complex value and have none in the file: of another type, where what their formulas are over is
+    /// rounded too much.
+    pub lost: Vec<usize>,
     name_raw: Vec<RawName>,
     set_keys: Vec<String>,
     /// The code page of the names in the file.
@@ -103,6 +108,21 @@ impl NewRecord {
         }
         if converted.is_some() && d.osc.file_type().rev < 1999 {
             complex::note_primary(&mut self.tree, &self.set_keys, &d.osc.analog);
+        }
+        if converted.is_some() {
+            let known = (0..d.osc.analog.len()).filter(|i| d.osc.analog[*i].known_phasors().is_some() && !self.orphans.contains(i));
+            let expected: Vec<usize> = known.chain(self.angled.iter().copied()).collect();
+            let mut read = osc.clone();
+            for i in 0..read.analog.len() {
+                read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]);
+                if expected.contains(&i) {
+                    read.analog[i].angle = Angle::Unknown;
+                }
+            }
+            if !expected.is_empty() {
+                complex::settle_angles(&mut self.tree, &mut read, &self.set_keys);
+            }
+            self.lost = expected.into_iter().filter(|&i| read.analog[i].known_phasors().is_none()).collect();
         }
         // The complex values are those that an open will work out.
         if d.rec_diff.retimed {
@@ -627,6 +647,8 @@ impl Doc {
             renamed: names.iter().map(|(j, new)| (self.computed[*j].name.clone(), new.clone())).filter(|(a, b)| a != b).collect(),
             keys: keys.into_iter().map(|(a, b, _)| (a, b)).collect(),
             orphans,
+            angled: complex.iter().map(|c| c.1).collect(),
+            lost: Vec::new(),
             name_raw: std::mem::take(&mut d.name_raw),
             set_keys,
             codepage: cp,

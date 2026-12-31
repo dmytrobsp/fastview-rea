@@ -427,3 +427,74 @@ fn a_paste_and_a_merge_with_another_type() {
         }
     }
 }
+
+/// A line of 90 kV with a load of 423 A and a fault of 6.1 kA in numbers of many digits, as a record of `t`.
+fn high_voltage(dir: &Path, t: FileType) -> PathBuf {
+    let marks = t.rev >= 1999;
+    let end = if marks { ",1,1,S" } else { "" };
+    let date = if marks { "25/03/2024" } else { "03/25/24" };
+    let mut cfg = format!("S,D{}\r\n2,2A,0D\r\n1,U,A,,V,1,0,0,0,0{end}\r\n2,I,A,,A,1,0,0,0,0{end}\r\n50\r\n1\r\n1000,600\r\n{date},10:20:30.0\r\n{date},10:20:30.3\r\n{}\r\n", if marks { format!(",{}", t.rev) } else { String::new() }, t.data.name());
+    cfg += match t.rev {
+        1991 => "",
+        1999 => "1\r\n",
+        _ => "1\r\n0,0\r\nB,3\r\n",
+    };
+    let mut dat = Vec::new();
+    for k in 0..600u32 {
+        let wave = |amp: f64, deg: f64| amp * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * f64::from(k) / 20.0 + deg.to_radians()).sin();
+        let (u, i) = if k < 350 { (wave(90_000.0, 10.0), wave(423.0, -21.0)) } else { (wave(20_000.0, 10.0), wave(6100.0, -65.0)) };
+        if t.data == DataFormat::Ascii {
+            dat.extend(format!("{},{},{u:.4},{i:.4}\r\n", k + 1, k * 1000).into_bytes());
+        } else {
+            dat.extend([(k + 1).to_le_bytes(), (k * 1000).to_le_bytes(), (u as f32).to_le_bytes(), (i as f32).to_le_bytes()].concat());
+        }
+    }
+    let path = dir.join("rec.cfg");
+    std::fs::write(&path, cfg).unwrap();
+    std::fs::write(path.with_extension("dat"), dat).unwrap();
+    path
+}
+
+const VECTORS: [&str; 5] = ["Mod:(U/I)[Ohm]", "(U/I)[Ohm]", "Mod:(U*I)[VA]", "Mod:(U/I/1000)[kOhm]", "Mod:(U/(I+3))[Ohm]"];
+
+/// The angle of a vector channel is in the new file though the channels it is worked out from are rounded there; a second
+/// time, too, from there into another type. A formula that is not the channel's gives it none.
+#[test]
+fn an_angle_outlives_the_rounding_of_its_channels() {
+    let mut lost = Vec::new();
+    for from in [file(1999, DataFormat::Ascii), file(1991, DataFormat::Ascii), file(2013, DataFormat::Float32), file(2013, DataFormat::Ascii)] {
+        for formula in VECTORS {
+            for to in types().filter(|t| t.exists()) {
+                let tag = format!("{formula} {from:?} to {to:?}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = new_app();
+                open(&mut app, &high_voltage(dir.path(), from));
+                app.append_computed(&[("Z".into(), formula.into())]).unwrap();
+                let c = &app.docs[0].computed[0];
+                let k = fvb_core::units::normalize(&c.unit).mult;
+                let was: Vec<_> = c.raw_phasors.as_ref().unwrap().iter().map(|z| z * k).collect();
+                let (first, second) = (dir.path().join("new.cfg"), dir.path().join("second.cfg"));
+                save_as(&mut app, to, &first);
+                let mut next = again(&first);
+                save_as(&mut next, if to == file(1999, DataFormat::Int16) { file(1991, DataFormat::Ascii) } else { file(1999, DataFormat::Int16) }, &second);
+                for (app, what) in [(&app, "tab"), (&again(&first), "opened"), (&next, "on"), (&again(&second), "on, opened")] {
+                    let z = app.docs[0].osc.analog[2].known_phasors();
+                    let right = z.is_some_and(|z| z.iter().zip(&was).filter(|(a, _)| a.is_finite()).all(|(a, b)| (a - b).norm() <= 0.01 * b.norm()) && z.iter().filter(|z| z.is_finite()).count() > 500);
+                    if !right {
+                        lost.push(format!("{tag}, {what}: {}", z.is_some()));
+                    }
+                }
+                // Another formula in the settings.
+                let set = first.with_extension("set");
+                let text = comtrade::decode_bytes(&std::fs::read(&set).unwrap(), Encoding::Cp1251);
+                for (a, b) in [("U/", "1.2*U/"), ("U*I", "U*I*1.2")] {
+                    if text.contains(a) {
+                        std::fs::write(&set, comtrade::encode_text(&text.replace(a, b), Encoding::Cp1251)).unwrap();
+                        assert!(again(&first).docs[0].osc.analog[2].known_phasors().is_none(), "{tag}: another formula");
+                    }
+                }
+            }
+        }
+    }
+    assert!(lost.is_empty(), "{} are lost:\n{}", lost.len(), lost.join("\n"));
+}
