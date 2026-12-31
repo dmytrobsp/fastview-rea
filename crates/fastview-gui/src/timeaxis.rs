@@ -305,10 +305,10 @@ impl Doc {
         let slot = self.selected_slot().filter(|_| below_selected);
         let id = self.next_axis;
         self.next_axis += 1;
-        // After every row: a record without discrete channels has only the analog-kind part, a mixed view one order.
+        // After every row: a record without discrete channels has only the analog-kind part.
         let nd = self.osc.digital.len();
         let last = self.axes.iter().filter_map(|a| if let AxisPlace::Discrete { order, .. } = a.place { Some(order) } else { None }).max().map_or(0, |o| o + 1);
-        let place = if nd == 0 || self.mixed() { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
+        let place = if nd == 0 { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
         self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, place, visible: true });
         self.set_axis_zero(id, zero);
         if let Some(slot) = slot {

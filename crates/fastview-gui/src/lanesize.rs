@@ -385,7 +385,7 @@ impl Doc {
         list.splice(at..at, lanes);
         list.extend(others);
         let before = |list: &[ChanKey], i: usize| list.iter().position(|&k| k == ChanKey::Digital(i)).unwrap_or(list.len());
-        // An axis with a place of the other form (a settings file edited by hand).
+        // An axis with a place of the other form (added since the last move).
         if self.axes.iter().any(|a| matches!(a.place, AxisPlace::Discrete { .. })) {
             for i in 0..=nd {
                 let at = before(&list, i);

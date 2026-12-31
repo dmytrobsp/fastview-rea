@@ -212,6 +212,8 @@ fn new_rows_in_a_mixed_view() {
         assert_eq!(rows(&app.docs[0]), was);
         app.redo();
         assert_eq!(rows(&app.docs[0]), want);
+        let numbers = app.docs[0].lane_orders();
+        assert!(numbers.iter().all(Option::is_some) && numbers.iter().collect::<std::collections::HashSet<_>>().len() == numbers.len(), "{numbers:?}");
         app.docs[0].set.modified = true;
         assert!(app.save_active());
         assert_eq!(rows(&reopened(dir.path(), "own").docs[0]), want, "opened again");
@@ -225,6 +227,16 @@ fn new_rows_in_a_mixed_view() {
     d.add_axis("u", TimeUnit::Milli, AxisZero::Start, true);
     let now = list("Ua D2 u Ub Uc F D0 D1 Ia X D3 t");
     assert_eq!(rows(d), now);
+    d.add_axis("v", TimeUnit::Milli, AxisZero::Start, false);
+    let last = list("Ua D2 u Ub Uc F D0 D1 Ia X D3 t v");
+    assert_eq!(rows(d), last);
+    app.docs[0].set.modified = true;
+    assert!(app.save_active());
+    assert_eq!(rows(&reopened(dir.path(), "own").docs[0]), last, "axes at the end, opened again");
+    let v = key(&app.docs[0], "v");
+    if let ChanKey::Axis(id) = v {
+        app.docs[0].delete_axis(id);
+    }
     // Pasted before channels that are selected, and at the end.
     for (at_these, above) in [(vec![Analog(3), Digital(2)], Some(("Ia", "D2"))), (vec![], None)] {
         app.docs[0].selection = [Analog(0), Digital(0)].into();
