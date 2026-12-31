@@ -3,7 +3,7 @@
 //! save.
 
 use super::new_record_tests::again;
-use super::own_set_tests::{files, new_app, open};
+use super::own_set_tests::{files, new_app, open, set};
 use super::{ComplexAs, SaveHow, SaveWindow, Then};
 use crate::app::App;
 use fvb_core::comtrade::{self, DataFormat, Encoding, FileType};
@@ -489,14 +489,10 @@ fn an_angle_outlives_the_rounding_of_its_channels() {
                     }
                 }
                 // Another formula in the settings.
-                let set = first.with_extension("set");
-                let text = comtrade::decode_bytes(&std::fs::read(&set).unwrap(), Encoding::Cp1251);
-                for (a, b) in [("U/", "1.2*U/"), ("U*I", "U*I*1.2")] {
-                    if text.contains(a) {
-                        std::fs::write(&set, comtrade::encode_text(&text.replace(a, b), Encoding::Cp1251)).unwrap();
-                        assert!(again(&first).docs[0].osc.analog[2].known_phasors().is_none(), "{tag}: another formula");
-                    }
-                }
+                let own = set(dir.path(), "new");
+                let other = |f: &str| f.replace("U/", "1.2*U/").replace("U*I", "U*I*1.2");
+                assert!(rewrite(&first, &own, &other, &[]) > 0, "{tag}");
+                assert!(again(&first).docs[0].osc.analog[2].known_phasors().is_none(), "{tag}: another formula");
             }
         }
     }
@@ -622,4 +618,96 @@ fn a_waiting_paste_counts_in_the_choices() {
     app.merge_records();
     assert_eq!(waiting, offers(&mut app), "as after the merge");
     assert!(pending == 1 && waiting != before && !waiting.contains(&file(1991, DataFormat::Int16)), "{before:?} {waiting:?}");
+}
+
+/// Another formula is refused, however short the fault is that tells it from the channel's own, and however little of the
+/// channel has a value.
+#[test]
+fn another_formula_is_refused_beside_a_short_fault() {
+    let phases = |k: u32, load: f64, a_fault: bool| -> Vec<f64> {
+        let wave = |amp: f64, deg: f64| amp * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * f64::from(k) / 20.0 + deg.to_radians()).sin();
+        let fault = a_fault && (1500..1600).contains(&k);
+        let (u, i, lag) = if fault { (20_000.0, 6100.0, 75.0) } else { (90_000.0, load, 31.0) };
+        vec![wave(u, 10.0), wave(i, 10.0 - lag), wave(90_000.0, -110.0), wave(load, -141.0)]
+    };
+    for load in [423.0, 3.0, 0.5] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = "S,D,1999\r\n4,4A,0D\r\n".to_string();
+        for (n, (name, unit)) in [("Ua", "V"), ("Ia", "A"), ("Ub", "V"), ("Ib", "A")].into_iter().enumerate() {
+            cfg += &format!("{},{name},,,{unit},1,0,0,0,0,1,1,S\r\n", n + 1);
+        }
+        cfg += "50\r\n1\r\n1000,3000\r\n25/03/2024,10:20:30.0\r\n25/03/2024,10:20:31.5\r\nASCII\r\n1\r\n";
+        let dat: String = (0..3000).map(|k| format!("{},{},{}\r\n", k + 1, k * 1000, phases(k, load, true).iter().map(|v| format!("{v:.4}")).collect::<Vec<_>>().join(","))).collect();
+        let path = dir.path().join("rec.cfg");
+        std::fs::write(&path, cfg).unwrap();
+        std::fs::write(path.with_extension("dat"), dat).unwrap();
+        let mut app = new_app();
+        open(&mut app, &path);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+        let new = dir.path().join("new.cfg");
+        save_as(&mut app, file(1999, DataFormat::Int16), &new);
+        let angle = || again(&new).docs[0].osc.analog[4].known_phasors().is_some();
+        let own = set(dir.path(), "new");
+        let kept = angle();
+        assert!(kept || load < 1.0, "{load} A");
+        let phase_b = [("Ua", "Ub"), ("Ia", "Ib")];
+        for (by, names) in [("1*", &phase_b[..]), ("1.01*", &[]), ("1.1*", &[]), ("0.97*", &[])] {
+            assert!(rewrite(&new, &own, &|f| f.replace("Ua/", &format!("{by}Ua/")), names) > 0);
+            assert!(!angle(), "{load} A: {by} {names:?}");
+        }
+        assert!(rewrite(&new, &own, &|f| f.to_string(), &[]) == 0);
+        assert_eq!(angle(), kept, "{load} A: its own again");
+    }
+}
+
+/// Writes the settings `t` beside `path` with the formulas of its groups as `formula` has them, over other channels of the file
+/// (`names`, the old and the new one); how much is changed.
+fn rewrite(path: &Path, t: &fvb_core::recset::SetTree, formula: &dyn Fn(&str) -> String, names: &[(&str, &str)]) -> usize {
+    let mut t = t.clone();
+    let mut changed = 0;
+    let groups = t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap();
+    for n in groups.children.values_mut().flat_map(|g| g.children.values_mut()) {
+        for (key, v) in n.attrs.iter_mut() {
+            let new = match key.as_str() {
+                "Formula" => formula(v),
+                // (The formula names it as before.)
+                "File" => names.iter().find(|(old, _)| v == old).map_or(v.clone(), |(_, new)| new.to_string()),
+                _ => continue,
+            };
+            changed += usize::from(new != *v);
+            *v = new;
+        }
+    }
+    std::fs::write(path.with_extension("set"), t.to_file_bytes()).unwrap();
+    changed
+}
+
+/// Of a resistance and a reactance each keeps its own missing samples in a file that can mark them.
+#[test]
+fn each_part_keeps_its_own_marks() {
+    for to in types().filter(|t| t.exists()) {
+        let dir = tempfile::tempdir().unwrap();
+        let mut cfg = "S,D,1999\r\n2,2A,0D\r\n1,Z R,,,Ohm,0.01,0,0,0,0,1,1,S\r\n2,Z X,,,Ohm,0.01,0,0,0,0,1,1,S\r\n".to_string();
+        cfg += "50\r\n1\r\n1000,300\r\n25/03/2024,10:20:30.0\r\n25/03/2024,10:20:30.1\r\nBINARY\r\n1\r\n";
+        let missing = |k: usize| (50..90).contains(&k);
+        let dat: Vec<u8> = (0..300usize).flat_map(|k| [(k as u32 + 1).to_le_bytes().to_vec(), (k as u32 * 1000).to_le_bytes().to_vec(), (if missing(k) { i16::MIN } else { 1700 + k as i16 }).to_le_bytes().to_vec(), 1000i16.to_le_bytes().to_vec()].concat()).collect();
+        let path = dir.path().join("rec.cfg");
+        std::fs::write(&path, cfg).unwrap();
+        std::fs::write(path.with_extension("dat"), dat).unwrap();
+        let mut app = new_app();
+        open(&mut app, &path);
+        let new = dir.path().join("new.cfg");
+        save_as(&mut app, to, &new);
+        let d = &again(&new).docs[0];
+        for k in 0..300 {
+            let (r, x) = (&d.osc.analog[0], &d.osc.analog[1]);
+            if to.rev >= 1999 {
+                assert_eq!((r.is_missing(k), x.is_missing(k)), (missing(k), false), "{to:?} at {k}");
+                assert!((x.samples[k] - 10.0).abs() < 1e-3, "{to:?}");
+            } else {
+                // Without a mark neither may read as a part of a load.
+                assert_eq!((r.samples[k] >= 60.0, x.samples[k] >= 60.0), (missing(k), missing(k)), "{to:?} at {k}: {} {}", r.samples[k], x.samples[k]);
+            }
+        }
+    }
 }

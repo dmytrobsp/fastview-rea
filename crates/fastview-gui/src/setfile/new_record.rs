@@ -333,13 +333,13 @@ impl Doc {
                 stood = Some(OhmLimit { ohms: l, lasting: None, cut: false, stands: true });
             }
         }
-        // Of a pair both lack a value where one does, and the magnitude counts.
+        // Of a pair the magnitude counts, and in a file without a mark both lack a value where one does.
         let z = self.other_part(i).map(|(j, first)| {
             let value = |i: usize, k: usize| Some(&self.osc.analog[i]).filter(|c| !c.is_missing(k)).and_then(|c| c.samples.get(k)).copied().unwrap_or(f64::NAN);
             let one = |k: usize| if first { Complex64::new(value(i, k), value(j, k)) } else { Complex64::new(value(j, k), value(i, k)) };
             (0..own.samples.len()).map(one).map(|z| if z.is_finite() { z } else { Complex64::new(f64::NAN, f64::NAN) }).collect::<Vec<_>>()
         });
-        if let Some(z) = z.as_ref().filter(|z| z.iter().any(|z| z.is_nan())) {
+        if let Some(z) = z.as_ref().filter(|z| !marks && z.iter().any(|z| z.is_nan())) {
             c.missing.resize(c.samples.len(), false);
             c.missing.iter_mut().zip(z).for_each(|(m, z)| *m |= z.is_nan());
         }

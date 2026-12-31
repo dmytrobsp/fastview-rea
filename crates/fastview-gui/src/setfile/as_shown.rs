@@ -99,6 +99,10 @@ impl Shown {
         let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
         let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| {
                 let ohm = c.unit == "Ohm" && !c.per_second;
+                // Without a mark an R / X pair lacks a value where one of the two does.
+                let other = d.other_part(at).filter(|_| !marks && converted.is_some()).map(|(j, _)| &d.osc.analog[j]);
+                let both = AnalogChannel { samples: c.samples.clone(), missing: (0..c.samples.len()).map(|k| c.is_missing(k) || other.is_some_and(|o| o.is_missing(k))).collect(), angle: c.angle.clone(), ..c.header() };
+                let c = if other.is_some() { &both } else { c };
                 let unmarked = !marks && c.missing.contains(&true);
                 let stood = converted.filter(|from| ohm && marks && from.rev < 1999).and_then(|_| super::complex::limit_of(&d.set.tree, &d.file_keys(), at));
                 let kept = if let Some(from) = converted { holds(d, c, from.data) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
