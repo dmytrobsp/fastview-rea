@@ -363,7 +363,7 @@ impl App {
             };
             let was = &d.computed[j];
             let mut c = was.anew(name.clone());
-            // (A discrete lane without a colour of its own is black.)
+            // (A discrete lane without a colour of its own is grey.)
             c.custom_color |= !d.pending_digital(j);
             // Below the copies it has, like a channel of the record.
             let below = d.computed[j..].iter().take_while(|c| c.place == was.place).count();

@@ -227,6 +227,23 @@ impl Doc {
         rows.iter().find(|r| r.has(k)).map_or_else(|| crate::lanes::member_range(self, k), |r| crate::lanes::row_range(self, r))
     }
 
+    /// Whether channel `k`, or one combined with it, has a value at all: a lane of samples that are all missing or 0 / 0 is
+    /// drawn on a flat 0.
+    pub(crate) fn lane_has_values(&self, k: ChanKey) -> bool {
+        self.with_groups(&[k]).into_iter().any(|m| match m {
+            ChanKey::Analog(i) => {
+                // (A missing sample holds the value before it, or the offset.)
+                let missing = &self.osc.analog[i].missing;
+                self.shown_samples(i).iter().enumerate().any(|(s, v)| !v.is_nan() && missing.get(s) != Some(&true))
+            }
+            ChanKey::Computed(j) => {
+                let (lo, hi) = self.computed.shown_range(j).finite;
+                lo <= hi
+            }
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        })
+    }
+
     /// The selected analog and formula channels that can have limits: not a discrete one, not a pasted lane.
     pub fn limit_targets(&self) -> Vec<ChanKey> {
         self.selection.iter().copied().filter(|&k| self.scale_of(k).is_some()).collect()

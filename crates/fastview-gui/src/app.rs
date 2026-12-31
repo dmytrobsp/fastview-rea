@@ -374,6 +374,8 @@ pub enum ColorTarget {
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
+/// The colour of a discrete channel's bar without one of its own.
+pub const BAR_COLOR: egui::Color32 = crate::theme::DISCRETE_BAR;
 
 /// The format of a channel's name where the channel area shows it (its header, a discrete row, the printed page):
 /// bold, italic, underlined, any of them together; the default is plain.

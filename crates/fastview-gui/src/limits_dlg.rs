@@ -1,6 +1,7 @@
 //! «Границі відображення» (#533): the upper and the lower limit of the selected channels, a pair of fields per quantity
-//! among them. The fields start from the channel drawn in the widest range, in its unit; OK draws every selected
-//! channel of the quantity in the limits given, as one undo step.
+//! among them. The fields start from the greatest upper and the smallest lower end of the ranges its channels are drawn in,
+//! so that OK alone cuts none of them; OK draws every selected channel of the quantity in the limits given, as one undo
+//! step.
 
 use crate::app::{App, ChanKey, Doc};
 use crate::i18n::tr;
@@ -28,30 +29,46 @@ struct Group {
     unit: String,
     prefix: &'static str,
     channels: Vec<ChanKey>,
-    /// The scale ([`Doc::quantity_scale`]) of the channel the fields are filled from.
+    /// The scale ([`Doc::quantity_scale`]) of the unit beside the fields.
     scale: f64,
     upper: Field,
     lower: Field,
 }
 
-/// A field: its text, and the number it was filled from, which stands while the text is as it was.
+/// A limit in the values of a channel of the scale `scale` ([`Doc::quantity_scale`]).
+#[derive(Debug, Clone, Copy)]
+struct Limit {
+    v: f64,
+    scale: f64,
+}
+
+impl Limit {
+    /// In the values of a channel of another scale; the same number for one of its own: nothing is rounded.
+    fn at(self, scale: f64) -> f64 {
+        if scale == self.scale { self.v } else { self.v * self.scale / scale }
+    }
+}
+
+/// A field: its text, and the limit it was filled from, which stands while the text is as it was.
 #[derive(Debug, Clone)]
 struct Field {
     text: String,
-    filled: (String, f64),
+    filled: (String, Limit),
 }
 
 impl Field {
-    fn of(v: f64, prefix: &str) -> Field {
+    /// Shown in a unit of the scale `scale` with the prefix `prefix`.
+    fn of(limit: Limit, scale: f64, prefix: &str) -> Field {
+        let v = limit.at(scale);
         let text = if v.is_finite() { fmt_g(to_prefix(v, prefix)) } else { String::new() };
-        Field { text: text.clone(), filled: (text, v) }
+        Field { text: text.clone(), filled: (text, limit) }
     }
 
-    fn value(&self, prefix: &str) -> Option<f64> {
-        if self.text == self.filled.0 && self.filled.1.is_finite() {
+    fn value(&self, scale: f64, prefix: &str) -> Option<Limit> {
+        if self.text == self.filled.0 && self.filled.1.v.is_finite() {
             return Some(self.filled.1);
         }
-        number(&self.text).map(|v| from_prefix(v, prefix)).filter(|v| v.is_finite())
+        number(&self.text).map(|v| Limit { v: from_prefix(v, prefix), scale }).filter(|l| l.v.is_finite())
     }
 }
 
@@ -63,11 +80,10 @@ fn number(text: &str) -> Option<f64> {
 }
 
 impl Group {
-    /// The limits given, in the values of the channel the fields are filled from; `None` while one is no number or the
-    /// upper is not above the lower.
-    fn range(&self) -> Option<(f64, f64)> {
-        let (lo, hi) = (self.lower.value(self.prefix)?, self.upper.value(self.prefix)?);
-        (lo < hi).then_some((lo, hi))
+    /// The limits given; `None` while one is no number or the upper is not above the lower.
+    fn range(&self) -> Option<(Limit, Limit)> {
+        let [lo, hi] = [&self.lower, &self.upper].map(|f| f.value(self.scale, self.prefix));
+        lo.zip(hi).filter(|(lo, hi)| lo.at(self.scale) < hi.at(self.scale))
     }
 }
 
@@ -101,23 +117,27 @@ impl LimitsDlg {
         };
         found.sort_by_key(|(q, _)| place(q));
         let groups = found.into_iter().map(|(q, channels)| {
-            // The widest range, in the quantity's unit; one with an infinite end only when there is no other.
-            let width = |k: ChanKey| {
-                let (lo, hi) = doc.range_in_effect(k);
-                Some((hi - lo) * doc.quantity_scale(k)).filter(|w| w.is_finite()).unwrap_or(-1.0)
-            };
-            let mut widest = (channels[0], width(channels[0]));
-            for &k in &channels[1..] {
-                let w = width(k);
-                if w > widest.1 {
-                    widest = (k, w);
-                }
+            // The end that lies farthest `out` (1 up, -1 down), and its channel; an infinite one only when there is no other.
+            // A channel without a value has none to count, while there is another.
+            let mut with: Vec<ChanKey> = channels.iter().copied().filter(|&k| doc.lane_has_values(k)).collect();
+            if with.is_empty() {
+                with.clone_from(&channels);
             }
-            let from = widest.0;
-            let ((lo, hi), unit) = (doc.range_in_effect(from), doc.shown_unit_of(from));
+            let ranges: Vec<(ChanKey, f64, (f64, f64))> = with.iter().map(|&k| (k, doc.quantity_scale(k), doc.range_in_effect(k))).collect();
+            let farthest = |out: f64| {
+                let ends = ranges.iter().map(|&(k, scale, (lo, hi))| (k, Limit { v: if out > 0.0 { hi } else { lo }, scale }));
+                let far = |l: Limit| if l.v.is_finite() { out * l.at(1.0) } else { f64::NEG_INFINITY };
+                ends.reduce(|a, b| if far(b.1) > far(a.1) { b } else { a }).expect("a channel")
+            };
+            let (upper, lower) = (farthest(1.0), farthest(-1.0));
+            // The unit is that of the channel whose end is the larger number.
+            let size = |l: Limit| if l.v.is_finite() { l.at(1.0).abs() } else { -1.0 };
+            let from = if size(lower.1) > size(upper.1) { lower.0 } else { upper.0 };
+            let (scale, unit) = (doc.quantity_scale(from), doc.shown_unit_of(from));
+            let (lo, hi) = (lower.1.at(scale), upper.1.at(scale));
             let prefix = if si_unit(&unit.canon) && lo.is_finite() && hi.is_finite() { si_prefix(lo, hi) } else { "" };
             let text = if q == Quantity::None { String::new() } else { format!("{}{}", prefix_text(prefix, &tr), unit.text(&tr)) };
-            Group { heading: heading(&q), unit: text, prefix, channels, scale: doc.quantity_scale(from), upper: Field::of(hi, prefix), lower: Field::of(lo, prefix) }
+            Group { heading: heading(&q), unit: text, prefix, channels, scale, upper: Field::of(upper.1, scale, prefix), lower: Field::of(lower.1, scale, prefix) }
         });
         let groups: Vec<Group> = groups.collect();
         (!groups.is_empty()).then_some(LimitsDlg { doc: doc.serial, groups, fresh: true })
@@ -135,10 +155,8 @@ impl LimitsDlg {
         for g in &self.groups {
             let Some((lo, hi)) = g.range() else { continue };
             for k in doc.with_groups(&g.channels) {
-                // The same number for a channel of the same scale: nothing is rounded.
                 let scale = doc.quantity_scale(k);
-                let to = |v: f64| if scale == g.scale { v } else { v * g.scale / scale };
-                doc.set_shown_window(k, to(lo), to(hi));
+                doc.set_shown_window(k, lo.at(scale), hi.at(scale));
             }
         }
     }
@@ -257,20 +275,20 @@ mod tests {
         (0..5).map(|i| d.shown_window(ChanKey::Analog(i))).collect()
     }
 
-    /// The fields start from the widest range of each quantity, in one prefix; voltages stand before currents, whatever
-    /// is selected first; ADC counts, no unit and other units are quantities of their own.
+    /// The fields start from the greatest upper and the smallest lower end of each quantity's ranges, in one prefix; voltages
+    /// stand before currents, whatever is selected first; ADC counts, no unit and other units are quantities of their own.
     #[test]
-    fn a_pair_of_fields_per_quantity_from_the_widest_range() {
+    fn a_pair_of_fields_per_quantity_over_all_its_channels() {
         let _lang = crate::i18n::isolate();
         assert!(crate::i18n::set_language("uk"));
         let mut app = app(&[A, B, C, ChanKey::Analog(3), ChanKey::Digital(0)]);
         let d = app.active_doc_mut().unwrap();
-        d.set_shown_window(A, -100.0, 100.0);
+        d.set_shown_window(A, -3000.0, 100.0);
         d.set_shown_window(B, -120.0, 75_000.0);
         d.set_shown_window(C, 0.0, 70_000.0);
         d.set_shown_window(ChanKey::Analog(3), -10.0, 30.0);
         let st = open(&app);
-        assert_eq!(groups(&st), [["Напруга", "75", "-0.12", "кВ"], ["Струм", "30", "-10", "А"]]);
+        assert_eq!(groups(&st), [["Напруга", "75", "-3", "кВ"], ["Струм", "30", "-10", "А"]]);
         assert!(st.valid());
         let d = app.active_doc_mut().unwrap();
         d.chans[0].adc_counts = true;
@@ -322,6 +340,128 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         st.apply(d);
         assert_eq!((d.shown_window(k), d.shown_window(A)), (Some((-0.5, 75.0)), Some((-500.0, 75_000.0))));
+    }
+
+    /// The two ends from two channels, of volts and of a formula's kilovolts: the unit is that of the channel with the larger
+    /// end. OK with the fields as they are gives every channel exactly these ends, not the rounded numbers of the texts, so that
+    /// nothing of any of them is cut; with one field changed the other is still exact.
+    #[test]
+    fn the_ends_of_two_channels_are_kept_exactly() {
+        let _lang = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("uk"));
+        let k = ChanKey::Computed(0);
+        // (Ua, the formula, the fields, whether the kilovolts give the unit)
+        let (long, short) = (200_000.0 / 7.0, -100.0 / 3.0);
+        for (own, formula, fields) in [
+            ((-1.0, long), (short, 1.0), ["28.5714", "-33.3333", "кВ"]),
+            ((long * -2.0, 1.0), (-1.0, -short), ["33.3333", "-57.1429", "кВ"]),
+            ((short, 5.0), (0.0, 0.01), ["10", "-33.3333", "В"]),
+        ] {
+            for typed in [false, true] {
+                let mut app = app(&[]);
+                app.append_computed(&[("K".into(), "Ub/1000".into())]).unwrap();
+                let d = app.active_doc_mut().unwrap();
+                d.computed[0].unit = "kV".into();
+                d.set_shown_window(A, own.0, own.1);
+                d.set_shown_window(k, formula.0, formula.1);
+                d.selection = [A, k].into();
+                let what = format!("{own:?} {formula:?}, typed {typed}");
+                let mut st = open(&app);
+                assert_eq!(groups(&st), [["Напруга", fields[0], fields[1], fields[2]]], "{what}");
+                let (lo, hi) = (own.0.min(formula.0 * 1000.0), own.1.max(formula.1 * 1000.0));
+                if typed {
+                    st.groups[0].upper.text = "1000".into();
+                }
+                let d = app.active_doc_mut().unwrap();
+                st.apply(d);
+                let (a, f) = (d.shown_window(A).unwrap(), d.shown_window(k).unwrap());
+                let near = |x: f64, y: f64| (x - y).abs() <= 1e-14 * y.abs();
+                assert!(near(a.0, lo) && near(f.0, lo / 1000.0), "{what}: {a:?} {f:?}");
+                if !typed {
+                    assert!(near(a.1, hi) && near(f.1, hi / 1000.0), "{what}: {a:?} {f:?}");
+                    // The channel an end came from has it to the last bit.
+                    assert!(if lo == own.0 { a.0 == own.0 } else { f.0 == formula.0 }, "{what}");
+                    assert!(if hi == own.1 { a.1 == own.1 } else { f.1 == formula.1 }, "{what}");
+                }
+            }
+        }
+    }
+
+    /// Without limits of their own the fields hold the greatest and the smallest value of all the selected channels, primary
+    /// and secondary ones as they are shown, and OK shows every value of each.
+    #[test]
+    fn the_fields_hold_the_extremes_of_the_values() {
+        let mut app = app(&[A, B, C]);
+        let d = app.active_doc_mut().unwrap();
+        for (i, (from, to)) in [(-3.0, 10.0), (-700.0, 2.0), (5.0, 9.0)].into_iter().enumerate() {
+            let n = d.osc.analog[i].samples.len();
+            d.osc.analog[i].samples = (0..n).map(|k| from + (to - from) * k as f64 / (n - 1) as f64).collect();
+            (d.osc.analog[i].primary, d.osc.analog[i].secondary, d.osc.analog[i].is_primary) = (110.0, 1.0, false);
+        }
+        d.chans[0].primary = true;
+        d.recompute_signals();
+        let ranges = [A, B, C].map(|k| d.range_in_effect(k));
+        assert_eq!(ranges.map(|r| (r.0.round(), r.1.round())), [(-330.0, 1100.0), (-700.0, 2.0), (5.0, 9.0)]);
+        let st = open(&app);
+        assert_eq!((from_prefix(number(&st.groups[0].upper.text).unwrap(), st.groups[0].prefix), from_prefix(number(&st.groups[0].lower.text).unwrap(), st.groups[0].prefix)), (1100.0, -700.0));
+        let d = app.active_doc_mut().unwrap();
+        st.apply(d);
+        for (k, (lo, hi)) in [A, B, C].into_iter().zip(ranges) {
+            let now = d.shown_window(k).unwrap();
+            assert!(now.0 <= lo + 1e-12 * lo.abs() && now.1 >= hi - 1e-12 * hi.abs(), "{k:?}: {now:?} for {lo} to {hi}");
+        }
+    }
+
+    /// An infinite end (a ratio of zero) counts only when no channel has a finite one.
+    #[test]
+    fn an_infinite_end_gives_way_to_a_finite_one() {
+        let mut app = app(&[A, B]);
+        let set = |app: &mut App, i: usize, v: [f64; 2]| {
+            let d = app.active_doc_mut().unwrap();
+            let n = d.osc.sample_count();
+            d.shown.resize(d.osc.analog.len(), None);
+            d.shown[i] = Some((0..n).map(|k| v[k % 2]).collect());
+            d.series_gen += 1;
+        };
+        let (inf, texts) = (f64::INFINITY, |app: &App| groups(&open(app))[0].map(str::to_owned)[1..3].to_vec());
+        set(&mut app, 0, [-inf, inf]);
+        set(&mut app, 1, [-20.0, 30.0]);
+        assert_eq!(texts(&app), ["30", "-20"]);
+        set(&mut app, 0, [-50.0, inf]);
+        assert_eq!(texts(&app), ["30", "-50"], "its finite values count");
+        set(&mut app, 0, [-inf, inf]);
+        set(&mut app, 1, [-inf, inf]);
+        assert_eq!(texts(&app), ["", ""], "nothing to start from");
+        assert!(!open(&app).valid());
+    }
+
+    /// A channel without a single value (every sample missing, 0 / 0) is drawn on a flat 0, which is no value of it: it is passed
+    /// over while another selected one has values, also a formula over it; alone it is as ever. A channel that is 0 counts.
+    #[test]
+    fn a_channel_without_a_value_is_passed_over() {
+        let mut app = app(&[A, B]);
+        app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        let k = ChanKey::Computed(0);
+        let d = app.active_doc_mut().unwrap();
+        d.computed[0].unit = "V".into();
+        let n = d.osc.sample_count();
+        d.computed[0].set_values(vec![f64::NAN; n], None);
+        d.shown.resize(d.osc.analog.len(), None);
+        d.shown[0] = Some(vec![f64::NAN; n]);
+        d.shown[1] = Some((0..n).map(|k| 49.0 + (k % 3) as f64).collect());
+        d.series_gen += 1;
+        let texts = |app: &mut App, sel: &[ChanKey]| {
+            app.active_doc_mut().unwrap().selection = sel.iter().copied().collect();
+            groups(&open(app))[0].map(str::to_owned)[1..3].to_vec()
+        };
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"]);
+        assert_eq!(texts(&mut app, &[A, k]), ["0", "0"], "none has a value");
+        let d = app.active_doc_mut().unwrap();
+        d.shown[0] = Some(vec![0.0; n]);
+        d.series_gen += 1;
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "0"], "zeros are values");
+        app.active_doc_mut().unwrap().osc.analog[0].missing = vec![true; n];
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"], "but not of samples that are all missing");
     }
 
     /// A comma or a dot is the decimal mark; OK is off while a field is no number or the upper is not above the lower.

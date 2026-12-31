@@ -470,7 +470,7 @@ impl<'a> LanePaint<'a> {
         }
         painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
         // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
-        // the divider is the borders' colour, so their crossings need no order. The zero lines, curves, headers and
+        // the divider, the borders' colour, is painted again after them ([`Self::paint_ruler_band`]). The zero lines, curves, headers and
         // visors come later, over the border, as before.
         let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
         // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
@@ -480,7 +480,7 @@ impl<'a> LanePaint<'a> {
         for (li, r) in rows.iter().enumerate() {
             let y = border_y(li, r);
             if !OscView::border_merges(y, lw, rule_y, lw, ppp) {
-                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, crate::theme::LANE_BORDER));
+                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, border_color(doc, rows, tops, li)));
             }
         }
     }
@@ -840,7 +840,7 @@ impl OscView<'_> {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
                 let span = crate::lanecmd::digital_bar_span(top);
-                // A solid bar in the channel's curve colour (black by default) where the signal is 1 (the accent on a selected row), nothing
+                // A solid bar in the channel's curve colour (grey by default) where the signal is 1 (the accent on a selected row), nothing
                 // where it is 0; transition ticks when zoomed out (design §3.2).
                 let fill = self.bar_color(doc.bar_color_of(*lane), r.selected(doc));
                 // The display cache: inverted with the flag.
@@ -945,7 +945,7 @@ impl OscView<'_> {
 
     /// A pasted digital channel (bit 14): the runs of its own
     /// samples at their times (`pasted_digital_runs`, no column OR-ing) as
-    /// solid bars, then icon 1 at (leftW − 3, top + h − 19).
+    /// solid bars, then icon 1 at leftW − 3 on the row's middle.
     fn pasted_digital(&self, pp: &egui::Painter, j: usize, top: f32, selected: bool) {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Err(d) = &p.pasted.channel else { return };
@@ -962,7 +962,7 @@ impl OscView<'_> {
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs, px.tail) {
             pp.rect_filled(g::device_rect(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1))), 0.0, fill);
         }
-        paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
+        paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), crate::lanecmd::digital_mid(top) - crate::dpi::zs(9.0)), false);
     }
 
     /// A discrete bar's colour: the channel's own, the accent on a selected row (never in a print).
@@ -1173,6 +1173,14 @@ impl OscView<'_> {
 /// Whether a lane is a discrete row (a channel of the record or a pasted one): it has no toggles.
 pub(crate) fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
     matches!(r.key, Lane::Digital(_)) || matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))
+}
+
+/// The colour of the line under row `li`: grey when a discrete row stands right under a discrete one, else the lanes'
+/// border's (#630).
+pub(crate) fn border_color(doc: &crate::app::Doc, rows: &[Row], tops: &[f32], li: usize) -> Color32 {
+    let discrete = |i: usize| rows.get(i).is_some_and(|r| is_discrete(doc, r));
+    let adjoin = || (tops[li] + rows[li].h - tops[li + 1]).abs() < 0.5;
+    if discrete(li) && discrete(li + 1) && adjoin() { crate::theme::DISCRETE_LINE } else { crate::theme::LANE_BORDER }
 }
 
 /// Whether a lane draws curves: an analog-kind one, not a discrete row nor an added time axis. Only such a lane has values,
@@ -3973,14 +3981,14 @@ mod menu_tests {
     }
 
     /// A lane is `max(its height, need)` with need = 8 + 20 × (name row + the shown stat rows) + the toggle row (30);
-    /// a discrete row is the design's 47 (design §3.1, §3.2). The default analog lane (93) is lifted to its need.
+    /// a discrete row is the design's 24 (design §3.1, §3.2, #630). The default analog lane (93) is lifted to its need.
     #[test]
     fn lane_height_is_the_larger_of_the_height_and_the_headers_need() {
         crate::dpi::set(96);
         let mut h = Harness::new();
         let rows = lane_layout(h.doc());
         for r in &rows {
-            let want = if matches!(r.key, ChanKey::Digital(_)) { 47.0 } else { 8.0 + 20.0 * 3.0 + 30.0 };
+            let want = if matches!(r.key, ChanKey::Digital(_)) { 24.0 } else { 8.0 + 20.0 * 3.0 + 30.0 };
             assert_eq!(r.h, want, "{:?}: default RMS + H1 rows, 93 lifted to 98", r.key);
         }
         // Min / Max on: five text rows, 138.
@@ -5947,7 +5955,7 @@ mod menu_tests {
         assert_eq!(named(&h), Some(Color32::from_rgb(9, 8, 7)));
     }
 
-    /// A discrete row: the design's height, a solid bar in the curve colour (black by default) where the signal is 1 (the accent when
+    /// A discrete row: the design's height, a solid bar in the curve colour (grey by default) where the signal is 1 (the accent when
     /// selected), the value at visor 1 at the right of the panel, «−» while inverted.
     #[test]
     fn a_discrete_row_draws_a_solid_bar_and_its_value() {
@@ -5955,31 +5963,132 @@ mod menu_tests {
         let mut h = Harness::new();
         let rows = lane_layout(h.doc());
         let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
-        assert_eq!(rows[li].h, 47.0);
+        assert_eq!(rows[li].h, 24.0);
         let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("the demo's first discrete channel turns on");
         h.app.active_doc_mut().unwrap().main_cursor = k_on;
         h.frame(vec![]);
         let top = lane_top(&h, li);
         let bars = |h: &Harness, col: Color32| -> Vec<Rect> {
-            h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0 => Some(r.rect), _ => None }).collect()
+            h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 12.0 && r.rect.top() >= top && r.rect.bottom() <= top + 24.0 => Some(r.rect), _ => None }).collect()
         };
-        let b = bars(&h, crate::theme::TEXT);
-        assert!(!b.is_empty(), "a bar in the curve colour (black by default)");
-        assert_eq!(b[0].center().y, top + 23.0, "centred on the row's middle");
+        let b = bars(&h, crate::theme::DISCRETE_BAR);
+        assert!(!b.is_empty() && bars(&h, crate::theme::TEXT).is_empty(), "a bar in the curve colour (grey by default)");
+        assert_eq!(b[0].center().y, top + 12.0, "centred on the row's middle");
         let right = 8.0 + h.app.geo.view_left;
-        let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 23.5)).abs() < 16.0 && p.x < right && p.x > right - 40.0);
+        let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 12.0)).abs() < 12.0 && p.x < right && p.x > right - 40.0);
         assert!(one.is_some(), "the value 1 right-aligned in the panel: {:?}", texts(&h).iter().filter(|t| t.0 == "1").collect::<Vec<_>>());
         // Selected: the accent.
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.frame(vec![]);
-        assert!(!bars(&h, crate::theme::ACCENT).is_empty() && bars(&h, crate::theme::TEXT).is_empty());
+        assert!(!bars(&h, crate::theme::ACCENT).is_empty() && bars(&h, crate::theme::DISCRETE_BAR).is_empty());
         // Inverted: the minus sign after the name.
         h.app.active_doc_mut().unwrap().dig_mut(0).invert = true;
         h.frame(vec![]);
         assert!(texts(&h).iter().any(|(s, ..)| s == "−"));
     }
 
-    /// #409: the curve-colour command colours a discrete channel's bar (black by default); the name colour does not.
+    /// #630: the line between two discrete rows, a pasted one among them, is grey; the one over the first, under the last and
+    /// on both sides of a time axis between them is the usual one: the two neighbours decide.
+    #[test]
+    fn the_line_between_two_discrete_rows_is_grey() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 4 {
+                let mut c = d.osc.digital[0].clone();
+                c.id = format!("D{}", d.osc.digital.len() + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            d.selection = [ChanKey::Digital(0)].into();
+        }
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Digital(1)].into();
+        d.add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        d.selection.clear();
+        for i in 1..d.chans.len() {
+            d.chans[i].visible = false;
+        }
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert!(rows.iter().any(|r| matches!(r.key, ChanKey::Computed(_))) && rows.iter().any(|r| matches!(r.key, ChanKey::Axis(_))), "a pasted row and an axis");
+        let (mut grey, mut usual) = (0, 0);
+        for li in 0..rows.len() - 1 {
+            let y = lane_top(&h, li) + rows[li].h - 1.0;
+            let colours: Vec<_> = h.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::LineSegment { points, stroke } if points[0].y == points[1].y && (points[0].y - y - 0.5).abs() < 0.01 && points[1].x - points[0].x > 100.0 => Some((stroke.color.clone(), stroke.width)),
+                _ => None,
+            }).collect();
+            let both = is_discrete(h.doc(), &rows[li]) && is_discrete(h.doc(), &rows[li + 1]);
+            let want = if both { crate::theme::DISCRETE_LINE } else { crate::theme::LANE_BORDER };
+            assert_eq!(colours, [(eframe::epaint::ColorMode::Solid(want), 1.0)], "under {:?}", rows[li].key);
+            if both { grey += 1 } else { usual += 1 }
+        }
+        assert!(grey >= 2 && usual >= 3, "{grey} grey, {usual} usual");
+    }
+
+    /// #630: whatever the scale, the bar, the texts and the pasted row's arrows lie in the row, over the line under it, and the
+    /// bar is on the texts' middle.
+    #[test]
+    fn everything_in_a_discrete_row_fits_it_at_every_scale() {
+        for (dpi, zoom) in SCALES.into_iter().chain([(96, 0.75), (120, 0.75)]) {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let what = format!("{dpi} dpi, zoom {zoom}");
+                let mut h = Harness::new();
+                h.ctx.set_fonts(crate::app_fonts());
+                let d = h.app.active_doc_mut().unwrap();
+                d.dig_mut(0).invert = true;
+                d.selection = [ChanKey::Digital(0)].into();
+                h.app.copy_channels_for_merge();
+                h.app.paste_channels_for_merge();
+                let d = h.app.active_doc_mut().unwrap();
+                d.selection.clear();
+                d.chans.iter_mut().for_each(|c| c.visible = false);
+                d.xscale = Some(0.05);
+                h.idle(3);
+                let rows = lane_layout(h.doc());
+                let x = 8.0 + h.app.geo.view_left;
+                let mut seen = 0;
+                for (li, r) in rows.iter().enumerate().filter(|(_, r)| is_discrete(h.doc(), r)) {
+                    let (top, bottom) = (lane_top(&h, li), lane_top(&h, li) + r.h - g::line_w());
+                    let mid = crate::lanecmd::digital_mid(top);
+                    let within = |a: f32, b: f32| a >= top && b <= bottom;
+                    for s in &h.shapes {
+                        let b = s.shape.visual_bounding_rect();
+                        if !(b.center().y > top && b.center().y < bottom) || b.height() > r.h {
+                            continue;
+                        }
+                        match &s.shape {
+                            Shape::Text(t) if b.right() <= x => {
+                                seen += 1;
+                                let line = t.galley.rect.translate(t.pos.to_vec2());
+                                assert!(within(line.top(), line.bottom()), "{what}: {:?} {line:?} in {top}..{bottom}", t.galley.text());
+                                assert!((line.center().y - mid).abs() <= 1.0, "{what}: {:?} on the middle {mid}: {line:?}", t.galley.text());
+                                assert_eq!(t.galley.job.sections[0].format.font_id.size, crate::dpi::zfont(13.0), "{what}");
+                            }
+                            Shape::Rect(q) if q.fill == crate::theme::DISCRETE_BAR => {
+                                seen += 1;
+                                assert!(within(b.top(), b.bottom()) && (b.center().y - mid).abs() < 0.01 && b.top() > top && b.bottom() < bottom, "{what}: the bar {b:?} in {top}..{bottom}");
+                            }
+                            Shape::Path(_) => {
+                                seen += 1;
+                                assert!(within(b.top(), b.bottom()), "{what}: an arrow {b:?} in {top}..{bottom}");
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                assert!(seen >= 7, "{what}: two names, the value, the minus, a bar, two arrows: {seen}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #409: the curve-colour command colours a discrete channel's bar (grey by default); the name colour does not.
     #[test]
     fn the_curve_colour_command_colours_a_discrete_bar() {
         crate::dpi::set(96);
@@ -5990,19 +6099,19 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().main_cursor = k_on;
         h.frame(vec![]);
         let top = lane_top(&h, li);
-        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0)).count();
-        assert!(bars(&h, crate::theme::TEXT) > 0, "black by default");
+        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 12.0 && r.rect.top() >= top && r.rect.bottom() <= top + 24.0)).count();
+        assert!(bars(&h, crate::theme::DISCRETE_BAR) > 0, "grey by default");
         let blue = Color32::from_rgb(10, 60, 200);
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.active_doc_mut().unwrap().set_name_color_selected(Color32::from_rgb(200, 10, 10));
         h.app.active_doc_mut().unwrap().selection.clear();
         h.frame(vec![]);
-        assert!(bars(&h, crate::theme::TEXT) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
+        assert!(bars(&h, crate::theme::DISCRETE_BAR) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.active_doc_mut().unwrap().set_color_selected(blue);
         h.app.active_doc_mut().unwrap().selection.clear();
         h.frame(vec![]);
-        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::TEXT) == 0, "the bar is in the curve colour");
+        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::DISCRETE_BAR) == 0, "the bar is in the curve colour");
     }
 
     /// The ruler sits directly under the last lane, and is pinned to the bottom when the lanes fill the view.
@@ -8424,7 +8533,7 @@ ASCII
     }
 
     /// Display scaling and the channel-area scale (ribbon item 35): a lane is scaled once from its height in 100 %
-    /// units, a discrete row is `zs(47)`, the need is the header's (scaled by the same factor); the stored heights
+    /// units, a discrete row is `zs(24)`, the need is the header's (scaled by the same factor); the stored heights
     /// (`y_analog`, the per-lane base) stay in 100 % units.
     #[test]
     fn lane_heights_scale_once_and_the_stored_heights_stay_in_100_units() {
@@ -8435,12 +8544,12 @@ ASCII
                 h.app.active_doc_mut().unwrap().y_analog = 300.0;
                 let rows = lane_layout(h.doc());
                 for r in &rows {
-                    let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(47.0) } else { crate::dpi::zs(300.0) };
+                    let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(24.0) } else { crate::dpi::zs(300.0) };
                     assert_eq!(r.h, want, "{:?} at {dpi} dpi, zoom {zoom}", r.key);
                 }
                 if (dpi, zoom) == (96, 2.0) {
                     assert_eq!(rows.iter().map(|r| r.h).collect::<Vec<_>>().first().copied(), Some(600.0), "a 300 lane is 600 high at zoom 2");
-                    assert_eq!(rows.last().map(|r| r.h), Some(94.0), "a discrete row is 47 x 2");
+                    assert_eq!(rows.last().map(|r| r.h), Some(48.0), "a discrete row is 24 x 2");
                 }
                 assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0)), 300.0, "stored heights stay in 100 % units");
                 // The default (93) is lifted to the header's need, itself scaled.
@@ -8880,7 +8989,7 @@ ASCII
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
                 let (w, tail) = (crate::dpi::zs(1.0), crate::dpi::zs(4.0));
-                let bar_h = 2.0 * crate::dpi::zs(11.0);
+                let bar_h = 2.0 * crate::dpi::zs(6.0);
                 let bars = |xscale: f64| -> Vec<Rect> {
                     let mut h = Harness::new();
                     // The view starts just before the first transition of a discrete channel.

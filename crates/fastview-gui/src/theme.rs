@@ -6,7 +6,7 @@
 
 use eframe::egui::{self, Color32};
 
-/// Text, the default name colour, discrete bars.
+/// Text, the default name colour.
 pub const TEXT: Color32 = Color32::from_rgb(0x1B, 0x1F, 0x24);
 /// Group captions, secondary text, chips.
 pub const MUTED: Color32 = Color32::from_rgb(0x5B, 0x64, 0x70);
@@ -20,6 +20,9 @@ pub const BORDER: Color32 = Color32::from_rgb(0xD5, 0xDA, 0xE1);
 /// strongest colour, the text colour (there is one light palette, no dark theme), so a border is never mistaken for a
 /// lane's light [`ZERO_LINE`] and the divider stands apart from the grey [`GRID`] lines.
 pub const LANE_BORDER: Color32 = TEXT;
+/// A discrete channel's bar by default, and the line between two discrete rows (#630).
+pub const DISCRETE_BAR: Color32 = Color32::from_rgb(0x7C, 0x85, 0x92);
+pub const DISCRETE_LINE: Color32 = Color32::from_rgb(0x8A, 0x91, 0x9B);
 /// A lane's zero line: light, under the curves.
 pub const ZERO_LINE: Color32 = Color32::from_rgb(200, 200, 200);
 /// The plot grid; the diagrams'.
