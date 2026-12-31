@@ -1338,7 +1338,7 @@ save-tip-times = Such a file cannot give the times of this record's samples
 
 # Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
 save-one-channel-is = { $names }: the file has the curve, and the formula in the parameter set (.set) gives the angle. Without it, and in other programs, the circle and vector diagrams are not right.
-save-two-channels-are = { $names }: the file has two parts, R and X, P and Q or Re and Im. The curve of the channel itself is not in it, nor the levels and limits set on it.
+save-two-channels-are = { $names }: the file has two parts, R and X, P and Q or Re and Im. The curve of the channel itself and the levels and limits set on it are not in the file.
 
 # What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
 save-note-ohms =

@@ -7,7 +7,7 @@ use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
 use crate::oscgeom::Window;
-use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding, FileType, OhmLimit};
+use fvb_core::comtrade::{self, AnalogChannel, Angle, DataFormat, Encoding, FileType, OhmLimit};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
@@ -63,9 +63,9 @@ impl NewRecord {
     /// not `d`'s after a merge: whose values the file has a step apart, or whose complex value the settings' formulas give
     /// at the new times.
     ///
-    /// `converted`: the file is of another revision or data-file type than the record has been. Then a channel keeps its scale
-    /// while the file can have its numbers, and gets one made for it else.
-    pub fn record(&mut self, d: &Doc, converted: bool) -> (Oscillogram, Vec<usize>) {
+    /// `converted`: the data-file type the record has been of, when the file is of another one or another revision. Then a
+    /// channel keeps its scale while the file can have its numbers, and gets one made for it else.
+    pub fn record(&mut self, d: &Doc, converted: Option<DataFormat>) -> (Oscillogram, Vec<usize>) {
         let mut osc = d.osc.clone();
         osc.extra_freq.clear();
         osc.analog.extend(self.made.iter().cloned());
@@ -78,12 +78,12 @@ impl NewRecord {
         // which holds the value before it: the document gets the channels as they are read back. One that the merge has
         // resampled gets another scale when its own has no number for a value of it. A channel whose samples stayed keeps the
         // scale and the numbers it has in its file: the time added to it has the nearest value to 0 that these can say.
-        if d.rec_diff.any() || converted {
+        if d.rec_diff.any() || converted.is_some() {
             let marks = d.osc.file_type().rev >= 1999;
             for i in 0..d.osc.analog.len() {
                 // (What an impedance lacks may not read as the value before it.)
                 let unmarked = !marks && osc.analog[i].missing.contains(&true) && is_ohm(osc.analog[i].file_unit());
-                if converted && (unmarked || !osc.keeps_numbers(i)) {
+                if converted.is_some_and(|from| unmarked || !osc.keeps_numbers(i, from)) {
                     let was = complex::limit_of(&mut self.tree, &self.set_keys, i);
                     if let Some(l) = rescale(&mut osc, i, true, was) {
                         complex::set_limit(&mut self.tree, &self.set_keys, i, l.ohms);
@@ -91,7 +91,7 @@ impl NewRecord {
                 }
                 let mut read = comtrade::as_written(&osc, &osc.analog[i]);
                 let foreign = d.chans[i].foreign;
-                if !converted && ((d.rec_diff.resampled || foreign) && is_cut(&osc.analog[i], &read) || foreign && is_coarse(&osc, &osc.analog[i])) {
+                if converted.is_none() && ((d.rec_diff.resampled || foreign) && is_cut(&osc.analog[i], &read) || foreign && is_coarse(&osc, &osc.analog[i])) {
                     rescale(&mut osc, i, foreign, None);
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }
@@ -100,6 +100,9 @@ impl NewRecord {
                     anew.push(i);
                 }
             }
+        }
+        if converted.is_some() && d.osc.file_type().rev < 1999 {
+            complex::note_primary(&mut self.tree, &self.set_keys, &d.osc.analog);
         }
         // The complex values are those that an open will work out.
         if d.rec_diff.retimed {
@@ -145,7 +148,9 @@ fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
 fn rescale(osc: &mut Oscillogram, i: usize, limited: bool, was: Option<f64>) -> Option<OhmLimit> {
     let c = &osc.analog[i];
     let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
-    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+    // (Without a mark a missing sample is the one before it; an impedance has its own way.)
+    let held = osc.file_type().rev < 1999 && !is_ohm(&unit);
+    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) && !held { f64::NAN } else { *v }).collect();
     let (values, limit) = if limited && is_ohm(&unit) { comtrade::ohm_curve(osc, &values, c.known_phasors(), 1.0, osc.period_of(c.own_rate), was) } else { (values, None) };
     let (made, _) = comtrade::made_channel(osc, &c.id, &unit, &values);
     let c = &mut osc.analog[i];
@@ -224,6 +229,7 @@ impl crate::app::Computed {
 
 /// A document's record as it was before [`Doc::set_file_type`].
 pub(super) struct OldType {
+    pub data: DataFormat,
     header: comtrade::OldHeader,
     pages: (Encoding, Encoding, Option<i32>),
 }
@@ -237,7 +243,7 @@ impl Doc {
         if from == to {
             return None;
         }
-        let old = OldType { header: self.osc.set_file_type(to), pages: (self.codepage, self.read_enc, self.cp_raw) };
+        let old = OldType { data: from.data, header: self.osc.set_file_type(to), pages: (self.codepage, self.read_enc, self.cp_raw) };
         if from.rev < 2013 && to.rev >= 2013 && self.osc.looks_utf8(self.codepage) {
             (self.codepage, self.cp_raw, self.osc.text_enc) = (Encoding::Utf8, None, Some(Encoding::Utf8));
         }
@@ -291,8 +297,9 @@ impl Doc {
 
     /// What the window of Save As says of the impedances that lose values in a file of the record's type
     /// ([`comtrade::ohm_curve`]): the limit and the channels, each limit by itself where they differ. Empty when nothing is
-    /// cut. `complex`: [`Doc::complex_formulas`], `converted`: the record has been of another type.
-    pub(super) fn cut_ohms(&self, complex: &[usize], how: ComplexAs, converted: bool) -> String {
+    /// cut. `complex`: [`Doc::complex_formulas`], `converted`: the data-file type of the
+    /// record when it has been of another type.
+    pub(super) fn cut_ohms(&self, complex: &[usize], how: ComplexAs, converted: Option<DataFormat>) -> String {
         let limit = |j: usize| if how == ComplexAs::Two && complex.contains(&j) { self.kept_parts(j).1 } else { self.kept_curve(j, complex.contains(&j)).1 };
         let computed = (0..self.computed.len()).filter(|&j| is_made(&self.computed[j])).filter_map(|j| Some((self.computed[j].name.clone(), limit(j)?)));
         let orphans: Vec<usize> = if how == ComplexAs::Two { self.orphans() } else { Vec::new() };
@@ -303,13 +310,13 @@ impl Doc {
             let limit = comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.osc.period_of(rate), None).1;
             limit.filter(|_| c.unit == "Ohm" && !c.per_second && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c)))
         };
-        let merged = (0..self.osc.analog.len()).filter(|&i| self.chans[i].foreign && !converted).filter_map(|i| Some((self.osc.analog[i].id.clone(), pasted(&self.osc.analog[i], self.osc.analog[i].own_rate)?)));
+        let merged = (0..self.osc.analog.len()).filter(|&i| self.chans[i].foreign && converted.is_none()).filter_map(|i| Some((self.osc.analog[i].id.clone(), pasted(&self.osc.analog[i], self.osc.analog[i].own_rate)?)));
         // The record's own ones that get another scale.
-        let own = (0..if converted { self.osc.analog.len() } else { 0 }).filter_map(|i| {
+        let own = converted.into_iter().flat_map(|from| (0..self.osc.analog.len()).map(move |i| (i, from))).filter_map(|(i, from)| {
             let mut osc = self.osc.header();
             osc.time.clone_from(&self.osc.time);
             osc.analog = vec![self.osc.analog[i].clone()];
-            let limit = if is_ohm(self.osc.analog[i].file_unit()) && !osc.keeps_numbers(0) { rescale(&mut osc, 0, true, None) } else { None };
+            let limit = if is_ohm(self.osc.analog[i].file_unit()) && !osc.keeps_numbers(0, from) { rescale(&mut osc, 0, true, None) } else { None };
             Some((self.osc.analog[i].id.clone(), limit?))
         });
         let pending = self.pending.iter().filter_map(|p| {

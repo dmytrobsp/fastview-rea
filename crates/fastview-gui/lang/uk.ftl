@@ -1336,7 +1336,7 @@ save-tip-times = Такий файл не може передати час ві�
 
 # Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
 save-one-channel-is = { $names }: у файлі буде крива, а кут даватиме формула з набору параметрів (.set). Без нього та в інших програмах кругова й векторна діаграми правильними не будуть.
-save-two-channels-are = { $names }: у файлі будуть дві складові — R і X, P і Q або Re та Im. Кривої самого каналу в ньому не буде, а з нею рівнів і меж, заданих на ній.
+save-two-channels-are = { $names }: у файлі будуть дві складові — R і X, P і Q або Re та Im. Кривої самого каналу та заданих на ній рівнів і меж у файлі не буде.
 
 # What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
 save-note-ohms =

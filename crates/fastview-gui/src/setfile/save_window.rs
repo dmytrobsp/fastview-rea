@@ -25,6 +25,8 @@ pub struct SaveWindow {
     beforehand: bool,
     /// The notes for each choice there has been.
     notes: Vec<(SaveHow, Vec<String>)>,
+    /// The standard has not taken the focus yet.
+    fresh: bool,
     pub then: Then,
 }
 
@@ -49,10 +51,10 @@ impl SaveWindow {
             .collect();
         let complex = d.complex_formulas();
         let names = d.complex_names(&complex);
-        let mut w = SaveWindow { how: SaveHow { file: own, complex: ComplexAs::One }, cff: cff && own.rev >= LAST, own: (own, cff && own.rev >= LAST), timed, complex, names, beforehand: false, notes: Vec::new(), then };
+        let mut w = SaveWindow { how: SaveHow { file: own, complex: ComplexAs::One }, cff: cff && own.rev >= LAST, own: (own, cff && own.rev >= LAST), timed, complex, names, beforehand: false, notes: Vec::new(), fresh: true, then };
         // (The curve alone may be cut at its poles: that is no reason for another file.)
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
-        if own != whole && w.offers(whole) && !d.cut_ohms(&w.complex, ComplexAs::One, false).is_empty() {
+        if own != whole && w.offers(whole) && !d.cut_ohms(&w.complex, ComplexAs::One, None).is_empty() {
             (w.how.file, w.beforehand) = (whole, true);
         }
         w.look(d, page);
@@ -113,7 +115,7 @@ impl Doc {
         let mut out = Vec::new();
         let zoned = [&self.osc.stamps.time_code, &self.osc.stamps.local_code].into_iter().any(|c| comtrade::zone_offset(c).is_some());
         let old = self.set_file_type(how.file, page);
-        let cut = self.cut_ohms(complex, how.complex, old.is_some());
+        let cut = self.cut_ohms(complex, how.complex, old.as_ref().map(|o| o.data));
         if !cut.is_empty() {
             out.push(cut);
         }
@@ -121,7 +123,7 @@ impl Doc {
         // The record's own channels whose numbers the file cannot have.
         let decimals: Vec<bool> = self.osc.analog.iter().map(|c| c.decimals).collect();
         let single = how.file.data == DataFormat::Float32;
-        let rounded = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i) }).count();
+        let rounded = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, old.data) }).count();
         self.osc.analog.iter_mut().zip(decimals).for_each(|(c, d)| c.decimals = d);
         if rounded > 0 {
             let part = format!("{:.0e}", self.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
@@ -241,6 +243,14 @@ fn window_body(ui: &mut egui::Ui, w: &mut SaveWindow) -> Option<bool> {
         picked
     };
     let now = w.how.file;
+    if w.fresh {
+        let at = FileType::REVISIONS.iter().position(|r| *r == now.rev).unwrap_or(0);
+        let r = dp(client, CHOICES + 88.0 * at as f32, 12.0 + 4.0, 88.0 - 6.0, 22.0);
+        let id = crate::widgets::controls::radio_id(ui, r, &now.rev.to_string());
+        // (The pass that measures a window keeps no focus.)
+        w.fresh = !ui.memory(|m| m.has_focus(id));
+        ui.memory_mut(|m| m.request_focus(id));
+    }
     let why = |exists: bool| tr(if exists { "save-tip-times" } else { "save-tip-2013" });
     let revs = FileType::REVISIONS.map(|r| (r.to_string(), 88.0, now.rev == r, w.offers_rev(r), Some(why(true))));
     if let Some(i) = row(ui, "save-standard", &revs) {
@@ -282,4 +292,47 @@ fn window_body(ui: &mut egui::Ui, w: &mut SaveWindow) -> Option<bool> {
         answer = Some(false);
     }
     answer
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{self, demo_app, event};
+    use eframe::egui::Key;
+
+    struct Window;
+
+    impl testkit::Frame for Window {
+        fn ui(&mut self, app: &mut App, ctx: &egui::Context) {
+            app.save_prompt_window(ctx);
+        }
+
+        fn input(&mut self, ctx: &egui::Context, raw: &mut egui::RawInput) {
+            crate::dialogs::take_dialog_tabs(ctx, raw);
+        }
+    }
+
+    /// Tab goes from row to row, the arrows choose in one, over a choice that is off; Enter goes on, from any row.
+    #[test]
+    fn the_keyboard_chooses() {
+        let mut app = demo_app();
+        assert_eq!(app.docs[0].osc.file_type(), FileType { rev: 1999, data: DataFormat::Ascii });
+        app.save_active_as();
+        let mut h = testkit::Harness::of(app, egui::vec2(1200.0, 800.0), Window);
+        h.idle(3);
+        let mut press = |k: Key| {
+            h.frame(vec![event::key(k)]);
+            h.idle(2);
+            h.app.setfile.window.as_ref().map(|w| (w.how.file.rev, w.how.file.data, w.cff))
+        };
+        use DataFormat::{Ascii, Int16};
+        let seen = [Key::ArrowRight, Key::ArrowLeft, Key::Tab, Key::ArrowRight, Key::ArrowRight, Key::ArrowLeft].map(&mut press);
+        let want = [(2013, Ascii, false), (1999, Ascii, false), (1999, Ascii, false), (1999, Int16, false), (1999, Ascii, false), (1999, Int16, false)];
+        assert_eq!(seen, want.map(Some), "the standard has the focus; the types that are off are passed over");
+        for _ in 0..2 {
+            press(Key::Tab);
+        }
+        assert_eq!(press(Key::Enter), None);
+        assert!(h.app.sysdlg_busy(), "the file dialog");
+    }
 }

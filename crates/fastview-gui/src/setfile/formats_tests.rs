@@ -1,0 +1,407 @@
+//! A Save As in every standard and data format from every one (#624). What the channels, the times and the discrete channels are
+//! in the new file is compared by [`super::as_shown`] at each save; here the header, the angles, the names and what follows a
+//! save.
+
+use super::new_record_tests::again;
+use super::own_set_tests::{files, new_app, open};
+use super::{ComplexAs, SaveHow, SaveWindow, Then};
+use crate::app::App;
+use fvb_core::comtrade::{self, DataFormat, Encoding, FileType};
+use std::path::{Path, PathBuf};
+
+const N: usize = 300;
+
+/// The number of the data file of analog channel `i` at sample `k`: whole ones to the ends of the type; with decimals where the
+/// type has them; none for a missing sample.
+fn number(t: FileType, i: usize, k: usize) -> Option<f64> {
+    let wave = |amp: f64, deg: f64| amp * (std::f64::consts::TAU * k as f64 / 20.0 + deg.to_radians()).sin();
+    let marks = t.rev >= 1999;
+    if marks && matches!((i, k), (0, 0) | (0, 1) | (2, 77) | (2, 78)) {
+        return None;
+    }
+    Some(match (i, k, t.data) {
+        // The ends of the type.
+        (2, 100, DataFormat::Int16) => if marks { -32_767.0 } else { -32_768.0 },
+        (2, 101, DataFormat::Int16) => 32_767.0,
+        (2, 100, DataFormat::Int32) => -2_147_483_647.0,
+        (2, 101, DataFormat::Int32) => 2_147_483_646.0,
+        (2, 100, DataFormat::Ascii) => -99_999.0,
+        (2, 101, DataFormat::Ascii) => if marks { 99_998.0 } else { 99_999.0 },
+        (2, 100, DataFormat::Float32) => -1.5e9,
+        (3, _, DataFormat::Ascii) => (wave(700.0, 10.0) * 1e4).round() / 1e4,
+        (3, _, DataFormat::Float32) => f64::from(wave(0.7, 10.0) as f32),
+        (0, ..) => wave(9000.0, 30.0).round(),
+        (1, ..) => wave(20_000.0, -20.0).round(),
+        _ => wave(12_000.0, 75.0).round() + 100.0,
+    })
+}
+
+/// A record of type `t` as a file of its own bytes: four analog channels on odd scales, seventeen discrete ones, two rate
+/// sections, names in Ukrainian (in UTF-8 when `utf8`).
+fn source(dir: &Path, t: FileType, cff: bool, utf8: bool) -> PathBuf {
+    let marks = t.rev >= 1999;
+    let first = match t.rev {
+        1991 => "Підстанція,Реєстратор".to_string(),
+        rev => format!("Підстанція,Реєстратор,{rev}"),
+    };
+    let mut cfg = format!("{first}\r\n21,4A,17D\r\n");
+    let channels = [("Ua", "kV", "0.0123", "1.7", "0", "110000,100,P"), ("Ia", "A", "3.3e-05", "0", "12.5", "600,5,S"), ("Лі", "В", "-0.5", "12.25", "0", "1,1,S"), ("Тиск", "", "0.001", "-3", "0", "1,1,S")];
+    for (i, (name, unit, a, b, skew, ratio)) in channels.into_iter().enumerate() {
+        cfg += &format!("{},{name},A,ПЛ,{unit},{a},{b},{skew},-32767,32767{}\r\n", i + 1, if marks { format!(",{ratio}") } else { String::new() });
+    }
+    for k in 1..=17 {
+        cfg += &if marks { format!("{k},Вимикач {k},,,{}\r\n", k % 2) } else { format!("{k},Вимикач {k},{}\r\n", k % 2) };
+    }
+    let date = if marks { "25/03/2024" } else { "03/25/24" };
+    cfg += &format!("50\r\n2\r\n1000,150\r\n2000,{N}\r\n{date},10:20:30.123456\r\n{date},10:20:30.198456\r\n{}\r\n", t.data.name());
+    if marks {
+        cfg += "1\r\n";
+    }
+    if t.rev >= 2013 {
+        cfg += "+2,+2\r\nB,3\r\n";
+    }
+    let mut dat = Vec::new();
+    for k in 0..N {
+        let us = if k < 150 { k * 1000 } else { 149_000 + (k - 149) * 500 };
+        let bits: Vec<bool> = (0..17).map(|j| (k / (7 + j)) % 2 == 1).collect();
+        if t.data == DataFormat::Ascii {
+            let values: Vec<String> = (0..4).map(|i| number(t, i, k).map_or("99999".into(), |x| x.to_string())).collect();
+            let bits: Vec<&str> = bits.iter().map(|b| if *b { "1" } else { "0" }).collect();
+            dat.extend(format!("{},{us},{},{}\r\n", k + 1, values.join(","), bits.join(",")).into_bytes());
+            continue;
+        }
+        dat.extend((k as u32 + 1).to_le_bytes());
+        dat.extend((us as u32).to_le_bytes());
+        for i in 0..4 {
+            let x = number(t, i, k);
+            match t.data {
+                DataFormat::Int16 => dat.extend(x.map_or(i16::MIN, |x| x as i16).to_le_bytes()),
+                DataFormat::Int32 => dat.extend(x.map_or(i32::MIN, |x| x as i32).to_le_bytes()),
+                _ => dat.extend(x.map_or(-f32::MAX, |x| x as f32).to_le_bytes()),
+            }
+        }
+        for word in bits.chunks(16) {
+            dat.extend(word.iter().enumerate().fold(0u16, |w, (j, b)| w | u16::from(*b) << j).to_le_bytes());
+        }
+    }
+    let text = |s: &str| comtrade::encode_text(s, if utf8 { Encoding::Utf8 } else { Encoding::Cp1251 });
+    if cff {
+        let path = dir.join("rec.cff");
+        let head = if t.data == DataFormat::Ascii { "--- file type: DAT ASCII ---\r\n".to_string() } else { format!("--- file type: DAT {}: {} ---\r\n", t.data.name(), dat.len()) };
+        std::fs::write(&path, [text(&format!("--- file type: CFG ---\r\n{cfg}{head}")), dat].concat()).unwrap();
+        return path;
+    }
+    let path = dir.join("rec.cfg");
+    std::fs::write(&path, text(&cfg)).unwrap();
+    std::fs::write(path.with_extension("dat"), dat).unwrap();
+    path
+}
+
+fn types() -> impl Iterator<Item = FileType> {
+    FileType::REVISIONS.into_iter().flat_map(|rev| FileType::DATA.map(|data| FileType { rev, data }))
+}
+
+/// The lines of the `.cfg` of `path`, a `.cff`'s too.
+fn cfg_lines(path: &Path) -> Vec<String> {
+    let text = comtrade::decode_bytes(&std::fs::read(path).unwrap(), Encoding::Cp1251);
+    let lines = text.lines().skip_while(|l| l.contains("--- file type: CFG"));
+    lines.take_while(|l| !l.starts_with("--- ")).map(str::to_string).collect()
+}
+
+/// The header is one of its revision: the fields of the lines, the dates, the lines after the type.
+fn assert_header(path: &Path, t: FileType) {
+    let l = cfg_lines(path);
+    let fields = |k: usize| l[k].split(',').count();
+    let (na, nd) = (l[1].split(',').nth(1).unwrap().trim_end_matches('A').parse::<usize>().unwrap(), 17);
+    assert_eq!(fields(0), if t.rev == 1991 { 2 } else { 3 }, "{t:?}: {}", l[0]);
+    assert!(t.rev == 1991 || l[0].ends_with(&format!(",{}", t.rev)), "{}", l[0]);
+    assert!((2..2 + na).all(|k| fields(k) == if t.rev == 1991 { 10 } else { 13 }), "{t:?}");
+    assert!((2 + na..2 + na + nd).all(|k| fields(k) == if t.rev == 1991 { 3 } else { 5 }), "{t:?}");
+    let rates: usize = l[3 + na + nd].parse().unwrap();
+    let k = 4 + na + nd + rates.max(1);
+    assert_eq!(l[k], if t.rev == 1991 { "03/25/24,10:20:30.123456" } else { "25/03/2024,10:20:30.123456" }, "{t:?}");
+    assert_eq!(l[k + 2], t.data.name());
+    assert_eq!(l.len(), k + match t.rev { 1991 => 3, 1999 => 4, _ => 6 }, "{t:?}");
+}
+
+/// Every pair of a source of the data format `data` and a target: the header is the target's, the names, ratios and angles are
+/// there, the original's files are as they were, and the document goes on as a record of the new type.
+fn every_target(data: DataFormat) {
+    let (mut done, mut failed) = (0, Vec::new());
+    for from in FileType::REVISIONS.map(|rev| FileType { rev, data }) {
+        for (from_cff, utf8) in [(false, false), (false, true), (true, true)] {
+            if (from_cff || utf8) && from.rev < 2013 {
+                continue;
+            }
+            for to in types() {
+                for cff in [false, true] {
+                    if cff && to.rev < 2013 || !to.exists() && to != from {
+                        continue;
+                    }
+                    let tag = format!("{from:?} cff {from_cff} utf8 {utf8} to {to:?} cff {cff}");
+                    match std::panic::catch_unwind(|| one_pair((from, from_cff, utf8), (to, cff), &tag)) {
+                        Ok(saved) => done += usize::from(saved),
+                        Err(e) => failed.push(format!("{tag}: {}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())),
+                    }
+                }
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{} fail:\n{}", failed.len(), failed.join("\n"));
+    assert!(done >= 55, "{done}");
+}
+
+#[test]
+fn ascii_is_saved_as_every_type() {
+    every_target(DataFormat::Ascii);
+}
+
+#[test]
+fn binary_is_saved_as_every_type() {
+    every_target(DataFormat::Int16);
+}
+
+#[test]
+fn binary32_is_saved_as_every_type() {
+    every_target(DataFormat::Int32);
+}
+
+#[test]
+fn float32_is_saved_as_every_type() {
+    every_target(DataFormat::Float32);
+}
+
+fn one_pair((from, from_cff, utf8): (FileType, bool, bool), (to, cff): (FileType, bool), tag: &str) -> bool {
+    let dir = tempfile::tempdir().unwrap();
+    let path = source(dir.path(), from, from_cff, utf8);
+    let mut app = new_app();
+    open(&mut app, &path);
+    let window = SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default());
+    // A 1991 binary file has one rate for all of its samples.
+    let one_rate = |t: FileType| t.rev == 1991 && t.data != DataFormat::Ascii;
+    let said = to == from || !one_rate(to) || one_rate(from);
+    assert_eq!(window.offers(to), said, "{tag}");
+    if !said {
+        return false;
+    }
+    app.append_computed(&[("Сума".into(), "Ua+Ia*3".into()), ("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+    let own = files(dir.path(), "rec");
+    let phasors = app.docs[0].computed[1].raw_phasors.clone().unwrap();
+    let before = app.docs[0].osc.clone();
+    let target = dir.path().join(if cff { "new.cff" } else { "new.cfg" });
+    app.save_doc_with(0, &target, SaveHow { file: to, complex: ComplexAs::One }).unwrap_or_else(|e| panic!("{tag}: {e}"));
+    assert_eq!(files(dir.path(), "rec"), own, "{tag}: the original");
+    assert_header(&target, to);
+    let check = |app: &App, tag: &str| {
+        let d = &app.docs[0];
+        let names: Vec<&str> = d.osc.analog.iter().map(|c| c.id.as_str()).collect();
+        assert_eq!(names, ["Ua", "Ia", "Лі", "Тиск", "Сума", "Z"], "{tag}");
+        assert_eq!((d.osc.digital[16].id.as_str(), d.osc.station.as_str(), d.osc.analog[0].ccbm.as_str()), ("Вимикач 17", "Підстанція", "ПЛ"), "{tag}");
+        for (a, b) in d.osc.analog.iter().zip(&before.analog) {
+            assert_eq!((&a.unit, a.skew), (&b.unit, b.skew), "{tag}: {}", a.id);
+            if to.rev >= 1999 {
+                assert_eq!((a.primary, a.secondary, a.is_primary), (b.primary, b.secondary, b.is_primary), "{tag}: {}", a.id);
+            }
+        }
+        // The impedance has its angle, but where the file lacks a value.
+        let z = d.osc.analog[5].known_phasors().unwrap_or_else(|| panic!("{tag}: no angle"));
+        let kept: Vec<_> = z.iter().zip(&phasors).filter(|(a, _)| a.is_finite()).collect();
+        assert!(kept.len() > N / 2 && kept.iter().all(|(a, b)| (**a - **b).norm() <= 2e-3 * b.norm()), "{tag}: {} angles", kept.len());
+    };
+    check(&app, tag);
+    let mut file = again(&target);
+    check(&file, &format!("{tag}, opened"));
+    // It is the document's own file now.
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].recompute_signals();
+    assert!(app.save_active(), "{tag}");
+    assert!(again(&target).docs[0].chans[0].invert, "{tag}");
+    file.append_computed(&[("More".into(), "Ua*2".into())]).unwrap();
+    file.save_doc_to(0, &dir.path().join(if cff { "third.cff" } else { "third.cfg" })).unwrap();
+    assert_eq!(file.docs[0].osc.file_type(), to, "{tag}");
+    true
+}
+
+fn save_as(app: &mut App, to: FileType, path: &Path) {
+    app.save_doc_with(0, path, SaveHow { file: to, complex: ComplexAs::One }).unwrap();
+}
+
+const fn file(rev: i32, data: DataFormat) -> FileType {
+    FileType { rev, data }
+}
+
+/// A record with the lines of the `.cfg` changed.
+fn changed(dir: &Path, t: FileType, change: &[(&str, &str)]) -> App {
+    let path = source(dir, t, false, false);
+    let mut text = comtrade::decode_bytes(&std::fs::read(&path).unwrap(), Encoding::Cp1251);
+    for (a, b) in change {
+        assert!(text.contains(a), "{a}");
+        text = text.replace(a, b);
+    }
+    std::fs::write(&path, comtrade::encode_text(&text, Encoding::Cp1251)).unwrap();
+    let mut app = new_app();
+    open(&mut app, &path);
+    app
+}
+
+/// The start and the trigger are the same moments: a year that two digits cannot say has four in a 1991 file, digits past a
+/// microsecond are cut before 2013, a date that is none stays, and at 2013 the zone of a record that says none is not made up.
+#[test]
+fn the_moments_of_a_record_go_along() {
+    let stamps = |app: &App| {
+        let s = &app.docs[0].osc.stamps;
+        [&s.start_date, &s.start_time, &s.trigger_date, &s.time_code, &s.tmq_code].map(|t| t.to_string())
+    };
+    let whole = file(1999, DataFormat::Ascii);
+    for (date, to, want) in [("25/03/1998", 1991, "03/25/1998"), ("05/03/2024", 1991, "03/05/24"), ("05/03/2024", 2013, "05/03/2024"), ("", 1991, ""), ("00/00/0000", 2013, "00/00/0000")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = changed(dir.path(), whole, &[("25/03/2024", date)]);
+        save_as(&mut app, file(to, DataFormat::Ascii), &dir.path().join("new.cfg"));
+        let (code, quality) = if to == 2013 { ("x", "F") } else { ("", "") };
+        assert_eq!(stamps(&app), [want, "10:20:30.123456", want, code, quality], "{date} at {to}");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(2013, DataFormat::Int16), &[("10:20:30.123456", "10:20:30.123456789")]);
+    assert_eq!(app.docs[0].osc.stamp_per_second(), 1e9);
+    save_as(&mut app, whole, &dir.path().join("new.cfg"));
+    assert_eq!(stamps(&app), ["25/03/2024", "10:20:30.123456", "25/03/2024", "", ""]);
+}
+
+/// A file that cannot say when the samples are is not offered: 1991 has one rate for a binary record and counts 35 minutes in an
+/// ASCII one, and no revision has half a microsecond in its stamps but 2013 with nine digits.
+#[test]
+fn a_type_that_loses_the_times_is_off() {
+    let offers = |app: &mut App| {
+        let w = SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default());
+        (types().filter(|t| w.offers(*t)).collect::<Vec<_>>(), w)
+    };
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(1999, DataFormat::Ascii), &[]);
+    let (all, _) = offers(&mut app);
+    assert!(!all.contains(&file(1991, DataFormat::Int16)) && all.len() == 7, "{all:?}");
+    // One rate: every type there is.
+    app.docs[0].osc.rate_segs = vec![(1000.0, N)];
+    app.docs[0].osc.time = (0..N).map(|k| k as f64 / 1000.0).collect();
+    assert_eq!(offers(&mut app).0.len(), 8);
+    // Forty minutes, by its stamps.
+    app.docs[0].osc.rate_segs = vec![(0.0, N)];
+    app.docs[0].osc.time = (0..N).map(|k| k as f64 * 8.0).collect();
+    let (all, mut w) = offers(&mut app);
+    assert_eq!(all.len(), 6);
+    assert!(!w.offers_rev(1991) && w.offers_rev(1999));
+    w.choose_rev(1991);
+    assert_eq!(w.how.file, file(1999, DataFormat::Ascii), "nothing to choose there");
+    // Two samples in a microsecond.
+    app.docs[0].osc.time = (0..N).map(|k| k as f64 * 5e-7).collect();
+    assert_eq!(offers(&mut app).0, [file(1999, DataFormat::Ascii)], "its own only");
+}
+
+/// The window starts with the record's own type and kind of file; another standard moves a choice it does not have.
+#[test]
+fn the_window_moves_a_choice_that_is_not_there() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = source(dir.path(), file(2013, DataFormat::Float32), true, true);
+    let mut app = new_app();
+    open(&mut app, &path);
+    app.ask_save_as(0, |_, _, _| {});
+    let w = app.setfile.window.as_mut().unwrap();
+    assert_eq!((w.how.file, w.cff, w.notes()), (file(2013, DataFormat::Float32), true, vec![]));
+    assert!(!w.has_vectors() && !w.offers(file(1999, DataFormat::Int32)));
+    w.choose_rev(1999);
+    assert_eq!((w.how.file, w.cff), (file(1999, DataFormat::Int16), false));
+    w.choose_rev(2013);
+    assert_eq!((w.how.file, w.cff), (file(2013, DataFormat::Int16), false), "it stays there");
+    w.choose_rev(1991);
+    assert_eq!(w.how.file, file(1991, DataFormat::Ascii), "two rates: no BINARY of 1991");
+    // What is lost there: two channels keep no numbers, the marks, the ratios, the zone.
+    app.note_save_choice();
+    let tr = |key: &str| crate::i18n::tr(key);
+    let rounded = crate::i18n::tr_args("save-note-rounded", &[("count", 2.into()), ("part", "0.0003".into())]);
+    assert_eq!(app.setfile.window.as_ref().unwrap().notes(), [rounded, tr("save-note-missing"), tr("save-note-ratios"), tr("save-note-zone")]);
+    // The window changed nothing of the document, nor does Esc.
+    app.answer_save_window(&eframe::egui::Context::default(), false);
+    let own = again(&path);
+    let (a, b) = (&app.docs[0].osc, &own.docs[0].osc);
+    assert!(a.file_type() == b.file_type() && a.stamps == b.stamps && a.analog.iter().zip(&b.analog).all(|(a, b)| a.samples == b.samples && a.decimals == b.decimals));
+    assert!(app.setfile.window.is_none() && !app.docs[0].set.modified);
+}
+
+/// The file dialog has the one file type chosen in the window, and a new name for a file of another type.
+#[test]
+fn the_file_dialog_has_the_type_chosen() {
+    use crate::sysdlg::testing;
+    let _gate = testing::gate();
+    for (rev, cff, want, kind) in [(1999, false, "rec", "cfg"), (2013, false, "rec_new.cfg", "cfg"), (2013, true, "rec_new.cff", "cff")] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = changed(dir.path(), file(1999, DataFormat::Int16), &[]);
+        app.save_active_as();
+        let w = app.setfile.window.as_mut().unwrap();
+        w.choose_rev(rev);
+        w.cff = cff;
+        app.answer_save_window(&eframe::egui::Context::default(), true);
+        let (_, name, ext) = testing::PROPOSED.take().unwrap();
+        assert_eq!((name.as_str(), ext.as_str()), (want, kind));
+    }
+}
+
+/// A save that fails leaves the document a record of its own type.
+#[test]
+fn a_failed_save_leaves_the_type() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(1991, DataFormat::Int16), &[]);
+    let was = app.docs[0].osc.clone();
+    let how = SaveHow { file: file(2013, DataFormat::Float32), complex: ComplexAs::One };
+    assert!(app.save_doc_with(0, &dir.path().join("no/such/folder/new.cfg"), how).is_err());
+    let now = &app.docs[0].osc;
+    assert_eq!((now.file_type(), &now.stamps, &now.rev_text, &now.format), (was.file_type(), &was.stamps, &was.rev_text, &was.format));
+    assert_eq!(app.docs[0].codepage, Encoding::Cp1251);
+}
+
+/// A record whose only Cyrillic name would read as UTF-8 at 2013, and one read in the code page 866.
+#[test]
+fn names_are_read_back_whatever_their_code_page() {
+    let latin = [("Підстанція", "S"), ("Реєстратор", "D"), ("Вимикач", "Q"), ("Тиск", "P"), (",В,", ",V,"), ("ПЛ", "L")];
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(1999, DataFormat::Int16), &latin);
+    save_as(&mut app, file(2013, DataFormat::Int16), &dir.path().join("new.cfg"));
+    for app in [&app, &again(&dir.path().join("new.cfg"))] {
+        assert_eq!(app.docs[0].osc.analog[2].id, "Лі");
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let path = source(dir.path(), file(1999, DataFormat::Int16), false, false);
+    let text = comtrade::decode_bytes(&std::fs::read(&path).unwrap(), Encoding::Cp1251).replace(['і', 'І'], "и").replace('є', "е").replace("ПЛ", "L").replace(",В,", ",V,");
+    std::fs::write(&path, comtrade::encode_text(&text, Encoding::Cp866)).unwrap();
+    let mut app = new_app();
+    app.encoding = Encoding::Cp866;
+    open(&mut app, &path);
+    assert_eq!(app.docs[0].osc.analog[3].id, "Тиск");
+    for (rev, name) in [(2013, "a.cfg"), (1991, "b.cfg")] {
+        save_as(&mut app, file(rev, DataFormat::Ascii), &dir.path().join(name));
+        assert_eq!((app.docs[0].osc.analog[3].id.as_str(), app.docs[0].osc.digital[0].id.as_str()), ("Тиск", "Вимикач 1"), "{rev}");
+    }
+}
+
+/// Pasted channels go into the new type too, and what is merged later into the record it has become.
+#[test]
+fn a_paste_and_a_merge_with_another_type() {
+    for to in [file(2013, DataFormat::Float32), file(2013, DataFormat::Int32), file(1999, DataFormat::Ascii), file(1991, DataFormat::Ascii)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = changed(dir.path(), file(1999, DataFormat::Int16), &[]);
+        let paste = |app: &mut App| {
+            app.docs[0].selection = [crate::app::ChanKey::Analog(1), crate::app::ChanKey::Digital(3)].into();
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+            app.docs[0].set_merge_offset(-0.02);
+        };
+        paste(&mut app);
+        save_as(&mut app, to, &dir.path().join("new.cfg"));
+        assert_eq!((app.docs[0].osc.analog.len(), app.docs[0].osc.digital.len(), app.docs[0].pending.len()), (5, 18, 0));
+        paste(&mut app);
+        app.merge_records();
+        app.save_doc_to(0, &dir.path().join("more.cfg")).unwrap();
+        let last = again(&dir.path().join("more.cfg"));
+        for app in [&app, &last] {
+            assert_eq!((app.docs[0].osc.file_type(), app.docs[0].osc.analog.len()), (to, 6), "{to:?}");
+        }
+    }
+}

@@ -75,7 +75,7 @@ pub(super) struct Shown {
 }
 
 /// Whether a file of `d`'s type can have every number of the channel `c`, told apart from the program's own answer.
-fn holds(d: &Doc, c: &AnalogChannel) -> bool {
+fn holds(d: &Doc, c: &AnalogChannel, from: fvb_core::comtrade::DataFormat) -> bool {
     use fvb_core::comtrade::DataFormat as F;
     let t = d.osc.file_type();
     let numbers = || c.samples.iter().enumerate().filter(|(k, _)| !c.is_missing(*k)).map(|(_, v)| c.number(*v));
@@ -83,23 +83,24 @@ fn holds(d: &Doc, c: &AnalogChannel) -> bool {
     let most = match t.data {
         F::Float32 => return true,
         F::Ascii if t.rev == 2013 || c.decimals => return !numbers().any(|x| t.rev > 1991 && x.round() == 99_999.0 && whole(x)),
-        F::Ascii => f64::INFINITY,
+        F::Ascii if from == F::Ascii => f64::INFINITY,
+        F::Ascii => 99_999.0,
         F::Int16 => 32_767.0,
         F::Int32 => 2_147_483_647.0,
     };
-    let least = if t.rev > 1991 { -most } else { -most - 1.0 };
+    let least = if t.rev > 1991 || t.data == F::Ascii { -most } else { -most - 1.0 };
     c.step() == 0.0 || numbers().all(|x| whole(x) && (least..=most).contains(&x.round()) && !(t.data == F::Ascii && t.rev > 1991 && x.round() == 99_999.0))
 }
 
 impl Shown {
-    /// `converted`: `d` has the header of another file type than the record had, `new` is made for it.
-    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs, converted: bool) -> Shown {
+    /// `converted`: `d` has the header of another file type than the record had (its data-file type), `new` is made for it.
+    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs, converted: Option<fvb_core::comtrade::DataFormat>) -> Shown {
         let marks = d.osc.file_type().rev > 1991;
         let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
         let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| {
                 let ohm = c.unit == "Ohm" && !c.per_second;
                 let unmarked = !marks && c.missing.contains(&true);
-                let kept = if converted { holds(d, c) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
+                let kept = if let Some(from) = converted { holds(d, c, from) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
                 Was {
                     name: c.id.clone(),
                     computed: false,
@@ -107,7 +108,7 @@ impl Shown {
                     // (Without a mark a sample that is missing is the one before it.)
                     values: if unmarked && !ohm { c.samples.clone() } else { whole(c) },
                     scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
-                    ohms: (ohm && (d.chans[at].foreign || converted && !kept)).then(|| {
+                    ohms: (ohm && (d.chans[at].foreign || converted.is_some() && !kept)).then(|| {
                         let values: Vec<f64> = whole(c);
                         let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, c.known_phasors(), 1.0, d.period_of(at), None).1;
                         let levels = c.known_phasors().map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());

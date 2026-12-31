@@ -27,6 +27,8 @@ const GROUPS: &str = "ComplexChannels";
 const MERGED: &str = "Merged";
 /// In a formula of a group: the ohms up to which the file has the channel ([`comtrade::ohm_curve`]).
 const LIMIT: &str = "Limit";
+/// In a channel of a group: `true`, the numbers of the file are primary ones, which a revision 1991 file does not say.
+const PRIMARY_FILE: &str = "PrimaryFile";
 
 /// What a save makes of a channel with a complex value of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -340,6 +342,16 @@ pub(super) fn limit_of(t: &mut SetTree, keys: &[String], at: usize) -> Option<f6
     formulas_of(t, keys, at).find_map(|n| n.attrs.get(LIMIT)?.parse().ok())
 }
 
+/// The groups say themselves which of the channels `analog` have primary numbers, for a file that has no field for it.
+pub(super) fn note_primary(t: &mut SetTree, keys: &[String], analog: &[comtrade::AnalogChannel]) {
+    let groups = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS));
+    for (_, n) in groups.into_iter().flat_map(|g| g.children.values_mut()).flat_map(|g| g.children.iter_mut()).filter(|(name, _)| name.starts_with("Channel")) {
+        if place_of(n, keys).and_then(|i| analog.get(i)).is_some_and(|c| c.is_primary) {
+            n.set_bool(PRIMARY_FILE, true);
+        }
+    }
+}
+
 pub(super) fn set_limit(t: &mut SetTree, keys: &[String], at: usize, limit: f64) {
     formulas_of(t, keys, at).for_each(|n| n.set_str(LIMIT, &format!("{limit:?}")));
 }
@@ -432,6 +444,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], out: &mut Vec<Worke
         let mut c = (at < na).then(|| analog(at))?;
         c.id = n.get_str("Name", "");
         (c.primary, c.secondary) = (n.get_str("PrimaryMul", "1").parse().ok()?, n.get_str("SecondaryMul", "1").parse().ok()?);
+        c.is_primary |= n.get_bool(PRIMARY_FILE, false);
         if let Some(unit) = n.attrs.get("Unit") {
             let k = units::normalize(unit).mult;
             c.samples.iter_mut().for_each(|v| *v /= k);

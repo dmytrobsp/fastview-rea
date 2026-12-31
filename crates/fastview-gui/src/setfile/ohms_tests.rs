@@ -2,7 +2,7 @@
 
 use super::new_record_tests::again;
 use super::own_set_tests::{new_app, open};
-use super::ComplexAs;
+use super::{ComplexAs, SaveHow};
 use crate::app::{App, ChanKey, Doc, PaneId};
 use fvb_core::comtrade::{AnalogChannel, DataFormat, FileType};
 use num_complex::Complex64;
@@ -312,6 +312,50 @@ fn a_pasted_scale_of_whole_ohms_is_not_kept() {
     for d in [&app.docs[0], &again(&to).docs[0]] {
         let c = d.osc.analog.iter().find(|c| c.unit == "Ohm").unwrap();
         assert!((c.samples[50] - 20.3).abs() < 0.001 && (c.samples[150] - 1.4).abs() < 0.001, "{} {}, a step is {}", c.samples[50], c.samples[150], c.step());
+    }
+}
+
+/// An impedance saved whole as FLOAT32 goes on into every other type: the load, the fault and the angle are there, the dead line
+/// is no data where the numbers are few.
+#[test]
+fn a_whole_impedance_goes_into_every_type() {
+    let s = switched_off();
+    let whole = FileType { rev: 2013, data: DataFormat::Float32 };
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = line(dir.path(), "BINARY", 1999, &s);
+        with_z(&mut app, "Mod:(U/I)[Ohm]");
+        let was: Vec<f64> = app.docs[0].computed[0].raw_phasors.as_ref().unwrap().iter().map(|z| z.norm()).collect();
+        let before = crate::diagram_ui::circle_path(&app);
+        let first = dir.path().join("whole.cfg");
+        app.save_doc_with(0, &first, SaveHow { file: whole, complex }).unwrap();
+        for (k, z) in was.iter().enumerate().filter(|(_, z)| z.is_finite()) {
+            kept(&app.docs[0], complex, &was, k, 1e-5, "whole");
+            assert!(*z < 1e6);
+        }
+        for (rev, data) in [(1999, DataFormat::Int16), (1999, DataFormat::Ascii), (1991, DataFormat::Int16), (1991, DataFormat::Ascii), (2013, DataFormat::Ascii), (2013, DataFormat::Int32)] {
+            let tag = format!("{complex:?} {rev} {data:?}");
+            let mut app = again(&first);
+            let to = dir.path().join("next.cfg");
+            app.save_doc_with(0, &to, SaveHow { file: FileType { rev, data }, complex: ComplexAs::One }).unwrap();
+            // And into another one from there.
+            let last = dir.path().join("last.cfg");
+            let mut more = again(&to);
+            more.save_doc_with(0, &last, SaveHow { file: FileType { rev: 1999, data: DataFormat::Ascii }, complex: ComplexAs::One }).unwrap();
+            for (app, tag) in [(&mut app, format!("{tag}, the tab")), (&mut again(&to), format!("{tag}, opened")), (&mut again(&last), format!("{tag}, and on"))] {
+                app.panes.set(PaneId::CIRCLE, true);
+                let d = &app.docs[0];
+                for n in [0, 1] {
+                    kept(d, complex, &was, within(&s, n), 0.03, &tag);
+                    let k = within(&s, n);
+                    let (a, b) = (crate::diagram_ui::circle_path(app)[k - PERIOD], before[k - PERIOD]);
+                    assert!((a[0] - b[0]).hypot(a[1] - b[1]) <= 0.03 * was[k], "{tag}: {a:?} for {b:?}");
+                }
+                // The dead line is never a small value.
+                let dead = magnitude(d, complex, within(&s, 2));
+                assert!(dead.is_none_or(|z| z > 90.0), "{tag}: {dead:?}");
+            }
+        }
     }
 }
 

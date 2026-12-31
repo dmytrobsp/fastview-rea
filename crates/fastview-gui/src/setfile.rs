@@ -1467,24 +1467,24 @@ impl App {
     /// [`App::save_doc_with`] of a document without pasted channels; `put_in`: they have just been put into it.
     fn save_new_record(&mut self, di: usize, target: &std::path::Path, how: SaveHow, put_in: bool) -> Result<(), String> {
         let old = self.docs[di].set_file_type(how.file, self.encoding);
-        let done = self.write_new_record(di, target, how.complex, put_in, old.is_some());
+        let done = self.write_new_record(di, target, how.complex, put_in, old.as_ref().map(|o| o.data));
         if let (Err(_), Some(old)) = (&done, old) {
             self.docs[di].put_file_type(old);
         }
         done
     }
 
-    /// `converted`: the document's record has the header of another file type now.
-    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: bool) -> Result<(), String> {
+    /// `converted`: the document's record has the header of another file type now; the data-file type it had.
+    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: Option<comtrade::DataFormat>) -> Result<(), String> {
         let d = &self.docs[di];
         let mut new = d.new_record(complex);
         #[cfg(test)]
         let shown = as_shown::Shown::of(d, &new, complex, converted);
-        let same = !converted && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
+        let same = converted.is_none() && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
         let record = (!same).then(|| new.record(d, converted));
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment())?;
-        if new.has_made() || put_in || converted {
+        if new.has_made() || put_in || converted.is_some() {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
             self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
@@ -2312,6 +2312,8 @@ mod copies_tests;
 pub(crate) use copies::MOST_VALUES;
 #[cfg(test)]
 mod delete_tests;
+#[cfg(test)]
+mod formats_tests;
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]

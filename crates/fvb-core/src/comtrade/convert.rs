@@ -101,9 +101,10 @@ impl Oscillogram {
         (self.stamps, (self.text_enc, self.text_bom)) = (old.stamps, old.text);
     }
 
-    /// Whether the record's file can have channel `i` with the numbers it has: then it keeps its scale. An ASCII file takes
-    /// numbers with decimals at 2013; the channel is marked for that.
-    pub fn keeps_numbers(&mut self, i: usize) -> bool {
+    /// Whether the record's file can have channel `i` with the numbers it has: then it keeps its scale. `from`: the data-file type
+    /// it comes from. An ASCII file takes numbers with decimals at 2013; the channel is marked for that. Before, its numbers
+    /// have five digits, but for those of an ASCII file, which are left as they are.
+    pub fn keeps_numbers(&mut self, i: usize, from: DataFormat) -> bool {
         let (kind, rules) = (written_format(self), Rules::of(self.rev_year));
         let ch = &self.analog[i];
         if ch.step() == 0.0 {
@@ -111,7 +112,8 @@ impl Oscillogram {
         }
         let whole = |x: f64| (x - round_fv(x)).abs() <= near(ch, x);
         let (lowest, most) = match kind {
-            DataFormat::Ascii => (f64::NEG_INFINITY, f64::INFINITY),
+            DataFormat::Ascii if rules.tail_lines || from == DataFormat::Ascii => (f64::NEG_INFINITY, f64::INFINITY),
+            DataFormat::Ascii => (-99_999.0, 99_999.0),
             DataFormat::Int16 => (if rules.missing { -32_767.0 } else { -32_768.0 }, 32_767.0),
             DataFormat::Int32 => (if rules.missing { -2_147_483_647.0 } else { -2_147_483_648.0 }, 2_147_483_647.0),
             DataFormat::Float32 => (-f64::from(f32::MAX), f64::from(f32::MAX)),
