@@ -1,0 +1,252 @@
+//! Up to which value a file of whole numbers keeps an impedance (#616). Over a dead line the current is a count of noise and
+//! the impedance runs up to hundreds of thousands of ohms: on a scale for these the step of a `BINARY` or an ASCII file is
+//! larger than a fault. So a made channel in ohms is written up to a limit, and what is beyond it is no data.
+
+use super::cfg::DataFormat;
+use super::made::ROOM;
+use super::write::written_format;
+use super::{Oscillogram, Rules};
+use num_complex::Complex64;
+use std::collections::VecDeque;
+
+/// Values that differ by no more than this of the smallest one are one level.
+const STEADY: f64 = 0.2;
+/// A level that is to be kept whatever else is there stays this many periods, as a load does; a count of noise makes a
+/// level too, but for the period it is in the window.
+const LASTING: usize = 3;
+/// The range asked for: this many times the largest lasting level, and the smallest level.
+const WANTED: (f64, f64) = (3.0, 300.0);
+/// The ohms asked for at least where only a resistance or a reactance is known: that is nearly nothing beside the other one.
+const ALONE: f64 = 300.0;
+/// The step it may cost: this part of the smallest level, or as many ohms. Over it the range shrinks, but not below
+/// `LEAST` times the largest lasting level.
+const FINE: (f64, f64) = (0.06, 0.01);
+const LEAST: f64 = 1.2;
+/// The step that a lasting level may cost at most: beyond it that level is given up for the smallest one. (The second one, in
+/// ohms, keeps a load beside a level of nearly nothing.)
+const COARSE: (f64, f64) = (0.1, 0.04);
+/// A step under this part of the smallest level is no reason to give anything up.
+const EXACT: f64 = 0.01;
+
+/// The step of a channel with values up to ±`range` in a file that has `most` numbers on a side.
+fn step(range: f64, most: f64) -> f64 {
+    range / (ROOM * most - 1.0)
+}
+
+/// The largest magnitude that a channel in ohms has in a file of `osc`'s data-file type; `None` when it can have all its
+/// values, up to `peak`. `levels` are the magnitudes of its complex values (`whole`), or its samples' if it has none; `period`
+/// samples of them are the network's period.
+///
+/// The limit is 3 times the largest lasting level or 300 times the smallest one, whichever is more, with two digits; less
+/// where the step would be too coarse for the smallest level. Where nothing is steady the 5th and the 50th percentile stand
+/// for the two.
+pub fn ohm_limit(osc: &Oscillogram, levels: &[f64], peak: f64, whole: bool, period: usize) -> Option<f64> {
+    let most = coarse_numbers(osc)?;
+    let (low, lasting) = steady(levels, period.max(2)).or_else(|| percentiles(levels))?;
+    if step(peak, most) <= EXACT * low {
+        return None;
+    }
+    let bearable = |level: &f64| step(LEAST * level, most) <= (COARSE.0 * low).max(COARSE.1);
+    let high = lasting.into_iter().filter(bearable).fold(low, f64::max);
+    let wanted = (WANTED.0 * high).max(WANTED.1 * low).max(if whole { 0.0 } else { ALONE });
+    let fine = (FINE.0 * low).max(FINE.1) / step(1.0, most);
+    let limit = two_digits(wanted.min(fine.max(LEAST * high)));
+    (limit > 0.0 && limit < peak).then_some(limit)
+}
+
+/// The numbers on a side of the data-file types that have few.
+fn coarse_numbers(osc: &Oscillogram) -> Option<f64> {
+    match written_format(osc) {
+        DataFormat::Ascii => Some(99_998.0),
+        DataFormat::Int16 => Some(f64::from(i16::MAX)),
+        DataFormat::Int32 | DataFormat::Float32 => None,
+    }
+}
+
+/// Whether a channel with the magnitudes `levels` and the step `now`, in ohms, loses a level that it keeps on a scale made for
+/// it, in a file of `osc`'s data-file type.
+pub fn too_coarse(osc: &Oscillogram, levels: &[f64], now: f64, period: usize) -> bool {
+    let (Some(most), Some((low, _))) = (coarse_numbers(osc), steady(levels, period.max(2)).or_else(|| percentiles(levels))) else { return false };
+    let peak = largest(levels.iter().copied());
+    now > EXACT * low && now > 2.0 * step(ohm_limit(osc, levels, peak, false, period).unwrap_or(peak), most)
+}
+
+fn largest(v: impl Iterator<Item = f64>) -> f64 {
+    v.filter(|x| x.is_finite()).fold(0.0, f64::max)
+}
+
+/// What stands in a file of `osc`'s revision for the values that are none: a missing sample; without a mark for one, a value
+/// that is as far as the largest there is (0 would be a fault), but at the start, where there has been no value yet.
+fn no_data<T>(osc: &Oscillogram, values: &mut [T], none: impl Fn(&T) -> bool, far: T, start: T)
+where
+    T: Copy,
+{
+    if Rules::of(osc.rev_year).missing {
+        return;
+    }
+    let first = values.iter().position(|v| !none(v)).unwrap_or(values.len());
+    for (k, v) in values.iter_mut().enumerate().filter(|(_, v)| none(v)) {
+        *v = if k < first { start } else { far };
+    }
+}
+
+/// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
+/// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
+/// limit there is no data: no number, or the limit where the revision has no missing samples.
+pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize) -> (Vec<f64>, Option<f64>) {
+    let mut out = values.to_vec();
+    let levels: Vec<f64> = z.map_or_else(|| values.iter().map(|v| (v * k).abs()).collect(), |z| z.iter().map(|z| (z * k).norm()).collect());
+    let peak = largest(values.iter().map(|v| (v * k).abs()).chain(levels.iter().copied()));
+    let limit = ohm_limit(osc, &levels, peak, z.is_some(), period);
+    if let Some(l) = limit {
+        let marks = Rules::of(osc.rev_year).missing;
+        for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {
+            if marks && ((*v * k).abs() > l || levels.get(i).is_some_and(|z| *z > l)) {
+                *v = f64::NAN;
+            } else if !marks {
+                *v = v.clamp(-l / k, l / k);
+            }
+        }
+    }
+    no_data(osc, &mut out, |v| !v.is_finite(), limit.unwrap_or(peak) / k, 0.0);
+    (out, limit)
+}
+
+/// [`ohm_curve`] of an impedance written as its two parts: at a sample beyond the limit neither has data, or without missing
+/// samples the two are those of the limit at its angle.
+pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<f64>) {
+    let mut out = z.to_vec();
+    let levels: Vec<f64> = z.iter().map(|z| (z * k).norm()).collect();
+    let peak = largest(levels.iter().copied());
+    let limit = ohm_limit(osc, &levels, peak, true, period);
+    if let Some(l) = limit {
+        let marks = Rules::of(osc.rev_year).missing;
+        for (z, level) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
+            *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { *z * (l / level) };
+        }
+    }
+    no_data(osc, &mut out, |z| !z.is_finite(), Complex64::new(limit.unwrap_or(peak) / k, 0.0), Complex64::default());
+    (out, limit)
+}
+
+/// `x` rounded to two significant digits.
+fn two_digits(x: f64) -> f64 {
+    format!("{x:.1e}").parse().unwrap_or(x)
+}
+
+/// The levels of `v`: the smallest of the windows of a period in which it is steady, and those of the stretches that last.
+/// A level is the middle of its window's least and largest value.
+fn steady(v: &[f64], period: usize) -> Option<(f64, Vec<f64>)> {
+    let (mut low, mut lasting) = (f64::INFINITY, Vec::new());
+    // The least and the largest value of the window: the first of each queue.
+    let (mut least, mut most): (VecDeque<usize>, VecDeque<usize>) = Default::default();
+    let (mut from, mut windows) = (0, 0);
+    for (k, &x) in v.iter().enumerate() {
+        if !(x.is_finite() && x > 0.0) {
+            (least, most) = Default::default();
+            (from, windows) = (k + 1, 0);
+            continue;
+        }
+        while least.back().is_some_and(|&i| v[i] >= x) {
+            least.pop_back();
+        }
+        while most.back().is_some_and(|&i| v[i] <= x) {
+            most.pop_back();
+        }
+        least.push_back(k);
+        most.push_back(k);
+        if k + 1 < from + period {
+            continue;
+        }
+        let first = k + 1 - period;
+        for q in [&mut least, &mut most] {
+            while q.front().is_some_and(|&i| i < first) {
+                q.pop_front();
+            }
+        }
+        let (a, b) = (v[least[0]], v[most[0]]);
+        if b > a * (1.0 + STEADY) {
+            windows = 0;
+            continue;
+        }
+        windows += 1;
+        let level = a / 2.0 + b / 2.0;
+        low = low.min(level);
+        if windows > (LASTING - 1) * period {
+            lasting.push(level);
+        }
+    }
+    low.is_finite().then_some((low, lasting))
+}
+
+fn percentiles(v: &[f64]) -> Option<(f64, Vec<f64>)> {
+    let mut v: Vec<f64> = v.iter().copied().filter(|x| x.is_finite() && *x > 0.0).collect();
+    v.sort_unstable_by(f64::total_cmp);
+    Some((*v.get(v.len() / 20)?, vec![v[v.len() / 2]]))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn osc(format: &str) -> Oscillogram {
+        let cfg = "S,D,1999\n1,1A,0D\n1,A,,,V,1,0,0,-32768,32767,1,1,S\n50\n1\n1000,2\n01/01/2024,00:00:00\n01/01/2024,00:00:00\nASCII\n1\n";
+        let mut osc = super::super::parse(cfg, b"1,0,1\n2,1000,2\n").unwrap();
+        osc.format = format.into();
+        osc
+    }
+
+    fn limit(format: &str, levels: &[f64]) -> Option<f64> {
+        let osc = osc(format);
+        ohm_limit(&osc, levels, levels.iter().copied().filter(|x| x.is_finite()).fold(0.0, f64::max), true, 20)
+    }
+
+    /// Stretches of `(ohms, samples)`.
+    fn of(stretches: &[(f64, usize)]) -> Vec<f64> {
+        stretches.iter().flat_map(|&(z, n)| std::iter::repeat_n(z, n)).collect()
+    }
+
+    /// Noise, no two values alike.
+    fn noise(n: usize) -> Vec<f64> {
+        (0..n).map(|k| 1e5 * (1.0 + (k * 7 % 5) as f64)).collect()
+    }
+
+    #[test]
+    fn the_limit_is_by_the_levels() {
+        let with = |s: &[(f64, usize)]| [of(s), noise(200)].concat();
+        for (s, binary, ascii) in [
+            // What the maintainer was told.
+            (vec![(20.0, 200), (1.0, 60)], 300.0, 300.0),
+            (vec![(500.0, 200), (1.0, 60)], 1500.0, 1500.0),
+            // A load and next to nothing.
+            (vec![(20.0, 200), (0.01, 60)], 60.0, 60.0),
+            (vec![(500.0, 200), (0.1, 60)], 600.0, 900.0),
+            (vec![(20.0, 200), (1e-9, 60)], 60.0, 60.0),
+            // A steady charging current, or a count of noise that stays in the window for its period.
+            (vec![(20.0, 200), (1.0, 60), (50_000.0, 300)], 300.0, 300.0),
+            (vec![(20.0, 200), (1.0, 60), (8e5, 22)], 300.0, 300.0),
+            // As much as can be had of both.
+            (vec![(2000.0, 200), (1.0, 60)], 2400.0, 5400.0),
+        ] {
+            assert_eq!((limit("BINARY", &with(&s)), limit("ASCII", &with(&s))), (Some(binary), Some(ascii)), "{s:?}");
+            assert_eq!((limit("BINARY32", &with(&s)), limit("FLOAT32", &with(&s))), (None, None));
+        }
+        // Nothing to give up: a high load alone where the file is fine enough for it, no dead line, or nothing but one.
+        assert_eq!((limit("BINARY", &with(&[(1000.0, 200)])), limit("ASCII", &with(&[(1000.0, 200)]))), (Some(300_000.0), None));
+        assert_eq!(limit("BINARY", &of(&[(20.0, 200), (1.0, 60), (290.0, 3)])), None);
+        assert_eq!(limit("BINARY", &noise(300)), None);
+        // The part alone of a fault of 1 Ohm that is mostly the other one.
+        let part = with(&[(20.0, 200), (0.01, 60)]);
+        assert_eq!(ohm_limit(&osc("BINARY"), &part, 5e5, false, 20), Some(290.0));
+        assert_eq!((limit("BINARY", &[]), limit("BINARY", &[f64::NAN; 90]), limit("BINARY", &[0.0; 90])), (None, None, None));
+    }
+
+    /// A level is found whatever is around it, and only over a whole period.
+    #[test]
+    fn a_level_lasts_a_period() {
+        let v = [noise(30), vec![5.0; 20], vec![f64::NAN; 3], vec![2.0; 19], noise(30), vec![7.0; 60]].concat();
+        let (low, lasting) = steady(&v, 20).unwrap();
+        assert_eq!((low, lasting), (5.0, vec![7.0]));
+        assert!(steady(&noise(100), 20).is_none());
+    }
+}
