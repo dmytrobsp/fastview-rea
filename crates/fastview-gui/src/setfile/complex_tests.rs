@@ -270,6 +270,59 @@ fn the_parts_are_on_every_diagram() {
     }
 }
 
+/// A sample marked as missing has a value only to stand for one: an impedance has none in the first period, and neither
+/// the circle nor the vector diagram shows one there, whatever was made of it; nor for any channel of the record.
+#[test]
+fn a_missing_sample_is_on_no_diagram() {
+    use crate::app::PaneId;
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
+        for p in [PaneId::CIRCLE, PaneId::VECTOR] {
+            app.panes.set(p, true);
+        }
+        let d = &mut app.docs[0];
+        (d.computed[0].on_circle, d.main_cursor, d.v_shown[0], d.v1_placed) = (true, 5, true, true);
+        let nothing = |app: &App, tag: &str| {
+            let loci = crate::diagram_ui::loci_at_visor(app);
+            assert!(loci.len() == 1 && loci[0].0.iter().all(|v| v.is_nan()), "{complex:?} {tag}: {loci:?}");
+        };
+        nothing(&app, "before");
+        let to = saved(&mut app, dir.path(), complex);
+        nothing(&app, "saved");
+        let mut file = again(&to);
+        file.panes.set(PaneId::CIRCLE, true);
+        file.docs[0].main_cursor = 5;
+        nothing(&file, "opened");
+
+        // One in the middle, of the impedance and then of a channel the record had.
+        let shows = |app: &mut App, k: usize| {
+            app.docs[0].main_cursor = k;
+            let (values, point) = crate::diagram_ui::loci_at_visor(app)[0];
+            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap() != [0.0; 2], "{complex:?} {k}");
+            values[0].is_finite()
+        };
+        if complex == ComplexAs::Two {
+            // (Of the reactance alone.)
+            let c = &mut file.docs[0].osc.analog[4];
+            c.missing.resize(c.samples.len(), false);
+            c.missing[50] = true;
+            assert_eq!([49, 50, 51].map(|k| shows(&mut file, k)), [true, false, true]);
+        }
+        app.panes.set(PaneId::VECTOR, true);
+        let d = &mut app.docs[0];
+        d.osc.analog[0].missing = (0..d.osc.time.len()).map(|k| k == 50).collect();
+        d.chans.iter_mut().for_each(|c| (c.on_vector, c.on_circle) = (false, false));
+        d.rx_pairs.clear();
+        (d.chans[0].on_vector, d.chans[0].on_circle) = (true, true);
+        for (k, shown) in [(49, true), (50, false), (51, true)] {
+            assert_eq!(shows(&mut app, k), shown, "{k}");
+            assert_eq!(app.vector_reading(PaneId::VECTOR).unwrap().phasors[0].z.norm() > 0.0, shown, "{k}");
+        }
+    }
+}
+
 /// Save As asks after the file is picked, naming the channels; Cancel saves nothing, and nothing is asked without them.
 #[test]
 fn save_as_asks_about_them() {

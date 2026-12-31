@@ -319,7 +319,7 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64], merged: bool)
     let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { c.step().abs() };
     let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
     let same = |(k, (&x, &v)): (usize, (&f64, &f64))| {
-        c.missing.get(k) == Some(&true) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs() + near
+        c.is_missing(k) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs() + near
     };
     let off = c.samples.iter().zip(values).enumerate().filter(|s| !same(*s)).count();
     c.samples.len() == values.len() && off <= if merged { values.len() / 4 } else { 0 }

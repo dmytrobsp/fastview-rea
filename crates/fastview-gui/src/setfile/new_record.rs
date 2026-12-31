@@ -121,7 +121,7 @@ impl NewRecord {
 
 /// Whether the values `read` back from a file are not those of `c`, but for the steps.
 fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
-    let far = |(k, (v, x)): (usize, (&f64, &f64))| c.missing.get(k) != Some(&true) && (v - x).abs() > c.step().abs() + 1e-6 * v.abs();
+    let far = |(k, (v, x)): (usize, (&f64, &f64))| !c.is_missing(k) && (v - x).abs() > c.step().abs() + 1e-6 * v.abs();
     c.samples.iter().zip(read).enumerate().any(far)
 }
 
@@ -129,7 +129,7 @@ fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
 fn rescale(osc: &mut Oscillogram, i: usize) {
     let c = &osc.analog[i];
     let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
-    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.missing.get(k) == Some(&true) { f64::NAN } else { *v }).collect();
+    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
     let (made, _) = comtrade::made_channel(osc, &c.id, &unit, &values);
     let c = &mut osc.analog[i];
     (c.a, c.b, c.unit_mult, c.raw_unit, c.decimals) = (made.a, made.b, made.unit_mult, made.raw_unit, false);

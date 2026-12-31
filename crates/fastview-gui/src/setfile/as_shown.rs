@@ -21,7 +21,7 @@ pub(super) struct Shown(Vec<Was>);
 
 impl Shown {
     pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs) -> Shown {
-        let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.missing.get(k) == Some(&true) { f64::NAN } else { *v }).collect();
+        let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
         let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| Was { name: c.id.clone(), computed: false, at, values: whole(c) }).collect();
         let two = if complex == ComplexAs::Two { d.complex_formulas() } else { Vec::new() };
         for (j, c) in d.computed.iter().enumerate() {
@@ -50,7 +50,7 @@ impl Shown {
                 let c = &d.osc.analog[w.at];
                 assert_eq!(c.samples.len(), w.values.len(), "{} in {what}", w.name);
                 for (k, (&x, &v)) in c.samples.iter().zip(&w.values).enumerate() {
-                    let missing = c.missing.get(k) == Some(&true);
+                    let missing = c.is_missing(k);
                     if !v.is_finite() {
                         assert!(missing || x == 0.0, "{} in {what} at {k}: {x} for none", w.name);
                         continue;
