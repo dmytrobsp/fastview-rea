@@ -11,6 +11,7 @@ use fvb_core::comtrade::{self, AnalogChannel, Angle, Encoding};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
+use num_complex::Complex64;
 use std::collections::BTreeMap;
 
 /// A channel made into two, the parts of its complex value.
@@ -77,8 +78,9 @@ impl NewRecord {
         if d.rec_diff.any() {
             for i in 0..d.osc.analog.len() {
                 let mut read = comtrade::as_written(&osc, &osc.analog[i]);
-                if (d.rec_diff.resampled || d.chans[i].foreign) && is_cut(&osc.analog[i], &read) {
-                    rescale(&mut osc, i);
+                let foreign = d.chans[i].foreign;
+                if (d.rec_diff.resampled || foreign) && is_cut(&osc.analog[i], &read) || foreign && is_coarse(&osc, &osc.analog[i]) {
+                    rescale(&mut osc, i, foreign);
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }
                 if read != osc.analog[i].samples {
@@ -126,14 +128,29 @@ fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
     c.samples.iter().zip(read).enumerate().any(far)
 }
 
-/// Gives channel `i` of `osc` the scale of a channel made with its values.
-fn rescale(osc: &mut Oscillogram, i: usize) {
+/// Gives channel `i` of `osc` the scale of a channel made with its values; a pasted one (`foreign`) as such a channel has them.
+fn rescale(osc: &mut Oscillogram, i: usize, foreign: bool) {
     let c = &osc.analog[i];
     let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
     let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+    // (An impedance of the record has its limit from the save that made it.)
+    let values = if foreign && is_ohm(&unit) { comtrade::ohm_curve(osc, &values, None, 1.0, osc.period_of(c.own_rate)).0 } else { values };
     let (made, _) = comtrade::made_channel(osc, &c.id, &unit, &values);
     let c = &mut osc.analog[i];
     (c.a, c.b, c.unit_mult, c.raw_unit, c.decimals) = (made.a, made.b, made.unit_mult, made.raw_unit, false);
+    (c.samples, c.missing) = (made.samples, made.missing);
+}
+
+/// The unit of an impedance, whatever its prefix.
+pub(super) fn is_ohm(unit: &str) -> bool {
+    let u = fvb_core::units::normalize(unit.trim());
+    u.unit == "Ohm" && !u.per_second
+}
+
+/// Whether the channel `c`, pasted into `osc`, is an impedance on a scale too coarse for it there: that of another data-file type.
+fn is_coarse(osc: &Oscillogram, c: &AnalogChannel) -> bool {
+    let known = || c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { v.abs() }).collect::<Vec<_>>();
+    c.unit == "Ohm" && !c.per_second && comtrade::too_coarse(osc, &known(), c.step().abs(), osc.period_of(c.own_rate))
 }
 
 /// A computed channel that a new record has as one of its own: any but a pasted one, also one without its formula.
@@ -200,6 +217,34 @@ impl Doc {
         self.unlike_file().any() || !self.copies().is_empty() || self.computed.iter().any(is_made) || keys.into_iter().any(|k| self.original_name(k).is_some())
     }
 
+    /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
+    /// ones ([`comtrade::ohm_curve`]). `complex`: it has a complex value of its own.
+    pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<f64>) {
+        let c = &self.computed[j];
+        if !is_ohm(&c.unit) {
+            return (c.raw.clone(), None);
+        }
+        let k = fvb_core::units::normalize(c.unit.trim()).mult;
+        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_deref().filter(|_| complex), k, self.computed_period(j))
+    }
+
+    /// [`Doc::kept_curve`] of its complex value, for the two parts.
+    pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<f64>) {
+        let c = &self.computed[j];
+        let z = c.raw_phasors.as_deref().unwrap_or_default();
+        if !is_ohm(&c.unit) {
+            return (z.to_vec(), None);
+        }
+        comtrade::ohm_parts(&self.osc, z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
+    }
+
+    /// The complex value of the record's channel `i`, for the parts it gets when its formula is gone.
+    fn kept_orphan(&self, i: usize) -> Option<(Vec<Complex64>, Option<f64>)> {
+        let c = &self.osc.analog[i];
+        let z = c.known_phasors()?;
+        Some(if c.unit == "Ohm" && !c.per_second { comtrade::ohm_parts(&self.osc, z, 1.0, self.period_of(i)) } else { (z.to_vec(), None) })
+    }
+
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
     /// values as evaluated (the channel's own inversion and DC removal stay flags, as any channel's); one with a complex
     /// value of its own `as_complex`.
@@ -257,7 +302,8 @@ impl Doc {
                 (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
             };
             if as_complex == ComplexAs::Two && of_own.contains(&j) {
-                let z = c.raw_phasors.as_deref().unwrap_or_default();
+                let kept = self.kept_parts(j);
+                let z = kept.0.as_slice();
                 let mut two = [None, None];
                 for (n, (tail, unit, k)) in two_parts(&c.unit).into_iter().enumerate() {
                     let (i, name) = place(&format!("{} {tail}", c.name));
@@ -276,6 +322,7 @@ impl Doc {
                 }
                 let [Some((r, re)), Some((x, im))] = two else { continue };
                 let k = fvb_core::units::normalize(c.unit.trim()).mult;
+                let z = c.raw_phasors.as_deref().unwrap_or_default();
                 let peak = z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
                 if z.iter().zip(&c.raw).any(|(z, v)| z.re.is_finite() != v.is_finite() || (z.re - v).abs() > 1e-9 * peak) {
                     lost.push(j);
@@ -292,11 +339,12 @@ impl Doc {
                 continue;
             }
             let (i, name) = place(&c.name);
-            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &whole(&c.raw));
+            let (curve, limit) = self.kept_curve(j, of_own.contains(&j));
+            let (mut ch, k) = comtrade::made_channel(&self.osc, &name, &c.unit, &whole(&curve));
             if of_own.contains(&j) {
                 ch.angle = Angle::Unknown;
                 if !without.contains(&j) {
-                    complex.push((j, i));
+                    complex.push((j, i, limit));
                 }
             }
             let mut v = ChanView::new(&ch, i);
@@ -318,7 +366,10 @@ impl Doc {
         for &i in &orphans {
             osc.analog[i].angle = Angle::Unknown;
             let (c, v) = (&self.osc.analog[i], &self.chans[i]);
-            let Some(z) = c.known_phasors().filter(|_| as_complex == ComplexAs::Two) else { continue };
+            if as_complex == ComplexAs::One {
+                continue;
+            }
+            let Some((z, _)) = self.kept_orphan(i) else { continue };
             let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
             let mut two = Vec::new();
             for (n, (tail, unit, _)) in two_parts(&unit).into_iter().enumerate() {

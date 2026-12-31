@@ -300,7 +300,7 @@ fn a_missing_sample_is_on_no_diagram() {
         let shows = |app: &mut App, k: usize| {
             app.docs[0].main_cursor = k;
             let (values, point) = crate::diagram_ui::loci_at_visor(app)[0];
-            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap() != [0.0; 2], "{complex:?} {k}");
+            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap().iter().all(|v| v.is_finite()), "{complex:?} {k}");
             values[0].is_finite()
         };
         if complex == ComplexAs::Two {

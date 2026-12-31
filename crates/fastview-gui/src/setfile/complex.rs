@@ -25,6 +25,8 @@ pub(super) const ANGLE: &str = "Angle";
 const GROUPS: &str = "ComplexChannels";
 /// In a group: a merge gave the record other times since.
 const MERGED: &str = "Merged";
+/// In a formula of a group: the ohms up to which the file has the channel ([`comtrade::ohm_curve`]).
+const LIMIT: &str = "Limit";
 
 /// What a save makes of a channel with a complex value of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -189,10 +191,11 @@ impl Doc {
         used
     }
 
-    /// The group of the formula channels `made` (each with its place among the analog channels of the new file): the
+    /// The group of the formula channels `made` (each with its place among the analog channels of the new file and the limit
+    /// of its values): the
     /// settings under which the file's record gives their complex values. `keys`: the section keys of the channels in the
     /// file, `to`: the places of the analog channels there and of the frequency correction's when it is a formula channel.
-    pub(super) fn complex_group(&self, made: &[(usize, usize)], keys: &[String], to: &dyn Fn(ChanKey) -> ChanKey, analog: usize) -> SetNode {
+    pub(super) fn complex_group(&self, made: &[(usize, usize, Option<f64>)], keys: &[String], to: &dyn Fn(ChanKey) -> ChanKey, analog: usize) -> SetNode {
         let file = |k: ChanKey| match to(k) {
             ChanKey::Analog(i) => Some(place(keys, i)),
             ChanKey::Digital(d) => Some(place(keys, analog + d)),
@@ -251,8 +254,11 @@ impl Doc {
             }
             f.set_str("Formula", &c.formula);
             f.set_int("ShowFlags", shown_flags(c.invert, c.remove_dc, false));
-            if let Some((_, i)) = made.iter().find(|m| m.0 == j) {
+            if let Some((_, i, limit)) = made.iter().find(|m| m.0 == j) {
                 put_place(f, place(keys, *i));
+                if let Some(l) = limit {
+                    f.set_str(LIMIT, &format!("{l:?}"));
+                }
             }
         }
         g
@@ -355,7 +361,7 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64], merged: bool)
     let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { c.step().abs() };
     let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
     let same = |(k, (&x, &v)): (usize, (&f64, &f64))| {
-        c.is_missing(k) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs() + near
+        c.is_missing(k) || !v.is_finite() || (x - v).abs() <= step + 1e-6 * x.abs() + near
     };
     let off = c.samples.iter().zip(values).enumerate().filter(|s| !same(*s)).count();
     c.samples.len() == values.len() && off <= if merged { values.len() / 4 } else { 0 }
@@ -446,8 +452,11 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], out: &mut Vec<Worke
         let new = d.eval_formulas(&done, &[(String::from("\u{0}"), formula.clone())], g.get_bool("Primary", false)).ok()?.pop()?;
         if let Some(at) = place_of(n, keys).filter(|&i| i < na) {
             let k = units::normalize(new.unit.trim()).mult;
-            let complex = new.phasors.as_ref()?.iter().map(|z| z * k).collect();
-            out.push(Worked { at, values: new.samples.iter().map(|v| v * k).collect(), complex });
+            // Beyond the limit the channel has no value.
+            let limit = n.attrs.get(LIMIT).and_then(|l| l.parse().ok()).filter(|l| *l > 0.0).unwrap_or(f64::INFINITY);
+            let within = |z: Complex64| if z.norm() > limit { Complex64::new(f64::NAN, f64::NAN) } else { z };
+            let complex = new.phasors.as_ref()?.iter().map(|z| within(z * k)).collect();
+            out.push(Worked { at, values: new.samples.iter().map(|v| (v * k).clamp(-limit, limit)).collect(), complex });
         }
         let mut c = Computed::new(name.clone(), formula, Vec::new(), eframe::egui::Color32::BLACK);
         let f = n.get_int("ShowFlags", 0) as u32;

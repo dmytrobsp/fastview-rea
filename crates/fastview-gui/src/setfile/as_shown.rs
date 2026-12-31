@@ -16,6 +16,41 @@ struct Was {
     values: Vec<f64>,
     /// Of a channel of the record that no merge has resampled: its `a`, `b` and unit in the file, which stay.
     scale: Option<(f64, f64, String)>,
+    /// Of a computed channel in ohms.
+    ohms: Option<Ohms>,
+}
+
+/// What an impedance may lack in the file: its magnitude at each sample, and the limit of the file ([`Doc::kept_curve`]).
+#[derive(Clone)]
+struct Ohms {
+    levels: Vec<f64>,
+    limit: f64,
+    /// It is one of the two parts.
+    part: bool,
+    /// It has been pasted: its own scale may hold what is beyond the limit.
+    foreign: bool,
+    period: usize,
+}
+
+impl Ohms {
+    /// Whether the value `v` at sample `k` is beyond the limit.
+    fn beyond(&self, k: usize, v: f64) -> bool {
+        self.levels.get(k).is_some_and(|z| *z > self.limit) || v.abs() > self.limit
+    }
+
+    /// What stands for the value `v` at sample `k` in a file that cannot mark a missing one.
+    fn instead(&self, k: usize, v: f64) -> f64 {
+        if self.part { v * (self.limit / self.levels[k]).min(1.0) } else { v.clamp(-self.limit, self.limit) }
+    }
+
+    /// The smallest level that lasts a period.
+    fn smallest(&self) -> Option<f64> {
+        let level = |w: &[f64]| {
+            let (a, b) = w.iter().fold((f64::INFINITY, 0.0f64), |(a, b), &v| if v.is_finite() { (a.min(v), b.max(v)) } else { (0.0, 0.0) });
+            (a > 0.0 && b <= 1.2 * a).then_some(a)
+        };
+        self.levels.windows(self.period).filter_map(level).min_by(f64::total_cmp)
+    }
 }
 
 /// The analog channels of a document and its computed ones, before it is saved as `new`.
@@ -34,14 +69,27 @@ impl Shown {
                 at,
                 values: whole(c),
                 scale: (!d.rec_diff.resampled && !d.chans[at].foreign).then(|| (c.a, c.b, c.raw_unit.clone())),
+                ohms: (d.chans[at].foreign && c.unit == "Ohm").then(|| {
+                    let values: Vec<f64> = whole(c);
+                    let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, None, 1.0, d.period_of(at)).1;
+                    Ohms { levels: values.iter().map(|v| v.abs()).collect(), limit: limit.unwrap_or(f64::INFINITY), part: false, foreign: true, period: d.period_of(at) }
+                }),
             })
             .collect();
-        let two = if complex == ComplexAs::Two { d.complex_formulas() } else { Vec::new() };
+        let complex_ones = d.complex_formulas();
+        let two = if complex == ComplexAs::Two { complex_ones.clone() } else { Vec::new() };
         for (j, c) in d.computed.iter().enumerate() {
             let ChanKey::Analog(at) = new.key(ChanKey::Computed(j)) else { continue };
             let k = units::normalize(c.unit.trim()).mult;
-            let one = |name: String, at, values: Vec<f64>| Was { name, computed: true, at, values: values.into_iter().map(|v| v * k).collect(), scale: None };
-            if two.contains(&j) {
+            let part = two.contains(&j);
+            let limit = if part { d.kept_parts(j).1 } else { d.kept_curve(j, complex_ones.contains(&j)).1 };
+            let levels: Vec<f64> = match c.raw_phasors.as_ref().filter(|_| complex_ones.contains(&j)) {
+                Some(z) => z.iter().map(|z| z.norm() * k).collect(),
+                None => c.raw.iter().map(|v| (v * k).abs()).collect(),
+            };
+            let ohms = super::new_record::is_ohm(&c.unit).then(|| Ohms { levels, limit: limit.unwrap_or(f64::INFINITY), part, foreign: false, period: d.computed_period(j) });
+            let one = |name: String, at, values: Vec<f64>| Was { name, computed: true, at, values: values.into_iter().map(|v| v * k).collect(), scale: None, ohms: ohms.clone() };
+            if part {
                 let z = c.raw_phasors.as_deref().unwrap();
                 was.push(one(format!("{}, the real part", c.name), at, z.iter().map(|z| z.re).collect()));
                 was.push(one(format!("{}, the imaginary part", c.name), at + 1, z.iter().map(|z| z.im).collect()));
@@ -57,7 +105,8 @@ impl Shown {
 
     /// They are the channels of `tab` and of the file `target` within half a step of the file; a channel that no merge has
     /// resampled has the very scale and samples it had. One thing may differ: such a channel holds the nearest value that its
-    /// scale can say in the time added to it, where that is not 0.
+    /// scale can say in the time added to it, where that is not 0. An impedance beyond the limit of the file is no data there, and
+    /// a step of it is small against its smallest level.
     pub fn check(&self, tab: &Doc, target: &Path) {
         let file = crate::app::open_file(target, tab.read_enc, None).unwrap_or_else(|e| panic!("{e}"));
         let float = file.osc.format.trim().eq_ignore_ascii_case("FLOAT32");
@@ -68,9 +117,23 @@ impl Shown {
                 if let Some(scale) = &w.scale {
                     assert_eq!(&(c.a, c.b, c.raw_unit.clone()), scale, "{} in {what}", w.name);
                 }
+                let marks = d.osc.rev_year >= 1999;
+                if let Some(s) = w.ohms.as_ref().filter(|_| !float && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
+                    assert!(c.step() <= (0.11 * s).max(0.04) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
+                }
                 for (k, (&x, &v)) in c.samples.iter().zip(&w.values).enumerate() {
                     let missing = c.is_missing(k);
+                    let as_it_is = |o: &Ohms| o.foreign && !missing && (x - v).abs() <= c.step().abs() * 0.5 + 1e-6 * v.abs();
+                    let ohms = w.ohms.as_ref().filter(|o| v.is_finite() && o.beyond(k, v) && !as_it_is(o));
+                    if ohms.is_some() && marks {
+                        assert!(missing, "{} in {what} at {k}: {x} for {v}, beyond the limit", w.name);
+                        continue;
+                    }
+                    let v = ohms.map_or(v, |o| o.instead(k, v));
                     if !v.is_finite() {
+                        if w.ohms.is_some() && !marks && w.values[..k].iter().any(|v| v.is_finite()) {
+                            continue;
+                        }
                         assert!(missing || x == 0.0, "{} in {what} at {k}: {x} for none", w.name);
                         continue;
                     }

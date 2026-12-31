@@ -793,12 +793,11 @@ fn diff_scale_max(sh: Shown, range: std::ops::RangeInclusive<usize>) -> f64 {
     m
 }
 
-fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
-    if p[0].is_finite() && p[1].is_finite() {
-        p
-    } else {
-        [0.0, 0.0]
-    }
+/// Whether the channel holds a value at sample `k` that only stands for a missing one. Known phasors are values of their own
+/// ([`fvb_core::comtrade::Angle::Series`]): a quotient has them at the poles of its curve too, and they are no number where
+/// there is no data.
+fn no_phasor(c: &fvb_core::comtrade::AnalogChannel, k: usize) -> bool {
+    c.known_phasors().is_none() && c.is_missing(k)
 }
 
 /// The channels and pairs that the circle diagram draws.
@@ -814,6 +813,12 @@ pub(crate) fn loci_at_visor(app: &App) -> Vec<([f64; 2], Option<[f64; 2]>)> {
     let sh = app.shown(PaneId::CIRCLE).unwrap();
     let at = circle_range(sh.d, false, sh.k).position(|k| k == sh.k.0);
     plane_loci(sh, false, false).into_iter().map(|l| (l.c1, at.map(|i| l.pts[i]))).collect()
+}
+
+/// The path of the circle diagram's first channel or pair, its first sample the network's period.
+#[cfg(test)]
+pub(crate) fn circle_path(app: &App) -> Vec<[f64; 2]> {
+    plane_loci(app.shown(PaneId::CIRCLE).unwrap(), false, false).remove(0).pts
 }
 
 /// The loci of a plane as diagram `sh` shows the record.
@@ -842,8 +847,8 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
         return out;
     }
     let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, f: &dyn Fn(usize) -> [f64; 2]| {
-        let g = |k| finite_or_origin(f(k));
-        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(g).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
+        // (Where a point is no number the path is broken: at the origin it would be a fault.)
+        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
         if sh.analog(i) && d.has_angle(ChanKey::Analog(i)) {
@@ -852,7 +857,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
             // The scale by the canonical unit, "" in ADC mode (→ power).
             let canon = if d.chans[i].adc_counts { "" } else { ch.unit.trim() };
             let unit = fvb_core::units::Shown::file(canon, ch.per_second);
-            let at = |k| if ch.is_missing(k) { [f64::NAN; 2] } else { ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]) };
+            let at = |k| if no_phasor(ch, k) { [f64::NAN; 2] } else { ph.get(k).map_or([0.0, 0.0], |z| [z.re, z.im]) };
             push((ch.id.clone(), ch.id.clone()), unit, d.chans[i].color, !dg::is_ohm(canon), true, &at);
         }
     }
@@ -2559,7 +2564,7 @@ impl VectorReading {
 /// The phasor of channel `name` at sample `k`.
 fn phasor_of(d: &Doc, k: usize, name: &str) -> Option<Complex64> {
     if let Some(i) = d.osc.analog.iter().position(|c| c.id == name) {
-        if !d.has_angle(ChanKey::Analog(i)) || d.osc.analog[i].is_missing(k) {
+        if !d.has_angle(ChanKey::Analog(i)) || no_phasor(&d.osc.analog[i], k) {
             return None;
         }
         return d.analysis.phasors.get(i).and_then(|p| p.get(k)).copied();
@@ -4325,7 +4330,6 @@ mod tests {
         (d.main_cursor, d.aux_cursor) = (3, 1);
         assert_eq!((diff_scale_range(d, true, k(d)), circle_range(d, true, k(d))), (1..=3, n..=n));
         assert_eq!(diff_scale_range(d, false, k(d)), n..=len);
-        assert_eq!(finite_or_origin([f64::NAN, 1.0]), [0.0, 0.0]);
         let names: Vec<String> = d.osc.analog.iter().take(2).map(|c| c.id.clone()).collect();
         d.rx_pairs.push(crate::diagram::ChanPair::new(names[0].clone(), names[1].clone()));
         let loci = plane_loci(Shown::record(d, Pane::Circle), false, false);

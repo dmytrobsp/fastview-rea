@@ -2314,6 +2314,8 @@ mod complex_tests;
 #[cfg(test)]
 mod new_record_tests;
 #[cfg(test)]
+mod ohms_tests;
+#[cfg(test)]
 mod own_set_tests;
 #[cfg(test)]
 mod pasted_tests;
