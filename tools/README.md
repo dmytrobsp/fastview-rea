@@ -19,6 +19,14 @@ WORD` prints a new name's hash), and identities that are not on the allowlist. `
 tools/git-hooks` runs it before every commit, on every commit message and before every push; CI runs `--all`. Its
 tests: `python3 -I -m unittest discover -s tools -p 'test_publish_guard.py'` (CI runs them).
 
+## The published Windows program
+
+`python3 -I tools/exe_runtime.py castor.exe` lists the DLLs a Windows program imports and exits 1 when it needs those of
+the C / C++ runtime: a clean Windows has no `VCRUNTIME140.dll`. The MSVC build links the runtime in
+(`.cargo/config.toml`), and CI checks the program it publishes with this. A MinGW build is refused too, though it starts:
+it needs only the universal C runtime, a part of Windows 10 and later. Its tests:
+`python3 -I -m unittest discover -s tools -p 'test_exe_runtime.py'` (CI runs them).
+
 ## Synthetic records
 
 Users' records never go into the repository, so tests need records with the same *structure* and made-up

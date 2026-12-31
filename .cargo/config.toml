@@ -1,0 +1,5 @@
+# The Windows program as it is published (MSVC) carries the C runtime: a clean Windows has no VCRUNTIME140.dll, and the
+# program would not start there (#612). The same for a developer's own MSVC build. Cargo does not read this where the
+# variable RUSTFLAGS is set: .github/workflows/ci.yml gives the flag there itself, and checks the program it builds.
+[target.x86_64-pc-windows-msvc]
+rustflags = ["-C", "target-feature=+crt-static"]

@@ -66,7 +66,8 @@ are attached to each [release](https://github.com/dmytrobsp/fastview-rea/release
 0.9.0, which has none); every push to `main` also leaves them as CI artifacts. Each download is one archive with the
 program, this README and the licences directly inside (no folders). CI artifacts are zips made by GitHub, which drop
 the executable bit: on Linux / macOS run `chmod +x castor` after unpacking one (release archives keep it). On Linux the
-app needs GTK 3 (file dialogs) and a Wayland or X11 session.
+app needs GTK 3 (file dialogs) and a Wayland or X11 session; on Windows (10 or later) it needs nothing
+else installed.
 
 ## Build & run
 
