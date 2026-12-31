@@ -6417,7 +6417,8 @@ mod undo_gap_tests {
         assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
         assert!(!close_asks(&mut app), "not modified");
         // The demo record is of 1999, which a `.cff` cannot hold.
-        app.active_doc_mut().unwrap().osc.rev_year = 2013;
+        let osc = &mut app.active_doc_mut().unwrap().osc;
+        (osc.rev_year, osc.rev_text) = (2013, "2013".into());
         save_as(&mut app, dir.path(), "copy.cff");
         let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
         assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
@@ -6445,7 +6446,8 @@ mod undo_gap_tests {
     fn a_cff_leaves_a_comment_file_of_another_hand() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), None);
-        app.active_doc_mut().unwrap().osc.rev_year = 2013;
+        let osc = &mut app.active_doc_mut().unwrap().osc;
+        (osc.rev_year, osc.rev_text) = (2013, "2013".into());
         let hdr = dir.path().join("out.hdr");
         std::fs::write(&hdr, "a note of the user's").unwrap();
         save_as(&mut app, dir.path(), "out.cff");
