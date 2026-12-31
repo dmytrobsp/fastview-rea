@@ -368,8 +368,8 @@ fn an_angle_whose_source_was_deleted() {
     }
 }
 
-/// A merge gives the record other times: the curve of a channel with an angle is what the formula gives there, so the new
-/// record has the angle too, with formula channels made in the same save or without.
+/// A merge gives the record other times: a channel with an angle keeps the curve it was shown with, which is not quite what
+/// the formula gives there, and the new record has the angle too, with formula channels made in the same save or without.
 #[test]
 fn a_merged_records_angle_is_saved() {
     for formula in [false, true] {

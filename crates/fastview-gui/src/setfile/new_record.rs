@@ -19,8 +19,6 @@ pub(super) struct NewRecord {
     names: Vec<String>,
     /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
-    /// The last of the settings' groups works out the complex values of those that have them ([`complex`]).
-    has_group: bool,
     /// The R / X pairs of the formula channels made into two.
     parts: Vec<ChanPair>,
     /// The settings beside it, by the names in the file.
@@ -50,9 +48,9 @@ impl NewRecord {
         !self.made.is_empty()
     }
 
-    /// The record to write, with the samples of `d`; and which of its own channels are not `d`'s after a merge: with a
-    /// complex value, their curves are worked out at the new times, to be what the formulas give; any other whose values
-    /// are not those the file will give.
+    /// The record to write, with the channels' values as `d` shows them, never others; and which of its own channels are
+    /// not `d`'s after a merge: whose values the file has a step apart, or whose complex value the settings' formulas give
+    /// at the new times.
     pub fn record(&self, d: &Doc) -> (Oscillogram, Vec<usize>) {
         let mut osc = d.osc.clone();
         osc.extra_freq.clear();
@@ -61,38 +59,31 @@ impl NewRecord {
         for (id, name) in ids.zip(&self.names) {
             id.clone_from(name);
         }
-        // What an open will work out, of the samples as they are in the file.
-        let (mut groups, mut anew) = (complex::groups_of(&self.tree), Vec::new());
-        if !d.rec_diff.retimed {
-            groups.drain(..groups.len() - usize::from(self.has_group));
-        }
-        for g in &groups {
-            for w in complex::evaluate(g, &osc, &self.set_keys, true) {
-                let c = &osc.analog[w.at];
-                let own = w.at < d.osc.analog.len();
-                if own && c.known_phasors().is_none() {
-                    continue;
-                }
-                let (made, _) = comtrade::made_channel(&osc, &c.id, &c.raw_unit, &w.values);
-                let c = &mut osc.analog[w.at];
-                (c.a, c.b, c.unit_mult, c.samples, c.missing) = (made.a, made.b, made.unit_mult, made.samples, made.missing);
-                if own {
-                    (c.raw_unit, c.decimals) = (made.raw_unit, false);
-                    c.angle = Angle::Series(std::sync::Arc::new(w.complex));
-                    anew.push(w.at);
-                }
-            }
-        }
+        let mut anew = Vec::new();
         // A merge gives values between the steps of the file, and puts time without a signal in front of a missing sample,
-        // which holds the value before it: the document gets the channels as they are read back.
+        // which holds the value before it: the document gets the channels as they are read back. One whose scale has no
+        // number for a value that the merge gave it gets another scale.
         if d.rec_diff.any() {
             for i in 0..d.osc.analog.len() {
-                let read = comtrade::as_written(&osc, &osc.analog[i]);
+                let mut read = comtrade::as_written(&osc, &osc.analog[i]);
+                if is_cut(&osc.analog[i], &read) {
+                    rescale(&mut osc, i);
+                    read = comtrade::as_written(&osc, &osc.analog[i]);
+                }
                 if read != osc.analog[i].samples {
                     osc.analog[i].samples = read;
                     anew.push(i);
                 }
             }
+        }
+        // The complex values are those that an open will work out.
+        if d.rec_diff.retimed {
+            let known: Vec<usize> = (0..d.osc.analog.len()).filter(|&i| osc.analog[i].known_phasors().is_some()).collect();
+            for &i in &known {
+                osc.analog[i].angle = Angle::Unknown;
+            }
+            complex::give_angles(&self.tree, &mut osc, &self.set_keys);
+            anew.extend(known);
             anew.sort_unstable();
             anew.dedup();
         }
@@ -113,9 +104,25 @@ impl NewRecord {
         t
     }
 
-    fn key(&self, k: ChanKey) -> ChanKey {
+    pub fn key(&self, k: ChanKey) -> ChanKey {
         self.moved.get(&k).copied().unwrap_or(k)
     }
+}
+
+/// Whether the values `read` back from a file are not those of `c`, but for the steps.
+fn is_cut(c: &AnalogChannel, read: &[f64]) -> bool {
+    let far = |(k, (v, x)): (usize, (&f64, &f64))| c.missing.get(k) != Some(&true) && (v - x).abs() > c.step().abs() + 1e-6 * v.abs();
+    c.samples.iter().zip(read).enumerate().any(far)
+}
+
+/// Gives channel `i` of `osc` the scale of a channel made with its values.
+fn rescale(osc: &mut Oscillogram, i: usize) {
+    let c = &osc.analog[i];
+    let unit = if c.per_second { format!("{}/s", c.unit) } else { c.unit.clone() };
+    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.missing.get(k) == Some(&true) { f64::NAN } else { *v }).collect();
+    let (made, _) = comtrade::made_channel(osc, &c.id, &unit, &values);
+    let c = &mut osc.analog[i];
+    (c.a, c.b, c.unit_mult, c.raw_unit, c.decimals) = (made.a, made.b, made.unit_mult, made.raw_unit, false);
 }
 
 /// A computed channel that a new record has as one of its own: any but a pasted one, also one without its formula.
@@ -357,12 +364,11 @@ impl Doc {
         d.set.keys.clone_from(&set_keys);
         d.set.tree = self.set.tree.clone();
         rekey(&mut d.set.tree, &keys);
+        if !complex.is_empty() {
+            complex::add_group(d.set.tree.section_mut("Oscillogram"), self.complex_group(&complex, &set_keys, &to, na + made.len()));
+        }
         if self.rec_diff.retimed {
             complex::retime_groups(d.set.tree.section_mut("Oscillogram"), self.osc.rate_r);
-        }
-        let group = (!complex.is_empty()).then(|| self.complex_group(&complex, &set_keys, &to, na + made.len()));
-        if let Some(g) = &group {
-            complex::add_group(d.set.tree.section_mut("Oscillogram"), g.clone());
         }
         let gone = |n: &str| lost.iter().any(|&j| self.computed[j].name == n) && !own_names.iter().any(|o| o == n);
         if names.iter().any(|(j, new)| self.computed[*j].name != *new) {
@@ -458,7 +464,6 @@ impl Doc {
         NewRecord {
             names: in_file,
             made,
-            has_group: group.is_some(),
             parts,
             tree,
             moved,

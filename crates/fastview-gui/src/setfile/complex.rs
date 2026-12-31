@@ -13,7 +13,7 @@ use crate::merge_ui::PENDING;
 use fvb_core::comtrade::{self, Angle};
 use fvb_core::freqcorr::{self, Cand};
 use fvb_core::quick::ComputedChannel;
-use fvb_core::recset::{flag, SetNode};
+use fvb_core::recset::{flag, SetNode, SetTree};
 use fvb_core::{units, Oscillogram};
 use num_complex::Complex64;
 use std::collections::BTreeSet;
@@ -23,6 +23,8 @@ use std::sync::Arc;
 pub(super) const ANGLE: &str = "Angle";
 /// The child of `Oscillogram` with the groups, numbered from 1.
 const GROUPS: &str = "ComplexChannels";
+/// In a group: a merge gave the record other times since.
+const MERGED: &str = "Merged";
 
 /// What a save makes of a channel with a complex value of its own.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -58,10 +60,10 @@ fn numbered<'a>(n: &'a SetNode, what: &'a str) -> impl Iterator<Item = &'a SetNo
 
 /// A channel worked out by a group: its place among the analog ones, its values and complex values in the unit without a
 /// prefix.
-pub(super) struct Worked {
-    pub at: usize,
-    pub values: Vec<f64>,
-    pub complex: Vec<Complex64>,
+struct Worked {
+    at: usize,
+    values: Vec<f64>,
+    complex: Vec<Complex64>,
 }
 
 #[cfg(test)]
@@ -229,13 +231,18 @@ impl Doc {
                 c.angle = Angle::Unknown;
             }
         }
-        let Some(groups) = self.complex_groups().cloned() else { return };
-        for g in numbered(&groups, "") {
-            for w in evaluate(g, &self.osc, &keys, false) {
-                let c = &mut self.osc.analog[w.at];
-                if c.angle == Angle::Unknown && fits(&self.osc.format, c, &w.values) {
-                    c.angle = Angle::Series(Arc::new(w.complex));
-                }
+        give_angles(&self.set.tree, &mut self.osc, &keys);
+    }
+}
+
+/// Gives the channels of `osc` (section keys `keys`) without a phasor the complex values of the groups in the settings `t`
+/// that fit them.
+pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
+    for g in groups_of(t) {
+        for w in evaluate(&g, osc, keys) {
+            let c = &osc.analog[w.at];
+            if c.angle == Angle::Unknown && fits(&osc.format, c, &w.values, g.get_bool(MERGED, false)) {
+                osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
             }
         }
     }
@@ -263,15 +270,17 @@ fn dead_formulas(g: &SetNode, keys: &[String], lost: &[usize]) -> Vec<bool> {
     numbered(g, "Formula").map(one).collect()
 }
 
-/// The groups of `node` (`Oscillogram`) are for a record that a merge gave the rate `rate`.
+/// The groups of `node` (`Oscillogram`) are for a record that a merge gave the rate `rate`: its curves are not worked out
+/// anew at the times between the samples.
 pub(super) fn retime_groups(node: &mut SetNode, rate: f64) {
     for g in node.children.get_mut(GROUPS).into_iter().flat_map(|g| g.children.values_mut()) {
         g.set_int("Rate", rate as i32);
+        g.set_bool(MERGED, true);
     }
 }
 
 /// The groups in the settings `t`, the first first.
-pub(super) fn groups_of(t: &fvb_core::recset::SetTree) -> Vec<SetNode> {
+fn groups_of(t: &SetTree) -> Vec<SetNode> {
     t.section("Oscillogram").and_then(|o| o.child(GROUPS)).map(|g| numbered(g, "").cloned().collect()).unwrap_or_default()
 }
 
@@ -283,7 +292,7 @@ pub(super) fn add_group(node: &mut SetNode, g: SetNode) {
 }
 
 /// The settings of `now`, loaded from another file, keep the groups of `was`: they are the record's.
-pub(super) fn keep_groups(now: &mut fvb_core::recset::SetTree, was: &fvb_core::recset::SetTree) {
+pub(super) fn keep_groups(now: &mut SetTree, was: &SetTree) {
     if let Some(g) = was.section("Oscillogram").and_then(|o| o.child(GROUPS)) {
         now.section_mut("Oscillogram").children.insert(GROUPS.to_string(), g.clone());
     }
@@ -304,25 +313,30 @@ fn shown_flags(invert: bool, remove_dc: bool, adc: bool) -> i32 {
     (bit(invert, flag::INVERT) | bit(remove_dc, flag::REMOVE_DC) | bit(adc, flag::ADC)) as i32
 }
 
-/// Whether `values` are the samples of `c` but for the steps of a file of `format`.
-fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64]) -> bool {
+/// Whether `values` are the samples of `c` but for the steps of a file of `format`. In a `merged` record the curve is what the
+/// merge put between its samples, not what the formula gives there: they agree at most of the times.
+fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64], merged: bool) -> bool {
     let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { c.step().abs() };
+    let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
     let same = |(k, (&x, &v)): (usize, (&f64, &f64))| {
-        c.missing.get(k) == Some(&true) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs()
+        c.missing.get(k) == Some(&true) || (x - if v.is_finite() { v } else { 0.0 }).abs() <= step + 1e-6 * x.abs() + near
     };
-    c.samples.len() == values.len() && c.samples.iter().zip(values).enumerate().all(same)
+    let off = c.samples.iter().zip(values).enumerate().filter(|s| !same(*s)).count();
+    c.samples.len() == values.len() && off <= if merged { values.len() / 4 } else { 0 }
 }
 
-/// The channels of group `g` over the record `osc` with the section keys `keys`; `written`: its samples are taken as they
-/// will be read from the file it goes into. What cannot be worked out is left out.
-pub(super) fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool) -> Vec<Worked> {
+/// How far from a merged curve a formula's value may be, of the largest one.
+const NEAR: f64 = 0.02;
+
+/// The channels of group `g` over the record `osc` with the section keys `keys`. What cannot be worked out is left out.
+fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String]) -> Vec<Worked> {
     let mut out = Vec::new();
     // (What stops it is a damaged group.)
-    let _ = work_out(g, osc, keys, written, &mut out);
+    let _ = work_out(g, osc, keys, &mut out);
     out
 }
 
-fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool, out: &mut Vec<Worked>) -> Option<()> {
+fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], out: &mut Vec<Worked>) -> Option<()> {
     let dead = dead_formulas(g, keys, &[]);
     if dead.iter().all(|d| *d) {
         return None;
@@ -330,7 +344,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool, out:
     let na = osc.analog.len();
     let analog = |i: usize| {
         let mut c = osc.analog[i].header();
-        c.samples = if written { comtrade::as_written(osc, &osc.analog[i]) } else { osc.analog[i].samples.clone() };
+        c.samples.clone_from(&osc.analog[i].samples);
         c.missing.clone_from(&osc.analog[i].missing);
         c
     };
@@ -388,7 +402,6 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], written: bool, out:
         d.dig_mut(i).invert = inv;
     }
     d.flag_channels();
-    d.flag_digital(false);
     let period = d.osc.samples_per_cycle().max(2);
     let mut done: Vec<ComputedChannel> = Vec::new();
     for (n, _) in numbered(g, "Formula").zip(dead).filter(|(_, dead)| !dead) {
