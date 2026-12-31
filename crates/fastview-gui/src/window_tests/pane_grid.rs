@@ -474,6 +474,179 @@ fn tab_goes_from_field_to_field() {
     assert_eq!(open(&w), Some((names[n].0, names[n].1.clone())), "back");
 }
 
+/// After Enter the field stays open, and Esc brings back what was entered last: in the field, in the zone on the diagram
+/// and in the record, which Esc does not mark modified. A text that does not evaluate is dropped as any other.
+#[test]
+fn esc_after_enter_brings_back_what_was_entered() {
+    let zone = |w: &Win| format!("{:?}", w.app.plane(C).chars[&(w.app.plane(C).block_idx, 0)].figs);
+    // What is typed over the text, and whether Enter ends it; then Esc.
+    let cases: [(&[(&str, bool)], &str); 6] = [
+        (&[("30", true), ("99", false)], "30"),
+        (&[("30", true)], "30"),
+        (&[("30", true), ("99", true)], "99"),
+        (&[("30", true), ("1+", false)], "30"),
+        (&[("30", true), ("99", true), ("1+", false)], "99"),
+        (&[("99", false)], "10"),
+    ];
+    for (steps, want) in cases {
+        let mut w = opened(full_block());
+        let b = w.app.plane(C).block_idx;
+        let blk = &w.app.plane(C).library.blocks[b].characteristics[0];
+        let (id, names) = (blk.id.clone(), blk.parameters.iter().map(|p| p.name.clone()).collect::<Vec<_>>());
+        // A parameter that moves the zone, and the zones of its values.
+        let mut zones = std::collections::HashMap::new();
+        let k = (0..names.len())
+            .find(|&k| {
+                let was = w.app.plane(C).chars[&(b, 0)].settings.clone();
+                for v in ["30", "99", "10"] {
+                    w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings.insert(names[k].clone(), v.into());
+                    let _ = w.app.plane_mut(C).recompute();
+                    zones.insert(v, zone(&w));
+                }
+                let moves = zones["10"] != zones["30"] && zones["30"] != zones["99"] && zones["99"] != zones["10"];
+                if !moves {
+                    w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings = was;
+                }
+                moves
+            })
+            .expect("a parameter of the zone");
+        w.app.save_block(C);
+        let what = format!("{steps:?}");
+        let r = row(&w, 1 + k);
+        let at = Pos2::new(r.right() - 20.0, r.center().y);
+        w.press(Primary, at, at);
+        for &(text, enter) in steps {
+            w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+            w.run(vec![egui::Event::Text(text.into())]);
+            if enter {
+                w.key(egui::Key::Enter);
+                w.idle(2);
+            }
+            assert!(w.ctx.memory(|m| m.focused().is_some()), "{what}: the field is open");
+        }
+        w.app.docs[0].set.modified = false;
+        w.key(egui::Key::Escape);
+        w.idle(2);
+        let value = &w.app.plane(C).chars[&(b, 0)].settings[&names[k]];
+        assert_eq!((value.as_str(), zone(&w) == zones[want]), (want, true), "{what}");
+        let saved = fvb_core::recset::saved_char(w.app.docs[0].set.tree.section("Circle Chart"), &id).and_then(|c| c.child(&names[k])).map(|p| p.get_str("value", ""));
+        assert_eq!((saved.as_deref(), w.app.docs[0].set.modified, w.app.dlg.alerts.len()), (Some(want), false, 0), "{what}");
+    }
+}
+
+/// However the field was opened with the keys (Enter or F4 on its row, picked by a click on its name, by ↓ or by the edit
+/// before), what is typed is an edit as any other: Esc drops it, Enter, a save and another record becoming active keep it.
+#[test]
+fn a_field_opened_by_a_key_is_edited_as_any_other() {
+    use egui::Key;
+    let dir = tempfile::tempdir().unwrap();
+    for (how, key) in [("name", Key::Enter), ("name", Key::F4), ("edit", Key::Enter), ("arrow", Key::Enter)] {
+        for end in ["Esc", "Enter", "save", "record"] {
+            let what = format!("{how}, {key:?}, {end}");
+            let mut w = opened(full_block());
+            w.app.dispatch(app::Command::Demo);
+            w.app.dispatch(app::Command::ActivateDoc(0));
+            w.idle(3);
+            let b = full_block();
+            w.app.plane_mut(C).block_idx = b;
+            w.app.ensure_block_state(C);
+            let ch = &w.app.plane(C).library.blocks[b].characteristics[0];
+            let (id, p0) = (ch.id.clone(), ch.parameters[0].name.clone());
+            w.app.plane_mut(C).chars.get_mut(&(b, 0)).unwrap().settings.insert(p0.clone(), "10".into());
+            w.app.recompute_block(C);
+            w.app.save_block(C);
+            w.app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
+            // (A new record's file is without a diagram that nothing is on; «Зберегти» writes it.)
+            w.app.docs[0].set.modified = true;
+            w.app.dispatch(app::Command::Save);
+            w.idle(2);
+            let value = |w: &Win| w.app.plane(C).chars[&(b, 0)].settings[&p0].clone();
+            let saved = |t: &fvb_core::recset::SetTree| fvb_core::recset::saved_char(t.section("Circle Chart"), &id).and_then(|c| c.child(&p0)).map(|p| p.get_str("value", ""));
+            let (group, r) = (row(&w, 0), row(&w, 1));
+            let mut click = |at: Pos2| w.press(Primary, at, at);
+            match how {
+                "name" => click(Pos2::new(r.left() + 60.0, r.center().y)),
+                "arrow" => {
+                    click(Pos2::new(group.left() + 60.0, group.center().y));
+                    w.key(Key::ArrowDown);
+                }
+                _ => {
+                    click(Pos2::new(r.right() - 24.0, r.center().y));
+                    w.key(Key::Escape);
+                }
+            }
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused().is_none()), "{what}: not open yet");
+            w.key(key);
+            w.idle(2);
+            assert!(w.ctx.memory(|m| m.focused().is_some()), "{what}: open");
+            w.run(vec![event::key_mod(Key::A, egui::Modifiers::COMMAND)]);
+            w.run(vec![egui::Event::Text("99".into())]);
+            assert_eq!((value(&w).as_str(), w.app.docs[0].set.modified), ("99", false), "{what}: typed");
+            match end {
+                "Esc" => w.key(Key::Escape),
+                "Enter" => w.key(Key::Enter),
+                "save" => w.app.dispatch(app::Command::Save),
+                _ => {
+                    w.app.dispatch(app::Command::ActivateDoc(1));
+                    w.idle(2);
+                    w.app.dispatch(app::Command::ActivateDoc(0));
+                }
+            }
+            w.idle(3);
+            let mut file = fvb_core::recset::SetTree::default();
+            assert!(file.load_path(&dir.path().join("rec.set")));
+            let want = if end == "Esc" { "10" } else { "99" };
+            assert_eq!((value(&w).as_str(), saved(&w.app.docs[0].set.tree).as_deref()), (want, Some(want)), "{what}");
+            assert_eq!(saved(&file).as_deref(), Some(if end == "save" { "99" } else { "10" }), "{what}: the file");
+            assert_eq!(w.app.docs[0].set.modified, end == "Enter" || end == "record", "{what}");
+        }
+    }
+}
+
+/// Enter again without a new text changes nothing: the record is not marked modified. Entered text that does not evaluate
+/// is what Esc brings back then, with the zone of the last good one; the next good one takes its place.
+#[test]
+fn an_entered_text_is_the_one_before_the_next() {
+    let mut w = opened(full_block());
+    let b = w.app.plane(C).block_idx;
+    let p0 = w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone();
+    let value = |w: &Win| w.app.plane(C).chars[&(b, 0)].settings[&p0].clone();
+    let at = Pos2::new(row(&w, 1).right() - 20.0, row(&w, 1).center().y);
+    let write = |w: &mut Win, t: &str| {
+        w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+        w.run(vec![egui::Event::Text(t.into())]);
+    };
+    w.press(Primary, at, at);
+    write(&mut w, "30");
+    w.key(egui::Key::Enter);
+    w.idle(2);
+    w.app.docs[0].set.modified = false;
+    w.key(egui::Key::Enter);
+    w.idle(2);
+    assert_eq!((value(&w).as_str(), w.app.docs[0].set.modified), ("30", false), "nothing new");
+    write(&mut w, "1+");
+    w.key(egui::Key::Enter);
+    w.idle(2);
+    assert_eq!((value(&w).as_str(), w.app.dlg.alerts.len()), ("1+", 1), "said in a box");
+    w.key(egui::Key::Enter);
+    w.idle(2);
+    assert!(w.app.dlg.alerts.is_empty());
+    w.press(Primary, at, at);
+    write(&mut w, "99");
+    w.key(egui::Key::Escape);
+    w.idle(2);
+    assert_eq!(value(&w), "1+");
+    w.press(Primary, at, at);
+    write(&mut w, "40");
+    w.key(egui::Key::Enter);
+    w.idle(2);
+    write(&mut w, "99");
+    w.key(egui::Key::Escape);
+    w.idle(2);
+    assert_eq!((value(&w).as_str(), w.app.dlg.alerts.len()), ("40", 0));
+}
+
 /// An edit whose row is scrolled out of sight stays open and is committed.
 #[test]
 fn an_edit_scrolled_away_is_kept() {
@@ -527,12 +700,13 @@ fn an_edit_is_committed_when_the_panel_vanishes() {
 }
 
 /// A record becomes the active one without a press in the window (another program hands a file over) while a parameter's
-/// edit is open: the edit is the other record's. It is committed there, and Esc or Enter then changes nothing here.
+/// edit is open: the edit is the other record's. It is committed there, and Esc or Enter then changes nothing here. The same
+/// in a field that stayed open after an Enter.
 #[test]
 fn an_open_edit_stays_with_its_record() {
     // The key comes some passes after the new record, or in the very pass that has it.
     for (end, late) in [(egui::Key::Escape, true), (egui::Key::Escape, false), (egui::Key::Enter, true), (egui::Key::Enter, false)] {
-        for typed in [true, false] {
+        for (typed, entered) in [(true, false), (false, false), (true, true), (false, true)] {
             let mut w = circle(0);
             w.app.dispatch(app::Command::Demo);
             let b = full_block();
@@ -555,6 +729,12 @@ fn an_open_edit_stays_with_its_record() {
             assert_eq!(value(&w), "10.0");
             let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
             w.press(Primary, at, at);
+            if entered {
+                w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+                w.run(vec![egui::Event::Text("30".into())]);
+                w.key(egui::Key::Enter);
+                w.idle(2);
+            }
             if typed {
                 w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
                 w.run(vec![egui::Event::Text("7".into())]);
@@ -567,7 +747,7 @@ fn an_open_edit_stays_with_its_record() {
             w.idle(if late { 2 } else { 0 });
             w.key(end);
             w.idle(2);
-            let what = format!("{end:?}, late {late}, typed {typed}");
+            let what = format!("{end:?}, late {late}, typed {typed}, entered {entered}");
             assert_eq!(value(&w), "55", "{what}");
             assert!(w.app.docs[1].set.tree == second && !w.app.docs[1].set.modified, "{what}: the second record is not touched");
             // Esc in that very pass still is the first record's: it puts its text back.
@@ -575,18 +755,18 @@ fn an_open_edit_stays_with_its_record() {
             assert_eq!(w.app.docs[0].set.modified, kept, "{what}");
             w.app.dispatch(app::Command::ActivateDoc(0));
             w.idle(3);
-            assert_eq!(value(&w), if kept { "7" } else { "10.0" }, "{what}");
+            assert_eq!(value(&w), if kept { "7" } else if entered { "30" } else { "10.0" }, "{what}");
         }
     }
 }
 
 /// A save while a parameter is being edited has its text, evaluated; the edit stays open. Enter or Esc then changes nothing
-/// more: the text before the edit is the saved one.
+/// more: the text before the edit is the saved one. The same in a field that stayed open after an Enter.
 #[test]
 fn a_save_takes_an_open_edit() {
     let dir = std::env::temp_dir().join(format!("fv_grid_save_{}", std::process::id()));
     std::fs::create_dir_all(&dir).unwrap();
-    for end in [egui::Key::Enter, egui::Key::Escape] {
+    for (end, entered) in [(egui::Key::Enter, false), (egui::Key::Escape, false), (egui::Key::Enter, true), (egui::Key::Escape, true)] {
         let mut w = opened(full_block());
         let b = w.app.plane(C).block_idx;
         let (ch, p0) = (w.app.plane(C).library.blocks[b].characteristics[0].id.clone(), w.app.plane(C).library.blocks[b].characteristics[0].parameters[0].name.clone());
@@ -594,13 +774,19 @@ fn a_save_takes_an_open_edit() {
         w.app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
         let at = Pos2::new(row(&w, 1).right() - 24.0, row(&w, 1).center().y);
         w.press(Primary, at, at);
+        if entered {
+            w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
+            w.run(vec![egui::Event::Text("30".into())]);
+            w.key(egui::Key::Enter);
+            w.idle(2);
+        }
         w.run(vec![event::key_mod(egui::Key::A, egui::Modifiers::COMMAND)]);
         w.run(vec![egui::Event::Text("7".into())]);
         w.app.dispatch(app::Command::Save);
         let mut t = fvb_core::recset::SetTree::default();
         assert!(t.load_path(&dir.join("rec.set")));
         let saved = fvb_core::recset::saved_char(t.section("Circle Chart"), &ch).and_then(|c| c.child(&p0)).map(|p| p.get_str("value", ""));
-        assert_eq!(saved.as_deref(), Some("7"), "{end:?}: in the file");
+        assert_eq!(saved.as_deref(), Some("7"), "{end:?}, entered {entered}: in the file");
         w.idle(1);
         w.key(end);
         w.idle(2);
@@ -725,6 +911,20 @@ fn esc_puts_back_the_rows_own_text() {
     w.press(Primary, at, at);
     w.key(egui::Key::Escape);
     assert_eq!(value(&w, other), "2.0", "the same row later");
+    // The same, opened by a key.
+    w.press(Primary, at, at);
+    w.size = Vec2::new(600.0, 860.0);
+    w.idle(2);
+    set(&mut w, other, "3.0");
+    w.size = Vec2::new(1320.0, 860.0);
+    w.idle(3);
+    let name = Pos2::new(row(&w, 1).left() + 60.0, at.y);
+    w.press(Primary, name, name);
+    w.key(egui::Key::Enter);
+    w.idle(1);
+    assert!(w.ctx.memory(|m| m.focused().is_some()), "open");
+    w.key(egui::Key::Escape);
+    assert_eq!(value(&w, other), "3.0", "opened by a key");
 }
 
 /// The height the grid had over the plane, still in an older settings file, changes nothing.
