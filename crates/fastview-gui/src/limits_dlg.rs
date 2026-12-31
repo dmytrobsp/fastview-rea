@@ -118,7 +118,12 @@ impl LimitsDlg {
         found.sort_by_key(|(q, _)| place(q));
         let groups = found.into_iter().map(|(q, channels)| {
             // The end that lies farthest `out` (1 up, -1 down), and its channel; an infinite one only when there is no other.
-            let ranges: Vec<(ChanKey, f64, (f64, f64))> = channels.iter().map(|&k| (k, doc.quantity_scale(k), doc.range_in_effect(k))).collect();
+            // A channel without a value has none to count, while there is another.
+            let mut with: Vec<ChanKey> = channels.iter().copied().filter(|&k| doc.lane_has_values(k)).collect();
+            if with.is_empty() {
+                with.clone_from(&channels);
+            }
+            let ranges: Vec<(ChanKey, f64, (f64, f64))> = with.iter().map(|&k| (k, doc.quantity_scale(k), doc.range_in_effect(k))).collect();
             let farthest = |out: f64| {
                 let ends = ranges.iter().map(|&(k, scale, (lo, hi))| (k, Limit { v: if out > 0.0 { hi } else { lo }, scale }));
                 let far = |l: Limit| if l.v.is_finite() { out * l.at(1.0) } else { f64::NEG_INFINITY };
@@ -428,6 +433,35 @@ mod tests {
         set(&mut app, 1, [-inf, inf]);
         assert_eq!(texts(&app), ["", ""], "nothing to start from");
         assert!(!open(&app).valid());
+    }
+
+    /// A channel without a single value (every sample missing, 0 / 0) is drawn on a flat 0, which is no value of it: it is passed
+    /// over while another selected one has values, also a formula over it; alone it is as ever. A channel that is 0 counts.
+    #[test]
+    fn a_channel_without_a_value_is_passed_over() {
+        let mut app = app(&[A, B]);
+        app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        let k = ChanKey::Computed(0);
+        let d = app.active_doc_mut().unwrap();
+        d.computed[0].unit = "V".into();
+        let n = d.osc.sample_count();
+        d.computed[0].set_values(vec![f64::NAN; n], None);
+        d.shown.resize(d.osc.analog.len(), None);
+        d.shown[0] = Some(vec![f64::NAN; n]);
+        d.shown[1] = Some((0..n).map(|k| 49.0 + (k % 3) as f64).collect());
+        d.series_gen += 1;
+        let texts = |app: &mut App, sel: &[ChanKey]| {
+            app.active_doc_mut().unwrap().selection = sel.iter().copied().collect();
+            groups(&open(app))[0].map(str::to_owned)[1..3].to_vec()
+        };
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"]);
+        assert_eq!(texts(&mut app, &[A, k]), ["0", "0"], "none has a value");
+        let d = app.active_doc_mut().unwrap();
+        d.shown[0] = Some(vec![0.0; n]);
+        d.series_gen += 1;
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "0"], "zeros are values");
+        app.active_doc_mut().unwrap().osc.analog[0].missing = vec![true; n];
+        assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"], "but not of samples that are all missing");
     }
 
     /// A comma or a dot is the decimal mark; OK is off while a field is no number or the upper is not above the lower.
