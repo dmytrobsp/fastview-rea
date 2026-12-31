@@ -11,4 +11,5 @@ disallowed-methods = [
     { path = "windows_sys::Win32::UI::Shell::ShellExecuteW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
     { path = "windows_sys::Win32::UI::Shell::ShellExecuteExW", reason = "open things through crate::shell (tests must not open any)", allow-invalid = true },
     { path = "windows_sys::Win32::System::Threading::CreateProcessW", reason = "start programs through crate::shell (tests must not start any)", allow-invalid = true },
+    { path = "windows_sys::Win32::System::Diagnostics::Debug::MessageBeep", reason = "sound through crate::shell::beep (tests must be silent)", allow-invalid = true },
 ]

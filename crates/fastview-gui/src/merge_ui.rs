@@ -1111,12 +1111,7 @@ impl App {
             Err(why) => return self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error),
         }
         self.merge = None;
-        // MessageBeep(MB_OK) when done.
-        #[cfg(windows)]
-        // SAFETY: a plain user32 call with a constant argument.
-        unsafe {
-            windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
-        }
+        crate::shell::beep();
     }
 
     /// The merge bar (70 px): method, the two channels,

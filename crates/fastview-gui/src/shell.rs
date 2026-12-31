@@ -1,6 +1,7 @@
 //! The one place the program starts another program or opens an address: a folder in the file manager, a web address
 //! in the system's handler. `clippy.toml` forbids `Command::spawn` / `status` / `output` / `exec`, `ShellExecuteW` /
-//! `ShellExecuteExW`, `CreateProcessW` and `egui::Context::open_url` everywhere else.
+//! `ShellExecuteExW`, `CreateProcessW` and `egui::Context::open_url` everywhere else. The system's sound ([`beep`]) is here
+//! for the same reason, `MessageBeep` forbidden elsewhere.
 //!
 //! **In a test nothing starts**: nothing may appear on the screen of the machine the tests run on. The request is
 //! recorded on the calling thread instead ([`opened`]), so a test can see what would have been opened. (A test once
@@ -76,6 +77,16 @@ thread_local! {
     /// What [`open_folder`] / [`open_url`] (and egui's own `open_url`, moved here at the end of each frame) were asked
     /// to open on this test thread, in order.
     static OPENED: std::cell::RefCell<Vec<String>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The system's sound when a merge is done. In a test nothing sounds: the machine the tests run on is somebody's.
+pub fn beep() {
+    #[cfg(all(windows, not(test)))]
+    // SAFETY: a plain user32 call with a constant argument (MB_OK).
+    #[allow(clippy::disallowed_methods)] // The one sound of the program (see the module's note).
+    unsafe {
+        windows_sys::Win32::System::Diagnostics::Debug::MessageBeep(0);
+    }
 }
 
 /// Tests: note a request instead of acting on it.
