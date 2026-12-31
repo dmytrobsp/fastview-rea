@@ -1111,7 +1111,6 @@ impl App {
             Err(why) => return self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error),
         }
         self.merge = None;
-        crate::shell::beep();
     }
 
     /// The merge bar (70 px): method, the two channels,
