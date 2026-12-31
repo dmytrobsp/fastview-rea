@@ -1430,11 +1430,13 @@ impl App {
         }
         if let Some((mut menu, keys)) = st.menu.take() {
             let d = &self.docs[ai];
-            let entries = [crate::popmenu::Entry::item(crate::lanes::delete_label(d, &keys), d.can_delete(&keys), crate::popmenu::Mark::None, ())];
+            let count = d.channels_of(&keys).len();
+            let entry = |key: &str, enabled: bool, delete: bool| crate::popmenu::Entry::item(crate::lanes::count_label(key, count), enabled, crate::popmenu::Mark::None, delete);
+            let entries = [entry("cmenu-duplicate", d.can_duplicate(&keys), false), entry("cmenu-delete", d.can_delete(&keys), true)];
             let out = crate::popmenu::show(ctx, "fv_channels_menu", &mut menu, &entries);
-            if out.chosen.is_some() {
+            if let Some(delete) = out.chosen {
                 st.rename = None;
-                self.ask_delete(ai, &keys);
+                if delete { self.ask_delete(ai, &keys) } else { self.duplicate_channels(ai, &keys) }
             } else if !out.close {
                 st.menu = Some((menu, keys));
             }
@@ -2600,8 +2602,26 @@ mod ui_tests {
         h.frame(vec![event::key(egui::Key::ArrowDown)]);
         h.frame(vec![event::key(egui::Key::Enter)]);
         h.frame(vec![]);
+        assert_eq!(names(&h), [&was[..2], &["Ub (2)".to_string()], &was[2..]].concat());
+        h.app.undo();
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
         assert_eq!(names(&h), [&was[..1], &was[2..]].concat());
         assert!(h.app.dlg.channels.is_some());
+        // Without room for one more copy the first row picks nothing, and the menu stays.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let all = rows(&h.app.docs[0]);
+        h.app.duplicate_channels(0, &all);
+        let full = names(&h);
+        assert_eq!(full.len(), 2 * all.len());
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert!(menu(&h).is_some() && names(&h) == full);
     }
 
     #[test]

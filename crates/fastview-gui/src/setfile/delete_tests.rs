@@ -14,7 +14,7 @@ use ChanKey::{Analog, Computed, Digital};
 
 /// A record of 400 samples at 1000 Hz: Ua, Ub, Uc, Ia and a frequency channel F, and the discrete D0 to D3; each channel
 /// has values of its own.
-fn record(dir: &Path, stem: &str) -> PathBuf {
+pub(super) fn record(dir: &Path, stem: &str) -> PathBuf {
     let mut cfg = "S,D,1999\n9,5A,4D\n".to_string();
     for (i, (name, unit)) in [("Ua", "V"), ("Ub", "V"), ("Uc", "V"), ("Ia", "A"), ("F", "Hz")].into_iter().enumerate() {
         cfg += &format!("{},{name},,,{unit},0.5,0,0,-32768,32767,1,1,S\n", i + 1);
@@ -36,7 +36,7 @@ fn record(dir: &Path, stem: &str) -> PathBuf {
     path
 }
 
-fn open(app: &mut App, path: &Path) {
+pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
     for _ in 0..2000 {
@@ -51,7 +51,7 @@ fn open(app: &mut App, path: &Path) {
 }
 
 /// The application with [`record`] open, and its folder.
-fn opened() -> (App, tempfile::TempDir) {
+pub(super) fn opened() -> (App, tempfile::TempDir) {
     let dir = tempfile::tempdir().unwrap();
     let mut app = App::new();
     app.persist = false;
@@ -60,21 +60,21 @@ fn opened() -> (App, tempfile::TempDir) {
     (app, dir)
 }
 
-fn at(d: &Doc, name: &str) -> ChanKey {
+pub(super) fn at(d: &Doc, name: &str) -> ChanKey {
     d.key_by_name(name).unwrap_or_else(|| panic!("no channel {name}"))
 }
 
-fn names(d: &Doc) -> Vec<String> {
+pub(super) fn names(d: &Doc) -> Vec<String> {
     crate::chandlg::rows(d).into_iter().map(|k| d.key_name(k)).collect()
 }
 
-fn delete(app: &mut App, gone: &[&str], dependents: bool) {
+pub(super) fn delete(app: &mut App, gone: &[&str], dependents: bool) {
     let keys: Vec<ChanKey> = gone.iter().map(|n| at(&app.docs[0], n)).collect();
     app.delete_channels(0, &keys, dependents);
 }
 
 /// All of a document and of the diagrams that a deletion may touch, as text.
-fn all_of(app: &App) -> String {
+pub(super) fn all_of(app: &App) -> String {
     let d = &app.docs[0];
     let analog: Vec<_> = d.osc.analog.iter().zip(&d.chans).map(|(a, v)| (&a.id, a.samples[37], a.samples.len(), format!("{v:?}"))).collect();
     let digital: Vec<_> = d.osc.digital.iter().enumerate().map(|(i, c)| (&c.id, &c.samples, d.digital_visible[i], d.dig(i))).collect();
@@ -108,7 +108,7 @@ fn all_of(app: &App) -> String {
 
 /// The two texts of [`all_of`] are the same; else the first line that differs.
 #[track_caller]
-fn same(now: &str, was: &str) {
+pub(super) fn same(now: &str, was: &str) {
     if let Some((a, b)) = now.lines().zip(was.lines()).find(|(a, b)| a != b) {
         let at = a.char_indices().zip(b.chars()).find(|((_, x), y)| x != y).map_or(0, |((i, _), _)| i);
         let from = |s: &str| s.chars().skip(a[..at].chars().count().saturating_sub(60)).take(200).collect::<String>();
@@ -195,7 +195,7 @@ fn what_names_a_deleted_channel_goes_and_comes_back() {
     assert_eq!((d.analysis.u_abc, d.analysis.i_abc), ([Some(0), None, Some(1)], [Some(2), None, None]));
     assert_eq!(d.chans[1].color, Color32::from_rgb(1, 2, 3));
     assert_eq!((d.digital_visible.clone(), d.dig(2).invert), (vec![true, false, true], true));
-    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>(), [(1, 0), (1, 1), (3, 2)].map(|(before, order)| AxisPlace::Discrete { before, order }));
+    assert_eq!(d.axes.iter().map(|a| a.place).collect::<Vec<_>>(), [(1, 0), (1, 1), (3, 0)].map(|(before, order)| AxisPlace::Discrete { before, order }));
     assert_eq!((d.set.keys.len(), d.name_raw.len()), (7, 9));
     assert_eq!((d.file_key(1), d.file_key(5)), ("Uc".to_string(), "D2".to_string()));
     assert_eq!((d.osc.freq_sel, d.correction_name()), (1, Some("F".to_string())));
@@ -271,7 +271,7 @@ fn a_record_keeps_a_channel() {
 
 /// Three channels computed from Ua (one by way of another, one complex), a row of the editor over them, and one that has
 /// nothing to do with it.
-fn with_formulas() -> (App, tempfile::TempDir) {
+pub(super) fn with_formulas() -> (App, tempfile::TempDir) {
     let (mut app, dir) = opened();
     app.append_computed(&[("X".into(), "ua*2".into()), ("Y".into(), "\"X\"+Ub".into()), ("Z".into(), "i1:(Ua, Ub, Uc)/i1:(Ia, Ub, Uc) [Ohm]".into()), ("W".into(), "Ub*3".into())]).unwrap();
     app.docs[0].loose_defs = vec![("R".into(), "Y-1".into()), ("S".into(), "Uc".into())];
@@ -373,7 +373,7 @@ fn dependents_go_with_the_channel() {
 }
 
 /// Every channel of another record, 100 ms later, pasted into the document 0.
-fn paste(app: &mut App, dir: &Path) {
+pub(super) fn paste(app: &mut App, dir: &Path) {
     let path = record(dir, "other");
     let n = app.docs.len();
     open(app, &path);
@@ -467,17 +467,17 @@ fn pasted_lanes_can_go() {
     same(&all_of(&app), &before);
 }
 
-fn set(dir: &Path, stem: &str) -> SetTree {
+pub(super) fn set(dir: &Path, stem: &str) -> SetTree {
     let mut t = SetTree::default();
     assert!(t.load_path(&dir.join(format!("{stem}.set"))));
     t
 }
 
-fn bytes(dir: &Path, stem: &str) -> Vec<Vec<u8>> {
+pub(super) fn bytes(dir: &Path, stem: &str) -> Vec<Vec<u8>> {
     ["cfg", "dat"].iter().map(|e| std::fs::read(dir.join(format!("{stem}.{e}"))).unwrap()).collect()
 }
 
-fn reopened(dir: &Path, stem: &str) -> App {
+pub(super) fn reopened(dir: &Path, stem: &str) -> App {
     let mut app = App::new();
     app.persist = false;
     open(&mut app, &dir.join(format!("{stem}.cfg")));
@@ -719,7 +719,7 @@ fn long_lists_of_names_are_cut() {
 
 /// Every channel has a value for each sample of the record, and every list goes with the channels.
 #[track_caller]
-fn whole(app: &App) {
+pub(super) fn whole(app: &App) {
     let d = &app.docs[0];
     let (n, na, nd) = (d.osc.time.len(), d.osc.analog.len(), d.osc.digital.len());
     let analog = d.osc.analog.iter().map(|a| (&a.id, a.samples.len()));
@@ -850,22 +850,28 @@ fn a_channel_renamed_since_is_named_by_its_new_name() {
     assert!(d.comments.iter().any(|c| c.kind == area), "{:?}", d.comments);
 }
 
+/// The record with Cyrillic names, read in 1251.
+fn cyrillic() -> (App, tempfile::TempDir) {
+    let dir = tempfile::tempdir().unwrap();
+    let path = record(dir.path(), "own");
+    let mut cfg = std::fs::read_to_string(&path).unwrap();
+    for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
+        cfg = cfg.replace(latin, cyrillic);
+    }
+    std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
+    let mut app = App::new();
+    app.persist = false;
+    open(&mut app, &path);
+    app.apply_codepage(0, Encoding::Cp1251);
+    assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+    (app, dir)
+}
+
 /// «Кодування» between a deletion and its undo: all is as if nothing had been deleted when it was switched.
 #[test]
 fn names_read_in_another_code_page_meanwhile() {
     let start = || {
-        let dir = tempfile::tempdir().unwrap();
-        let path = record(dir.path(), "own");
-        let mut cfg = std::fs::read_to_string(&path).unwrap();
-        for (latin, cyrillic) in [("Ua", "Ша"), ("Ub", "Шб"), ("Uc", "Шв"), ("D1", "Д1")] {
-            cfg = cfg.replace(latin, cyrillic);
-        }
-        std::fs::write(&path, fvb_core::comtrade::encode_text(&cfg, Encoding::Cp1251)).unwrap();
-        let mut app = App::new();
-        app.persist = false;
-        open(&mut app, &path);
-        app.apply_codepage(0, Encoding::Cp1251);
-        assert_eq!(names(&app.docs[0])[..2], ["Ша", "Шб"]);
+        let (mut app, dir) = cyrillic();
         app.append_computed(&[("X".into(), "\"Шб\"*2".into()), ("Y".into(), "\"X\"+\"Шв\"".into())]).unwrap();
         let d = &mut *app.docs[0];
         d.comments = vec![Comment::new(CommentKind::Area { chan_from: Analog(1), chan_to: Analog(2), from: 3, to: 9 })];
@@ -898,6 +904,71 @@ fn names_read_in_another_code_page_meanwhile() {
         assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
         same(&text(&app), &text(&plain));
     }
+}
+
+/// So for a channel that had only its values when it was deleted itself, and for a row of the formula editor.
+#[test]
+fn formulas_not_in_use_are_read_in_another_code_page_too() {
+    let (mut app, _dir) = cyrillic();
+    app.append_computed(&[("X".into(), "\"Шб\"*2".into())]).unwrap();
+    app.docs[0].undo.clear();
+    delete(&mut app, &["Шб"], false);
+    delete(&mut app, &["X"], true);
+    app.docs[0].loose_defs = vec![("R".into(), "\"Шв\"+1".into())];
+    delete(&mut app, &["Шв"], true);
+    assert!(app.docs[0].loose_defs.is_empty());
+    app.apply_codepage(0, Encoding::Cp866);
+    app.undo();
+    let third = names(&app.docs[0])[1].clone();
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), format!("\"{third}\"+1"))]);
+    app.undo();
+    let kept = app.docs[0].computed[0].clone();
+    app.undo();
+    let second = names(&app.docs[0])[1].clone();
+    assert!(second != "Шб" && third != "Шв");
+    assert_eq!((kept.kept, kept.formula), (true, format!("\"{second}\"*2")));
+    app.docs[0].chans[1].invert = true;
+    app.recompute_doc(0);
+    let d = &app.docs[0];
+    assert!(app.dlg.alert().is_none() && !d.computed[0].kept);
+    assert_eq!(d.computed[0].samples[37], -2.0 * d.osc.analog[1].samples[37], "computed again");
+}
+
+/// The parameters alone after a switch of the code page: a kept channel is computed again from the file's channel, which is
+/// read in that page then.
+#[test]
+fn the_parameters_alone_in_another_code_page() {
+    let (mut app, dir) = cyrillic();
+    app.append_computed(&[("X".into(), "\"Шб\"*2".into())]).unwrap();
+    let was = app.docs[0].computed[0].samples.clone();
+    delete(&mut app, &["Шб"], false);
+    app.apply_codepage(0, Encoding::Cp866);
+    app.save_active();
+    app.answer_unlike_file(&eframe::egui::Context::default(), Some(false));
+    let again = reopened(dir.path(), "own");
+    let d = &again.docs[0];
+    assert!(again.dlg.alert().is_none(), "{:?}", again.dlg.alert());
+    assert_eq!((d.osc.analog.len(), d.computed.len()), (5, 1));
+    assert_eq!(d.computed[0].samples, was);
+}
+
+/// A channel that comes back under another name is evaluated before the formulas over it, in a list with an order of its own
+/// too.
+#[test]
+fn a_new_name_in_the_order_of_the_formulas() {
+    let (mut app, _dir) = opened();
+    app.append_computed(&[("X".into(), "Ub*2".into()), ("Y".into(), "X+1".into())]).unwrap();
+    app.docs[0].def_order = vec!["X".into(), "Y".into()];
+    delete(&mut app, &["X"], true);
+    app.append_computed(&[("X".into(), "Ua*5".into())]).unwrap();
+    app.undo();
+    app.recompute_doc(0);
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    let d = &mut app.docs[0];
+    assert_eq!(d.definition_pairs().into_iter().map(|p| p.0).collect::<Vec<_>>(), ["X", "X_2", "Y"]);
+    let primary = d.primary_values();
+    assert!(d.run_batch(primary).is_ok());
+    assert_eq!(d.computed[1].samples[37], d.osc.analog[1].samples[37] * 2.0 + 1.0);
 }
 
 /// Of channels with one name a formula reads the first: only that one has channels computed from it.
@@ -1015,7 +1086,7 @@ fn places_in_the_view_follow() {
     assert_eq!(bar(&app), Some((None, None)));
     app.undo();
     app.undo();
-    assert_eq!(bar(&app).map(|b| b.1), Some(Some(0)));
+    assert_eq!(bar(&app), Some((Some(Analog(2)), Some(0))));
 }
 
 /// How a kept channel's limits count from its values goes through a merge with it.

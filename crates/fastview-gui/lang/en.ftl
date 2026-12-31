@@ -902,6 +902,13 @@ cmenu-name-color = Name colour…
 
 cmenu-plot-color = Plot colour…
 
+# The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
+cmenu-duplicate =
+    { $count ->
+        [1] Duplicate channel
+       *[other] Duplicate channels ({ $count })
+    }
+
 # The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
 cmenu-delete =
     { $count ->
@@ -909,14 +916,14 @@ cmenu-delete =
        *[other] Delete channels ({ $count })
     }
 
-# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+# The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
 delete-dependents =
-    Other channels are calculated from those to be deleted.
+    Other channels depend on those to be deleted.
 
     To be deleted:
     { $gone }
 
-    Calculated from them:
+    Depending on them:
     { $over }
 
     If you keep them, they become channels of their own:

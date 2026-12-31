@@ -231,6 +231,10 @@ pub fn large_item(ui: &mut egui::Ui, label: &str, desc: &str, enabled: bool, ico
 
 /// A menu's separator: 7 px with a 1 pt `line` rule from the text's column to the edge.
 pub fn separator(ui: &mut egui::Ui) {
+    separator_from(ui, col_w() + 5.0);
+}
+
+fn separator_from(ui: &mut egui::Ui, x: f32) {
     use crate::oscgeom::PixelLines;
     // No width of its own (a popup sizes to its widest row): drawn across
     // the menu's width.
@@ -238,7 +242,7 @@ pub fn separator(ui: &mut egui::Ui) {
     // three clear.
     let (r, _) = ui.allocate_exact_size(Vec2::new(1.0, 7.0), egui::Sense::hover());
     let w = ui.max_rect();
-    let x = (w.left() + col_w() + 5.0)..=w.right();
+    let x = (w.left() + x)..=w.right();
     ui.painter().px_hline(x, r.top() + 3.0, Stroke::new(1.0f32, MENU_RULE));
 }
 
@@ -277,19 +281,14 @@ pub fn menu_style(style: &mut egui::Style) {
     style.visuals.override_text_color = Some(MENU_TEXT);
 }
 
-/// A menu row as Win32 draws it: a check-mark column (a tick for a
-/// checked SetCheck item, a bullet for a SetRadio one, nothing otherwise),
-/// then the label.
-/// Highlighted as the keyboard's item when `hot`.
-pub fn mark_item_hot(ui: &mut egui::Ui, label: &str, enabled: bool, mark: Option<&str>, hot: bool) -> egui::Response {
-    mark_item_keys(ui, label, None, enabled, mark, hot)
-}
-
 /// An item's image in the menu's column, painted into a 16 px square.
 pub type RowIcon<'a> = &'a dyn Fn(&egui::Painter, Rect, Color32);
 
-/// [`mark_item_hot`] with the accelerator's text right-aligned (e.g.
+/// A menu row as Win32 draws it: a check-mark column (a tick for a
+/// checked SetCheck item, a bullet for a SetRadio one, nothing otherwise),
+/// then the label; the accelerator's text right-aligned (e.g.
 /// «Ctrl+C» beside an item).
+/// Highlighted as the keyboard's item when `hot`.
 pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool) -> egui::Response {
     mark_item_icon(ui, label, keys, enabled, mark, hot, None)
 }
@@ -299,7 +298,15 @@ pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
 pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
     // The check / image column: the label 31 px in from the menu's edge;
     // the column, the row and the image grow at > 100 %.
-    let col_x = col_w() + 5.0;
+    item_row(ui, col_w() + 5.0, label, keys, enabled, mark, hot, icon)
+}
+
+/// The room after a menu's longest label, and before the labels of a menu that has no marks and images.
+const LABEL_ROOM: f32 = 10.0;
+
+/// [`mark_item_icon`] with the label `col_x` in from the row's left end.
+#[allow(clippy::too_many_arguments)]
+fn item_row(ui: &mut egui::Ui, col_x: f32, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
     let pitch = row_pitch();
     let side = crate::dpi::img(16.0);
     let font = egui::TextStyle::Button.resolve(ui.style());
@@ -309,7 +316,7 @@ pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
     let label = label.as_str();
     let galley = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::PLACEHOLDER);
     let keys_w = keys.map_or(0.0, |k| ui.painter().layout_no_wrap(k.to_string(), font.clone(), Color32::PLACEHOLDER).size().x + 40.0);
-    let size = Vec2::new(col_x + galley.size().x + 10.0 + keys_w, pitch - 1.0);
+    let size = Vec2::new(col_x + galley.size().x + LABEL_ROOM + keys_w, pitch - 1.0);
     let (rect, resp) = ui.allocate_exact_size(size, if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     let row = Rect::from_x_y_ranges(ui.max_rect().x_range(), rect.y_range());
     // A disabled row: the grey bar under the keyboard only, nothing under
@@ -430,18 +437,21 @@ pub fn shown_seps<C>(entries: &[Entry<C>]) -> Vec<bool> {
 fn items<C: Clone>(ui: &mut egui::Ui, entries: &[Entry<C>], hot: Option<usize>, pad: bool) -> Option<C> {
     let mut chosen = None;
     let shown = shown_seps(entries);
+    // No room for marks where no row can have one.
+    let plain = !entries.iter().any(|e| matches!(e, Entry::Item { check, .. } if *check != Mark::None));
+    let col_x = if plain { LABEL_ROOM } else { col_w() + 5.0 };
     for (i, e) in entries.iter().enumerate() {
         match e {
             Entry::Sep => {
                 // A ribbon button's menu has the panel's 4 px separator.
                 if shown[i] && pad {
-                    separator(ui);
+                    separator_from(ui, col_x);
                 } else if shown[i] {
                     panel_separator(ui);
                 }
             }
             Entry::Item { label, enabled, check, cmd } => {
-                let r = mark_item_hot(ui, label, *enabled, glyph(*check), hot == Some(i));
+                let r = item_row(ui, col_x, label, None, *enabled, glyph(*check), hot == Some(i), None);
                 if r.clicked() {
                     chosen = Some(cmd.clone());
                 }
@@ -836,6 +846,36 @@ mod tests {
     use super::*;
     use crate::testkit::event;
 
+    /// The labels stand after the column of marks and images; in a menu whose rows have none, as far from the menu's left
+    /// edge as the longest one's end from the right one.
+    #[test]
+    fn a_menu_without_marks_has_no_column_for_them() {
+        for scale in [96, 158] {
+            crate::dpi::set(scale);
+            let room = |marked: bool| {
+                let mark = if marked { Mark::Check(false) } else { Mark::None };
+                let e = [Entry::item("a label", true, Mark::None, 0u8), Entry::Sep, Entry::item("a longer label", false, mark, 1)];
+                let ctx = egui::Context::default();
+                let mut m = PopMenu::new(1, Pos2::new(10.0, 10.0));
+                let mut out = Default::default();
+                for _ in 0..3 {
+                    out = ctx.run(egui::RawInput::default(), |ctx| {
+                        show(ctx, "t", &mut m, &e);
+                    });
+                }
+                let text = |label: &str| out.shapes.iter().find_map(|s| if let egui::Shape::Text(t) = &s.shape { (t.galley.text() == label).then(|| t.galley.rect.translate(t.pos.to_vec2())) } else { None }).unwrap();
+                let menu = ctx.memory(|mem| mem.area_rect(area_id("t", 1))).unwrap();
+                let long = text("a longer label");
+                assert_eq!(text("a label").left(), long.left());
+                (long.left() - menu.left(), menu.right() - long.right())
+            };
+            let ((left, right), (wide, _)) = (room(false), room(true));
+            assert!((left - right).abs() <= 1.5, "{scale}: {left} before the label, {right} after it");
+            assert!(wide > left + 10.0, "{scale}: a mark has its column");
+        }
+        crate::dpi::set(96);
+    }
+
     /// No separator first, after another one,
     /// or last.
     #[test]
@@ -1061,7 +1101,7 @@ mod tests {
                     menu_frame(ui, |ui| {
                         cut_to_screen(ui, id, Pos2::new(100.0, 0.0), None, |ui| {
                             for n in 0..50 {
-                                mark_item_hot(ui, &format!("row {n}"), true, None, false);
+                                mark_item_keys(ui, &format!("row {n}"), None, true, None, false);
                             }
                         })
                     })
