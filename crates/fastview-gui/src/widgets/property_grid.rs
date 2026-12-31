@@ -387,6 +387,11 @@ impl PropertyGrid {
                 }
             } else {
                 changed = before.as_ref() != Some(text);
+                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                    // The grid's keys open the edit again in this pass, which is no gain of the focus: the text entered
+                    // is the one before the edit from now on.
+                    ui.data_mut(|d| d.insert_temp(before_id, text.clone()));
+                }
             }
         }
         changed
