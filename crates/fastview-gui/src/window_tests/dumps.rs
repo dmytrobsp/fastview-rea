@@ -516,6 +516,33 @@ fn window_dump() {
             _ => {}
         }
     }
+    // `readme`: the picture of README.md (docs/screenshot.png), made with `FV_WINDOW_STATE=readme FV_WINDOW_LANG=en
+    // FV_WINDOW_CLICK=1100,6` and packed with `magick a.png -strip b.png`: the demo record with two visors and an added time
+    // axis from its trigger; docked beside it the vector diagram and the circle one, with the impedance of the faulted
+    // phase and the characteristics.
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "readme") {
+        app.append_computed(&[("3I0".into(), "3I0: (Ia, Ib, Ic)".into()), ("Za".into(), "Mod:(Zk: (Ua, Ia, \"3I0\", 0, 0.7, 0, 0, 0, 0.1))".into())]);
+        app.track_settings();
+        app.panes.set(PaneId::DIFFERENTIAL, false);
+        app.panes.set(PaneId::FREQUENCY, false);
+        app.dock.docks[PaneId::CIRCLE].spot = docking::Spot::Beside(PaneId::VECTOR, docking::Edge::Right);
+        app.dock.docks[PaneId::VECTOR].extent = Some(790.0);
+        let v = &mut app.insts[PaneId::CIRCLE].view;
+        (v.z, v.oy) = (6.0, 3);
+        app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        app.insts[PaneId::VECTOR].opts.vec_angle_ref = Some("Ua".into());
+        if let Some(d) = app.active_doc_mut() {
+            d.chans.iter_mut().for_each(|c| c.on_vector = true);
+            d.computed[0].visible = false;
+            d.computed[1].on_circle = true;
+            d.recompute_signals();
+            (d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (290, 100, [true, true, false], true);
+            d.selection = [app::ChanKey::Analog(2)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), app::TimeUnit::Milli, crate::timeaxis::AxisZero::Trigger, true);
+            d.selection.clear();
+        }
+    }
     // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).
     if let Some(f) = std::env::var("FV_WINDOW_XSCALE").ok().and_then(|s| s.parse().ok()) {
         if let Some(d) = app.active_doc_mut() {

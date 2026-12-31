@@ -620,13 +620,13 @@ fn two_columns_of_names_stand_beside_the_scales() {
 fn a_scale_has_its_prefix_everywhere() {
     let _g = crate::i18n::isolate();
     let rings = |v: f64| ring_values(false, v).join(" ");
-    for (v, want) in [(65e3, "13 26 39 52 кВ"), (60.0, "12 24 36 48 В"), (150e3, "30 60 90 120 кВ"), (1500.0, "0.3 0.6 0.9 1.2 кВ"), (1100.0, "220 440 660 880 В"), (0.35, "70 140 210 280 мВ"), (67.5e3, "13.5 27 40.5 54 кВ")] {
+    for (v, want) in [(65e3, "13 26 39 52 кВ"), (60.0, "12 24 36 48 В"), (150e3, "30 60 90 120 кВ"), (1500.0, "0.3 0.6 0.9 1.2 кВ"), (1100.0, "220 440 660 880 В"), (0.35, "70 140 210 280 мВ"), (67.5e3, "13.5 27 40.5 54 кВ"), (1249.99, "0.25 0.5 0.75 1 кВ")] {
         assert_eq!(rings(v), want, "{v}");
         let plain: Vec<String> = (1..RINGS).map(|k| fit_num(v * k as f64 / 5.0, v / 5.0)).collect();
         let digits = |t: &str| t.chars().filter(char::is_ascii_digit).count();
         assert!(ring_values(true, v).iter().zip(&plain).all(|(t, p)| digits(t) <= digits(p)), "{v}: {plain:?}");
     }
-    assert_eq!([999.0, 1000.0, 1e6, 1e-3, 0.0].map(|v| scale_text(true, v)), ["I макс 999.0 А", "I макс 1.0 кА", "I макс 1.0 МА", "I макс 1.0 мА", "I макс 0.0 А"]);
+    assert_eq!([999.0, 999.96, 1000.0, 1e6, 1e-3, 0.0].map(|v| scale_text(true, v)), ["I макс 999.0 А", "I макс 1.0 кА", "I макс 1.0 кА", "I макс 1.0 МА", "I макс 1.0 мА", "I макс 0.0 А"]);
     for values in [true, false] {
         let mut r = window(OWN, 3, 3);
         r.app.insts[P].opts.vec_show_values = values;

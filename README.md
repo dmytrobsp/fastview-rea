@@ -7,7 +7,7 @@
 A cross-platform program in Rust (Linux, Windows and macOS) for relay-protection engineers: it
 views fault records (COMTRADE), computes and analyses channels, and plots protection characteristics.
 
-![CASTOR: the demo record with three visors, the ribbon and the diagram panes](docs/screenshot.png)
+![CASTOR: the demo record with two visors and an added time axis, the vector and the circle diagram docked beside it](docs/screenshot.png)
 
 ## What it does
 

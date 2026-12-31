@@ -925,6 +925,33 @@ fn a_rounded_zero_has_no_sign_in_the_parts() {
     assert_eq!([of(-0.0001, 5.0), of(5.0, -0.0001), of(-0.0, -0.0), of(-1.5, -2.5)], ["0.000+j5.000", "5.000+j0.000", "0.000+j0.000", "-1.500-j2.500"]);
 }
 
+/// A value whose text rounds to 1000 has the next prefix in the table, on paper, in the cell and at the axes.
+#[test]
+fn a_number_rounded_to_1000_has_the_next_prefix() {
+    let _g = crate::i18n::isolate();
+    let locus = |re: f64, im: f64, pair: bool| {
+        let unit = fvb_core::units::Shown::file("A", false);
+        let pair_units = pair.then(|| [unit.clone(), unit.clone()]);
+        Locus { name: String::new(), label: String::new(), unit, color: egui::Color32::RED, power: false, pts: Vec::new(), c1: [re, im], c2: [0.0; 2], markers: true, pair_units }
+    };
+    let v = 0.999_999_8;
+    assert_eq!((cells(&locus(v, 0.0, false), 2)[0].as_str(), cells(&locus(v, 0.0, false), 1)[0].as_str()), ("1.000 А", "1.000+j0.000 А"));
+    // Its columns are for six characters: 999.9996 is 1000.0 in them.
+    assert_eq!(cells(&locus(-v, 999.999_6, true), 2), ["1.000 кА", "-1.000 А"]);
+    let paper = |l: &Locus, mode: u8| crate::diagram_ui::circle_cells(l, mode);
+    assert_eq!((paper(&locus(v, 0.0, false), 2)[0].as_str(), paper(&locus(v, 0.0, false), 1)[0].as_str()), ("1.000 А", "1.000+j0.000 А"));
+    assert_eq!(paper(&locus(-v, 999.999_6, true), 2), ["1.000 кА", "-1.000 А"]);
+    let at = |upc: f64| PlaneView { z: 3.0, ox: 0, oy: 0, fit: Some(Fit { upc: [1.0, upc], mag: 3.0, sub: [0.0; 2] }), ..PlaneView::default() };
+    let f = frame_of(vec2(600.0, 400.0), at(999.7), [false, true], [0.0, 2.0e4]);
+    assert_eq!((cell_value(&f, false).as_deref(), f.cell_text(false).as_str()), (Some("1 кВт"), " 1 кВт"));
+    // The printed circle's edges: half of the grid's cells away.
+    let f = frame_of(vec2(600.0, 400.0), at(999.96 / f64::from(f.sc.half_cells.0)), [false, true], [0.0, 2.0e4]);
+    assert_eq!(f.edge_texts(false).map(|t| t.1)[..2], [" 1 кВт", " -1 кВт"]);
+    let f = frame_of(vec2(600.0, 400.0), at(999.7 / 5.0), [false, true], [0.0, 4.0e3]);
+    let t = axis_texts(&f, false, measured);
+    assert!(t.iter().any(|x| x.text == "P, кВт") && t.iter().any(|x| x.text == "1") && !t.iter().any(|x| x.text == "1000"), "{t:?}");
+}
+
 /// A chosen pair of visors gives the marks and the button's picture their colours and the tooltips its first one's name;
 /// a pair the record lacks is read as В1 and В2.
 #[test]

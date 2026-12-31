@@ -1024,11 +1024,11 @@ impl PlaneFrame {
         // «0» on the other three edges).
         let signed = |v: f64, step: f64| if !self.fitted && v == 0.0 && v.is_sign_negative() { "-0".to_string() } else { self.number(v, step) };
         let upc = self.sc.upc;
-        let (sb, pb) = fvb_core::views::si(b);
-        let step = if b != 0.0 { upc[1] * sb / b } else { upc[1] };
+        let step = |sb: f64| if b != 0.0 { upc[1] * sb / b } else { upc[1] };
+        let (sb, pb) = fvb_core::views::si_rounded(b, |sb| self.number(sb, step(sb)));
         let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
         let ohm = signed(a, upc[0]);
-        let power = format!("{} {pb}{}", signed(sb, step), fvb_core::units::localise(unit, &crate::i18n::tr));
+        let power = format!("{} {pb}{}", signed(sb, step(sb)), fvb_core::units::localise(unit, &crate::i18n::tr));
         let ohm_full = format!("{ohm} {}", fvb_core::units::localise("Ohm", &crate::i18n::tr));
         // Short: the values alone; the power one keeps its prefixed unit (the prefix can differ between the edges).
         match self.ext.scales {
@@ -1048,7 +1048,7 @@ impl PlaneFrame {
 
     /// The four edge labels (the coordinate at each frame edge, pan included) in full and short: right, left, top,
     /// bottom.
-    fn edge_texts(&self, diff: bool) -> [(String, String); 4] {
+    pub(crate) fn edge_texts(&self, diff: bool) -> [(String, String); 4] {
         let (oc, upc) = (self.oc, self.sc.upc);
         let (nx, ny) = (f64::from(self.sc.half_cells.0), f64::from(self.sc.half_cells.1));
         if diff {
@@ -1069,13 +1069,13 @@ impl PlaneFrame {
 
     /// The value of a cell on each scale shown, `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane's
     /// `" %g %S%s"` with «ном».
-    fn cell_text(&self, diff: bool) -> String {
+    pub(crate) fn cell_text(&self, diff: bool) -> String {
         let upc = self.sc.upc;
         let ohm = self.number(upc[0], upc[0]);
         if diff {
             return tr_args("diag-axis-value-bare", &[("value", ohm.into()), ("unit", fvb_core::units::localise("nom", &crate::i18n::tr).into())]);
         }
-        let (v, pb) = fvb_core::views::si(upc[1]);
+        let (v, pb) = fvb_core::views::si_rounded(upc[1], |v| self.number(v, v));
         let pb = fvb_core::views::prefix_text(pb, &crate::i18n::tr);
         let ohm = format!("{ohm} {}", fvb_core::units::localise("Ohm", &crate::i18n::tr));
         let power = format!("{} {pb}{}", self.number(v, v), fvb_core::units::localise("W", &crate::i18n::tr));
@@ -2317,16 +2317,17 @@ fn level_drop(size: f32, cy: f32) -> f32 {
 /// `"%s%sj%s %s%s"` of Re and |Im| (`%.3f`, scaled by the prefix chosen on
 /// |z|; both «0.0» when |z| is 0), mode 2 `"%.3f %s%s"` of |z| and
 /// `"%.2fº"`; a non-finite part leaves the cells empty.
-fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
+pub(crate) fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
     let [re, im] = l.c1;
     if !(re.is_finite() && im.is_finite()) {
         return Default::default();
     }
+    let three = |x: f64| format!("{x:.3}");
     // A differential pair: Iдиф then Iгальм, each `"%.3f %s%s"`
     // in its own channel's prefix and unit, an exact 0 as «0.0».
     if let Some([ud, ut]) = &l.pair_units {
         let cell = |v: f64, u: &fvb_core::units::Shown| {
-            let (s, unit) = fvb_core::views::si_scaled(v, u, &crate::i18n::tr);
+            let (s, unit) = fvb_core::views::si_shown(v, u, &crate::i18n::tr, three);
             if v == 0.0 {
                 // «0.0» alone, no unit.
                 "0.0".to_string()
@@ -2337,7 +2338,7 @@ fn circle_cells(l: &Locus, mode: u8) -> [String; 2] {
         return [cell(im, ud), cell(re, ut)];
     }
     let z = Complex64::new(re, im);
-    let (scaled, unit) = fvb_core::views::si_scaled(z.norm(), &l.unit, &crate::i18n::tr);
+    let (scaled, unit) = fvb_core::views::si_shown(z.norm(), &l.unit, &crate::i18n::tr, three);
     let k = if z.norm() == 0.0 { 1.0 } else { scaled / z.norm() };
     if mode == 1 {
         let sign = if im < 0.0 { "-" } else { "+" };

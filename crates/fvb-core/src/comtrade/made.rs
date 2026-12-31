@@ -11,8 +11,8 @@ pub fn field(text: &str) -> String {
     text.chars().map(|c| if c == ',' || c.is_control() { ' ' } else { c }).collect::<String>().trim().to_string()
 }
 
-/// The channel `name` with the values `values` in `unit`, to be written with `osc`: its scale is the one that uses the
-/// whole range of the record's data-file type, zero being a whole step of it. A value that is no finite number is a
+/// The channel `name` with the values `values` in `unit`, to be written with `osc`: its scale uses nine tenths of the range
+/// of the record's data-file type (`ROOM`), zero being a whole step of it. A value that is no finite number is a
 /// missing sample, or 0 where the revision has none. The unit goes without its prefix; returned with it: how
 /// many times larger the channel's values are for that.
 pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -> (AnalogChannel, f64) {
@@ -61,6 +61,10 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
     (ch, k)
 }
 
+/// The part of a data-file type's range that a made channel fills. The rest is for a later merge at a higher rate: it works
+/// out values between the samples, and at the crests these are larger than any sample.
+const ROOM: f64 = 0.9;
+
 /// The scale and the offset for values from `lo` to `hi` in a data file of `kind`.
 fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {
     if lo == hi {
@@ -77,7 +81,7 @@ fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {
     };
     // One step is kept for the offset, a whole number of them where zero is among the values. (Halves first: the
     // difference may be more than a number can hold.)
-    let a = up((hi / 2.0 - lo / 2.0) / (most - 1.0));
+    let a = up((hi / 2.0 - lo / 2.0) / (ROOM * most - 1.0));
     let mid = lo / 2.0 + hi / 2.0;
     let steps = (mid / a).round();
     (a, if steps.abs() <= most { a * steps } else { mid })

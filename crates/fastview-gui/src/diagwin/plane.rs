@@ -153,7 +153,7 @@ fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) 
     let scales: Vec<(f64, [String; 2], bool)> = shown
         .map(|k| {
             let five = 5.0 * f.sc.upc[k];
-            let (step, prefix) = if k == 1 { fvb_core::views::si(five) } else { (five, "") };
+            let (step, prefix) = if k == 1 { fvb_core::views::si_rounded(five, |x| fit_num(x, x)) } else { (five, "") };
             let prefix = fvb_core::views::prefix_text(prefix, &tr);
             let [x, y] = if diff { [(tr("diag-axis-restraint"), "nom"), (tr("diag-axis-diff"), "nom")] } else if k == 1 { [("P".into(), "W"), ("Q".into(), "var")] } else { [("R".into(), "Ohm"), ("X".into(), "Ohm")] };
             let name = |(axis, unit): (String, &str)| format!("{axis}, {prefix}{}", fvb_core::units::localise(unit, &tr));
@@ -205,7 +205,7 @@ fn axis_texts(f: &PlaneFrame, diff: bool, size_of: impl Fn(&str, bool) -> Vec2) 
 fn cell_value(f: &PlaneFrame, diff: bool) -> Option<String> {
     let one = |k: usize| {
         let upc = f.sc.upc[k];
-        let (v, prefix) = if k == 1 { fvb_core::views::si(upc) } else { (upc, "") };
+        let (v, prefix) = if k == 1 { fvb_core::views::si_rounded(upc, |x| fit_num(x, x)) } else { (upc, "") };
         let unit = if diff { "nom" } else { ["Ohm", "W"][k] };
         format!("{} {}{}", fit_num(v, v), fvb_core::views::prefix_text(prefix, &tr), fvb_core::units::localise(unit, &tr))
     };
@@ -407,7 +407,7 @@ fn cells(l: &Locus, readout: u8) -> Vec<String> {
     }
     let with = |t: String, unit: &str| format!("{t} {unit}").trim_end().to_string();
     let one = |v: f64, unit: &fvb_core::units::Shown, most: usize| {
-        let (x, u) = fvb_core::views::si_scaled(v, unit, &tr);
+        let (x, u) = fvb_core::views::si_shown(v, unit, &tr, |x| digits(x, most));
         with(digits(x, most), &u)
     };
     if let Some([dif, tor]) = &l.pair_units {
@@ -417,7 +417,7 @@ fn cells(l: &Locus, readout: u8) -> Vec<String> {
     if readout == 2 {
         return vec![one(z, &l.unit, DIGITS), super::vector::angle_text(im.atan2(re), false)];
     }
-    let (x, u) = fvb_core::views::si_scaled(z, &l.unit, &tr);
+    let (x, u) = fvb_core::views::si_shown(z, &l.unit, &tr, |x| digits(x, DIGITS));
     let k = if z == 0.0 { 1.0 } else { x / z };
     // Each part with its sign, which one that rounds to zero has none of.
     let part = |v: f64| {

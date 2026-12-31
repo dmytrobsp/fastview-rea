@@ -182,16 +182,18 @@ pub(crate) fn value_text(v: f64, of: f64, unit: &fvb_core::units::Shown) -> Stri
     if !v.is_finite() {
         return "—".into();
     }
-    let (scaled, u) = fvb_core::views::si_scaled(of, unit, &tr);
-    let x = if of == v { scaled } else if of == 0.0 || !of.is_finite() { v } else { v * (scaled / of) };
-    let t = if x.abs() >= 1e5 {
-        format!("{x:.2e}")
-    } else if x.abs() >= 9.9995 {
-        format!("{x:.2}")
-    } else {
-        format!("{x:.3}")
+    let number = |x: f64| {
+        if x.abs() >= 1e5 {
+            format!("{x:.2e}")
+        } else if x.abs() >= 9.9995 {
+            format!("{x:.2}")
+        } else {
+            format!("{x:.3}")
+        }
     };
-    format!("{t} {u}").trim_end().to_string()
+    let (scaled, u) = fvb_core::views::si_shown(of, unit, &tr, number);
+    let x = if of == v { scaled } else if of == 0.0 || !of.is_finite() { v } else { v * (scaled / of) };
+    format!("{} {u}", number(x)).trim_end().to_string()
 }
 
 /// The widest [`value_text`] of values in these units: by the units alone.
@@ -401,13 +403,16 @@ mod tests {
         for unit in ["A", "V", "nom", ""] {
             let shown = fvb_core::units::Shown::file(unit, false);
             let widest = widest_value([&shown].into_iter());
-            for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 58.1, 100.35, 999.99, 12_345.6, 9.9e5, 7.7e8] {
+            for v in [0.0, 1e-9, 0.00123, 0.21, 3.84, 9.9996, 0.999_998, 58.1, 100.35, 999.99, 999.999_6, 999_999.0, 12_345.6, 9.9e5, 7.7e8] {
                 for t in [same(v, &shown), value_text(v / 7.0, v, &shown), value_text(0.0, v, &shown)] {
                     assert!(t.chars().count() <= widest.chars().count(), "{v} {unit}: {t} in {widest}");
                 }
             }
         }
         assert_eq!((same(3.84, &"A".into()), same(100.351, &"V".into()), same(0.0, &"".into())), ("3.840 А".into(), "100.35 В".into(), "0.000".into()));
+        // What rounds to 1000 has the next prefix, the values read with it too; the last prefix stays.
+        assert_eq!([0.999_998, -0.999_998, 999.99, 999.999_6, 1e18].map(|v| same(v, &"A".into())), ["1.000 А", "-1.000 А", "999.99 А", "1.000 кА", "1000.00 ПА"]);
+        assert_eq!([0.5, 0.999_998].map(|v| value_text(v, 0.999_998, &"A".into())), ["0.500 А", "1.000 А"]);
         let together = |v: f64| value_text(v, 3.84, &"A".into());
         assert_eq!((together(0.015), together(1e-14), together(f64::NAN)), ("0.015 А".into(), "0.000 А".into(), "—".into()));
         assert_eq!(value_text(12.5, 57_735.0, &"V".into()), "0.013 кВ");
