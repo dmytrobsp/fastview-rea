@@ -234,6 +234,14 @@ impl LaneViewState {
         self
     }
 
+    /// The state's places alone, for a deletion, whose undo gives them back and leaves the heights and the limits.
+    pub(crate) fn only_places(mut self) -> LaneViewState {
+        for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.2)) {
+            (v.height, v.window) = (None, None);
+        }
+        self
+    }
+
     fn of_computed(&self, c: &crate::app::Computed) -> Option<&LaneView> {
         self.computed.iter().find(|v| v.0 == c.name).or_else(|| self.computed.iter().find(|v| v.1 == c.seq)).map(|v| &v.2)
     }
@@ -482,9 +490,11 @@ impl Doc {
         list.iter().any(|&k| self.lane_order_of(k).is_some()).then_some(list)
     }
 
-    /// The numbered rows go in the order `list`: each gets its place in it, unless it is that order anyway.
+    /// The numbered rows go in the order `list`: each gets its place in it, unless it is that order anyway. In a mixed view
+    /// one without a number gets it all the same: a channel made later comes by the numbers.
     pub(crate) fn keep_lane_order(&mut self, list: &[ChanKey]) {
-        if self.numbered_rows() != list {
+        let missing = self.mixed() && list.iter().any(|&k| !self.pending_lane(k) && self.lane_order_of(k).is_none());
+        if missing || self.numbered_rows() != list {
             self.set_ranks(list);
         }
     }
@@ -585,7 +595,7 @@ impl Doc {
         self.mixed().then(|| self.row_order().into_iter().rev().find_map(|k| self.lane_order_of(k).filter(|_| self.analog_lane(k)))).flatten()
     }
 
-    /// One side of a lane step goes in ([`Doc::put_lane_view_state`]). A computed channel made since does not know the count
+    /// One side of a lane step goes in, or the places from before a deletion ([`Doc::put_lane_view_state`]). A computed channel made since does not know the count
     /// of its places: it comes where a new one does.
     pub(crate) fn put_lane_step(&mut self, s: &LaneViewState) {
         self.put_lane_view_state(s);

@@ -595,6 +595,77 @@ fn a_drag_is_undone_after_a_copy_was_made_and_undone() {
     assert!(failed.is_empty(), "(the copy, undone, redone): {failed:#?}");
 }
 
+/// The same for a deletion: its undo gives every row the place it had, a copy made and undone after it or not, and the redo
+/// takes the channel out again. Heights and limits changed since are left alone, and a computed channel made since stands
+/// below the last lane.
+#[test]
+fn a_deletion_is_undone_after_a_copy_was_made_and_undone() {
+    let mut failed = Vec::new();
+    for (what, before, was) in [
+        ("D3", "Ua", "D3 Ua Ub Uc Ia F D0 D1 D2"),
+        ("Ub", "Ua", "Ub Ua Uc Ia F D0 D1 D2 D3"),
+        ("t", "Ua", "D1 t Ua Ub Uc Ia F D0 D2 D3"),
+    ] {
+        let (mut app, _dir) = opened();
+        let mut gone = what;
+        if what == "t" {
+            axis(&mut app, "t", "Ua");
+            drag(&mut app, "D1", "t");
+            gone = "D1";
+        } else {
+            drag(&mut app, what, before);
+        }
+        let (was, state) = (list(was), |app: &App| (rows(&app.docs[0]), app.docs[0].lane_orders(), app.docs[0].axes.clone()));
+        assert_eq!(rows(&app.docs[0]), was);
+        let first = state(&app);
+        delete(&mut app, &[gone], true);
+        let without: Vec<String> = was.iter().filter(|n| *n != gone).cloned().collect();
+        copied_and_undone(&mut app, "Ua");
+        app.docs[0].chans[2].height = Some(1.5);
+        for round in 0..2 {
+            app.undo();
+            if state(&app) != first {
+                failed.push(format!("{gone}, undone {round}: {:?}", rows(&app.docs[0])));
+            }
+            app.redo();
+            if rows(&app.docs[0]) != without {
+                failed.push(format!("{gone}, redone {round}: {:?}", rows(&app.docs[0])));
+            }
+        }
+        let uc = app.docs[0].chans.iter().position(|c| c.height == Some(1.5));
+        assert!(uc.is_some(), "{gone}: the height set since stays");
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+    let (mut app, _dir) = opened();
+    drag(&mut app, "D3", "Ua");
+    delete(&mut app, &["D3"], true);
+    app.append_computed(&[("Y".into(), "Ub*2".into())]).unwrap();
+    app.undo();
+    assert_eq!(rows(&app.docs[0]), list("D3 Ua Ub Uc Ia F Y D0 D1 D2"));
+}
+
+/// A computed channel made after the last lane was copied comes below the copy, not between the two; opened again too.
+#[test]
+fn a_new_computed_lane_comes_below_a_fresh_copy() {
+    for last in ["F", "X"] {
+        let (mut app, dir) = opened();
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        if last == "F" {
+            drag(&mut app, "X", "Ua");
+        }
+        drag(&mut app, last, "D2");
+        let k = at(&app.docs[0], last);
+        app.duplicate_channels(0, &[k]);
+        app.append_computed(&[("Y".into(), "Ub*2".into())]).unwrap();
+        let now = rows(&app.docs[0]);
+        let i = now.iter().position(|n| n == last).unwrap();
+        assert_eq!(now[i..i + 4], [last.to_string(), format!("{last} (2)"), "Y".into(), "D2".into()]);
+        app.docs[0].set.modified = true;
+        assert!(app.save_active());
+        assert_eq!(rows(&reopened(dir.path(), "own").docs[0]), now, "opened again");
+    }
+}
+
 /// An axis put into a mixed view gives the rows below it other numbers: its undo and redo have those of each side, where
 /// only discrete rows are below it too.
 #[test]
