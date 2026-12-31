@@ -652,3 +652,42 @@ fn an_unreadable_new_record_leaves_the_document() {
     assert!(d.set.modified && !d.undo.is_empty());
     assert_eq!(at(d, "Sum"), ChanKey::Computed(0));
 }
+
+/// A merge without a higher rate leaves a channel of the record its scale and the numbers of its file, also where 0, which the
+/// time added to it has, is none of them: it holds the nearest there. With a higher rate it gets a scale for all of it.
+#[test]
+fn a_merge_keeps_the_scale_of_a_channel_it_does_not_resample() {
+    for higher in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        let own = app.docs[0].osc.analog[2].clone();
+        assert_eq!((own.a, own.b), (0.001, 50.0));
+        app.docs[0].selection = [ChanKey::Analog(0)].into();
+        let mut clip = crate::merge_ui::clip_record(&app.docs[0]);
+        if higher {
+            clip.rate *= 2.0;
+            clip.times_us.iter_mut().for_each(|t| *t /= 2);
+        }
+        assert!(app.clip.put(Some(&clip.to_text()), None));
+        app.paste_channels_for_merge();
+        app.docs[0].set_merge_offset(-0.05);
+        app.merge_records();
+        let shown = app.docs[0].osc.analog.iter().find(|c| c.id == "F").unwrap().samples.clone();
+        assert_eq!((app.docs[0].rec_diff.retimed, app.docs[0].rec_diff.resampled, shown[0]), (true, higher, 0.0));
+        let to = dir.path().join("new.cfg");
+        app.save_doc_to(0, &to).unwrap();
+        for app in [&app, &again(&to)] {
+            let c = app.docs[0].osc.analog.iter().find(|c| c.id == "F").unwrap();
+            if higher {
+                assert!((c.a, c.b) != (own.a, own.b) && c.samples.len() == shown.len());
+                assert!(c.samples.iter().zip(&shown).all(|(x, v)| (x - v).abs() <= c.a * 0.5 + 1e-9), "nothing is cut");
+            } else {
+                assert_eq!((c.a, c.b, c.samples.len()), (own.a, own.b, N + 50));
+                let numbers = |v: &[f64]| v.iter().map(|v| own.number(*v).round() as i32).collect::<Vec<_>>();
+                assert_eq!(&c.samples[50..], &own.samples[..]);
+                assert_eq!(numbers(&c.samples[50..]), (0..N).map(|k| (k / 40) as i32).collect::<Vec<_>>());
+                assert_eq!(numbers(&c.samples[..50]), [-32767; 50]);
+            }
+        }
+    }
+}

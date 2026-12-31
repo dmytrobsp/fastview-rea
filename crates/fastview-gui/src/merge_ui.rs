@@ -715,7 +715,8 @@ impl Doc {
         // file's; else the times it has there are kept from the first merge on.
         if !d.pending.is_empty() {
             let retimed = d.rec_diff.retimed || time != merged.osc.time;
-            d.rec_diff = crate::setfile::RecDiff { added: true, retimed, ..d.rec_diff };
+            let resampled = d.rec_diff.resampled || merged.resampled();
+            d.rec_diff = crate::setfile::RecDiff { added: true, retimed, resampled, ..d.rec_diff };
             let own = match &d.own_grid {
                 Some(g) => crate::setfile::OwnGrid { time: g.time.clone(), shift: g.shift + merged.front, rate_r: g.rate_r },
                 None => crate::setfile::OwnGrid { time, shift: merged.front, rate_r: d.osc.rate_r },

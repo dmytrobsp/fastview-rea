@@ -71,12 +71,13 @@ impl NewRecord {
         }
         let mut anew = Vec::new();
         // A merge gives values between the steps of the file, and puts time without a signal in front of a missing sample,
-        // which holds the value before it: the document gets the channels as they are read back. One whose scale has no
-        // number for a value that the merge gave it gets another scale.
+        // which holds the value before it: the document gets the channels as they are read back. One that the merge has
+        // resampled gets another scale when its own has no number for a value of it. A channel whose samples stayed keeps the
+        // scale and the numbers it has in its file: the time added to it has the nearest value to 0 that these can say.
         if d.rec_diff.any() {
             for i in 0..d.osc.analog.len() {
                 let mut read = comtrade::as_written(&osc, &osc.analog[i]);
-                if is_cut(&osc.analog[i], &read) {
+                if (d.rec_diff.resampled || d.chans[i].foreign) && is_cut(&osc.analog[i], &read) {
                     rescale(&mut osc, i);
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }

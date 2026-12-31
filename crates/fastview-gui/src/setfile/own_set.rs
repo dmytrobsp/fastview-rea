@@ -22,6 +22,8 @@ pub struct RecDiff {
     pub added: bool,
     /// Its samples are at other times: a merge has worked them out for a grid of its own.
     pub retimed: bool,
+    /// Of these, a merge has worked out its own channels' samples too, for a higher rate.
+    pub resampled: bool,
     /// Channels of the file have been deleted from it ([`Doc::gone`]).
     pub deleted: bool,
 }
