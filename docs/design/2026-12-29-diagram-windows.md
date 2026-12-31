@@ -127,10 +127,11 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   and computed channels, and from now on saved with the record and an undo step, however it was set.
 - The menu's two items stand after «Прямокутне збільшення». «Змінити…» needs an analog channel selected. «Скинути…» is
   there only when a selected channel has a range of its own.
-- The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled from the
-  channel whose range is the widest; the unit is that channel's shown one. A comma or a dot is taken as the decimal
-  mark. OK is off until both are numbers and the upper is above the lower. OK sets the range of every selected channel
-  of the quantity, in its shown values.
+- The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled with the
+  greatest upper and the smallest lower end of all their ranges (the maintainer, 2026-12-31, #629; before, the range of
+  the channel with the widest one); the unit is the shown one of the channel whose end is the larger number. A comma or a
+  dot is taken as the decimal mark. OK is off until both are numbers and the upper is above the lower. OK sets the range
+  of every selected channel of the quantity, in its shown values.
 - What a range means after the channel's display changes (instantaneous / RMS / H1, primary / secondary, ADC counts):
   the curve must stay where it was in relation to the range; today's rules for the display mode are kept.
 - The header shows `[lower, upper] unit` at its lower left while the channel has a range of its own, in place of the «↕»

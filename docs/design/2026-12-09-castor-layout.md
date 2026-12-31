@@ -197,6 +197,8 @@ Max:                xxxx.xxx X      ← while 18 is on
 
 ### 3.2 Discrete channel row (46)
 
+(The height, the bar, the font and the colours are other ones since #630: the last entry of the log.)
+
 Name on the left (Roboto Mono 15.7), the value at vertical visor 1 (0 / 1) right-aligned in the panel, «−» after the
 name while inverted. The plot: a **solid bar** in the name colour where the signal is 1, nothing where it is 0;
 transition ticks when zoomed out (as today, `digital_shapes`); a selected row's bar uses `accent`. Height 47 at 100 %,
@@ -235,7 +237,7 @@ the 274 minimum panel scales with the page as the panel does today; discrete row
 
 | Token | Value | Use |
 |---|---|---|
-| text | #1B1F24 | text, default name colour, discrete bars |
+| text | #1B1F24 | text, default name colour (discrete bars until #630) |
 | muted | #5B6470 | group captions, secondary text, chips |
 | icon | #3B4350 | icon strokes |
 | line | #B3B3B3 | separators |
@@ -508,3 +510,8 @@ vertical separators between the ribbon's groups, as drawn (§1).
   inside). Shown the first time; then as last left, kept in the program's settings (`ChannelsDialog/Formatting`, saved
   at once), never in the `.set`. An OK on the colour a channel already shows — from the cell or the menu — changes
   nothing: an automatic colour stays automatic, no undo step.
+- 2026-12-31, the maintainer (#630, variant 4 of five drawings), **replacing the look of §3.2**: a discrete row is 24 high at
+  100 % (it was 47), its bar 12 (22) on the row's middle, its name and value in 13 (the other lanes keep 15.7), all scaled as
+  before. A bar without a colour of its own is grey, #7C8592, on the screen, on paper and wherever that colour is shown; the
+  name stays black. The line between two discrete rows, one right under the other, is grey too, #8A919B; next to any other row
+  it is the lanes' border. A colour given to a channel stays, black too.

@@ -167,7 +167,7 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
-  value. What is no number is a missing sample, at 1991 a 0.
+  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit).
 - An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
   up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
@@ -194,10 +194,12 @@ the comma for it in the first line (else the revision would be read as the devic
   `FLOAT32` has the nearest number it holds, about 7 significant digits: whole ones up to 2²⁴ and what came from a `FLOAT32`
   file are exact. Else the channel gets a scale made for it, as a computed one; an impedance then has its limit.
 - **Missing samples** stay missing. 1991 has no mark: the value before stands there. For an impedance it is the limit, or a value
-  far over its levels, in both parts of a pair, so that it is no load; it is a missing sample again in a file that has the
-  mark. The window says so.
+  far over its levels, in both parts of a pair, so that it is no load; of one channel it is a missing sample again in a file that has the
+  mark, of two channels it stays. So it is before the first value too, in the first period: 0
+  would be a fault. The window says so.
 - **The angle of a vector channel.** What its formula is over may be rounded in the new file, and the formula then gives not
-  quite the curve: how far it is from it is kept beside it in the `.set`. Where that is over 5 % the channel has no angle, and
+  quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
+  `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
   the window says it before.
 - **ADC counts** are the numbers of the file: a channel with a scale made for it has others.
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
@@ -208,8 +210,8 @@ the comma for it in the first line (else the revision would be read as the devic
 - **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
   read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
   a BOM.
-- **The times** are written as above. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
-  step: a 1991 file with a multiplier of 10 may move them by 3 to 5 microseconds in another standard), cannot be chosen, with a paste
+- **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
+  step), cannot be chosen, with a paste
   that waits those after its merge: `BINARY` at 1991 has one rate for the whole record, `ASCII` at 1991 counts microseconds to about
   35 minutes, and only a nanosecond record of 2013 has steps under a few microseconds.
 

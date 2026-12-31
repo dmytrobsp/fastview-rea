@@ -557,7 +557,7 @@ impl Doc {
 
     /// The colour «Колір графіка…» starts from: the first selected
     /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
-    /// black unless it has a curve colour), not from the colour table's entry for its place.
+    /// grey unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
         crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| self.curve_color_of(k))
     }

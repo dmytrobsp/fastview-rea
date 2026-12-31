@@ -468,7 +468,7 @@ impl App {
         for (li, r) in rows.iter().enumerate() {
             let y = tops[li] + r.h - 1.0;
             if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw, 1.0)) {
-                lp.hline(x0..=right, y, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
+                lp.hline(x0..=right, y, Stroke::new(1.0f32, lanes::border_color(doc, rows, tops, li)));
             }
         }
         let ov = fr.osc_view(true, None);
@@ -1730,7 +1730,7 @@ mod tests {
         }
     }
 
-    /// #409: a discrete channel's bar is printed in the colour the curve-colour command gave it.
+    /// #409: a discrete channel's bar is printed in the colour the curve-colour command gave it, else grey (#630).
     #[test]
     fn a_discrete_bar_is_printed_in_its_curve_colour() {
         crate::dpi::set(96);
@@ -1748,8 +1748,24 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
-        let bars = |col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == col)).count();
-        assert!(bars(blue) > 0, "the bar is printed in its colour");
+        let bars = |out: &egui::FullOutput, col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == col)).count();
+        assert!(bars(&out, blue) > 0, "the bar is printed in its colour");
+        // Without one of its own, and two discrete rows with their line, which is the usual one where the next is on another page.
+        let d = &mut app.docs[0];
+        d.dig_mut(0).color = None;
+        while d.osc.digital.len() < 60 {
+            let c = d.osc.digital[0].clone();
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        let plan = app.osc_plan(0, &dev, &setup);
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        assert!(bars(&out, crate::theme::DISCRETE_BAR) > 0 && bars(&out, crate::theme::TEXT) == 0, "grey by default");
+        let lines = |col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(col) && points[0].y == points[1].y && points[1].x - points[0].x > 300.0)).count();
+        assert!(plan.pages > 1);
+        // 59 lines between the 60 rows, less the one at every page's end among them.
+        let ends = 59 - lines(crate::theme::DISCRETE_LINE);
+        assert!((1..plan.pages).contains(&ends), "{ends} ends of {} pages", plan.pages);
     }
 
     #[test]
@@ -2118,6 +2134,15 @@ mod dump {
     fn print_dump() {
         let Ok(path) = std::env::var("FV_PRINT_DUMP") else { return };
         let mut app = demo_app();
+        // `FV_PRINT_RECORD=<file.cfg>`: that record instead of the demo, most of it on the page's width.
+        if let Ok(cfg) = std::env::var("FV_PRINT_RECORD") {
+            let dat = std::fs::read(std::path::Path::new(&cfg).with_extension("dat")).unwrap();
+            let osc = fvb_core::comtrade::parse(std::fs::read_to_string(&cfg).unwrap().trim_start_matches('\u{FEFF}'), &dat).unwrap();
+            let f = 900.0 / (25.0 * osc.sample_count() as f64);
+            app.docs.clear();
+            app.add_doc(crate::app::Doc::new(osc, "record".into()));
+            app.docs[0].xscale = Some(f);
+        }
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
@@ -2754,7 +2779,7 @@ mod dump {
             assert!(meshes.len() >= 3, "xscale {xscale}: the curves are on the page");
             let with_marks = meshes.iter().filter(|m| m.vertices.len() == 12 && m.calc_bounds().size() == Vec2::splat(3.0)).count();
             assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (dots of 3 x 3) only while zoomed in");
-            let bar_h = 2.0 * 11.0;
+            let bar_h = 2.0 * 6.0;
             let bars: Vec<f32> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect.width()), _ => None }).collect();
             assert!(!bars.is_empty(), "xscale {xscale}: discrete bars on the page");
             if xscale == 1.0 {

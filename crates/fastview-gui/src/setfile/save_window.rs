@@ -6,7 +6,8 @@ use super::{ComplexAs, SaveHow, Then};
 use crate::app::{App, Doc};
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
-use fvb_core::comtrade::{self, DataFormat, Encoding, FileType};
+use fvb_core::comtrade::{self, DataFormat, Encoding, FileType, OhmLimit};
+use fvb_core::Oscillogram;
 
 /// The window's state.
 #[derive(Debug)]
@@ -23,11 +24,90 @@ pub struct SaveWindow {
     names: [String; 2],
     /// FLOAT32 is chosen beforehand, for impedances do not fit into the record's own type.
     beforehand: bool,
-    /// The notes for each choice there has been.
-    notes: Vec<(SaveHow, Vec<String>)>,
+    /// The notes for each choice there has been, and whether they are all there are ([`SaveWindow::look`]).
+    notes: Vec<(SaveHow, Vec<String>, bool)>,
+    /// What they are made of, once for the types that do the same to the channels.
+    found: Vec<(Kind, Found)>,
+    /// A record of so many values that nothing long is worked out before «Далі…».
+    long: bool,
+    /// The document with its pasted channels put into the record, when it has some; of a long one from «Далі…» on.
+    merged: Copied,
     /// The standard has not taken the focus yet.
     fresh: bool,
+    /// «Далі…» has found something more to say, and stays to say it.
+    news: Option<News>,
     pub then: Then,
+}
+
+/// A copy of a document, or none.
+#[derive(Default)]
+struct Copied(Option<Box<Doc>>);
+
+impl std::fmt::Debug for Copied {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "Copied({})", self.0.is_some())
+    }
+}
+
+/// Notes that came with «Далі…»: until when no answer is one to them, once they have been drawn, and when the pointer went down
+/// last.
+#[derive(Debug, Default)]
+struct News {
+    until: Option<f64>,
+    pressed: f64,
+}
+
+/// How long new notes are there before «Далі…» counts again, s: what was typed or clicked meanwhile was for the ones before.
+const UNREAD: f64 = 0.5;
+
+impl News {
+    /// Whether a «Далі…» of this pass was meant for them: not in the time after they came, nor by a key held or a button pressed
+    /// since before its end.
+    fn answered(&self, i: &egui::InputState) -> bool {
+        let Some(until) = self.until.filter(|t| i.time >= *t) else { return false };
+        let held = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: true, .. });
+        let typed = |e: &egui::Event| matches!(e, egui::Event::Key { key: egui::Key::Enter | egui::Key::Space, pressed: true, repeat: false, .. });
+        let (held, typed) = (i.events.iter().any(held), i.events.iter().any(typed));
+        let clicked = i.pointer.primary_released();
+        !(held && !typed) && !(clicked && self.pressed < until)
+    }
+}
+
+/// What of a choice decides what becomes of the channels: the data-file type, whether it can mark missing samples, whether it
+/// takes decimals in ASCII, whether it is the record's own; and one channel or two.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Kind {
+    data: DataFormat,
+    marks: bool,
+    decimals: bool,
+    own: bool,
+    complex: ComplexAs,
+}
+
+#[derive(Debug)]
+struct Found {
+    /// The impedances with a limit ([`Doc::ohm_limits`]).
+    limits: Vec<(String, OhmLimit)>,
+    /// The record's channels whose numbers the file cannot have.
+    rounded: Vec<usize>,
+    /// The channels that lose their angle; not known before the save is tried.
+    lost: Option<String>,
+}
+
+/// A record with more analog values than this is a long one.
+const LONG: usize = 1_000_000;
+
+#[cfg(test)]
+thread_local! {
+    /// In the place of [`LONG`] on this thread.
+    pub static LONG_ONE: std::cell::Cell<usize> = const { std::cell::Cell::new(LONG) };
+}
+
+fn long_one() -> usize {
+    #[cfg(test)]
+    return LONG_ONE.with(|n| n.get());
+    #[cfg(not(test))]
+    LONG
 }
 
 /// The revision that has every type and `.cff`.
@@ -35,33 +115,25 @@ const LAST: i32 = 2013;
 
 impl SaveWindow {
     pub fn of(d: &mut Doc, page: Encoding, then: Then) -> SaveWindow {
-        d.as_saved(|d| SaveWindow::of_merged(d, page, then))
-    }
-
-    /// Of a document without pasted channels.
-    fn of_merged(d: &mut Doc, page: Encoding, then: Then) -> SaveWindow {
         let own = d.osc.file_type();
         let cff = d.path.as_ref().and_then(|p| super::save_kind(p)) == Some(".cff");
-        let types = FileType::REVISIONS.into_iter().flat_map(|rev| FileType::DATA.map(|data| FileType { rev, data }));
-        let timed = types
-            .filter(|&t| {
-                if t == own {
-                    return true;
-                }
-                let old = t.exists().then(|| d.osc.set_file_type(t));
-                let kept = old.is_some() && d.osc.times_kept();
-                old.into_iter().for_each(|o| d.osc.put_header(o));
-                kept
-            })
-            .collect();
-        let complex = d.complex_formulas();
-        let names = d.complex_names(&complex);
-        let mut w = SaveWindow { how: SaveHow { file: own, complex: ComplexAs::One }, cff: cff && own.rev >= LAST, own: (own, cff && own.rev >= LAST), timed, complex, names, beforehand: false, notes: Vec::new(), fresh: true, then };
+        let long = d.osc.time.len().saturating_mul(d.osc.analog.len() + d.computed.len()) > long_one();
+        let waits = !d.pending.is_empty();
+        let mut merged = if waits && !long { d.merged() } else { None };
+        // The times are those after the merge.
+        let mut light = if waits && long { d.merged_header() } else { None };
+        let timed = types_kept(light.as_mut().unwrap_or(&mut merged.as_deref_mut().unwrap_or(d).osc));
+        let complex = merged.as_deref().unwrap_or(d).complex_formulas();
+        let names = merged.as_deref().unwrap_or(d).complex_names(&complex);
+        let how = SaveHow { file: own, complex: ComplexAs::One };
+        let cff = cff && own.rev >= LAST;
+        let mut w = SaveWindow { how, cff, own: (own, cff), timed, complex, names, beforehand: false, notes: Vec::new(), found: Vec::new(), long, merged: Copied(merged), fresh: true, news: None, then };
+        w.look(d, page, false);
         let whole = FileType { rev: LAST, data: DataFormat::Float32 };
-        if own != whole && w.offers(whole) && d.ohm_limits(&w.complex, ComplexAs::One, None).iter().any(|(_, l)| l.cut) {
+        if own != whole && w.offers(whole) && w.found.iter().any(|(_, f)| f.limits.iter().any(|(_, l)| l.cut)) {
             (w.how.file, w.beforehand) = (whole, true);
+            w.look(d, page, false);
         }
-        w.look_merged(d, page);
         w
     }
 
@@ -87,16 +159,87 @@ impl SaveWindow {
         !self.names[0].is_empty()
     }
 
-    /// The notes of the present choice, found when it is made first.
-    fn look(&mut self, d: &mut Doc, page: Encoding) {
-        if !self.notes.iter().any(|n| n.0 == self.how) {
-            d.as_saved(|d| self.look_merged(d, page));
+    /// The notes of the present choice, found when it is made first. Without `all` what takes long on a long record is left out:
+    /// the merge of a paste that waits, and a save tried to know which angles are lost.
+    fn look(&mut self, d: &mut Doc, page: Encoding, all: bool) {
+        if self.notes.iter().any(|n| n.0 == self.how && (n.2 || !all)) {
+            return;
         }
+        if all && self.merged.0.is_none() && !d.pending.is_empty() {
+            self.merged = Copied(d.merged());
+            if let Some(m) = &self.merged.0 {
+                (self.complex, self.found) = (m.complex_formulas(), Vec::new());
+            }
+        }
+        // (In the record's own type a paste says something only when it is an impedance.)
+        let ohms = d.pending.iter().any(|p| p.pasted.channel.as_ref().is_ok_and(|c| is_ohm(c.file_unit())));
+        let waits = self.merged.0.is_none() && !d.pending.is_empty() && (ohms || self.how.file != self.own.0);
+        let mut merged = self.merged.0.take();
+        let (lines, known) = self.losses(merged.as_deref_mut().unwrap_or(d), page, all || !self.long);
+        self.merged = Copied(merged);
+        self.notes.retain(|n| n.0 != self.how);
+        // (A merge that is refused is refused at the save as well.)
+        self.notes.push((self.how, lines, known && (all || !waits)));
     }
 
-    fn look_merged(&mut self, d: &mut Doc, page: Encoding) {
-        let notes = d.losses(self.how, &self.complex, page);
-        self.notes.push((self.how, notes));
+    /// Whether all there is to say of the present choice is known.
+    fn is_known(&self) -> bool {
+        self.notes.iter().any(|n| n.0 == self.how && n.2)
+    }
+
+    /// What a file of the present choice does not keep of `d`, a line each, and whether that is all; `tried`: it may take as
+    /// long as a save.
+    fn losses(&mut self, d: &mut Doc, page: Encoding, tried: bool) -> (Vec<String>, bool) {
+        let how = self.how;
+        let mut out = Vec::new();
+        let zoned = [&d.osc.stamps.time_code, &d.osc.stamps.local_code].into_iter().any(|c| comtrade::zone_offset(c).is_some());
+        let old = d.set_file_type(how.file, page);
+        let from = old.as_ref().map(|o| o.file);
+        let single = how.file.data == DataFormat::Float32;
+        let kind = Kind { data: how.file.data, marks: how.file.rev >= 1999, decimals: how.file.rev >= LAST && how.file.data == DataFormat::Ascii, own: from.is_none(), complex: how.complex };
+        let at = self.found.iter().position(|f| f.0 == kind).unwrap_or_else(|| {
+            self.found.push((kind, Found { limits: d.ohm_limits(&self.complex, how.complex, from), rounded: from.map(|f| d.rounded(f)).unwrap_or_default(), lost: None }));
+            self.found.len() - 1
+        });
+        let found = &mut self.found[at].1;
+        out.extend(d.ohm_notes(&found.limits));
+        let (Some(old), Some(from)) = (old, from) else { return (out, true) };
+        if !found.rounded.is_empty() {
+            let part = format!("{:.0e}", d.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
+            out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", found.rounded.len().into()), ("part", part.into())]));
+        }
+        // Another scale has other counts for the same values.
+        let counts = super::complex::some_of(found.rounded.iter().filter(|&&i| !single && d.chans[i].adc_counts).map(|&i| d.osc.analog[i].id.clone()));
+        if !counts.is_empty() {
+            out.push(tr_args("save-note-counts", &[("names", counts.into())]));
+        }
+        // An angle is lost only where what it is worked out from gets another scale; the whole save is tried for that. (What
+        // FLOAT32 rounds is far under what an angle bears.)
+        let one = how.complex == ComplexAs::One;
+        let anew = |i: usize| found.rounded.contains(&i) || found.limits.iter().any(|l| l.0 == d.osc.analog[i].id);
+        if found.lost.is_none() && (single || !d.angles_are_over(if one { &self.complex } else { &[] }, &anew)) {
+            found.lost = Some(String::new());
+        }
+        if found.lost.is_none() && tried {
+            found.lost = Some(d.angles_lost(how.complex, from));
+        }
+        if let Some(lost) = found.lost.as_ref().filter(|l| !l.is_empty()) {
+            out.push(tr_args("save-note-no-angle", &[("names", lost.as_str().into())]));
+        }
+        if how.file.rev < 1999 {
+            if d.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {
+                out.push(tr("save-note-missing"));
+            }
+            if d.osc.analog.iter().any(|c| c.is_primary || c.primary != 1.0 || c.secondary != 1.0) {
+                out.push(tr("save-note-ratios"));
+            }
+        }
+        if zoned && how.file.rev < LAST {
+            out.push(tr("save-note-zone"));
+        }
+        let known = found.lost.is_some();
+        d.put_file_type(old);
+        (out, known)
     }
 
     /// What is said of the present choice.
@@ -117,60 +260,50 @@ impl SaveWindow {
     }
 }
 
-impl Doc {
-    /// `f` of the document as a Save As has it, with its pasted channels put into the record; it is as it was afterwards.
-    fn as_saved<R>(&mut self, f: impl FnOnce(&mut Doc) -> R) -> R {
-        let before = if self.pending.is_empty() { None } else { self.put_pasted_in().ok() };
-        let done = f(self);
-        if let Some(before) = before {
-            self.put_back(before);
+/// The file types whose files say the times of `osc`: its own always, and of the others those the standard has.
+fn types_kept(osc: &mut Oscillogram) -> Vec<FileType> {
+    let own = osc.file_type();
+    let types = FileType::REVISIONS.into_iter().flat_map(|rev| FileType::DATA.map(|data| FileType { rev, data }));
+    let kept = |t: &FileType| {
+        if *t == own || !t.exists() {
+            return *t == own;
         }
-        done
+        let old = osc.set_file_type(*t);
+        let kept = osc.times_kept();
+        osc.put_header(old);
+        kept
+    };
+    types.filter(kept).collect()
+}
+
+impl Doc {
+    /// A copy of the document as a Save As has it, its pasted channels put into the record; `None` when that is refused.
+    fn merged(&self) -> Option<Box<Doc>> {
+        let mut d = Box::new(Doc::shell(self.osc.header(), self.name.clone()));
+        App::snapshot_of_doc(self).put(&mut d);
+        d.set = self.set.clone();
+        (d.path, d.merge_offset) = (self.path.clone(), self.merge_offset);
+        (d.codepage, d.read_enc, d.cp_raw) = (self.codepage, self.read_enc, self.cp_raw);
+        (d.rx_pairs, d.dif_pairs) = (self.rx_pairs.clone(), self.dif_pairs.clone());
+        d.merge_pending().ok()?;
+        Some(d)
     }
 
-    /// What a file of the choice `how` does not keep of the document, a line each.
-    fn losses(&mut self, how: SaveHow, complex: &[usize], page: Encoding) -> Vec<String> {
-        let mut out = Vec::new();
-        let zoned = [&self.osc.stamps.time_code, &self.osc.stamps.local_code].into_iter().any(|c| comtrade::zone_offset(c).is_some());
-        let old = self.set_file_type(how.file, page);
-        let from = old.as_ref().map(|o| o.file);
-        out.extend(self.ohm_notes(&self.ohm_limits(complex, how.complex, from)));
-        let (Some(old), Some(from)) = (old, from) else { return out };
-        // The record's own channels whose numbers the file cannot have.
+    /// The header and the times of the record with the pasted channels put into it, without the samples of its own.
+    fn merged_header(&self) -> Option<Oscillogram> {
+        let mut own = self.osc.header();
+        own.time.clone_from(&self.osc.time);
+        let pasted: Vec<_> = self.pending.iter().map(|p| &p.pasted).collect();
+        fvb_core::merge::merge(&own, &pasted, self.merge_offset, 0).ok().map(|m| m.osc)
+    }
+
+    /// The record's channels whose numbers a file of its type cannot have, `from` being the one it has been of.
+    fn rounded(&mut self, from: FileType) -> Vec<usize> {
         let decimals: Vec<bool> = self.osc.analog.iter().map(|c| c.decimals).collect();
-        let single = how.file.data == DataFormat::Float32;
-        let rounded: Vec<usize> = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, from.data) }).collect();
+        let single = self.osc.file_type().data == DataFormat::Float32;
+        let rounded = (0..self.osc.analog.len()).filter(|&i| if single { !comtrade::is_single(&self.osc.analog[i]) } else { !self.osc.keeps_numbers(i, from.data) }).collect();
         self.osc.analog.iter_mut().zip(decimals).for_each(|(c, d)| c.decimals = d);
-        if !rounded.is_empty() {
-            let part = format!("{:.0e}", self.osc.rounding() * 100.0).parse::<f64>().unwrap_or_default().to_string();
-            out.push(tr_args(if single { "save-note-digits" } else { "save-note-rounded" }, &[("count", rounded.len().into()), ("part", part.into())]));
-        }
-        // Another scale has other counts for the same values.
-        let counts = super::complex::some_of(rounded.iter().filter(|&&i| !single && self.chans[i].adc_counts).map(|&i| self.osc.analog[i].id.clone()));
-        if !counts.is_empty() {
-            out.push(tr_args("save-note-counts", &[("names", counts.into())]));
-        }
-        // What the formulas in the settings give no angle of there; the whole save is tried for that.
-        let angled = how.complex == ComplexAs::One && !complex.is_empty() || self.osc.analog.iter().any(|c| c.known_phasors().is_some());
-        if angled {
-            let lost = self.angles_lost(how.complex, from);
-            if !lost.is_empty() {
-                out.push(tr_args("save-note-no-angle", &[("names", lost.into())]));
-            }
-        }
-        if how.file.rev < 1999 {
-            if self.osc.analog.iter().any(|c| c.missing.contains(&true) && !is_ohm(c.file_unit())) {
-                out.push(tr("save-note-missing"));
-            }
-            if self.osc.analog.iter().any(|c| c.is_primary || c.primary != 1.0 || c.secondary != 1.0) {
-                out.push(tr("save-note-ratios"));
-            }
-        }
-        if zoned && how.file.rev < LAST {
-            out.push(tr("save-note-zone"));
-        }
-        self.put_file_type(old);
-        out
+        rounded
     }
 }
 
@@ -188,8 +321,20 @@ impl App {
         self.setfile.prompt = Some(super::SavePrompt { doc: ai, exit: false, about: super::About::File });
     }
 
-    /// The window's answer: the file dialog, or no save.
+    /// The window's answer: the file dialog, or no save. What was left to be found out on a long record is found out now, and
+    /// when there is something more to say the window stays to say it.
     pub fn answer_save_window(&mut self, ctx: &egui::Context, go_on: bool) {
+        let page = self.encoding;
+        if let (Some(p), Some(w)) = (self.setfile.prompt, self.setfile.window.as_mut().filter(|w| go_on && !w.is_known())) {
+            let said = w.notes();
+            if let Some(d) = self.docs.get_mut(p.doc) {
+                w.look(d, page, true);
+            }
+            if w.notes() != said {
+                w.news = Some(News::default());
+                return;
+            }
+        }
         let (Some(p), Some(w)) = (self.setfile.prompt.take(), self.setfile.window.take()) else { return };
         let Some(then) = w.then.0 else { return };
         if go_on && p.doc < self.docs.len() {
@@ -215,7 +360,7 @@ impl App {
         let page = self.encoding;
         if let (Some(p), Some(w)) = (self.setfile.prompt, &mut self.setfile.window) {
             if let Some(d) = self.docs.get_mut(p.doc) {
-                w.look(d, page);
+                w.look(d, page, false);
             }
         }
     }
@@ -230,7 +375,17 @@ impl App {
         });
         self.note_save_choice();
         let answer = if open { answer.or_else(|| self.dialog_keys(ctx)) } else { Some(false) };
-        if let Some(go_on) = answer {
+        // New notes are drawn in this pass for the first time: what was queued while they were found out comes with it.
+        let meant = self.setfile.window.as_mut().and_then(|w| w.news.as_mut()).is_none_or(|n| {
+            ctx.input(|i| {
+                n.until.get_or_insert(i.time + UNREAD);
+                if i.pointer.primary_pressed() {
+                    n.pressed = i.time;
+                }
+                n.answered(i)
+            })
+        });
+        if let Some(go_on) = answer.filter(|go_on| meant || !go_on) {
             self.answer_save_window(ctx, go_on);
         }
     }
@@ -363,5 +518,72 @@ mod tests {
         }
         assert_eq!(press(Key::Enter), None);
         assert!(h.app.sysdlg_busy(), "the file dialog");
+    }
+
+    /// What was typed or clicked while «Далі…» worked on a long record does not pass the note it found, nor does the key held
+    /// down; half a second after the note was drawn a new Enter or a new click goes on.
+    #[test]
+    fn a_new_note_is_not_passed_unseen() {
+        let of = |click: bool, held: bool| {
+            let mut app = demo_app();
+            app.save_active_as();
+            let mut h = testkit::Harness::of(app, egui::vec2(1200.0, 800.0), Window);
+            h.idle(3);
+            // The state after a «Далі…» that found something.
+            let said = |h: &testkit::Harness<Window>| h.app.setfile.window.is_some();
+            h.app.setfile.window.as_mut().unwrap().news = Some(News::default());
+            let next = {
+                h.idle(1);
+                let at = next_button(&h.app, &h.ctx);
+                h.app.setfile.window.as_mut().unwrap().news = Some(News::default());
+                at
+            };
+            let enter = |repeat: bool| egui::Event::Key { key: Key::Enter, physical_key: None, pressed: true, repeat, modifiers: egui::Modifiers::NONE };
+            let button = |down: bool| event::primary(next, down);
+            if click {
+                h.frame(vec![egui::Event::PointerMoved(next), button(true), button(false)]);
+                // (Down before the time is over, up after it, soon enough for a click.)
+                h.frame(vec![button(true)]);
+                h.t += 0.5;
+                h.frame(vec![button(false)]);
+            } else {
+                h.frame(vec![enter(false)]);
+                h.idle(2);
+                if !held {
+                    h.frame(vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+                }
+                h.t += 1.0;
+                if held {
+                    h.frame(vec![enter(true)]);
+                }
+            }
+            assert!(said(&h), "click {click} held {held}: the note is still there");
+            h.t += 1.0;
+            if click {
+                h.frame(vec![button(true)]);
+                h.frame(vec![button(false)]);
+            } else {
+                h.frame(vec![egui::Event::Key { key: Key::Enter, physical_key: None, pressed: false, repeat: false, modifiers: egui::Modifiers::NONE }]);
+                h.frame(vec![enter(false)]);
+            }
+            assert!(!said(&h) && h.app.sysdlg_busy(), "click {click} held {held}: a new answer goes on");
+        };
+        of(false, false);
+        of(false, true);
+        of(true, false);
+        // Esc is an answer at any time.
+        let mut app = demo_app();
+        app.save_active_as();
+        app.setfile.window.as_mut().unwrap().news = Some(News::default());
+        let mut h = testkit::Harness::of(app, egui::vec2(1200.0, 800.0), Window);
+        h.frame(vec![event::key(Key::Escape)]);
+        assert!(h.app.setfile.window.is_none() && !h.app.sysdlg_busy());
+    }
+
+    /// The middle of «Далі…», by where the window was drawn: found by trying the places where a click is taken.
+    fn next_button(_app: &App, ctx: &egui::Context) -> egui::Pos2 {
+        let window = ctx.memory(|m| m.area_rect(egui::Id::new("fv_save_window"))).expect("the window");
+        // (As the body lays it out: the button's right edge is 110 from the text's, its middle 28 from the bottom.)
+        egui::pos2(window.right() - crate::dpi::dlg_x(LEFT + 212.0 - 51.0), window.bottom() - crate::dpi::dlg_y(28.0))
     }
 }

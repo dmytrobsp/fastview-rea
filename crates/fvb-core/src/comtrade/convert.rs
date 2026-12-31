@@ -32,6 +32,7 @@ pub struct OldHeader {
     format: String,
     stamps: Stamps,
     text: (Option<Encoding>, bool),
+    time_mult: f64,
 }
 
 /// `time` with no more than six digits of the second.
@@ -63,10 +64,14 @@ impl Oscillogram {
     /// 2013 the zones are `x`, not known, the time quality is `F`, not reliable, and the leap second is `3`, not known to
     /// the source.
     pub fn set_file_type(&mut self, to: FileType) -> OldHeader {
-        let old = OldHeader { rev_year: self.rev_year, rev_text: self.rev_text.clone(), format: self.format.clone(), stamps: self.stamps.clone(), text: (self.text_enc, self.text_bom) };
+        let old = OldHeader { rev_year: self.rev_year, rev_text: self.rev_text.clone(), format: self.format.clone(), stamps: self.stamps.clone(), text: (self.text_enc, self.text_bom), time_mult: self.time_mult };
         let from = self.file_type();
         if data_format(&self.format) != Some(to.data) {
             self.format = format_name(to.data).into();
+        }
+        if from != to {
+            // The stamps are written anew, to the microsecond.
+            self.time_mult = 1.0;
         }
         if from.rev == to.rev {
             return old;
@@ -97,7 +102,7 @@ impl Oscillogram {
 
     pub fn put_header(&mut self, old: OldHeader) {
         (self.rev_year, self.rev_text, self.format) = (old.rev_year, old.rev_text, old.format);
-        (self.stamps, (self.text_enc, self.text_bom)) = (old.stamps, old.text);
+        (self.stamps, (self.text_enc, self.text_bom), self.time_mult) = (old.stamps, old.text, old.time_mult);
     }
 
     /// Whether the record's file can have channel `i` with the numbers it has: then it keeps its scale. `from`: the data-file type
