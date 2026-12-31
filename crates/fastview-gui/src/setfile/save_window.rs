@@ -263,7 +263,6 @@ impl Doc {
         (d.path, d.merge_offset) = (self.path.clone(), self.merge_offset);
         (d.codepage, d.read_enc, d.cp_raw) = (self.codepage, self.read_enc, self.cp_raw);
         (d.rx_pairs, d.dif_pairs) = (self.rx_pairs.clone(), self.dif_pairs.clone());
-        d.recompute_signals();
         d.merge_pending().ok()?;
         Some(d)
     }
