@@ -1465,7 +1465,7 @@ impl App {
     /// test of the channel (#103). The circle diagram only takes channels of
     /// an Ohm / VA unit that are not pending (CompareNoCase on the canonical
     /// unit; none in ADC mode). A digital channel never reaches a
-    /// pane: the drag payload holds analog-kind records only.
+    /// pane: those of the payload are its rows, not its channels ([`crate::lanes::ChanDrag::keys`]).
     pub fn drop_channels(&mut self, keys: &[ChanKey], pane: PaneId) {
         // A copy's choice is its own: the same test, nothing marked (#156).
         if pane.n != 0 {

@@ -450,7 +450,7 @@ impl Doc {
     /// value of its own `as_complex`.
     pub(super) fn new_record(&self, as_complex: ComplexAs) -> NewRecord {
         let na = self.osc.analog.len();
-        let lanes = self.analog_part();
+        let lanes = self.numbered_rows();
         let mut formulas: Vec<usize> = lanes.iter().filter_map(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }).filter(|&j| is_made(&self.computed[j])).collect();
         formulas.extend((0..self.computed.len()).filter(|&j| is_made(&self.computed[j]) && !lanes.contains(&ChanKey::Computed(j))));
 

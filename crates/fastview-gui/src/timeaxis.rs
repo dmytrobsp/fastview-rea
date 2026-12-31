@@ -3,8 +3,9 @@
 //! - **Zero**: the record's start, which the main axis counts from; the trigger, by the time stamps; or a vertical visor,
 //!   which the axis follows ([`Doc::axis_origin`]). From the start the ticks are the main axis' ones; from any other zero
 //!   they go to both sides of it, so that 0 is a labelled tick. With absolute time there is no zero.
-//! - **Place**: among the analog-kind lanes an axis has a place number as they have (`lanesize`), so it is moved with
-//!   them; among the discrete rows, whose order is the record's, it stands before one of them ([`AxisPlace`]).
+//! - **Place**: among the analog-kind lanes, and anywhere in a view whose rows are mixed, an axis has a place number as the
+//!   rows there have (`lanesize`), so it is moved with them; among discrete rows in the record's order it stands before one
+//!   of them ([`AxisPlace`]).
 //! - **Undo**: adding, deleting and changing an axis are record steps; a move is a lane step.
 //!
 //! An axis is no channel: it is known by an id that lasts ([`ChanKey::Axis`]), is never combined or resized, and the
@@ -12,7 +13,7 @@
 
 use crate::app::{App, ChanKey, Doc, TimeUnit};
 use crate::i18n::tr;
-use crate::lanes::{OscView, Row};
+use crate::lanes::OscView;
 use crate::oscgeom::{self as g, PixelLines};
 use eframe::egui::{self, Pos2, Stroke};
 
@@ -63,7 +64,8 @@ pub const UNITS: [(TimeUnit, &str); 5] = [
 /// Where an axis stands.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum AxisPlace {
-    /// Among the analog-kind lanes, by the place number they sort by; without one after all of them.
+    /// Among the analog-kind lanes, or all the rows once they are mixed, by the place number these sort by; without one after
+    /// all of them.
     Analog(Option<i32>),
     /// Before discrete channel `before` (their number: after the last one); the axes before one channel sort by `order`.
     Discrete { before: usize, order: i32 },
@@ -303,10 +305,10 @@ impl Doc {
         let slot = self.selected_slot().filter(|_| below_selected);
         let id = self.next_axis;
         self.next_axis += 1;
-        // After every row: a record without discrete channels has only the analog-kind part.
+        // After every row: a record without discrete channels has only the analog-kind part, a mixed view one order.
         let nd = self.osc.digital.len();
         let last = self.axes.iter().filter_map(|a| if let AxisPlace::Discrete { order, .. } = a.place { Some(order) } else { None }).max().map_or(0, |o| o + 1);
-        let place = if nd == 0 { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
+        let place = if nd == 0 || self.mixed() { AxisPlace::Analog(None) } else { AxisPlace::Discrete { before: nd, order: last } };
         self.axes.push(TimeAxis { id, name: name.into(), unit, zero: AxisZero::Start, place, visible: true });
         self.set_axis_zero(id, zero);
         if let Some(slot) = slot {
@@ -357,37 +359,16 @@ impl Doc {
         v.into_iter().map(|t| t.2).collect()
     }
 
-    /// Whether row `r` is in the upper part of the view, the analog-kind lanes' one.
-    pub(crate) fn in_analog_part(&self, r: &Row) -> bool {
-        match r.key {
-            ChanKey::Axis(id) => self.axis(id).is_some_and(|a| matches!(a.place, AxisPlace::Analog(_))),
-            _ => !crate::lanes::is_discrete(self, r),
-        }
-    }
-
-    /// Moves the axes `ids` among the discrete rows, before row `slot` of `rows` (the view's layout), one below another in
-    /// the order they stand in. Returns whether any place changed.
-    pub(crate) fn move_axes_among_discrete(&mut self, ids: &[u32], rows: &[Row], slot: usize) -> bool {
-        let moved = |k: ChanKey| matches!(k, ChanKey::Axis(id) if ids.contains(&id));
-        let block: Vec<u32> = rows.iter().filter_map(|r| if let ChanKey::Axis(id) = r.key { ids.contains(&id).then_some(id) } else { None }).collect();
-        let nd = self.osc.digital.len();
-        // The row they come before: another axis, whose neighbours they join, or a discrete channel.
-        let next = rows.iter().skip(slot).find(|r| !moved(r.key) && matches!(r.key, ChanKey::Axis(_) | ChanKey::Digital(_))).map(|r| r.key);
-        let next_axis = next.and_then(|k| if let ChanKey::Axis(id) = k { Some(id) } else { None });
-        let before = match next {
-            Some(ChanKey::Digital(i)) => i,
-            _ => next_axis.and_then(|id| self.axis(id)).and_then(|a| if let AxisPlace::Discrete { before, .. } = a.place { Some(before.min(nd)) } else { None }).unwrap_or(nd),
-        };
-        let mut there: Vec<u32> = self.axes_before(before).into_iter().filter(|id| !ids.contains(id)).collect();
-        let at = next_axis.and_then(|id| there.iter().position(|&t| t == id)).unwrap_or(there.len());
-        there.splice(at..at, block);
-        let was: Vec<AxisPlace> = self.axes.iter().map(|a| a.place).collect();
-        for (order, id) in there.into_iter().enumerate() {
-            if let Some(a) = self.axis_mut(id) {
-                a.place = AxisPlace::Discrete { before, order: order as i32 };
+    /// The axes `ids`, top to bottom, stand before discrete channel `i` (their number: after the last one). Those that do
+    /// already keep their numbers.
+    pub(crate) fn put_axes_before(&mut self, i: usize, ids: &[u32]) {
+        if !self.axes_before(i).iter().filter(|id| ids.contains(id)).eq(ids) {
+            for (order, &id) in ids.iter().enumerate() {
+                if let Some(a) = self.axis_mut(id) {
+                    a.place = AxisPlace::Discrete { before: i, order: order as i32 };
+                }
             }
         }
-        self.axes.iter().map(|a| a.place).ne(was)
     }
 }
 
@@ -748,7 +729,7 @@ mod tests {
         assert_eq!(doc(&app).undo.len(), n);
         // Nor for the first of the discrete rows on its own top border, the analog lanes' last one.
         let d = app.active_doc_mut().unwrap();
-        assert!(d.move_axes_among_discrete(&[1], &crate::lanes::lane_layout(d), na));
+        d.axis_mut(1).unwrap().place = AxisPlace::Discrete { before: 0, order: 0 };
         let (seen, places) = (keys(&app), doc(&app).axes.clone());
         assert_eq!(seen[na..na + 2], [x, ChanKey::Digital(0)]);
         app.lane_step(serial, |d| {
@@ -757,7 +738,7 @@ mod tests {
         assert_eq!((keys(&app), &doc(&app).axes, doc(&app).undo.len()), (seen, &places, n));
     }
 
-    /// Channels dragged together with an axis stay among the analog lanes, the axis with them.
+    /// Channels dragged together with an axis stand together where they are dropped, below the discrete rows too.
     #[test]
     fn channels_and_an_axis_move_together() {
         let mut app = app();
@@ -765,9 +746,10 @@ mod tests {
         d.selection.clear();
         let x = ChanKey::Axis(d.add_axis("x", TimeUnit::Milli, AxisZero::Start, false));
         let (na, rows) = (d.osc.analog.len(), d.osc.analog.len() + 4);
-        assert!(d.move_lanes(&[ChanKey::Analog(0), x], rows));
-        assert_eq!(keys(&app)[na - 1..=na], [ChanKey::Analog(0), x]);
-        assert_eq!(keys(&app)[na + 1], ChanKey::Digital(0));
+        assert!(d.move_lanes(&[ChanKey::Analog(0), x], na));
+        assert_eq!(keys(&app)[na - 1..na + 2], [ChanKey::Analog(0), x, ChanKey::Digital(0)]);
+        assert!(app.active_doc_mut().unwrap().move_lanes(&[ChanKey::Analog(0), x], rows));
+        assert_eq!(keys(&app)[rows - 3..], [ChanKey::Digital(2), ChanKey::Analog(0), x]);
     }
 
     #[test]

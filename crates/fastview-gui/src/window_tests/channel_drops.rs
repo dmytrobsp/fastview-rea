@@ -73,7 +73,7 @@ fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
     let client = w.app.geo.view_rects.expect("the view").1;
     let canvas = |w: &Win, p: PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
     let (vector, freq) = (canvas(&w, PaneId::VECTOR), canvas(&w, PaneId::FREQUENCY));
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], doc: serial });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial });
     let at = |w: &mut Win, p: Pos2| {
         w.run(vec![egui::Event::PointerMoved(p)]);
         w.run(vec![])
@@ -126,7 +126,7 @@ fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
     w.idle(3);
     let circle = w.app.geo.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
     let toolbar = w.app.insts[PaneId::CIRCLE].toolbar.expect("drawn").center();
-    let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], doc: serial };
+    let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial };
     let at = |w: &mut Win, p: Pos2| {
         egui::DragAndDrop::set_payload(&w.ctx, payload());
         w.run(vec![egui::Event::PointerMoved(p)]);
@@ -195,7 +195,7 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
         (Pos2::new(client.left() + 320.0, client.top() + rows[..same].iter().map(|r| r.h).sum::<f32>() + rows[same].h / 2.0), c0, cs)
     };
     let drop_from = |w: &mut Win, from_doc: u64| {
-        egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], doc: from_doc });
+        egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], digital: vec![], doc: from_doc });
         w.run(vec![egui::Event::PointerMoved(to)]);
         let cursor = w.run(vec![]);
         w.run(vec![ev(to, true)]);
@@ -224,7 +224,7 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
     // Nor on a diagram that shows the other record.
     let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).unwrap().1;
     w.app.docs[b].chans[c0].on_freq = false;
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], doc: sa });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], digital: vec![], doc: sa });
     w.run(vec![egui::Event::PointerMoved(freq.center())]);
     assert_eq!(w.run(vec![]), egui::CursorIcon::NoDrop, "the cursor over a diagram of the other record");
     w.run(vec![ev(freq.center(), true)]);
@@ -317,7 +317,7 @@ fn a_channel_dropped_on_a_slid_out_pane_over_a_docked_diagram_misses_the_docked_
     }
     // The pane holds the focus (so it stays out) and a drag from the lanes is in flight.
     w.press(Primary, to, to);
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], doc: w.app.active_doc().unwrap().serial });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: w.app.active_doc().unwrap().serial });
     w.run(vec![egui::Event::PointerMoved(to)]);
     w.run(vec![ev(to, true)]);
     w.run(vec![ev(to, false)]);

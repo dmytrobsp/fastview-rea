@@ -196,7 +196,7 @@ impl Doc {
             (ChanKey::Digital(i), Some(ChanKey::Digital(at))) => {
                 let mut chan = self.osc.digital[i].clone();
                 chan.id = name;
-                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, ..self.dig(i) });
+                let view = (self.digital_visible.get(i).copied().unwrap_or(true), crate::app::DigFlags { copying, order: None, ..self.dig(i) });
                 new.digital.push(Taken { at: at + 1, chan, view, raw: Some(raw), key: Some(key) });
             }
             _ => {}
@@ -207,7 +207,7 @@ impl Doc {
     /// went in.
     fn put_new(&mut self, mut new: New) -> (Vec<ChanKey>, Vec<usize>, Vec<usize>) {
         let (correction, corrected) = (self.osc.freq_sel, self.correction_channel());
-        let lanes = self.analog_part();
+        let (mixed, lanes) = (self.mixed(), self.numbered_rows());
         // Each went to a place in the list as it was: behind the ones that come in before it.
         new.analog.sort_by_key(|t| t.at);
         new.digital.sort_by_key(|t| t.at);
@@ -231,24 +231,27 @@ impl Doc {
             None => correction,
         };
         // On the view each stands below its original too: the computed channels stand in the order they were made in, and
-        // the lanes may have been moved.
+        // the lanes may have been moved. (Discrete rows that are not mixed with the others stand as in the record.)
         let drawn = |j: usize| !self.pending_digital(j);
         let made: Vec<ChanKey> = analog.iter().map(|&i| ChanKey::Analog(i)).chain(computed.iter().map(|&j| ChanKey::Computed(j))).collect();
+        let discrete: Vec<ChanKey> = digital.iter().map(|&i| ChanKey::Digital(i)).collect();
+        let numbered: Vec<ChanKey> = made.iter().chain(discrete.iter().filter(|_| mixed)).copied().collect();
         let mut list: Vec<ChanKey> = lanes.into_iter().map(|k| super::delete::back(&analog, &digital, &computed, k)).collect();
-        for &k in made.iter().filter(|k| !matches!(k, ChanKey::Computed(j) if !drawn(*j))) {
+        for &k in numbered.iter().filter(|k| !matches!(k, ChanKey::Computed(j) if !drawn(*j))) {
             let above = match k {
                 ChanKey::Analog(i) => ChanKey::Analog(i - 1),
                 ChanKey::Computed(j) => ChanKey::Computed(j - 1),
+                ChanKey::Digital(i) => ChanKey::Digital(i - 1),
                 k => k,
             };
             let at = list.iter().position(|&l| l == above).map_or(list.len(), |t| t + 1);
             list.insert(at, k);
         }
         // (A pasted lane has no place of its own.)
-        if made.iter().any(|k| !matches!(k, ChanKey::Computed(j) if self.computed[*j].formula == PENDING)) {
+        if numbered.iter().any(|k| !matches!(k, ChanKey::Computed(j) if self.computed[*j].formula == PENDING)) {
             self.keep_lane_order(&list);
         }
-        (made.into_iter().chain(digital.iter().map(|&i| ChanKey::Digital(i))).collect(), analog, computed)
+        (made.into_iter().chain(discrete).collect(), analog, computed)
     }
 
     /// The name of a copy of the channel `k`: « (2)» after the original's, or the first number that is free; and the name's

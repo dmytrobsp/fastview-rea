@@ -2001,6 +2001,9 @@ pub struct DigFlags {
     pub foreign: bool,
     /// As [`ChanView::copying`].
     pub copying: Copying,
+    /// The channel's place among all the rows once the discrete ones are mixed with the others ([`Doc::row_order`]); none
+    /// while they stand after them in the record's order.
+    pub order: Option<i32>,
 }
 
 /// One entry of a document's undo / redo history.
