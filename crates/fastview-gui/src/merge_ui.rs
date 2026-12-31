@@ -616,6 +616,9 @@ struct MergePlan {
     at_d: usize,
     /// The record's sample rate.
     old_rate: f64,
+    /// The lanes as they are drawn, when they have places (moved by the mouse, an added axis among them): the merged channels
+    /// take those of the pasted ones.
+    drawn: Option<Vec<ChanKey>>,
 }
 
 /// A pending channel's lane, found by its link. The merged channels come
@@ -685,7 +688,7 @@ impl MergePlan {
             })
         };
         let (at_a, at_d) = (anchor(false).unwrap_or(nb).min(nb), anchor(true).unwrap_or(nd).min(nd));
-        MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate }
+        MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, drawn: d.placed_lanes() }
     }
 }
 
@@ -695,7 +698,7 @@ impl Doc {
     /// snapshot is taken after the resampling but before the record's rate is set (the snapshot holds the old one), so
     /// the first undo only reverts the rate and a second one the paste (the merge, when channels were deleted in between).
     fn apply_merge(&mut self, plan: MergePlan, mut merged: merge::Merged) -> Option<String> {
-        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate } = plan;
+        let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, drawn } = plan;
         let d = self;
         // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
         // change the record after the merge's, a step before it brings that record back (the paste's undo does it else).
@@ -834,9 +837,10 @@ impl Doc {
         });
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
-        // Lanes that have places (dragged by the mouse): the merged channels take the place their lane was drawn at.
-        let merged_keys: Vec<ChanKey> = (at_a..at_a + ka).filter(|&i| d.chans[i].merged_after.is_none()).map(ChanKey::Analog).collect();
-        d.rank_merged(&merged_keys, (at_a + ka < d.osc.analog.len()).then_some(ChanKey::Analog(at_a + ka)));
+        if let Some(drawn) = drawn {
+            let now = |k: ChanKey| if let ChanKey::Analog(i) = k { Some(ChanKey::Analog(if i >= at_a { i + ka } else { i })) } else { follow(k) };
+            d.keep_lane_order(&drawn.into_iter().filter_map(now).collect::<Vec<_>>());
+        }
         d.recolor();
         d.channels_changed();
         d.merge_offset = 0.0;

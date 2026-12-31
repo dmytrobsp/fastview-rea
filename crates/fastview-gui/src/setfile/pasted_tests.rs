@@ -286,3 +286,40 @@ fn a_deleted_channel_finds_its_lane_after_a_new_name() {
     d.prune_groups();
     assert!(d.computed.len() == 1 && d.group_of(ChanKey::Analog(0)).is_some() && d.group_of(ChanKey::Analog(0)) == d.group_of(ChanKey::Computed(0)));
 }
+
+/// An added time axis among the lanes counts for no channel: pasted ones are drawn where a merge and a save put them,
+/// below the last lane with nothing selected.
+#[test]
+fn a_paste_is_drawn_where_it_will_be_by_an_axis() {
+    let lanes = |app: &App| -> Vec<String> { crate::lanes::lane_layout(&app.docs[0]).iter().map(|r| app.docs[0].key_name(r.key)).collect() };
+    for axis in 0..4 {
+        for selected in [None, Some(ChanKey::Analog(1)), Some(ChanKey::Computed(0))] {
+            for later in [false, true] {
+                let tag = format!("the axis below lane {axis}, pasted before {selected:?}, a formula after it {later}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = pasted_at(dir.path(), 1000, 0.0);
+                app.undo();
+                assert!(app.docs[0].pending.is_empty());
+                app.append_computed(&[("F".into(), "U1*2".into())]).unwrap();
+                let below = [ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0)];
+                app.docs[0].selection = below.get(axis).copied().into_iter().collect();
+                app.docs[0].add_axis("ms", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Start, axis < 3);
+                app.docs[0].selection = selected.into_iter().collect();
+                app.paste_channels_for_merge();
+                if later {
+                    app.append_computed(&[("G".into(), "U1*3".into())]).unwrap();
+                }
+                let drawn = lanes(&app);
+                if selected.is_none() && !later && axis < 3 {
+                    assert_eq!(drawn[4..6], ["U2 (вст.)", "I2 (вст.)"], "{tag}: {drawn:?}");
+                }
+                app.merge_records();
+                assert_eq!(lanes(&app), drawn, "{tag}: merged");
+                app.undo();
+                assert_eq!(lanes(&app), drawn, "{tag}: undone");
+                app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+                assert_eq!(lanes(&app), drawn, "{tag}: saved");
+            }
+        }
+    }
+}

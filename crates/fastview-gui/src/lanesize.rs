@@ -339,9 +339,9 @@ impl Doc {
     }
 
     /// The record's analog-kind order (`list`, [`Doc::kind0_order`]) with the places the mouse gave: the channels that
-    /// have one fill the slots of the channels that are not pasted, sorted by it, the ones without after them in the
-    /// record's order; a pasted lane keeps its slot. Without any place the list stands.
-    fn apply_lane_order(&self, mut list: Vec<ChanKey>) -> Vec<ChanKey> {
+    /// have one sorted by it, the ones without after them in the record's order; a pasted lane has as many channels above it
+    /// as in `list` (added axes, which are at its end, do not count). Without any place the list stands.
+    fn apply_lane_order(&self, list: Vec<ChanKey>) -> Vec<ChanKey> {
         if !list.iter().any(|&k| !self.pending_lane(k) && self.lane_order_of(k).is_some()) {
             return list;
         }
@@ -349,12 +349,15 @@ impl Doc {
             ChanKey::Computed(j) => self.computed.get(j).and_then(|c| c.before),
             _ => None,
         };
-        let slots: Vec<usize> = (0..list.len()).filter(|&t| !self.pending_lane(list[t])).collect();
-        let mut vals: Vec<ChanKey> = slots.iter().map(|&t| list[t]).collect();
-        vals.sort_by_key(|&k| self.lane_order_of(k).unwrap_or(i32::MAX));
-        for (&s, v) in slots.iter().zip(vals) {
-            list[s] = v;
+        let channel = |k: &ChanKey| !self.pending_lane(*k) && !matches!(k, ChanKey::Axis(_));
+        let mut placed: Vec<ChanKey> = list.iter().copied().filter(|&k| !self.pending_lane(k)).collect();
+        placed.sort_by_key(|&k| self.lane_order_of(k).unwrap_or(i32::MAX));
+        for (t, &p) in list.iter().enumerate().filter(|(_, k)| self.pending_lane(**k)) {
+            let before = list[..t].iter().filter(|k| channel(k)).count();
+            let at = placed.iter().enumerate().filter(|(_, k)| channel(k)).nth(before).map_or(placed.len(), |(at, _)| at);
+            placed.insert(at, p);
         }
+        let mut list = placed;
         // A pasted lane is drawn right before the channel it will be merged before, wherever that went.
         let pend: Vec<ChanKey> = list.iter().copied().filter(|&k| self.pending_lane(k)).collect();
         for p in pend {
@@ -367,21 +370,10 @@ impl Doc {
         list
     }
 
-    /// After a merge: the channels `merged` (which came in without a place) take the place their lane was drawn at,
-    /// right before `anchor`, when the lanes have places at all; every channel is ranked again from the order that gives.
-    pub fn rank_merged(&mut self, merged: &[ChanKey], anchor: Option<ChanKey>) {
-        let mut list = self.analog_part();
-        if !list.iter().any(|&k| self.lane_order_of(k).is_some()) {
-            return;
-        }
-        if let Some(at) = anchor.and_then(|a| list.iter().position(|&k| k == a)) {
-            list.retain(|k| !merged.contains(k));
-            let at = list.iter().position(|&k| Some(k) == anchor).unwrap_or(at);
-            for (n, &m) in merged.iter().enumerate() {
-                list.insert(at + n, m);
-            }
-        }
-        self.set_ranks(&list);
+    /// The upper part of the view, pasted lanes too, when the lanes have places at all.
+    pub(crate) fn placed_lanes(&self) -> Option<Vec<ChanKey>> {
+        let list = self.analog_part();
+        list.iter().any(|&k| self.lane_order_of(k).is_some()).then_some(list)
     }
 
     /// The upper part of the view goes in the order `list`: every lane gets its place in it, unless it is that order
