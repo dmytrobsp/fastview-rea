@@ -552,16 +552,16 @@ fn copies_change_no_colours() {
     assert_eq!(colours(&reopened(dir.path(), "new").docs[0]), shown);
 }
 
-/// A discrete channel is black until it is given a colour: a copy of it, too, on the record and pasted, and in a new file,
+/// A discrete channel is grey until it is given a colour: a copy of it, too, on the record and pasted, and in a new file,
 /// whatever becomes of the other channels there. None gets a colour of its own by that.
 #[test]
-fn the_discrete_channels_stay_black() {
-    use crate::app::NAME_COLOR;
+fn the_discrete_channels_stay_grey() {
+    use crate::app::BAR_COLOR;
     let red = eframe::egui::Color32::from_rgb(200, 0, 0);
     let check = |d: &Doc, what: &str| {
         for k in crate::chandlg::rows(d).into_iter().filter(|&k| crate::chandlg::digital_row(d, k)) {
             let name = d.key_name(k);
-            assert_eq!(d.curve_color_of(k), if name.starts_with("D2") { red } else { NAME_COLOR }, "{what}: {name}");
+            assert_eq!(d.curve_color_of(k), if name.starts_with("D2") { red } else { BAR_COLOR }, "{what}: {name}");
             let own = match k {
                 Digital(i) => d.dig(i).color.is_some(),
                 Computed(j) => d.computed[j].custom_color,

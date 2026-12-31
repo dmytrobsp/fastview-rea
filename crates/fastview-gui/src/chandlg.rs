@@ -2319,9 +2319,9 @@ mod ui_tests {
         assert_eq!(h.app.slots.color_dialog, Some(new));
         colour_ok(&mut h, new);
         assert_eq!(h.app.docs[0].undo.len(), undo0 + 1, "no step for the same colour");
-        // A discrete channel: its bar colour (black until it has one), then the bar recoloured.
+        // A discrete channel: its bar colour (grey until it has one), then the bar recoloured.
         h.click(ch_cell(h.ch_origin(), Some(trip), CURVE_COLOR_COL));
-        assert_eq!((h.app.slots.color_dialog, h.app.slots.color_target), (Some(crate::app::NAME_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
+        assert_eq!((h.app.slots.color_dialog, h.app.slots.color_target), (Some(crate::app::BAR_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
         let blue = Color32::from_rgb(10, 60, 200);
         colour_ok(&mut h, blue);
         assert_eq!((h.app.docs[0].dig(0).color, h.app.docs[0].bar_color_of(ChanKey::Digital(0))), (Some(blue), blue), "the bar's colour");
@@ -2481,8 +2481,8 @@ mod ui_tests {
     }
 
     /// #469 review, Minor 3: an OK on the colour a channel already shows changes nothing — from the «Канали» cell and
-    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar, a
-    /// formula channel's colour and a pasted discrete channel's black bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
+    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's grey bar, a
+    /// formula channel's colour and a pasted discrete channel's grey bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
     /// for the `.set`, no undo step.
     #[test]
     fn an_ok_on_the_colour_shown_changes_nothing() {
@@ -2492,13 +2492,13 @@ mod ui_tests {
             let mut h = Harness::new();
             h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
             h.app.docs[0].computed[0].custom_color = false;
-            // A pasted discrete channel pending its merge (a computed record of the discrete kind), black.
+            // A pasted discrete channel pending its merge (a computed record of the discrete kind), grey.
             h.app.docs[0].selection = [ChanKey::Digital(0)].into_iter().collect();
             h.app.copy_channels_for_merge();
             h.app.paste_channels_for_merge();
             let d = &h.app.docs[0];
             let pend = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted discrete lane");
-            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::NAME_COLOR, "its bar black");
+            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::BAR_COLOR, "its bar grey");
             h.app.dispatch(Command::ChannelsDialog);
             h.frame(vec![]);
             h.frame(vec![]);

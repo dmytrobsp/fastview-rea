@@ -3,7 +3,7 @@
 //! factors the vertical zoom buttons set on the selected lanes, the colour and the format of a channel's name, and the
 //! one place the discrete row's height comes from. No drawing here.
 
-use crate::app::{App, ChanKey, Command, Doc, NamePart, NameStyle, NAME_COLOR};
+use crate::app::{App, ChanKey, Command, Doc, NamePart, NameStyle, BAR_COLOR, NAME_COLOR};
 use crate::chansel::ItemState;
 use eframe::egui::Color32;
 
@@ -341,15 +341,15 @@ impl Doc {
         own.unwrap_or(NAME_COLOR)
     }
 
-    /// The colour of a discrete channel's bar (#409): the colour the curve-colour command gave it, else [`NAME_COLOR`]
-    /// (black). A pasted discrete channel (a computed one) has its own custom colour the same way.
+    /// The colour of a discrete channel's bar (#409): the colour the curve-colour command gave it, else [`BAR_COLOR`]
+    /// (grey). A pasted discrete channel (a computed one) has its own custom colour the same way.
     pub fn bar_color_of(&self, k: ChanKey) -> Color32 {
         match k {
             ChanKey::Digital(i) => self.dig(i).color,
             ChanKey::Computed(j) => self.computed.get(j).filter(|c| c.custom_color).map(|c| c.color),
             ChanKey::Analog(_) | ChanKey::Axis(_) => None,
         }
-        .unwrap_or(NAME_COLOR)
+        .unwrap_or(BAR_COLOR)
     }
 
     /// The name colour the dialog starts from: the first selected channel's (in the dialog's row order).
@@ -462,7 +462,7 @@ impl App {
 }
 
 /// The height of a discrete row at the current scale, and where its bar sits: the one place the hit tests, the
-/// drawing and the print paging read them from (design §3.2): 47 at 100 %, scaled with the display and the channel-area scale.
+/// drawing and the print paging read them from (design §3.2): 24 at 100 %, scaled with the display and the channel-area scale.
 pub fn digital_row_h() -> f32 {
     crate::dpi::zs(crate::oscgeom::DIGITAL_H)
 }
@@ -472,9 +472,9 @@ pub fn digital_mid(top: f32) -> f32 {
     top + (digital_row_h() / 2.0).floor()
 }
 
-/// The bar's vertical span `(top, bottom)` in a discrete row whose top is `top`: 22 px (at 100 %) around the middle.
+/// The bar's vertical span `(top, bottom)` in a discrete row whose top is `top`: 12 px (at 100 %) around the middle.
 pub fn digital_bar_span(top: f32) -> (f32, f32) {
-    let (mid, half) = (digital_mid(top), crate::dpi::zs(11.0));
+    let (mid, half) = (digital_mid(top), crate::dpi::zs(6.0));
     (mid - half, mid + half)
 }
 
@@ -1010,20 +1010,25 @@ mod tests {
         assert_eq!(app.slots.color_target, crate::app::ColorTarget::Curve);
     }
 
-    /// #409: the curve-colour dialog for a discrete channel starts from the colour its bar shows (black unless it has
-    /// a curve colour), and an OK without a change leaves the bar black and stores no colour.
+    /// #409: the curve-colour dialog for a discrete channel starts from the colour its bar shows (grey unless it has
+    /// a curve colour), and an OK without a change leaves the bar grey and stores no colour. Its name is black all the same,
+    /// and a bar given black is black (#630).
     #[test]
     fn the_curve_colour_dialog_starts_from_the_bar_colour_of_a_discrete_channel() {
         let mut app = demo_app();
         app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
-        assert_ne!(doc(&app).color_of(ChanKey::Digital(0)), NAME_COLOR, "the colour table's entry differs from the bar's black");
+        assert_ne!(doc(&app).color_of(ChanKey::Digital(0)), BAR_COLOR, "the colour table's entry differs from the bar's grey");
+        assert_eq!((BAR_COLOR, doc(&app).name_color_of(ChanKey::Digital(0))), (Color32::from_rgb(0x7C, 0x85, 0x92), NAME_COLOR));
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the dialog opens on the bar's black");
+        assert_eq!(app.slots.color_dialog, Some(BAR_COLOR), "the dialog opens on the bar's grey");
         let ctx = egui::Context::default();
         let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(app.slots.color_dialog.is_none());
         assert_eq!(doc(&app).dig(0).color, None, "no colour is stored");
-        assert_eq!(doc(&app).bar_color_of(ChanKey::Digital(0)), NAME_COLOR, "the bar stays black");
+        assert_eq!(doc(&app).bar_color_of(ChanKey::Digital(0)), BAR_COLOR, "the bar stays grey");
+        let d = app.active_doc_mut().unwrap();
+        d.set_color_of(ChanKey::Digital(0), NAME_COLOR);
+        assert_eq!((d.dig(0).color, d.bar_color_of(ChanKey::Digital(0))), (Some(NAME_COLOR), NAME_COLOR), "black is a colour of its own now");
         // A coloured one opens on its colour.
         let red = Color32::from_rgb(200, 30, 20);
         app.active_doc_mut().unwrap().dig_mut(0).color = Some(red);
@@ -1039,20 +1044,21 @@ mod tests {
         let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
         d.selection = [ChanKey::Computed(j)].into_iter().collect();
         app.run_menu_cmd(0, crate::lanes::MenuCmd::Color);
-        assert_eq!(app.slots.color_dialog, Some(NAME_COLOR), "the pasted one opens on black");
+        assert_eq!(app.slots.color_dialog, Some(BAR_COLOR), "the pasted one opens on grey");
         let _ = ctx.run(key_input(egui::Key::Enter), |ctx| app.color_window(ctx));
         assert!(!doc(&app).computed[j].custom_color, "no colour is stored for it either");
-        assert_eq!(doc(&app).bar_color_of(ChanKey::Computed(j)), NAME_COLOR);
+        assert_eq!(doc(&app).bar_color_of(ChanKey::Computed(j)), BAR_COLOR);
     }
 
     #[test]
     fn discrete_row_height_comes_from_one_function() {
         crate::dpi::set(96);
-        assert_eq!(digital_row_h(), 47.0, "the design's height at 100 %");
-        assert_eq!(digital_mid(100.0), 123.0);
-        assert_eq!(digital_bar_span(100.0), (112.0, 134.0));
+        assert_eq!(digital_row_h(), 24.0, "the design's height at 100 % (#630)");
+        assert_eq!(digital_mid(100.0), 112.0);
+        assert_eq!(digital_bar_span(100.0), (106.0, 118.0));
         crate::dpi::set(144);
-        assert_eq!(digital_row_h(), 71.0, "scaled with the chrome (150 %)");
+        assert_eq!(digital_row_h(), 36.0, "scaled with the chrome (150 %)");
+        assert_eq!(digital_bar_span(100.0), (109.0, 127.0));
         crate::dpi::set(96);
         let app = demo_app();
         let rows = crate::lanes::lane_layout(doc(&app));

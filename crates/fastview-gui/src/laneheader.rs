@@ -63,7 +63,16 @@ pub struct Metrics {
 }
 
 pub fn metrics() -> Metrics {
-    let size = crate::dpi::zfont(15.7);
+    metrics_at(15.7)
+}
+
+/// A discrete row's: its name and value are smaller (13), as the row is low (#630).
+fn discrete_metrics() -> Metrics {
+    metrics_at(13.0)
+}
+
+fn metrics_at(font: f32) -> Metrics {
+    let size = crate::dpi::zfont(font);
     Metrics {
         row: crate::dpi::zs(20.0),
         top: crate::dpi::zs(6.0),
@@ -225,8 +234,14 @@ pub struct Cols {
 
 impl Cols {
     /// The columns of a panel `panel_w` wide whose value column is `vchars` characters ([`value_chars`]).
+    #[cfg(test)]
     pub fn new(ctx: &egui::Context, panel_w: f32, vchars: usize) -> Cols {
-        Self::with_units(ctx, panel_w, vchars, UNIT_CHARS, false)
+        Self::with_units(ctx, &metrics(), panel_w, vchars, UNIT_CHARS, false)
+    }
+
+    /// The columns of a discrete row, `m` its metrics: a value of one character.
+    fn discrete(ctx: &egui::Context, m: &Metrics, panel_w: f32) -> Cols {
+        Self::with_units(ctx, m, panel_w, 1, UNIT_CHARS, false)
     }
 
     /// The columns of an analog lane's header in a panel `panel_w` wide, its unit column `uchars` characters wide
@@ -234,11 +249,10 @@ impl Cols {
     /// now plus the half character before it, so the right gap is the padding and nothing is reserved for a longer unit
     /// the lane does not show.
     pub fn for_units(ctx: &egui::Context, panel_w: f32, doc: &Doc, uchars: usize) -> Cols {
-        Self::with_units(ctx, panel_w, value_chars(doc), uchars, uchars > 0)
+        Self::with_units(ctx, &metrics(), panel_w, value_chars(doc), uchars, uchars > 0)
     }
 
-    fn with_units(ctx: &egui::Context, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
-        let m = metrics();
+    fn with_units(ctx: &egui::Context, m: &Metrics, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
         let n = vchars.max(uchars).max(NAME_LEAST).max(MIN_VALUE_ROOM).max(1);
         let cells: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { mono_w(ctx, &"0".repeat(k), m.font.size) }).collect();
         let unit_left = panel_w - m.pad_x - cells[uchars] - if half { cells[1] * 0.5 } else { 0.0 };
@@ -295,9 +309,9 @@ pub fn stat_fit(ctx: &egui::Context, cols: &Cols, stat: Stat) -> StatFit {
 /// one-character value and «−» after the name while inverted.
 #[allow(clippy::too_many_arguments)]
 pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32, unit_w: usize, k_main: usize) -> (String, bool) {
-    let m = metrics();
+    let m = if discrete { discrete_metrics() } else { metrics() };
     let w = if discrete {
-        discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
+        discrete_name_w(ctx, &m, &Cols::discrete(ctx, &m, panel_w), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
         let st = lane_stats(doc, &key, k_main);
         let number = number_unit(st.7, &st.1).map(|(n, _)| n);
@@ -713,16 +727,17 @@ impl Paint<'_> {
     /// A discrete row's header: the name, «−» while inverted, the value at visor 1 at the right. Returns the name
     /// rectangle.
     pub fn discrete(&self, lp: &egui::Painter, key: ChanKey, top: f32, h: f32, name: &str, has_value: bool) -> Rect {
-        let (doc, m) = (self.doc, metrics());
+        let (doc, m) = (self.doc, discrete_metrics());
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
         let inverted = matches!(key, ChanKey::Digital(i) if doc.dig(i).invert);
         // The name's room from the measured widths: the value column one character wide, «−» after the name.
-        let cols = Cols::new(p.ctx(), self.panel_w, 1);
+        let cols = Cols::discrete(p.ctx(), &m, self.panel_w);
         let style = doc.name_style_of(key);
         let font = m.name_font_in(p.ctx(), style);
         let (short, _) = cut_in(p.ctx(), name, &font, discrete_name_w(p.ctx(), &m, &cols, self.panel_w, has_value, inverted));
-        let cy = top + h / 2.0;
+        // On the bar's middle.
+        let cy = crate::lanecmd::digital_mid(top);
         let rect = if short.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
         } else {
@@ -794,7 +809,7 @@ mod tests {
             assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + unit_chars(doc)) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
             assert!((crate::oscgeom::ruler_h() / 30.0 - k).abs() < 0.03 && (crate::oscgeom::diff_band_h() / 45.0 - k).abs() < 0.03);
-            assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
+            assert!((crate::lanecmd::digital_row_h() / 24.0 - k).abs() < 0.03, "discrete row at {k}");
             assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.marker_row);
         }
         crate::dpi::set(96);
@@ -1152,13 +1167,14 @@ mod tests {
                                 let is_name = if lanes[lane].1 { ri == 0 } else { lines(doc, &lanes[lane].0).get(ri).is_some_and(|l| l.stat.is_none()) };
                                 let name_row = is_name && row.len() >= 2 && row[0].0 != "−" && row[0].0 != "…" && panel >= crate::dpi::zs(PANEL_MIN) - 0.5;
                                 if name_row {
-                                    let two = mono_w(&ctx, "00", m.font.size);
+                                    let size = if lanes[lane].1 { discrete_metrics().font.size } else { m.font.size };
+                                    let two = mono_w(&ctx, "00", size);
                                     let next = row.iter().skip(1).find(|t| t.0 != "−").map(|t| t.1.left()).expect("a value");
                                     let end = if lanes[lane].1 { row.iter().take_while(|t| t.0 != "1" && t.0 != "0").last().map_or(row[0].1.right(), |t| t.1.right()) } else { row[0].1.right() };
                                     if next - end < two - 0.6 {
                                         fails.push((group("gap under two characters"), what()));
                                     }
-                                    if row[0].0.ends_with('…') && row[0].0.chars().count() > 1 && next - end > two + mono_w(&ctx, "0", m.font.size) + 0.6 {
+                                    if row[0].0.ends_with('…') && row[0].0.chars().count() > 1 && next - end > two + mono_w(&ctx, "0", size) + 0.6 {
                                         fails.push((group("gap wasted"), what()));
                                     }
                                 }

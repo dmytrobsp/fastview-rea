@@ -2754,7 +2754,7 @@ ASCII
     }
 
     /// #409: a copied discrete channel carries its curve colour (the bar's) to the clipboard, and the pasted one keeps
-    /// it; without one it is black, and the curve-colour command colours the pasted bar.
+    /// it; without one it is grey, and the curve-colour command colours the pasted bar.
     #[test]
     fn a_copied_discrete_channel_keeps_its_bar_colour() {
         let blue = egui::Color32::from_rgb(10, 60, 200);
@@ -2770,7 +2770,7 @@ ASCII
     }
 
     #[test]
-    fn a_pasted_discrete_bar_is_black_until_it_gets_a_curve_colour() {
+    fn a_pasted_discrete_bar_is_grey_until_it_gets_a_curve_colour() {
         let blue = egui::Color32::from_rgb(10, 60, 200);
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
@@ -2781,7 +2781,7 @@ ASCII
         let d = app.active_doc_mut().unwrap();
         let j = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted digital lane");
         let k = ChanKey::Computed(j);
-        assert_eq!(d.bar_color_of(k), crate::app::NAME_COLOR, "black by default, not the colour table's");
+        assert_eq!(d.bar_color_of(k), crate::app::BAR_COLOR, "grey by default, not the colour table's");
         d.selection = [k].into_iter().collect();
         d.set_color_selected(blue);
         assert_eq!(d.bar_color_of(k), blue, "the curve colour colours the pasted bar");

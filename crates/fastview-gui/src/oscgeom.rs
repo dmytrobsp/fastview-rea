@@ -19,9 +19,9 @@ pub enum TimeUnit {
 pub fn px_per_sample() -> f64 {
     25.0 * f64::from(crate::dpi::kz())
 }
-/// The height of a discrete row at 100 % (design §3.2). Read the row height through `lanecmd::digital_row_h`
+/// The height of a discrete row at 100 % (design §3.2, #630). Read the row height through `lanecmd::digital_row_h`
 /// (scaled with the chrome), never this constant.
-pub const DIGITAL_H: f32 = 47.0;
+pub const DIGITAL_H: f32 = 24.0;
 /// Default analog lane height `View/YAnalogSize`.
 pub const Y_ANALOG_DEFAULT: f32 = 93.0;
 /// Time ruler height at the bottom of the view (30 at 100 %, then the channel area's scale).
