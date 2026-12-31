@@ -453,6 +453,9 @@ vertical separators between the ribbon's groups, as drawn (§1).
   them as today; dropping it BETWEEN lanes (near a border, with an insertion line shown) moves it there, including above
   the first and below the last lane; several selected lanes move together keeping their order; the order is saved with
   the other view state (`.set`).
+- 2026-12-31, the maintainer (#627): discrete rows are moved as the lanes are and mixed with them: every row goes to any
+  border. They are combined with nothing: a drag with a discrete channel in it, or a lane dropped on a discrete row, goes to
+  the nearest border. Until a discrete row stands elsewhere they are below the lanes in the record's order.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.

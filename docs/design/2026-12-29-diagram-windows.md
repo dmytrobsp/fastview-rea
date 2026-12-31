@@ -251,7 +251,8 @@ differ, the answers hold.
 - The main axis counts from the record's start (every reader sets the trigger sample to 0), so "as the main axis" and "the
   record's start" are one choice. «Момент пуску» comes from the time stamps; it is off when they cannot be read or lie
   outside the record.
-- An axis may stand among the discrete rows too, and be dragged there. "At the end" is after the last row.
+- An axis may stand among the discrete rows too, and be dragged there. "At the end" is after the last row. (Since #627 the
+  discrete rows are dragged too, and all the rows can be mixed.)
 - «Створити» opens also for a record with discrete channels only, on this page. A page must not count as the formula editor.
 - A right press on the row opens its menu over the whole width and moves no visor. The menu also has «Приховати»; «Канали» lists
   the axis with its visibility box.

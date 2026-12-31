@@ -9844,6 +9844,74 @@ ASCII
         h.frame(vec![event::primary(from + Vec2::new(0.0, 40.0), false)]);
     }
 
+    /// #627: with discrete rows among the lanes an area is drawn over all the rows it spans, and spans them still when others
+    /// come between; the rectangle zoom and a level line work on a lane below a discrete row and not on that; one height
+    /// for the selected lanes leaves the discrete rows theirs; the row pressed is the row under the pointer.
+    #[test]
+    fn the_tools_work_on_the_rows_of_a_mixed_view() {
+        let (mut h, _) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.path = None;
+        doc.axes.clear();
+        // A0 D1 A1 D0 A2 ...
+        assert!(doc.move_lanes(&[d(1)], 1) && doc.move_lanes(&[d(0)], 3));
+        h.idle(2);
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(1), d(0), a(2)]);
+        for (li, k) in keys(&h).into_iter().enumerate().take(6) {
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().selection, [k].into(), "row {li}");
+        }
+        h.app.active_doc_mut().unwrap().selection.clear();
+        // An area from the first discrete row to the second.
+        h.app.active_doc_mut().unwrap().comment_mode = 3;
+        let y = |h: &Harness, li: usize| h.row(li).y;
+        let (from, to) = (Pos2::new(700.0, y(&h, 1)), Pos2::new(800.0, y(&h, 3)));
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(to)]);
+        h.frame(vec![event::primary(to, false)]);
+        h.idle(2);
+        let area = |h: &Harness| h.doc().comments.iter().find_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None });
+        assert_eq!(area(&h), Some((d(1), d(0))));
+        let rect = |h: &Harness| h.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Rect(r) if r.fill == crate::theme::alpha(255, 0, 0, 64) => Some((r.rect.top(), r.rect.bottom())), _ => None }).expect("the area");
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 3)));
+        assert!(h.app.active_doc_mut().unwrap().move_lanes(&[a(4)], 2));
+        h.idle(2);
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(4), a(1), d(0)]);
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 4)), "with a row more between");
+        h.app.active_doc_mut().unwrap().comments.clear();
+        // A level line: on the lane, not on the discrete row.
+        for (li, n) in [(1, 0), (3, 1)] {
+            h.app.active_doc_mut().unwrap().comment_mode = 2;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().comments.len(), n, "row {li}");
+        }
+        let d2 = h.app.active_doc_mut().unwrap();
+        d2.comments.clear();
+        d2.comment_mode = 0;
+        // The rectangle zoom, the same.
+        for (li, on) in [(1, false), (3, true)] {
+            h.app.drags.rect_zoom = RectZoom::Armed;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+            assert_eq!(matches!(h.app.drags.rect_zoom, RectZoom::Dragging { chan: 1, .. }), on, "row {li}");
+            h.frame(vec![event::primary(at, false)]);
+            h.idle(2);
+        }
+        // One height for the selected.
+        let heights = |h: &Harness| lane_layout(h.doc()).iter().map(|r| (r.key, r.h)).collect::<Vec<_>>();
+        let was = heights(&h);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.selection = [a(0), d(1), a(1)].into();
+        doc.set_lane_heights(&doc.resize_targets(&[a(1)]), 200.0);
+        for ((k, now), (_, h0)) in heights(&h).into_iter().zip(was) {
+            assert_eq!(now, if [a(0), a(1)].contains(&k) { 200.0 } else { h0 }, "{k:?}");
+        }
+    }
+
     /// #627: a discrete channel dragged with an analog one onto a diagram: the diagram takes the analog one; of discrete
     /// ones alone it takes none.
     #[test]
