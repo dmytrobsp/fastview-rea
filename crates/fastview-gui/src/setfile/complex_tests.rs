@@ -2,7 +2,7 @@
 
 use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
-use super::{About, ComplexAs};
+use super::{ComplexAs, SaveWindow};
 use crate::app::{App, ChanKey, Doc};
 use crate::comments::{Comment, CommentKind};
 use fvb_core::comtrade::Angle;
@@ -323,13 +323,14 @@ fn a_missing_sample_is_on_no_diagram() {
     }
 }
 
-/// Save As asks after the file is picked, naming the channels; Cancel saves nothing, and nothing is asked without them.
+/// The window of a Save As has the vector channels' row and their names, told once; what is chosen is what is saved, and Esc
+/// saves nothing.
 #[test]
 fn save_as_asks_about_them() {
     use crate::sysdlg::testing;
     let (_guard, _) = testing::gate();
     let ctx = eframe::egui::Context::default();
-    for (answer, analog) in [(Some(true), 7), (Some(false), 9), (None, 3)] {
+    for (answer, analog) in [(Some(ComplexAs::One), 7), (Some(ComplexAs::Two), 9), (None, 3)] {
         super::complex::COMPARED.with(|n| n.set(0));
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), "BINARY", 1999);
@@ -339,24 +340,30 @@ fn save_as_asks_about_them() {
         let done = std::rc::Rc::new(std::cell::Cell::new(None));
         let tx = testing::next();
         let seen = done.clone();
+        testing::PROPOSED.take();
         app.ask_save_as(0, move |_, _, ok| seen.set(Some(ok)));
-        tx.send(Some((to.clone(), Some(0)))).unwrap();
-        while app.sysdlg_busy() {
-            app.poll_sysdlg(&ctx);
-        }
-        assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::Complex));
-        assert!(done.get().is_none() && !to.exists());
-        // The channels are told once, not at every pass of the box.
+        assert!(app.setfile.window.as_ref().is_some_and(SaveWindow::has_vectors) && !app.sysdlg_busy());
+        // The channels are told once, not at every pass of the window.
         let compared = super::complex::COMPARED.with(|n| n.replace(0));
         assert_eq!(compared, app.docs[0].computed.len());
         for _ in 0..5 {
             let _ = ctx.run(Default::default(), |ctx| app.save_prompt_window(ctx));
         }
-        assert_eq!((super::complex::COMPARED.with(|n| n.get()), app.setfile.names[0].as_str()), (0, "Z, S"));
-        app.answer_complex(&ctx, answer);
+        assert_eq!(super::complex::COMPARED.with(|n| n.get()), 0);
+        if let Some(complex) = answer {
+            app.setfile.window.as_mut().unwrap().how.complex = complex;
+        }
+        app.answer_save_window(&ctx, answer.is_some());
+        assert_eq!(app.sysdlg_busy(), answer.is_some(), "the file dialog after it");
+        if answer.is_some() {
+            tx.send(Some((to.clone(), Some(0)))).unwrap();
+        }
+        while app.sysdlg_busy() {
+            app.poll_sysdlg(&ctx);
+        }
         assert_eq!(done.get(), Some(answer.is_some()));
         assert_eq!((to.exists(), app.docs[0].osc.analog.len(), app.docs[0].set.modified), (answer.is_some(), analog, answer.is_none()));
-        assert!(app.setfile.prompt.is_none());
+        assert!(app.setfile.prompt.is_none() && app.setfile.window.is_none());
     }
 }
 

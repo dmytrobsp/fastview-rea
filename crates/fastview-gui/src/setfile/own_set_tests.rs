@@ -142,7 +142,10 @@ fn the_box_offers_three_ways() {
         app.dispatch(Command::Save);
         frame(&mut app, None);
         frame(&mut app, Some(egui::Key::Enter));
-        assert!(!up(&app) && app.sysdlg_busy(), "Enter: Save As");
+        assert!(!up(&app) && app.setfile.window.is_some(), "Enter: Save As");
+        frame(&mut app, None);
+        frame(&mut app, Some(egui::Key::Enter));
+        assert!(app.setfile.window.is_none() && app.sysdlg_busy(), "Enter again: the file dialog");
         answer.send(None).unwrap();
         for _ in 0..2000 {
             app.poll_sysdlg(&ctx);
@@ -305,6 +308,7 @@ fn half_a_record_is_not_written_over() {
         let before = files(dir.path(), "own");
         let (_guard, answer) = crate::sysdlg::testing::gate();
         app.dispatch(Command::Save);
+        app.pass_save_window(None);
         assert!(app.sysdlg_busy(), "{gone}");
         answer.send(None).unwrap();
         for _ in 0..2000 {

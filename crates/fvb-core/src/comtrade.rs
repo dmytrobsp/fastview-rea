@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod cff;
 mod cfg;
+mod convert;
 mod dat;
 mod encoding;
 mod made;
@@ -19,7 +20,8 @@ mod startback;
 mod write;
 
 pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
-pub use cfg::read_int;
+pub use cfg::{read_int, DataFormat};
+pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
 pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};

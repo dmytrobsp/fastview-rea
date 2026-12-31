@@ -22,8 +22,10 @@ pub fn read_int(s: &str) -> i32 {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub(super) enum DataFormat {
+/// A data-file type.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DataFormat {
+    /// `ASCII`: rows of text.
     Ascii,
     /// `BINARY`: int16 values.
     Int16,
@@ -31,6 +33,13 @@ pub(super) enum DataFormat {
     Int32,
     /// `FLOAT32`: IEEE 754 single-precision values.
     Float32,
+}
+
+impl DataFormat {
+    /// Its name in the `.cfg`.
+    pub fn name(self) -> &'static str {
+        format_name(self)
+    }
 }
 
 /// The data-file type of a `.cfg`'s type line, in any letter case (blanks around it ignored).

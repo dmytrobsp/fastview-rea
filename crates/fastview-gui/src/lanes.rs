@@ -4563,6 +4563,9 @@ mod menu_tests {
                 let (tx, rx) = std::sync::mpsc::channel();
                 *crate::sysdlg::testing::ANSWER.lock().unwrap() = Some(rx);
                 h.app.dispatch(cmd.clone());
+                if h.app.setfile.window.is_some() {
+                    h.app.pass_save_window(None);
+                }
                 if !h.app.sysdlg_busy() {
                     failures.push(format!("{cmd:?}: no dialog is up"));
                     continue;

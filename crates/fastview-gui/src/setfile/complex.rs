@@ -328,6 +328,22 @@ fn groups_of(t: &SetTree) -> Vec<SetNode> {
     t.section("Oscillogram").and_then(|o| o.child(GROUPS)).map(|g| numbered(g, "").cloned().collect()).unwrap_or_default()
 }
 
+/// The formulas of the settings `t` that give the complex value of the channel at `at` in the file with the section keys `keys`.
+fn formulas_of<'a>(t: &'a mut SetTree, keys: &'a [String], at: usize) -> impl Iterator<Item = &'a mut SetNode> {
+    let groups = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS));
+    let nodes = groups.into_iter().flat_map(|g| g.children.values_mut()).flat_map(|g| g.children.iter_mut());
+    nodes.filter(move |(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(at)).map(|(_, n)| n)
+}
+
+/// The limit that a file before gave the channel ([`LIMIT`]).
+pub(super) fn limit_of(t: &mut SetTree, keys: &[String], at: usize) -> Option<f64> {
+    formulas_of(t, keys, at).find_map(|n| n.attrs.get(LIMIT)?.parse().ok())
+}
+
+pub(super) fn set_limit(t: &mut SetTree, keys: &[String], at: usize, limit: f64) {
+    formulas_of(t, keys, at).for_each(|n| n.set_str(LIMIT, &format!("{limit:?}")));
+}
+
 /// `node` (`Oscillogram`) gets one more group.
 pub(super) fn add_group(node: &mut SetNode, g: SetNode) {
     let groups = node.child_mut(GROUPS);
@@ -360,7 +376,9 @@ fn shown_flags(invert: bool, remove_dc: bool, adc: bool) -> i32 {
 /// Whether `values` are the samples of `c` but for the steps of a file of `format`. In a `merged` record the curve is what the
 /// merge put between its samples, not what the formula gives there: they agree at most of the times.
 fn fits(format: &str, c: &comtrade::AnalogChannel, values: &[f64], merged: bool) -> bool {
-    let step = if format.trim().eq_ignore_ascii_case("FLOAT32") { 0.0 } else { c.step().abs() };
+    // (A FLOAT32 file holds the whole numbers of a channel that comes from another one.)
+    let single = format.trim().eq_ignore_ascii_case("FLOAT32") && c.samples.iter().any(|v| (c.number(*v) - c.number(*v).round()).abs() > 1e-6);
+    let step = if single { 0.0 } else { c.step().abs() };
     let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
     let same = |(k, (&x, &v)): (usize, (&f64, &f64))| {
         c.is_missing(k) || !v.is_finite() || (x - v).abs() <= step + 1e-6 * x.abs() + near

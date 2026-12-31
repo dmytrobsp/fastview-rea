@@ -2,9 +2,9 @@
 
 use super::new_record_tests::again;
 use super::own_set_tests::{new_app, open};
-use super::{About, ComplexAs};
+use super::ComplexAs;
 use crate::app::{App, ChanKey, Doc, PaneId};
-use fvb_core::comtrade::AnalogChannel;
+use fvb_core::comtrade::{AnalogChannel, DataFormat, FileType};
 use num_complex::Complex64;
 use std::path::Path;
 
@@ -315,34 +315,47 @@ fn a_pasted_scale_of_whole_ohms_is_not_kept() {
     }
 }
 
-/// The box of Save As names the limit and the channels, each limit where they differ; it says nothing when nothing is cut, and
-/// it comes for an impedance without an angle too, to go on or not.
+/// What the window of a Save As starts with and says: the record's own type, or FLOAT32 when impedances do not fit into it.
 #[test]
-fn the_box_says_what_is_cut() {
-    let cut = |format: &str, rev: i32, stretches: &[Stretch], formulas: &[(&str, &str)], delete: bool| {
+fn the_window_says_what_is_cut() {
+    let shown = |format: &str, rev: i32, stretches: &[Stretch], formulas: &[(&str, &str)], delete: bool| {
         let dir = tempfile::tempdir().unwrap();
         let mut app = line(dir.path(), format, rev, stretches);
         app.append_computed(&formulas.iter().map(|(n, f)| (n.to_string(), f.to_string())).collect::<Vec<_>>()).unwrap();
         if delete {
             app.delete_channels(0, &[ChanKey::Analog(1)], false);
         }
-        let about = app.question_of_channels(0);
-        (about, app.setfile.cut)
+        app.ask_save_as(0, |_, _, _| {});
+        let first = app.setfile.window.as_ref().unwrap().how.file;
+        let notes = app.setfile.window.as_ref().unwrap().notes();
+        // The record's own type chosen.
+        app.setfile.window.as_mut().unwrap().how.file = app.docs[0].osc.file_type();
+        app.note_save_choice();
+        (first, notes, app.setfile.window.as_ref().unwrap().notes())
     };
     let of = |key: &str, args: &[(&str, &str)]| crate::i18n::tr_args(key, &args.iter().map(|(k, v)| (*k, (*v).into())).collect::<Vec<_>>());
+    let float = FileType { rev: 2013, data: DataFormat::Float32 };
+    let own = |rev, data| FileType { rev, data };
     let s = switched_off();
     let (z, half) = (("Z", "Mod:(U/I)[Ohm]"), ("Zk", "Mod:(U/I/2)[kOhm]"));
-    let one = |marks: &str| of("prompt-ohms-cut", &[("limit", "300"), ("names", "Z"), ("marks", marks)]);
-    assert_eq!(cut("BINARY", 1999, &s, &[z], false), (Some(About::Complex), one("yes")));
-    assert_eq!(cut("ASCII", 1991, &s, &[z], false), (Some(About::Complex), one("no")));
-    assert_eq!(cut("BINARY", 1999, &s, &[z], true), (Some(About::Complex), one("yes")), "its source deleted");
-    assert_eq!(cut("BINARY32", 1999, &s, &[z], false), (Some(About::Complex), String::new()));
-    assert_eq!(cut("BINARY", 1999, &s[..2], &[z], false), (Some(About::Complex), String::new()));
-    let (about, text) = cut("BINARY", 1999, &s, &[z, half], false);
-    let limits = [("Z", "300"), ("Zk", "150 000")].map(|(n, l)| of("prompt-ohms-limit", &[("name", n), ("limit", l)])).join(", ");
-    assert_eq!((about, text), (Some(About::Complex), of("prompt-ohms-cut-each", &[("limits", limits.as_str()), ("marks", "yes")])));
+    let one = |format: &str, marks: &str| of("save-note-ohms", &[("limit", "300"), ("names", "Z"), ("marks", marks), ("format", format)]);
+    let (first, notes, cut) = shown("BINARY", 1999, &s, &[z], false);
+    assert_eq!((first, cut), (float, vec![one("BINARY", "yes")]));
+    assert_eq!(notes, [of("save-note-beforehand", &[("format", "BINARY")]), crate::i18n::tr("save-note-newer")]);
+    assert_eq!(shown("ASCII", 1991, &s, &[z], false).2, [one("ASCII", "no")]);
+    let lost = shown("BINARY", 1999, &s, &[z], true).2;
+    assert_eq!(lost, [one("BINARY", "yes"), of("save-note-lost", &[("names", "Z")])], "its source deleted");
+    for (format, rev, data, s) in [("BINARY32", 2013, DataFormat::Int32, &s[..]), ("BINARY", 1999, DataFormat::Int16, &s[..2])] {
+        assert_eq!(shown(format, rev, s, &[z], false), (own(rev, data), vec![], vec![]));
+    }
+    let limits = [("Z", "300"), ("Zk", "150 000")].map(|(n, l)| of("save-note-ohms-limit", &[("name", n), ("limit", l)])).join(", ");
+    assert_eq!(shown("BINARY", 1999, &s, &[z, half], false).2, [of("save-note-ohms-each", &[("limits", limits.as_str()), ("marks", "yes"), ("format", "BINARY")])]);
     // No angle: the curve of two effective values.
     let rms = ("Zr", "rms:(U)/rms:(I)[Ohm]");
-    assert_eq!(cut("BINARY", 1999, &s, &[rms], false).0, Some(About::Ohms));
-    assert_eq!(cut("BINARY", 1999, &s[..2], &[rms], false).0, None);
+    assert_eq!(shown("BINARY", 1999, &s, &[rms], false).0, float);
+    assert_eq!(shown("BINARY", 1999, &s[..2], &[rms], false).0, own(1999, DataFormat::Int16));
+    // A load that has to go is told of as what it is.
+    let high = [(Some(Complex64::from_polar(5000.0, 0.3)), 200.0, 10), (ohms(FAULT.0, FAULT.1), 20.0, 5), (None, 81.6, 15)];
+    let cut = shown("BINARY", 1999, &high, &[z], false).2;
+    assert_eq!(cut, [format!("{} {}", one("BINARY", "yes"), of("save-note-ohms-lasting", &[("ohms", "5 000")]))]);
 }

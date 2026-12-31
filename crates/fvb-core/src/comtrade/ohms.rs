@@ -104,11 +104,13 @@ where
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
 /// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
 /// limit there is no data: no number, or the limit where the revision has no missing samples.
-pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize) -> (Vec<f64>, Option<OhmLimit>) {
+///
+/// `was`: the limit it has from a file before, where it has no values already.
+pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize, was: Option<f64>) -> (Vec<f64>, Option<OhmLimit>) {
     let mut out = values.to_vec();
     let levels: Vec<f64> = z.map_or_else(|| values.iter().map(|v| (v * k).abs()).collect(), |z| z.iter().map(|z| (z * k).norm()).collect());
     let peak = largest(values.iter().map(|v| (v * k).abs()).chain(levels.iter().copied()));
-    let limit = ohm_limit(osc, &levels, peak, z.is_some(), period);
+    let limit = ohm_limit(osc, &levels, peak, z.is_some(), period).or(was.map(|ohms| OhmLimit { ohms, lasting: None }));
     if let Some(OhmLimit { ohms: l, .. }) = limit {
         let marks = Rules::of(osc.rev_year).missing;
         for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {

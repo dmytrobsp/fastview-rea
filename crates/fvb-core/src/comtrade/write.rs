@@ -124,6 +124,26 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
     ch.samples.iter().enumerate().map(one).collect()
 }
 
+/// How a file of `osc` with the data's `kind` says its times: whether the rate sections do, and the multiplier its stamps are
+/// divided by (see [`write_rows`]).
+pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
+    let (rules, rev, n) = (Rules::of(osc.rev_year), !osc.rev_text.is_empty(), osc.sample_count());
+    let by_sections = !rules.time
+        || (!osc.rate_segs.is_empty()
+            && osc.rate_segs.iter().all(|&(rate, _)| rate > 0.0)
+            && rate_times(&osc.rate_segs, n).iter().zip(&osc.time).all(|(a, b)| (a - b).abs() <= 1.000_001e-6));
+    let per_s = osc.stamp_per_second();
+    let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
+    if rev && rules.time && kind != DataFormat::Ascii && mult > 0.0 {
+        let last = osc.time.iter().fold(0.0f64, |m, &t| m.max(round_fv(t * per_s)));
+        let factor = (last / mult / f64::from(u32::MAX - 1)).ceil();
+        if factor > 1.0 {
+            mult *= factor;
+        }
+    }
+    (by_sections, mult)
+}
+
 /// The writer with the data's kind chosen.
 pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -> (Vec<u8>, Vec<u8>) {
     let rules = Rules::of(osc.rev_year);
@@ -178,10 +198,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     // they are written only when they give the record's own times (to 1 µs);
     // otherwise (a merged grid, stamps only) `0` / `0,n` and the time stamps
     // carry the time axis.
-    let by_sections = !rules.time
-        || (!osc.rate_segs.is_empty()
-            && osc.rate_segs.iter().all(|&(rate, _)| rate > 0.0)
-            && rate_times(&osc.rate_segs, n).iter().zip(&osc.time).all(|(a, b)| (a - b).abs() <= 1.000_001e-6));
+    let (by_sections, mult) = time_lines(osc, kind);
     if by_sections {
         cfg.push_str(&format!("{}\r\n", osc.rate_segs.len()));
         for (rate, end) in &osc.rate_segs {
@@ -197,14 +214,6 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     // (stamps × 0 would put every sample at 0). Binary stamps past 32 bits
     // raise the multiplier by a whole factor, so the last one fits.
     let per_s = osc.stamp_per_second();
-    let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
-    if rev && rules.time && kind != DataFormat::Ascii && mult > 0.0 {
-        let last = osc.time.iter().fold(0.0f64, |m, &t| m.max(round_fv(t * per_s)));
-        let factor = (last / mult / f64::from(u32::MAX - 1)).ceil();
-        if factor > 1.0 {
-            mult *= factor;
-        }
-    }
     let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     let st = &osc.stamps;
     cfg.push_str(&format!("{},{}\r\n{},{}\r\n", st.start_date, st.start_time, st.trigger_date, st.trigger_time));

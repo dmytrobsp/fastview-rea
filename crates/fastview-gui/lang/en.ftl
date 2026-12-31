@@ -1320,41 +1320,49 @@ error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
 
-# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
-prompt-complex-channels =
-    The channels { $names } have an angle besides their curve, which a COMTRADE file does not hold.
-    “One channel”: the file has the curve, the parameter set (.set) has the formula.
-    Without it, and in other programs, the circle and vector diagrams do not show them right.
-    “Two channels”: the file has two parts (R and X, P and Q or Re and Im).
-    The curve of the channel itself is not in it, nor the levels and limits set on it.
-
-# Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
-prompt-complex-lost =
-    There is no formula any more for { $names }: channels they were computed from have been deleted.
-    With “One channel” the angle of these is lost.
-
-# Save As, below prompt-complex-channels or alone (btn-ok, btn-cancel): impedances whose largest values the file cannot hold beside the others. $limit: a number of ohms, $names: the channels, by commas. $marks: yes, the file marks missing samples; no, it cannot (revision 1991) and has the limit there.
-prompt-ohms-cut =
-    { $marks ->
-        [no] In a file of this format impedances over { $limit } Ω ({ $names })
-             are written as { $limit } Ω: there is practically no current there.
-       *[yes] In a file of this format impedances over { $limit } Ω ({ $names })
-              are written as “no data”: there is practically no current there.
-    }
-
-# The same for channels with different limits. $limits: prompt-ohms-limit of each, by commas.
-prompt-ohms-cut-each =
-    { $marks ->
-        [no] In a file of this format impedances that are too large are written as the largest
-             it holds: there is practically no current there. The limits: { $limits }.
-       *[yes] In a file of this format impedances that are too large are written
-              as “no data”: there is practically no current there. The limits: { $limits }.
-    }
-prompt-ohms-limit = { $name } — { $limit } Ω
-
-# The buttons of prompt-complex-channels.
+# The window of Save As, before the file dialog. The rows of choices: save-standard (1991, 1999, 2013), save-data (ASCII, BINARY, BINARY32, FLOAT32), save-files (save-files-two, save-files-one), save-vectors (btn-one-channel, btn-two-channels).
+save-window-title = Save as a new oscillogram
+save-standard = Standard
+save-data = Data format
+save-files = Files
+save-files-two = .cfg + .dat
+save-files-one = one .cff file
+save-vectors = Vector channels
 btn-one-channel = One channel
 btn-two-channels = Two channels
+btn-next = Next…
+
+# The tips of a choice that is off.
+save-tip-2013 = Only in the 2013 standard
+save-tip-times = Such a file cannot give the times of this record's samples
+
+# Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+save-one-channel-is = { $names }: the file has the curve, and the formula in the parameter set (.set) gives the angle. Without it, and in other programs, the circle and vector diagrams are not right.
+save-two-channels-are = { $names }: the file has two parts, R and X, P and Q or Re and Im. The curve of the channel itself is not in it, nor the levels and limits set on it.
+
+# What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
+save-note-ohms =
+    { $marks ->
+        [no] Impedances over { $limit } Ω ({ $names }) are written as { $limit } Ω: { $format } has no room for them beside the smaller ones.
+       *[yes] Impedances over { $limit } Ω ({ $names }) are written as “no data”: { $format } has no room for them beside the smaller ones.
+    }
+# The same for channels with different limits. $limits: save-note-ohms-limit of each, by commas.
+save-note-ohms-each =
+    { $marks ->
+        [no] The largest impedances are written as the limit of the channel: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
+       *[yes] The largest impedances are written as “no data”: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
+    }
+save-note-ohms-limit = { $name } — { $limit } Ω
+save-note-ohms-lasting = Among them is a lasting value of about { $ohms } Ω.
+save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the largest impedances beside the smaller ones.
+# $count: channels; $part: percent of a channel's range.
+save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
+save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
+save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
+save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
+save-note-zone = Only the 2013 standard has the time zone: it is not in the file.
+save-note-newer = Older programs may not open such a file.
+save-note-lost = There is no formula any more for { $names }: channels they were computed from have been deleted. With “One channel” their angle is lost.
 
 # A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =

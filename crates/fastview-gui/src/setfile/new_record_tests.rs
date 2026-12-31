@@ -390,6 +390,7 @@ fn a_new_name_is_proposed_for_another_record() {
         change(&mut app);
         let tx = testing::next();
         app.save_active_as();
+        app.pass_save_window(None);
         assert_eq!(testing::PROPOSED.take().unwrap().1, want);
         tx.send(None).unwrap();
         while app.sysdlg_busy() {
@@ -490,6 +491,7 @@ fn the_originals_settings_are_not_replaced_unasked() {
     let before = std::fs::read(dir.path().join("rec.set")).unwrap();
     let (_guard, tx) = testing::gate();
     app.save_active_as();
+    app.pass_save_window(Some(true));
     tx.send(Some((dir.path().join("rec.cff"), Some(1)))).unwrap();
     let ask = testing::next();
     testing::PROPOSED.take();
@@ -524,6 +526,7 @@ fn an_older_file_of_the_other_type_does_not_take_the_settings() {
         std::fs::write(dir.path().join("rec.cff"), "older").unwrap();
         let (_guard, tx) = testing::gate();
         app.save_active_as();
+        app.pass_save_window(Some(true));
         tx.send(Some((dir.path().join(typed), Some(1)))).unwrap();
         // No answer waits for a question: «Ні», and the dialog after it is cancelled.
         answered(&mut app, "the dialogs did not end", |app| !app.sysdlg_busy());

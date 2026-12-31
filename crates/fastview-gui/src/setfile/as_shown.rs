@@ -68,22 +68,52 @@ pub(super) struct Shown {
     was: Vec<Was>,
     /// The samples that a merge has added to the record's own.
     added: Vec<bool>,
+    /// The record with the header of its file, without its analog channels.
+    record: fvb_core::Oscillogram,
+    /// Its start and trigger as seconds.
+    moments: [Option<f64>; 2],
+}
+
+/// Whether a file of `d`'s type can have every number of the channel `c`, told apart from the program's own answer.
+fn holds(d: &Doc, c: &AnalogChannel) -> bool {
+    use fvb_core::comtrade::DataFormat as F;
+    let t = d.osc.file_type();
+    let numbers = || c.samples.iter().enumerate().filter(|(k, _)| !c.is_missing(*k)).map(|(_, v)| c.number(*v));
+    let whole = |x: f64| (x - x.round()).abs() < 1e-7;
+    let most = match t.data {
+        F::Float32 => return true,
+        F::Ascii if t.rev == 2013 || c.decimals => return !numbers().any(|x| t.rev > 1991 && x.round() == 99_999.0 && whole(x)),
+        F::Ascii => f64::INFINITY,
+        F::Int16 => 32_767.0,
+        F::Int32 => 2_147_483_647.0,
+    };
+    let least = if t.rev > 1991 { -most } else { -most - 1.0 };
+    c.step() == 0.0 || numbers().all(|x| whole(x) && (least..=most).contains(&x.round()) && !(t.data == F::Ascii && t.rev > 1991 && x.round() == 99_999.0))
 }
 
 impl Shown {
-    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs) -> Shown {
+    /// `converted`: `d` has the header of another file type than the record had, `new` is made for it.
+    pub fn of(d: &Doc, new: &NewRecord, complex: ComplexAs, converted: bool) -> Shown {
+        let marks = d.osc.file_type().rev > 1991;
         let whole = |c: &AnalogChannel| c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
-        let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| Was {
-                name: c.id.clone(),
-                computed: false,
-                at,
-                values: whole(c),
-                scale: (!d.rec_diff.resampled && !d.chans[at].foreign).then(|| (c.a, c.b, c.raw_unit.clone())),
-                ohms: (d.chans[at].foreign && c.unit == "Ohm").then(|| {
-                    let values: Vec<f64> = whole(c);
-                    let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, None, 1.0, d.period_of(at)).1;
-                    Ohms { levels: values.iter().map(|v| v.abs()).collect(), limit: limit.map_or(f64::INFINITY, |l| l.ohms), part: false, foreign: true, period: d.period_of(at) }
-                }),
+        let mut was: Vec<Was> = d.osc.analog.iter().enumerate().map(|(at, c)| {
+                let ohm = c.unit == "Ohm" && !c.per_second;
+                let unmarked = !marks && c.missing.contains(&true);
+                let kept = if converted { holds(d, c) && !(ohm && unmarked) } else { !d.rec_diff.resampled && !d.chans[at].foreign };
+                Was {
+                    name: c.id.clone(),
+                    computed: false,
+                    at,
+                    // (Without a mark a sample that is missing is the one before it.)
+                    values: if unmarked && !ohm { c.samples.clone() } else { whole(c) },
+                    scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
+                    ohms: (ohm && (d.chans[at].foreign || converted && !kept)).then(|| {
+                        let values: Vec<f64> = whole(c);
+                        let limit = fvb_core::comtrade::ohm_curve(&d.osc, &values, c.known_phasors(), 1.0, d.period_of(at), None).1;
+                        let levels = c.known_phasors().map_or_else(|| values.iter().map(|v| v.abs()).collect(), |z| z.iter().map(|z| z.norm()).collect());
+                        Ohms { levels, limit: limit.map_or(f64::INFINITY, |l| l.ohms), part: false, foreign: true, period: d.period_of(at) }
+                    }),
+                }
             })
             .collect();
         let complex_ones = d.complex_formulas();
@@ -110,7 +140,9 @@ impl Shown {
         // What a channel lacks at the end is missing.
         was.iter_mut().for_each(|w| w.values.resize(d.osc.time.len(), f64::NAN));
         let own = |t: f64| d.own_grid.as_ref().is_none_or(|g| g.time.iter().any(|x| (x + g.shift - t).abs() < 1e-9));
-        Shown { was, added: d.osc.time.iter().map(|&t| !own(t)).collect() }
+        let mut record = d.osc.clone();
+        record.analog.clear();
+        Shown { was, added: d.osc.time.iter().map(|&t| !own(t)).collect(), record, moments: moments(d) }
     }
 
     /// They are the channels of `tab` and of the file `target` within half a step of the file; a channel that no merge has
@@ -121,6 +153,7 @@ impl Shown {
         let file = crate::app::open_file(target, tab.read_enc, None).unwrap_or_else(|e| panic!("{e}"));
         let float = file.osc.format.trim().eq_ignore_ascii_case("FLOAT32");
         for (what, d) in [("the tab", tab), ("the file", &*file)] {
+            self.check_record(d, what);
             for w in &self.was {
                 let c = &d.osc.analog[w.at];
                 assert_eq!(c.samples.len(), w.values.len(), "{} in {what}", w.name);
@@ -128,7 +161,7 @@ impl Shown {
                     assert_eq!(&(c.a, c.b, c.raw_unit.clone()), scale, "{} in {what}", w.name);
                 }
                 let marks = d.osc.rev_year >= 1999;
-                if let Some(s) = w.ohms.as_ref().filter(|_| !float && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
+                if let Some(s) = w.ohms.as_ref().filter(|_| !float && !c.decimals && !d.osc.format.eq_ignore_ascii_case("BINARY32")).and_then(Ohms::smallest) {
                     assert!(c.step() <= (0.11 * s).max(0.05) || !c.samples.iter().any(|x| *x != c.samples[0]), "{} in {what}: a step is {} for {s}", w.name, c.step());
                 }
                 let needed = w.ohms.as_ref().map(Ohms::needed).unwrap_or_default();
@@ -152,6 +185,10 @@ impl Shown {
                         assert!(missing || x == 0.0, "{} in {what} at {k}: {x} for none", w.name);
                         continue;
                     }
+                    // (A FLOAT32 file has the nearest of its numbers.)
+                    if float && !missing && (x - v).abs() <= 6.1e-8 * (c.number(v) * c.step()).abs() + 1e-12 * v.abs() {
+                        continue;
+                    }
                     if w.scale.is_some() {
                         if self.added[k] && v == 0.0 && is_nearest(&d.osc.format, c, x) {
                             continue;
@@ -166,6 +203,35 @@ impl Shown {
                 }
             }
         }
+    }
+}
+
+/// The start and the trigger of the record as seconds.
+fn moments(d: &Doc) -> [Option<f64>; 2] {
+    let (s, rev) = (&d.osc.stamps, d.osc.rev_year);
+    [(&s.start_date, &s.start_time), (&s.trigger_date, &s.trigger_time)].map(|(date, time)| fvb_core::comtrade::stamp_seconds(date, time, rev))
+}
+
+impl Shown {
+    /// What is no analog channel: the file type, the times, the discrete channels, the texts and the moments of the record.
+    fn check_record(&self, d: &Doc, what: &str) {
+        let (was, now) = (&self.record, &d.osc);
+        assert_eq!(now.file_type(), was.file_type(), "{what}");
+        assert_eq!((&now.station, &now.device), (&was.station, &was.device), "{what}");
+        assert_eq!(now.digital.len(), was.digital.len(), "{what}");
+        for (a, b) in now.digital.iter().zip(&was.digital) {
+            assert!((&a.id, a.normal) == (&b.id, b.normal) && a.samples == b.samples, "{what}: {}", b.id);
+        }
+        assert_eq!(now.time.len(), was.time.len(), "{what}");
+        let step = was.time.windows(2).map(|w| w[1] - w[0]).filter(|s| *s > 0.0).fold(f64::INFINITY, f64::min);
+        for (k, (a, b)) in now.time.iter().zip(&was.time).enumerate() {
+            assert!((a - b).abs() <= 1.001e-6f64.max(step / 100.0), "{what}: sample {k} is at {a}, not at {b}");
+        }
+        for (a, b) in moments(d).into_iter().zip(self.moments) {
+            assert!(a == b || a.zip(b).is_some_and(|(a, b)| (a - b).abs() < 1.5e-6), "{what}: {a:?} for {b:?}");
+        }
+        let period = |o: &fvb_core::Oscillogram| o.samples_per_cycle();
+        assert_eq!(period(now), period(was), "{what}: samples in a period");
     }
 }
 
