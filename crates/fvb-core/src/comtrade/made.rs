@@ -63,7 +63,7 @@ pub fn made_channel(osc: &Oscillogram, name: &str, unit: &str, values: &[f64]) -
 
 /// The part of a data-file type's range that a made channel fills. The rest is for a later merge at a higher rate: it works
 /// out values between the samples, and at the crests these are larger than any sample.
-const ROOM: f64 = 0.9;
+pub(super) const ROOM: f64 = 0.9;
 
 /// The scale and the offset for values from `lo` to `hi` in a data file of `kind`.
 fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {

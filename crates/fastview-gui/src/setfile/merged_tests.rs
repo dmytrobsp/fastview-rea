@@ -135,6 +135,7 @@ fn box_is_up(app: &App) -> bool {
 fn to_save_as(app: &mut App, ctx: &egui::Context) {
     assert!(box_is_up(app) && !app.sysdlg_busy(), "the box about the channels the file does not have");
     app.answer_unlike_file(ctx, Some(true));
+    app.pass_save_window(None);
 }
 
 /// «Зберегти», and «Зберегти як…» in the box.
@@ -373,6 +374,7 @@ fn the_originals_name_picked_is_written() {
             }
             let (_guard, tx) = testing::gate();
             app.dispatch(Command::SaveAs);
+            app.pass_save_window(Some(kind == "cff"));
             answer(&mut app, &ctx, &tx, Some((rec.clone(), Some(usize::from(kind == "cff")))));
             assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{kind}");
             assert_eq!(app.active_doc().unwrap().path.as_ref(), Some(&rec), "{kind}");
@@ -497,6 +499,7 @@ fn a_record_opened_by_its_dat_keeps_its_original() {
         if let Some(first) = first {
             // The record's own `.cfg` taken in the dialog.
             app.dispatch(Command::SaveAs);
+            app.pass_save_window(None);
             answer(&mut app, &ctx, &tx, Some((dir.path().join(first), Some(0))));
             assert!(app.dlg.alert().is_none() && app.docs[0].path == Some(dir.path().join(first)), "{by} {first}: the document's file now");
             assert_eq!(channels(&dir.path().join("rec.cfg")).len(), own_count());
@@ -570,6 +573,7 @@ fn an_unchanged_record_is_not_written_again_in_another_case() {
         open(&mut app, &dir.path().join(by));
         let (_guard, tx) = testing::gate();
         app.dispatch(Command::SaveAs);
+        app.pass_save_window(None);
         let folder = testing::PROPOSED.take().unwrap().0.unwrap();
         answer(&mut app, &ctx, &tx, Some((Path::new(&folder).join("rec.cfg"), Some(0))));
         assert!(app.dlg.alert().is_none() && !is_modified(&mut app), "{by}: saved");
@@ -633,6 +637,7 @@ fn asks_about_companions(app: &mut App, target: PathBuf) -> bool {
     let (_guard, tx) = testing::gate();
     app.dispatch(Command::SaveAs);
     let chosen = usize::from(target.extension().unwrap() == "cff");
+    app.pass_save_window(Some(chosen == 1));
     // The question and the dialog after it find no answer waiting: «Ні», then a cancel.
     answer(app, &ctx, &tx, Some((target.clone(), Some(chosen))));
     !target.exists()

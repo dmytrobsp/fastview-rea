@@ -47,6 +47,7 @@ fn a_paste_saved_by_way_of_the_box_is_in_the_new_record() {
     app.dispatch(Command::Save);
     assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::UnlikeFile));
     app.answer_unlike_file(&ctx, Some(true));
+    app.pass_save_window(None);
     let (dir_asked, name, _) = testing::PROPOSED.take().unwrap();
     assert_eq!(name, "own_new.cfg");
     let to = Path::new(&dir_asked.unwrap()).join(name);

@@ -1318,22 +1318,57 @@ error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
 
-# Save As: computed channels with a complex value (an impedance). $names: some of them, by commas. The buttons: btn-one-channel, btn-two-channels, btn-cancel. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
-prompt-complex-channels =
-    Канали { $names } мають не лише криву, а й кут, якого файл COMTRADE не містить.
-    «Один канал»: у файлі буде крива, а формула — у наборі параметрів (.set).
-    Без нього та в інших програмах кругова й векторна діаграми їх правильно не покажуть.
-    «Два канали»: у файлі будуть дві складові (R і X, P і Q або Re та Im).
-    Кривої самого каналу в ньому не буде, а з нею рівнів і меж, заданих на ній.
-
-# Below prompt-complex-channels, for those of its channels whose formula is gone ($names, by commas).
-prompt-complex-lost =
-    Для { $names } формули вже немає: канали, з яких їх обчислено, видалено.
-    Якщо вибрати «Один канал», кут цих каналів буде втрачено.
-
-# The buttons of prompt-complex-channels.
+# The window of Save As, before the file dialog. The rows of choices: save-standard (1991, 1999, 2013), save-data (ASCII, BINARY, BINARY32, FLOAT32), save-files (save-files-two, save-files-one), save-vectors (btn-one-channel, btn-two-channels).
+save-window-title = Зберегти як нову осцилограму
+save-standard = Стандарт
+save-data = Формат даних
+save-files = Файли
+save-files-two = .cfg + .dat
+save-files-one = один файл .cff
+save-vectors = Векторні канали
 btn-one-channel = Один канал
 btn-two-channels = Два канали
+btn-next = Далі…
+
+# The tips of a choice that is off.
+save-tip-2013 = Є лише в стандарті 2013
+save-tip-times = Такий файл не може передати час відліків цієї осцилограми
+
+# Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+save-one-channel-is = { $names }: у файлі буде крива, а кут даватиме формула з набору параметрів (.set). Без нього та в інших програмах кругова й векторна діаграми правильними не будуть.
+save-two-channels-are = { $names }: у файлі будуть дві складові — R і X, P і Q або Re та Im. Кривої самого каналу та заданих на ній рівнів і меж у файлі не буде.
+
+# What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
+save-note-ohms =
+    { $marks ->
+        [no] Опори понад { $limit } Ом ({ $names }) буде записано як { $limit } Ом: у { $format } вони не вміщуються поруч із меншими.
+       *[yes] Опори понад { $limit } Ом ({ $names }) буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими.
+    }
+# The same for channels with different limits. $limits: save-note-ohms-limit of each, by commas.
+save-note-ohms-each =
+    { $marks ->
+        [no] Найбільші опори буде записано як межу для каналу: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
+       *[yes] Найбільші опори буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
+    }
+save-note-ohms-limit = { $name } — { $limit } Ом
+# $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
+save-note-ohms-stand =
+    { $marks ->
+        [no] Стандарт 1991 не позначає пропущених даних: на їх місці будуть великі опори ({ $limits }).
+       *[yes] Опори, які досі стояли замість пропущених даних ({ $limits }), буде записано як «немає даних».
+    }
+save-note-ohms-lasting = Серед них і тривале значення близько { $ohms } Ом.
+save-note-beforehand = FLOAT32 вибрано тому, що у { $format } найбільші опори не вмістяться поруч із меншими.
+# $count: channels; $part: percent of a channel's range.
+save-note-rounded = Буде округлено каналів: { $count }. Похибка — до { $part } % розмаху каналу.
+save-note-digits = Буде округлено каналів: { $count }. FLOAT32 має 7 значущих цифр.
+save-note-counts = Канали у відліках АЦП ({ $names }) матимуть інші відліки: у файлі в них буде нова шкала.
+save-note-no-angle = Кут каналів { $names } не збережеться: струми й напруги, з яких їх обчислено, у цьому форматі округлюються надто сильно.
+save-note-missing = Стандарт 1991 не позначає пропущених даних: на їх місці буде попереднє значення.
+save-note-ratios = Стандарт 1991 не має коефіцієнтів трансформації: їх у файлі не буде.
+save-note-zone = Часовий пояс є лише в стандарті 2013: у файлі його не буде.
+save-note-newer = Старіші програми можуть не відкрити такий файл.
+save-note-lost = Для { $names } формули вже немає: канали, з яких їх обчислено, видалено. З «Один канал» їхній кут буде втрачено.
 
 # A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
 prompt-unlike-file =

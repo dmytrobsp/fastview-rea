@@ -75,9 +75,12 @@ fn raw_form_without_local_code() {
     assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1991, "", "", true, &tr), "02/01/2024, 10:20:30.5");
     // From 1999 the first field is the day (IEEE C37.111-1999): 1 February.
     assert_eq!(format_stamp("01/02/2024", "10:20:30.5", 1999, "", "", true, &tr), "01/02/2024, 10:20:30.5");
-    // A "month" over 12 swaps; a two-digit year gets +2000.
+    // A "month" over 12 swaps; a two-digit year is one of 1970 to 2069.
     assert_eq!(raw_stamp("25/12/24", "t", 1991), "25/12/2024, t");
     assert_eq!(raw_stamp("12/25/24", "t", 1999), "25/12/2024, t");
+    for (year, full) in [("98", "1998"), ("70", "1970"), ("99", "1999"), ("69", "2069"), ("00", "2000"), ("1998", "1998")] {
+        assert_eq!(raw_stamp(&format!("12/25/{year}"), "t", 1991), format!("25/12/{full}, t"));
+    }
     // Unparsable date → empty date part.
     assert_eq!(raw_stamp("x", "t", 1999), ", t");
 }

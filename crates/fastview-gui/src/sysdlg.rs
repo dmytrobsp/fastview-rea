@@ -432,6 +432,7 @@ mod tests {
             app.request_close(i);
             assert!(app.setfile.prompt.is_some());
             app.answer_save_prompt(&ctx, Some(true));
+            app.pass_save_window(None);
             assert!(app.sysdlg_busy(), "the Save As dialog is up");
             assert_eq!(app.docs.len(), before, "still open while the dialog is up");
             answer.send(save.then(|| (dir.join("saved.cfg"), Some(0)))).unwrap();
@@ -470,6 +471,7 @@ mod tests {
         frame(&mut app);
         assert!(app.setfile.prompt.is_some(), "b asks first");
         app.answer_save_prompt(&ctx, Some(true));
+        app.pass_save_window(None);
         assert!(app.sysdlg_busy());
         frame(&mut app);
         frame(&mut app);

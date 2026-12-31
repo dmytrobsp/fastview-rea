@@ -10,17 +10,21 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod cff;
 mod cfg;
+mod convert;
 mod dat;
 mod encoding;
 mod made;
+mod ohms;
 mod size;
 mod startback;
 mod write;
 
 pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
-pub use cfg::read_int;
+pub use cfg::{read_int, DataFormat};
+pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};
+pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{as_written, fmt_exact, write};
 use cfg::{parse_cfg, RateSection};
@@ -775,8 +779,8 @@ fn wtoi(s: &str) -> i64 {
 
 /// A date field as the revision orders it ([`Rules::day_first`]): dd/mm/yyyy
 /// from revision 1999, mm/dd/yy in 1991; a "month" above 12 swaps the two; a
-/// year below 100 gets +2000. Returns (year, month, day).
-fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
+/// year of two digits is one of 1970 to 2069 ([`full_year`]). Returns (year, month, day).
+pub fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
     let v = scan_ints(date, &['/', '/']);
     if v.len() != 3 {
         return None;
@@ -788,8 +792,25 @@ fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
     if month > 12 {
         std::mem::swap(&mut month, &mut day);
     }
-    let year = if v[2] < 100 { v[2] + 2000 } else { v[2] };
-    Some((year, month, day))
+    Some((full_year(v[2]), month, day))
+}
+
+/// The years that two digits of a date say: 70 to 99 are 1970 to 1999, 00 to 69 are 2000 to 2069 (a record is not of a time
+/// before the digital recorders, and revision 1991 has no more digits).
+const TWO_DIGITS: std::ops::Range<i64> = 1970..2070;
+
+/// The year a date's field `y` means ([`TWO_DIGITS`]).
+fn full_year(y: i64) -> i64 {
+    match y {
+        0..70 => y + 2000,
+        70..100 => y + 1900,
+        _ => y,
+    }
+}
+
+/// The year `y` as a date has it: with two digits where these are read as that year and `short` asks for them.
+fn year_text(y: i64, short: bool) -> String {
+    if short && TWO_DIGITS.contains(&y) { format!("{:02}", y % 100) } else { format!("{y:04}") }
 }
 
 /// Days from 1970-01-01 of a proleptic Gregorian date (month/day may be out
@@ -952,7 +973,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 
 /// A record time stamp as the parameters bar shows it.
 ///
-/// Without a COMTRADE 2013 `time_code` or `local_code` (trimmed) the raw form
+/// Without a COMTRADE 2013 `time_code` or `local_code` (both empty or `x`) the raw form
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction's digits as
 /// written + « (UTC)» or the local-time mark in the interface language
@@ -962,7 +983,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 /// offset (an unknown local code leaves the stamps' own zone).
 pub fn format_stamp(date: &str, time: &str, rev_year: i32, time_code: &str, local_code: &str, utc: bool, tr: crate::Tr) -> String {
     let code = local_code.trim();
-    if code.is_empty() && time_code.trim().is_empty() {
+    if [code, time_code.trim()].iter().all(|c| c.is_empty() || c.eq_ignore_ascii_case("x")) {
         return raw_stamp(date, time, rev_year);
     }
     let Some((y, mo, d)) = stamp_date(date, rev_year) else {

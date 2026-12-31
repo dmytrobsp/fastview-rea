@@ -117,7 +117,7 @@ thousands of tiny squares on a 96-dpi grid. A thread-local switch `scene::vector
 | Painter | Screen and raster target (unchanged) | Vector mode |
 |---|---|---|
 | `lanes.rs` series polyline (`g::aliased_runs` mesh, ~l.1068) | aliased runs | one `PathShape` line per run of `polyline_runs` (its #170 / #243 rules kept: runs broken at non-finite samples, or carried through them on the baseline), stroke 1 pt; decimated to first / min / max / last per device column (`1 / ctx.pixels_per_point()` pt) when a lane has more than 2 samples per column |
-| `lanes.rs` `sample_mark` | 4×4 pixel ring | `CircleShape` radius 1.5 pt, white fill, 1 pt stroke |
+| `lanes.rs` `sample_mark` | 4×4 pixel ring; since #625 a solid 3×3 dot | `CircleShape` radius 1.5 pt, white fill, 1 pt stroke; since #625 filled in the curve's colour, no stroke |
 | `diagram_ui.rs` `paint_region` (scanline runs: translucent even-odd fill + `FrameRgn` edge) | runs | an extension polygon (below) for the fill; the rings as closed 1 px polylines for the frame |
 | `diagram_ui.rs` `gdi_pixels` / `gdi_dots` / `circle_pixels` / `line_pixels` (s = 1 look only) | pixels | the circle / line as a stroke, dotted as a dash 3 on / 3 off (device px) |
 | `lanes::gradient`, the frequency bars' GradientFill | 4-vertex mesh | unchanged: the walker recognises a two-colour axis-aligned quad (§2.3) |

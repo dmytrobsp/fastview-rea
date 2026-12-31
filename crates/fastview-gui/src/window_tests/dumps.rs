@@ -285,15 +285,31 @@ fn window_dump() {
         app.paste_channels_for_merge();
         app.dispatch(app::Command::Save);
     }
-    // `FV_WINDOW_STATE=complexchannels`: the question of Save As about channels with a complex value (#574).
+    // `FV_WINDOW_STATE=complexchannels`: the window of a Save As, with vector channels (#574, #624).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "complexchannels") {
-        app.append_computed(&["Zab", "Zbc", "Zca"].map(|n| (n.to_string(), format!("Ua/{}[Ohm]", if n == "Zca" { "Ib" } else { "Ia" }))));
+        // `FV_WINDOW_PLAIN=1`: no such channels.
+        let names: &[&str] = if std::env::var_os("FV_WINDOW_PLAIN").is_some() { &[] } else { &["Zab", "Zbc", "Zca"] };
+        app.append_computed(&names.iter().map(|n| (n.to_string(), format!("Ua/{}[Ohm]", if *n == "Zca" { "Ib" } else { "Ia" }))).collect::<Vec<_>>());
         // `FV_WINDOW_LOST=1`: with one whose formula is gone.
         if std::env::var_os("FV_WINDOW_LOST").is_some() {
             app.delete_channels(0, &[app::ChanKey::Analog(4)], false);
         }
-        app.setfile.names = app.docs[0].complex_names();
-        app.setfile.prompt = Some(crate::setfile::SavePrompt { doc: 0, exit: false, about: crate::setfile::About::Complex });
+        app.ask_save_as(0, |_, _, _| {});
+        // `FV_WINDOW_SAVE=1991 BINARY`: the standard and the data format chosen in it; `two`: two channels, `cff`.
+        let chosen = std::env::var("FV_WINDOW_SAVE").unwrap_or_default();
+        if let Some(w) = &mut app.setfile.window {
+            for word in chosen.split_whitespace() {
+                match word {
+                    "two" => w.how.complex = crate::setfile::ComplexAs::Two,
+                    "cff" => w.cff = true,
+                    _ => match word.parse() {
+                        Ok(rev) => w.choose_rev(rev),
+                        Err(_) => w.how.file.data = fvb_core::comtrade::FileType::DATA.into_iter().find(|d| d.name() == word).unwrap(),
+                    },
+                }
+            }
+        }
+        app.note_save_choice();
     }
     // `deletebox`: the question about the channels computed from those to be deleted (#584).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "deletebox") {

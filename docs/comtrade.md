@@ -44,7 +44,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   from 1. With `nrates = 0` one `0,endsamp` line follows, and the time-stamp column is the time axis.
 - **The two time stamps** (first sample, trigger) are `date,time`, kept as written. From 1999 the date is
   dd/mm/yyyy; in 1991 it is mm/dd/yy. If the second field is above 12 the two are swapped, so a date written the
-  other way round still reads. A two-digit year gets 2000 added. The time is `hh:mm:ss.ffffff` and may have any
+  other way round still reads. A two-digit year is one of 1970 to 2069 (`98` is 1998, `24` is 2024). The time is `hh:mm:ss.ffffff` and may have any
   number of fractional digits (2013 allows nanoseconds). Both fields may be empty.
 - **The data-file type**: `ASCII`, `BINARY`, `BINARY32` or `FLOAT32`, in any letter case. Any other type is
   refused with "invalid file format". The line is written back as read.
@@ -157,7 +157,8 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
 
 ### A new record («Зберегти як…»)
 
-«Зберегти» writes the parameter set (`.set`) only; «Зберегти як…» makes a record of what the document shows:
+«Зберегти» writes the parameter set (`.set`) only; «Зберегти як…» makes a record of what the document shows, in the
+standard, the data format and the kind of file chosen in its window ([below](#another-standard-or-data-format)):
 
 - The record's own channels keep their stored samples and their `.cfg` fields, whatever is set for them (inversion, no
   DC part, RMS, hidden): those are in the `.set`. A renamed channel has its new name in the `.cfg`; a text the
@@ -166,11 +167,53 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
 - Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
-  value. What is no number is a missing sample, at 1991 a 0.
-- Pasted channels go in as «Об’єднати» puts them.
-- A channel with a complex value (an impedance) has no angle in a COMTRADE file: its formula goes into the `.set`, or
-  the record gets its two parts as channels, as the user chooses.
+  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit).
+- An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
+  up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
+  that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
+  where the step would pass 6 % of the smallest level, but 1.2 times the lasting one at least; a level that would make the
+  step coarser than 10 % of the smallest one and 0.04 Ohm is given up. The magnitude of the complex value counts, for the
+  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0. Nothing is cut
+  where the whole range has a step under 1 % of the smallest level, nor in a BINARY32 or a FLOAT32 file.
+- Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
+- A vector channel, one with a magnitude and an angle of its own (an impedance, a power), has no angle in a COMTRADE
+  file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
+  the user chooses.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
+
+### Another standard or data format
+
+Every standard (1991, 1999, 2013) and data format can be chosen, from any record. `BINARY32`, `FLOAT32` and `.cff` belong to
+2013 (a record of an older revision that has one of the types may be saved in its own again). With the record's own standard
+and format nothing here applies, and the file is as before this choice came, but for one thing: a record with no device has
+the comma for it in the first line (else the revision would be read as the device), one with no station either in a 1991 file too.
+
+- **The numbers.** A channel keeps `a`, `b`, unit, ratio and skew and its numbers in the data file when the new type can have
+  them all: whole ones within ±32767 (`BINARY`), ±(2³¹ − 1) (`BINARY32`), five digits (`ASCII` before 2013; from an ASCII file
+  they stay as they are), any number with its decimals (`ASCII` at 2013; an ASCII record's own decimals at every revision).
+  `FLOAT32` has the nearest number it holds, about 7 significant digits: whole ones up to 2²⁴ and what came from a `FLOAT32`
+  file are exact. Else the channel gets a scale made for it, as a computed one; an impedance then has its limit.
+- **Missing samples** stay missing. 1991 has no mark: the value before stands there. For an impedance it is the limit, or a value
+  far over its levels, in both parts of a pair, so that it is no load; of one channel it is a missing sample again in a file that has the
+  mark, of two channels it stays. So it is before the first value too, in the first period: 0
+  would be a fault. The window says so.
+- **The angle of a vector channel.** What its formula is over may be rounded in the new file, and the formula then gives not
+  quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
+  `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
+  the window says it before.
+- **ADC counts** are the numbers of the file: a channel with a scale made for it has others.
+- **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
+  year that is not one of 1970 to 2069), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
+  reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown
+  show the stamp as written. Before 2013 a time of day has at most six digits of the second; the rest is cut. The time zone
+  and the quality of a 2013 record go. The day and the time stay the same ones as CASTOR reads them.
+- **The names** keep their code page. At 2013 names that would read there as UTF-8 by chance are written in UTF-8; a record
+  read as UTF-8 goes into an older revision in the program's code page when that has all its characters, else in UTF-8 with
+  a BOM.
+- **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
+  step), cannot be chosen, with a paste
+  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record, `ASCII` at 1991 counts microseconds to about
+  35 minutes, and only a nanosecond record of 2013 has steps under a few microseconds.
 
 ## `.cff` (2013)
 
@@ -189,7 +232,8 @@ A `.cff` is one file with sections in this order:
   data runs to the end of the file. The data starts right after the header line's CR LF (or LF) and is read in the
   type the CFG section names. A file an older build of CASTOR wrote (int32 rows under `DAT BINARY: n---` for a
   record whose type line says `ASCII`) still reads.
-- **Writing.** Only records of revision 2013 or later can be written as `.cff`. CASTOR writes CFG, then the INF and
+- **Writing.** Only records of revision 2013 or later can be written as `.cff`: in the window of «Зберегти як…» it can be
+  chosen with that standard. CASTOR writes CFG, then the INF and
   HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
   the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 - **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, if there is one.

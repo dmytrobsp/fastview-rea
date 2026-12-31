@@ -2,7 +2,7 @@
 
 use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
-use super::{About, ComplexAs};
+use super::{ComplexAs, SaveWindow};
 use crate::app::{App, ChanKey, Doc};
 use crate::comments::{Comment, CommentKind};
 use fvb_core::comtrade::Angle;
@@ -300,7 +300,7 @@ fn a_missing_sample_is_on_no_diagram() {
         let shows = |app: &mut App, k: usize| {
             app.docs[0].main_cursor = k;
             let (values, point) = crate::diagram_ui::loci_at_visor(app)[0];
-            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap() != [0.0; 2], "{complex:?} {k}");
+            assert_eq!(values.iter().all(|v| v.is_finite()), point.unwrap().iter().all(|v| v.is_finite()), "{complex:?} {k}");
             values[0].is_finite()
         };
         if complex == ComplexAs::Two {
@@ -323,13 +323,14 @@ fn a_missing_sample_is_on_no_diagram() {
     }
 }
 
-/// Save As asks after the file is picked, naming the channels; Cancel saves nothing, and nothing is asked without them.
+/// The window of a Save As has the vector channels' row and their names, told once; what is chosen is what is saved, and Esc
+/// saves nothing.
 #[test]
 fn save_as_asks_about_them() {
     use crate::sysdlg::testing;
     let (_guard, _) = testing::gate();
     let ctx = eframe::egui::Context::default();
-    for (answer, analog) in [(Some(true), 7), (Some(false), 9), (None, 3)] {
+    for (answer, analog) in [(Some(ComplexAs::One), 7), (Some(ComplexAs::Two), 9), (None, 3)] {
         super::complex::COMPARED.with(|n| n.set(0));
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened(dir.path(), "BINARY", 1999);
@@ -339,24 +340,30 @@ fn save_as_asks_about_them() {
         let done = std::rc::Rc::new(std::cell::Cell::new(None));
         let tx = testing::next();
         let seen = done.clone();
+        testing::PROPOSED.take();
         app.ask_save_as(0, move |_, _, ok| seen.set(Some(ok)));
-        tx.send(Some((to.clone(), Some(0)))).unwrap();
-        while app.sysdlg_busy() {
-            app.poll_sysdlg(&ctx);
-        }
-        assert_eq!(app.setfile.prompt.map(|p| p.about), Some(About::Complex));
-        assert!(done.get().is_none() && !to.exists());
-        // The channels are told once, not at every pass of the box.
+        assert!(app.setfile.window.as_ref().is_some_and(SaveWindow::has_vectors) && !app.sysdlg_busy());
+        // The channels are told once, not at every pass of the window.
         let compared = super::complex::COMPARED.with(|n| n.replace(0));
         assert_eq!(compared, app.docs[0].computed.len());
         for _ in 0..5 {
             let _ = ctx.run(Default::default(), |ctx| app.save_prompt_window(ctx));
         }
-        assert_eq!((super::complex::COMPARED.with(|n| n.get()), app.setfile.names[0].as_str()), (0, "Z, S"));
-        app.answer_complex(&ctx, answer);
+        assert_eq!(super::complex::COMPARED.with(|n| n.get()), 0);
+        if let Some(complex) = answer {
+            app.setfile.window.as_mut().unwrap().how.complex = complex;
+        }
+        app.answer_save_window(&ctx, answer.is_some());
+        assert_eq!(app.sysdlg_busy(), answer.is_some(), "the file dialog after it");
+        if answer.is_some() {
+            tx.send(Some((to.clone(), Some(0)))).unwrap();
+        }
+        while app.sysdlg_busy() {
+            app.poll_sysdlg(&ctx);
+        }
         assert_eq!(done.get(), Some(answer.is_some()));
         assert_eq!((to.exists(), app.docs[0].osc.analog.len(), app.docs[0].set.modified), (answer.is_some(), analog, answer.is_none()));
-        assert!(app.setfile.prompt.is_none());
+        assert!(app.setfile.prompt.is_none() && app.setfile.window.is_none());
     }
 }
 
@@ -395,7 +402,7 @@ fn channels_without_a_formula_are_saved() {
         app.append_computed(&[("Zf".into(), "Mod:(K/Ia)[kOhm]".into()), ("Zz".into(), "Mod:(Zk/2)[Ohm]".into())]).unwrap();
         app.docs[0].computed[1].on_circle = true;
         assert!(app.docs[0].computed[0].kept && app.docs[0].computed[1].kept);
-        assert_eq!(app.docs[0].complex_names(), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
         let raw: Vec<_> = app.docs[0].computed.iter().map(|c| c.raw.clone()).collect();
         let (zk, zf) = (app.docs[0].computed[1].raw_phasors.clone().unwrap(), app.docs[0].computed[2].raw_phasors.clone().unwrap());
         let to = saved(&mut app, dir.path(), complex);
@@ -443,7 +450,7 @@ fn an_angle_whose_source_was_deleted() {
         assert!(app.docs[0].orphans().is_empty());
         app.delete_channels(0, &[ChanKey::Analog(0)], false);
         same(&phasors(&app.docs[0], "Z"), &z, 1.0, "still in the tab");
-        assert_eq!(app.docs[0].complex_names(), ["Z", "Z"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Z", "Z"].map(String::from));
         let next = dir.path().join("next.cfg");
         app.save_doc_as(0, &next, complex).unwrap();
         for (app, tab) in [(&app, true), (&again(&next), false)] {
