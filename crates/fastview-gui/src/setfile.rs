@@ -2296,6 +2296,8 @@ pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 #[cfg(test)]
 mod copies_tests;
 #[cfg(test)]
+pub(crate) use copies::MOST_VALUES;
+#[cfg(test)]
 mod delete_tests;
 #[cfg(test)]
 mod merged_tests;

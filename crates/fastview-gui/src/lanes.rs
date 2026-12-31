@@ -7453,6 +7453,31 @@ ASCII
         assert_eq!(h.doc().osc.analog.len(), n - 1);
     }
 
+    /// «Дублювати канал» is greyed out when the record can have no more copies; a click on it picks nothing.
+    #[test]
+    fn the_duplicate_row_is_off_without_room_for_a_copy() {
+        let mut h = Harness::new();
+        let click = |h: &mut Harness| {
+            h.app.active_doc_mut().unwrap().selection.clear();
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            let row = h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "Дублювати канал").then(|| (t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None });
+            let (at, ink) = row.expect("the row is in the menu");
+            h.button(at, egui::PointerButton::Primary);
+            (ink == crate::theme::palette().disabled(), h.app.lane_menu.is_some())
+        };
+        // As many copies as channels, for a record past the limit.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let n = h.doc().osc.analog.len();
+        assert_eq!(click(&mut h), (false, false));
+        assert_eq!(h.doc().osc.analog.len(), n + 1);
+        h.app.undo();
+        let all: Vec<ChanKey> = crate::chandlg::rows(h.doc());
+        h.app.duplicate_channels(0, &all);
+        assert_eq!(click(&mut h), (true, true), "off, and the menu stays");
+        assert_eq!(h.doc().osc.analog.len(), 2 * n);
+    }
+
     /// The centre of the first text `label` drawn last frame.
     fn text_at(h: &Harness, label: &str) -> Option<Pos2> {
         h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == label).then(|| t.pos + t.galley.rect.center().to_vec2()) } else { None })

@@ -2611,6 +2611,17 @@ mod ui_tests {
         h.frame(vec![]);
         assert_eq!(names(&h), [&was[..1], &was[2..]].concat());
         assert!(h.app.dlg.channels.is_some());
+        // Without room for one more copy the first row picks nothing, and the menu stays.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let all = rows(&h.app.docs[0]);
+        h.app.duplicate_channels(0, &all);
+        let full = names(&h);
+        assert_eq!(full.len(), 2 * all.len());
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert!(menu(&h).is_some() && names(&h) == full);
     }
 
     #[test]
