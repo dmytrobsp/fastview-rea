@@ -798,8 +798,8 @@ fn finite_or_origin(p: [f64; 2]) -> [f64; 2] {
 
 /// The channels and pairs that the circle diagram draws.
 #[cfg(test)]
-pub(crate) fn loci_names(app: &App) -> Vec<String> {
-    plane_loci(app.shown(PaneId::CIRCLE).unwrap(), false, false).into_iter().map(|l| l.name).collect()
+pub(crate) fn loci_names(app: &App, p: PaneId) -> Vec<String> {
+    plane_loci(app.shown(p).unwrap(), false, false).into_iter().map(|l| l.name).collect()
 }
 
 /// The loci of a plane as diagram `sh` shows the record.

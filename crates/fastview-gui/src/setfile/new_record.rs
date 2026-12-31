@@ -13,14 +13,24 @@ use fvb_core::recset::{self, flag, SetNode, SetTree};
 use fvb_core::Oscillogram;
 use std::collections::BTreeMap;
 
+/// A channel made into two, the parts of its complex value.
+struct Split {
+    /// The name it had.
+    name: String,
+    /// The parts of an impedance, on the circle diagram as it was.
+    pair: Option<ChanPair>,
+    /// Its curve is that of neither part.
+    lost: bool,
+}
+
 /// A document as a new record.
 pub(super) struct NewRecord {
     /// The names in the file: analog, then digital.
     names: Vec<String>,
     /// The channels made of formula channels, after those of the record.
     made: Vec<AnalogChannel>,
-    /// The R / X pairs of the formula channels made into two.
-    parts: Vec<ChanPair>,
+    /// The channels made into two.
+    split: Vec<Split>,
     /// The settings beside it, by the names in the file.
     pub tree: SetTree,
     /// Where the formula channels went.
@@ -97,8 +107,8 @@ impl NewRecord {
         for section in idle {
             t.sections.remove(*section);
         }
-        if idle.contains(&"Circle Chart") && !self.parts.is_empty() {
-            let pairs: Vec<_> = self.parts.iter().map(|p| recset::PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect();
+        let pairs: Vec<_> = self.split.iter().filter_map(|s| s.pair.as_ref()).map(|p| recset::PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect();
+        if idle.contains(&"Circle Chart") && !pairs.is_empty() {
             recset::write_pairs(t.section_mut("Circle Chart"), recset::CIRCLE_KEYS, &pairs);
         }
         t
@@ -226,7 +236,7 @@ impl Doc {
         let mut scale = BTreeMap::new();
         // The computed channels whose curve is in no channel; the channels of parts that follow the lane of another.
         let (mut lost, mut seconds): (Vec<usize>, BTreeMap<ChanKey, Vec<ChanKey>>) = Default::default();
-        let (mut parts, mut complex) = (Vec::new(), Vec::new());
+        let (mut split, mut complex) = (Vec::new(), Vec::new());
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
         let of_own = self.complex_formulas();
@@ -272,9 +282,8 @@ impl Doc {
                     chans[r].window = c.window.and_then(|w| scaled(w, k * c.raw_k.unwrap_or(1.0)));
                     (chans[r].mode, chans[r].remove_dc) = (c.mode, c.remove_dc);
                 }
-                if made[r - na].unit == "Ohm" {
-                    parts.push(ChanPair { a: re.clone(), b: im, on: c.on_circle });
-                }
+                let pair = (made[r - na].unit == "Ohm").then(|| ChanPair { a: re.clone(), b: im, on: c.on_circle });
+                split.push(Split { name: c.name.clone(), pair, lost: lost.contains(&j) });
                 moved.insert(ChanKey::Computed(j), ChanKey::Analog(r));
                 seconds.insert(ChanKey::Analog(r), vec![ChanKey::Analog(x)]);
                 scale.insert(ChanKey::Computed(j), k);
@@ -323,9 +332,9 @@ impl Doc {
                 made.push(ch);
                 two.push((at, name));
             }
-            if c.unit == "Ohm" {
-                parts.push(ChanPair { a: two[0].1.clone(), b: two[1].1.clone(), on: v.on_circle });
-            }
+            let pair = (c.unit == "Ohm").then(|| ChanPair { a: two[0].1.clone(), b: two[1].1.clone(), on: v.on_circle });
+            // (Its curve stays, under its name.)
+            split.push(Split { name: c.id.clone(), pair, lost: false });
             seconds.insert(ChanKey::Analog(i), two.iter().map(|t| ChanKey::Analog(t.0)).collect());
         }
         in_file.extend(digital_files);
@@ -377,12 +386,13 @@ impl Doc {
                     rename_values(s, &shown_as);
                 }
             }
-            if let Some(s) = d.set.tree.sections.get_mut("Vector Chart").filter(|s| s.attrs.contains_key("AngleChannelName")) {
-                if gone(&s.get_str("AngleChannelName", "")) {
-                    s.attrs.remove("AngleChannelName");
-                } else if let Some(new) = shown_as(&s.get_str("AngleChannelName", "")) {
-                    s.set_str("AngleChannelName", &new);
-                }
+        }
+        if let Some(s) = d.set.tree.sections.get_mut("Vector Chart").filter(|s| s.attrs.contains_key("AngleChannelName")) {
+            let name = s.get_str("AngleChannelName", "");
+            if split.iter().any(|p| p.name == name) {
+                s.attrs.remove("AngleChannelName");
+            } else if let Some(new) = shown_as(&name) {
+                s.set_str("AngleChannelName", &new);
             }
         }
         (d.hdr_pasted, d.hdr) = (self.hdr_pasted, self.hdr.clone());
@@ -397,7 +407,7 @@ impl Doc {
         d.comments = self.comments.iter().filter(|c| !no_curve(level_of(c))).map(|c| moved_comment(c, &to, &times)).collect();
         let pairs = |v: &[ChanPair]| -> Vec<ChanPair> { v.iter().filter(|p| !gone(&p.a) && !gone(&p.b)).map(|p| ChanPair { a: shown_as(&p.a).unwrap_or_else(|| p.a.clone()), b: shown_as(&p.b).unwrap_or_else(|| p.b.clone()), on: p.on }).collect() };
         (d.rx_pairs, d.dif_pairs) = (pairs(&self.rx_pairs), pairs(&self.dif_pairs));
-        d.rx_pairs.extend(parts.iter().cloned());
+        d.rx_pairs.extend(split.iter().filter_map(|s| s.pair.clone()));
 
         // The definitions without a channel stay; they name a formula channel as it is shown now.
         let refs = |n: &str| -> Option<String> {
@@ -464,7 +474,7 @@ impl Doc {
         NewRecord {
             names: in_file,
             made,
-            parts,
+            split,
             tree,
             moved,
             renamed: names.iter().map(|(j, new)| (self.computed[*j].name.clone(), new.clone())).filter(|(a, b)| a != b).collect(),
@@ -719,6 +729,25 @@ impl App {
         for i in self.insts.values_mut() {
             if let Some(c) = i.chosen.as_mut().filter(|c| c.at.0 == serial) {
                 c.at.1 = new.key(c.at.1);
+            }
+        }
+        // A channel in two has no phasor of its own: a circle diagram that showed it has the pair, a vector one no arrow
+        // of it and no angles from it. (A name that another record has is left to that one.)
+        let here = |name: &str| !self.docs.iter().filter(|d| d.serial != serial).any(|d| d.key_by_name(name).is_some());
+        let split: Vec<(&Split, bool)> = new.split.iter().map(|s| (s, here(&s.name))).collect();
+        for (p, i) in self.insts.iter_mut() {
+            for (s, here) in &split {
+                if *here && i.opts.vec_angle_ref.as_ref() == Some(&s.name) {
+                    i.opts.vec_angle_ref = None;
+                }
+                let Some(c) = i.chans.get_mut(&serial) else { continue };
+                if s.lost {
+                    let other = |p: &ChanPair| p.a != s.name && p.b != s.name;
+                    c.rx_pairs.retain(other);
+                    c.dif_pairs.retain(other);
+                }
+                let on = c.on.remove(&s.name) == Some(true);
+                c.rx_pairs.extend(s.pair.iter().filter(|_| on && p.kind == Pane::Circle).map(|p| ChanPair { on, ..p.clone() }));
             }
         }
         self.rename_on_diagrams(serial, &new.renamed);

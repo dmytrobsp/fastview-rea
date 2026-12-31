@@ -147,7 +147,7 @@ fn a_channel_without_its_formula_has_no_angle() {
             assert_eq!(d.osc.analog[4].angle, Angle::Unknown, "{lost}");
             assert_eq!(lost, d.osc.analog[5].angle == Angle::Unknown, "the other one is found: {lost}");
             assert!(!d.has_angle(ChanKey::Analog(4)) && d.chans[4].on_circle);
-            let circle = crate::diagram_ui::loci_names(&file);
+            let circle = crate::diagram_ui::loci_names(&file, crate::app::PaneId::CIRCLE);
             assert!(!circle.iter().any(|n| n == "Z"), "{circle:?}");
             assert!(d.osc.analog[4].samples.iter().any(|v| *v != 0.0));
             // A copy of it neither.
@@ -224,6 +224,49 @@ fn two_channels_have_the_parts() {
             assert!(d.dif_pairs.is_empty(), "{tab}");
         }
         assert_eq!(app.docs[0].selection, [ChanKey::Analog(4)].into());
+    }
+}
+
+/// A second diagram of a type shows what it did, as the first does: the pair where the impedance was, on a vector diagram
+/// no arrow of a channel that has no phasor now, and the angles from the default one.
+#[test]
+fn the_parts_are_on_every_diagram() {
+    use crate::app::{Pane, PaneId};
+    use crate::diagram::ChanPair;
+    for complex in [ComplexAs::One, ComplexAs::Two] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.append_computed(&[("Z".into(), "Mod:(Ua/Ia)[Ohm]".into()), ("W".into(), "Mod:(Ua*2)".into())]).unwrap();
+        for kind in [Pane::Circle, Pane::Vector] {
+            app.panes.set(PaneId::first(kind), true);
+            app.dispatch(crate::app::Command::AddCopy(kind));
+        }
+        let (circle, vector) = ([PaneId::CIRCLE, PaneId { n: 1, ..PaneId::CIRCLE }], [PaneId::VECTOR, PaneId { n: 1, ..PaneId::VECTOR }]);
+        app.docs[0].computed[0].on_circle = true;
+        (app.docs[0].computed[1].on_vector, app.docs[0].chans[0].on_vector) = (true, true);
+        for (p, names) in [(circle[1], vec!["Z"]), (vector[1], vec!["W", "Ua"])] {
+            let c = app.choice_in(p, 0).unwrap();
+            c.on.extend(names.into_iter().map(|n| (n.to_string(), true)));
+        }
+        app.choice_in(circle[1], 0).unwrap().dif_pairs = vec![ChanPair { a: "Z".into(), b: "Ia".into(), on: true }];
+        for p in vector {
+            app.opts_mut(p).vec_angle_ref = Some("W".into());
+        }
+        app.track_settings();
+        saved(&mut app, dir.path(), complex);
+        app.track_settings();
+        let two = complex == ComplexAs::Two;
+        for p in circle {
+            let names = crate::diagram_ui::loci_names(&app, p);
+            assert_eq!(names, [if two { ChanPair { a: "Z R".into(), b: "Z X".into(), on: true }.legend_label() } else { "Z".into() }], "{p:?}");
+        }
+        for p in vector {
+            let r = app.vector_reading(p).unwrap();
+            let names: Vec<_> = r.phasors.iter().map(|p| p.name.as_str()).collect();
+            assert_eq!((names, r.angle_ref.as_deref()), if two { (vec!["Ua"], None) } else { (vec!["Ua", "W"], Some("W")) }, "{p:?}");
+        }
+        // The modulus is the curve no more: no pair of the second diagram has other values for it.
+        assert_eq!(app.shown(circle[1]).unwrap().dif_pairs().len(), usize::from(!two));
     }
 }
 
