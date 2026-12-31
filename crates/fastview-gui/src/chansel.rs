@@ -374,20 +374,27 @@ impl Doc {
         }
     }
 
-    /// «Приховати» (`cmenu-hide`): hide the selected channels and their groups, dissolve
+    /// «Приховати» (`cmenu-hide`): hide the selected channels of every kind and their groups, dissolve
     /// those groups and deselect them.
     pub fn hide_selected(&mut self) {
-        let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
+        let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| k.is_channel()).collect();
         let members = self.with_groups(&sel);
         self.dissolve_groups(&members);
         for k in members {
-            match k {
-                ChanKey::Analog(i) => self.chans[i].visible = false,
-                ChanKey::Computed(j) => self.computed[j].visible = false,
-                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
-            }
-            self.deselect(k);
+            self.set_lane_visible(k, false);
         }
+    }
+
+    /// Whether a channel with a curve is selected, an analog or a computed one: the value modes, the diagrams, the DC part
+    /// and a lane's own size are nothing to a discrete channel, so the menu's items for them are off without one.
+    pub fn curve_selected(&self) -> bool {
+        !self.selected_analog().is_empty() || self.selected_computed().into_iter().any(|j| !self.pending_digital(j))
+    }
+
+    /// Whether a channel that has ADC counts is selected; a formula channel has none.
+    pub fn adc_selected(&self) -> bool {
+        let (file, pasted, _) = self.adc_targets();
+        !file.is_empty() || !pasted.is_empty()
     }
 
     /// «Повернути до початкового розміру»: the selected lanes' own heights and display limits go.

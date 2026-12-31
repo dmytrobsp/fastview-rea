@@ -3404,6 +3404,9 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
 /// check-styled (SetCheck), as Win32 menus mark them.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
+    // An item that would do nothing to what is selected is off (#628), as the ribbon's buttons are.
+    let curves = doc.curve_selected();
+    let curve_state = |st: ItemState| ItemState { enabled: st.enabled && curves, ..st };
     for (i, (label, f)) in [
         (tr("cmenu-on-freq"), ChanFlag::OnFreq),
         (tr("cmenu-on-vector"), ChanFlag::OnVector),
@@ -3415,16 +3418,17 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         // With several diagrams of the type the item is a submenu listing each (#426).
         if diags[i].len() > 1 {
             let rows: Vec<(String, ItemState)> = diags[i].iter().map(|r| (r.name.clone(), r.st)).collect();
-            submenu(ui, &label, i, doc.flag_state(f).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
+            submenu(ui, &label, i, curve_state(doc.flag_state(f)).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
                 p if p.n == 0 => MenuCmd::Flag(f),
                 p => MenuCmd::CopyFlag(p),
             }));
-        } else if menu_radio(ui, &label, doc.flag_state(f)) {
+        } else if menu_radio(ui, &label, curve_state(doc.flag_state(f))) {
             pick(MenuCmd::Flag(f));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, &tr("cmenu-adc"), doc.flag_state(ChanFlag::Adc)) {
+    let adc = doc.flag_state(ChanFlag::Adc);
+    if menu_check(ui, &tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }) {
         pick(MenuCmd::Flag(ChanFlag::Adc));
     }
     crate::popmenu::separator(ui);
@@ -3439,7 +3443,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         (tr("cmenu-rms"), ValueMode::Rms, Mini::RmsMode),
         (tr("cmenu-h1"), ValueMode::FirstHarmonic, Mini::Harm1),
     ] {
-        if menu_check_icon(ui, &label, doc.mode_state(m), &mini_icon(g)) {
+        if menu_check_icon(ui, &label, curve_state(doc.mode_state(m)), &mini_icon(g)) {
             pick(MenuCmd::Mode(m));
         }
     }
@@ -3447,10 +3451,10 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     if menu_check_icon(ui, &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), &big_icon(Icon::Invert)) {
         pick(MenuCmd::Flag(ChanFlag::Invert));
     }
-    if menu_check_icon(ui, &tr("cmenu-remove-dc"), doc.flag_state(ChanFlag::RemoveDc), &big_icon(Icon::RemoveDc)) {
+    if menu_check_icon(ui, &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), &big_icon(Icon::RemoveDc)) {
         pick(MenuCmd::Flag(ChanFlag::RemoveDc));
     }
-    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, true, None, Some(&mini_icon(Mini::Reset))) {
+    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, curves, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
     if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
@@ -7809,6 +7813,87 @@ ASCII
         let rect = h.menu_rect();
         assert!((rect.width() - reference.width()).abs() < 1.0, "{rect:?} vs fresh {reference:?}");
         assert!((rect.height() - reference.height()).abs() < 1.0, "{rect:?} vs fresh {reference:?}");
+    }
+
+    /// #628: «Приховати» hides every selected channel, whatever its kind, with the combined lane it is in, and takes it out
+    /// of the selection; as before it is no undo step. A selected time axis has a command of its own.
+    #[test]
+    fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
+        let (a0, a1, a2, x, y, d0) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Digital(0));
+        let (pa, pd) = (ChanKey::Computed(2), ChanKey::Computed(3));
+        let mut failed = Vec::new();
+        for (selected, gone) in [
+            (vec![d0], vec![d0]),
+            (vec![x], vec![x]),
+            (vec![a0], vec![a0]),
+            // Combined: a1 and y.
+            (vec![y], vec![a1, y]),
+            (vec![a1], vec![a1, y]),
+            (vec![pa], vec![pa]),
+            (vec![pd], vec![pd]),
+            (vec![a2, x, d0, pd], vec![a2, x, d0, pd]),
+        ] {
+            let mut app = demo_app();
+            app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).unwrap();
+            app.active_doc_mut().unwrap().selection = [a0, d0].into();
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+            let d = app.active_doc_mut().unwrap();
+            assert!(!d.pending_digital(2) && d.pending_digital(3));
+            let g = d.osc.analog[1].unit.clone();
+            d.computed[1].unit = g;
+            d.selection = [a1, y].into();
+            assert!(d.combine_selected());
+            let axis = ChanKey::Axis(d.add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false));
+            let all = |d: &Doc| -> Vec<ChanKey> { lane_layout(d).iter().flat_map(|r| if r.members.is_empty() { vec![r.key] } else { r.members.clone() }).collect() };
+            let (before, steps) = (all(d), d.undo.len());
+            d.selection = selected.iter().copied().chain([axis]).collect();
+            app.run_menu_cmd(0, MenuCmd::Hide);
+            let d = app.active_doc().unwrap();
+            let want: Vec<ChanKey> = before.iter().copied().filter(|k| !gone.contains(k)).collect();
+            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps {
+                failed.push((selected, all(d), d.selection.clone()));
+            }
+        }
+        assert!(failed.is_empty(), "(selected, still there, still selected): {failed:#?}");
+    }
+
+    /// #628: an item of the channel menu that does nothing to what is selected is off. (By the keyboard's list of the
+    /// menu's rows.)
+    #[test]
+    fn the_channel_menus_items_are_off_where_they_do_nothing() {
+        let on = |h: &Harness, first: &str, n: usize| -> Vec<bool> {
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            let of = ["cmenu-on-freq", "cmenu-on-vector", "cmenu-on-circle", "cmenu-adc", "cmenu-hide", "cmenu-instant", "cmenu-rms", "cmenu-h1", "cmenu-invert", "cmenu-remove-dc", "cmenu-reset-zoom"];
+            let at = of.iter().position(|&r| r == first).unwrap();
+            k.enabled[at..at + n].to_vec()
+        };
+        let open = |kind: &str| {
+            let mut h = Harness::new();
+            h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            h.idle(2);
+            let li = lane_layout(h.doc()).iter().position(|r| match r.key {
+                ChanKey::Analog(_) => kind == "analog",
+                ChanKey::Computed(_) => kind == "computed",
+                _ => kind == "discrete",
+            });
+            let at = Pos2::new(60.0, border_y(&h, li.unwrap()) - 20.0);
+            h.button(at, egui::PointerButton::Secondary);
+            h.idle(2);
+            assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Channels), "{kind}");
+            h
+        };
+        for (kind, curves, adc) in [("analog", true, true), ("computed", true, false), ("discrete", false, false)] {
+            let h = open(kind);
+            assert_eq!(on(&h, "cmenu-on-freq", 1), [curves], "{kind}: on the frequency diagram");
+            assert_eq!(on(&h, "cmenu-adc", 1), [adc], "{kind}: ADC counts");
+            assert_eq!(on(&h, "cmenu-hide", 1), [true], "{kind}: hide");
+            assert_eq!(on(&h, "cmenu-instant", 3), [curves; 3], "{kind}: the value modes");
+            assert_eq!(on(&h, "cmenu-invert", 3), [true, curves, curves], "{kind}: invert, remove the DC, the first size");
+            if !curves {
+                assert_eq!(on(&h, "cmenu-on-vector", 2), [false; 2], "{kind}: on the other diagrams");
+            }
+        }
     }
 
     #[test]
