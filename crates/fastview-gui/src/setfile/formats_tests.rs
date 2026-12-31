@@ -318,6 +318,23 @@ fn a_type_that_loses_the_times_is_off() {
     assert_eq!(offers(&mut app).0, [file(1999, DataFormat::Ascii)], "its own only");
 }
 
+/// A record timed by its stamps in tens of microseconds keeps every type it has, with a paste between them too: the stamps of
+/// another type are in microseconds.
+#[test]
+fn a_multiplier_does_not_go_along() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = changed(dir.path(), file(1999, DataFormat::Int16), &[("BINARY\r\n1\r\n", "BINARY\r\n10\r\n")]);
+    let d = &mut app.docs[0];
+    d.osc.rate_segs = vec![(0.0, N)];
+    d.osc.time = (0..N).map(|k| k as f64 * 833e-6).collect();
+    assert_eq!(d.osc.time_mult, 10.0);
+    let w = SaveWindow::of(d, Encoding::Cp1251, Then::default());
+    assert_eq!(types().filter(|t| w.offers(*t)).count(), 8);
+    assert_eq!(d.osc.time_mult, 10.0);
+    save_as(&mut app, file(2013, DataFormat::Int16), &dir.path().join("new.cfg"));
+    assert!(app.docs[0].osc.time_mult == 1.0 && (app.docs[0].osc.time[7] - 7.0 * 833e-6).abs() < 1e-9);
+}
+
 /// The window starts with the record's own type and kind of file; another standard moves a choice it does not have.
 #[test]
 fn the_window_moves_a_choice_that_is_not_there() {
@@ -710,4 +727,68 @@ fn each_part_keeps_its_own_marks() {
             }
         }
     }
+}
+
+/// On a long record the window opens and answers a click without what takes long, and «Далі…» finds it out: what there is
+/// more to say is said before the file dialog, and the next «Далі…» goes on. It is all that a short record's window says at once.
+#[test]
+fn a_long_record_is_told_of_at_the_end() {
+    use super::save_window::LONG_ONE;
+    use crate::sysdlg::testing;
+    let _gate = testing::gate();
+    let usual = LONG_ONE.with(|n| n.get());
+    let (mut stayed, mut went) = (0, 0);
+    for paste in [None, Some(0.05), Some(-40.0)] {
+        for (formula, load) in [(VECTORS[0], 0.1), (VECTORS[1], 423.0), ("U*2", 423.0)] {
+            for from in [file(1999, DataFormat::Ascii), file(2013, DataFormat::Float32)] {
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = new_app();
+                open(&mut app, &high_voltage(dir.path(), from, load));
+                app.append_computed(&[("Z".into(), formula.into())]).unwrap();
+                if let Some(offset) = paste {
+                    app.docs[0].selection = [crate::app::ChanKey::Analog(1)].into();
+                    app.copy_channels_for_merge();
+                    app.paste_channels_for_merge();
+                    app.docs[0].set_merge_offset(offset);
+                }
+                let before = (app.docs[0].osc.clone(), app.docs[0].pending.len(), app.docs[0].undo.len());
+                let offers = |app: &App| types().filter(|t| app.setfile.window.as_ref().unwrap().offers(*t)).collect::<Vec<_>>();
+                app.ask_save_as(0, |_, _, _| {});
+                let all = offers(&app);
+                app.answer_save_window(&eframe::egui::Context::default(), false);
+                for to in all.iter().copied().filter(|t| t.exists()) {
+                    let tag = format!("{formula} {load} A {from:?} paste {paste:?} to {to:?}");
+                    let how = SaveHow { file: to, complex: ComplexAs::One };
+                    let said = notes(&mut app, how);
+                    LONG_ONE.with(|n| n.set(0));
+                    app.ask_save_as(0, |_, _, _| {});
+                    assert_eq!(offers(&app), all, "{tag}: the types");
+                    let w = app.setfile.window.as_mut().unwrap();
+                    (w.how, w.cff) = (how, false);
+                    app.note_save_choice();
+                    let first = app.setfile.window.as_ref().unwrap().notes();
+                    testing::PROPOSED.take();
+                    app.answer_save_window(&eframe::egui::Context::default(), true);
+                    if let Some(w) = &app.setfile.window {
+                        assert!(w.notes() != first && testing::PROPOSED.take().is_none(), "{tag}: it stays to say more");
+                        assert_eq!(w.notes(), said, "{tag}");
+                        app.answer_save_window(&eframe::egui::Context::default(), true);
+                        stayed += 1;
+                    } else {
+                        assert_eq!(first, said, "{tag}: it had said all");
+                        went += 1;
+                    }
+                    assert!(app.setfile.window.is_none() && testing::PROPOSED.take().is_some(), "{tag}: the file dialog");
+                    while app.sysdlg_busy() {
+                        *testing::ANSWER.lock().unwrap() = None;
+                        app.poll_sysdlg(&eframe::egui::Context::default());
+                    }
+                    LONG_ONE.with(|n| n.set(usual));
+                    let d = &app.docs[0];
+                    assert!(d.pending.len() == before.1 && d.undo.len() == before.2 && d.osc.stamps == before.0.stamps && d.osc.time == before.0.time, "{tag}: the document is as it was");
+                }
+            }
+        }
+    }
+    assert!(stayed > 0 && went > 0, "{stayed} {went}");
 }

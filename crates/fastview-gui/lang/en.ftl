@@ -1364,6 +1364,7 @@ save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the
 # $count: channels; $part: percent of a channel's range.
 save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
 save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
+save-note-ohms-start = Before the first value of an impedance, in the first period, a file of the 1991 standard has 0.
 save-note-counts = Channels shown in ADC counts ({ $names }) will have other counts: they get a new scale in the file.
 save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from are rounded too much in this format.
 save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
