@@ -167,7 +167,14 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
   value. What is no number is a missing sample, at 1991 a 0.
-- Pasted channels go in as «Об’єднати» puts them.
+- An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
+  up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
+  that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
+  where the step would pass 6 % of the smallest level, but 1.2 times the lasting one at least; a level that would make the
+  step coarser than 10 % of the smallest one and 0.04 Ohm is given up. The magnitude of the complex value counts, for the
+  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0. Nothing is cut
+  where the whole range has a step under 1 % of the smallest level, nor in a BINARY32 or a FLOAT32 file.
+- Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
 - A channel with a complex value (an impedance) has no angle in a COMTRADE file: its formula goes into the `.set`, or
   the record gets its two parts as channels, as the user chooses.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
