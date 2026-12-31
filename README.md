@@ -39,7 +39,8 @@ differential currents, formulas — in a complete formula language. Two records 
 time, by the fault component or by the pre-fault state, with resampling.
 
 **Saving.** Save writes only the settings beside the record (`.set`); Save as… writes a new oscillogram, with the computed,
-pasted and duplicated channels as channels of its own, and the settings that go with it.
+pasted and duplicated channels as channels of its own, and the settings that go with it, in the COMTRADE standard (1991, 1999,
+2013) and the data format that you choose.
 
 **Output.** Print and print preview of the oscillogram and the diagrams, Save as PDF, channels to CSV, the window as a
 PNG.
