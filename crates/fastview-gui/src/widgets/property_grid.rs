@@ -351,7 +351,9 @@ impl PropertyGrid {
         let long = font_w(ui.ctx(), text, &font) > field.width() - 2.0 * s(FIELD_PAD);
         let margin = egui::Margin { left: s(FIELD_PAD), right: s(FIELD_PAD), top, bottom: 0.0 };
         let before_id = edit.with("fv_grid_before");
-        if self.kept && on {
+        // A field that the grid's keys opened, on its row or right after its own Enter, gains no focus for egui: the text it
+        // has as it opens is the one before the edit.
+        if on && (self.kept || ui.data(|d| d.get_temp::<String>(before_id)).is_none()) {
             ui.data_mut(|d| d.insert_temp(before_id, text.clone()));
         }
         let mut cell = ui.new_child(egui::UiBuilder::new().max_rect(field));
@@ -387,11 +389,6 @@ impl PropertyGrid {
                 }
             } else {
                 changed = before.as_ref() != Some(text);
-                if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
-                    // The grid's keys open the edit again in this pass, which is no gain of the focus: the text entered
-                    // is the one before the edit from now on.
-                    ui.data_mut(|d| d.insert_temp(before_id, text.clone()));
-                }
             }
         }
         changed
@@ -492,7 +489,11 @@ impl PropertyGrid {
                     ui.data_mut(|d| d.insert_temp(open_id, want));
                 }
                 GridRow::Group(.., group) if space => return Some(GridKey::Toggled(group)),
-                GridRow::Param(edit, ..) if enter || f4 => ui.memory_mut(|m| m.request_focus(edit)),
+                GridRow::Param(edit, ..) if enter || f4 => {
+                    // Not the text of an edit that was left without an end ([`Self::text_row`] keeps this one's).
+                    ui.data_mut(|d| d.remove::<String>(edit.with("fv_grid_before")));
+                    ui.memory_mut(|m| m.request_focus(edit));
+                }
                 GridRow::Param(edit, group, row) => return typed.filter(|t| !t.trim().is_empty()).map(|text| GridKey::Typed { edit, group, row, text }),
                 // F4 on the choice row does nothing (the list drops
                 // only from an open in-place edit).
