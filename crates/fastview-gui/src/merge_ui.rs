@@ -334,7 +334,7 @@ impl Doc {
         // The block's end in creation order: computed channels and lanes
         // pasted there, and channels merged from such lanes (their anchor
         // gone too).
-        let mut tail: Vec<(u64, ChanKey)> = (0..self.computed.len()).filter(|&j| analog_lane(j) && !anchored(j)).map(|j| (self.computed[j].seq, ChanKey::Computed(j))).collect();
+        let mut tail: Vec<(u64, ChanKey)> = (0..self.computed.len()).filter(|&j| analog_lane(j) && !anchored(j)).map(|j| (self.computed[j].place, ChanKey::Computed(j))).collect();
         tail.extend((0..n).filter_map(|i| merged_at(i).filter(|m| m.0.as_deref().is_none_or(|f| !formula(f))).map(|m| (m.1, ChanKey::Analog(i)))));
         tail.sort_by_key(|t| t.0);
         for (_, k) in tail {
@@ -424,6 +424,8 @@ impl Doc {
             k => k,
         };
         let analog = |i: usize| if i >= at_a { i + ka } else { i };
+        // The channels taken for the phases, too.
+        self.analysis.u_abc.iter_mut().chain(&mut self.analysis.i_abc).for_each(|i| *i = i.map(analog));
         self.selection = self.selection.iter().map(|&k| key(k)).collect();
         self.sel_anchor = self.sel_anchor.map(key);
         for h in &mut self.hviz {
@@ -650,7 +652,7 @@ impl Pend {
                 Some(ChanKey::Computed(f)) => Some(d.computed.get(f).map(|c| c.name.clone())),
                 _ => Some(None),
             };
-            at.map(|at| (at, c.seq))
+            at.map(|at| (at, c.place))
         });
         Pend {
             flags: c.map(|c| (c.invert, c.remove_dc, c.adc_counts, c.mode)),
@@ -747,7 +749,7 @@ impl Doc {
         for (i, p) in (nd..d.osc.digital.len()).zip(&pend_d) {
             if let Some((invert, remove_dc, _, mode)) = p.flags {
                 let (name_color, name_style) = p.name.unwrap_or_default();
-                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true };
+                *d.dig_mut(i) = crate::app::DigFlags { invert, remove_dc, mode, color: None, name_color, name_style, foreign: true, ..Default::default() };
             }
         }
         d.move_appended(at_a, nb, at_d, nd);

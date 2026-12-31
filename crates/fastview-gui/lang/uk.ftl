@@ -904,6 +904,13 @@ cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
 
+# The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
+cmenu-duplicate =
+    { $count ->
+        [1] Дублювати канал
+       *[other] Дублювати канали ({ $count })
+    }
+
 # The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
 cmenu-delete =
     { $count ->
@@ -911,14 +918,14 @@ cmenu-delete =
        *[other] Видалити канали ({ $count })
     }
 
-# The question before channels are deleted that others are computed from. $gone: the names of the channels to be deleted, $over: of those computed from them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+# The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
 delete-dependents =
-    Із каналів, які буде видалено, обчислено інші.
+    Від каналів, які буде видалено, залежать інші.
 
     Буде видалено:
     { $gone }
 
-    Обчислено з них:
+    Залежать від них:
     { $over }
 
     Якщо їх залишити, вони стануть самостійними каналами:

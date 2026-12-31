@@ -1064,7 +1064,7 @@ impl PlaneFrame {
 
     /// The four edge labels (the coordinate at each frame edge, pan included) in full and short: right, left, top,
     /// bottom.
-    fn edge_texts(&self, diff: bool) -> [(String, String); 4] {
+    pub(crate) fn edge_texts(&self, diff: bool) -> [(String, String); 4] {
         let (oc, upc) = (self.oc, self.sc.upc);
         let (nx, ny) = (f64::from(self.sc.half_cells.0), f64::from(self.sc.half_cells.1));
         if diff {
@@ -1085,7 +1085,7 @@ impl PlaneFrame {
 
     /// The value of a cell on each scale shown, `" %g %s%s, %g %s%s"` (Ω never prefixed); the differential plane's
     /// `" %g %S%s"` with «ном».
-    fn cell_text(&self, diff: bool) -> String {
+    pub(crate) fn cell_text(&self, diff: bool) -> String {
         let upc = self.sc.upc;
         let ohm = self.number(upc[0], upc[0]);
         if diff {

@@ -1910,7 +1910,8 @@ pub(crate) enum MenuCmd {
     NameColor,
     /// «Назва» → «Жирний» / «Курсив» / «Підкреслений»: one part of the selected channels' name format (#453).
     NameFormat(crate::app::NamePart),
-    /// «Видалити канал» (#584).
+    /// «Дублювати канал» (#591) and «Видалити канал» (#584).
+    Duplicate,
     Delete,
     /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
     Cmd(Command),
@@ -3274,9 +3275,9 @@ impl App {
             }),
             MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
-            MenuCmd::Delete => {
+            MenuCmd::Duplicate | MenuCmd::Delete => {
                 let keys: Vec<ChanKey> = self.docs.get(ai).map(|d| d.selection.iter().copied().collect()).unwrap_or_default();
-                self.ask_delete(ai, &keys);
+                if matches!(cmd, MenuCmd::Delete) { self.ask_delete(ai, &keys) } else { self.duplicate_channels(ai, &keys) }
             }
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
@@ -3503,14 +3504,18 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     }
     crate::popmenu::separator(ui);
     let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
-    if menu_item(ui, &delete_label(doc, &keys), doc.can_delete(&keys)) {
+    let count = doc.channels_of(&keys).len();
+    if menu_item(ui, &count_label("cmenu-duplicate", count), doc.can_duplicate(&keys)) {
+        pick(MenuCmd::Duplicate);
+    }
+    if menu_item(ui, &count_label("cmenu-delete", count), doc.can_delete(&keys)) {
         pick(MenuCmd::Delete);
     }
 }
 
-/// «Видалити канал», or «Видалити канали» with how many of them `keys` are.
-pub(crate) fn delete_label(doc: &crate::app::Doc, keys: &[ChanKey]) -> String {
-    crate::i18n::tr_args("cmenu-delete", &[("count", doc.channels_of(keys).len().into())])
+/// «Видалити канал» or «Дублювати канал» (`key`); of several channels, with how many they are.
+pub(crate) fn count_label(key: &str, count: usize) -> String {
+    crate::i18n::tr_args(key, &[("count", count.into())])
 }
 
 /// One diagram of a type in the channel menu's submenu: its name and the check of the selected channels on it.
@@ -7429,12 +7434,15 @@ ASCII
         pick(&mut h, "Лінія рівня");
         assert_eq!(h.doc().comment_mode, 2);
         let (n, first) = (h.doc().osc.analog.len(), h.doc().osc.analog[0].id.clone());
+        pick(&mut h, "Дублювати канал");
+        assert!(h.doc().osc.analog.len() == n + 1 && h.doc().osc.analog[1].id == format!("{first} (2)"));
+        h.app.undo();
         pick(&mut h, "Видалити канал");
         assert!(h.doc().osc.analog.len() == n - 1 && h.doc().osc.analog[0].id != first);
         // The last row, for every selected channel; off when nothing would be left.
         let d = h.app.active_doc_mut().unwrap();
         d.selection = (0..n - 1).map(ChanKey::Analog).collect();
-        let label = |d: &crate::app::Doc| delete_label(d, &d.selection.iter().copied().collect::<Vec<_>>());
+        let label = |d: &crate::app::Doc| count_label("cmenu-delete", d.selection.len());
         assert_eq!(label(d), format!("Видалити канали ({})", n - 1));
         d.selection.extend((0..d.osc.digital.len()).map(ChanKey::Digital));
         let label = label(d);
@@ -7443,6 +7451,31 @@ ASCII
         let at = item(&h, &label).unwrap_or_else(|| panic!("{label} is in the menu"));
         h.button(at, egui::PointerButton::Primary);
         assert_eq!(h.doc().osc.analog.len(), n - 1);
+    }
+
+    /// «Дублювати канал» is greyed out when the record can have no more copies; a click on it picks nothing.
+    #[test]
+    fn the_duplicate_row_is_off_without_room_for_a_copy() {
+        let mut h = Harness::new();
+        let click = |h: &mut Harness| {
+            h.app.active_doc_mut().unwrap().selection.clear();
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            let row = h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "Дублювати канал").then(|| (t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None });
+            let (at, ink) = row.expect("the row is in the menu");
+            h.button(at, egui::PointerButton::Primary);
+            (ink == crate::theme::palette().disabled(), h.app.lane_menu.is_some())
+        };
+        // As many copies as channels, for a record past the limit.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let n = h.doc().osc.analog.len();
+        assert_eq!(click(&mut h), (false, false));
+        assert_eq!(h.doc().osc.analog.len(), n + 1);
+        h.app.undo();
+        let all: Vec<ChanKey> = crate::chandlg::rows(h.doc());
+        h.app.duplicate_channels(0, &all);
+        assert_eq!(click(&mut h), (true, true), "off, and the menu stays");
+        assert_eq!(h.doc().osc.analog.len(), 2 * n);
     }
 
     /// The centre of the first text `label` drawn last frame.

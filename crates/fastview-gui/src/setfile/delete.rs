@@ -26,12 +26,12 @@ enum Chan {
 /// A deleted channel of the record: its place in the list of its kind, the channel, how it was shown, its name as read and
 /// its section's key in the settings, where the document had them.
 #[derive(Clone)]
-struct Taken<T, V> {
-    at: usize,
-    chan: T,
-    view: V,
-    raw: Option<RawName>,
-    key: Option<String>,
+pub(super) struct Taken<T, V> {
+    pub at: usize,
+    pub chan: T,
+    pub view: V,
+    pub raw: Option<RawName>,
+    pub key: Option<String>,
 }
 
 /// The record comment: the text, its code page, whether a paste made it, and the settings' `Comments/Codepage`.
@@ -98,10 +98,20 @@ pub struct DeleteStep {
 }
 
 impl DeleteStep {
+    /// The step whose undo deletes the channels `new`, just come into the document `d`.
+    pub(super) fn undoes(d: &Doc, new: &[ChanKey]) -> DeleteStep {
+        DeleteStep { chans: new.iter().map(|&k| d.chan_of(k)).collect(), dependents: true, grid: d.own_grid.clone(), removed: None }
+    }
+
+    /// Whether channels of the record are deleted or come back.
+    pub(super) fn of_record_channels(&self) -> bool {
+        self.chans.iter().any(|c| matches!(c, Chan::Record(_)))
+    }
+
     /// Whether the step is of a record that is not the one with the times `grid`, or that has other channels on its other
     /// side.
     pub(super) fn of_another_record(&self, grid: &Option<Arc<OwnGrid>>) -> bool {
-        self.chans.iter().any(|c| matches!(c, Chan::Record(_))) || !super::same_grid(&self.grid, grid)
+        self.of_record_channels() || !super::same_grid(&self.grid, grid)
     }
 
     /// The document is the record's file now ([`Doc::is_file_now`]).
@@ -180,6 +190,16 @@ fn before(places: &[usize], i: usize) -> usize {
     places.iter().fold(i, |i, p| if *p <= i { i + 1 } else { i })
 }
 
+/// The channel `k` once others have come in at the places `analog`, `digital` and `computed`.
+pub(super) fn back(analog: &[usize], digital: &[usize], computed: &[usize], k: ChanKey) -> ChanKey {
+    match k {
+        ChanKey::Analog(i) => ChanKey::Analog(before(analog, i)),
+        ChanKey::Digital(i) => ChanKey::Digital(before(digital, i)),
+        ChanKey::Computed(j) => ChanKey::Computed(before(computed, j)),
+        ChanKey::Axis(_) => k,
+    }
+}
+
 /// The pairs of a channel that `names` has not leave the list, each with its place in it.
 fn drop_pairs(pairs: &mut Vec<ChanPair>, names: &(Vec<String>, Vec<String>)) -> Vec<(usize, ChanPair)> {
     let there = |n: &String| names.0.contains(n) || names.1.contains(n);
@@ -215,11 +235,12 @@ impl Doc {
         keys.iter().copied().filter(|k| k.is_channel() && self.key_resolves(*k)).collect()
     }
 
-    /// Whether the channels `keys` can be deleted: there are some, and the record has a channel left.
+    /// Whether the channels `keys` can be deleted: there are some, and the record has a channel left that is no copy.
     pub fn can_delete(&self, keys: &[ChanKey]) -> bool {
         let dead = self.channels_of(keys);
-        let own = dead.iter().filter(|k| !matches!(k, ChanKey::Computed(_))).count();
-        !dead.is_empty() && (own == 0 || own < self.osc.analog.len() + self.osc.digital.len())
+        let copies = self.copies();
+        let own = dead.iter().filter(|k| !matches!(k, ChanKey::Computed(_)) && !copies.contains(k)).count();
+        !dead.is_empty() && (own == 0 || own < self.osc.analog.len() + self.osc.digital.len() - copies.len())
     }
 
     /// The names formulas know the channels by, in the order they are looked up: the analog channels, the computed ones as
@@ -238,9 +259,17 @@ impl Doc {
         analog.chain(computed).chain(digital).chain(rows).collect()
     }
 
-    /// What is computed from the channels `dead`, directly or by way of another formula: the formula channels, and the rows
-    /// of the formula editor that have no channel yet.
+    /// What depends on the channels `dead`: their copies, and what is computed from any of these, directly or by way of
+    /// another formula: the formula channels, and the rows of the formula editor that have no channel yet.
     pub fn dependents(&self, dead: &BTreeSet<ChanKey>) -> Dependents {
+        let copies: BTreeSet<ChanKey> = self.copies_of(dead).into_iter().map(|c| c.0).collect();
+        let mut out = self.computed_from(&dead.union(&copies).copied().collect());
+        out.chans.extend(copies);
+        out
+    }
+
+    /// What is computed from the channels `dead`.
+    fn computed_from(&self, dead: &BTreeSet<ChanKey>) -> Dependents {
         let names = self.formula_names();
         let of = |formula: &str| -> Vec<Source> { formula_refs(formula).iter().filter_map(|r| found(&names, r).copied()).collect() };
         let formulas = self.computed.iter().enumerate().filter(|(_, c)| super::is_formula(c)).map(|(j, c)| (Source::Chan(ChanKey::Computed(j)), of(&c.formula)));
@@ -366,7 +395,7 @@ impl Doc {
     }
 
     /// The channels there are to correct by, in the order [`fvb_core::Oscillogram::freq_sel`] counts them in.
-    fn corrections(&self) -> Vec<ChanKey> {
+    pub(super) fn corrections(&self) -> Vec<ChanKey> {
         let key = |c| match c {
             freqcorr::Cand::File(i) => ChanKey::Analog(i),
             freqcorr::Cand::Extra(e) => ChanKey::Computed(self.osc.extra_freq[e].id),
@@ -455,8 +484,13 @@ impl Doc {
         if !digital.is_empty() {
             let mut among: Vec<(usize, i32, usize)> = self.axes.iter().enumerate().filter_map(|(n, a)| if let AxisPlace::Discrete { before, order } = a.place { Some((before.min(nd), order, n)) } else { None }).collect();
             among.sort_unstable();
-            for (order, (b, _, n)) in among.into_iter().enumerate() {
-                self.axes[n].place = AxisPlace::Discrete { before: b - digital.iter().filter(|&&i| i < b).count(), order: order as i32 };
+            // Those that stood before different channels, now before one, keep their order there.
+            let (mut last, mut order) = (usize::MAX, 0);
+            for (b, _, n) in among {
+                let before = b - digital.iter().filter(|&&i| i < b).count();
+                order = if before == last { order + 1 } else { 0 };
+                last = before;
+                self.axes[n].place = AxisPlace::Discrete { before, order };
             }
         }
         // The channels, the discrete ones first: the lists of both kinds in one have the analog ones in front.
@@ -504,6 +538,10 @@ impl Doc {
         } else {
             None
         };
+        // A copy's settings say nothing without it.
+        for key in ana.iter().map(|t| (t.view.copying, &t.key)).chain(dig.iter().map(|t| (t.view.1.copying, &t.key))).filter_map(|(c, key)| c.of.and(key.as_ref())) {
+            self.set.tree.sections.remove(key);
+        }
         let foreign = self.chans.iter().any(|c| c.foreign) || self.dig_flags.iter().any(|f| f.foreign);
         self.rec_diff.added &= foreign;
         self.channels_changed();
@@ -543,6 +581,11 @@ impl Doc {
         }
     }
 
+    /// Takes the copies `dead` out for others to come in their place; the marks that were on them.
+    pub(super) fn take_copies(&mut self, dead: &BTreeSet<ChanKey>) -> Vec<DroppedComment> {
+        self.take_channels(dead, &BTreeSet::new(), &BTreeSet::new()).comments.into_iter().map(|c| c.0).collect()
+    }
+
     /// The record comment from before the paste whose last channel has gone, its summary of two records given back.
     fn take_paste_comment(&mut self) -> Option<RecordComment> {
         let before = self.undo.iter().rev().find_map(|s| match s {
@@ -552,13 +595,63 @@ impl Doc {
         Some(self.put_record_comment(before))
     }
 
+    /// Puts new channels into the lists at their places, in ascending order; what names the others by their places
+    /// follows. The places of the computed ones.
+    pub(super) fn insert_channels(&mut self, new_analog: Vec<Taken<AnalogChannel, ChanView>>, new_digital: Vec<Taken<DigitalChannel, (bool, DigFlags)>>, new_computed: Vec<(usize, Computed)>) -> Vec<usize> {
+        let names = self.comment_names();
+        let na = self.osc.analog.len() + new_analog.len();
+        let analog: Vec<usize> = new_analog.iter().map(|t| t.at).collect();
+        let digital: Vec<usize> = new_digital.iter().map(|t| t.at).collect();
+        let mut computed = Vec::new();
+        for (at, c) in new_computed {
+            let at = at.min(self.computed.len());
+            computed.push(at);
+            self.computed.insert(at, c);
+        }
+        let had = |len: usize, extra: usize, d: &Doc| len == extra + d.osc.analog.len() + d.osc.digital.len();
+        let (has_raw, has_keys) = (had(self.name_raw.len(), 2, self), had(self.set.keys.len(), 0, self));
+        for t in new_analog {
+            self.osc.analog.insert(t.at, t.chan);
+            self.chans.insert(t.at, t.view);
+            if let Some(raw) = t.raw.filter(|_| has_raw) {
+                self.name_raw.insert(2 + t.at, raw);
+            }
+            if let Some(key) = t.key.filter(|_| has_keys) {
+                self.set.keys.insert(t.at, key);
+            }
+        }
+        let nd = self.osc.digital.len();
+        self.digital_visible.resize(nd, true);
+        self.dig_flags.resize(nd, DigFlags::default());
+        for t in new_digital {
+            self.osc.digital.insert(t.at, t.chan);
+            self.digital_visible.insert(t.at, t.view.0);
+            self.dig_flags.insert(t.at, t.view.1);
+            if let Some(raw) = t.raw.filter(|_| has_raw) {
+                self.name_raw.insert(2 + na + t.at, raw);
+            }
+            if let Some(key) = t.key.filter(|_| has_keys) {
+                self.set.keys.insert(na + t.at, key);
+            }
+        }
+        let to = |k| back(&analog, &digital, &computed, k);
+        self.rekey(names, &|k| Some(to(k)));
+        // The pasted lanes stand before the same channels, the axes among the discrete ones too.
+        for c in self.computed.iter_mut().filter(|c| c.formula == PENDING) {
+            c.before = c.before.map(to);
+        }
+        for a in &mut self.axes {
+            if let AxisPlace::Discrete { before: b, .. } = &mut a.place {
+                *b = before(&digital, *b);
+            }
+        }
+        computed
+    }
+
     /// Puts what [`Doc::take_channels`] took back where it was; the computed channels' places are given back.
     fn put_channels_back(&mut self, mut r: Removed) -> Vec<usize> {
-        let names = self.comment_names();
-        let na = self.osc.analog.len() + r.analog.len();
         let analog: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
-        let digital: Vec<usize> = r.digital.iter().map(|t| t.at).collect();
-        let mut computed = Vec::new();
+        let mut back = Vec::new();
         let primary = self.primary_values();
         let switched = !self.chans.is_empty() && primary != r.primary;
         for t in &mut r.analog {
@@ -588,44 +681,9 @@ impl Doc {
                 }
                 c.key = c.key.map(|k| if taken.contains(&k) { fvb_core::quick::unique_name(&k, &taken) } else { k });
             }
-            let at = at.min(self.computed.len());
-            computed.push(at);
-            self.computed.insert(at, c);
+            back.push((at, c));
         }
-        let had = |len: usize, extra: usize, d: &Doc| len == extra + d.osc.analog.len() + d.osc.digital.len();
-        let (has_raw, has_keys) = (had(self.name_raw.len(), 2, self), had(self.set.keys.len(), 0, self));
-        for t in r.analog {
-            self.osc.analog.insert(t.at, t.chan);
-            self.chans.insert(t.at, t.view);
-            if let Some(raw) = t.raw.filter(|_| has_raw) {
-                self.name_raw.insert(2 + t.at, raw);
-            }
-            if let Some(key) = t.key.filter(|_| has_keys) {
-                self.set.keys.insert(t.at, key);
-            }
-        }
-        let nd = self.osc.digital.len();
-        self.digital_visible.resize(nd, true);
-        self.dig_flags.resize(nd, DigFlags::default());
-        for t in r.digital {
-            self.osc.digital.insert(t.at, t.chan);
-            self.digital_visible.insert(t.at, t.view.0);
-            self.dig_flags.insert(t.at, t.view.1);
-            if let Some(raw) = t.raw.filter(|_| has_raw) {
-                self.name_raw.insert(2 + na + t.at, raw);
-            }
-            if let Some(key) = t.key.filter(|_| has_keys) {
-                self.set.keys.insert(na + t.at, key);
-            }
-        }
-        self.rekey(names, &|k| {
-            Some(match k {
-                ChanKey::Analog(i) => ChanKey::Analog(before(&analog, i)),
-                ChanKey::Digital(i) => ChanKey::Digital(before(&digital, i)),
-                ChanKey::Computed(j) => ChanKey::Computed(before(&computed, j)),
-                k => k,
-            })
-        });
+        let computed = self.insert_channels(r.analog, r.digital, back);
         put_in(&mut self.pending, r.pending);
         for (seq, at) in r.lanes {
             if let Some(c) = self.computed.iter_mut().find(|c| c.seq == seq) {
@@ -637,11 +695,23 @@ impl Doc {
                 a.place = place;
             }
         }
+        // The channels deleted before may be read in another code page by now, too.
+        let renamed = self.reread_gone(&mut r.gone);
         for j in 0..self.computed.len() {
-            let kept = r.kept.contains(&self.computed[j].seq);
-            if kept || (computed.contains(&j) && super::is_formula(&self.computed[j])) {
-                let formula = self.formula_now(&r.names, &self.computed[j].formula);
-                (self.computed[j].kept, self.computed[j].formula) = (false, formula);
+            let again = r.kept.contains(&self.computed[j].seq);
+            if again || (computed.contains(&j) && self.computed[j].formula != PENDING) {
+                let formula = super::own_set::rename_gone(&self.formula_now(&r.names, &self.computed[j].formula), &renamed);
+                self.computed[j].formula = formula;
+                self.computed[j].kept &= !again;
+            }
+        }
+        // The list of the formulas has an order of its own: a name it does not know comes before the first one over it.
+        for &j in computed.iter().filter(|&&j| super::is_formula(&self.computed[j])) {
+            let c = &self.computed[j];
+            let (def, called) = (c.def_name().to_string(), [c.name.to_lowercase(), c.def_name().to_lowercase()]);
+            let over = |n: &String| self.computed.iter().any(|c| c.def_name() == n && formula_refs(&c.formula).iter().any(|r| called.contains(r)));
+            if let Some(at) = self.def_order.iter().position(over).filter(|_| !self.def_order.contains(&def)) {
+                self.def_order.insert(at, def);
             }
         }
         let rows = r.rows.into_iter().map(|(at, (n, f))| (at, (n, self.formula_now(&r.names, &f)))).collect();
@@ -802,18 +872,21 @@ impl App {
         self.drop_view_edits();
         let d = &mut self.docs[ai];
         let mut dead: BTreeSet<ChanKey> = chans.iter().filter_map(|&c| d.key_of_chan(c)).collect();
-        let mut over = d.dependents(&dead);
+        // Copies that stay have their samples: what is computed from them goes on.
+        let mut over = if dependents { d.dependents(&dead) } else { d.computed_from(&dead) };
         if !dependents && !over.rows.is_empty() {
             // A row has no values to keep before it is calculated; one that cannot be goes.
             let primary = d.primary_values();
             let _ = d.run_batch(primary);
-            over = d.dependents(&dead);
+            over = d.computed_from(&dead);
         }
         if dependents {
             dead.append(&mut over.chans);
         }
-        let mut removed = d.take_channels(&dead, &over.chans, &over.rows);
+        let lane = self.synced_lane(ai);
+        let mut removed = self.docs[ai].take_channels(&dead, &over.chans, &over.rows);
         (removed.diagrams, removed.synced) = self.take_from_diagrams(ai, &dead, &removed.computed);
+        self.sync_with(ai, lane);
         self.rebuilt(ai);
         DeleteStep { chans, dependents, grid: self.docs[ai].own_grid.clone(), removed: Some(Box::new(removed)) }
     }
@@ -822,9 +895,26 @@ impl App {
         self.drop_view_edits();
         let (diagrams, synced, names) = (std::mem::take(&mut r.diagrams), r.synced, r.names.clone());
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
+        let lane = self.synced_lane(ai);
         let formulas = self.docs[ai].put_channels_back(r);
+        self.sync_with(ai, lane);
         self.give_to_diagrams(ai, (diagrams, synced), &names, &shift, &formulas);
         self.rebuilt(ai);
+    }
+
+    /// The pasted lane «Канал 2» of the merge bar is, which knows it by its place among them.
+    pub(super) fn synced_lane(&self, ai: usize) -> Option<u64> {
+        let bar = self.merge.as_ref().filter(|_| self.active == Some(ai))?;
+        Some(self.docs[ai].pending.get(bar.ch2?)?.lane)
+    }
+
+    /// «Канал 2» is the pasted lane `lane` still; without it the first there is.
+    pub(super) fn sync_with(&mut self, ai: usize, lane: Option<u64>) {
+        let pending = &self.docs[ai].pending;
+        let at = pending.iter().position(|p| Some(p.lane) == lane).or_else(|| pending.iter().position(|p| p.pasted.channel.is_ok()));
+        if let Some(bar) = self.merge.as_mut().filter(|_| self.active == Some(ai)) {
+            bar.ch2 = at;
+        }
     }
 
     /// What is typed or dragged on a lane names it by its place.
@@ -843,6 +933,13 @@ impl App {
         }
     }
 
+    /// Document `ai` has got new channels at the places `analog` and `computed`.
+    pub(super) fn new_places_on_diagrams(&mut self, ai: usize, analog: &[usize], computed: &[usize]) {
+        self.drop_view_edits();
+        self.give_to_diagrams(ai, (Vec::new(), None), &[], analog, computed);
+        self.rebuilt(ai);
+    }
+
     /// The diagrams and the merge bar let go of the channels `dead`, which document `ai` has not any more; `computed`: the
     /// computed ones of them, by the places they had.
     fn take_from_diagrams(&mut self, ai: usize, dead: &BTreeSet<ChanKey>, computed: &[(usize, Computed)]) -> (Vec<DiagramLoss>, Option<Chan>) {
@@ -856,7 +953,6 @@ impl App {
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
             synced = bar.ch1.filter(|k| dead.contains(k)).and_then(chan);
             bar.ch1 = bar.ch1.and_then(|k| after(dead, k));
-            bar.ch2 = d.pending.iter().position(|p| p.pasted.channel.is_ok());
         }
         let mut out = Vec::new();
         for i in self.insts.values_mut() {
@@ -892,7 +988,6 @@ impl App {
         };
         if let Some(bar) = self.merge.as_mut().filter(|_| active) {
             bar.ch1 = bar.ch1.map(back).or(synced.and_then(|c| d.key_of_chan(c)));
-            bar.ch2 = bar.ch2.or(d.pending.iter().position(|p| p.pasted.channel.is_ok()));
         }
         for c in self.insts.values_mut().filter_map(|i| i.chosen.as_mut()).filter(|c| c.at.0 == d.serial) {
             c.at.1 = back(c.at.1);

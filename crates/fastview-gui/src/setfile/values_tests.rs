@@ -71,6 +71,8 @@ fn computed_channels_are_saved_as_they_were_shown() {
                 let mut app = opened(dir.path(), format, rev);
                 show(&mut app.docs[0], how);
                 app.append_computed(&FORMULAS.map(|(n, f)| (n.to_string(), f.to_string()))).unwrap();
+                // Copies too, of channels shown so and of computed ones.
+                app.duplicate_channels(0, &[ChanKey::Analog(0), ChanKey::Digital(1), ChanKey::Computed(0), ChanKey::Computed(3)]);
                 let want = FORMULAS.map(|(n, _)| seen(&app.docs[0], n));
                 let to = dir.path().join("first.cfg");
                 app.save_doc_as(0, &to, complex).unwrap();

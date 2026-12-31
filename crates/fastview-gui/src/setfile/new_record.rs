@@ -196,7 +196,7 @@ impl Doc {
     /// times.
     pub(super) fn is_new_record(&self) -> bool {
         let keys = (0..self.osc.analog.len()).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
-        self.unlike_file().any() || self.computed.iter().any(is_made) || keys.into_iter().any(|k| self.original_name(k).is_some())
+        self.unlike_file().any() || !self.copies().is_empty() || self.computed.iter().any(is_made) || keys.into_iter().any(|k| self.original_name(k).is_some())
     }
 
     /// The document as a new record: with its formula channels after the analog ones in the order of their lanes, their
@@ -365,13 +365,14 @@ impl Doc {
         let mut d = Doc::shell(osc, String::new());
         d.chans = chans;
         for v in &mut d.chans {
-            (v.group, v.merged_after, v.foreign) = (None, None, false);
+            (v.group, v.merged_after, v.foreign, v.copying) = (None, None, false, Default::default());
         }
         (d.codepage, d.read_enc, d.cp_raw) = (cp, self.read_enc, self.cp_raw.filter(|_| cp == self.codepage));
         d.digital_visible.clone_from(&self.digital_visible);
-        d.dig_flags = self.dig_flags.iter().map(|f| crate::app::DigFlags { foreign: false, ..*f }).collect();
+        d.dig_flags = self.dig_flags.iter().map(|f| crate::app::DigFlags { foreign: false, copying: Default::default(), ..*f }).collect();
         d.set.keys.clone_from(&set_keys);
         d.set.tree = self.set.tree.clone();
+        self.copies_have_groups(&mut d.set.tree);
         rekey(&mut d.set.tree, &keys);
         if !complex.is_empty() {
             complex::add_group(d.set.tree.section_mut("Oscillogram"), self.complex_group(&complex, &set_keys, &to, na + made.len()));

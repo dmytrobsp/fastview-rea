@@ -41,20 +41,20 @@ fn place(keys: &[String], at: usize) -> (String, i32) {
     (keys[at].clone(), keys[..at].iter().filter(|k| **k == keys[at]).count() as i32)
 }
 
-fn put_place(n: &mut SetNode, (file, nth): (String, i32)) {
+pub(super) fn put_place(n: &mut SetNode, (file, nth): (String, i32)) {
     n.set_str("File", &file);
     if nth > 0 {
         n.set_int("Nth", nth);
     }
 }
 
-fn place_of(n: &SetNode, keys: &[String]) -> Option<usize> {
+pub(super) fn place_of(n: &SetNode, keys: &[String]) -> Option<usize> {
     let file = n.attrs.get("File")?;
     (0..keys.len()).filter(|&i| keys[i] == *file).nth(usize::try_from(n.get_int("Nth", 0)).ok()?)
 }
 
 /// The numbered children `<what>1`, `<what>2`… of `n`.
-fn numbered<'a>(n: &'a SetNode, what: &'a str) -> impl Iterator<Item = &'a SetNode> {
+pub(super) fn numbered<'a>(n: &'a SetNode, what: &'a str) -> impl Iterator<Item = &'a SetNode> {
     (1..).map_while(move |i| n.child(&format!("{what}{i}")))
 }
 
@@ -110,6 +110,42 @@ impl Doc {
         }
         lost.retain(known);
         lost
+    }
+
+    /// Puts the copies into the groups of the settings `t` for a new record, where they are channels: what gives their
+    /// originals' complex values gives theirs.
+    pub(super) fn copies_have_groups(&self, t: &mut fvb_core::recset::SetTree) {
+        let keys = self.file_keys();
+        let copies = (0..self.osc.analog.len()).filter(|&i| self.osc.analog[i].known_phasors().is_some());
+        let of_file = self.places_in_file();
+        let places: Vec<_> = copies.filter_map(|i| Some((of_file.get(&self.chans[i].copying.of?)?.clone(), place(&keys, i), self.osc.analog[i].id.clone()))).collect();
+        let Some(groups) = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).filter(|_| !places.is_empty()) else { return };
+        for g in groups.children.values_mut() {
+            for (of, copy, name) in &places {
+                let is = |f: &&SetNode| f.get_str("File", "") == of.0 && f.get_int("Nth", 0) == of.1;
+                let Some(mut f) = numbered(g, "Formula").find(is).cloned() else { continue };
+                let n = numbered(g, "Formula").count() + 1;
+                f.set_str("Name", name);
+                f.attrs.remove("Key");
+                f.attrs.remove("Nth");
+                put_place(&mut f, copy.clone());
+                let at = format!("Formula{n}");
+                // (As the file has it among the attributes.)
+                if f.attrs.contains_key("name") {
+                    f.set_str("name", &at);
+                }
+                g.children.insert(at, f);
+            }
+        }
+    }
+
+    /// The copies of the record's channels have the complex values these have.
+    pub(super) fn copies_have_angles(&mut self) {
+        for (copy, of) in self.copies_of(&self.record_channels().collect::<BTreeSet<_>>().difference(&self.copies()).copied().collect()) {
+            if let (ChanKey::Analog(c), ChanKey::Analog(i)) = (copy, of) {
+                self.osc.analog[c].angle = self.osc.analog[i].angle.clone();
+            }
+        }
     }
 
     fn file_keys(&self) -> Vec<String> {
