@@ -42,6 +42,7 @@ struct KeptCorr {
     chan: usize,
     freq: Vec<f64>,
     fs: f64,
+    file: Option<(f64, f64)>,
     nominal: f64,
     as_0_11: bool,
 }
@@ -131,7 +132,7 @@ impl OscChannels {
             rates,
             freq: osc.freq_track.clone(),
             gain1: osc.harmonic1_gain,
-            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), fs: c.fs, nominal: c.nominal, as_0_11: c.as_0_11 }),
+            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }),
             late: Vec::new(),
         }
     }
@@ -144,7 +145,7 @@ impl OscChannels {
 
     /// The correction for channel `ch`, if any.
     fn fc(&self, ch: usize) -> Option<FreqCorr<'_>> {
-        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, fs: c.fs, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
+        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
     }
 
     /// Channel `ch`'s window (used by the signal functions).

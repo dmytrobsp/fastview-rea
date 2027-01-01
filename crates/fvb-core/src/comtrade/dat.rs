@@ -205,8 +205,34 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     if rec.rate_r == 0.0 && rec.time.get(1).is_some_and(|&t| t > 0.0) {
         rec.rate_r = int_rate(1.0 / rec.time[1], rec.line_freq);
     }
+    rec.read_rate = rec.rate_r;
+    rec.file_rate = match rec.rate_segs[..] {
+        [(rate, _)] if rate > 0.0 => rate,
+        _ if rec.rate_segs.iter().any(|s| s.0 > 0.0) => 0.0,
+        _ => rate_by_times(&rec.time, mult.max(1.0) / rec.stamp_per_second(), rec.rate_r),
+    };
     rec.rebuild_freq_track();
     Ok(())
+}
+
+/// The rate of a record that is timed by stamps in whole units of `unit` seconds: the mean one where its steps are even, 0
+/// where they are not. Stamps are rounded, so the integer rate `whole` is taken where they agree with it, then a whole number
+/// of Hz that they agree with.
+fn rate_by_times(time: &[f64], unit: f64, whole: f64) -> f64 {
+    let (Some(first), Some(last)) = (time.first(), time.last()) else { return 0.0 };
+    let steps = time.len() as f64 - 1.0;
+    let step = (last - first) / steps;
+    let unit = unit * 1.001;
+    // (Not above 0: a sample alone, too.)
+    if !(step > 0.0 && step.is_finite()) || time.iter().enumerate().any(|(k, t)| (t - first - k as f64 * step).abs() > unit.max(step / 50.0)) {
+        return 0.0;
+    }
+    let off = |rate: f64| (1.0 / rate - step).abs();
+    let agrees = |rate: &f64| *rate > 0.0 && off(*rate) * steps <= unit;
+    // A recorder may round its step once and count on: 833 µs for 1200 Hz.
+    let one_step = |rate: &f64| *rate > 0.0 && off(*rate) <= unit / 2.0;
+    let hz = (1.0 / step).round();
+    [whole, hz].into_iter().find(agrees).or(Some(whole).filter(one_step)).unwrap_or(1.0 / step)
 }
 
 /// The ASCII reader with a row per line ([`Rules::ascii_rows`]). Each row's time stamp goes to `stamps`, as the other

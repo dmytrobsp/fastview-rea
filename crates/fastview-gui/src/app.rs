@@ -1670,12 +1670,12 @@ impl Doc {
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
             // A pasted channel (bit 14) over its own samples: N from its own
-            // rate, which is the correction's too.
+            // rate; the correction counts with that of its file.
             let Some(p) = self.pending.iter().find(|p| p.lane == c.seq) else { return };
             match &p.pasted.channel {
                 Ok(a) => {
                     let pn = if p.pasted.rate == 0.0 { n } else { self.osc.period_of(p.pasted.rate).max(1) };
-                    let own_corr = corr.map(|q| fvb_core::freqcorr::FreqCorr { fs: if p.pasted.rate == 0.0 { q.fs } else { p.pasted.rate }, ..q });
+                    let own_corr = corr.map(|q| q.sampled_at(p.pasted.sampled_at()));
                     // Read ×k in the copied channel's display mode.
                     let k = p.display_k();
                     let x: Vec<f64> = if c.adc_counts {

@@ -18,7 +18,7 @@ fn with_unit(unit: &str) -> Oscillogram {
 }
 
 fn corr(freq: &[f64], fs: f64) -> FreqCorr<'_> {
-    FreqCorr { chan: 99, freq, fs, nominal: 50.0, as_0_11: false }
+    FreqCorr { chan: 99, freq, fs, file: None, nominal: 50.0, as_0_11: false }
 }
 
 /// The weights add up to exactly `P/f`: a constant's mean is the constant.

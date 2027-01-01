@@ -104,6 +104,7 @@ pub fn clip_record(d: &Doc) -> ClipRecord {
     let dur_ms = fvb_core::views::fmt_g((duration(&d.osc.time) * 1e6).round());
     let mut rec = ClipRecord {
         rate: d.osc.rate_r,
+        file_rate: d.osc.rate_of_file().filter(|r| *r != d.osc.rate_r).unwrap_or(0.0),
         time_multiplier: 1.0,
         times_us: d.osc.time.iter().map(|t| (t * 1e6).round() as i64).collect(),
         // The record's track, 0 past its end.
@@ -252,7 +253,7 @@ fn clip_chans(rec: &ClipRecord, rev_year: i32) -> Vec<ClipChan> {
                     }),
                 })
             };
-            ClipChan { pasted: Pasted { channel, times, rate: rec.rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
+            ClipChan { pasted: Pasted { channel, times, rate: rec.rate, file_rate: rec.file_rate }, color: c.color.map_or(egui::Color32::TRANSPARENT, from_colorref), start, primary_mode: c.primary_mode, lane: 0, name_color: c.name_color.map(from_colorref), name_style: crate::app::NameStyle::from_bits(c.name_format), show_flags: c.show_flags }
         })
         .collect()
 }
@@ -1058,7 +1059,7 @@ impl App {
                     ChanKey::Axis(_) => return,
                 };
                 let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1 };
-                let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, fs: if p.pasted.rate > 0.0 { p.pasted.rate } else { c.fs }, ..c });
+                let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, ..c }.sampled_at(p.pasted.sampled_at().max(0.0)));
                 // The pasted channel through the value accessor (no
                 // bit-14 branch: its own samples, DC and invert applied —
                 // the lane's `pending_own`), not the clip's raw values.

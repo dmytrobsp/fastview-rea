@@ -298,8 +298,13 @@ pub struct Oscillogram {
     /// 0-based index of the next run's first sample (COMTRADE's endsamp,
     /// as an OSC2 block × samples per block, which we no longer read).
     pub rate_segs: Vec<(f64, usize)>,
-    /// The record's integer rate.
+    /// The record's integer rate: a multiple of the network frequency ([`int_rate`]), so that a period is a whole number of
+    /// samples, or what was typed in «Параметри файлу».
     pub rate_r: f64,
+    /// [`Oscillogram::rate_r`] as the record was read, and the rate of the file that it was rounded from: what the frequency
+    /// correction counts with while none was typed (#658). 0: the file says no one rate (several sections, uneven stamps).
+    pub read_rate: f64,
+    pub file_rate: f64,
     /// The `.cfg`'s time multiplier (1 elsewhere).
     pub time_mult: f64,
     /// The per-sample nominal frequency (built by
@@ -326,7 +331,7 @@ pub struct Oscillogram {
     pub text_bom: bool,
     /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
     /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
-    /// network frequency for a frequency channel that reads 0, the mean under the correction
+    /// network frequency for a frequency channel that reads 0, the mean under the correction and the rate it counts with
     /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
     pub as_0_11: bool,
 }
@@ -426,6 +431,8 @@ impl Oscillogram {
             stamps: self.stamps.clone(),
             rate_segs: self.rate_segs.clone(),
             rate_r: self.rate_r,
+            read_rate: self.read_rate,
+            file_rate: self.file_rate,
             time_mult: self.time_mult,
             freq_track: Vec::new(),
             trigger_sample: self.trigger_sample,
@@ -469,6 +476,12 @@ impl Oscillogram {
         } else {
             self.sample_rate
         }
+    }
+
+    /// The sampling rate of the record's file while none was typed in «Параметри файлу»; `None` too where the file says no
+    /// one rate.
+    pub fn rate_of_file(&self) -> Option<f64> {
+        (self.file_rate > 0.0 && self.rate_r == self.read_rate).then_some(self.file_rate)
     }
 
     /// The window of a channel's statistics and phasors (every

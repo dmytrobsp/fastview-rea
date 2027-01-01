@@ -150,6 +150,13 @@ several sections their mean snapped to a standard rate, and without a rate that 
 line frequency of 0 it is the rate itself, rounded to a whole number (1234.5 Hz gives 1235). It can be typed in «Параметри
 файлу»; the times stay.
 
+«Частота для корекції розрахункових значень» makes the windows periods of a measured frequency, which are no whole number
+of samples. It counts with the rate of the file itself, not with R, while none was typed
+([#658](https://github.com/dmytrobsp/fastview-rea/issues/658)): else a steady wave would read differently by its phase, at
+1000 Hz and 60 Hz by 1 % and 4°. Without a rate in the `.cfg` that is the mean rate of even stamps; where these agree with R
+to their rounding it is R, and with uneven steps too. A pasted channel has the rate of its own file, a merged one that of the
+record it is in. A record with several rate sections has no such correction.
+
 ## Writing
 
 - The `.cfg` is written with CR LF line ends. It has the revision as read and the analog, digital, rate and stamp

@@ -719,7 +719,7 @@ fn a_merged_record_saves_and_reads_back_on_its_time_axis() {
             let base = parse(&cfg(rev, 1, 0, &one_rate(100), ft, tail), &dat).unwrap();
             let mut ch = base.analog[0].clone();
             ch.samples = (0..200).map(|k| (k % 9) as f64).collect();
-            let pasted = fvb_core::merge::Pasted { channel: Ok(ch), times: (0..200).map(|k| k as f64 / 2000.0).collect(), rate: 2000.0 };
+            let pasted = fvb_core::merge::Pasted { channel: Ok(ch), times: (0..200).map(|k| k as f64 / 2000.0).collect(), rate: 2000.0, file_rate: 0.0 };
             let m = merge(&base, &[&pasted]);
             assert_eq!(m.rate_segs.len(), 1, "one section");
             same_times(&m, &format!("{rev} {ft} pasted"));

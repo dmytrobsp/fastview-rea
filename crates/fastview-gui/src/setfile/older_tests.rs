@@ -1,12 +1,12 @@
 //! Channels with an angle in files of 0.11.0: no file that it opened with its angle opens without it, though the formulas give
-//! other values since (#656, #657, #580, a frequency channel that reads 0 at 60 Hz). The files in `from_0_11` were written by
+//! other values since (#656, #657, #580, #658, a frequency channel that reads 0 at 60 Hz). The files in `from_0_11` were written by
 //! that release itself (synthetic ones; the `.set` as UTF-8 here); the others are made by the switch that stands for it.
 
 use super::new_record_tests::again;
 use super::own_set_tests::set;
 use super::{ComplexAs, SaveHow};
 use crate::app::App;
-use fvb_core::comtrade::FileType;
+use fvb_core::comtrade::{DataFormat, FileType};
 use fvb_core::recset::SetNode;
 use num_complex::Complex64;
 use std::path::{Path, PathBuf};
@@ -32,9 +32,9 @@ fn same(app: &App, was: &[(String, Vec<Complex64>)], tag: &str) {
     }
 }
 
-/// The record of `app` saved as a new one in every data type, and each opened: the angles are there.
-fn saved_in_every_type(path: &Path, dir: &Path, was: &[(String, Vec<Complex64>)], tag: &str) {
-    for data in FileType::DATA {
+/// The record in `path` saved as a new one in the data `types`, and each opened: the angles are there.
+fn saved_in(types: &[DataFormat], path: &Path, dir: &Path, was: &[(String, Vec<Complex64>)], tag: &str) {
+    for &data in types {
         let mut app = again(path);
         let to = dir.join("next.cfg");
         app.save_doc_with(0, &to, SaveHow { file: FileType { rev: 2013, data }, complex: ComplexAs::One }).unwrap();
@@ -50,10 +50,14 @@ fn change_group(dir: &Path, name: &str, change: impl FnOnce(&mut SetNode)) {
     std::fs::write(dir.join(name).with_extension("set"), t.to_file_bytes()).unwrap();
 }
 
-/// A record of 20 samples a period of `hz` with a voltage (100 / 1), a current and the frequency `f`, of 0 where it was not
+/// A record at `rate` in a network of `hz` with a voltage (100 / 1), a current and the frequency `f`, of 0 where it was not
 /// measured; `dc`: none, a decaying one of 2 % and one of 100 % of the amplitude.
-fn record(dir: &Path, (hz, f): (f64, f64), dc: usize, format: &str) -> PathBuf {
-    let (n, rate) = (200, 20.0 * hz);
+fn record(dir: &Path, case: (f64, f64, f64), dc: usize, format: &str) -> PathBuf {
+    long_record(dir, case, dc, format, 200)
+}
+
+/// [`record`] of `n` samples.
+fn long_record(dir: &Path, (hz, f, rate): (f64, f64, f64), dc: usize, format: &str, n: usize) -> PathBuf {
     let mut cfg = String::from("S,D,2013\n3,3A,0D\n1,Ua,A,,V,0.01,0,0,-32767,32767,100,1,S\n2,Ia,A,,A,0.002,0,0,-32767,32767,5,1,S\n3,F,,,Hz,0.01,0,0,-32767,32767,1,1,S\n");
     cfg += &format!("{hz}\n1\n{rate},{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\n{format}\n1\n0,0\nB,3\n");
     let real = if f == 0.0 { hz } else { f };
@@ -98,50 +102,62 @@ fn saved(app: &mut App, to: &Path, counts: bool) {
     app.save_doc_as(0, to, ComplexAs::One).unwrap();
 }
 
-/// A file as 0.11.0 wrote it (with its values, without the mark), and one of now, for the frequencies, the DC parts and the data
-/// types there are: opened, saved in every type and opened again each channel has its angle.
+/// A file as 0.11.0 wrote it (with its values, without the mark), and one of now, for the frequencies, the rates (multiples of
+/// the network frequency or not), the DC parts and the data types there are: opened, saved in another type and opened again
+/// each channel has its angle.
 #[test]
 fn a_file_of_an_older_release_keeps_its_angles() {
-    let mut without = 0;
-    for case in [(50.0, 49.7), (50.0, 49.97), (50.0, 50.0), (60.0, 59.95), (60.0, 0.0)] {
-        for dc in 0..3 {
-            for format in ["ASCII", "BINARY", "BINARY32", "FLOAT32"] {
-                for (older, counts) in [(true, false), (true, true), (false, false)] {
-                    let tag = format!("{case:?}, DC {dc}, {format}, of 0.11 {older}, counts {counts}");
-                    let dir = tempfile::tempdir().unwrap();
-                    let mut app = again(&record(dir.path(), case, dc, format));
-                    app.docs[0].osc.as_0_11 = older;
-                    let to = dir.path().join("new.cfg");
-                    saved(&mut app, &to, counts);
-                    change_group(dir.path(), "new", |g| {
-                        assert!(g.attrs.contains_key("Release"), "{tag}");
-                        if older {
-                            g.attrs.remove("Release");
-                        }
-                    });
-                    let file = again(&to);
-                    let was = angles(&file);
-                    same(&file, &was, &tag);
-                    if dc == 2 || case.1 == 0.0 {
-                        saved_in_every_type(&to, dir.path(), &was, &tag);
-                    }
-                    // The values are not those of now.
+    let cases = [(50.0, 49.7, 1000.0), (50.0, 49.97, 1000.0), (50.0, 50.0, 1000.0), (60.0, 59.95, 1200.0), (60.0, 0.0, 1200.0), (60.0, 59.95, 1000.0), (60.0, 0.0, 1000.0), (60.0, 60.0, 1000.0), (50.0, 49.7, 1234.0)];
+    let moved: Vec<usize> = std::thread::scope(|s| {
+        let all: Vec<_> = cases.map(|case| s.spawn(move || of_an_older_release(case))).into_iter().collect();
+        all.into_iter().zip(cases).map(|(t, case)| t.join().unwrap_or_else(|_| panic!("{case:?}"))).collect()
+    });
+    // The values are not those of now: of the 24 files of each case, those with the ratio in the counts and those that the rate
+    // moves, the file's or 50 Hz.
+    assert!(moved.iter().sum::<usize>() > 20 && moved[5..].iter().all(|n| *n == 24), "the values moved in {moved:?}");
+}
+
+/// The files for one frequency: how many of those of 0.11.0 have other values than now.
+fn of_an_older_release(case: (f64, f64, f64)) -> usize {
+    let (mut without, mut nth) = (0, 0);
+    for dc in 0..3 {
+        for (own, format) in ["ASCII", "BINARY", "BINARY32", "FLOAT32"].into_iter().enumerate() {
+            for (older, counts) in [(true, false), (true, true), (false, false)] {
+                let tag = format!("{case:?}, DC {dc}, {format}, of 0.11 {older}, counts {counts}");
+                let dir = tempfile::tempdir().unwrap();
+                let mut app = again(&record(dir.path(), case, dc, format));
+                app.docs[0].osc.as_0_11 = older;
+                let to = dir.path().join("new.cfg");
+                saved(&mut app, &to, counts);
+                change_group(dir.path(), "new", |g| {
+                    assert!(g.attrs.contains_key("Release"), "{tag}");
                     if older {
-                        let now: Vec<f64> = { let mut a = again(&dir.path().join("rec.cfg")); saved(&mut a, &dir.path().join("now.cfg"), counts); a.docs[0].osc.analog[3].samples.clone() };
-                        without += usize::from(now != file.docs[0].osc.analog[3].samples);
+                        g.attrs.remove("Release");
                     }
+                });
+                let file = again(&to);
+                let was = angles(&file);
+                same(&file, &was, &tag);
+                // Another type each time.
+                nth += 1;
+                saved_in(&[FileType::DATA[(own + 1 + nth % 3) % 4]], &to, dir.path(), &was, &tag);
+                // The values are not those of now.
+                if older {
+                    let now: Vec<f64> = { let mut a = again(&dir.path().join("rec.cfg")); saved(&mut a, &dir.path().join("now.cfg"), counts); a.docs[0].osc.analog[3].samples.clone() };
+                    without += usize::from(now != file.docs[0].osc.analog[3].samples);
                 }
             }
         }
     }
-    assert!(without > 40, "the values moved in {without} of 120 files");
+    without
 }
 
 /// The files of 0.11.0 itself, and one of this release that 0.11.0 saved in another data type, with its own distances in the
 /// group: the angles are there, and a group keeps its mark or its want of one. Another formula's curve gets none.
 #[test]
 fn the_files_of_0_11_have_their_angles() {
-    let files: [(&str, [&[u8]; 2], &str, bool); 3] = [
+    let files: [(&str, [&[u8]; 2], &str, bool); 4] = [
+        ("1000 Hz at 60", [include_bytes!("from_0_11/rate.cfg"), include_bytes!("from_0_11/rate.dat")], include_str!("from_0_11/rate.set.xml"), false),
         ("49.7 Hz", [include_bytes!("from_0_11/measured.cfg"), include_bytes!("from_0_11/measured.dat")], include_str!("from_0_11/measured.set.xml"), false),
         ("0 Hz at 60", [include_bytes!("from_0_11/zero.cfg"), include_bytes!("from_0_11/zero.dat")], include_str!("from_0_11/zero.set.xml"), false),
         ("saved anew", [include_bytes!("from_0_11/anew.cfg"), include_bytes!("from_0_11/anew.dat")], include_str!("from_0_11/anew.set.xml"), true),
@@ -156,7 +172,7 @@ fn the_files_of_0_11_have_their_angles() {
         let mut app = again(&path);
         let was = angles(&app);
         same(&app, &was, tag);
-        saved_in_every_type(&path, dir.path(), &was, tag);
+        saved_in(&FileType::DATA, &path, dir.path(), &was, tag);
         // Its settings alone saved.
         app.docs[0].set.modified = true;
         assert!(app.save_active());

@@ -330,10 +330,18 @@ fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
 pub struct Pasted {
     pub channel: Result<AnalogChannel, DigitalChannel>,
     pub times: Vec<f64>,
+    /// The integer rate of its record; 0: none of its own.
     pub rate: f64,
+    /// The rate of its file where `rate` was rounded from it, else 0 ([`crate::clipdata::ClipRecord::file_rate`]).
+    pub file_rate: f64,
 }
 
 impl Pasted {
+    /// The rate its samples were taken at, for the frequency correction; 0: the document's.
+    pub fn sampled_at(&self) -> f64 {
+        if self.file_rate > 0.0 { self.file_rate } else { self.rate }
+    }
+
     fn len(&self) -> usize {
         match &self.channel {
             Ok(a) => a.samples.len(),
@@ -978,6 +986,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         // integer, then the track over the grid.
         out.rate_segs = vec![(g.rate, grid.len())];
         out.rate_r = f64::from(crate::comtrade::round_fv(g.rate) as i32);
+        (out.read_rate, out.file_rate) = (out.rate_r, g.rate);
         // (A revision 1991 binary record is read at the section's rate times the multiplier.)
         if !crate::comtrade::Rules::of(base.rev_year).time {
             out.time_mult = 1.0;
@@ -1047,7 +1056,8 @@ fn emptied(a: &AnalogChannel) -> AnalogChannel {
 /// channel with it would read other values than now: with several rate sections, or where a period has no whole number of
 /// samples, which the record's own channels round down ([`Oscillogram::samples_per_cycle`]) and an own rate to the nearest.
 /// The rate of a record as loaded is a multiple of the network frequency ([`crate::comtrade::int_rate`]: 1000 Hz at 60 Hz
-/// is 1020), so there the two agree and it is kept; one typed in «Параметри файлу» need not be.
+/// is 1020), so there the two agree and it is kept; one typed in «Параметри файлу» need not be. The frequency correction knows
+/// the rate of the file that it stands for ([`crate::freqcorr::FreqCorr::at_rate`]).
 fn kept_own_rate(base: &Oscillogram) -> f64 {
     let own = base.analog.iter().map(|c| c.own_rate).chain(base.digital.iter().map(|c| c.own_rate)).fold(0.0, f64::max);
     let rec = base.int_rate_hz();
@@ -1293,7 +1303,7 @@ mod tests {
         let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
         let (x1, x2) = (sine(n, per, 0.0, None), sine(n, per, -std::f64::consts::PI / 10.0, None));
         let freq = vec![50.0; n];
-        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, fs: 1000.0, nominal: 50.0, as_0_11: false };
+        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, fs: 1000.0, file: None, nominal: 50.0, as_0_11: false };
         let c1 = SyncChan { times: &t, x: &x1, n: per, corr: Some(fc) };
         let c2 = SyncChan { times: &t, x: &x2, n: per, corr: Some(fc) };
         let (off, msg) = sync_by_prefault(&c1, &c2, 100, 100, 50.0).unwrap();
@@ -1369,7 +1379,7 @@ mod tests {
 
     /// The record's channels as pasted ones, at the times `times`.
     fn both(o: &Oscillogram, times: &[f64]) -> [Pasted; 2] {
-        let p = |channel| Pasted { channel, times: times.to_vec(), rate: 1000.0 };
+        let p = |channel| Pasted { channel, times: times.to_vec(), rate: 1000.0, file_rate: 0.0 };
         [p(Ok(o.analog[0].clone())), p(Err(o.digital[0].clone()))]
     }
 
@@ -1830,7 +1840,7 @@ mod tests {
         let (base, _) = size_pair(1000.0, 0.099);
         let from = stamped(2, &(0..100).map(|k| if k == 1 { 900 } else { EVEN(k) }).collect::<Vec<_>>());
         assert_eq!(from.rate_r, 1100.0);
-        let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r };
+        let p = Pasted { channel: Ok(from.analog[0].clone()), times: from.time.clone(), rate: from.rate_r, file_rate: 0.0 };
         let m = done(&base, &[p], 0.0);
         assert_eq!((m.put, m.osc.time), (Some(vec![]), base.time));
     }
@@ -1843,7 +1853,7 @@ mod tests {
         let dat: String = (0..100).map(|k| format!("{},{},{k}\n", k + 1, k * 1000)).collect();
         let base = crate::comtrade::parse(&cfg, dat.as_bytes()).unwrap();
         let times = (0..100).map(|k| end * f64::from(k) / 99.0).collect();
-        let pasted = [Pasted { channel: Ok(base.analog[0].clone()), times, rate }];
+        let pasted = [Pasted { channel: Ok(base.analog[0].clone()), times, rate, file_rate: 0.0 }];
         (base, pasted)
     }
 
@@ -1976,7 +1986,7 @@ mod tests {
         let (mut base, pasted) = size_pair(1000.0, 0.099);
         let kept = |base: &Oscillogram, p: &Pasted| merge(base, &[p], 0.0, 0).unwrap().osc.time.starts_with(&base.time);
         assert!(kept(&base, &pasted[0]));
-        let at = |rate: f64, step: f64, n: usize| Pasted { times: (0..n).map(|k| k as f64 * step).collect(), rate, channel: pasted[0].channel.clone().map(|a| AnalogChannel { samples: vec![1.0; n], ..a }) };
+        let at = |rate: f64, step: f64, n: usize| Pasted { times: (0..n).map(|k| k as f64 * step).collect(), rate, file_rate: 0.0, channel: pasted[0].channel.clone().map(|a| AnalogChannel { samples: vec![1.0; n], ..a }) };
         assert!(kept(&base, &at(1004.0, 1.0 / 1004.0, 100)), "a drifting clock");
         assert!(!kept(&base, &at(1050.0, 1.0 / 1050.0, 100)));
         assert!(kept(&base, &at(0.0, 0.01, 10)), "a slow record has no rate");

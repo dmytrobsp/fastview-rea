@@ -740,8 +740,8 @@ pub(crate) fn freq_bins(d: &Doc, samples: &[f64], who: Option<ChanKey>, own_rate
 /// `Doc::reflag_computed` builds it (gated on the record, never on
 /// the channel's kind; only the selected frequency channel itself is exempt).
 pub(crate) fn pending_corr(d: &Doc, j: usize) -> Option<fvb_core::freqcorr::FreqCorr<'_>> {
-    let rate = d.pending_of(j)?.pasted.rate;
-    fvb_core::freqcorr::of(&d.osc).filter(|_| fvb_core::freqcorr::selected_extra(&d.osc) != Some(j)).map(|c| c.at_rate(rate))
+    let rate = d.pending_of(j)?.pasted.sampled_at();
+    fvb_core::freqcorr::of(&d.osc).filter(|_| fvb_core::freqcorr::selected_extra(&d.osc) != Some(j)).map(|c| c.sampled_at(rate))
 }
 
 /// A pasted analog lane's bins in the frequency diagram: its own samples at
