@@ -261,8 +261,8 @@ A `.cff` is one file with sections in this order:
 
 ### A record's comment is its own
 
-A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the `.set`, which a `.cfg` and a
-`.cff` of one name share, is not part of this):
+A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the settings of two records of one name
+are [below](#the-settings-of-two-records-of-one-name)):
 
 - a `.cff` has an HDR section in any case, empty when there is no comment, so it reads no `.hdr`;
 - a `.cfg` written without a comment beside a `.hdr` that has text empties that file. «Зберегти як…» asks before it
@@ -270,6 +270,18 @@ A record CASTOR writes never shows the text of another record's `.hdr` (#595, #5
   with, nor when the record file is not written. No `.hdr` is made where there was none;
 - a `.cff` that is not rewritten (another program's, with no HDR section) takes no `.hdr` that stands beside a `.cfg` of its
   name (above).
+
+### The settings of two records of one name
+
+`rec.cfg` and `rec.cff` in one folder have their settings each (#650): the comment typed and the code page with them.
+
+- A `.set` says in `Oscillogram`, `SavedFor`, which of the two it was saved for, `cfg` or `cff`. The other one neither reads
+  nor writes it: its own is `rec.cfg.set` or `rec.cff.set`, made when it is saved. A record reads and writes that file
+  whenever it is there, else `rec.set`.
+- A `rec.set` that does not say, an older version's, is read by both. While the other record is there and has no file of its
+  own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
+- The archive search deletes with a record its own settings only.
+- CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
 
 ## Text
 

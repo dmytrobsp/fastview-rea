@@ -267,7 +267,7 @@ pub fn scan(root: &Path, recursive: bool, cancel: &AtomicBool) -> Vec<Found> {
 }
 
 /// Files deleted together with `path`: the existing companions
-/// of its kind.
+/// of its kind, and of the settings those of this record, not of another one of the name (#650).
 pub fn companions(path: &Path) -> Vec<PathBuf> {
     let s = path.to_string_lossy().to_lowercase();
     let exts: &[&str] = match &s[s.len().saturating_sub(4)..] {
@@ -282,6 +282,8 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
     let mut out = vec![path.to_path_buf()];
     let (Some(dir), Some(stem)) = (path.parent(), path.file_stem()) else { return out };
     let Ok(entries) = std::fs::read_dir(if dir.as_os_str().is_empty() { Path::new(".") } else { dir }) else { return out };
+    let sets = fvb_core::recset::SetFiles::of(path);
+    let of_other = |p: &PathBuf| sets.of_other().is_some_and(|s| crate::app::same_file(s, p));
     let mut found: Vec<(usize, PathBuf)> = entries
         .filter_map(Result::ok)
         .map(|e| e.path())
@@ -290,9 +292,10 @@ pub fn companions(path: &Path) -> Vec<PathBuf> {
             let ext = p.extension()?.to_string_lossy().to_lowercase();
             exts.iter().position(|e| *e == ext).map(|i| (i, p))
         })
+        .filter(|(i, p)| exts[*i] != "set" || !of_other(p))
         .collect();
     found.sort();
-    out.extend(found.into_iter().map(|(_, p)| p));
+    out.extend(found.into_iter().map(|(_, p)| p).chain(sets.named().map(Path::to_path_buf)));
     out
 }
 

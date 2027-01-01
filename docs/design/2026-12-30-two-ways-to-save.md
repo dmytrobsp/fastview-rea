@@ -168,3 +168,14 @@ The rules are in [comtrade.md](../comtrade.md#a-records-comment-is-its-own).
 
 The archive (`.zip`) keeps its form (point 9 above) but writes its names in the page a new record would (#594): 1251 when a
 name needs it. When an open would guess another page from those names, it holds a `.set` with the page alone.
+
+## The settings of `rec.cfg` and `rec.cff` are their own (#650, 0.12.0)
+
+The `.set` went by the file's name only too, so each of the two opened with what the other had saved: the settings, the
+comment, the code page (and names read in the wrong one). The rule: **a `.set` says which of the two it was saved for, and the
+other one does not use it but has a file of its own, `rec.cfg.set` or `rec.cff.set`.** A `.set` without the note is for both; the
+first of the two that is saved then leaves it to the other. Nothing is asked, as nothing is replaced: a Save As of `rec.cff` as
+`rec.cfg` leaves the settings of `rec.cff` alone. Save As asks still about a file left from a record that is gone.
+
+Considered: one file with a question before the other record's settings are replaced (one of the two always loses them);
+one file with the settings of both (an older version would read, and write, the wrong half).

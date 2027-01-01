@@ -11,6 +11,7 @@
 
 use crate::settree::{self, Node};
 use std::collections::BTreeMap;
+use std::path::{Path, PathBuf};
 
 /// One node of the tree.
 #[derive(Debug, Default, Clone, PartialEq)]
@@ -278,6 +279,93 @@ pub fn record_base(record: &std::path::Path) -> String {
         chars[..n - 4].iter().collect()
     } else {
         s.into_owned()
+    }
+}
+
+/// In `Oscillogram`: which of the two records of one name the settings were saved for, `cfg` or `cff` (#650).
+const SAVED_FOR: &str = "SavedFor";
+
+/// `cfg` or `cff`, by a record file's extension.
+fn kind_of(record: &Path) -> Option<&'static str> {
+    let ext = record.extension()?;
+    ["cfg", "cff"].into_iter().find(|k| ext.eq_ignore_ascii_case(k))
+}
+
+/// Notes in the settings `t` that they are of the record file `record`. An older version keeps the note and does nothing
+/// with it.
+pub fn note_record(t: &mut SetTree, record: &Path) {
+    if let Some(kind) = kind_of(record) {
+        t.section_mut("Oscillogram").set_str(SAVED_FOR, kind);
+    }
+}
+
+/// Where the settings of `rec.cfg` and `rec.cff`, two records of one name in one folder, are (#650). `rec.set` is that of
+/// the record it says it was saved for; one that does not say, an older version's, is read by both, and kept for the other
+/// one when it has nothing else. The record that cannot have it has a file of its own: `rec.cfg.set` or `rec.cff.set`.
+pub struct SetFiles {
+    record: PathBuf,
+    /// The file by the name of both records.
+    shared: PathBuf,
+    /// The file by the name of this record, and the other record's.
+    own: Option<(PathBuf, PathBuf)>,
+    /// `shared` is there and says it is this record's (`Some(true)`) or the other's.
+    said: Option<bool>,
+}
+
+impl SetFiles {
+    pub fn of(record: &Path) -> SetFiles {
+        let named = |ext: &str| {
+            let mut name = record.as_os_str().to_os_string();
+            name.push(ext);
+            PathBuf::from(name)
+        };
+        let shared = set_path(record);
+        let Some(kind) = kind_of(record) else { return SetFiles { record: record.to_path_buf(), shared, own: None, said: None } };
+        let other: &[&str] = if kind == "cfg" { &["cff", "CFF", "Cff"] } else { &["cfg", "CFG", "Cfg"] };
+        let there = other.iter().map(|e| record.with_extension(e)).find(|p| p.is_file());
+        let mut t = SetTree::default();
+        let said = if shared.exists() && t.load_path(&shared) { t.section("Oscillogram").and_then(|o| o.attrs.get(SAVED_FOR)).map(|k| k == kind) } else { None };
+        let others = there.unwrap_or_else(|| record.with_extension(other[0]));
+        SetFiles { record: record.to_path_buf(), shared, own: Some((named(".set"), others)), said }
+    }
+
+    /// The file an open reads; it may not be there.
+    pub fn to_read(&self) -> PathBuf {
+        match &self.own {
+            Some((own, _)) if own.exists() => own.clone(),
+            // (As without a `.set`: [`SetTree::load_path`].)
+            Some(_) if self.said == Some(false) => PathBuf::from(format!("{}.ini", record_base(&self.record))),
+            _ => self.shared.clone(),
+        }
+    }
+
+    /// The file a save writes.
+    pub fn to_write(&self) -> PathBuf {
+        match &self.own {
+            Some((own, _)) if own.exists() || self.is_others() => own.clone(),
+            _ => self.shared.clone(),
+        }
+    }
+
+    /// `rec.cfg.set` or `rec.cff.set`, when it is there.
+    pub fn named(&self) -> Option<&Path> {
+        self.own.as_ref().map(|o| o.0.as_path()).filter(|p| p.is_file())
+    }
+
+    /// `rec.set`, when it is there and the other record's.
+    pub fn of_other(&self) -> Option<&Path> {
+        self.is_others().then_some(&self.shared)
+    }
+
+    /// `rec.set` is there and is the other record's, or does not say whose it is while the other record has no other one.
+    fn is_others(&self) -> bool {
+        let Some((_, other)) = &self.own else { return false };
+        let alone = || {
+            let mut own = other.as_os_str().to_os_string();
+            own.push(".set");
+            other.is_file() && !Path::new(&own).exists()
+        };
+        self.shared.exists() && !self.said.unwrap_or_else(|| !alone())
     }
 }
 
