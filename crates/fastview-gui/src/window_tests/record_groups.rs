@@ -226,14 +226,14 @@ impl Model {
         self.prune();
     }
     /// The tab to the end of group `g`.
-    fn to_group(&mut self, s: u64, g: usize) {
+    fn move_to_group(&mut self, s: u64, g: usize) {
         self.tabs.retain(|t| t.0 != s);
         self.tabs.push((s, g));
         self.activate(s);
         self.prune();
     }
     /// The tab to the place of `onto` in its group, past those between.
-    fn to_place(&mut self, s: u64, onto: u64) {
+    fn move_to_place(&mut self, s: u64, onto: u64) {
         let places: Vec<usize> = (0..self.tabs.len()).filter(|&i| self.tabs[i].1 == self.group(s)).collect();
         let mut row: Vec<(u64, usize)> = places.iter().map(|&i| self.tabs[i]).collect();
         let (a, b) = (row.iter().position(|t| t.0 == s).unwrap(), row.iter().position(|t| t.0 == onto).unwrap());
@@ -301,7 +301,7 @@ fn a_random_run_of_the_tabs_agrees_with_plain_lists() {
                     let (a, b) = (tab(&w, s), tab(&w, onto));
                     let past = b.width() / 4.0 * (b.center().x - a.center().x).signum();
                     drag(&mut w, a.center() - Vec2::new(10.0, 0.0), b.center() + Vec2::new(past, 0.0), 1 + other);
-                    m.to_place(s, onto);
+                    m.move_to_place(s, onto);
                     format!("{s} dragged onto {onto}")
                 }
                 6 if shown => {
@@ -314,9 +314,9 @@ fn a_random_run_of_the_tabs_agrees_with_plain_lists() {
                     drag(&mut w, from, view, 6);
                     if to == g {
                         m.tabs.iter_mut().filter(|t| t.1 > g).for_each(|t| t.1 += 1);
-                        m.to_group(s, g + 1);
+                        m.move_to_group(s, g + 1);
                     } else {
-                        m.to_group(s, to);
+                        m.move_to_group(s, to);
                     }
                     format!("{s} dragged to group {to}")
                 }
