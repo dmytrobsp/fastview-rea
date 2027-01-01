@@ -120,26 +120,55 @@ pub(crate) enum Piece<'a> {
     Name(&'a str),
 }
 
-/// A one-line label of `pieces` at `size`: words in Inter, numbers in Roboto Mono, names in its bold.
+/// A one-line label of `pieces` at `size`: words in Inter, numbers in Roboto Mono, names in its bold, all on one baseline.
 pub(crate) fn label(ctx: &egui::Context, pieces: &[Piece], size: f32, color: Color32) -> std::sync::Arc<egui::Galley> {
-    let mut job = egui::text::LayoutJob::default();
-    let mut add = |t: &str, font: FontId| job.append(t, 0.0, egui::TextFormat { valign: egui::Align::Center, ..egui::TextFormat::simple(font, color) });
+    let mut runs: Vec<(&str, FontId)> = Vec::new();
     for p in pieces {
         match *p {
-            Piece::Name(t) => add(t, mono_bold(ctx, size)),
-            Piece::Strong(t) => {
-                for (number, run) in number_runs(t) {
-                    add(run, if number { mono_bold(ctx, size) } else { bold_id(ctx, size) });
-                }
-            }
-            Piece::Words(t) => {
-                for (number, run) in number_runs(t) {
-                    add(run, if number { FontId::monospace(size) } else { FontId::proportional(size) });
-                }
-            }
+            Piece::Name(t) => runs.push((t, mono_bold(ctx, size))),
+            Piece::Strong(t) => runs.extend(number_runs(t).into_iter().map(|(number, run)| (run, if number { mono_bold(ctx, size) } else { bold_id(ctx, size) }))),
+            Piece::Words(t) => runs.extend(number_runs(t).into_iter().map(|(number, run)| (run, if number { FontId::monospace(size) } else { FontId::proportional(size) }))),
         }
     }
+    let words = if pieces.iter().any(|p| matches!(p, Piece::Strong(_))) { bold_id(ctx, size) } else { FontId::proportional(size) };
+    level(ctx, &runs, &words, color)
+}
+
+/// A line of `runs`, each in its face, all on the baseline of `words`. A row of several faces centres each one's own
+/// row, and their baselines may then lie a pixel apart (#691): here the words stay where such a row has them and the other
+/// faces go to their baseline. The row has a pixel more above and below, room for a face moved up, so a label placed by its
+/// middle has its words where they were. A line of one face is laid as it is.
+fn level(ctx: &egui::Context, runs: &[(&str, FontId)], words: &FontId, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let mut job = egui::text::LayoutJob::default();
     job.wrap.max_width = f32::INFINITY;
+    for (t, font) in runs {
+        job.append(t, 0.0, egui::TextFormat { valign: egui::Align::Center, ..egui::TextFormat::simple(font.clone(), color) });
+    }
+    let centred = ctx.fonts(|f| f.layout_job(job.clone()));
+    if runs.windows(2).all(|w| w[0].1 == w[1].1) {
+        return centred;
+    }
+    let px = ctx.pixels_per_point();
+    // A face's ascent and how far under a glyph's place its baseline is (the foot of its "1").
+    let face = |font: &FontId| {
+        let g = ctx.fonts(|f| f.layout_no_wrap("1".into(), font.clone(), color));
+        let one = &g.rows[0].glyphs[0];
+        (one.font_impl_ascent, one.uv_rect.offset.y + one.uv_rect.size.y)
+    };
+    let base = face(words);
+    // Where the words are in the centred row (a label with none of that face: as a line of it alone has them).
+    let section = job.sections.iter().position(|s| s.format.font_id == *words);
+    let placed = centred.rows[0].glyphs.iter().find(|g| Some(g.section_index as usize) == section);
+    let row = centred.rows[0].rect.height();
+    let words_at = placed.map_or(base.0, |g| g.pos.y) + 1.0 / px;
+    let height = row + 2.0 / px;
+    job.first_row_min_height = height;
+    for (section, (_, font)) in job.sections.iter_mut().zip(runs) {
+        let (ascent, foot) = face(font);
+        let at = words_at + base.1 - foot;
+        // (egui places a glyph by its face's ascent and, at the bottom, by what its line's height leaves of the row.)
+        (section.format.line_height, section.format.valign) = (Some(ascent + height - at), egui::Align::Max);
+    }
     ctx.fonts(|f| f.layout_job(job))
 }
 
@@ -175,6 +204,42 @@ mod tests {
         assert_eq!(number_runs("I макс -12.5 А."), [(false, "I макс "), (true, "-12.5"), (false, " А.")]);
         assert_eq!(number_runs("Канали"), [(false, "Канали")]);
         assert!(number_runs("").is_empty());
+    }
+
+    /// The foot of each glyph but a dash or a space, in device pixels.
+    fn feet(g: &egui::Galley, ppp: f32) -> Vec<(char, f32)> {
+        g.rows[0].glyphs.iter().filter(|c| !matches!(c.chr, '-' | ' ' | ',' | '.' | '°' | '%')).map(|c| (c.chr, (c.pos.y + c.uv_rect.offset.y + c.uv_rect.size.y) * ppp)).collect()
+    }
+
+    /// #691: the letters and the digits of a label, whatever faces they are in, stand on one baseline; the words and the
+    /// label's size are as they were, so nothing but the numbers and names moved.
+    #[test]
+    fn the_numbers_of_a_label_stand_on_the_words_baseline() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            ctx.set_pixels_per_point(ppp);
+            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.run(Default::default(), |ctx| {
+                for size in [10.5f32, 11.0, 12.0, 12.5, 13.0, 14.0, 16.0, 19.0, 25.0] {
+                    for pieces in [&[Piece::Words("x1x2 "), Piece::Name("x1x")][..], &[Piece::Strong("x1x 2")], &[Piece::Words("x "), Piece::Name("T1")]] {
+                        let g = label(ctx, pieces, size, Color32::BLACK);
+                        let f = feet(&g, ppp);
+                        assert!(f.iter().all(|(_, y)| (y - f[0].1).abs() < 0.01), "ppp {ppp}, {size}, {pieces:?}: {f:?}");
+                        // The words and the row, as a line of faces centred each by its own row has them.
+                        let mut job = (*g.job).clone();
+                        job.first_row_min_height = 0.0;
+                        job.sections.iter_mut().for_each(|s| (s.format.line_height, s.format.valign) = (None, egui::Align::Center));
+                        let centred = ctx.fonts(|f| f.layout_job(job));
+                        // (Placed by its middle, as every label is: the foot from that middle, device pixels.)
+                        let from_middle = |g: &egui::Galley| feet(g, ppp)[0].1 - g.size().y / 2.0 * ppp;
+                        let moved = from_middle(&g) - from_middle(&centred);
+                        assert!(moved.abs() < if ppp.fract() == 0.0 { 0.01 } else { 1.01 }, "ppp {ppp}, {size}, {pieces:?}: the words moved {moved}, {f:?}");
+                        assert!(g.rows[0].glyphs.iter().all(|c| c.pos.y >= 0.0), "inside the row");
+                    }
+                }
+            });
+        }
     }
 
     #[test]
