@@ -134,9 +134,11 @@ pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
             && rate_times(&osc.rate_segs, n).iter().zip(&osc.time).all(|(a, b)| (a - b).abs() <= 1.000_001e-6));
     let per_s = osc.stamp_per_second();
     let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
-    if rev && rules.time && kind != DataFormat::Ascii && mult > 0.0 {
+    if rev && rules.time && mult > 0.0 {
         let last = osc.time.iter().fold(0.0f64, |m, &t| m.max(round_fv(t * per_s)));
-        let factor = (last / mult / f64::from(u32::MAX - 1)).ceil();
+        // The largest stamp: of a binary record, and of the 10 characters of an ASCII one.
+        let most = if kind == DataFormat::Ascii { 9_999_999_999.0 } else { f64::from(u32::MAX - 1) };
+        let factor = (last / mult / most).ceil();
         if factor > 1.0 {
             mult *= factor;
         }
@@ -211,8 +213,10 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     // nanosecond 2013 record), divided by the time multiplier — ASCII and
     // binary alike, so it reads back as the same time. A file without a
     // revision has no multiplier line: 1; a multiplier of 0 is written as 1
-    // (stamps × 0 would put every sample at 0). Binary stamps past 32 bits
-    // raise the multiplier by a whole factor, so the last one fits.
+    // (stamps × 0 would put every sample at 0). From 1999 stamps past 32 bits
+    // (binary) or 10 characters (ASCII) raise the multiplier by a whole factor,
+    // so the last one fits. Revision 1991 has no multiplier: its ASCII stamps go out in full,
+    // its binary ones as their low 32 bits ([`super::dat::unwrap_stamps`]).
     let per_s = osc.stamp_per_second();
     let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);
     let st = &osc.stamps;
@@ -266,7 +270,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
             if rules.time {
                 dat.extend_from_slice(&(stamp.clamp(0.0, f64::from(u32::MAX - 1)) as u32).to_le_bytes());
             } else {
-                dat.extend_from_slice(&(stamp as i32).to_le_bytes());
+                dat.extend_from_slice(&(stamp as i64 as i32).to_le_bytes());
             }
             for ch in &osc.analog {
                 if gone(ch, k) {
