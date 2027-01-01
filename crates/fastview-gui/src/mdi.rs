@@ -288,6 +288,31 @@ mod tests {
         app.docs.iter().map(|d| (d.serial, d.mdi_group)).collect()
     }
 
+    /// Closing a record that is not the active one leaves the active one active, wherever the closed one stands: before it
+    /// (the numbers shift) or after it, in its group or in another one. The active one closed: the tab after it.
+    #[test]
+    fn closing_another_record_keeps_the_active_one() {
+        for split in [false, true] {
+            for (closed, active) in [(1, 2), (1, 3), (2, 3), (3, 1), (2, 1), (3, 2)] {
+                let mut app = three();
+                if split {
+                    app.drop_doc_tab(at(&app, 3), pos2(700.0, 700.0));
+                }
+                app.active = Some(at(&app, active));
+                app.touch_front();
+                app.close_doc_now(at(&app, closed));
+                assert_eq!(app.active_doc().map(|d| d.serial), Some(active), "split {split}: {closed} closed");
+            }
+        }
+        let mut app = three();
+        for s in [3, 1, 2] {
+            app.active = Some(at(&app, s));
+            app.touch_front();
+        }
+        app.close_doc_now(at(&app, 2));
+        assert_eq!(app.active_doc().map(|d| d.serial), Some(3), "the tab after it");
+    }
+
     /// Three documents in a 1552 px area: the third tab
     /// let go over the view makes a second group (791 | 761); the second
     /// then over its own group's view a group between (403 | 403 | 746);

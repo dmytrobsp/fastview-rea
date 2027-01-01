@@ -2769,14 +2769,16 @@ impl App {
     /// Close document `i` without asking.
     pub fn close_doc_now(&mut self, i: usize) {
         if i < self.docs.len() {
+            let front = self.active_doc().map(|d| d.serial);
             let g = self.docs.remove(i).mdi_group;
             // Indices shift: re-bind the settings sync on the next frame.
             self.setfile.sync = None;
             self.active = if self.docs.is_empty() {
                 None
             } else {
-                // The group's next document in front, else another group's.
-                self.group_front(g).or(Some(i.min(self.docs.len() - 1)))
+                // Another record closed: the active one stays. Else the group's next document in front, or another group's.
+                let kept = front.and_then(|s| self.doc_by_serial(s));
+                kept.or_else(|| self.group_front(g)).or(Some(i.min(self.docs.len() - 1)))
             };
             self.prune_groups();
         }
