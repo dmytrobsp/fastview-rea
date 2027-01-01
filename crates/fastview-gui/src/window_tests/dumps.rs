@@ -237,6 +237,27 @@ fn window_dump() {
             app.open_windows_dialog();
         }
     }
+    // `FV_WINDOW_STATE=tabs`: the four records of the drawing of the tabs (#647), the first with unsaved changes; with
+    // `FV_WINDOW_TABS=n` as many as that, the further ones with long names; the active one is `FV_WINDOW_ACTIVE` (0);
+    // `FV_WINDOW_GROUPS=1`: the third and the further ones in a second tab group.
+    let tabs = std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "tabs");
+    let number = |var: &str| std::env::var(var).ok().and_then(|v| v.parse::<usize>().ok());
+    if tabs {
+        const NAMES: [&str; 4] = ["demo_fault.cfg", "ПС-1 02.03.cfg", "ДЗ Л-3 пуск.cff", "Т-1 диф.cfg"];
+        app.docs.clear();
+        for k in 0..number("FV_WINDOW_TABS").unwrap_or(NAMES.len()) {
+            let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
+            let name = NAMES.get(k).map_or_else(|| format!("Підстанція 110 кВ Л-{k} 2026-12-{:02} пуск захисту.cfg", k + 1), |n| (*n).into());
+            app.add_doc(app::Doc::new(osc, name));
+        }
+        app.active = Some(number("FV_WINDOW_ACTIVE").unwrap_or(0));
+        // The oscillogram alone, as in the drawing; `FV_WINDOW_PANES=1`: the diagrams too.
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if number("FV_WINDOW_PANES").is_none() && app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
+    }
     // `FV_WINDOW_STATE=about`: «Про програму».
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
         app.slots.show_about = true;
@@ -656,6 +677,19 @@ fn window_dump() {
             // `FV_WINDOW_ACTIVE=<group>`: the active record is that group's front one.
             if let Some(f) = std::env::var("FV_WINDOW_ACTIVE").ok().and_then(|v| v.parse::<usize>().ok()).and_then(|g| app.group_front(g)) {
                 app.dispatch(app::Command::ActivateDoc(f));
+            }
+        }
+        if pass == 1 && tabs {
+            // (Once the record was drawn: opening it marks nothing.)
+            app.docs[0].set.modified = true;
+            if number("FV_WINDOW_GROUPS").is_some() {
+                let (active, moved) = (app.active, app.docs[2..].iter().map(|d| d.serial).collect::<Vec<_>>());
+                app.new_group_after(2, 0, true);
+                for s in &moved[1..] {
+                    let i = app.doc_by_serial(*s).expect("the record is open");
+                    app.move_to_group(i, 1);
+                }
+                app.active = active;
             }
         }
         if pass == 2 {
