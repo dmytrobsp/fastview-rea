@@ -104,11 +104,17 @@ tip-redo-title = Повернути (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Повторити останню скасовану дію.
 
-# Tooltip title: Save.
-tip-save-title = Зберегти
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Зберегти (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Зберегти активний запис у його файл.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Зберегти набір параметрів осцилограми у файл .set поруч із нею. Сама осцилограма не змінюється.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Зберегти як… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Створити нову осцилограму: розрахункові та вставлені канали стають її власними, решта записується в набір параметрів .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Векторна діаграма
@@ -430,7 +436,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Відкрити…
 menu-save = Зберегти
 menu-save-as = Зберегти як…
@@ -438,7 +444,7 @@ menu-explorer = Провідник
 menu-print = Друк
 menu-file-params = Параметри файлу…
 menu-comments = Коментарі
-menu-load-settings = Налаштування з файлу…
+menu-load-settings = Завантажити набір параметрів…
 menu-settings = Налаштування
 menu-close = Закрити
 menu-extras = Додатково
@@ -471,7 +477,6 @@ menu-about = Про програму…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -605,6 +610,14 @@ status-demo-error = Демо: { $error }
 
 error-read-file = Помилка читання файлу { $path }
 
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    Файл { $name } дуже великий.
+    Відліків на канал: { $samples }; каналів: аналогових { $analog }, дискретних { $digital }.
+    Щоб відкрити його, потрібно приблизно { $memory } ГБ пам’яті.
+    Якщо пам’яті не вистачить, програма завершиться і незбережені зміни буде втрачено.
+    Відкрити файл?
+
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Осцилограми (*.cfg, *.cff, *.sto)
 
@@ -642,6 +655,9 @@ status-image-error = Помилка збереження зображення: {
 
 # Message box: a rename to a name another channel has.
 chan-name-taken = Таке ім’я каналу вже використовується.
+
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Цей канал є у формулах, тож його назва не може містити лапок (") чи незакритої дужки ([).
 
 chan-no-rename-computed = Перейменовувати розрахункові канали заборонено.
 
@@ -775,6 +791,10 @@ merge-sync = Синхронізація
 
 merge-join = Об’єднати
 
+merge-too-large = Об’єднання неможливе: об’єднана осцилограма завелика і не вмістилася б у пам’ять. Вона мала б відліків на канал: { $samples } (тривалість { $seconds } с, частота дискретизації { $rate } Гц), а для такої кількості каналів межа — { $max }. Частоти дискретизації: осцилограми — { $base } Гц, вставлених каналів — { $pasted } Гц. Вставлені канали залишилися необ’єднаними, вставку можна скасувати.
+
+merge-bad-rate = Об’єднання неможливе: не вдається визначити довжину об’єднаної осцилограми — пошкоджено частоту дискретизації або час відліків. Частоти дискретизації: осцилограми — { $base } Гц, вставлених каналів — { $pasted } Гц. Вставлені канали залишилися необ’єднаними, вставку можна скасувати.
+
 merge-channel-1 = Канал 1
 
 merge-channel-2 = Канал 2
@@ -816,6 +836,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = Вибрані канали мають різну частоту
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Границі відображення
+
+quantity-voltage = Напруга
+
+quantity-current = Струм
+
+quantity-none = Без одиниці виміру
+
+quantity-adc = Відліки АЦП
+
+limits-upper = Верхня границя
+
+limits-lower = Нижня границя
+
 # The channel context menu.
 cmenu-on-freq = Відображати на частотній діаграмі
 
@@ -841,6 +877,10 @@ cmenu-reset-zoom = Повернути до початкового розміру
 
 cmenu-rect-zoom = Прямокутне збільшення
 
+cmenu-limits = Змінити границі відображення…
+
+cmenu-limits-reset = Скинути границі відображення
+
 cmenu-level-line = Лінія рівня
 
 cmenu-copy-merge = Копіювати канали для об’єднання осцилограм
@@ -863,6 +903,42 @@ cmenu-name-underline = Підкреслений
 cmenu-name-color = Колір назви…
 
 cmenu-plot-color = Колір графіка…
+
+# The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
+cmenu-duplicate =
+    { $count ->
+        [1] Дублювати канал
+       *[other] Дублювати канали ({ $count })
+    }
+
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Видалити канал
+       *[other] Видалити канали ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Від каналів, які буде видалено, залежать інші.
+
+    Буде видалено:
+    { $gone }
+
+    Залежать від них:
+    { $over }
+
+    Якщо їх залишити, вони стануть самостійними каналами:
+    значення збережуться, а формул уже не буде.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … і ще { $count }
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Залишити
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Видалити і їх
 
 # The time ruler context menu.
 rmenu-microseconds = Мікросекунди
@@ -910,49 +986,97 @@ kmenu-hide = Приховати коментар
 
 kmenu-edit-level = Змінити рівень
 
-# The diagram menus.
-diag-create = Створити
-
+# The rows of the diagrams' lists, and names on their toolbars.
 diag-show-all = Показати всі
 
 diag-hide-all = Приховати всі
 
 diag-channels = Канали
 
-diag-show-reset = Відображати характеристики повернення
-
-diag-between = Діапазон між візирами
-
-diag-show-values = Показувати значення
-
-diag-show-reim = Показувати дійсну та уявну частини
-
-diag-show-polar = Показувати діюче значення та кут
-
 diag-reload = Перезавантажити бази характеристик
 
 diag-abs-angle = Абсолютний кут
 
-diag-angle-ref = Відлік кутів
-
 diag-dir-only = Лише напрямок
 
-diag-settings = Налаштування
-
-# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
-# record's own visors, the default).
+# The button of the visors a plane reads («Візири»), and the first row of its list (the record's own visors, the default),
+# which the lists of the vector and the frequency diagram have too.
 diag-visors = Візири
 diag-visors-record = Візири запису
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Налаштування каналів
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Відлік: IA»).
+dw-channels-tip = Що показано; список лишається відкритим, поки ставите галочки
+dw-angle = Відлік
+dw-angle-tip = Абсолютний кут або канал, від якого рахуються кути
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = абсолютний
+dw-visor = Візир
+dw-visor-tip = За яким візиром читаються вектори
+# The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
+# record's view shows.
+dw-visor-record = як у записі
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «В3», «В2, В3»):
+# the diagram reads the record's own ($read: «В1», on a plane «В1 / В2»).
+dw-visor-hidden = { $tip }. У записі приховано: { $hidden }; діаграма читає { $read }
+dw-values = Значення
+dw-values-tip = Діючі значення та кути в таблицях
+dw-names = Назви
+dw-names-tip = Назви каналів на кінцях стрілок
+dw-direction-tip = Усі стрілки однакової довжини, до краю кола
+# The tables of the vector diagram.
+dw-currents = Струми
+dw-voltages = Напруги
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = За яким візиром рахується спектр
+dw-freq-values-tip = Абсолютні величини, відсотки від H1 або від RMS
+dw-values-abs = абсолютні
+dw-values-h1 = % від H1
+dw-values-rms = % від RMS
+dw-list-abs = Абсолютні величини
+dw-list-h1 = % від основної гармоніки (H1)
+dw-list-rms = % від діючого значення (RMS)
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Періодів
+dw-periods-short = T
+dw-periods-tip = Скільки періодів обробляти
+dw-harmonics-count = Гармонік
+dw-harmonics-short = H
+dw-harmonics-tip = Скільки гармонік показувати
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: від 1 до { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Гармоніки
 
-dtool-dir-only = Відображати на діаграмі лише напрямок
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Значення: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = Між якими візирами будується траєкторія
+dw-plane-values-tip = Значення каналів біля візира { $visor } у таблиці
+dw-values-none = немає
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Не показувати
+dw-values-polar-row = Z, φ – діюче значення та кут
+dw-values-reim-row = R + jX – дійсна та уявна частини
+dw-between = Між візирами
+dw-between-tip = Лише ділянка траєкторії між візирами
+dw-reset = Повернення
+dw-reset-tip = Показувати й характеристики повернення
+dw-plane-names-tip = Назви каналів біля візира { $visor }
+dw-pair-rx = Створити пару R / X…
+dw-pair-diff = Створити пару Iдиф / Iгальм…
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Характеристики
+dw-chars-tip = Панель характеристик збоку від діаграми
+dw-chars-no-room = Для панелі характеристик замало місця: розширте діаграму
+dw-reload = Оновити
+# Under a plane: what a cell of its grid is worth («Клітинка 2 Ом · 25 Вт»).
+dw-cell = Клітинка { $value }
 
-dtool-reset = Відображати характеристики повернення
-
-dtool-reset-short = Характеристики повернення
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Збільшити масштаб
 
 dtool-zoom-out = Зменшити масштаб
@@ -966,8 +1090,6 @@ dtool-left = Зсув ліворуч
 dtool-right = Зсув праворуч
 
 diag-error-int = Введіть ціле число.
-
-diag-error-int-range = Введіть ціле число від 1 до { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Iгальм
@@ -993,26 +1115,6 @@ pair-right-rx = Реактивний опір
 btn-add = Додати
 
 btn-delete = Видалити
-
-freq-title = Налаштування частотної діаграми
-
-freq-group-calc = Розрахунок значень
-
-freq-periods = Кількість оброблюваних періодів:
-
-freq-harmonics = Кількість гармонік:
-
-freq-group-values = Значення величин
-
-freq-absolute = Абсолютні величини
-
-freq-percent = У відсотках (нормалізовано)
-
-freq-group-norm = Нормалізація
-
-freq-by-fundamental = За основною гармонікою
-
-freq-by-rms = За середньоквадратичним значенням
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }
@@ -1200,18 +1302,97 @@ settings-encoding-note = Увага! Нове кодування застосо�
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Зберегти осцилограму як
+
 # Save-as filters.
 filter-save-cfg = Осцилограми COMTRADE (*.cfg)
 
 filter-save-cff = Осцилограми COMTRADE'13 (*.cff)
 
-filter-set = Налаштування осцилограми CASTOR (*.set)
+filter-set = Набір параметрів CASTOR (*.set)
 
 status-no-record-save = Немає осцилограми для збереження.
 
 error-unknown-format = { $path } — невідомий формат
 
 prompt-save-changes = Зберегти зміни в { $title }?
+
+# The window of Save As, before the file dialog. The rows of choices: save-standard (1991, 1999, 2013), save-data (ASCII, BINARY, BINARY32, FLOAT32), save-files (save-files-two, save-files-one), save-vectors (btn-one-channel, btn-two-channels).
+save-window-title = Зберегти як нову осцилограму
+save-standard = Стандарт
+save-data = Формат даних
+save-files = Файли
+save-files-two = .cfg + .dat
+save-files-one = один файл .cff
+save-vectors = Векторні канали
+btn-one-channel = Один канал
+btn-two-channels = Два канали
+btn-next = Далі…
+
+# The tips of a choice that is off.
+save-tip-2013 = Є лише в стандарті 2013
+save-tip-times = Такий файл не може передати час відліків цієї осцилограми
+
+# Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+save-one-channel-is = { $names }: у файлі буде крива, а кут даватиме формула з набору параметрів (.set). Без нього та в інших програмах кругова й векторна діаграми правильними не будуть.
+save-two-channels-are = { $names }: у файлі будуть дві складові — R і X, P і Q або Re та Im. Кривої самого каналу та заданих на ній рівнів і меж у файлі не буде.
+
+# What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
+save-note-ohms =
+    { $marks ->
+        [no] Опори понад { $limit } Ом ({ $names }) буде записано як { $limit } Ом: у { $format } вони не вміщуються поруч із меншими.
+       *[yes] Опори понад { $limit } Ом ({ $names }) буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими.
+    }
+# The same for channels with different limits. $limits: save-note-ohms-limit of each, by commas.
+save-note-ohms-each =
+    { $marks ->
+        [no] Найбільші опори буде записано як межу для каналу: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
+       *[yes] Найбільші опори буде записано як «немає даних»: у { $format } вони не вміщуються поруч із меншими. Межі: { $limits }.
+    }
+save-note-ohms-limit = { $name } — { $limit } Ом
+# $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
+save-note-ohms-stand =
+    { $marks ->
+        [no] Стандарт 1991 не позначає пропущених даних: на їх місці будуть великі опори ({ $limits }).
+       *[yes] Опори, які досі стояли замість пропущених даних ({ $limits }), буде записано як «немає даних».
+    }
+save-note-ohms-lasting = Серед них і тривале значення близько { $ohms } Ом.
+save-note-beforehand = FLOAT32 вибрано тому, що у { $format } найбільші опори не вмістяться поруч із меншими.
+# $count: channels; $part: percent of a channel's range.
+save-note-rounded = Буде округлено каналів: { $count }. Похибка — до { $part } % розмаху каналу.
+save-note-digits = Буде округлено каналів: { $count }. FLOAT32 має 7 значущих цифр.
+save-note-counts = Канали у відліках АЦП ({ $names }) матимуть інші відліки: у файлі в них буде нова шкала.
+save-note-no-angle = Кут каналів { $names } не збережеться: струми й напруги, з яких їх обчислено, у цьому форматі округлюються надто сильно.
+save-note-missing = Стандарт 1991 не позначає пропущених даних: на їх місці буде попереднє значення.
+save-note-ratios = Стандарт 1991 не має коефіцієнтів трансформації: їх у файлі не буде.
+save-note-zone = Часовий пояс є лише в стандарті 2013: у файлі його не буде.
+save-note-newer = Старіші програми можуть не відкрити такий файл.
+save-note-lost = Для { $names } формули вже немає: канали, з яких їх обчислено, видалено. З «Один канал» їхній кут буде втрачено.
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх,
+    збережіть нову осцилограму.
+
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    Канали { $title } вже не ті, що у файлі осцилограми.
+    Набір параметрів (.set) каналів не містить: щоб зберегти їх
+    без видалених, збережіть нову осцилограму.
+    Якщо зберегти лише параметри, видалені канали залишаться
+    у файлі й з’являться знову, коли його буде відкрито.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Лише параметри
+
+# Save As: files the save would replace and the file dialog has not asked about; $name lists them.
+prompt-replace-file =
+    { $count ->
+        [one] Файл { $name } уже існує. Замінити його?
+       *[other] Файли { $name } уже існують. Замінити їх?
+    }
 
 # The context menu of a docking pane caption.
 pane-menu-floating = &Плаваюче
@@ -1255,7 +1436,7 @@ diag-header-volts = { $value } В
 diag-header-amps = { $value } А
 
 
-# Quick analysis (the property sheet with six pages). Page titles in the Outlook bar on the left.
+# Quick analysis (the property sheet with seven pages). Page titles in the Outlook bar on the left.
 quick-title = Швидкий аналіз
 quick-calc = Розрахувати
 quick-cancel = Скасувати
@@ -1265,6 +1446,31 @@ quick-page-phase-phase = Міжфазні опори
 quick-page-phase = Фазні опори
 quick-page-differential = Диференційні струми
 quick-page-formula = Редактор формул
+
+# The page of the «Quick analysis» sheet that adds a time axis among the channels (its title in the bar), and its fields.
+quick-page-time-axis = Вісь часу
+axis-page-title = Додаткова вісь часу
+# The name a new axis gets, shown at the left of its row.
+axis-default-name = Вісь часу
+axis-name = Назва
+axis-unit = Одиниці
+# The moment an added time axis counts from: the field on the page and the submenu of the axis' menu.
+axis-zero = Нуль осі
+axis-zero-start = Початок запису
+axis-zero-trigger = Момент пуску
+axis-zero-v1 = Вертикальний візир 1
+axis-zero-v2 = Вертикальний візир 2
+axis-zero-v3 = Вертикальний візир 3
+# Where the new axis goes.
+axis-place = Розташування
+axis-place-below = Під вибраним каналом
+axis-place-end = У кінці
+# The button that adds the axis.
+axis-add = Додати
+# The menu of an added time axis and the dialog that renames it.
+axis-rename = Перейменувати…
+axis-rename-title = Назва осі часу
+axis-delete = Видалити
 # The short caption on the page's icon (differential current).
 quick-glyph-differential = Iдиф
 quick-currents = Струми
@@ -1568,6 +1774,12 @@ record-local-time = Місцевий час
 # File errors.
 error-bad-file-format = Неправильний формат файлу
 error-cff-revision = У форматі .cff можна зберігати лише осцилограми стандарту COMTRADE'13 і новіші
+# Save As: $error is the reason in a few words. The program adds the file to the line.
+error-new-record-unread = Файли нової осцилограми записано, але прочитати її не вдалося ({ $error }). У вкладці лишилася попередня осцилограма.
+# A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept =
+    { $error }
+    Файл { $name } не вдалося повернути. Його попередні відліки збережено поруч, у файлі { $kept }.
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

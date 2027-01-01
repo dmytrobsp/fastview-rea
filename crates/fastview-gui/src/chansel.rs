@@ -6,11 +6,6 @@
 use crate::app::{ChanKey, Doc, ValueMode};
 use std::collections::BTreeSet;
 
-/// The file analog channels among `keys`.
-fn analog_only(keys: Vec<ChanKey>) -> impl Iterator<Item = usize> {
-    keys.into_iter().filter_map(|k| if let ChanKey::Analog(i) = k { Some(i) } else { None })
-}
-
 /// How a stats-panel row was clicked (`nFlags` of the button-down message).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum SelClick {
@@ -18,7 +13,7 @@ pub enum SelClick {
     Plain,
     /// Left button + Ctrl: toggle this channel, keep the others.
     Ctrl,
-    /// Left button + Shift: select the range anchor..this in row order.
+    /// Left button + Shift: select the range anchor..this in row order (without an anchor among the rows, only this one).
     Shift,
     /// Left button + Ctrl + Shift: add that range, keeping the others
     /// (the deselect-all is skipped while Ctrl is held).
@@ -39,6 +34,7 @@ pub fn select_click(
     if !matches!(how, SelClick::Right | SelClick::Ctrl | SelClick::CtrlShift) {
         sel.clear();
     }
+    let at = |k: ChanKey| order.iter().position(|o| *o == k);
     match how {
         SelClick::Right => {
             if !sel.contains(&hit) {
@@ -47,13 +43,14 @@ pub fn select_click(
             }
         }
         SelClick::Shift | SelClick::CtrlShift => {
-            // No anchor yet: the cleared selection stays empty.
-            let Some(a) = *anchor else { return };
-            let (Some(ia), Some(ih)) = (order.iter().position(|k| *k == a), order.iter().position(|k| *k == hit)) else {
-                return;
-            };
-            for k in &order[ia.min(ih)..=ia.max(ih)] {
-                sel.insert(*k);
+            let Some(ih) = at(hit) else { return };
+            match anchor.and_then(at) {
+                Some(ia) => sel.extend(&order[ia.min(ih)..=ia.max(ih)]),
+                // No row to range from: the clicked one alone, and the next range starts there.
+                None => {
+                    sel.insert(hit);
+                    *anchor = Some(hit);
+                }
             }
         }
         SelClick::Plain | SelClick::Ctrl => {
@@ -95,6 +92,17 @@ pub enum ChanFlag {
 }
 
 impl Doc {
+    /// Whether any channel is selected (an added time axis is none).
+    pub fn channel_selected(&self) -> bool {
+        self.selection.iter().any(|k| k.is_channel())
+    }
+
+    /// Row `k` leaves the selection, as it is hidden or gone; a range starts from it no more either.
+    pub(crate) fn deselect(&mut self, k: ChanKey) {
+        self.selection.remove(&k);
+        self.sel_anchor = self.sel_anchor.filter(|a| *a != k);
+    }
+
     /// Selected analog channels, in index order.
     pub fn selected_analog(&self) -> Vec<usize> {
         self.selection
@@ -133,7 +141,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans.get(i)?.group,
             ChanKey::Computed(j) => self.computed.get(j)?.group,
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         }
     }
 
@@ -141,7 +149,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.chans[i].group = g,
             ChanKey::Computed(j) => self.computed[j].group = g,
-            ChanKey::Digital(_) => {}
+            ChanKey::Digital(_) | ChanKey::Axis(_) => {}
         }
     }
 
@@ -346,7 +354,7 @@ impl Doc {
             .chain(self.selected_computed().into_iter().map(|j| self.computed[j].mode == m))
             .chain(self.selected_digital().into_iter().map(|i| self.dig(i).mode == m));
         let st = state_of(modes);
-        ItemState { enabled: !self.selection.is_empty(), checked: st.checked }
+        ItemState { enabled: self.channel_selected(), checked: st.checked }
     }
 
     pub fn set_mode_selected(&mut self, m: ValueMode) {
@@ -358,7 +366,7 @@ impl Doc {
                     self.computed[j].mode = m;
                     self.reflag_computed(j);
                 }
-                ChanKey::Digital(_) => {}
+                ChanKey::Digital(_) | ChanKey::Axis(_) => {}
             }
         }
         for i in self.selected_digital() {
@@ -366,49 +374,51 @@ impl Doc {
         }
     }
 
-    /// «Приховати» (`cmenu-hide`): hide the selected channels and their groups, dissolve
+    /// «Приховати» (`cmenu-hide`): hide the selected channels of every kind and their groups, dissolve
     /// those groups and deselect them.
     pub fn hide_selected(&mut self) {
-        let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
+        let sel: Vec<ChanKey> = self.selection.iter().copied().filter(|k| k.is_channel()).collect();
         let members = self.with_groups(&sel);
         self.dissolve_groups(&members);
         for k in members {
-            match k {
-                ChanKey::Analog(i) => self.chans[i].visible = false,
-                ChanKey::Computed(j) => self.computed[j].visible = false,
-                ChanKey::Digital(_) => {}
-            }
-            self.selection.remove(&k);
+            self.set_lane_visible(k, false);
         }
     }
 
-    /// «Повернути до початкового розміру»: drop the window zoom
-    /// of the selected analog channels and their groups.
+    /// Whether a channel with a curve is selected, an analog or a computed one: the value modes, the diagrams, the DC part
+    /// and a lane's own size are nothing to a discrete channel, so the menu's items for them are off without one.
+    pub fn curve_selected(&self) -> bool {
+        !self.selected_analog().is_empty() || self.selected_computed().into_iter().any(|j| !self.pending_digital(j))
+    }
+
+    /// Whether a channel that has ADC counts is selected; a formula channel has none.
+    pub fn adc_selected(&self) -> bool {
+        let (file, pasted, _) = self.adc_targets();
+        !file.is_empty() || !pasted.is_empty()
+    }
+
+    /// «Повернути до початкового розміру»: the selected lanes' own heights and display limits go.
     pub fn reset_zoom_selected(&mut self) {
         self.clear_selected_heights();
-        let sel: Vec<ChanKey> = self.selected_analog().into_iter().map(ChanKey::Analog).collect();
-        for i in analog_only(self.with_groups(&sel)) {
-            self.chans[i].window = None;
-        }
+        self.reset_limits_selected();
     }
 
     /// Mode 8 release: the rectangle's y-span as
     /// fractions `a < b` of the lane applied to channel `chan` and its group,
-    /// each from its current range; equal ends reset their zoom.
-    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64, ranges: &dyn Fn(usize) -> (f64, f64)) {
-        for i in analog_only(self.with_groups(&[ChanKey::Analog(chan)])) {
+    /// from the range the lane is drawn in, which they share; equal ends reset their zoom.
+    pub fn apply_window_zoom(&mut self, chan: usize, a: f64, b: f64) {
+        let (lo, hi) = self.range_in_effect(ChanKey::Analog(chan));
+        let members = self.with_groups(&[ChanKey::Analog(chan)]);
+        if a != b {
+            self.settle_formula_limits(&members);
+        }
+        for k in members {
             if a == b {
-                self.chans[i].window = None;
+                self.set_window_of(k, None);
                 continue;
             }
-            let kind = match self.chans[i].mode {
-                ValueMode::Instant => 0,
-                ValueMode::Rms => 1,
-                ValueMode::FirstHarmonic => 2,
-            };
-            let (lo, hi) = ranges(i);
-            if let Some(w) = crate::oscgeom::window_from_fractions(lo, hi, a, b, kind) {
-                self.chans[i].window = Some(w);
+            if let Some((lo, hi)) = crate::oscgeom::window_from_fractions(lo, hi, a, b) {
+                self.set_shown_window(k, lo, hi);
             }
         }
     }
@@ -422,7 +432,7 @@ impl Doc {
             .filter(|&k| match k {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
-                ChanKey::Digital(_) => false,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => false,
             })
             .collect()
     }
@@ -431,7 +441,7 @@ impl Doc {
         match k {
             ChanKey::Analog(i) => self.osc.analog[i].unit.trim(),
             ChanKey::Computed(j) => self.computed[j].unit.trim(),
-            ChanKey::Digital(_) => "",
+            ChanKey::Digital(_) | ChanKey::Axis(_) => "",
         }
     }
 
@@ -446,6 +456,8 @@ impl Doc {
                 ChanKey::Analog(i) => self.chans.get(i).is_some_and(|c| c.visible),
                 ChanKey::Computed(j) => self.computed.get(j).is_some_and(|c| c.visible),
                 ChanKey::Digital(d) => self.digital_visible.get(d).copied().unwrap_or(true),
+                // A selected time axis takes no part.
+                ChanKey::Axis(_) => false,
             };
             if !visible {
                 continue;
@@ -469,7 +481,7 @@ impl Doc {
         let own = match k {
             ChanKey::Analog(i) => self.osc.analog[i].own_rate,
             ChanKey::Computed(j) => self.computed[j].own_rate,
-            ChanKey::Digital(_) => 0.0,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => 0.0,
         };
         if own != 0.0 {
             own
@@ -486,6 +498,7 @@ impl Doc {
             ChanKey::Analog(i) => self.osc.analog.get(i).map_or(0.0, |c| c.own_rate),
             ChanKey::Computed(j) => self.computed.get(j).map_or(0.0, |c| c.own_rate),
             ChanKey::Digital(i) => self.osc.digital.get(i).map_or(0.0, |c| c.own_rate),
+            ChanKey::Axis(_) => 0.0,
         };
         crate::oscgeom::lane_ratio(self.osc.int_rate_hz(), own)
     }
@@ -511,18 +524,23 @@ impl Doc {
         let members = self.with_groups(&self.selected_visible_kind0());
         // The old groups are dissolved first.
         self.dissolve_groups(&members);
+        self.make_group(&members);
+        for &k in &members {
+            self.set_window_of(k, None);
+        }
+        self.set_mode_selected(ValueMode::Instant);
+        true
+    }
+
+    /// The channels `members`, in no group, become one.
+    pub(crate) fn make_group(&mut self, members: &[ChanKey]) {
         let g = self.next_group;
         self.next_group += 1;
-        for &k in &members {
+        for &k in members {
             self.set_group(k, Some(g));
-            if let ChanKey::Analog(i) = k {
-                self.chans[i].window = None;
-            }
         }
         let names = members.iter().map(|&k| self.member_name(k)).collect();
         self.group_names.insert(g, names);
-        self.set_mode_selected(ValueMode::Instant);
-        true
     }
 
     /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.
@@ -539,7 +557,7 @@ impl Doc {
 
     /// The colour «Колір графіка…» starts from: the first selected
     /// record in vector order, a digital one too. A discrete channel starts from the colour its bar shows (#409:
-    /// black unless it has a curve colour), not from the colour table's entry for its place.
+    /// grey unless it has a curve colour), not from the colour table's entry for its place.
     pub fn first_selected_color(&self) -> Option<eframe::egui::Color32> {
         crate::chandlg::rows(self).into_iter().find(|k| self.selection.contains(k)).map(|k| self.curve_color_of(k))
     }
@@ -568,6 +586,7 @@ impl Doc {
             ChanKey::Analog(i) => i < self.chans.len(),
             ChanKey::Computed(j) => j < self.computed.len(),
             ChanKey::Digital(i) => i < self.osc.digital.len(),
+            ChanKey::Axis(_) => false,
         };
         if !exists || self.curve_color_of(k) == col {
             return;
@@ -576,6 +595,7 @@ impl Doc {
             ChanKey::Analog(i) => (self.chans[i].color, self.chans[i].custom_color) = (col, true),
             ChanKey::Computed(j) => (self.computed[j].color, self.computed[j].custom_color) = (col, true),
             ChanKey::Digital(i) => self.dig_mut(i).color = Some(col),
+            ChanKey::Axis(_) => {}
         }
     }
 
@@ -585,10 +605,16 @@ impl Doc {
             ChanKey::Analog(i) => self.chans[i].color,
             ChanKey::Computed(j) => self.computed[j].color,
             ChanKey::Digital(i) => self.dig(i).color.unwrap_or_else(|| {
-                let place = crate::chandlg::rows(self).iter().position(|&r| r == k);
+                let place = self.colour_rows().position(|r| r == k);
                 place.map_or(eframe::egui::Color32::BLACK, crate::app::table_color)
             }),
+            ChanKey::Axis(_) => crate::app::NAME_COLOR,
         }
+    }
+
+    /// The channels whose places give the colours: a copy has its original's and changes no others'.
+    pub(crate) fn colour_rows(&self) -> impl Iterator<Item = ChanKey> + '_ {
+        crate::chandlg::rows(self).into_iter().filter(|&k| !matches!(k, ChanKey::Computed(j) if self.computed[j].is_copy()) && !self.copied(k))
     }
 
     /// The colours without a custom one follow the records' current places
@@ -596,7 +622,7 @@ impl Doc {
     /// name class for an analog-kind record, else the table by place mod
     /// 10 — a pasted digital lane is kind 1, never classed.
     pub fn recolor(&mut self) {
-        for (place, k) in crate::chandlg::rows(self).into_iter().enumerate() {
+        for (place, k) in self.colour_rows().enumerate().collect::<Vec<_>>() {
             match k {
                 ChanKey::Analog(i) if !self.chans[i].custom_color => {
                     let a = &self.osc.analog[i];
@@ -651,6 +677,35 @@ mod tests {
         click(&mut sel, &mut anchor, Analog(0), SelClick::Plain);
         click(&mut sel, &mut anchor, Digital(0), SelClick::Shift);
         assert_eq!(sel, BTreeSet::from(ROWS));
+    }
+
+    /// Without a row to range from (none clicked yet, the anchor hidden since, or no longer a lane's first channel) Shift
+    /// selects the row clicked, as a plain click, and the next range starts there; Ctrl+Shift adds it. A time axis' row too.
+    #[test]
+    fn shift_click_without_an_anchor_selects_the_row_and_starts_the_range() {
+        let x = ChanKey::Axis(1);
+        let order = [Analog(0), Analog(1), x, Digital(0)];
+        let mut failed = Vec::new();
+        for none in [None, Some(Analog(2))] {
+            for hit in [Analog(1), x] {
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::Shift);
+                if (&sel, anchor) != (&BTreeSet::from([hit]), Some(hit)) {
+                    failed.push((SelClick::Shift, none, hit, sel.clone(), anchor));
+                }
+                let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), none);
+                select_click(&mut sel, &mut anchor, &order, hit, SelClick::CtrlShift);
+                if (&sel, anchor) != (&BTreeSet::from([Analog(0), hit]), Some(hit)) {
+                    failed.push((SelClick::CtrlShift, none, hit, sel.clone(), anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+        let (mut sel, mut anchor) = (BTreeSet::new(), None);
+        select_click(&mut sel, &mut anchor, &order, Analog(1), SelClick::Shift);
+        select_click(&mut sel, &mut anchor, &order, Digital(0), SelClick::Shift);
+        assert_eq!(sel, BTreeSet::from([Analog(1), x, Digital(0)]));
+        assert_eq!(anchor, Some(Analog(1)));
     }
 
     #[test]
@@ -784,13 +839,6 @@ mod tests {
         let before = d.chans[0].on_vector;
         d.toggle_flag_selected(ChanFlag::OnVector);
         assert_eq!(d.chans[0].on_vector, before, "a disabled item does nothing");
-    }
-
-    #[test]
-    fn shift_click_without_anchor_selects_nothing() {
-        let (mut sel, mut anchor) = (BTreeSet::from([Analog(0)]), None);
-        click(&mut sel, &mut anchor, Analog(2), SelClick::Shift);
-        assert!(sel.is_empty());
     }
 
     #[test]

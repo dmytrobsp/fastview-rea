@@ -67,9 +67,7 @@ fn window_dump() {
         "explorer" => vec![C::ToggleExplorer],
         "vizirs" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2)],
         // `copies`: two more vector diagrams and one more circle diagram (tabs beside the first ones);
-        // `visormenu`: the vector diagram's context menu with «Візири» open (the visors shown first).
         "copies" => vec![C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Vector), C::AddCopy(app::Pane::Circle)],
-        "visormenu" => vec![C::ToggleVizir(0), C::ToggleVizir(1), C::ToggleVizir(2), C::AddCopy(app::Pane::Vector)],
         // `statusfields`: every kind of status field (three vertical and two horizontal visors) and a second record
         // with a long name (a cut tab).
         "statusfields" => (0..5).map(C::ToggleVizir).collect(),
@@ -140,20 +138,6 @@ fn window_dump() {
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "colordlg") {
         app.slots.color_dialog = app.active_doc().and_then(|d| crate::chandlg::rows(d).into_iter().next().map(|k| d.color_of(k)));
     }
-    // `visormenu`: a diagram's menu with «Візири» open at (`FV_WINDOW_MENU=x,y`); the diagram is the vector one,
-    // or `FV_WINDOW_MENU_PANE=circle|diff`.
-    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "visormenu") {
-        let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 300.0));
-        let (pane, sub) = match std::env::var("FV_WINDOW_MENU_PANE").unwrap_or_default().as_str() {
-            "circle" => (PaneId::CIRCLE, 9),
-            "diff" => (PaneId::DIFFERENTIAL, 8),
-            _ => (PaneId::VECTOR, 7),
-        };
-        app.open_diag_menu(pane, diagram_ui::MenuKind::Full, at);
-        if let Some(m) = app.diag.menu.as_mut() {
-            m.pm.sub = Some(sub);
-        }
-    }
     // `chansub`: a second vector diagram and the channel menu opened on the first channel at
     // (`FV_WINDOW_MENU=x,y`): hover its «Відображати на векторній діаграмі» item (`FV_WINDOW_HOVER`) for the list.
     // `chansubrenum`: the same after a renumber (#426) — three vector diagrams, №1 closed: the former №2 and №3
@@ -201,7 +185,7 @@ fn window_dump() {
     }
     // `pairdlg`: the differential diagram's «Канали ▸ Створити» (the pair dialog).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "pairdlg") {
-        app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs, Pos2::ZERO);
+        app.diag_cmd(crate::app::PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs);
     }
     // `addformula`: «Швидкий аналіз» with «Додати нову формулу» over it.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "addformula") {
@@ -238,13 +222,13 @@ fn window_dump() {
     // `ratealert`: «Параметри осцилограми» with a refused rate's box over it.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "ratealert") {
         app.dispatch(C::FileParams);
-        app.dlg.push_alert("Введіть ціле число.");
+        app.dlg.push_alert(i18n::tr("diag-error-int"));
     }
     // `FV_WINDOW_STATE=windows`: «Вікна» over two documents; `twodocs`:
     // the two documents alone (the tabs' ▾ list).
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "windows" || s == "twodocs" || s == "statusfields") {
         let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
-        let name = if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "statusfields") { "a_record_with_a_very_long_name_2026-12-09.cfg" } else { "Подстанция 2" };
+        let name = if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "statusfields") { "a_record_with_a_very_long_name_2026-12-09.cfg" } else { "Підстанція 2" };
         app.add_doc(app::Doc::new(osc, name.into()));
         if name.starts_with("a_record") {
             app.active = Some(0);
@@ -256,10 +240,6 @@ fn window_dump() {
     // `FV_WINDOW_STATE=about`: «Про програму».
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "about") {
         app.slots.show_about = true;
-    }
-    // `FV_WINDOW_STATE=freqdlg`: the frequency diagram's settings.
-    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "freqdlg") {
-        app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
     }
     // `FV_WINDOW_STATE=alert`: the different-units message over the window.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "alert") {
@@ -274,8 +254,8 @@ fn window_dump() {
         }
         app.dispatch(app::Command::HdrComment);
         if let Some(e) = app.dlg.hdr_edit.as_mut() {
-            e.text = "Строка первая
-строка вторая".into();
+            e.text = "Перший рядок
+другий рядок".into();
         }
     }
     // `commentdlg`: the same, with the first element's text dialog open.
@@ -292,8 +272,49 @@ fn window_dump() {
         }
         if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "commentdlg") {
             app.slots.comment_edit = Some(comments::CommentEdit { idx: 0, text: "Пуск
-вторая строка".into() });
+другий рядок".into() });
         }
+    }
+    // `FV_WINDOW_STATE=unlikefile`: the save's question about channels the record's file does not have (#574).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "unlikefile") {
+        if let Some(d) = app.active_doc_mut() {
+            d.path = Some("/x/rec_7316.cfg".into());
+            d.selection = [app::ChanKey::Analog(0)].into();
+        }
+        app.copy_channels_for_merge();
+        app.paste_channels_for_merge();
+        app.dispatch(app::Command::Save);
+    }
+    // `FV_WINDOW_STATE=complexchannels`: the window of a Save As, with vector channels (#574, #624).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "complexchannels") {
+        // `FV_WINDOW_PLAIN=1`: no such channels.
+        let names: &[&str] = if std::env::var_os("FV_WINDOW_PLAIN").is_some() { &[] } else { &["Zab", "Zbc", "Zca"] };
+        app.append_computed(&names.iter().map(|n| (n.to_string(), format!("Ua/{}[Ohm]", if *n == "Zca" { "Ib" } else { "Ia" }))).collect::<Vec<_>>());
+        // `FV_WINDOW_LOST=1`: with one whose formula is gone.
+        if std::env::var_os("FV_WINDOW_LOST").is_some() {
+            app.delete_channels(0, &[app::ChanKey::Analog(4)], false);
+        }
+        app.ask_save_as(0, |_, _, _| {});
+        // `FV_WINDOW_SAVE=1991 BINARY`: the standard and the data format chosen in it; `two`: two channels, `cff`.
+        let chosen = std::env::var("FV_WINDOW_SAVE").unwrap_or_default();
+        if let Some(w) = &mut app.setfile.window {
+            for word in chosen.split_whitespace() {
+                match word {
+                    "two" => w.how.complex = crate::setfile::ComplexAs::Two,
+                    "cff" => w.cff = true,
+                    _ => match word.parse() {
+                        Ok(rev) => w.choose_rev(rev),
+                        Err(_) => w.how.file.data = fvb_core::comtrade::FileType::DATA.into_iter().find(|d| d.name() == word).unwrap(),
+                    },
+                }
+            }
+        }
+        app.note_save_choice();
+    }
+    // `deletebox`: the question about the channels computed from those to be deleted (#584).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "deletebox") {
+        app.append_computed(&[("Uab".into(), "Ua-Ub".into()), ("Uca".into(), "Uc-Ua".into()), ("P".into(), "Ua*Ia [W]".into())]);
+        app.ask_delete(0, &[app::ChanKey::Analog(0), app::ChanKey::Analog(1)]);
     }
     // `FV_WINDOW_STATE=analysis`: two formula channels in the list.
     if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "analysis") && std::env::var("FV_WINDOW_RECORD").is_err() {
@@ -430,18 +451,160 @@ fn window_dump() {
             }
         }
     }
+    // `limits`: display limits (#533) on the first lane, on the next two combined, on the fourth with every marker on
+    // (too long for its room), on a formula lane; `limitsmenu`: the channel menu on the first one at
+    // (`FV_WINDOW_MENU=x,y`), with «Скинути…» (`lanemenu` is without); `limitsone` / `limitstwo`: the window for the
+    // voltages, and for the voltages and currents.
+    let limits = std::env::var("FV_WINDOW_STATE").unwrap_or_default();
+    if limits.starts_with("limits") {
+        use app::ChanKey;
+        let _ = app.append_computed(&[("Ua2".into(), "Ua*2 [V]".into())]);
+        if let Some(d) = app.active_doc_mut() {
+            d.set_shown_window(ChanKey::Analog(0), -20.0, 60.0);
+            d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
+            assert!(d.combine_selected());
+            d.apply_window_zoom(1, 0.1, 0.6);
+            (d.chans[3].remove_dc, d.chans[3].invert, d.chans[3].mode) = (true, true, app::ValueMode::Rms);
+            d.recompute_signals();
+            d.set_shown_window(ChanKey::Analog(3), 0.123456, 12_345.6);
+            d.set_shown_window(ChanKey::Computed(0), -120.0, 75_000.0);
+            d.selection = match limits.as_str() {
+                "limitsone" => (0..3).map(ChanKey::Analog).collect(),
+                "limitstwo" => (0..6).map(ChanKey::Analog).collect(),
+                _ => [ChanKey::Analog(0)].into(),
+            };
+        }
+        if limits == "limitsmenu" {
+            let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 200.0));
+            app.lane_menu_serial += 1;
+            app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc: app.active_doc().unwrap().serial, pos: at, kind: lanes::LaneMenuKind::Channels });
+        } else if limits != "limits" {
+            app.dlg.limits = app.active_doc().and_then(limits_dlg::LimitsDlg::of);
+        }
+    }
+    // `axis`: added time axes below the second analog lane (from the record's start) and among the discrete rows (from
+    // visor 1, on sample 40), with `FV_WINDOW_AXIS_ZERO=0..4` the zero of the first one (`AxisZero::code`), the trigger 25.5 ms
+    // after the start; `axismenu`: the first one's menu at (`FV_WINDOW_MENU=x,y`); `axisrename`: its rename dialog;
+    // `axispage`: the page that adds one; `axischannels`: the «Канали» window.
+    if let Some(axis) = std::env::var("FV_WINDOW_STATE").ok().filter(|s| s.starts_with("axis")) {
+        use crate::app::{ChanKey, TimeUnit};
+        use crate::timeaxis::AxisZero;
+        let zero = std::env::var("FV_WINDOW_AXIS_ZERO").ok().and_then(|v| v.parse().ok()).and_then(AxisZero::of_code).unwrap_or(AxisZero::Start);
+        if let Some(d) = app.active_doc_mut() {
+            while d.osc.digital.len() < 3 {
+                let mut c = d.osc.digital[0].clone();
+                c.id = format!("Дискретний {}", d.osc.digital.len() + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            let start = "10:00:00.000000";
+            (d.osc.stamps.start_date, d.osc.stamps.trigger_date) = ("01/02/2026".into(), "01/02/2026".into());
+            (d.osc.stamps.start_time, d.osc.stamps.trigger_time) = (start.into(), "10:00:00.025500".into());
+            for i in 2..d.chans.len() {
+                d.chans[i].visible = false;
+            }
+            (d.main_cursor, d.aux_cursor, d.v3_cursor, d.v_shown) = (40, 60, 90, [true, true, true]);
+            d.selection = [ChanKey::Analog(1)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), TimeUnit::Milli, zero, true);
+            d.selection = [ChanKey::Digital(0)].into();
+            d.add_axis("Від візира 1", TimeUnit::Micro, AxisZero::Visor(0), true);
+        }
+        // The oscillogram alone, wide enough for a few values.
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
+        let (doc, id) = app.active_doc().map(|d| (d.serial, d.axes[0].id)).unwrap();
+        match axis.as_str() {
+            "axismenu" => {
+                let at = pos("FV_WINDOW_MENU").unwrap_or(Pos2::new(300.0, 200.0));
+                app.lane_menu_serial += 1;
+                app.lane_menu = Some(lanes::LaneMenu { serial: app.lane_menu_serial, doc, pos: at, kind: lanes::LaneMenuKind::Axis(id) });
+            }
+            "axischannels" => app.dispatch(C::ChannelsDialog),
+            "axisrename" => app.dlg.axis_name = Some(crate::axis_page::AxisNameDlg { doc, id, text: i18n::tr("axis-default-name"), fresh: true }),
+            "axispage" => {
+                app.dispatch(C::QuickAnalysis);
+                app.analysis_tab = app::AnalysisTab::TimeAxis;
+                app.axis_page.focus = true;
+            }
+            _ => {}
+        }
+    }
+    // `rows`: the oscillogram alone with analog lanes, a formula one, an added time axis and three discrete rows, to drag
+    // them by their names (`FV_WINDOW_DRAG`).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "rows") {
+        let _ = app.append_computed(&[("Uab".into(), "Ua-Ub".into())]);
+        if let Some(d) = app.active_doc_mut() {
+            while d.osc.digital.len() < 3 {
+                let n = d.osc.digital.len();
+                let mut c = d.osc.digital[0].clone();
+                c.samples.rotate_right(n * 23);
+                c.id = format!("Дискретний {}", n + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            (2..d.chans.len()).filter(|&i| i != 3).for_each(|i| d.chans[i].visible = false);
+            d.selection = [app::ChanKey::Digital(0)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), app::TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+            d.selection.clear();
+        }
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
+    }
+    // `readme`: the picture of README.md (docs/screenshot.png), made with `FV_WINDOW_STATE=readme FV_WINDOW_LANG=en
+    // FV_WINDOW_CLICK=1100,6` and packed with `magick a.png -strip b.png`: the demo record with two visors and an added time
+    // axis from its trigger; docked beside it the vector diagram and the circle one, with the impedance of the faulted
+    // phase and the characteristics.
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "readme") {
+        app.append_computed(&[("3I0".into(), "3I0: (Ia, Ib, Ic)".into()), ("Za".into(), "Mod:(Zk: (Ua, Ia, \"3I0\", 0, 0.7, 0, 0, 0, 0.1))".into())]);
+        app.track_settings();
+        app.panes.set(PaneId::DIFFERENTIAL, false);
+        app.panes.set(PaneId::FREQUENCY, false);
+        app.dock.docks[PaneId::CIRCLE].spot = docking::Spot::Beside(PaneId::VECTOR, docking::Edge::Right);
+        app.dock.docks[PaneId::VECTOR].extent = Some(790.0);
+        let v = &mut app.insts[PaneId::CIRCLE].view;
+        (v.z, v.oy) = (6.0, 3);
+        app.plane_mut(PaneId::CIRCLE).block_idx = 1;
+        app.ensure_block_state(PaneId::CIRCLE);
+        app.insts[PaneId::VECTOR].opts.vec_angle_ref = Some("Ua".into());
+        if let Some(d) = app.active_doc_mut() {
+            d.chans.iter_mut().for_each(|c| c.on_vector = true);
+            d.computed[0].visible = false;
+            d.computed[1].on_circle = true;
+            d.recompute_signals();
+            (d.main_cursor, d.aux_cursor, d.v_shown, d.v1_placed) = (290, 100, [true, true, false], true);
+            d.selection = [app::ChanKey::Analog(2)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), app::TimeUnit::Milli, crate::timeaxis::AxisZero::Trigger, true);
+            d.selection.clear();
+        }
+    }
     // `FV_WINDOW_XSCALE=f`: the horizontal scale (`px_per_sample()·f` px per sample: 25·f at 100 %).
     if let Some(f) = std::env::var("FV_WINDOW_XSCALE").ok().and_then(|s| s.parse().ok()) {
         if let Some(d) = app.active_doc_mut() {
             d.xscale = Some(f);
         }
     }
-    app.mru = vec!["/data/osc/2024-05-01 Подстанция 110 кВ.cfg".into(), "/data/osc/short.cff".into()];
+    app.mru = vec!["/data/osc/2024-05-01 Підстанція 110 кВ.cfg".into(), "/data/osc/short.cff".into()];
     let size = pos("FV_WINDOW_SIZE").map_or(Vec2::new(1320.0, 860.0), |p| p.to_vec2());
     // `FV_WINDOW_BUTTON=right`: a right click (context menus).
     let button = if std::env::var("FV_WINDOW_BUTTON").is_ok_and(|b| b == "right") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
     let ev = |pressed| event::button(at, button, pressed);
     let mut passes = vec![vec![], vec![], vec![egui::Event::PointerMoved(at), ev(true)], vec![ev(false)], vec![egui::Event::PointerMoved(hover)], vec![], vec![], vec![]];
+    // `FV_WINDOW_DRAG=x,y`: the button pressed at `FV_WINDOW_CLICK` is held and the pointer moved there; with
+    // `FV_WINDOW_DROP=1` it is let go there.
+    if let Some(to) = pos("FV_WINDOW_DRAG") {
+        passes.truncate(3);
+        passes.extend((1..=10).map(|k| vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 10.0))]));
+        passes.extend([vec![], vec![]]);
+        if std::env::var_os("FV_WINDOW_DROP").is_some() {
+            passes.extend([vec![event::button(to, button, false)], vec![], vec![]]);
+        }
+    }
     let key = |key| vec![event::key(key)];
     if kt_state == "keytips" || kt_state == "keytipsmenu" {
         passes.push(key(egui::Key::F10));
@@ -595,6 +758,412 @@ fn lanes_dump() {
     std::fs::write(path, util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
 }
 
+/// `FV_DIAGRAM_DUMP=<folder>`: the vector diagram's window (#530) in every state of its layout, at 100 % and 165 %, a
+/// synthetic record's channels in it: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…` the
+/// whole main window. `FV_DIAGRAM_ONLY=<text>`: the states with that in their name.
+#[test]
+fn diagram_window_dump() {
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    let Ok(dir) = std::env::var("FV_DIAGRAM_DUMP") else { return };
+    let only = std::env::var("FV_DIAGRAM_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy)]
+    enum At {
+        /// A window of its own, its content that large.
+        Own(f32, f32),
+        /// Docked at that edge, that deep.
+        Docked(Edge, f32),
+    }
+    /// A state: its name, the place, how many currents and voltages, «Назви», the list open.
+    type State = (&'static str, At, (usize, usize), bool, Option<ListId>);
+    let fonts = app_fonts();
+    let window = At::Own(1080.0, 680.0);
+    let docked = At::Docked(Edge::Right, 360.0);
+    let states: [State; 19] = [
+        ("window-9", window, (3, 6), true, None),
+        ("window-9-nameless", window, (3, 6), false, None),
+        ("window-24", window, (12, 12), true, None),
+        ("window-24-nameless", window, (12, 12), false, None),
+        ("window-list-channels", window, (12, 12), false, Some(ListId::Channels)),
+        ("window-list-angle", window, (12, 12), false, Some(ListId::Angle)),
+        ("window-list-visor", window, (3, 6), true, Some(ListId::Visor)),
+        ("window-narrow", At::Own(420.0, 600.0), (12, 12), true, None),
+        ("window-small", At::Own(200.0, 260.0), (3, 6), true, None),
+        ("window-small-list", At::Own(220.0, 200.0), (12, 12), true, Some(ListId::Channels)),
+        ("window-empty", window, (0, 0), true, None),
+        ("docked-9", docked, (3, 6), true, None),
+        ("docked-24", docked, (12, 12), false, None),
+        ("docked-24-names", docked, (12, 12), true, None),
+        ("docked-list-channels", docked, (12, 12), true, Some(ListId::Channels)),
+        ("docked-bottom", At::Docked(Edge::Bottom, 200.0), (12, 12), true, None),
+        ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 6), true, None),
+        ("docked-bottom-9", At::Docked(Edge::Bottom, 200.0), (3, 6), true, None),
+        ("docked-bottom-list", At::Docked(Edge::Bottom, 200.0), (12, 12), true, Some(ListId::Channels)),
+    ];
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, at, (i, u), names, list) in states.iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if i + u == 0 { App::new() } else { testkit::phasor_app(&testkit::phasor_chans(*i, *u)) };
+            app.chrome.own_caption = true;
+            let p = PaneId::VECTOR;
+            // The start-up reading: the first current is the reference.
+            app.track_settings();
+            if let Some(d) = app.active_doc() {
+                app.insts[p].opts.vec_angle_ref = Some(d.osc.analog[0].id.clone());
+            }
+            app.insts[p].opts.vec_names = *names;
+            for q in [PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY] {
+                app.panes.set(q, false);
+            }
+            if let Some(d) = app.active_doc_mut() {
+                d.v_shown = [true; 3];
+            }
+            if let Some(id) = list {
+                app.open_diag_menu(p, *id, Pos2::ZERO);
+            }
+            let size = match at {
+                At::Own(w, h) => Vec2::new(dpi::s(*w), dpi::s(*h)),
+                At::Docked(edge, deep) => {
+                    app.dock.docks[p].spot = Spot::Edge { edge: *edge, outer: true };
+                    app.dock.docks[p].extent = Some(dpi::s(*deep));
+                    Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                }
+            };
+            let passes: Vec<Vec<egui::Event>> = vec![vec![]; 6];
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| match at {
+                At::Own(..) => {
+                    app.outside.drawing = Some(p);
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.vector_pane(ui, p));
+                    app.diagram_popup(ctx);
+                    app.outside.drawing = None;
+                }
+                At::Docked(..) => app.frame_ui(ctx),
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
+/// `FV_DIAGRAM_DUMP=<folder>`: the frequency diagram's window (#531) as [`diagram_window_dump`] has the vector diagram's:
+/// `freq-<state>-<pct>.png`.
+#[test]
+fn frequency_window_dump() {
+    use diagram::{DiagCmd, FreqValues};
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    let Ok(dir) = std::env::var("FV_DIAGRAM_DUMP") else { return };
+    let only = std::env::var("FV_DIAGRAM_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy)]
+    enum At {
+        Own(f32, f32),
+        Docked(Edge, f32),
+    }
+    /// A state: its name, the place, how many currents and voltages, the list open, the commands run before.
+    type State = (&'static str, At, (usize, usize), Option<ListId>, &'static [DiagCmd]);
+    let window = At::Own(1080.0, 680.0);
+    let (right, bottom) = (At::Docked(Edge::Right, 360.0), At::Docked(Edge::Bottom, 200.0));
+    let states: [State; 23] = [
+        ("window-6", window, (3, 3), None, &[]),
+        ("window-6-absolute", window, (3, 3), None, &[DiagCmd::FreqValues(FreqValues::OfRms), DiagCmd::FreqValues(FreqValues::Absolute)]),
+        ("window-1", window, (1, 0), None, &[]),
+        ("window-24", window, (12, 12), None, &[]),
+        ("window-3-periods", window, (3, 3), None, &[DiagCmd::FreqPeriods(3), DiagCmd::FreqHarmonics(30)]),
+        ("window-many-harmonics", window, (3, 3), None, &[DiagCmd::FreqPeriods(10), DiagCmd::FreqHarmonics(100)]),
+        ("window-list-channels", window, (12, 12), Some(ListId::Channels), &[]),
+        ("window-list-visor", window, (3, 3), Some(ListId::Visor), &[]),
+        ("window-list-values", window, (3, 3), Some(ListId::Values), &[]),
+        ("window-empty", window, (0, 0), None, &[]),
+        ("window-hidden", window, (3, 3), None, &[DiagCmd::ShowAll(false)]),
+        ("window-narrow", At::Own(420.0, 600.0), (12, 12), None, &[]),
+        ("window-small", At::Own(200.0, 260.0), (3, 3), None, &[]),
+        ("docked-6", right, (3, 3), None, &[]),
+        ("docked-24", right, (12, 12), None, &[]),
+        ("docked-list-channels", right, (12, 12), Some(ListId::Channels), &[]),
+        ("docked-list-visor", right, (3, 3), Some(ListId::Visor), &[]),
+        ("docked-list-values", right, (3, 3), Some(ListId::Values), &[]),
+        ("docked-bottom-6", bottom, (3, 3), None, &[]),
+        ("docked-bottom-24", bottom, (12, 12), None, &[]),
+        ("docked-bottom-list", bottom, (12, 12), Some(ListId::Channels), &[]),
+        ("docked-bottom-low", At::Docked(Edge::Bottom, 130.0), (3, 3), None, &[]),
+        ("docked-bottom-145", At::Docked(Edge::Bottom, 145.0), (3, 3), None, &[]),
+    ];
+    let fonts = app_fonts();
+    let p = PaneId::FREQUENCY;
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, at, (i, u), list, cmds) in states.iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if i + u == 0 { App::new() } else { testkit::spectrum_app(&testkit::phasor_chans(*i, *u), 50) };
+            app.chrome.own_caption = true;
+            app.track_settings();
+            for q in [PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::VECTOR] {
+                app.panes.set(q, false);
+            }
+            app.panes.set(p, true);
+            if let Some(d) = app.active_doc_mut() {
+                d.v_shown = [true; 3];
+            }
+            for c in cmds.iter() {
+                app.diag_cmd(p, c.clone());
+            }
+            if let Some(id) = list {
+                app.open_diag_menu(p, *id, Pos2::ZERO);
+            }
+            let size = match at {
+                At::Own(w, h) => Vec2::new(dpi::s(*w), dpi::s(*h)),
+                At::Docked(edge, deep) => {
+                    app.dock.docks[p].spot = Spot::Edge { edge: *edge, outer: true };
+                    app.dock.docks[p].extent = Some(dpi::s(*deep));
+                    Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                }
+            };
+            let passes: Vec<Vec<egui::Event>> = vec![vec![]; 6];
+            let c = raster::render_input(size, 1.0, Some(&fonts), passes, |ctx| match at {
+                At::Own(..) => {
+                    app.outside.drawing = Some(p);
+                    egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.frequency_pane(ui, p));
+                    app.diagram_popup(ctx);
+                    app.outside.drawing = None;
+                }
+                At::Docked(..) => app.frame_ui(ctx),
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("freq-{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+}
+
+/// `FV_PLANE_DUMP=<folder>`: the circle and the differential diagram's window (#532) in every state of their layouts, at
+/// 100 % and 165 %, with synthetic channels: `<state>-<pct>.png`. `window…` its content in a window of its own, `docked…`
+/// the whole main window. `FV_PLANE_ONLY=<text>`: the states with that in their name.
+#[test]
+fn plane_window_dump() {
+    use diagwin::ListId;
+    use docking::{Edge, Spot};
+    use testkit::PlaneChans;
+    let Ok(dir) = std::env::var("FV_PLANE_DUMP") else { return };
+    let only = std::env::var("FV_PLANE_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    #[derive(Clone, Copy, PartialEq)]
+    enum At {
+        /// A window of its own, its content that large.
+        Own(f32, f32),
+        /// Docked at that edge, that deep.
+        Docked(Edge, f32),
+    }
+    /// What a state differs in.
+    #[derive(Clone, Copy)]
+    struct State {
+        name: &'static str,
+        pane: PaneId,
+        at: At,
+        n: PlaneChans,
+        readout: u8,
+        /// The characteristics beside a docked plane.
+        chars: bool,
+        /// The characteristics' block by its place in the library, 0 none.
+        block: usize,
+        list: Option<ListId>,
+        /// The zoom, and whether a rectangle left it.
+        zoom: Option<(f64, bool)>,
+    }
+    let (circle, diff) = (PaneId::CIRCLE, PaneId::DIFFERENTIAL);
+    let window = At::Own(1080.0, 680.0);
+    let docked = At::Docked(Edge::Right, 360.0);
+    let low = At::Docked(Edge::Bottom, 200.0);
+    let n = |ohms, powers, pairs| PlaneChans { ohms, powers, pairs };
+    let c = State { name: "", pane: circle, at: window, n: n(3, 0, 0), readout: 2, chars: false, block: 1, list: None, zoom: None };
+    let d = State { pane: diff, n: n(0, 0, 3), block: 1, ..c };
+    let states = [
+        State { name: "window-circle", ..c },
+        State { name: "window-circle-power", n: n(0, 2, 0), ..c },
+        State { name: "window-circle-both", n: n(1, 2, 0), ..c },
+        State { name: "window-circle-both-reim", n: n(1, 2, 0), readout: 1, ..c },
+        State { name: "window-circle-zoomed", zoom: Some((2.25, false)), ..c },
+        State { name: "window-circle-fitted", zoom: Some((3.0, true)), ..c },
+        State { name: "window-circle-many", n: n(6, 6, 0), ..c },
+        State { name: "window-circle-none", n: n(0, 0, 0), ..c },
+        State { name: "window-circle-values-off", readout: 0, ..c },
+        State { name: "window-circle-list-channels", n: n(6, 6, 0), list: Some(ListId::Channels), ..c },
+        State { name: "window-circle-list-visors", list: Some(ListId::Visor), ..c },
+        State { name: "window-circle-list-values", list: Some(ListId::Values), ..c },
+        State { name: "window-circle-narrow", at: At::Own(420.0, 600.0), ..c },
+        State { name: "window-circle-small", at: At::Own(220.0, 260.0), ..c },
+        State { name: "window-diff", ..d },
+        State { name: "window-diff-list-channels", list: Some(ListId::Channels), ..d },
+        State { name: "docked-circle", at: docked, readout: 1, ..c },
+        State { name: "docked-circle-both", at: docked, n: n(1, 2, 0), ..c },
+        State { name: "docked-circle-chars", at: At::Docked(Edge::Right, 360.0), readout: 1, chars: true, ..c },
+        State { name: "docked-circle-chars-narrow", at: At::Docked(Edge::Right, 240.0), chars: true, ..c },
+        State { name: "docked-circle-list-channels", at: docked, n: n(6, 6, 0), list: Some(ListId::Channels), ..c },
+        State { name: "docked-circle-many", at: docked, n: n(6, 6, 0), ..c },
+        State { name: "docked-circle-bottom", at: low, ..c },
+        State { name: "docked-circle-bottom-chars", at: low, chars: true, ..c },
+        State { name: "docked-circle-bottom-low", at: At::Docked(Edge::Bottom, 130.0), ..c },
+        State { name: "docked-diff", at: docked, ..d },
+        State { name: "docked-diff-chars", at: At::Docked(Edge::Right, 360.0), chars: true, ..d },
+        State { name: "docked-diff-bottom", at: low, ..d },
+    ];
+    let fonts = app_fonts();
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for st in states.iter().filter(|s| s.name.contains(&only)) {
+            for record in [true, false] {
+                if !record && st.name != "window-circle" && st.name != "docked-diff" {
+                    continue;
+                }
+                dpi::set(dpi);
+                let mut app = if record { testkit::plane_app(st.n) } else { App::new() };
+                app.chrome.own_caption = true;
+                let p = st.pane;
+                app.track_settings();
+                for q in [PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL, PaneId::FREQUENCY] {
+                    app.panes.set(q, q == p);
+                }
+                app.plane_mut(p).block_idx = st.block;
+                app.ensure_block_state(p);
+                let o = &mut app.insts[p].opts;
+                (o.circle_readout, o.diff_values, o.circle_between_cursors, o.diff_between) = (st.readout, st.readout != 0, true, true);
+                app.diag.chars_shown = st.chars;
+                if let Some((z, fit)) = st.zoom {
+                    let v = &mut app.insts[p].view;
+                    (v.z, v.ox, v.oy) = (z, -4, 5);
+                    v.fit = fit.then_some(diagram::Fit { upc: [0.613, 0.0], mag: z, sub: [0.3, -0.2] });
+                }
+                if let Some(id) = st.list {
+                    app.open_diag_menu(p, id, Pos2::ZERO);
+                }
+                let size = match st.at {
+                    At::Own(w, h) => Vec2::new(dpi::s(w), dpi::s(h)),
+                    At::Docked(edge, deep) => {
+                        app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
+                        app.dock.docks[p].extent = Some(dpi::s(deep));
+                        Vec2::new(dpi::s(1320.0), dpi::s(860.0))
+                    }
+                };
+                let c = raster::render_input(size, 1.0, Some(&fonts), vec![vec![]; 6], |ctx| match st.at {
+                    At::Own(..) => {
+                        app.outside.drawing = Some(p);
+                        egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.plane_pane(ui, p));
+                        app.diagram_popup(ctx);
+                        app.outside.drawing = None;
+                    }
+                    At::Docked(..) => app.frame_ui(ctx),
+                });
+                dpi::set(96);
+                let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+                let name = if record { st.name.to_string() } else { format!("{}-norecord", st.name) };
+                std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+            }
+        }
+    }
+}
+
+/// `FV_NAMES_DUMP=<folder>`: the diagrams without their values (#586), at 100 % and 165 %: `<state>-<pct>.png`, each the
+/// content of a window of its own or of a docked pane; `…-names` with «Назви» on, else with the list of names;
+/// `…-primary` with primary voltages, `…-values…` with the values on; `scales-<n>`: five pairs of scales.
+/// `FV_NAMES_ONLY=<text>`: the states with that in their name; `FV_WINDOW_LANG` the language.
+#[test]
+fn names_list_dump() {
+    use docking::{Edge, Spot};
+    use testkit::PlaneChans;
+    let Ok(dir) = std::env::var("FV_NAMES_DUMP") else { return };
+    let only = std::env::var("FV_NAMES_ONLY").unwrap_or_default();
+    let _lang = i18n::isolate();
+    if let Ok(code) = std::env::var("FV_WINDOW_LANG") {
+        assert!(i18n::set_language(&code), "unknown language {code}");
+    }
+    let (v, c, d) = (PaneId::VECTOR, PaneId::CIRCLE, PaneId::DIFFERENTIAL);
+    let (own, right, bottom) = (None, Some(Edge::Right), Some(Edge::Bottom));
+    /// A state: its name, the diagram, where it is docked, its size, how many channels, «Назви».
+    type State = (&'static str, PaneId, Option<Edge>, (f32, f32), usize, bool);
+    let states: [State; 25] = [
+        ("vector-6-window-names", v, own, (740.0, 820.0), 3, true),
+        ("vector-6-window", v, own, (740.0, 820.0), 3, false),
+        ("vector-6-docked-names", v, right, (360.0, 610.0), 3, true),
+        ("vector-6-docked", v, right, (360.0, 610.0), 3, false),
+        ("vector-20-wide", v, own, (1080.0, 680.0), 10, false),
+        ("vector-20-wide-names", v, own, (1080.0, 680.0), 10, true),
+        ("vector-20-high", v, own, (740.0, 820.0), 10, false),
+        ("vector-20-small", v, own, (560.0, 420.0), 10, false),
+        ("vector-20-tiny", v, own, (420.0, 300.0), 10, false),
+        ("vector-20-docked", v, right, (360.0, 610.0), 10, false),
+        ("vector-20-docked-half", v, right, (360.0, 390.0), 10, false),
+        ("vector-20-bottom", v, bottom, (1060.0, 270.0), 10, false),
+        ("vector-20-docked-primary", v, right, (360.0, 690.0), 10, false),
+        ("vector-6-window-primary", v, own, (740.0, 820.0), 3, false),
+        ("vector-6-window-values-primary", v, own, (1080.0, 680.0), 3, true),
+        ("vector-20-narrow-names", v, right, (205.0, 440.0), 10, true),
+        ("circle-3-window-names", c, own, (1080.0, 680.0), 3, true),
+        ("circle-3-window", c, own, (1080.0, 680.0), 3, false),
+        ("circle-10-window", c, own, (1080.0, 680.0), 10, false),
+        ("circle-3-docked", c, right, (360.0, 690.0), 3, false),
+        ("circle-10-docked", c, right, (360.0, 690.0), 10, false),
+        ("circle-10-bottom", c, bottom, (1060.0, 220.0), 10, false),
+        ("differential-3-window-names", d, own, (1080.0, 680.0), 3, true),
+        ("differential-3-window", d, own, (1080.0, 680.0), 3, false),
+        ("differential-3-docked", d, right, (360.0, 690.0), 3, false),
+    ];
+    let fonts = app_fonts();
+    for (pct, dpi) in [(100, 96), (165, 158)] {
+        for (name, p, edge, (w, h), n, names) in states.into_iter().filter(|s| s.0.contains(&only)) {
+            dpi::set(dpi);
+            let mut app = if p == v { testkit::phasor_app(&testkit::phasor_chans(n, n)) } else { testkit::plane_app(PlaneChans { ohms: n, powers: 0, pairs: n }) };
+            app.track_settings();
+            // The voltages of a 110 kV line.
+            if name.ends_with("-primary") {
+                app.docs[0].analysis.phasors.iter_mut().skip(n).flatten().for_each(|z| *z *= 1100.0);
+            }
+            if let Some(edge) = edge {
+                app.dock.docks[p].spot = Spot::Edge { edge, outer: true };
+            }
+            if p != v {
+                app.plane_mut(p).block_idx = 1;
+                app.ensure_block_state(p);
+            }
+            let o = &mut app.insts[p].opts;
+            (o.vec_show_values, o.circle_readout, o.diff_values) = (name.contains("-values"), 0, false);
+            (o.vec_names, o.circle_names, o.diff_names) = (names, names, names);
+            o.vec_angle_ref = (p == v).then(|| "IA Л-1".to_string());
+            let c = raster::render_input(Vec2::new(dpi::s(w), dpi::s(h)), 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
+                app.outside.drawing = edge.is_none().then_some(p);
+                egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| if p == v { app.vector_pane(ui, p) } else { app.plane_pane(ui, p) });
+                app.outside.drawing = None;
+            });
+            dpi::set(96);
+            let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+            std::fs::write(std::path::Path::new(&dir).join(format!("{name}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+        }
+    }
+    if !"scales".contains(&only) && !only.contains("scales") {
+        return;
+    }
+    // The frame of the scales with five pairs of them, in a pane of the usual width.
+    for (k, (i, u)) in [(1.0, 1.0), (1.0, 1100.0), (0.1, 1e-5), (260.0, 2.6), (0.0, 0.0)].into_iter().enumerate() {
+        let mut app = testkit::phasor_app(&testkit::phasor_chans(3, 3));
+        app.dock.docks[v].spot = Spot::Edge { edge: Edge::Right, outer: true };
+        app.docs[0].analysis.phasors.iter_mut().enumerate().for_each(|(c, z)| z.iter_mut().for_each(|z| *z *= if c < 3 { i } else { u }));
+        (app.insts[v].opts.vec_show_values, app.insts[v].opts.vec_names) = (false, false);
+        let c = raster::render_input(Vec2::new(360.0, 610.0), 1.0, Some(&fonts), vec![vec![]; 6], |ctx| {
+            egui::CentralPanel::default().frame(egui::Frame::none().fill(theme::WINDOW)).show(ctx, |ui| app.vector_pane(ui, v));
+        });
+        let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
+        std::fs::write(std::path::Path::new(&dir).join(format!("scales-{k}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
+    }
+}
+
 /// `FV_TABLE_DUMP=<file.png>`: a diagram pane alone with its values table (#445): `FV_TABLE_PANE=vector` (default) or
 /// `circle` (the polar readout), the demo record's first three channels shown, В1 placed, `FV_WINDOW_SIZE` device
 /// pixels at `FV_WINDOW_NATIVE`, language `FV_WINDOW_LANG`.
@@ -634,9 +1203,9 @@ fn diagram_table_dump() {
     let paint = |ctx: &egui::Context| {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(egui::Color32::WHITE)).show(ctx, |ui| {
             if circle {
-                app.plane_ui(ui, PaneId::CIRCLE);
+                app.plane_page(ui, PaneId::CIRCLE);
             } else {
-                app.vector_ui(ui, PaneId::VECTOR);
+                app.vector_page(ui, PaneId::VECTOR);
             }
         });
     };
@@ -681,7 +1250,7 @@ fn diag_zoom_dumps() {
                 passes.extend(vec![vec![]; 3]);
             }
             let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, PaneId::CIRCLE));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| { app.plane_pane(ui, PaneId::CIRCLE); });
             });
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("circle-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();
@@ -730,7 +1299,7 @@ fn diff_pan_dumps() {
                 passes.extend(vec![vec![]; 3]);
             }
             let c = raster::render_native(size, native, |ctx| device_options_on(true, ctx, Some(native)), device_screen, Some(&fonts), passes, |ctx| {
-                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| app.plane_ui(ui, pane));
+                egui::CentralPanel::default().frame(egui::Frame::none()).show(ctx, |ui| { app.plane_pane(ui, pane); });
             });
             let rgba: Vec<u8> = c.px.iter().flat_map(|p| [p[0], p[1], p[2], 255]).collect();
             std::fs::write(std::path::Path::new(&dir).join(format!("diff-{state}-{pct}.png")), util::png_rgba(c.w as u32, c.h as u32, &rgba)).unwrap();

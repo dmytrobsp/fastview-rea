@@ -2,8 +2,9 @@
 //!
 //! An analog lane's header is a column of 20-high rows in Roboto Mono 15.7 — the name with the value at vertical
 //! visor 1 and its unit, then the RMS / H1 / Min / Max rows of the stat rows that are on — and, pinned to the
-//! lane's bottom, the marker row: the range slot (empty until the range row exists), the state chips and the
-//! per-channel markers -DC, -1 and RMS (24 × 24, outlined, unfilled). A marker is shown only while its function is on
+//! lane's bottom, the marker row: the display limits of a lane that has some (`[lower, upper] unit`, one for a combined
+//! lane; #533), the state chips and the per-channel markers -DC, -1 and RMS (24 × 24, outlined, unfilled). A marker is
+//! shown only while its function is on
 //! for the channel and a click on it switches the function off; the row stays reserved when none is shown, so the
 //! lanes do not change height when a marker appears. A group lane stacks its members' name / value lines and stat rows
 //! and has one marker row that acts on all members (a marker shows while it is on for any member, and a click turns
@@ -20,6 +21,7 @@ use crate::chansel::ChanFlag;
 use crate::i18n::tr;
 use crate::lanes::{lane_stats, stat_rows, Row};
 use crate::theme;
+use crate::widgets::text::{cut_in, font_w, EPS};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
 /// The narrowest panel at 100 %.
@@ -61,7 +63,16 @@ pub struct Metrics {
 }
 
 pub fn metrics() -> Metrics {
-    let size = crate::dpi::zfont(15.7);
+    metrics_at(15.7)
+}
+
+/// A discrete row's: its name and value are smaller (13), as the row is low (#630).
+fn discrete_metrics() -> Metrics {
+    metrics_at(13.0)
+}
+
+fn metrics_at(font: f32) -> Metrics {
+    let size = crate::dpi::zfont(font);
     Metrics {
         row: crate::dpi::zs(20.0),
         top: crate::dpi::zs(6.0),
@@ -192,48 +203,16 @@ const MIN_VALUE_ROOM: usize = 2;
 const NAME_LEAST: usize = 2;
 /// The characters kept free between a name's end and the value it shares the row with (#408), in the value font.
 pub const NAME_VALUE_GAP: usize = 2;
-/// A measuring tolerance (layout widths are sums of floats).
-const EPS: f32 = 1e-3;
-
 /// The width of `t` in the header's monospace family at `size`, as the painter lays it out (the same galley: egui
 /// rounds each glyph's advance to whole pixels, so a character of Roboto Mono 15.7 is 10 px wide, not 15.7 × 0.6).
 fn mono_w(ctx: &egui::Context, t: &str, size: f32) -> f32 {
     font_w(ctx, t, &FontId::new(size, FontFamily::Monospace))
 }
 
-/// The width of `t` in `font` as the painter lays it out.
-fn font_w(ctx: &egui::Context, t: &str, font: &FontId) -> f32 {
-    ctx.fonts(|f| f.layout_no_wrap(t.to_owned(), font.clone(), Color32::WHITE).size().x)
-}
-
 /// `text` cut with "…" to the measured `width` at `size` (the longest head that, trimmed, fits with it); empty when not
 /// even "…" fits. Whether it was cut.
 pub fn cut_to(ctx: &egui::Context, text: &str, size: f32, width: f32) -> (String, bool) {
     cut_in(ctx, text, &FontId::new(size, FontFamily::Monospace), width)
-}
-
-/// [`cut_to`] in a given font: a channel name in its format's face (an italic face is narrower than the regular one:
-/// Roboto Mono Italic's advance is 1202 / 2048 em against 1229, so an italic name keeps more of its characters).
-pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (String, bool) {
-    if font_w(ctx, text, font) <= width + EPS {
-        return (text.to_owned(), false);
-    }
-    if font_w(ctx, "…", font) > width + EPS {
-        return (String::new(), true);
-    }
-    let chars: Vec<char> = text.chars().collect();
-    let cutting = |n: usize| format!("{}…", chars[..n].iter().collect::<String>().trim_end());
-    // `lo` always fits (0: "…" alone).
-    let (mut lo, mut hi) = (0usize, chars.len().saturating_sub(1));
-    while lo < hi {
-        let mid = (lo + hi).div_ceil(2);
-        if font_w(ctx, &cutting(mid), font) <= width + EPS {
-            lo = mid;
-        } else {
-            hi = mid - 1;
-        }
-    }
-    (cutting(lo), true)
 }
 
 /// The header's columns in a panel, laid out from the value font's measured widths (the painter's galleys), never from
@@ -255,8 +234,14 @@ pub struct Cols {
 
 impl Cols {
     /// The columns of a panel `panel_w` wide whose value column is `vchars` characters ([`value_chars`]).
+    #[cfg(test)]
     pub fn new(ctx: &egui::Context, panel_w: f32, vchars: usize) -> Cols {
-        Self::with_units(ctx, panel_w, vchars, UNIT_CHARS, false)
+        Self::with_units(ctx, &metrics(), panel_w, vchars, UNIT_CHARS, false)
+    }
+
+    /// The columns of a discrete row, `m` its metrics: a value of one character.
+    fn discrete(ctx: &egui::Context, m: &Metrics, panel_w: f32) -> Cols {
+        Self::with_units(ctx, m, panel_w, 1, UNIT_CHARS, false)
     }
 
     /// The columns of an analog lane's header in a panel `panel_w` wide, its unit column `uchars` characters wide
@@ -264,11 +249,10 @@ impl Cols {
     /// now plus the half character before it, so the right gap is the padding and nothing is reserved for a longer unit
     /// the lane does not show.
     pub fn for_units(ctx: &egui::Context, panel_w: f32, doc: &Doc, uchars: usize) -> Cols {
-        Self::with_units(ctx, panel_w, value_chars(doc), uchars, uchars > 0)
+        Self::with_units(ctx, &metrics(), panel_w, value_chars(doc), uchars, uchars > 0)
     }
 
-    fn with_units(ctx: &egui::Context, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
-        let m = metrics();
+    fn with_units(ctx: &egui::Context, m: &Metrics, panel_w: f32, vchars: usize, uchars: usize, half: bool) -> Cols {
         let n = vchars.max(uchars).max(NAME_LEAST).max(MIN_VALUE_ROOM).max(1);
         let cells: Vec<f32> = (0..=n).map(|k| if k == 0 { 0.0 } else { mono_w(ctx, &"0".repeat(k), m.font.size) }).collect();
         let unit_left = panel_w - m.pad_x - cells[uchars] - if half { cells[1] * 0.5 } else { 0.0 };
@@ -325,9 +309,9 @@ pub fn stat_fit(ctx: &egui::Context, cols: &Cols, stat: Stat) -> StatFit {
 /// one-character value and «−» after the name while inverted.
 #[allow(clippy::too_many_arguments)]
 pub fn shown_name(ctx: &egui::Context, doc: &Doc, key: ChanKey, discrete: bool, name: &str, panel_w: f32, unit_w: usize, k_main: usize) -> (String, bool) {
-    let m = metrics();
+    let m = if discrete { discrete_metrics() } else { metrics() };
     let w = if discrete {
-        discrete_name_w(ctx, &m, &Cols::new(ctx, panel_w, 1), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
+        discrete_name_w(ctx, &m, &Cols::discrete(ctx, &m, panel_w), panel_w, matches!(key, ChanKey::Digital(_)), matches!(key, ChanKey::Digital(i) if doc.dig(i).invert))
     } else {
         let st = lane_stats(doc, &key, k_main);
         let number = number_unit(st.7, &st.1).map(|(n, _)| n);
@@ -557,7 +541,7 @@ fn member_on(doc: &Doc, k: ChanKey, t: Marker) -> bool {
         (ChanKey::Computed(j), Marker::Dc) => doc.computed[j].remove_dc,
         (ChanKey::Computed(j), Marker::Invert) => doc.computed[j].invert,
         (ChanKey::Computed(j), Marker::Rms) => doc.computed[j].mode == ValueMode::Rms,
-        (ChanKey::Digital(_), _) => false,
+        (ChanKey::Digital(_) | ChanKey::Axis(_), _) => false,
     }
 }
 
@@ -567,11 +551,52 @@ pub fn marker_on(doc: &Doc, members: &[ChanKey], t: Marker) -> bool {
     members.iter().any(|&k| member_on(doc, k, t))
 }
 
-/// The state chips of a lane's channels, in drawing order, left to right: window zoom «↕», ratio «K», first-harmonic
+/// The display limits of a lane as its header shows them, when it is drawn in some: `[lower, upper] unit`, in the unit
+/// and the values its first channel that has them shows now.
+pub fn limits_text(doc: &Doc, r: &Row) -> Option<String> {
+    let first = r.members.iter().find(|&&k| doc.shown_window(k).is_some())?;
+    let (lo, hi) = crate::lanes::row_range(doc, r);
+    Some(fvb_core::views::range_text(lo, hi, doc.shown_unit_of(*first), &tr))
+}
+
+/// The state chips of a lane as laid out in a panel `panel_w` wide, each with its left edge from the panel's, and where
+/// the room left of them ends.
+fn chip_places(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f32) -> (Vec<(String, f32)>, f32) {
+    let markers = marker_rects(m, 0.0, panel_w, 0.0, 0.0, &markers_on(doc, &r.members));
+    let mut right = markers.first().map_or(panel_w - m.pad_x - crate::dpi::zs(2.0), |(_, q)| q.left() - m.gap * 2.0);
+    let mut out = Vec::new();
+    for chip in chips(doc, &r.members).into_iter().rev() {
+        let w = font_w(ctx, &chip, &m.small);
+        out.push((chip, right - w));
+        right -= w + m.gap * 2.0;
+    }
+    (out, right)
+}
+
+/// A lane's limits fitted to the room left of the chips and markers: in smaller letters, then cut with "…"; and that
+/// room's right end.
+fn limits_fit(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f32) -> Option<(crate::i18n::fit::Fitted, f32)> {
+    let text = limits_text(doc, r)?;
+    let right = chip_places(ctx, m, doc, r, panel_w).1;
+    Some((crate::i18n::fit::fit(ctx, &text, crate::i18n::fit::Face::Mono, m.font.size, (right - m.pad_x).max(0.0)), right))
+}
+
+/// The whole text of a lane's limits when the header had to cut it, for the tooltip of a pointer over them (from the
+/// left top of a lane `h` high).
+pub fn cut_limits_tip(doc: &Doc, r: &Row, ctx: &egui::Context, (x_rel, y_rel): (f32, f32), panel_w: f32, h: f32) -> Option<String> {
+    let m = metrics();
+    if y_rel < h - m.marker_row || y_rel >= h || !doc.limited(&r.members) {
+        return None;
+    }
+    let (f, right) = limits_fit(ctx, &m, doc, r, panel_w)?;
+    (f.cut && x_rel < right.max(m.pad_x + m.gap)).then(|| limits_text(doc, r)).flatten()
+}
+
+/// The state chips of a lane's channels, in drawing order, left to right: ratio «K», first-harmonic
 /// mode «H1», ADC counts «#». Only those on; a group shows a chip when any member has it.
 pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
     let on: Vec<&'static str> = members.iter().flat_map(|&k| crate::lanes::key_icons(doc, k)).collect();
-    [("↕", "lane-chip-zoom"), ("*K", "lane-chip-ratio"), ("1", "lane-chip-h1"), ("#", "lane-chip-adc")].into_iter().filter(|(src, _)| on.contains(src)).map(|(_, key)| tr(key)).collect()
+    [("*K", "lane-chip-ratio"), ("1", "lane-chip-h1"), ("#", "lane-chip-adc")].into_iter().filter(|(src, _)| on.contains(src)).map(|(_, key)| tr(key)).collect()
 }
 
 /// A marker's face: no fill, a thin `text` outline (radius 6), `sunken` under the pointer.
@@ -680,7 +705,7 @@ impl Paint<'_> {
         first.unwrap_or(Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, top), Vec2::ZERO))
     }
 
-    /// The bottom row: the chips and the markers that are on (the range slot at the left stays empty).
+    /// The bottom row: the lane's limits at the left, the chips and the markers that are on.
     fn marker_row(&self, p: &egui::Painter, m: &Metrics, r: &Row, top: f32, h: f32) {
         let rects = marker_rects(m, self.x0, self.panel_w, top, h, &markers_on(self.doc, &r.members));
         for &(t, rect) in &rects {
@@ -691,28 +716,28 @@ impl Paint<'_> {
             p.text(rect.center(), Align2::CENTER_CENTER, f.text, FontId::proportional(f.size), theme::TEXT);
         }
         let cy = top + h - m.marker_row / 2.0;
-        let mut right = rects.first().map_or(self.text_right() - crate::dpi::zs(2.0), |(_, q)| q.left() - m.gap * 2.0);
-        for chip in chips(self.doc, &r.members).into_iter().rev() {
-            let g = p.layout_no_wrap(chip, m.small.clone(), theme::MUTED);
-            let w = g.size().x;
-            p.galley(Pos2::new(right - w, cy - g.size().y / 2.0), g, theme::MUTED);
-            right -= w + m.gap * 2.0;
+        for (chip, x) in chip_places(p.ctx(), m, self.doc, r, self.panel_w).0 {
+            p.text(Pos2::new(self.x0 + x, cy), Align2::LEFT_CENTER, chip, m.small.clone(), theme::MUTED);
+        }
+        if let Some((f, _)) = limits_fit(p.ctx(), m, self.doc, r, self.panel_w).filter(|f| !f.0.text.is_empty()) {
+            p.text(Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, f.text, FontId::new(f.size, FontFamily::Monospace), theme::TEXT);
         }
     }
 
     /// A discrete row's header: the name, «−» while inverted, the value at visor 1 at the right. Returns the name
     /// rectangle.
     pub fn discrete(&self, lp: &egui::Painter, key: ChanKey, top: f32, h: f32, name: &str, has_value: bool) -> Rect {
-        let (doc, m) = (self.doc, metrics());
+        let (doc, m) = (self.doc, discrete_metrics());
         let panel = Rect::from_min_size(Pos2::new(self.x0, top), Vec2::new(self.panel_w, h));
         let p = lp.with_clip_rect(panel.intersect(lp.clip_rect()));
         let inverted = matches!(key, ChanKey::Digital(i) if doc.dig(i).invert);
         // The name's room from the measured widths: the value column one character wide, «−» after the name.
-        let cols = Cols::new(p.ctx(), self.panel_w, 1);
+        let cols = Cols::discrete(p.ctx(), &m, self.panel_w);
         let style = doc.name_style_of(key);
         let font = m.name_font_in(p.ctx(), style);
         let (short, _) = cut_in(p.ctx(), name, &font, discrete_name_w(p.ctx(), &m, &cols, self.panel_w, has_value, inverted));
-        let cy = top + h / 2.0;
+        // On the bar's middle.
+        let cy = crate::lanecmd::digital_mid(top);
         let rect = if short.is_empty() {
             Rect::from_min_size(Pos2::new(self.x0 + m.pad_x, cy - m.row / 2.0), Vec2::new(0.0, m.row))
         } else {
@@ -784,7 +809,7 @@ mod tests {
             assert!(narrow <= (700.0 * PANEL_MAX_SHARE).max(2.0 * m.pad_x + m.cw * (4 + value_chars(doc) + unit_chars(doc)) as f32).ceil() + 0.5, "capped at {k}: {narrow}");
             assert_eq!(panel_width_in(doc, 10_000.0), panel_width(doc));
             assert!((crate::oscgeom::ruler_h() / 30.0 - k).abs() < 0.03 && (crate::oscgeom::diff_band_h() / 45.0 - k).abs() < 0.03);
-            assert!((crate::lanecmd::digital_row_h() / 47.0 - k).abs() < 0.03, "discrete row at {k}");
+            assert!((crate::lanecmd::digital_row_h() / 24.0 - k).abs() < 0.03, "discrete row at {k}");
             assert_eq!(m.need(3), crate::dpi::s(8.0) + 3.0 * m.row + m.marker_row);
         }
         crate::dpi::set(96);
@@ -890,6 +915,121 @@ mod tests {
             let first_stat = lines(&doc, r).iter().position(|l| l.stat.is_some()).expect("stat rows on");
             assert_eq!(cut_stat_tip(&doc, r, &ctx, m.top + m.row * (first_stat as f32 + 0.5), panel_width(&doc), uw), None, "a wide panel cuts no label");
         });
+        crate::dpi::set(96);
+    }
+
+    /// The texts of the header of lane `r` as painted in a panel `panel_w` wide, with their sizes and rectangles.
+    fn painted(ctx: &egui::Context, doc: &Doc, r: &Row, panel_w: f32, print: bool) -> Vec<(String, f32, Rect)> {
+        let out = ctx.run(egui::RawInput::default(), |ctx| {
+            let p = ctx.layer_painter(egui::LayerId::background());
+            Paint { doc, x0: 0.0, panel_w, k_main: 0, print, hover: None }.analog(&p, r, 0.0, r.h.max(lane_need(doc, r)));
+        });
+        out.shapes
+            .iter()
+            .filter_map(|s| match &s.shape {
+                egui::Shape::Text(t) => Some((t.galley.text().to_owned(), t.galley.job.sections[0].format.font_id.size, t.galley.rect.translate(t.pos.to_vec2()))),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// #533: while a lane is drawn in limits of its own its header shows them at the lower left, `[lower, upper] unit`
+    /// with one SI prefix, as the channel shows its values now; a combined lane shows one such text for all of it. No
+    /// chip stands for them.
+    #[test]
+    fn a_limited_lane_shows_its_limits_in_brackets() {
+        crate::dpi::set(96);
+        let _lang = crate::i18n::isolate();
+        assert!(crate::i18n::set_language("uk"));
+        let ctx = fonts_ctx();
+        let mut app = demo_app();
+        app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let d = app.active_doc_mut().unwrap();
+        let row = |d: &Doc, k: ChanKey| crate::lanes::lane_layout(d).into_iter().find(|r| r.has(k)).unwrap();
+        let bracket = |d: &Doc, k: ChanKey| {
+            let r = row(d, k);
+            let all = painted(&ctx, d, &r, 300.0, false);
+            assert_eq!(painted(&ctx, d, &r, 300.0, true).into_iter().map(|t| t.0).collect::<Vec<_>>(), all.iter().map(|t| t.0.clone()).collect::<Vec<_>>(), "the printed page shows the same");
+            assert!(all.iter().all(|t| !t.0.contains('↕')));
+            let found: Vec<_> = all.into_iter().filter(|t| t.0.starts_with('[')).collect();
+            assert!(found.len() <= 1, "{found:?}");
+            found.into_iter().next().map(|(t, size, at)| {
+                let h = r.h.max(lane_need(d, &r));
+                assert!(size == metrics().font.size && at.left() == metrics().pad_x && at.top() >= h - metrics().marker_row - 1.0 && at.bottom() <= h, "{t} at {at:?}");
+                t
+            })
+        };
+        let (a, b, x) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Computed(0));
+        assert_eq!(bracket(d, a), None);
+        d.osc.analog[0].unit = "V".into();
+        for ((lo, hi), want) in [((-120.0, 75000.0), "[-0.12, 75] кВ"), ((-10.0, 30.0), "[-10, 30] В"), ((0.0, 0.5), "[0, 500] мВ"), ((-2e6, 0.0), "[-2, 0] МВ")] {
+            assert!(d.set_shown_window(a, lo, hi));
+            assert_eq!(bracket(d, a).as_deref(), Some(want));
+        }
+        d.set_shown_window(a, -10.0, 30.0);
+        d.chans[0].invert = true;
+        assert_eq!(bracket(d, a).as_deref(), Some("[-30, 10] В"));
+        d.chans[0].mode = ValueMode::Rms;
+        assert_eq!(bracket(d, a).as_deref(), Some("[0, 30] В"), "after the display mode's rule");
+        (d.chans[0].mode, d.chans[0].invert) = (ValueMode::Instant, false);
+        d.osc.analog[0].per_second = true;
+        assert_eq!(bracket(d, a).as_deref(), Some("[-10, 30] В/с"));
+        d.osc.analog[0].per_second = false;
+        (d.chans[0].adc_counts, d.osc.analog[0].a, d.osc.analog[0].b, d.osc.analog[0].unit_mult) = (true, 0.5, 0.0, 1.0);
+        assert_eq!(bracket(d, a).as_deref(), Some("[-20, 60]"), "ADC counts have no unit");
+        d.chans[0].adc_counts = false;
+        d.computed[0].unit = "V".into();
+        d.set_shown_window(x, 1.0, 2.0);
+        assert_eq!(bracket(d, x).as_deref(), Some("[1, 2] В"), "a formula channel");
+        d.osc.analog[1].unit = "V".into();
+        d.selection = [a, b].into();
+        assert!(d.combine_selected());
+        assert_eq!(bracket(d, a), None);
+        d.set_shown_window(a, 1.0, 2.0);
+        d.set_shown_window(b, 1.0, 3.0);
+        assert_eq!(bracket(d, a).as_deref(), Some("[1, 3] В"), "one for the lane");
+    }
+
+    /// #533: limits too long for the room left of the chips and markers get smaller letters, then an ellipsis, and only
+    /// then a tooltip with the whole text; they never run into what stands right of them.
+    #[test]
+    fn long_limits_shrink_then_are_cut_with_a_tooltip() {
+        let ctx = fonts_ctx();
+        for dpi in [96, 158] {
+            crate::dpi::set(dpi);
+            let mut app = demo_app();
+            let d = app.active_doc_mut().unwrap();
+            d.osc.analog[0].unit = "V".into();
+            (d.chans[0].invert, d.chans[0].remove_dc, d.chans[0].mode) = (true, true, ValueMode::FirstHarmonic);
+            d.set_shown_window(ChanKey::Analog(0), 123.456, 987654.0);
+            let r = crate::lanes::lane_layout(d).into_iter().find(|r| r.has(ChanKey::Analog(0))).unwrap();
+            let h = r.h.max(lane_need(d, &r));
+            let y = h - metrics().marker_row / 2.0;
+            let whole = limits_text(d, &r).unwrap();
+            let (mut full, mut smaller, mut cut) = (0, 0, 0);
+            for w in (100..=500).step_by(5) {
+                let w = crate::dpi::zs(w as f32);
+                let texts = painted(&ctx, d, &r, w, false);
+                let chip = texts.iter().find(|t| t.0 == tr("lane-chip-h1")).expect("the H1 chip").2;
+                let tip = cut_limits_tip(d, &r, &ctx, (metrics().pad_x + 1.0, y), w, h);
+                let Some((t, size, at)) = texts.iter().find(|t| t.0.starts_with('[') || t.0 == "…") else {
+                    assert_eq!(tip.as_deref(), Some(whole.as_str()), "no room at all: {w}");
+                    continue;
+                };
+                assert!(at.right() <= chip.left(), "{t} runs into the chip in a panel of {w}");
+                if *t == whole {
+                    assert_eq!(tip, None, "nothing is cut in a panel of {w}");
+                    if *size == metrics().font.size { full += 1 } else { smaller += 1 }
+                } else {
+                    assert!(t.ends_with('…') && *size >= metrics().font.size * 0.85 - 0.01);
+                    assert_eq!(tip.as_deref(), Some(whole.as_str()));
+                    assert_eq!(cut_limits_tip(d, &r, &ctx, (chip.center().x, y), w, h), None, "right of the text");
+                    assert_eq!(cut_limits_tip(d, &r, &ctx, (metrics().pad_x + 1.0, metrics().top + 1.0), w, h), None, "above it");
+                    cut += 1;
+                }
+            }
+            assert!(full > 0 && smaller > 0 && cut > 0, "{full} whole, {smaller} smaller, {cut} cut");
+        }
         crate::dpi::set(96);
     }
 
@@ -1027,13 +1167,14 @@ mod tests {
                                 let is_name = if lanes[lane].1 { ri == 0 } else { lines(doc, &lanes[lane].0).get(ri).is_some_and(|l| l.stat.is_none()) };
                                 let name_row = is_name && row.len() >= 2 && row[0].0 != "−" && row[0].0 != "…" && panel >= crate::dpi::zs(PANEL_MIN) - 0.5;
                                 if name_row {
-                                    let two = mono_w(&ctx, "00", m.font.size);
+                                    let size = if lanes[lane].1 { discrete_metrics().font.size } else { m.font.size };
+                                    let two = mono_w(&ctx, "00", size);
                                     let next = row.iter().skip(1).find(|t| t.0 != "−").map(|t| t.1.left()).expect("a value");
                                     let end = if lanes[lane].1 { row.iter().take_while(|t| t.0 != "1" && t.0 != "0").last().map_or(row[0].1.right(), |t| t.1.right()) } else { row[0].1.right() };
                                     if next - end < two - 0.6 {
                                         fails.push((group("gap under two characters"), what()));
                                     }
-                                    if row[0].0.ends_with('…') && row[0].0.chars().count() > 1 && next - end > two + mono_w(&ctx, "0", m.font.size) + 0.6 {
+                                    if row[0].0.ends_with('…') && row[0].0.chars().count() > 1 && next - end > two + mono_w(&ctx, "0", size) + 0.6 {
                                         fails.push((group("gap wasted"), what()));
                                     }
                                 }

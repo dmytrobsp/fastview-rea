@@ -132,10 +132,11 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   there only when a selected channel has a range of its own.
 - The window has no line about the number of channels or the widest limits, though the layout shows one (the maintainer,
   2026-12-29).
-- The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled from the
-  channel whose range is the widest; the unit is that channel's shown one. A comma or a dot is taken as the decimal
-  mark. OK is off until both are numbers and the upper is above the lower. OK sets the range of every selected channel
-  of the quantity, in its shown values.
+- The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled with the
+  greatest upper and the smallest lower end of all their ranges (the maintainer, 2026-12-31, #629; before, the range of
+  the channel with the widest one); the unit is the shown one of the channel whose end is the larger number. A comma or a
+  dot is taken as the decimal mark. OK is off until both are numbers and the upper is above the lower. OK sets the range
+  of every selected channel of the quantity, in its shown values.
 - What a range means after the channel's display changes (instantaneous / RMS / H1, primary / secondary, ADC counts):
   the curve must stay where it was in relation to the range; today's rules for the display mode are kept.
 - The header shows `[lower, upper] unit` at its lower left while the channel has a range of its own, in place of the «↕»
@@ -256,7 +257,8 @@ differ, the answers hold.
 - The main axis counts from the record's start (every reader sets the trigger sample to 0), so "as the main axis" and "the
   record's start" are one choice. «Момент пуску» comes from the time stamps; it is off when they cannot be read or lie
   outside the record.
-- An axis may stand among the discrete rows too, and be dragged there. "At the end" is after the last row.
+- An axis may stand among the discrete rows too, and be dragged there. "At the end" is after the last row. (Since #627 the
+  discrete rows are dragged too, and all the rows can be mixed.)
 - «Створити» opens also for a record with discrete channels only, on this page. A page must not count as the formula editor.
 - A right press on the row opens its menu over the whole width and moves no visor. The menu also has «Приховати»; «Канали» lists
   the axis with its visibility box.

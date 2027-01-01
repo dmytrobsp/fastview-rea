@@ -72,7 +72,8 @@ CASTOR keeps one point per device pixel and scales its own sizes through `dpi::s
   O(columns).) The threshold for anything works on device pixels (`zs × pixels_per_point`; off Windows ppp ≠ 1).
 - **Pasted analog curve** (`Shape::line`, already anti-aliased): width `zs(1)`.
 - **Discrete bars**: transition ticks and run-end widths through `zs`.
-- **Sample marks**: size `zs(4)`, shown while `25·f ≥ zs(4)` (so they never merge into a blob at a large zoom).
+- **Sample marks**: size `zs(4)`, shown while `25·f ≥ zs(4)` (so they never merge into a blob at a large zoom). (Since #625
+  solid dots, smaller: the last entry of the log.)
 - **Zero line, grid, separators, visor lines, trigger line (dashed, dash scaled), band lines, comment strokes (3 →
   `zs(3)`)**: `zs` widths.
 
@@ -215,3 +216,7 @@ The revised design was approved («Затверджую, починай»).
   vector diagram's dotted lines and circles are worked in device pixels and the discrete bars snapped to them, so every
   edge lies on a device pixel's edge. On
   Windows (one pixel a point) and on paper nothing changes.
+- 2026-12-31, the maintainer (#625), **replacing the marks' size of §2**: a sample's mark is a solid round dot in the
+  curve's colour, smaller than the ring it was: about three quarters of `zs(4)`, an even number of pixels wider than the
+  pen, so that it is centred on it exactly: 3 at 100 and 125 %, 6 at 165, 175 and 200 %. At 150 % that would be 4 on a
+  pen of 2, hardly seen: there it is 5, half a pixel off the pen's middle. The marks show from the same scale as before.

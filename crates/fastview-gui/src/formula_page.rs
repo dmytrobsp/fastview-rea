@@ -227,6 +227,7 @@ impl App {
                             let mut cc = crate::app::Computed::new(c.name, c.formula, Vec::new(), color);
                             cc.unit = c.unit;
                             cc.set_values(c.samples, c.phasors);
+                            cc.order = d.new_lane_number();
                             d.computed.push(cc);
                         }
                     }
@@ -243,6 +244,7 @@ impl App {
         // The batch done, groups whose member is gone dissolve.
         d.prune_groups();
         d.channels_changed();
+        d.settle_formula_limits(&[]);
     }
 
     /// The page: the two-column list (25 % / 70 %, full-row

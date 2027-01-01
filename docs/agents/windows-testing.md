@@ -180,6 +180,8 @@ milestone's end runs them in a clone too.
 
 ## Rules
 
+- Before a release is announced, the published archive itself (the MSVC build, not ours) is started in a clean clone: what
+  a clean Windows lacks shows only there (#612).
 - Never the shared Windows VM; never shut down, restart or revert a shared box. A clone is yours to change (a
   restart, the registry) and is removed afterwards.
 - Records users send may be pushed into a clone for a run, never anywhere public; a capture that shows one stays in

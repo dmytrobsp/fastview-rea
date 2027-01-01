@@ -468,7 +468,7 @@ impl App {
         for (li, r) in rows.iter().enumerate() {
             let y = tops[li] + r.h - 1.0;
             if !rules.iter().any(|&ry| OscView::border_merges(y, 1.0, ry, lw, 1.0)) {
-                lp.hline(x0..=right, y, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
+                lp.hline(x0..=right, y, Stroke::new(1.0f32, lanes::border_color(doc, rows, tops, li)));
             }
         }
         let ov = fr.osc_view(true, None);
@@ -484,11 +484,10 @@ impl App {
         }
         painter.vline(left, dy..=ruler_top, Stroke::new(1.0f32, crate::theme::LANE_BORDER));
         ov.vizirs(&painter, dy, v_bottom, true);
-        // Horizontal visors: the screen's drawing of them runs in print as
-        // well (lines and the out-of-view labels). Here they end at `v_bottom`, inside the difference band when it is on;
-        // on the screen at `plot_bottom`, the band's top (#509 asks which is wanted).
+        // Horizontal visors: as on screen (lines and the out-of-view labels), down to `plot_bottom`, the difference band's
+        // top when it is on (#509).
         let ys = [0, 1].map(|j| (doc.hviz[j].shown, fr.hviz_row(j)));
-        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, v_bottom), ys);
+        lanes::paint_hvizirs(&painter, (x0, left, right), (dy, fr.plot_bottom), ys);
         // Comments over the whole image's plot area.
         // The element under the pointer prints selected (the same Draw).
         fr.with_comment_geo(&|k| ov.x_of(k), |cgeo| crate::comments::paint(&pp, &doc.comments, doc.comment_hot, cgeo));
@@ -611,11 +610,12 @@ impl App {
                 // never take the channel-area scale). The preview takes the printer's scale too: the page laid out as
                 // on paper, then shown at the preview's resolution.
                 let s = diagram_scale(job.attrib_dpi);
-                // The live panes the page reads (the frequency page tiles by its pane's size, the circle's strip is as
-                // wide as its pane) at 100 %, as the page is laid out: their screen sizes over the display scale.
+                // The live panes the page reads (the frequency page tiles by its pane's size) at 100 %, as the page is laid out: their screen sizes over the display scale.
                 // Kept aside for the page (`with_print_panes`, restored on any exit, a panic too), the live list untouched.
                 let k_screen = crate::dpi::k();
-                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
+                // A window with its tables beside the diagram counts whole.
+                let whole = |p: PaneId, r: Rect| self.insts.get(p).and_then(|i| i.content).unwrap_or(r);
+                let panes_100: Vec<(PaneId, Rect)> = self.geo.pane_canvas.iter().map(|&(p, r)| (p, whole(p, r))).map(|(p, r)| (p, if k_screen == 1.0 { r } else { Rect::from_min_size(r.min / k_screen, (r.size() / k_screen).round()) })).collect();
                 let to_printer = job.attrib_dpi / dev.dpi;
                 let page = (!preview).then(|| rdev.min.to_vec2() * to_printer / s);
                 let size_r = Vec2::new(rw as f32, rh as f32) * to_printer / s;
@@ -646,14 +646,6 @@ impl App {
                 };
                 scene.layers.push(layer);
                 scene.layers.push(decor(self));
-                // At s = 1 the circle / differential page also carries the pane's 5 px splitter strip at the page's
-                // (0, 0), as wide as the live window at 100 % (a solid brush: `theme::SPLITTER`).
-                if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                    let live = panes_100.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
-                    let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-                    let w = ((live / to_printer) as usize).clamp(1, size.0.max(1));
-                    scene.layers.push(scene::flat(flat.as_ref(), size, vec![egui::Shape::rect_filled(Rect::from_min_size(Pos2::ZERO, Vec2::new(w as f32, 5.0)), 0.0, Color32::from_rgb(r, g, b))]));
-                }
             }
         }
         if target == Target::Vector {
@@ -700,7 +692,9 @@ impl App {
     /// no toolbar or property grid) as last drawn, at the screen's
     /// resolution.
     pub fn diagram_picture(&mut self, pane: PaneId) -> Option<Canvas> {
-        let rect = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        let canvas = self.geo.pane_canvas.iter().chain(&self.geo.canvas_memo).find(|(p, _)| *p == pane)?.1;
+        // A window with its tables beside the diagram: as large as both.
+        let rect = self.insts.get(pane).and_then(|i| i.content).unwrap_or(canvas);
         let (di, fonts, ppp) = (self.active?, self.print.fonts.clone(), self.geo.ppp);
         Some(self.render_diagram(&fonts, di, pane, rect.size(), ppp))
     }
@@ -828,12 +822,13 @@ impl App {
         r
     }
 
+    /// The page's and the copied picture's paint of a diagram: apart from its window's (`diagram_ui`).
     fn paint_diagram(&mut self, ctx: &egui::Context, pane: PaneId) {
         egui::CentralPanel::default().frame(egui::Frame::none().fill(Color32::WHITE)).show(ctx, |ui| match pane.kind {
-            Pane::Frequency => self.frequency_ui(ui, pane),
-            Pane::Vector => self.vector_ui(ui, pane),
+            Pane::Frequency => self.frequency_page(ui, pane),
+            Pane::Vector => self.vector_page(ui, pane),
             // The diagram's own characteristics.
-            Pane::Circle | Pane::Differential => self.plane_ui(ui, pane),
+            Pane::Circle | Pane::Differential => self.plane_page(ui, pane),
         });
     }
 }
@@ -1440,20 +1435,24 @@ mod tests {
         assert_eq!(dev.margin_rect(&PageSetup::default()), Rect::from_min_max(Pos2::new(76.0, 76.0), Pos2::new(718.0, 1047.0)));
     }
 
-    /// A circle page printed at s = 1 carries the live
-    /// window's 5 px splitter strip at the page origin; at s ≥ 2 none.
+    /// Nothing is printed along the top edge of a plane's sheet: a strip of its window's old splitter was, at print scale 1.
     #[test]
-    fn a_circle_page_at_scale_one_carries_the_splitter_strip() {
+    fn the_top_edge_of_a_planes_page_is_white() {
+        use crate::app::PaneId;
         let mut app = demo_app();
-        app.docs[0].print_ticks = [false, false, false, true, false];
-        app.geo.pane_canvas.push((crate::app::PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        app.docs[0].print_ticks = [true; 5];
+        for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+            app.geo.pane_canvas.push((p, Rect::from_min_size(Pos2::ZERO, Vec2::new(400.0, 300.0))));
+        }
         let fonts = egui::FontDefinitions::default();
-        let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-        for (dpi, strip) in [(150.0, true), (300.0, false)] {
+        for dpi in [110.0, 150.0, 300.0] {
             let setup = PageSetup::default();
             let job = app.print_job(0, Device::sheet(&setup, dpi), setup);
-            let c = app.render_page(&fonts, &job, 0, false);
-            assert_eq!(c.get(3, 2) == [r, g, b], strip, "{dpi} dpi");
+            for p in [PaneId::CIRCLE, PaneId::DIFFERENTIAL] {
+                let page = job.pages.iter().position(|q| *q == PageKind::Diagram(p)).expect("its page");
+                let c = app.render_page(&fonts, &job, page, false);
+                assert!(c.px[..5 * c.w].iter().all(|q| *q == [255; 3]), "{p:?} at {dpi} dpi");
+            }
         }
     }
 
@@ -1731,7 +1730,7 @@ mod tests {
         }
     }
 
-    /// #409: a discrete channel's bar is printed in the colour the curve-colour command gave it.
+    /// #409: a discrete channel's bar is printed in the colour the curve-colour command gave it, else grey (#630).
     #[test]
     fn a_discrete_bar_is_printed_in_its_curve_colour() {
         crate::dpi::set(96);
@@ -1749,8 +1748,24 @@ mod tests {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &job.plan, 0, 0.0));
-        let bars = |col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == col)).count();
-        assert!(bars(blue) > 0, "the bar is printed in its colour");
+        let bars = |out: &egui::FullOutput, col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::Rect(r) if r.fill == col)).count();
+        assert!(bars(&out, blue) > 0, "the bar is printed in its colour");
+        // Without one of its own, and two discrete rows with their line, which is the usual one where the next is on another page.
+        let d = &mut app.docs[0];
+        d.dig_mut(0).color = None;
+        while d.osc.digital.len() < 60 {
+            let c = d.osc.digital[0].clone();
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        let plan = app.osc_plan(0, &dev, &setup);
+        let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        assert!(bars(&out, crate::theme::DISCRETE_BAR) > 0 && bars(&out, crate::theme::TEXT) == 0, "grey by default");
+        let lines = |col: Color32| out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(col) && points[0].y == points[1].y && points[1].x - points[0].x > 300.0)).count();
+        assert!(plan.pages > 1);
+        // 59 lines between the 60 rows, less the one at every page's end among them.
+        let ends = 59 - lines(crate::theme::DISCRETE_LINE);
+        assert!((1..plan.pages).contains(&ends), "{ends} ends of {} pages", plan.pages);
     }
 
     #[test]
@@ -2119,10 +2134,26 @@ mod dump {
     fn print_dump() {
         let Ok(path) = std::env::var("FV_PRINT_DUMP") else { return };
         let mut app = demo_app();
+        // `FV_PRINT_RECORD=<file.cfg>`: that record instead of the demo, most of it on the page's width.
+        if let Ok(cfg) = std::env::var("FV_PRINT_RECORD") {
+            let dat = std::fs::read(std::path::Path::new(&cfg).with_extension("dat")).unwrap();
+            let osc = fvb_core::comtrade::parse(std::fs::read_to_string(&cfg).unwrap().trim_start_matches('\u{FEFF}'), &dat).unwrap();
+            let f = 900.0 / (25.0 * osc.sample_count() as f64);
+            app.docs.clear();
+            app.add_doc(crate::app::Doc::new(osc, "record".into()));
+            app.docs[0].xscale = Some(f);
+        }
         app.docs[0].print_ticks = [true, true, true, true, true];
         app.docs[0].main_cursor = 300;
         // A bottom-docked frequency pane as on screen (its aspect tiles the page).
         app.geo.pane_canvas.push((crate::app::PaneId::FREQUENCY, Rect::from_min_size(Pos2::ZERO, Vec2::new(1300.0, 200.0))));
+        // `FV_PRINT_AXIS=1`: an added time axis that counts from visor 1, shown on sample 40 (#357).
+        if std::env::var("FV_PRINT_AXIS").is_ok_and(|v| v == "1") {
+            let d = &mut app.docs[0];
+            (d.main_cursor, d.v_shown[0], d.xscale) = (40, true, Some(0.25));
+            d.selection = [crate::app::ChanKey::Analog(1)].into();
+            d.add_axis("Від візира 1", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(0), true);
+        }
         // `FV_PRINT_ZOOM=1.5` (item 35), `FV_PRINT_AT_100=1` («Print at 100 %») and `FV_PRINT_PNG=<file.png>` (the first
         // page as a picture, 120 dpi sheet) for looking at a page (#395).
         app.set_area_zoom(std::env::var("FV_PRINT_ZOOM").ok().and_then(|z| z.parse().ok()).unwrap_or(1.0));
@@ -2255,16 +2286,6 @@ mod dump {
                         let img = crate::diagram_ui::with_print_scale(Some(s), page, || crate::diagram_ui::with_pixel(1.0 / kd, || raster::crisp(|| self.render_diagram(fonts, job.di, pane, size, kd))));
                         canvas.blit(&img, rdev.min.x as i64, rdev.min.y as i64);
                     }
-                    // At s = 1 the circle / differential painter's screen branch
-                    // also paints its 5 px splitter strip after RestoreDC: a
-                    // PatBlt at the DC's (0, 0), as wide as the live window
-                    // (a solid brush: `theme::SPLITTER`).
-                    if s == 1.0 && matches!(pane.kind, Pane::Circle | Pane::Differential) {
-                        let live = self.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map_or(0.0, |(_, r)| r.width());
-                        let (r, g, b, _) = crate::theme::SPLITTER.to_tuple();
-                        let w = ((live / to_printer) as usize).clamp(1, canvas.w.max(1));
-                        canvas.blit(&Canvas { w, h: 5, px: vec![[r, g, b]; w * 5] }, 0, 0);
-                    }
                 }
             }
             canvas
@@ -2277,7 +2298,6 @@ mod dump {
         app.docs[0].print_ticks = [true; 5];
         app.geo.view_width = client_w;
         app.geo.view_rects = None;
-        // A live circle window narrower than the sheet's 5 px strip's cap, for the s = 1 splitter strip.
         app.geo.pane_canvas.push((PaneId::CIRCLE, Rect::from_min_size(Pos2::ZERO, Vec2::new(437.0, 301.0))));
         app
     }
@@ -2372,7 +2392,7 @@ mod dump {
 
     /// A page's layers carry their scales, offsets and clips (§2.1): an oscillogram page is the decor at `k`, a white
     /// R, the slice (clip R, the scale R's width over the client width, oversampled below a pixel a point), the frame
-    /// in device pixels; a diagram page the diagram, the decor, and at s = 1 the splitter strip.
+    /// in device pixels; a diagram page the diagram and the decor.
     #[test]
     fn a_pages_layers_carry_their_scales_and_clips() {
         let fonts = egui::FontDefinitions::default();
@@ -2406,7 +2426,7 @@ mod dump {
         assert!((slice.scale - rb.width().floor() / big.plan.client_w).abs() < 1e-4);
         assert!(slice.scale > 1.0 && slice.oversample == 1.0 && (slice.density() - slice.scale).abs() < 1e-6, "{} {}", slice.scale, slice.oversample);
         // Diagram pages: the preview's layer is R, clipped to it; a real print's vector page is the sheet, unclipped,
-        // a circle page clipped to R; the splitter strip only at s = 1.
+        // a circle page clipped to R.
         let (vector, circle) = (page_of(&job, PaneId::VECTOR), page_of(&job, PaneId::CIRCLE));
         for idx in [vector, circle] {
             let p = app.page_scene(&fonts, &job, idx, true, Target::Raster);
@@ -2422,10 +2442,10 @@ mod dump {
         assert_eq!(v.layers.len(), 2);
         let c = app.page_scene(&fonts, &j150, circle, false, Target::Raster);
         assert_eq!((c.layers[0].offset, c.layers[0].clip), (r150.min.to_vec2(), Some(r150)));
-        assert_eq!(c.layers.len(), 3, "the diagram, the decor, the splitter strip at s = 1");
+        assert_eq!(c.layers.len(), 2, "the diagram, the decor");
         assert!(c.layers[0].crisp);
         let c300 = app.page_scene(&fonts, &big, 3, false, Target::Raster);
-        assert_eq!(c300.layers.len(), 2, "no strip at s = 3");
+        assert_eq!(c300.layers.len(), 2);
         assert_eq!(c300.layers[0].scale, 3.0, "the integer scale over the printer's ratio (1 at the sheet's own dpi)");
         // The vector target keeps shapes only and carries the fonts.
         let v = app.page_scene(&fonts, &job, 0, false, Target::Vector);
@@ -2525,7 +2545,7 @@ mod dump {
         assert_eq!(smooth_factor([2000, 3000]), 1);
     }
 
-    /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame, the splitter strip) are
+    /// Work bound of the raster target: a page's plain device-pixel fills (the white R, the frame) are
     /// written into the page directly, so the only accumulators copied from the page are the decor's (and a diagram's):
     /// R at 600 dpi was ~30 Mpx through f32 twice more (a real print's page 2.5 times slower). And the flat context is
     /// built once per thread, not per page. (The oversampled slice of a view wider than R replaces what is under it;
@@ -2757,9 +2777,9 @@ mod dump {
             // The page really has what the test is about.
             let meshes: Vec<&egui::epaint::Mesh> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Mesh(m) => Some(m), _ => None }).collect();
             assert!(meshes.len() >= 3, "xscale {xscale}: the curves are on the page");
-            let with_marks = meshes.iter().filter(|m| m.vertices.iter().any(|v| v.color == Color32::WHITE)).count();
-            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (a white inside) only while zoomed in");
-            let bar_h = 2.0 * 11.0;
+            let with_marks = meshes.iter().filter(|m| m.vertices.len() == 12 && m.calc_bounds().size() == Vec2::splat(3.0)).count();
+            assert_eq!(with_marks > 0, xscale == 1.0, "xscale {xscale}: sample marks (dots of 3 x 3) only while zoomed in");
+            let bar_h = 2.0 * 6.0;
             let bars: Vec<f32> = base.iter().filter_map(|c| match &c.shape { egui::Shape::Rect(r) if (r.rect.height() - bar_h).abs() < 0.01 => Some(r.rect.width()), _ => None }).collect();
             assert!(!bars.is_empty(), "xscale {xscale}: discrete bars on the page");
             if xscale == 1.0 {
@@ -2975,6 +2995,59 @@ mod dump {
         crate::dpi::set(96);
     }
 
+    /// #357: an added time axis is printed as it is drawn; with the page break at it, its whole row goes to the next page.
+    #[test]
+    fn an_added_time_axis_at_a_page_break_goes_whole_to_the_next_page() {
+        use crate::app::{ChanKey, TimeUnit};
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [ChanKey::Analog(1)].into();
+        let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        let setup = PageSetup::default();
+        let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+        let at = rows.iter().position(|r| r.key == ChanKey::Axis(id)).unwrap();
+        assert_eq!((at, rows[at].h), (2, 64.0));
+        let above: f32 = rows[..at].iter().map(|r| r.h).sum();
+        // Half the row would fit over the page's ruler.
+        plan.page_h = above + 32.0 + lanes::band_h(&app.docs[0]);
+        plan.pages = osc_page_count(&rows.iter().map(|r| r.h).collect::<Vec<_>>(), lanes::band_h(&app.docs[0]), plan.page_h);
+        let ctx = egui::Context::default();
+        let texts = |slice: usize| -> Vec<(String, f32)> {
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+            out.shapes.iter().filter_map(|s| if let egui::Shape::Text(t) = &s.shape { Some((t.galley.text().to_owned(), t.pos.y)) } else { None }).collect()
+        };
+        let y = |slice: usize| texts(slice).into_iter().find(|t| t.0 == "Axis").expect("the name is drawn").1;
+        assert!(y(0) > plan.page_h, "not on the first page");
+        assert!((0.0..64.0).contains(&y(1)), "at the top of the second: {}", y(1));
+        // Its values are there, over the page's own ruler.
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        assert!(texts(1).iter().any(|t| t.0 == zero && (30.0..64.0).contains(&t.1)));
+    }
+
+    /// #357: on the page too the «0» of a visor's axis stands beside the visor's line.
+    #[test]
+    fn the_printed_zero_of_a_visors_axis_stands_beside_the_visors_line() {
+        crate::dpi::set(96);
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 700.0));
+        let d = &mut app.docs[0];
+        d.selection = [crate::app::ChanKey::Analog(0)].into();
+        (d.xscale, d.aux_cursor, d.v_shown) = (Some(0.25), 40, [false, true, false]);
+        d.add_axis("Axis", crate::app::TimeUnit::Milli, crate::timeaxis::AxisZero::Visor(1), true);
+        let setup = PageSetup::default();
+        let plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+        let top = lanes::lane_layout_with(&app.docs[0], plan.lane_factors)[0].h;
+        let out = egui::Context::default().run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+        let zero = format!("0 {}", crate::i18n::tr("unit-ms"));
+        let label = out.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == zero && (top..top + 64.0).contains(&t.pos.y)).then(|| t.pos.x + t.galley.rect.left()) } else { None }).expect("the label");
+        let line = out.shapes.iter().find_map(|c| match &c.shape {
+            egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::VISOR[1]) => Some(points[0].x),
+            _ => None,
+        }).expect("the line");
+        assert!((1.0..8.0).contains(&(label - line)), "the line at {line}, the label from {label}");
+    }
+
     /// The number of pages `setup` prints the channel area on.
     fn app_pages(app: &App, setup: PageSetup) -> usize {
         app.print_job(0, Device::sheet(&setup, 96.0), setup).plan.pages
@@ -3024,6 +3097,152 @@ mod dump {
             }
         }
         crate::dpi::set(96);
+    }
+
+    /// The pixels of a colour in a picture `w` wide.
+    struct Ink {
+        w: usize,
+        on: Vec<bool>,
+    }
+
+    /// The pictures of the demo record whose first channel is zoomed vertically (a window of ±200) and has `spikes`
+    /// (sample, value): the screen, the raster page and the page of the smooth paths (the preview), each cut down to
+    /// the channel's colour right of the stats panel (the panel's own numbers name the values).
+    fn spiked(first_from_end: Option<usize>, spikes: &[(usize, f64)]) -> [Ink; 3] {
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let d = app.active_doc_mut().unwrap();
+        let len = d.osc.analog[0].samples.len();
+        for &(k, v) in spikes {
+            d.osc.analog[0].samples[k] = v;
+        }
+        d.recompute(false);
+        d.chans[0].window = Some(g::Window { lo: -200.0, hi: 200.0, kind: 0 });
+        d.first = first_from_end.map_or(0, |n| len - n);
+        // The other channels out of the way: theirs may be the same colour.
+        d.chans.iter_mut().skip(1).for_each(|c| c.visible = false);
+        let c = d.chans[0].color;
+        let want = [c.r(), c.g(), c.b()];
+        let ink = |pic: Canvas, from: usize| Ink { w: pic.w, on: (0..pic.w * pic.h).map(|i| i % pic.w >= from && pic.px[i].iter().zip(want).all(|(&a, b)| a.abs_diff(b) < 60)).collect() };
+        let screen = app.view_picture().expect("the view was drawn");
+        let setup = PageSetup::default();
+        let job = app.print_job(0, Device::sheet(&setup, 96.0), setup);
+        let fonts = egui::FontDefinitions::default();
+        let page = app.render_page(&fonts, &job, 0, false);
+        let smooth = app.preview_sheet(&fonts, &job, 0, false, 96.0, 1).expect("a page");
+        let (a, b, c) = (screen.w / 4, page.w / 3, smooth.w / 3);
+        let out = [ink(screen, a), ink(page, b), ink(smooth, c)];
+        crate::dpi::set(96);
+        out
+    }
+
+    /// #526: a finite sample of 1e30 on a vertically zoomed channel is drawn as a merely large one (one whose rows
+    /// still fit the integer arithmetic) on the screen and on both pages: up or down, on the first sample, the last,
+    /// among ordinary ones, and two neighbours on opposite sides.
+    #[test]
+    fn an_absurd_spike_on_a_zoomed_channel_is_drawn_like_a_large_one() {
+        let len = demo_app().docs[0].osc.analog[0].samples.len();
+        for (what, from_end, at) in [("first and middle", None, vec![(0, 1.0), (10, -1.0), (11, -1.0)]), ("last", Some(20), vec![(len - 1, 1.0)]), ("opposite", None, vec![(10, 1.0), (11, -1.0)])] {
+            for sign in [1.0, -1.0] {
+                let with = |v: f64| spiked(from_end, &at.iter().map(|&(k, s)| (k, sign * s * v)).collect::<Vec<_>>());
+                let (large, absurd) = (with(1e8), with(1e30));
+                for (i, where_) in ["screen", "page", "smooth page"].iter().enumerate() {
+                    let (a, b) = (&large[i], &absurd[i]);
+                    assert!(a.on.iter().any(|&b| b), "{what} {sign} {where_}: the curve shows");
+                    if what != "opposite" {
+                        let differ = a.on.iter().zip(&b.on).filter(|(a, b)| a != b).count();
+                        assert_eq!(differ, 0, "{what} {sign} {where_}: pixels differ");
+                    } else {
+                        // Between 1e30 and -1e30 the straight line passes the whole lane at the very middle between the
+                        // two samples: which of the two columns takes it is a tie. The same rows, a column apart at most.
+                        for (from, to) in [(a, b), (b, a)] {
+                            let lost = (0..from.on.len()).filter(|&p| from.on[p] && !(p.saturating_sub(2)..=(p + 2).min(to.on.len() - 1)).any(|q| q / to.w == p / from.w && to.on[q])).count();
+                            assert_eq!(lost, 0, "{what} {sign} {where_}: ink with none beside it");
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    /// #627: the pages have the rows of a mixed view in its order, each whole on one page: the page breaks fall between a
+    /// lane and a discrete row either way round.
+    #[test]
+    fn a_mixed_view_is_printed_in_its_order() {
+        use crate::app::ChanKey::{Analog, Digital};
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let d = app.active_doc_mut().unwrap();
+        while d.osc.digital.len() < 3 {
+            let mut c = d.osc.digital[0].clone();
+            c.id = format!("D{}", d.osc.digital.len() + 1);
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        assert!(d.move_lanes(&[Digital(2), Digital(0)], 1) && d.move_lanes(&[Analog(1)], 9) && d.move_lanes(&[Digital(1)], 5));
+        let names: Vec<String> = lanes::lane_layout(d).iter().map(|r| crate::chandlg::row_name(d, r.key)).collect();
+        let kinds: Vec<bool> = lanes::lane_layout(d).iter().map(|r| matches!(r.key, Digital(_))).collect();
+        assert_eq!(kinds, [false, true, true, false, false, true, false, false, false]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let base = app.print_job(0, Device::sheet(&PageSetup::default(), 96.0), PageSetup::default()).plan;
+        let rows = lanes::lane_layout_with(&app.docs[0], base.lane_factors);
+        let band = lanes::band_h(&app.docs[0]);
+        // Pages that end below each row but the last.
+        for last in 0..rows.len() - 1 {
+            let page_h = rows[..=last].iter().map(|r| r.h).sum::<f32>() + band + 1.0;
+            if rows.iter().any(|r| r.h > page_h - band - 1.0) {
+                continue;
+            }
+            let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
+            let plan = OscPlan { page_h, pages: osc_page_count(&heights, band, page_h), ..base };
+            assert!(plan.pages > 1);
+            let mut printed: Vec<(usize, f32, String)> = Vec::new();
+            for slice in 0..plan.pages {
+                let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+                printed.extend(out.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if names.iter().any(|n| n == t.galley.text()) && (0.0..page_h).contains(&t.pos.y) => Some((slice, t.pos.y, t.galley.text().to_string())),
+                    _ => None,
+                }));
+            }
+            printed.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+            assert_eq!(printed.iter().map(|p| p.2.clone()).collect::<Vec<_>>(), names, "a page ends below row {last}");
+            assert_eq!(printed.iter().filter(|p| p.0 == 0).count(), last + 1, "a page ends below row {last}");
+        }
+    }
+
+    /// #509: with the difference band shown, a printed horizontal visor ends at the band's top, as on screen: the line
+    /// of a value that would fall into the band is left out and its label stands on the band's top. Without the band
+    /// that edge is where the vertical visors end too.
+    #[test]
+    fn a_printed_horizontal_visor_ends_at_the_band() {
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let red = crate::theme::VISOR[0];
+        let solid = egui::epaint::ColorMode::Solid(red);
+        // Analog lanes only: a visor sits on no other.
+        app.active_doc_mut().unwrap().digital_visible.iter_mut().for_each(|v| *v = false);
+        for band in [true, false] {
+            app.active_doc_mut().unwrap().diff_band = band;
+            let setup = PageSetup::default();
+            let mut plan = app.print_job(0, Device::sheet(&setup, 96.0), setup).plan;
+            // A page the lanes and the bottom band fill exactly: the last lane ends on the band's top.
+            let rows = lanes::lane_layout_with(&app.docs[0], plan.lane_factors);
+            let lanes_h: f32 = rows.iter().map(|r| r.h).sum();
+            plan.page_h = lanes_h + g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+            plan.pages = 1;
+            // ГВ1 on the last analog lane, 6 px under the lanes' end: in the band's (the ruler's) top rows.
+            let (li, last) = rows.iter().enumerate().rfind(|(_, r)| matches!(r.key, crate::app::ChanKey::Analog(_))).unwrap();
+            assert_eq!(li, rows.len() - 1, "an analog lane is the last one");
+            let top: f32 = rows[..li].iter().map(|r| r.h).sum();
+            let (lo, hi) = lanes::row_range(&app.docs[0], last);
+            let value = g::y_value(lanes_h + 6.0, top, last.h, lo, hi);
+            app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(last.key), value };
+            let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, 0, 0.0));
+            let lines = out.shapes.iter().filter(|s| matches!(&s.shape, egui::Shape::LineSegment { points, stroke } if stroke.color == solid && points[0].y == points[1].y)).count();
+            let label = out.shapes.iter().find_map(|s| match &s.shape { egui::Shape::Text(t) if t.galley.job.sections.first().is_some_and(|f| f.format.color == red) && t.galley.text() == crate::i18n::tr("visor-h1") => Some(t.pos.y + t.galley.size().y), _ => None });
+            assert_eq!(lines, 0, "band {band}: no line in the band or on the ruler");
+            assert_eq!(label.map(f32::round), Some(lanes_h.round()), "band {band}: the label stands on the lanes' end");
+        }
     }
 
     /// The first page of the drawn view `app` as a printed channel page at `setup` (the plan and the shapes), and the
@@ -3198,7 +3417,7 @@ mod dump {
 
     /// #370: a diagram page does not depend on the display scale. Each of the four diagram pages, with its pane shown on
     /// screen as wide as the screen's scale makes it, prints the same at 100 %, 125 % and 165 % on a printer that gives
-    /// scale 1 (110 dpi: the circle's splitter strip too) and one that gives scale 2 (200 dpi).
+    /// scale 1 (110 dpi) and one that gives scale 2 (200 dpi).
     #[test]
     fn a_diagram_page_is_identical_at_every_display_scale() {
         let fonts = crate::app_fonts();

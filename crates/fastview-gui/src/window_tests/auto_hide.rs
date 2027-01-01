@@ -590,6 +590,7 @@ fn presses_in_a_slid_out_pane_stay_in_it() {
     use docking::{Edge, Spot};
     // Out, the circle diagram in front: its property grid.
     let mut w = Win::new();
+    w.app.diag.chars_shown = true;
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(3);
     let on = w.app.geo.strip_hits[PaneId::VECTOR].buttons[0].center();
@@ -609,8 +610,11 @@ fn presses_in_a_slid_out_pane_stay_in_it() {
     assert!(w.app.dock.docks[PaneId::VECTOR].out, "the grid's focus holds it out");
     w.press(egui::PointerButton::Primary, away, away);
     w.idle(30);
-    // Over the docked frequency diagram: a press on the pane off its diagram.
+    // Over the docked frequency diagram: a press on the pane off its diagram (on its tables), which is the pane's.
     let mut w = Win::new();
+    for c in &mut w.app.docs[0].chans {
+        c.on_vector = true;
+    }
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(3);
     w.run(vec![egui::Event::PointerMoved(on)]);
@@ -624,9 +628,12 @@ fn presses_in_a_slid_out_pane_stay_in_it() {
         .find(|&q| area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
         .expect("a point of the pane, off its diagram, over the frequency diagram");
     w.press(egui::PointerButton::Primary, off, off);
-    assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::View, "not the frequency diagram's under it");
+    assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::VECTOR), "not the frequency diagram's under it");
     // Over the view: the frequency diagram on the left edge, the pane over the view.
     let mut w = Win::new();
+    for c in &mut w.app.docs[0].chans {
+        c.on_vector = true;
+    }
     w.app.dock.docks[PaneId::FREQUENCY].spot = Spot::Edge { edge: Edge::Left, outer: true };
     w.app.dock.docks[PaneId::VECTOR].pin();
     w.idle(3);
@@ -644,7 +651,7 @@ fn presses_in_a_slid_out_pane_stay_in_it() {
         .find(|&q| view.contains(q) && area.shrink(4.0).contains(q) && q.y > area.top() + 30.0 && !own.iter().any(|(_, r)| r.expand(2.0).contains(q)))
         .expect("a point of the pane, off its diagram, over the view");
     w.press(egui::PointerButton::Primary, off, off);
-    assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::VECTOR), "not the view under it");
+    assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(app::PaneId::VECTOR), "not the view under it");
 }
 
 /// The caption «×» of a slid-out auto-hidden pane closes it (the ribbon's
@@ -930,9 +937,8 @@ fn ctrl_pin_takes_the_whole_edge() {
     use docking::Place;
     let mut w = Win::new();
     let caption_pin = |w: &Win| {
-        let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("the vector pane");
         let group = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("its group");
-        Pos2::new(group.right() - 26.0, r.top() - 10.0)
+        Pos2::new(group.right() - 26.0, group.top() + 10.0)
     };
     let click = |w: &mut Win, at: Pos2, ctrl: bool| {
         let modifiers = egui::Modifiers { ctrl, command: ctrl, ..Default::default() };
@@ -974,9 +980,8 @@ fn a_slid_out_pane_is_as_large_as_it_was_docked() {
     w.idle(4);
     let slide_out = |w: &mut Win, u: PaneId| -> egui::Rect {
         // A click on the caption's pin.
-        let pane = if u == PaneId::VECTOR { app::PaneId::VECTOR } else { app::PaneId::FREQUENCY };
-        let r = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == pane).map(|(_, r)| *r).expect("the pane");
-        let at = Pos2::new(w.app.geo.dock_rects.at(u).expect("docked").right() - 26.0, r.top() - 10.0);
+        let group = w.app.geo.dock_rects.at(u).expect("docked");
+        let at = Pos2::new(group.right() - 26.0, group.top() + 10.0);
         let ev = |pressed| event::primary(at, pressed);
         w.run(vec![egui::Event::PointerMoved(at)]);
         w.run(vec![ev(true), ev(false)]);
@@ -1022,7 +1027,7 @@ fn auto_hide_from_the_pane_menu_slides_out_at_the_docked_size() {
     w.app.dock.docks[PaneId::FREQUENCY].extent = Some(260.0);
     w.idle(4);
     let docked = w.app.geo.dock_rects.at(PaneId::FREQUENCY).expect("docked").height();
-    let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+    let f = w.under_caption(PaneId::FREQUENCY);
     let at = Pos2::new(f.left() + 80.0, f.top() - 10.0);
     w.press(egui::PointerButton::Secondary, at, at);
     assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");

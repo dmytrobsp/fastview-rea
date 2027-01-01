@@ -10,14 +10,23 @@ use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 
 mod cff;
 mod cfg;
+mod convert;
 mod dat;
 mod encoding;
+mod made;
+mod ohms;
+mod size;
+mod startback;
 mod write;
 
-pub use cff::{parse_cff, parse_cff_progress, write_cff, write_cff_numbered, CffRevisionError, CffSections};
-pub use cfg::read_int;
+pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
+pub use cfg::{read_int, DataFormat};
+pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
-pub use write::{fmt_exact, write, write_numbered, Numbers};
+pub use made::{field, made_channel};
+pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
+pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
+pub use write::{as_written, fmt_exact, write};
 use cfg::{parse_cfg, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
@@ -62,8 +71,8 @@ pub fn next_freq_gen() -> u64 {
     GEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// One analog channel definition and its samples (already scaled to primary
-/// engineering units via `a*raw + b`).
+/// One analog channel definition and its samples (already scaled to
+/// engineering units without a prefix, [`AnalogChannel::value`]).
 #[derive(Debug, Clone)]
 pub struct AnalogChannel {
     pub index: u32,
@@ -80,6 +89,8 @@ pub struct AnalogChannel {
     pub unit_mult: f64,
     /// The unit ended in «/с» or "/s": shown with «/с».
     pub per_second: bool,
+    /// The scale and the offset of the `.cfg` line: a value in the file's unit is `a·x + b`. Between the file's numbers and
+    /// `samples` go only [`AnalogChannel::value`] and [`AnalogChannel::number`], which know the unit's prefix (#593).
     pub a: f64,
     pub b: f64,
     /// The skew field, written back with `%g`.
@@ -109,16 +120,94 @@ pub struct AnalogChannel {
     /// is shown and analysed), and a save writes the marker back. Empty when
     /// no sample is missing. A merge resamples every channel and clears it.
     pub missing: Vec<bool>,
+    /// The channel's ASCII samples are not all whole numbers: a save as ASCII writes them with their decimals (#571).
+    pub decimals: bool,
+    /// Where the channel's phasor comes from.
+    pub angle: Angle,
+}
+
+/// Where the phasor of an analog channel comes from: what the diagrams draw of it and a formula reads as its complex value.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub enum Angle {
+    /// Its samples, as any measured channel's.
+    #[default]
+    Samples,
+    /// It is known at every sample: the channel's samples are values worked out of others (the magnitude of an impedance),
+    /// which say nothing of the angle.
+    Series(std::sync::Arc<Vec<num_complex::Complex64>>),
+    /// The samples do not give it and nothing else does: the channel has none to be drawn.
+    Unknown,
 }
 
 impl AnalogChannel {
+    /// The channel's phasors when they are not those of its samples ([`Angle::Series`]).
+    pub fn known_phasors(&self) -> Option<&[num_complex::Complex64]> {
+        match &self.angle {
+            Angle::Series(s) => Some(s),
+            Angle::Samples | Angle::Unknown => None,
+        }
+    }
+
+    /// The channel without its samples.
+    pub fn header(&self) -> AnalogChannel {
+        AnalogChannel {
+            index: self.index,
+            id: self.id.clone(),
+            phase: self.phase.clone(),
+            ccbm: self.ccbm.clone(),
+            unit: self.unit.clone(),
+            raw_unit: self.raw_unit.clone(),
+            unit_mult: self.unit_mult,
+            per_second: self.per_second,
+            a: self.a,
+            b: self.b,
+            skew: self.skew,
+            primary: self.primary,
+            secondary: self.secondary,
+            primary_tok: self.primary_tok.clone(),
+            secondary_tok: self.secondary_tok.clone(),
+            is_primary: self.is_primary,
+            samples: Vec::new(),
+            own_freq: self.own_freq.clone(),
+            own_freq_gen: self.own_freq_gen,
+            own_rate: self.own_rate,
+            missing: Vec::new(),
+            decimals: self.decimals,
+            angle: self.angle.clone(),
+        }
+    }
+
     /// The unit as the readouts show it.
     pub fn shown_unit(&self) -> crate::units::Shown {
         crate::units::Shown::file(&self.unit, self.per_second)
     }
 
-    /// The ADC code of a stored value: `(v − b) / (m·a)`, the
-    /// unit multiplier `m` with `a` — the raw sample back —, rounded by
+    /// Whether the data file marks sample `k` as missing.
+    pub fn is_missing(&self, k: usize) -> bool {
+        self.missing.get(k) == Some(&true)
+    }
+
+    /// One step of the data file in the samples' unit: `a` with the prefix of the file's unit.
+    pub fn step(&self) -> f64 {
+        self.unit_mult * self.a
+    }
+
+    /// The value of the data file's 0 in the samples' unit: `b` with the prefix of the file's unit.
+    pub fn offset(&self) -> f64 {
+        self.unit_mult * self.b
+    }
+
+    /// The sample for the data file's number `x`: `(a·x + b)` times the prefix.
+    pub fn value(&self, x: f64) -> f64 {
+        self.step() * x + self.offset()
+    }
+
+    /// The data file's number for the sample `v`, not rounded: the inverse of [`AnalogChannel::value`].
+    pub fn number(&self, v: f64) -> f64 {
+        (v - self.offset()) / self.step()
+    }
+
+    /// The ADC code of a stored value: [`AnalogChannel::number`] — the raw sample back —, rounded by
     /// the half-way-down rounding (down unless at least half-way), whatever the size of
     /// `a` (a 2013 export's float samples have `a` ≈ 1e‑37). A 32-bit int
     /// would truncate it: a code beyond ±2³¹ (those
@@ -126,11 +215,10 @@ impl AnalogChannel {
     /// as its ASCII writer does (a binary one saturates it to 32 bits). A
     /// zero divisor gives the value back.
     pub fn adc_code(&self, v: f64) -> f64 {
-        let d = self.unit_mult * self.a;
-        if d == 0.0 {
+        if self.step() == 0.0 {
             v
         } else {
-            round_fv((v - self.b) / d)
+            round_fv(self.number(v))
         }
     }
 
@@ -292,6 +380,33 @@ impl Rules {
 }
 
 impl Oscillogram {
+    /// The record without its samples and times.
+    pub fn header(&self) -> Oscillogram {
+        Oscillogram {
+            station: self.station.clone(),
+            device: self.device.clone(),
+            rev_year: self.rev_year,
+            rev_text: self.rev_text.clone(),
+            format: self.format.clone(),
+            line_freq: self.line_freq,
+            time: Vec::new(),
+            analog: self.analog.iter().map(AnalogChannel::header).collect(),
+            digital: self.digital.iter().map(|c| DigitalChannel { index: c.index, id: c.id.clone(), phase: c.phase.clone(), normal: c.normal, samples: Vec::new(), own_rate: c.own_rate }).collect(),
+            sample_rate: self.sample_rate,
+            harmonic1_gain: self.harmonic1_gain,
+            stamps: self.stamps.clone(),
+            rate_segs: self.rate_segs.clone(),
+            rate_r: self.rate_r,
+            time_mult: self.time_mult,
+            freq_track: Vec::new(),
+            trigger_sample: self.trigger_sample,
+            freq_sel: self.freq_sel,
+            extra_freq: Vec::new(),
+            text_enc: self.text_enc,
+            text_bom: self.text_bom,
+        }
+    }
+
     pub fn sample_count(&self) -> usize {
         self.time.len()
     }
@@ -595,7 +710,8 @@ fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
     }
 }
 
-fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
+/// The `.cfg` and the `.dat` that a record opened by `path`, either of them, is read from; an error when one is not there.
+pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
     let stem = path
         .file_stem()
         .ok_or_else(|| ComtradeError::Io("no file stem".into()))?;
@@ -663,8 +779,8 @@ fn wtoi(s: &str) -> i64 {
 
 /// A date field as the revision orders it ([`Rules::day_first`]): dd/mm/yyyy
 /// from revision 1999, mm/dd/yy in 1991; a "month" above 12 swaps the two; a
-/// year below 100 gets +2000. Returns (year, month, day).
-fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
+/// year of two digits is one of 1970 to 2069 ([`full_year`]). Returns (year, month, day).
+pub fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
     let v = scan_ints(date, &['/', '/']);
     if v.len() != 3 {
         return None;
@@ -676,8 +792,25 @@ fn stamp_date(date: &str, rev_year: i32) -> Option<(i64, i64, i64)> {
     if month > 12 {
         std::mem::swap(&mut month, &mut day);
     }
-    let year = if v[2] < 100 { v[2] + 2000 } else { v[2] };
-    Some((year, month, day))
+    Some((full_year(v[2]), month, day))
+}
+
+/// The years that two digits of a date say: 70 to 99 are 1970 to 1999, 00 to 69 are 2000 to 2069 (a record is not of a time
+/// before the digital recorders, and revision 1991 has no more digits).
+const TWO_DIGITS: std::ops::Range<i64> = 1970..2070;
+
+/// The year a date's field `y` means ([`TWO_DIGITS`]).
+fn full_year(y: i64) -> i64 {
+    match y {
+        0..70 => y + 2000,
+        70..100 => y + 1900,
+        _ => y,
+    }
+}
+
+/// The year `y` as a date has it: with two digits where these are read as that year and `short` asks for them.
+fn year_text(y: i64, short: bool) -> String {
+    if short && TWO_DIGITS.contains(&y) { format!("{:02}", y % 100) } else { format!("{y:04}") }
 }
 
 /// Days from 1970-01-01 of a proleptic Gregorian date (month/day may be out
@@ -739,9 +872,8 @@ pub fn stamp_date_text(date: &str, rev_year: i32) -> Option<String> {
 /// first sample. The start date (as [`stamp_date_text`], "" when it does
 /// not parse) + " " + the raw start time is cut at its first `.`; the left
 /// part is parsed as an OLE date (`VarDateFromStr`, user locale — taken as
-/// ru-RU / uk-UA: day first) and the first three characters after the `.`
-/// are `_wtoi`-ed and **added to the µs offset** (a long-standing quirk: the
-/// start's milliseconds count as microseconds). Whole seconds of that sum
+/// ru-RU / uk-UA: day first) and the digits after the `.`, to the
+/// microsecond, are added to the offset. Whole seconds of that sum
 /// move the date; it is printed as `VarBstrFromDate` does (`dd.MM.yyyy
 /// H:mm:ss`, the date alone at midnight, the time alone on day 0) + "." +
 /// `%03d` of the sum's milliseconds (truncated). `None` when the date does
@@ -750,7 +882,8 @@ pub fn moment_time_text(stamps: &Stamps, rev_year: i32, dt_us: i64) -> Option<St
     let s = format!("{} {}", stamp_date_text(&stamps.start_date, rev_year).unwrap_or_default(), stamps.start_time);
     let (left, right) = s.split_once('.').unwrap_or((&s, ""));
     let (mut day, tod) = ole_date(left)?;
-    let total = wtoi(&right.chars().take(3).collect::<String>()) + dt_us;
+    let digits: String = right.chars().take_while(char::is_ascii_digit).take(6).collect();
+    let total = wtoi(&format!("{digits:0<6}")) + dt_us;
     let mut secs = tod + total / 1_000_000;
     day += secs.div_euclid(86400);
     secs = secs.rem_euclid(86400);
@@ -840,7 +973,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 
 /// A record time stamp as the parameters bar shows it.
 ///
-/// Without a COMTRADE 2013 `time_code` or `local_code` (trimmed) the raw form
+/// Without a COMTRADE 2013 `time_code` or `local_code` (both empty or `x`) the raw form
 /// is shown. Otherwise `d/m/y` and `h:m:s.frac` are parsed (failure → raw
 /// form) and printed `dd.mm.YYYY, HH:MM:SS.` + the fraction's digits as
 /// written + « (UTC)» or the local-time mark in the interface language
@@ -850,7 +983,7 @@ pub fn zone_offset(code: &str) -> Option<i64> {
 /// offset (an unknown local code leaves the stamps' own zone).
 pub fn format_stamp(date: &str, time: &str, rev_year: i32, time_code: &str, local_code: &str, utc: bool, tr: crate::Tr) -> String {
     let code = local_code.trim();
-    if code.is_empty() && time_code.trim().is_empty() {
+    if [code, time_code.trim()].iter().all(|c| c.is_empty() || c.eq_ignore_ascii_case("x")) {
         return raw_stamp(date, time, rev_year);
     }
     let Some((y, mo, d)) = stamp_date(date, rev_year) else {
@@ -931,13 +1064,17 @@ mod stamp_seconds_tests {
         let st = |date: &str, time: &str| super::Stamps { start_date: date.into(), start_time: time.into(), ..Default::default() };
         let t = |s: &super::Stamps, us| super::moment_time_text(s, 1999, us);
         let s = st("04/19/2023", "16:52:11.614000");
-        // The start's milliseconds are added as microseconds: they vanish.
-        assert_eq!(t(&s, 0).as_deref(), Some("19.04.2023 16:52:11.000"));
-        assert_eq!(t(&s, 200_500).as_deref(), Some("19.04.2023 16:52:11.201"));
-        assert_eq!(t(&s, 49_000_000).as_deref(), Some("19.04.2023 16:53:00.000"));
+        assert_eq!(t(&s, 0).as_deref(), Some("19.04.2023 16:52:11.614"));
+        assert_eq!(t(&s, 200_500).as_deref(), Some("19.04.2023 16:52:11.814"));
+        assert_eq!(t(&s, 386_000).as_deref(), Some("19.04.2023 16:52:12.000"));
+        assert_eq!(t(&s, 49_000_000).as_deref(), Some("19.04.2023 16:53:00.614"));
+        // Fewer digits, more, none.
+        assert_eq!(t(&st("04/19/2023", "16:52:11.6"), 5_000).as_deref(), Some("19.04.2023 16:52:11.605"));
+        assert_eq!(t(&st("04/19/2023", "16:52:11.614000999"), 0).as_deref(), Some("19.04.2023 16:52:11.614"));
+        assert_eq!(t(&st("04/19/2023", "16:52:11"), 7_000).as_deref(), Some("19.04.2023 16:52:11.007"));
         // Midnight prints the date alone; no date prints the time alone.
         assert_eq!(t(&st("01/01/2024", "00:00:00.000000"), 30_000).as_deref(), Some("01.01.2024.030"));
-        assert_eq!(t(&st("", "09:05:03.5"), 0).as_deref(), Some("9:05:03.000"));
+        assert_eq!(t(&st("", "09:05:03.5"), 0).as_deref(), Some("9:05:03.500"));
         assert_eq!(t(&st("04/19/2023", "25:00:00.0"), 0), None);
         assert_eq!(t(&st("", ""), 0), None);
     }

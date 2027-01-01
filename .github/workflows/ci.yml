@@ -33,6 +33,8 @@ jobs:
       - run: python3 -I tools/publish_guard.py --all
       # The guard's own tests.
       - run: python3 -I -m unittest discover -s tools -p 'test_publish_guard.py'
+      # The reader of a Windows program's imports (the Windows build's check).
+      - run: python3 -I -m unittest discover -s tools -p 'test_exe_runtime.py'
       # The milestone helper's own tests (cheap; tools/ changes alone skip the builds).
       - run: python3 -I -m unittest discover -s tools/milestone -p 'test_*.py'
       # The synthetic-record generator and the user-data check (tools/records).
@@ -100,7 +102,9 @@ jobs:
       matrix:
         os: [ubuntu-latest, windows-latest, macos-latest]
     env:
-      RUSTFLAGS: -D warnings
+      # The variable replaces the flags of .cargo/config.toml: on Windows the C runtime is linked in here too, so that
+      # what is tested is what is published (#612).
+      RUSTFLAGS: -D warnings ${{ matrix.os == 'windows-latest' && '-C target-feature=+crt-static' || '' }}
     steps:
       - uses: actions/checkout@v4
       - name: Linux GUI libraries
@@ -196,6 +200,11 @@ jobs:
           else
             cp "${bins[0]}" dist/
           fi
+      # A clean Windows has no Visual C++ runtime: the program carries it (.cargo/config.toml, #612).
+      - name: The program needs no C runtime
+        if: runner.os == 'Windows'
+        shell: bash
+        run: python -I tools/exe_runtime.py "dist/${{ matrix.exe }}"
       # The artifact holds the files themselves, flat: upload-artifact zips
       # them once with the binary at the zip's root (no nested archive).
       - name: Stage

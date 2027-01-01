@@ -157,9 +157,19 @@ impl SetTree {
         self.sections.get(k)
     }
 
-    /// The section, created empty when missing.
+    /// The section, created when missing: empty, but the circle's and the vector diagram's with their values shown as they
+    /// are without a section, since one that lacks the key says that the values were off ([`read_plane_chart`],
+    /// [`read_vector_chart`]). (The readers of a file fill `sections` themselves: what the file lacks stays lacking.)
     pub fn section_mut(&mut self, k: &str) -> &mut SetNode {
-        self.sections.entry(k.into()).or_default()
+        self.sections.entry(k.into()).or_insert_with(|| {
+            let mut s = SetNode::default();
+            match k {
+                "Circle Chart" => s.set_int("ViewChannelType", CIRCLE_READOUT),
+                "Vector Chart" => s.set_bool("ShowAnglesValue", true),
+                _ => {}
+            }
+            s
+        })
     }
 
     /// The document text that is written.
@@ -210,7 +220,7 @@ impl SetTree {
             if let Some(rest) = line.strip_prefix('[') {
                 let name: String = rest.chars().take_while(|&c| c != ']').collect();
                 if !name.is_empty() {
-                    self.section_mut(&name);
+                    self.sections.entry(name.clone()).or_default();
                     cur = Some(name);
                     read = true;
                 }
@@ -221,7 +231,7 @@ impl SetTree {
                 continue;
             }
             if let Some(s) = &cur {
-                self.section_mut(s).set_str(k, v);
+                self.sections.entry(s.clone()).or_default().set_str(k, v);
             }
         }
         read
@@ -386,7 +396,6 @@ pub mod flag {
     pub const INVERT: u32 = 1 << 11;
     pub const ADC: u32 = 1 << 12;
     pub const COMPUTED: u32 = 1 << 13;
-    pub const PENDING: u32 = 1 << 14;
 }
 
 /// A channel's section (written and read), keyed by the
@@ -532,33 +541,39 @@ pub fn write_pairs(chart: &mut SetNode, (ka, kb): (&str, &str), pairs: &[PairRec
 
 // ---------------------------------------------------------------- views
 
+/// The circle's readout in a record that has saved none: magnitude and angle.
+const CIRCLE_READOUT: i32 = 2;
+
 /// `Circle Chart` / `Diff Chart`: SightsOnly
 /// (default 1), ShowOffCharacteristics (1), ViewChannelType (circle 0 = none
-/// / 1 Re+jIm / 2 |·|∠; differential a boolean, default 1), SelectedBlock.
+/// / 1 Re+jIm / 2 |·|∠: without a section 2, in a section that lacks the key 0, since versions before 0.11.0 wrote it
+/// only when it was on; differential a boolean, default 1), SelectedBlock,
+/// ShowNames (the channels' names on the diagram, default 1; 0.11.0).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PlaneChart {
     pub sights_only: bool,
     pub show_off: bool,
     pub view_type: i32,
     pub selected_block: String,
+    pub show_names: bool,
 }
 
 pub fn read_plane_chart(sec: Option<&SetNode>, diff: bool) -> PlaneChart {
     let empty = SetNode::default();
     let s = sec.unwrap_or(&empty);
-    let vt = s.get_int("ViewChannelType", i32::from(diff));
+    let vt = s.get_int("ViewChannelType", if diff { 1 } else if sec.is_none() { CIRCLE_READOUT } else { 0 });
     PlaneChart {
         sights_only: s.get_bool("SightsOnly", true),
         show_off: s.get_bool("ShowOffCharacteristics", true),
         view_type: if diff { i32::from(vt != 0) } else { vt },
         selected_block: s.get_str("SelectedBlock", ""),
+        show_names: s.get_bool("ShowNames", true),
     }
 }
 
 /// The toggles' setters (the plane's and the
 /// differential's): each writes only
-/// its own key, so after a block save has emptied the section the
-/// untouched ones stay absent.
+/// its own key; the untouched ones stay absent, or as they were read.
 pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
     if c.sights_only != old.sights_only {
         sec.set_bool("SightsOnly", c.sights_only);
@@ -569,20 +584,21 @@ pub fn write_plane_chart(sec: &mut SetNode, old: &PlaneChart, c: &PlaneChart) {
     if c.view_type != old.view_type {
         sec.set_int("ViewChannelType", c.view_type);
     }
+    if c.show_names != old.show_names {
+        sec.set_bool("ShowNames", c.show_names);
+    }
 }
 
 /// One characteristic's saved state: name, visible, (parameter, value text).
 pub type SavedChar = (String, bool, Vec<(String, String)>);
 
 /// The block state of a plane, as it is saved into `Circle Chart` /
-/// `Diff Chart`: the section emptied first (its keys and subtrees — so
-/// SightsOnly, ShowOffCharacteristics and ViewChannelType go too until
-/// their toggles write them again), then `SelectedBlock` = the block's
-/// name and, under `Selected Block`, one child per characteristic with
+/// `Diff Chart`: the subtrees of the block before it go, the section's own
+/// keys — the plane's options ([`write_plane_chart`]) — stay; then
+/// `SelectedBlock` = the block's name and, under `Selected Block`, one child per characteristic with
 /// `visible` (`%i`) and one child per parameter with `value` (the grid's
 /// text). Only the current block is written.
 pub fn write_block(sec: &mut SetNode, name: &str, chars: &[SavedChar]) {
-    sec.attrs.clear();
     sec.children.clear();
     sec.set_str("SelectedBlock", name);
     let sel = sec.child_mut("Selected Block");
@@ -602,13 +618,16 @@ pub fn saved_char<'a>(sec: Option<&'a SetNode>, ch: &str) -> Option<&'a SetNode>
     sec?.child("Selected Block")?.child(ch)
 }
 
-/// `Vector Chart`: flags true only when stored as exactly 1.
-#[derive(Debug, Clone, PartialEq, Default)]
+/// `Vector Chart`: flags true only when stored as exactly 1; ShowAnglesValue
+/// on without a section, off in a section that lacks the key (versions before
+/// 0.11.0 wrote it only when it was on); ShowNames (0.11.0) on when it is missing.
+#[derive(Debug, Clone, PartialEq)]
 pub struct VectorChart {
     pub angle_in_radians: bool,
     pub only_direction: bool,
     pub show_angles_value: bool,
     pub angle_channel: String,
+    pub show_names: bool,
 }
 
 pub fn read_vector_chart(sec: Option<&SetNode>) -> VectorChart {
@@ -617,8 +636,9 @@ pub fn read_vector_chart(sec: Option<&SetNode>) -> VectorChart {
     VectorChart {
         angle_in_radians: s.get_int("AngleInRadians", 0) == 1,
         only_direction: s.get_int("OnlyDirection", 0) == 1,
-        show_angles_value: s.get_int("ShowAnglesValue", 0) == 1,
+        show_angles_value: s.get_int("ShowAnglesValue", i32::from(sec.is_none())) == 1,
         angle_channel: s.get_str("AngleChannelName", ""),
+        show_names: s.get_int("ShowNames", 1) == 1,
     }
 }
 
@@ -635,6 +655,9 @@ pub fn write_vector_chart(sec: &mut SetNode, old: &VectorChart, c: &VectorChart)
     }
     if c.angle_channel != old.angle_channel {
         sec.set_str("AngleChannelName", &c.angle_channel);
+    }
+    if c.show_names != old.show_names {
+        sec.set_bool("ShowNames", c.show_names);
     }
 }
 
@@ -768,6 +791,90 @@ mod tests {
         assert!(back.contains("text=\"a\r\nb\""));
     }
 
+    /// An edit of a characteristic writes the block; the plane's own options, in the same section, stay (they were lost
+    /// with every such edit). The block before it goes whole.
+    #[test]
+    fn a_block_save_keeps_the_planes_options() {
+        let mut sec = SetNode::default();
+        let old = read_plane_chart(None, false);
+        let set = PlaneChart { sights_only: false, show_off: false, view_type: 1, show_names: false, ..old.clone() };
+        write_plane_chart(&mut sec, &old, &set);
+        write_block(&mut sec, "one", &[("a".into(), true, vec![("p".into(), "1".into())])]);
+        assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "one".into(), ..set.clone() });
+        write_block(&mut sec, "two", &[("b".into(), false, vec![])]);
+        assert_eq!(read_plane_chart(Some(&sec), false), PlaneChart { selected_block: "two".into(), ..set });
+        assert!(saved_char(Some(&sec), "a").is_none() && saved_char(Some(&sec), "b").is_some(), "only the current block");
+    }
+
+    /// The circle's readout: a record without a section of the circle shows magnitude and angle; a saved section without
+    /// the key had it off (the key was written only when it was on), in the ini form too. A section made now has the key,
+    /// so what a new record shows is what it shows after a save.
+    #[test]
+    fn a_saved_circle_section_without_its_readout_had_it_off() {
+        let of = |t: &SetTree| read_plane_chart(t.section("Circle Chart"), false).view_type;
+        let mut t = SetTree::default();
+        assert_eq!(of(&t), 2, "nothing saved");
+        assert!(t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Circle Chart\" SightsOnly=\"0\"/></settings>")));
+        assert_eq!(of(&t), 0, "saved without the key");
+        t.section_mut("Circle Chart").set_bool("SightsOnly", true);
+        assert_eq!(of(&t), 0, "and kept so by another edit");
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(b"[Circle Chart]\r\nSightsOnly=0\r\n"));
+        assert_eq!(of(&t), 0, "an ini file");
+        let mut t = SetTree::default();
+        write_block(t.section_mut("Circle Chart"), "one", &[]);
+        let mut back = SetTree::default();
+        assert!(back.load_bytes(&t.to_file_bytes()));
+        assert_eq!((of(&t), of(&back)), (2, 2), "a section made now");
+        // The differential diagram's values are on without the key, as they were.
+        assert_eq!(read_plane_chart(Some(&SetNode::default()), true).view_type, 1);
+        assert!(t.section_mut("Diff Chart").attrs.is_empty());
+    }
+
+    /// The vector diagram's values, as the circle's: on without a section, off in a saved section without the key, in the
+    /// ini form too; a section made now has the key. The differential diagram's values and the frequency diagram's percents
+    /// are on without their keys, as they always were.
+    #[test]
+    fn a_saved_vector_section_without_its_values_had_them_off() {
+        let of = |t: &SetTree| read_vector_chart(t.section("Vector Chart")).show_angles_value;
+        let mut t = SetTree::default();
+        assert!(of(&t), "nothing saved");
+        assert!(t.load_bytes(&settree::utf16le_crlf("<settings><category name=\"Vector Chart\" OnlyDirection=\"1\"/></settings>")));
+        assert!(!of(&t), "saved without the key");
+        t.section_mut("Vector Chart").set_bool("OnlyDirection", false);
+        assert!(!of(&t), "and kept so by another edit");
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(b"[Vector Chart]\r\nOnlyDirection=0\r\n"));
+        assert!(!of(&t), "an ini file");
+        let mut t = SetTree::default();
+        t.section_mut("Vector Chart");
+        let mut back = SetTree::default();
+        assert!(back.load_bytes(&t.to_file_bytes()));
+        assert!(of(&t) && of(&back), "a section made now");
+        let empty = SetNode::default();
+        for sec in [None, Some(&empty)] {
+            assert_eq!((read_plane_chart(sec, true).view_type, read_frequency_chart(sec, 1000.0, 50.0).show_persents), (1, 0));
+        }
+    }
+
+    /// The vector diagram's keys: the values and the names are on at first, each is written alone and read back.
+    #[test]
+    fn the_vector_options_are_on_until_switched_off() {
+        let none = read_vector_chart(None);
+        assert_eq!((none.show_angles_value, none.show_names, none.only_direction, none.angle_in_radians), (true, true, false, false));
+        let mut t = SetTree::default();
+        let sec = t.section_mut("Vector Chart");
+        let off = VectorChart { show_names: false, ..none.clone() };
+        write_vector_chart(sec, &none, &off);
+        assert_eq!(sec.attrs.keys().collect::<Vec<_>>(), ["ShowAnglesValue", "ShowNames"], "the changed key and the values' own");
+        assert_eq!(read_vector_chart(Some(&*sec)), off);
+        let both = VectorChart { show_angles_value: false, ..off.clone() };
+        write_vector_chart(sec, &off, &both);
+        assert_eq!(read_vector_chart(Some(&*sec)), both);
+        write_vector_chart(sec, &both, &none);
+        assert_eq!(read_vector_chart(Some(&*sec)), none, "and on again");
+    }
+
     /// `NetFreq`: `%g` joined by ","; read back
     /// into the channel's count, old values past the string kept.
     #[test]
@@ -848,12 +955,12 @@ mod tests {
         // Unescaped `&amp;` first, then `&lt;`.
         assert_eq!(c[1].text, "x < y");
         let v = read_vector_chart(t.section("Vector Chart"));
-        assert_eq!(v, VectorChart { angle_in_radians: false, only_direction: true, show_angles_value: false, angle_channel: "Ua".into() });
+        assert_eq!(v, VectorChart { angle_in_radians: false, only_direction: true, show_angles_value: false, angle_channel: "Ua".into(), show_names: true }, "of the keys it lacks the names are on");
         // 1200 Hz / 50 Hz × ½ × 2 periods = 24 harmonics at most.
         let f = read_frequency_chart(t.section("Frequency Chart"), 1200.0, 50.0);
         assert_eq!((f.num_periods, f.num_harmonics, f.show_persents, f.use_rms), (2, 24, 0, false));
         let p = read_plane_chart(t.section("Circle Chart"), false);
-        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 0, selected_block: String::new() });
+        assert_eq!(p, PlaneChart { sights_only: true, show_off: true, view_type: 0, selected_block: String::new(), show_names: true });
         assert!(read_plane_chart(None, true).view_type == 1);
         assert_eq!(read_view(t.section("View")), ViewRec { xscale: Some(0.25), ruler_state: 1, y_analog: 93, sells: true });
         // Three Channel attributes + name: i = 0, 1, 2; "bad" has no comma.
@@ -946,5 +1053,71 @@ mod tests {
         assert_eq!((v.get_str("A", ""), v.get_str("B", "")), ("3".to_string(), "2".to_string()));
         let k = v.child("K").unwrap();
         assert_eq!((k.get_str("x", ""), k.get_str("y", "")), ("1".to_string(), "2".to_string()));
+    }
+
+    /// UTF-16LE with a BOM, the text as it is: a file as earlier writes left it.
+    fn raw_utf16(text: &str) -> Vec<u8> {
+        [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect()
+    }
+
+    /// The record comment and a review element's text, as a settings tree gives them.
+    fn texts(t: &SetTree) -> (String, String) {
+        let c = t.section("Comments").unwrap();
+        (c.get_str("UserData", ""), read_comments(c)[0].text.clone())
+    }
+
+    fn with_texts(user: &str, review: &str) -> SetTree {
+        let mut t = SetTree::default();
+        write_comments(
+            t.section_mut("Comments"),
+            &[CommentRec { kind: CommentKindRec::Moment { position: 1 }, text: review.into(), locked: false, visible: true }],
+        );
+        t.section_mut("Comments").set_str("UserData", user);
+        t
+    }
+
+    fn read_back(bytes: &[u8]) -> SetTree {
+        let mut t = SetTree::default();
+        assert!(t.load_bytes(bytes));
+        t
+    }
+
+    /// #540: a text of several lines is the same, byte for byte, after any number of reads and saves, its line ends
+    /// written as CR LF; a lone CR, which is not part of a line end, stays.
+    #[test]
+    fn a_text_of_several_lines_does_not_grow_with_reads_and_saves() {
+        let mut t = with_texts("a\nb\rc\n\nd\r", "e\r\nf\ng");
+        let first = t.to_file_bytes();
+        // Exactly the document with CR LF for every LF, as a text without CRs has always been written.
+        assert_eq!(first, raw_utf16(&t.to_xml().replace('\n', "\r\n")));
+        // A line end that has its CR gets no second one.
+        assert_eq!(settree::utf16le_crlf("a\r\nb\r\r\nc\rd\n"), raw_utf16("a\r\nb\r\nc\rd\r\n"));
+        for round in 1..=4 {
+            let back = read_back(&t.to_file_bytes());
+            assert_eq!(texts(&back), ("a\r\nb\rc\r\n\r\nd\r".into(), "e\r\nf\r\ng".into()), "round {round}");
+            // As the program saves it: the review elements written from what was read.
+            let comments = read_comments(back.section("Comments").unwrap());
+            t = back;
+            write_comments(t.section_mut("Comments"), &comments);
+            assert_eq!(t.to_file_bytes(), first, "round {round}");
+        }
+    }
+
+    /// #540: a file whose line ends have gained CRs reads as one line end each, and is written as if never damaged.
+    #[test]
+    fn a_damaged_text_heals() {
+        let clean = with_texts("a\nb\n\nc\rd", "e\nf");
+        let good = clean.to_file_bytes();
+        let damaged = raw_utf16(
+            &clean
+                .to_xml()
+                .replace('\n', "\r\n")
+                .replace("a\r\nb\r\n\r\nc", "a\r\r\r\r\nb\r\r\n\r\r\r\nc")
+                .replace("e\r\nf", "e\r\r\r\nf"),
+        );
+        assert_ne!(damaged, good);
+        let t = read_back(&damaged);
+        assert_eq!(texts(&t), ("a\r\nb\r\n\r\nc\rd".into(), "e\r\nf".into()));
+        assert_eq!(t.to_file_bytes(), good);
     }
 }

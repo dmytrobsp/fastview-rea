@@ -15,7 +15,9 @@ use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
 pub(crate) use crate::widgets::input::{press_pos, wheel_deltas};
 pub(crate) use crate::widgets::text::{bold_font, bold_text, gradient};
-pub(crate) use crate::widgets::scrollbar::{repeats_due, scroll_menu, scroll_menu_names, scrollbar, SCROLL_REPEAT_FIRST};
+pub(crate) use crate::widgets::scrollbar::scrollbar;
+#[cfg(test)]
+pub(crate) use crate::widgets::scrollbar::scroll_menu_names;
 #[cfg(test)]
 use crate::widgets::scrollbar::{SCROLL_REPEAT_EVERY, SCROLL_REPEAT_MAX};
 
@@ -59,6 +61,8 @@ pub enum LaneMenuKind {
     TimeAxis,
     /// Stats panel: `channel_menu`, acting on the selected channels.
     Channels,
+    /// The row of an added time axis, over its whole width: `axis_menu`.
+    Axis(u32),
     /// A comment under the pointer in the plot: `comment_menu`.
     Comment(usize),
 }
@@ -141,10 +145,9 @@ pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w:
     (hbar_on, content_h + band + 2.0 > client_h && client_h >= g::vbar_floor())
 }
 
-/// Lane order and heights: visible analog channels
-/// (a group's members pulled together at its first member), computed
-/// channels, then digital channels; pending pasted lanes sit at their
-/// insertion point (`Computed::before`). Analog lanes the document's `YAnalogSize` high (a
+/// The visible rows in their order ([`crate::app::Doc::row_order`]: until rows are moved the analog channels, the computed
+/// ones, then the digital ones; pending pasted lanes at their insertion point, added time axes where they were put), a
+/// group's members pulled together at its first member, and their heights. Analog lanes the document's `YAnalogSize` high (a
 /// group at least its members' header rows), discrete rows `lanecmd::digital_row_h`. No stretch.
 pub fn lane_layout(doc: &crate::app::Doc) -> Vec<Row> {
     lane_layout_with(doc, true)
@@ -168,30 +171,18 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
         }
         rows.push(Row { key, members: vec![key], h });
     };
-    let pending_at = |key: Option<ChanKey>, rows: &mut Vec<Row>, groups: &mut std::collections::HashMap<u32, usize>| {
-        for j in (0..doc.computed.len()).filter(|&j| doc.computed[j].visible && doc.computed[j].before == key) {
-            push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
-        }
-    };
-    for k in doc.apply_lane_order(doc.kind0_order()) {
-        let visible = match k {
-            Lane::Analog(i) => doc.chans[i].visible,
-            Lane::Computed(j) => doc.computed[j].visible,
-            Lane::Digital(_) => false,
-        };
-        if visible {
+    for k in doc.row_order().into_iter().filter(|&k| doc.lane_visible(k)) {
+        match k {
+            Lane::Digital(_) => rows.push(Row { key: k, members: Vec::new(), h: crate::lanecmd::digital_row_h() }),
+            // An added time axis' row (`timeaxis`).
+            Lane::Axis(_) => rows.push(Row { key: k, members: Vec::new(), h: crate::timeaxis::axis_row_h() }),
+            Lane::Computed(j) if doc.pending_digital(j) => push(k, crate::lanecmd::digital_row_h(), &mut rows, &mut groups),
             // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
-            push(k, crate::dpi::zs(if factors { doc.lane_base_h(k) } else { y_analog }), &mut rows, &mut groups);
-        }
-    }
-    for i in 0..=doc.osc.digital.len() {
-        pending_at(Some(Lane::Digital(i)), &mut rows, &mut groups);
-        if i < doc.osc.digital.len() && doc.digital_visible.get(i).copied().unwrap_or(true) {
-            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
+            Lane::Analog(_) | Lane::Computed(_) => push(k, crate::dpi::zs(if factors { doc.lane_base_h(k) } else { y_analog }), &mut rows, &mut groups),
         }
     }
     // need = 8 + 20 × the text rows + the toggle row (design §3.1, scaled): a group lane stacks its members' lines.
-    for r in rows.iter_mut().filter(|r| !matches!(r.key, Lane::Digital(_)) && !matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))) {
+    for r in rows.iter_mut().filter(|r| has_curves(doc, r)) {
         r.h = r.h.max(crate::laneheader::lane_need(doc, r));
     }
     rows
@@ -459,7 +450,7 @@ impl<'a> LanePaint<'a> {
         }
         painter.px_vline(g::px_at(left, lw), client.top()..=ruler_top, Stroke::new(lw, crate::theme::LANE_BORDER));
         // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
-        // the divider is the borders' colour, so their crossings need no order. The zero lines, curves, headers and
+        // the divider, the borders' colour, is painted again after them ([`Self::paint_ruler_band`]). The zero lines, curves, headers and
         // visors come later, over the border, as before.
         let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
         // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
@@ -469,7 +460,7 @@ impl<'a> LanePaint<'a> {
         for (li, r) in rows.iter().enumerate() {
             let y = border_y(li, r);
             if !OscView::border_merges(y, lw, rule_y, lw, ppp) {
-                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, crate::theme::LANE_BORDER));
+                lp.px_hline(client.left()..=plot_right, y, Stroke::new(lw, border_color(doc, rows, tops, li)));
             }
         }
     }
@@ -492,25 +483,28 @@ impl<'a> LanePaint<'a> {
             let lane = &r.key;
             // The hovered lane's unit column, worked out at most once (one `lane_stats` per member) for the tips below.
             let unit_w = std::cell::OnceCell::new();
-            let unit_w = || *unit_w.get_or_init(|| if is_discrete(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
+            let unit_w = || *unit_w.get_or_init(|| if !has_curves(doc, r) { 0 } else { crate::laneheader::lane_unit_chars(doc, r, doc.main_cursor) });
             // A name cut to nothing has no text to hover: its whole row in the panel takes the tooltip (#386).
             let on_name = |p: Pos2| on_name_row(name_rect, p, client.left(), left);
             if !menu_busy && hover.is_some_and(|p| on_name(p) && p.y >= top && p.y < top + h) {
                 // A cut name: the full text in a tooltip (the name's own rectangle is the shown, cut text).
                 let name = lane_stats(doc, lane, doc.main_cursor).0;
-                if crate::laneheader::shown_name(ctx, doc, *lane, is_discrete(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
+                if crate::laneheader::shown_name(ctx, doc, *lane, !has_curves(doc, r), &name, left_w, unit_w(), doc.main_cursor).1 {
                     cut_hover = Some(name);
                 }
             }
-            if let Some(p) = hover.filter(|p| !menu_busy && !is_discrete(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
+            if let Some(p) = hover.filter(|p| !menu_busy && has_curves(doc, r) && p.x >= client.left() && p.x < left && p.y >= top && p.y < top + h) {
                 if let Some(full) = crate::laneheader::cut_stat_tip(doc, r, ctx, p.y - top, left_w, unit_w()) {
                     cut_hover = Some(full);
                 }
                 if let Some(full) = crate::laneheader::cut_value_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, doc.main_cursor, unit_w()) {
                     cut_hover = Some(full);
                 }
+                if let Some(full) = crate::laneheader::cut_limits_tip(doc, r, ctx, (p.x - client.left(), p.y - top), left_w, h) {
+                    cut_hover = Some(full);
+                }
             }
-            if let Some(t) = hover.filter(|_| !menu_busy && !is_discrete(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
+            if let Some(t) = hover.filter(|_| !menu_busy && has_curves(doc, r)).and_then(|p| crate::laneheader::marker_at(doc, &r.members, p, client.left(), left_w, top, h)) {
                 cut_hover = Some(t.tip());
             }
             // Only a name wholly in the view takes a rename (a double click, or the field that follows its lane).
@@ -552,7 +546,7 @@ impl<'a> LanePaint<'a> {
             }
         }
         let hrows = [0, 1].map(|j| fr.hviz_row(j));
-        // On the screen the horizontal visors end at `plot_bottom` (the difference band's top), in print at `v_bottom` (#509).
+        // The horizontal visors end at `plot_bottom`, the difference band's top (#509); the vertical ones go on into it.
         paint_hvizirs(painter, (client.left(), left, plot_right), (client.top(), plot_bottom), [0, 1].map(|j| (doc.hviz[j].shown, hrows[j])));
         hrows
     }
@@ -563,7 +557,7 @@ impl<'a> LanePaint<'a> {
         let LaneFrame { doc, right: plot_right, ref rows, ref tops, .. } = *fr;
         let lw = g::line_w();
         if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
-            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, crate::lanesize::drop_zone(doc, rows, tops, p.y)) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p.y)) {
                 let y = crate::lanesize::insertion_y(rows, tops, slot);
                 self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
             }
@@ -640,11 +634,17 @@ impl<'a> LaneInput<'a> {
         })
     }
 
+    /// The added time axis whose row `y` is on.
+    fn axis_at(&self, y: f32) -> Option<u32> {
+        let LaneFrame { ref rows, ref tops, .. } = self.lv.fr;
+        rows.iter().zip(tops).find(|(r, &t)| y >= t && y < t + r.h).and_then(|(r, _)| if let Lane::Axis(id) = r.key { Some(id) } else { None })
+    }
+
     /// A press on one of an analog lane's toggles: the lane's channels and the toggle.
     fn marker_hit(&self, pos: Pos2) -> Option<(Vec<ChanKey>, crate::laneheader::Marker)> {
         let LaneView { ref fr, client, left_w, .. } = *self.lv;
         let LaneFrame { doc, ref rows, ref tops, .. } = *fr;
-        rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && !is_discrete(doc, r)).find_map(|(r, &t)| {
+        rows.iter().zip(tops).filter(|(r, &t)| pos.y >= t && pos.y < t + r.h && has_curves(doc, r)).find_map(|(r, &t)| {
             crate::laneheader::marker_at(doc, &r.members, pos, client.left(), left_w, t, r.h).map(|tg| (r.members.clone(), tg))
         })
     }
@@ -808,8 +808,7 @@ impl OscView<'_> {
         // The header (design §3.1 / §3.2): the name and value rows, the toggles and chips; a discrete row's name,
         // «−» and its 0 / 1 at visor 1.
         let hp = crate::laneheader::Paint { doc, x0: self.x0, panel_w: left - self.x0, k_main, print: self.print, hover: self.hover };
-        let digital_row = matches!(lane, Lane::Digital(_)) || matches!(lane, Lane::Computed(j) if doc.pending_digital(*j));
-        let name_rect = if digital_row {
+        let name_rect = if !has_curves(doc, r) {
             hp.discrete(lp, *lane, top, h, &lane_stats(doc, lane, k_main).0, matches!(lane, Lane::Digital(_)))
         } else {
             hp.analog(lp, r, top, h)
@@ -821,7 +820,7 @@ impl OscView<'_> {
             Lane::Digital(i) => {
                 let s = &doc.osc.digital[*i].samples;
                 let span = crate::lanecmd::digital_bar_span(top);
-                // A solid bar in the channel's curve colour (black by default) where the signal is 1 (the accent on a selected row), nothing
+                // A solid bar in the channel's curve colour (grey by default) where the signal is 1 (the accent on a selected row), nothing
                 // where it is 0; transition ticks when zoomed out (design §3.2).
                 let fill = self.bar_color(doc.bar_color_of(*lane), r.selected(doc));
                 // The display cache: inverted with the flag.
@@ -839,18 +838,19 @@ impl OscView<'_> {
                 }
             }
             Lane::Computed(j) if doc.pending_digital(*j) => self.pasted_digital(pp, *j, top, r.selected(doc)),
+            Lane::Axis(id) => self.axis_row(pp, *id, top),
             _ => {
-                // A window-zoomed channel is drawn through a clip region of
-                // its lane, (0, top + 5)–(W, top + h): values outside the window are cut, never
-                // clamped. Unzoomed channels need none.
-                let zoomed = |m: ChanKey| matches!(m, Lane::Analog(i) if doc.chans.get(i).is_some_and(|c| c.window.is_some()));
+                // A lane in limits is drawn through a clip region of
+                // its own, (0, top + 5)–(W, top + h): values outside the limits are cut, never
+                // clamped. Other lanes need none.
+                let zoomed = doc.limited(&r.members);
                 let lane_clip = pp.with_clip_rect(pp.clip_rect().intersect(Rect::from_min_max(Pos2::new(left, top + crate::dpi::zs(5.0)), Pos2::new(plot_right, top + h))));
-                let painter_for = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { pp };
+                let line_painter = if zoomed { &lane_clip } else { pp };
                 // The curves of the file and formula lanes are cut by the lane's own region only for
-                // a window-zoomed channel; any other goes to the view's client, so the first sample's mark shows
+                // a lane in limits; any other goes to the view's client, so the first sample's mark shows
                 // whole at the plot's left edge, over the label column (#245). The right edge is the
                 // client's own, as here.
-                let series_painter = |m: Option<ChanKey>| if m.is_some_and(zoomed) { &lane_clip } else { lp };
+                let series_painter = if zoomed { &lane_clip } else { lp };
                 // A group's curves in member-set order; the
                 // first draws the zero line.
                 let order = doc.group_paint_order(&r.members);
@@ -859,7 +859,7 @@ impl OscView<'_> {
                 if lo <= 0.0 && 0.0 <= hi && !only_nan && lo.is_finite() && hi.is_finite() {
                     let zy = g::value_y(0.0, top, h, lo, hi);
                     let w = g::line_w();
-                    painter_for(order.first().copied()).px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
+                    line_painter.px_hline(left..=plot_right, g::px_at(zy, w), Stroke::new(w, crate::theme::ZERO_LINE));
                 }
                 // Offsets 0..min(⌈W/(k·R/r)⌉, len − first), R the record's integer rate and r the lane's
                 // own rate, if it has one.
@@ -872,19 +872,19 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter(Some(m)), (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
+                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
                             }
                         }
-                        // A pasted lane's curve goes through the same painter as a file lane's (clipped by the lane's
-                        // region only for a window-zoomed channel): a sample at, or left of, the divider shows over the
+                        // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
+                        // the lane's region does not cut it): a sample at, or left of, the divider shows over the
                         // label column (#259).
                         Lane::Computed(j) if doc.pending_of(j).is_some() => self.pasted_analog(lp, j, top, h, (lo, hi), doc.computed[j].color),
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter(None), (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
                         }
-                        Lane::Digital(_) => {}
+                        Lane::Digital(_) | Lane::Axis(_) => {}
                     }
                 }
             }
@@ -905,7 +905,7 @@ impl OscView<'_> {
         let Ok(a) = &p.pasted.channel else { return };
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.analog_end(n, k, self.f, self.right - self.left);
         if end <= k {
             return;
@@ -925,7 +925,7 @@ impl OscView<'_> {
 
     /// A pasted digital channel (bit 14): the runs of its own
     /// samples at their times (`pasted_digital_runs`, no column OR-ing) as
-    /// solid bars, then icon 1 at (leftW − 3, top + h − 19).
+    /// solid bars, then icon 1 at leftW − 3 on the row's middle.
     fn pasted_digital(&self, pp: &egui::Painter, j: usize, top: f32, selected: bool) {
         let Some((t, p)) = self.pasted_times(j) else { return };
         let Err(d) = &p.pasted.channel else { return };
@@ -933,7 +933,7 @@ impl OscView<'_> {
         let span = crate::lanecmd::digital_bar_span(top);
         let n = d.samples.len();
         let fill = self.bar_color(self.doc.bar_color_of(ChanKey::Computed(j)), selected);
-        let k = t.first(self.first);
+        let k = t.first(self.first, n);
         let end = t.digital_end(n, self.first, k, self.f, self.right - self.left);
         let xs = t.xs(k, end, self.first, self.f);
         let own = &self.doc.computed[j].pending_own;
@@ -942,7 +942,7 @@ impl OscView<'_> {
         for (a, b) in g::pasted_digital_runs(&on, n, k, &xs, px.tail) {
             pp.rect_filled(g::device_rect(Rect::from_min_max(Pos2::new(left + a, span.0), Pos2::new(left + b.max(a + px.w), span.1))), 0.0, fill);
         }
-        paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), top + crate::lanecmd::digital_row_h() - crate::dpi::zs(19.0)), false);
+        paste_icon(pp, Pos2::new(left - crate::dpi::zs(3.0), crate::lanecmd::digital_mid(top) - crate::dpi::zs(9.0)), false);
     }
 
     /// A discrete bar's colour: the channel's own, the accent on a selected row (never in a print).
@@ -1155,6 +1155,20 @@ pub(crate) fn is_discrete(doc: &crate::app::Doc, r: &Row) -> bool {
     matches!(r.key, Lane::Digital(_)) || matches!(r.key, Lane::Computed(j) if doc.pending_digital(j))
 }
 
+/// The colour of the line under row `li`: grey when a discrete row stands right under a discrete one, else the lanes'
+/// border's (#630).
+pub(crate) fn border_color(doc: &crate::app::Doc, rows: &[Row], tops: &[f32], li: usize) -> Color32 {
+    let discrete = |i: usize| rows.get(i).is_some_and(|r| is_discrete(doc, r));
+    let adjoin = || (tops[li] + rows[li].h - tops[li + 1]).abs() < 0.5;
+    if discrete(li) && discrete(li + 1) && adjoin() { crate::theme::DISCRETE_LINE } else { crate::theme::LANE_BORDER }
+}
+
+/// Whether a lane draws curves: an analog-kind one, not a discrete row nor an added time axis. Only such a lane has values,
+/// a range, toggles and a height of its own.
+pub(crate) fn has_curves(doc: &crate::app::Doc, r: &Row) -> bool {
+    r.key.is_channel() && !is_discrete(doc, r)
+}
+
 /// The ruler's, the difference band's and the visor badges' font: Roboto Mono 10.
 pub(crate) fn ruler_font() -> FontId {
     FontId::new(crate::dpi::zfont(10.0), egui::FontFamily::Monospace)
@@ -1245,7 +1259,7 @@ pub(crate) fn stat_rows(doc: &crate::app::Doc, key: &ChanKey) -> Option<crate::a
     match key {
         Lane::Analog(i) => Some(doc.chans[*i].stats),
         Lane::Computed(i) => Some(doc.computed[*i].stats),
-        Lane::Digital(_) => None,
+        Lane::Digital(_) | Lane::Axis(_) => None,
     }
 }
 
@@ -1313,7 +1327,6 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
     // The channel's own flags and ratio decide, not the document's mode.
     let scaled = ratio_icon(ch, c.primary);
     [
-        (c.window.is_some(), "↕"),
         (c.remove_dc, "DC"),
         (c.invert, "−"),
         // The coefficient's «*K» (the ratio applied).
@@ -1327,69 +1340,59 @@ fn chan_icons(doc: &crate::app::Doc, i: usize) -> Vec<&'static str> {
     .collect()
 }
 
-/// The side of a sample's mark, whole pixels of the channel area's scale: 4 at 100 % (design §2).
-pub(crate) fn mark_size() -> f32 {
+/// The samples carry marks above so many pixels from one to the next, whole pixels of the channel area's scale: 4 at 100 %
+/// (design §2).
+fn marks_above() -> f32 {
     crate::dpi::zs(4.0)
 }
 
-/// Whether the samples carry marks: from `zs(4)` pixels per sample up (`25·f > 4`, i.e. `f > 0.16`, at 100 %), so
+/// Whether the samples carry marks: above [`marks_above`] pixels per sample (`25·f > 4`, i.e. `f > 0.16`, at 100 %), so
 /// that at a large scale the marks never run together into a blob.
 pub(crate) fn sample_marks_shown(f: f64) -> bool {
-    g::px_per_sample() * f > f64::from(mark_size())
+    g::px_per_sample() * f > f64::from(marks_above())
 }
 
-/// A sample's mark: GDI's Ellipse(x − 2, y − 2, x + 2, y + 2)
-/// with the channel's 1 px pen and the DC's white brush — a 4 × 4 ring,
-/// the right and bottom edges left out, its middle white over the line.
-/// At a larger scale the same ring on `m = zs(4)` pixels with a pen of
-/// `zs(1)`: the pixels whose centre lies within `m / 2` of the middle are the
-/// ring, those within `m / 2 − pen` of it its white inside (at 100 % exactly
-/// the twelve pixels of GDI's ring).
+/// The diameter of a sample's mark where the marks show above `above` pixels a sample and the curve's pen is `pen` pixels:
+/// about three quarters of `above`, as much on the one side of the pen as on the other: 3 at 100 %, 6 at 200 %. A pixel on
+/// each side is hardly seen on a pen of two: there it is three pixels more, 5 at 150 %, half a pixel off the pen's middle.
+fn mark_size(above: f32, pen: f32) -> f32 {
+    let even = pen + 2.0 * ((0.75 * above - pen) / 2.0).round().max(1.0);
+    if pen < 2.0 { even } else { even.max(pen + 3.0) }
+}
+
+/// A sample's mark: a solid dot in the curve's colour ([`mark_size`]) about the curve's pen, an odd pixel over right of it and
+/// below. Its pixels are those whose centre lies within the circle; at three pixels these are the whole square.
 fn sample_mark(p: &egui::Painter, q: Pos2, color: Color32) {
-    let (m, pen) = (mark_size(), g::line_w());
-    // A vector page (#263): the ring as a circle, white inside, a pen-wide stroke. egui strokes a circle OUTSIDE its
-    // radius, so the white disc of radius m / 2 - pen has the pen from there to m / 2 from the centre: the m x m box.
+    let (above, pen) = (marks_above(), g::line_w());
+    // A vector page (#263): one circle.
     if crate::scene::vector() {
-        let inner = (m / 2.0 - pen).max(0.0);
-        p.add(Shape::circle_filled(q, inner, Color32::WHITE));
-        p.add(Shape::circle_stroke(q, inner, Stroke::new(pen, color)));
+        p.add(Shape::circle_filled(q, mark_size(above, pen) / 2.0, color));
         return;
     }
-    // Whole pixels, unfeathered, the point rounded as the line's (`oscgeom::aliased_runs`). The line's pen of `pen`
-    // pixels starts ⌊(pen − 1) / 2⌋ before the rounded point, so its middle is at `round(q) − ⌊(pen − 1) / 2⌋ + pen / 2`:
-    // the box is centred there (at 100 %: `round(q) − 2`, as GDI's Ellipse above).
-    // Off Windows at egui's fractional scale (`d` device pixels a point, #383) the ring is laid out in device pixels:
-    // its box and pen in whole device pixels, the point rounded as the curve's (`aliased_runs_at`), given back in points.
+    // Whole pixels, unfeathered, the point rounded as the line's (`oscgeom::aliased_runs`), whose pen of `pen` pixels
+    // starts ⌊(pen − 1) / 2⌋ before the rounded point.
+    // Off Windows at egui's fractional scale (`d` device pixels a point, #383) the dot is laid out in device pixels, the
+    // point rounded as the curve's (`aliased_runs_at`), and given back in points.
     let d = crate::dpi::device();
-    let (m, pen, q) = if d == 1.0 { (m, pen, q) } else { ((m * d).round(), (pen * d).round().max(1.0), Pos2::new(q.x * d, q.y * d)) };
-    let lead = ((pen - 1.0) / 2.0).floor();
-    let (x, y) = ((q.x.round() - lead + pen / 2.0 - m / 2.0).floor(), (q.y.round() - lead + pen / 2.0 - m / 2.0).floor());
-    let px = |i: i32, j: i32| Rect::from_min_size(Pos2::new((x + i as f32) / d, (y + j as f32) / d), Vec2::splat(1.0 / d));
-    let n = m as i32;
+    let (above, pen, q) = if d == 1.0 { (above, pen, q) } else { ((above * d).round(), (pen * d).round().max(1.0), Pos2::new(q.x * d, q.y * d)) };
+    let m = mark_size(above, pen);
+    let before = ((pen - 1.0) / 2.0).floor() + ((m - pen) / 2.0).floor();
+    let (x, y) = (q.x.round() - before, q.y.round() - before);
     let c = m / 2.0;
-    let (r_out, r_in) = (c * c, (c - pen).max(0.0).powi(2));
-    let d2 = |i: i32, j: i32| (i as f32 + 0.5 - c).powi(2) + (j as f32 + 0.5 - c).powi(2);
     let mut mesh = egui::Mesh::default();
-    for j in 0..n {
-        for i in 0..n {
-            let dd = d2(i, j);
-            if dd < r_out && dd >= r_in {
-                mesh.add_colored_rect(px(i, j), color);
-            }
-        }
-    }
-    for j in 0..n {
-        for i in 0..n {
-            if d2(i, j) < r_in {
-                mesh.add_colored_rect(px(i, j), Color32::WHITE);
-            }
-        }
+    for j in 0..m as i32 {
+        // The row's pixels from the first one within the circle to its mirror image.
+        let dy = j as f32 + 0.5 - c;
+        let i = (0..m as i32).map(|i| i as f32).find(|i| (i + 0.5 - c).powi(2) + dy * dy < c * c).unwrap_or(c);
+        let at = |i: f32, j: i32| Pos2::new((x + i) / d, (y + j as f32) / d);
+        mesh.add_colored_rect(Rect::from_min_max(at(i, j), at(m - i, j + 1)), color);
     }
     p.add(Shape::mesh(mesh));
 }
 
 /// The amplitude range of a lane: min..max of the displayed series over the
-/// whole record (a group: min of mins, max of maxes).
+/// whole record, or the channel's limits (a group: min of mins, max of maxes; the limits are the whole lane's, so while
+/// any member has them only those count).
 pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     let (mut lo, mut hi) = (f64::INFINITY, f64::NEG_INFINITY);
     // An infinite extreme (a zero ratio, #170) is part of the range; a NaN is not.
@@ -1401,7 +1404,8 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
     };
     match r.key {
         _ if r.members.len() > 1 => {
-            for &m in &r.members {
+            let limited = doc.limited(&r.members);
+            for &m in r.members.iter().filter(|&&m| !limited || doc.shown_window(m).is_some()) {
                 let (a, b) = member_range(doc, m);
                 take(a);
                 take(b);
@@ -1419,9 +1423,9 @@ pub(crate) fn row_range(doc: &crate::app::Doc, r: &Row) -> (f64, f64) {
             // A formula lane's range counts the finite samples only: the min / max loop takes a value
             // strictly between -DBL_MAX and DBL_MAX, so an infinite or NaN sample is
             // out of it and a lane of none has the flat range (#243).
-            None => (lo, hi) = doc.computed.shown_range(i).finite,
+            None => (lo, hi) = doc.shown_window(r.key).unwrap_or_else(|| doc.computed.shown_range(i).finite),
         },
-        Lane::Digital(_) => return (0.0, 1.0),
+        Lane::Digital(_) | Lane::Axis(_) => return (0.0, 1.0),
     }
     if lo > hi {
         (0.0, 0.0)
@@ -1438,30 +1442,30 @@ fn level_range(doc: &crate::app::Doc, chan: crate::app::ChanKey) -> Option<(f64,
         ChanKey::Analog(i) if i >= doc.osc.analog.len() => None,
         ChanKey::Computed(j) if j >= doc.computed.len() => None,
         ChanKey::Digital(k) if k < doc.osc.digital.len() => Some((0.0, 1.0)),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         _ => lane_layout(doc).iter().find(|r| r.has(chan)).map(|r| row_range(doc, r)),
     }
 }
 
 /// A group member's own range (over its own samples): a
-/// file channel's [`chan_range`], a computed one's displayed series.
-fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
+/// file channel's [`chan_range`], a computed one's displayed series or its limits.
+pub(crate) fn member_range(doc: &crate::app::Doc, k: ChanKey) -> (f64, f64) {
     match k {
         Lane::Analog(i) => chan_range(doc, i),
         Lane::Computed(j) => {
-            let (lo, hi) = doc.computed.shown_range(j).finite;
+            let (lo, hi) = doc.shown_window(k).unwrap_or_else(|| doc.computed.shown_range(j).finite);
             if lo > hi {
                 (0.0, 0.0)
             } else {
                 (lo, hi)
             }
         }
-        Lane::Digital(_) => (0.0, 1.0),
+        Lane::Digital(_) | Lane::Axis(_) => (0.0, 1.0),
     }
 }
 
 /// An analog channel's drawing range: min..max of its displayed series over
-/// the whole record, or its window zoom.
+/// the whole record, or its limits ([`crate::limits`]).
 pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     let [mut lo, mut hi, mn, mx] = scaled_minmax(doc, i);
     // A lane of nothing but infinite or NaN samples (a zero ratio field, #170): the infinite extremes are the range,
@@ -1473,8 +1477,7 @@ pub fn chan_range(doc: &crate::app::Doc, i: usize) -> (f64, f64) {
     if lo > hi {
         (lo, hi) = (0.0, 0.0);
     }
-    let c = &doc.chans[i];
-    g::effective_range(lo, hi, c.window, c.mode == ValueMode::Instant)
+    doc.shown_window(Lane::Analog(i)).unwrap_or((lo, hi))
 }
 
 /// The paste mark of a pending lane (image list 489, 30×18: icon 0 a
@@ -1551,8 +1554,8 @@ fn thin_run(run: &[Pos2], column: f32) -> Vec<Pos2> {
     out
 }
 
-/// A waveform: every sample of `first..=last` as a polyline (a pen of `zs(1)` whole pixels), with 4×4
-/// circles at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide.
+/// A waveform: every sample of `first..=last` as a polyline (a pen of `zs(1)` whole pixels), with
+/// dots at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide.
 #[allow(clippy::too_many_arguments)]
 fn draw_series(
     p: &egui::Painter,
@@ -1647,7 +1650,7 @@ fn analog_kind(doc: &crate::app::Doc, k: Lane) -> bool {
     match k {
         Lane::Analog(_) => true,
         Lane::Computed(j) => !doc.pending_digital(j),
-        Lane::Digital(_) => false,
+        Lane::Digital(_) | Lane::Axis(_) => false,
     }
 }
 
@@ -1667,10 +1670,20 @@ fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -
     let ok = match r.key {
         Lane::Analog(_) => true,
         Lane::Computed(j) => doc.pending_of(j).is_none(),
-        Lane::Digital(_) => false,
+        Lane::Digital(_) | Lane::Axis(_) => false,
     };
     let (lo, hi) = ranges[li];
     ok.then(|| (r.key, g::y_value(y, geo.tops[li], r.h, lo, hi)))
+}
+
+/// [`hviz_at`] for a visor moved by a key a pixel `down` or up to `y`: over the rows it cannot sit on, to the next lane it
+/// can, whose edge it takes; up only to an edge below the view's top `view_top`.
+fn hviz_step(doc: &crate::app::Doc, y: f32, down: bool, view_top: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(ChanKey, f64)> {
+    let on = |y: f32| hviz_at(doc, y, geo, ranges);
+    on(y).or_else(|| {
+        let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
+        if down { geo.tops[li + 1..].iter().find_map(|&t| on(t)) } else { (0..li).rev().map(|l| geo.tops[l] + geo.rows[l].h - 1.0).filter(|&y| y >= view_top).find_map(on) }
+    })
 }
 
 /// The analog lane under `y` and the value there on its scale.
@@ -1752,16 +1765,19 @@ impl ActFrame {
     }
 }
 
-/// The drag payload of the stats panel: every selected
-/// analog-kind channel of the active document (the collector walks the
-/// file analog, formula and pasted analog records only) — pasted lanes included, digital ones never
-/// (#102).
+/// The drag payload of the stats panel: every selected row of the active document but the pasted digital ones, which wait
+/// where they will be merged. A diagram pane and the combining of lanes take the analog-kind channels among them only,
+/// pasted lanes included (#102).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChanDrag {
     pub chans: Vec<usize>,
     /// The formula channels among them, pasted (pending) lanes too
     /// (analog-kind records of the same list, the drop walks them all).
     pub computed: Vec<usize>,
+    /// The added time axes among the dragged rows: they are moved, no diagram takes them and nothing is combined with them.
+    pub axes: Vec<u32>,
+    /// The discrete channels among them: they are moved, as the axes.
+    pub digital: Vec<usize>,
     /// The record the drag started in (its serial): the payload carries
     /// channel numbers only, so a drop on another record's view or pane
     /// must not apply them there (#74).
@@ -1771,10 +1787,30 @@ pub struct ChanDrag {
 impl ChanDrag {
     fn of(keys: Vec<ChanKey>, doc: u64) -> ChanDrag {
         let pick = |f: fn(&ChanKey) -> Option<usize>| keys.iter().filter_map(f).collect::<Vec<_>>();
-        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), doc }
+        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc }
     }
 
-    /// The dragged channels as keys.
+    /// Whether there are channels among them that a diagram may take.
+    pub fn has_channels(&self) -> bool {
+        !self.chans.is_empty() || !self.computed.is_empty()
+    }
+
+    /// The dragged rows as keys, the discrete ones and the axes too: what a drop between lanes moves.
+    fn row_keys(&self) -> Vec<ChanKey> {
+        let others = self.digital.iter().map(|&i| ChanKey::Digital(i)).chain(self.axes.iter().map(|&id| ChanKey::Axis(id)));
+        self.keys().into_iter().chain(others).collect()
+    }
+
+    /// Where the drag would land at height `y` (`lanesize`).
+    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], y: f32) -> Option<crate::lanesize::DropZone> {
+        if self.has_channels() && self.digital.is_empty() {
+            crate::lanesize::drop_zone(doc, rows, tops, y)
+        } else {
+            crate::lanesize::nearest_border(rows, tops, y).map(crate::lanesize::DropZone::Between)
+        }
+    }
+
+    /// The dragged analog-kind channels as keys.
     pub fn keys(&self) -> Vec<ChanKey> {
         let a = self.chans.iter().map(|&i| ChanKey::Analog(i));
         a.chain(self.computed.iter().map(|&j| ChanKey::Computed(j))).collect()
@@ -1856,6 +1892,9 @@ pub(crate) enum MenuCmd {
     Hide,
     Mode(ValueMode),
     ResetZoom,
+    /// «Змінити границі відображення…» and «Скинути границі відображення» (#533).
+    Limits,
+    ResetLimits,
     CopyMerge,
     PasteMerge,
     Combine,
@@ -1865,6 +1904,9 @@ pub(crate) enum MenuCmd {
     NameColor,
     /// «Назва» → «Жирний» / «Курсив» / «Підкреслений»: one part of the selected channels' name format (#453).
     NameFormat(crate::app::NamePart),
+    /// «Дублювати канал» (#591) and «Видалити канал» (#584).
+    Duplicate,
+    Delete,
     /// «Прямокутне збільшення» and «Лінія рівня»: the commands of the same names.
     Cmd(Command),
     TimeUnit(TimeUnit),
@@ -1875,6 +1917,18 @@ pub(crate) enum MenuCmd {
     DeleteComment(usize),
     HideComment(usize),
     EditLevel(usize),
+    /// A command on an added time axis, by its id.
+    Axis(u32, AxisCmd),
+}
+
+/// A command of an added time axis' menu.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(crate) enum AxisCmd {
+    Unit(TimeUnit),
+    Zero(crate::timeaxis::AxisZero),
+    Rename,
+    Hide,
+    Delete,
 }
 
 /// Does the pointer `p` hover a lane's name row? On the name's own text; and, when the name was cut to nothing (its
@@ -2101,9 +2155,8 @@ impl App {
             }
             Act::MergeOffset(o) => d.set_merge_offset(o),
             Act::WindowZoom(chan, a, b) => {
-                let dd: &crate::app::Doc = d;
-                let cur: Vec<(f64, f64)> = (0..dd.chans.len()).map(|i| chan_range(dd, i)).collect();
-                d.apply_window_zoom(chan, a, b, &|i| cur[i]);
+                let serial = d.serial;
+                self.lane_step(serial, |d| d.apply_window_zoom(chan, a, b));
                 self.drags.rect_zoom = RectZoom::Off;
             }
             Act::MoveComment(i, part, k, under) => {
@@ -2350,7 +2403,11 @@ impl App {
                     }
                     Hit::Plot => {
                         let k = lv.sample_at(pos.x);
-                        if pressed_l && inp.v_hit(pos.x).is_some() {
+                        if let Some(id) = inp.axis_at(pos.y).filter(|_| pressed_r) {
+                            // An added time axis' menu opens over its whole row: the press selects it, as in the stats
+                            // panel, and moves no visor.
+                            actions.push(Act::Select(ChanKey::Axis(id), SelClick::Right));
+                        } else if pressed_l && inp.v_hit(pos.x).is_some() {
                             actions.push(Act::Drag(VizDrag::V(inp.v_hit(pos.x).unwrap())));
                         } else if pressed_l && inp.h_hit(pos.y).is_some() {
                             actions.push(Act::Drag(VizDrag::H(inp.h_hit(pos.y).unwrap())));
@@ -2380,7 +2437,7 @@ impl App {
                                     }
                                 }
                                 _ => {
-                                    if let Some(li) = lane {
+                                    if let Some(li) = lane.filter(|&li| rows[li].key.is_channel()) {
                                         let key = rows[li].key;
                                         actions.push(Act::PlaceComment(Comment::new(CommentKind::Area { chan_from: key, chan_to: key, from: k, to: k }), true));
                                     }
@@ -2443,7 +2500,7 @@ impl App {
         if let (Some((ci, part)), Some(pos), true) = (self.drags.comment_drag, ui.input(|i| i.pointer.interact_pos()), own) {
             if ui.input(|i| i.pointer.primary_down()) {
                 let k = lv.sample_at(pos.x.clamp(left, plot_right.max(left)));
-                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h).map(|li| {
+                let under = rows.iter().zip(tops).position(|(r, &t)| pos.y >= t && pos.y < t + r.h && r.key.is_channel()).map(|li| {
                     let v = analog_kind(doc, rows[li].key).then(|| g::y_value(pos.y, tops[li], rows[li].h, ranges[li].0, ranges[li].1));
                     (rows[li].key, v)
                 });
@@ -2508,6 +2565,7 @@ impl App {
                 match hit_test(pos, &geo) {
                     Hit::Axis => actions.push(Act::OpenMenu(pos, LaneMenuKind::TimeAxis)),
                     Hit::Below => {}
+                    Hit::Stats(_) | Hit::Plot if inp.axis_at(pos.y).is_some() => actions.extend(inp.axis_at(pos.y).map(|id| Act::OpenMenu(pos, LaneMenuKind::Axis(id)))),
                     Hit::Stats(_) => actions.push(Act::OpenMenu(pos, LaneMenuKind::Channels)),
                     Hit::Plot => {
                         if let Some(idx) = hot {
@@ -2520,11 +2578,12 @@ impl App {
     }
 
     /// Stats-panel drag: a pointer move over the panel with
-    /// LMB held, no Ctrl / RMB, no drag mode and selected file analog
-    /// channels arms a drag, which starts once the pointer
+    /// LMB held, no Ctrl / RMB, no drag mode and selected rows
+    /// arms a drag, which starts once the pointer
     /// leaves the 2 px rectangle around where it was, or after 200 ms with
     /// the button held; a release, another press or Esc cancels it (a
-    /// later move arms it again). The payload is taken at the move.
+    /// later move arms it again). The payload is taken at the move; one in the
+    /// frame of the press would take what was selected before it.
     ///
     /// `arm` and `drag_doc` are the app's `drags.stats_drag_arm` and `drags.drag_doc`, handed in apart because `inp`
     /// keeps the documents borrowed; the field `stats_drag_arm` is empty during the call.
@@ -2558,15 +2617,16 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
                 *arm = Some((a, t0, chans));
             }
-        } else if moved && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
+        } else if moved && !inp.pressed_l && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
             let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
-                // Every selected analog-kind record goes, pasted analog lanes too; digital ones never.
+                // Every selected row goes, pasted analog lanes too; a pasted digital one never.
                 let sel: Vec<ChanKey> = doc
                     .selected_analog()
                     .into_iter()
                     .map(ChanKey::Analog)
                     .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
+                    .chain(doc.selection.iter().copied().filter(|k| matches!(k, ChanKey::Digital(_) | ChanKey::Axis(_))))
                     .collect();
                 if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
                     *arm = Some((p, t, sel));
@@ -2576,9 +2636,8 @@ impl App {
         }
     }
 
-    /// Drop on a lane (kind 1): x is ignored; the analog-kind
-    /// lane under y (a digital lane is
-    /// no target and nothing happens), unless it is one of the dragged
+    /// Drop on the lanes: x is ignored; near a border the dragged rows move there (`lanesize`; with a discrete channel or
+    /// of axes alone anywhere, and on a discrete row); else the analog-kind lane under y, unless it is one of the dragged
     /// channels, joins them; a pasted one is refused by the combine's enable
     /// check: `msg-combine-units`.
     /// The window under the pointer takes the drop, not the lane under
@@ -2597,21 +2656,21 @@ impl App {
         let over_float = |p: Pos2| ctx.layer_id_at(p).is_some_and(|l| crate::views::is_pane_window_layer(l, &panes)) || cover.iter().any(|r| r.contains(p));
         if released && !self.slots.modal_up {
             if let Some(p) = now.filter(|p| inp.in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
-                // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
-                let zone = crate::lanesize::drop_zone(doc, rows, tops, p.y);
-                let lane = match zone {
-                    Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
-                    _ => None,
-                };
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
+                        // On an analog lane's middle: combine; near a border: move there (`lanesize`).
+                        let zone = drag.zone(doc, rows, tops, p.y);
+                        let lane = match zone {
+                            Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
+                            _ => None,
+                        };
                         if let (Some(crate::lanesize::DropZone::Between(slot)), true) = (zone, drag.doc == serial) {
-                            actions.push(Act::MoveLanes(drag.keys(), slot));
+                            actions.push(Act::MoveLanes(drag.row_keys(), slot));
                         }
                         // Another record's view: nothing (#74); the payload
                         // holds channel numbers of the record it began in.
                         let target = lane.filter(|_| drag.doc == serial).filter(|k| match k {
-                            Lane::Digital(_) => false,
+                            Lane::Digital(_) | Lane::Axis(_) => false,
                             Lane::Computed(j) if doc.pending_digital(*j) => false,
                             _ => !drag.keys().contains(k),
                         });
@@ -2663,7 +2722,8 @@ impl App {
             // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
             let mut first_k = first;
             let mut y = hrows;
-            let mut moved_h = [false; 2];
+            // The way the last key moved it (down: `true`).
+            let mut moved_h = [None::<bool>; 2];
             for (k, km) in keys {
                 let vk = usize::from(km.ctrl);
                 match k {
@@ -2695,7 +2755,7 @@ impl App {
                             Some(hy) => (hy - 1.0).max(client.top()),
                             None => client.top(),
                         });
-                        moved_h[vk] = true;
+                        moved_h[vk] = Some(k == ArrowDown);
                     }
                 }
             }
@@ -2706,8 +2766,8 @@ impl App {
                 if let Some(c) = cur[vk] {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
-                if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = hviz_at(doc, y, &geo, vranges) {
+                if let (Some(y), Some(down)) = (y[vk], moved_h[vk]) {
+                    if let Some((ch, v)) = hviz_step(doc, y, down, client.top(), &geo, vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -2875,7 +2935,7 @@ impl App {
     }
 
     /// The end of an inline rename: Esc (`commit` false) or the commit.
-    fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
+    pub(crate) fn finish_rename(&mut self, ai: usize, i: usize, text: &str, commit: bool) {
         if !commit {
             // Esc reaches the rename's common tail: the refresh, no modified mark.
             self.refresh_blocks();
@@ -2891,12 +2951,15 @@ impl App {
         let key = crate::app::ChanKey::Analog(i);
         if crate::chandlg::name_taken(d, key, text) {
             self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
+        } else if d.unsayable(key, &crate::chandlg::shown_after_rename(d, key, text)) {
+            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_IN_FORMULA));
         } else {
             // The levels and areas keep the names they were made on,
             // as after a rename in the channels dialog.
             let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
             d.ensure_name_raw();
             let new = crate::chandlg::shown_after_rename(d, key, text);
+            d.formulas_follow(key, &new);
             let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
             d.mark_alias(key, !text.is_empty());
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
@@ -3009,6 +3072,10 @@ impl App {
                 return;
             }
         }
+        if matches!(menu.kind, LaneMenuKind::Axis(id) if doc.axis(id).is_none()) {
+            self.lane_menu = None;
+            return;
+        }
         // Paste: the clipboard format and no pending channel.
         let can_paste = self.clip.available() && !crate::merge_ui::has_pending_paste(doc);
         let (time_unit, grid, band) = (doc.time_unit, doc.show_grid, doc.diff_band);
@@ -3037,6 +3104,7 @@ impl App {
                         match menu.kind {
                             LaneMenuKind::Channels => channel_menu(ui, doc, can_paste, &diags, &mut pick),
                             LaneMenuKind::TimeAxis => time_axis_menu(ui, time_unit, grid, band, &mut pick),
+                            LaneMenuKind::Axis(id) => axis_menu(ui, doc, id, &mut |c| pick(MenuCmd::Axis(id, c))),
                             LaneMenuKind::Comment(i) => comment_menu(ui, &doc.comments[i], i, &mut pick),
                         }
                     });
@@ -3185,7 +3253,27 @@ impl App {
                 self.slots.color_target = crate::app::ColorTarget::Name;
                 self.slots.color_dialog = self.docs.get(ai).map(|d| d.first_selected_name_color().unwrap_or(crate::app::NAME_COLOR));
             }
+            MenuCmd::Axis(id, AxisCmd::Rename) => {
+                self.dlg.axis_name = self.docs.get(ai).and_then(|d| Some(crate::axis_page::AxisNameDlg { doc: d.serial, id, text: d.axis(id)?.name.clone(), fresh: true }));
+            }
+            // Each is one undo step; the unit or the zero it has already is none.
+            MenuCmd::Axis(id, c) => self.axis_step(ai, |d| match c {
+                AxisCmd::Unit(u) => {
+                    if let Some(a) = d.axis_mut(id) {
+                        a.unit = u;
+                    }
+                }
+                AxisCmd::Zero(z) => d.set_axis_zero(id, z),
+                AxisCmd::Hide => d.show_axis(id, false),
+                AxisCmd::Delete => d.delete_axis(id),
+                AxisCmd::Rename => {}
+            }),
+            MenuCmd::Limits => self.dlg.limits = self.docs.get(ai).and_then(|d| crate::limits_dlg::LimitsDlg::of(d)),
             MenuCmd::NameFormat(part) => self.toggle_name_part(ai, part),
+            MenuCmd::Duplicate | MenuCmd::Delete => {
+                let keys: Vec<ChanKey> = self.docs.get(ai).map(|d| d.selection.iter().copied().collect()).unwrap_or_default();
+                if matches!(cmd, MenuCmd::Delete) { self.ask_delete(ai, &keys) } else { self.duplicate_channels(ai, &keys) }
+            }
             MenuCmd::Cmd(c) => self.dispatch(c),
             MenuCmd::EditComment(i) => self.open_comment_editor(ai, i),
             MenuCmd::EditLevel(i) => {
@@ -3212,6 +3300,10 @@ impl App {
                     MenuCmd::ResetZoom => {
                         let serial = d.serial;
                         self.lane_step(serial, |d| d.reset_zoom_selected());
+                    }
+                    MenuCmd::ResetLimits => {
+                        let serial = d.serial;
+                        self.lane_step(serial, |d| d.reset_limits_selected());
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
@@ -3318,6 +3410,9 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
 /// check-styled (SetCheck), as Win32 menus mark them.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
+    // An item that would do nothing to what is selected is off (#628), as the ribbon's buttons are.
+    let curves = doc.curve_selected();
+    let curve_state = |st: ItemState| ItemState { enabled: st.enabled && curves, ..st };
     for (i, (label, f)) in [
         (tr("cmenu-on-freq"), ChanFlag::OnFreq),
         (tr("cmenu-on-vector"), ChanFlag::OnVector),
@@ -3329,16 +3424,17 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         // With several diagrams of the type the item is a submenu listing each (#426).
         if diags[i].len() > 1 {
             let rows: Vec<(String, ItemState)> = diags[i].iter().map(|r| (r.name.clone(), r.st)).collect();
-            submenu(ui, &label, i, doc.flag_state(f).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
+            submenu(ui, &label, i, curve_state(doc.flag_state(f)).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
                 p if p.n == 0 => MenuCmd::Flag(f),
                 p => MenuCmd::CopyFlag(p),
             }));
-        } else if menu_radio(ui, &label, doc.flag_state(f)) {
+        } else if menu_radio(ui, &label, curve_state(doc.flag_state(f))) {
             pick(MenuCmd::Flag(f));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, &tr("cmenu-adc"), doc.flag_state(ChanFlag::Adc)) {
+    let adc = doc.flag_state(ChanFlag::Adc);
+    if menu_check(ui, &tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }) {
         pick(MenuCmd::Flag(ChanFlag::Adc));
     }
     crate::popmenu::separator(ui);
@@ -3353,7 +3449,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         (tr("cmenu-rms"), ValueMode::Rms, Mini::RmsMode),
         (tr("cmenu-h1"), ValueMode::FirstHarmonic, Mini::Harm1),
     ] {
-        if menu_check_icon(ui, &label, doc.mode_state(m), &mini_icon(g)) {
+        if menu_check_icon(ui, &label, curve_state(doc.mode_state(m)), &mini_icon(g)) {
             pick(MenuCmd::Mode(m));
         }
     }
@@ -3361,14 +3457,20 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     if menu_check_icon(ui, &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), &big_icon(Icon::Invert)) {
         pick(MenuCmd::Flag(ChanFlag::Invert));
     }
-    if menu_check_icon(ui, &tr("cmenu-remove-dc"), doc.flag_state(ChanFlag::RemoveDc), &big_icon(Icon::RemoveDc)) {
+    if menu_check_icon(ui, &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), &big_icon(Icon::RemoveDc)) {
         pick(MenuCmd::Flag(ChanFlag::RemoveDc));
     }
-    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, true, None, Some(&mini_icon(Mini::Reset))) {
+    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, curves, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
     if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
         pick(MenuCmd::Cmd(Command::RectZoom));
+    }
+    if menu_item(ui, &tr("cmenu-limits"), !doc.limit_targets().is_empty()) {
+        pick(MenuCmd::Limits);
+    }
+    if doc.limits_selected() && menu_item(ui, &tr("cmenu-limits-reset"), true) {
+        pick(MenuCmd::ResetLimits);
     }
     if menu_check(ui, &tr("cmenu-level-line"), ItemState { enabled: doc.comments_allowed(), checked: doc.comment_mode == 2 }) {
         pick(MenuCmd::Cmd(Command::CommentMode(2)));
@@ -3392,13 +3494,27 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     // The name's format: three toggles over the selected channels (#453), beside its colour.
     let parts = crate::app::NamePart::ALL;
     let rows: Vec<(String, ItemState)> = parts.iter().map(|&p| (tr(name_part_key(p)), doc.name_part_state(p))).collect();
-    submenu(ui, &tr("cmenu-name"), NAME_SUBMENU, !doc.selection.is_empty(), &rows, &mut |row| pick(MenuCmd::NameFormat(parts[row])));
+    submenu(ui, &tr("cmenu-name"), NAME_SUBMENU, doc.channel_selected(), &rows, &mut |row| pick(MenuCmd::NameFormat(parts[row])));
     if menu_item(ui, &tr("cmenu-name-color"), true) {
         pick(MenuCmd::NameColor);
     }
     if menu_item(ui, &tr("cmenu-plot-color"), true) {
         pick(MenuCmd::Color);
     }
+    crate::popmenu::separator(ui);
+    let keys: Vec<ChanKey> = doc.selection.iter().copied().collect();
+    let count = doc.channels_of(&keys).len();
+    if menu_item(ui, &count_label("cmenu-duplicate", count), doc.can_duplicate(&keys)) {
+        pick(MenuCmd::Duplicate);
+    }
+    if menu_item(ui, &count_label("cmenu-delete", count), doc.can_delete(&keys)) {
+        pick(MenuCmd::Delete);
+    }
+}
+
+/// «Видалити канал» or «Дублювати канал» (`key`); of several channels, with how many they are.
+pub(crate) fn count_label(key: &str, count: usize) -> String {
+    crate::i18n::tr_args(key, &[("count", count.into())])
 }
 
 /// One diagram of a type in the channel menu's submenu: its name and the check of the selected channels on it.
@@ -3430,6 +3546,9 @@ pub(crate) fn menu_rect_id() -> egui::Id {
 
 /// The channel menu's submenu «Назва» among its submenus (0–2 are the diagram types').
 const NAME_SUBMENU: usize = 3;
+
+/// The submenu of an added time axis' menu, the choice of its zero.
+const ZERO_SUBMENU: usize = 4;
 
 /// A toggle's text in «Назва».
 pub(crate) fn name_part_key(p: crate::app::NamePart) -> &'static str {
@@ -3502,22 +3621,37 @@ fn submenu(ui: &mut egui::Ui, label: &str, which: usize, enabled: bool, rows: &[
     });
 }
 
+/// The units of a time axis, the one it has marked.
+fn unit_radios(ui: &mut egui::Ui, unit: TimeUnit, pick: &mut dyn FnMut(TimeUnit)) {
+    for (u, key) in crate::timeaxis::UNITS {
+        if menu_radio(ui, &tr(key), ItemState { enabled: true, checked: unit == u }) {
+            pick(u);
+        }
+    }
+}
+
+/// The menu of the added time axis `id`: its unit, its zero (a submenu, off with absolute time, which has none), and what
+/// is done with the axis.
+fn axis_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, id: u32, pick: &mut dyn FnMut(AxisCmd)) {
+    use crate::timeaxis::AxisZero;
+    let Some(a) = doc.axis(id) else { return };
+    unit_radios(ui, a.unit, &mut |u| pick(AxisCmd::Unit(u)));
+    crate::popmenu::separator(ui);
+    let rows: Vec<(String, ItemState)> = AxisZero::ALL.iter().map(|&z| (z.name(), ItemState { enabled: doc.zero_known(z), checked: a.zero == z })).collect();
+    submenu(ui, &tr("axis-zero"), ZERO_SUBMENU, a.unit != TimeUnit::Absolute, &rows, &mut |row| pick(AxisCmd::Zero(AxisZero::ALL[row])));
+    crate::popmenu::separator(ui);
+    for (key, c) in [("axis-rename", AxisCmd::Rename), ("cmenu-hide", AxisCmd::Hide), ("axis-delete", AxisCmd::Delete)] {
+        if menu_item(ui, &tr(key), true) {
+            pick(c);
+        }
+    }
+}
+
 /// The time-axis band's menu: the RulerState radios, «Сітка» and
 /// «Різниця між візирами» (checked while the band is shown);
 /// all always enabled.
 fn time_axis_menu(ui: &mut egui::Ui, unit: TimeUnit, grid: bool, band: bool, pick: &mut dyn FnMut(MenuCmd)) {
-    let on = |u: TimeUnit| ItemState { enabled: true, checked: unit == u };
-    for (label, u) in [
-        (tr("rmenu-microseconds"), TimeUnit::Micro),
-        (tr("rmenu-milliseconds"), TimeUnit::Milli),
-        (tr("rmenu-seconds"), TimeUnit::Sec),
-        (tr("rmenu-absolute"), TimeUnit::Absolute),
-        (tr("rmenu-samples"), TimeUnit::Samples),
-    ] {
-        if menu_radio(ui, &label, on(u)) {
-            pick(MenuCmd::TimeUnit(u));
-        }
-    }
+    unit_radios(ui, unit, &mut |u| pick(MenuCmd::TimeUnit(u)));
     crate::popmenu::separator(ui);
     if menu_check(ui, &tr("rmenu-grid"), ItemState { enabled: true, checked: grid }) {
         pick(MenuCmd::Grid);
@@ -3685,6 +3819,7 @@ pub(crate) fn lane_stats(
             let color = doc.color_of(*lane);
             (d.id.clone(), Default::default(), color, 1.0, 0.0, 0.0, 0.0, val)
         }
+        Lane::Axis(id) => (doc.axis(*id).map_or_else(String::new, |a| a.name.clone()), Default::default(), crate::app::NAME_COLOR, 1.0, 0.0, 0.0, 0.0, 0.0),
     }
 }
 
@@ -3848,14 +3983,14 @@ mod menu_tests {
     }
 
     /// A lane is `max(its height, need)` with need = 8 + 20 × (name row + the shown stat rows) + the toggle row (30);
-    /// a discrete row is the design's 47 (design §3.1, §3.2). The default analog lane (93) is lifted to its need.
+    /// a discrete row is the design's 24 (design §3.1, §3.2, #630). The default analog lane (93) is lifted to its need.
     #[test]
     fn lane_height_is_the_larger_of_the_height_and_the_headers_need() {
         crate::dpi::set(96);
         let mut h = Harness::new();
         let rows = lane_layout(h.doc());
         for r in &rows {
-            let want = if matches!(r.key, ChanKey::Digital(_)) { 47.0 } else { 8.0 + 20.0 * 3.0 + 30.0 };
+            let want = if matches!(r.key, ChanKey::Digital(_)) { 24.0 } else { 8.0 + 20.0 * 3.0 + 30.0 };
             assert_eq!(r.h, want, "{:?}: default RMS + H1 rows, 93 lifted to 98", r.key);
         }
         // Min / Max on: five text rows, 138.
@@ -3906,7 +4041,7 @@ mod menu_tests {
     #[test]
     fn left_press_places_v1_and_grabbing_it_drags_without_panning() {
         let mut h = Harness::new();
-        assert!(!h.doc().v_shown[0], "a new document shows no визир");
+        assert!(!h.doc().v_shown[0], "a new document shows no візир");
         let y = h.row(0).y;
         h.button(Pos2::new(500.0, y), egui::PointerButton::Primary);
         assert!(h.doc().v_shown[0] && h.doc().v1_placed, "placed");
@@ -4090,11 +4225,9 @@ mod menu_tests {
 
     /// A pasted analog lane takes part in a lane drag and a drop on one: the
     /// drop selects the dragged lanes with the target and the combine's enable check
-    ///  refuses them with `msg-combine-units`. Digital lanes (file and
-    /// pasted) are left out of the drag collector and the
-    /// drop's loops: a digital-only selection starts no drag, a drop on a
-    /// digital lane does nothing, and with a digital lane also selected the
-    /// enable check (it walks the whole list) refuses (#102).
+    ///  refuses them with `msg-combine-units`. A digital lane is
+    /// combined with nothing (#102): dragged, alone or with others, it goes to a border, as does a lane dropped on it
+    /// (#627). A pasted digital lane starts no drag.
     #[test]
     fn pasted_and_digital_lanes_take_part_in_a_drag_and_the_drop_is_refused() {
         let mut h = Harness::new();
@@ -4118,21 +4251,32 @@ mod menu_tests {
         drag_rows(&mut h, file, pend);
         assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "a drop on a pasted lane: msg-combine-units");
         h.app.dlg.alerts.clear();
-        // A digital lane dragged: no drag starts, nothing happens.
+        // A digital lane dragged onto the middle of a file one: moved to its border, nothing combined.
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).expect("a digital lane");
         let dk = rows[dig].key;
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let own = keys(&h);
+        let moved = |h: &mut Harness, what: &[ChanKey], selected: &[ChanKey], how: &str| {
+            assert!(h.app.dlg.alert().is_none(), "{how}: no message");
+            assert_eq!(h.doc().selection, selected.iter().copied().collect(), "{how}: the selection is unchanged");
+            assert!(h.doc().chans.iter().all(|c| c.group.is_none()), "{how}: nothing combined");
+            let now = keys(h);
+            assert_ne!(now, own, "{how}: moved");
+            let but = |v: &[ChanKey]| v.iter().copied().filter(|k| !what.contains(k)).collect::<Vec<_>>();
+            assert_eq!(but(&now), but(&own), "{how}: the others stay");
+            h.app.undo();
+            h.idle(2);
+            assert_eq!(keys(h), own, "{how}: undone");
+        };
         h.app.active_doc_mut().unwrap().selection = [dk].into_iter().collect();
         drag_rows(&mut h, dig, file);
-        assert!(h.app.dlg.alert().is_none(), "a digital-only selection starts no drag");
-        assert_eq!(h.doc().selection, [dk].into_iter().collect(), "the selection is unchanged");
-        // A drop on a digital lane: no target, nothing happens.
+        moved(&mut h, &[dk], &[dk], "a digital lane on an analog one");
+        // A drop on a digital lane.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, dig);
-        assert!(h.app.dlg.alert().is_none(), "a digital lane is no target");
-        assert_eq!(h.doc().selection, [fk].into_iter().collect(), "the selection is unchanged");
-        // An analog and a digital lane selected, dropped on another analog
-        // lane: the enable check walks the whole list and refuses.
-        let other = (file + 1..rows.len()).find(|&i| matches!(rows[i].key, Lane::Analog(_))).expect("another analog lane");
+        moved(&mut h, &[fk], &[fk], "an analog lane on a digital one");
+        // An analog and a digital lane selected, dropped on another analog lane.
+        let other = (file + 1..rows.len()).rev().find(|&i| matches!(rows[i].key, Lane::Analog(_))).expect("another analog lane");
         let (pa, pb) = (h.row(file), h.row(other));
         let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(pa), ev(pa, true)]);
@@ -4143,9 +4287,8 @@ mod menu_tests {
         }
         h.frame(vec![ev(pb, false)]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "msg-combine-units through the enable check");
-        h.app.dlg.alerts.clear();
-        // A pasted digital lane: the same, and it never reaches a pane.
+        moved(&mut h, &[fk, dk], &[fk, dk], "both on an analog one");
+        // A pasted digital lane waits by the one it will be merged before, and never reaches a pane.
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.copy_channels_for_merge();
@@ -4172,12 +4315,12 @@ mod menu_tests {
         h.frame(vec![event::primary(h.row(pd), false)]);
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).unwrap();
         h.app.active_doc_mut().unwrap().selection = [rows[dig].key].into_iter().collect();
-        assert!(!hold(&mut h, dig), "a file digital lane alone starts no drag");
+        assert!(hold(&mut h, dig), "a file digital lane alone is dragged");
         h.frame(vec![event::primary(h.row(dig), false)]);
-        // A drop on the pasted digital lane does nothing.
+        // A drop on the pasted digital lane combines nothing.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, pd);
-        assert!(h.app.dlg.alert().is_none(), "a pasted digital lane is no target");
+        assert!(h.app.dlg.alert().is_none() && h.doc().chans.iter().all(|c| c.group.is_none()), "a pasted digital lane is no target");
         assert_eq!(h.doc().selection, [fk].into_iter().collect(), "the selection is unchanged");
         // In a pane drop it is skipped.
         let j = match pdk { Lane::Computed(j) => j, _ => unreachable!() };
@@ -4393,7 +4536,7 @@ mod menu_tests {
 
     /// #232: the commands that only open a dialog keep the Shift+wheel position while the dialog is up and when it
     /// is cancelled; a confirmed one is the views' refresh and drops it. One run per command: Save As,
-    /// «Налаштування з файлу…», the exports and Save on a record with no file of its own.
+    /// «Завантажити набір параметрів…», the exports and Save on a record with no file of its own.
     #[test]
     fn the_kept_bar_position_waits_for_the_dialog_of_save_as_load_settings_and_the_exports() {
         let dir = std::env::temp_dir().join(format!("fv_kept_bar_{}", std::process::id()));
@@ -4427,6 +4570,9 @@ mod menu_tests {
                 let (tx, rx) = std::sync::mpsc::channel();
                 *crate::sysdlg::testing::ANSWER.lock().unwrap() = Some(rx);
                 h.app.dispatch(cmd.clone());
+                if h.app.setfile.window.is_some() {
+                    h.app.pass_save_window(None);
+                }
                 if !h.app.sysdlg_busy() {
                     failures.push(format!("{cmd:?}: no dialog is up"));
                     continue;
@@ -4510,7 +4656,7 @@ mod menu_tests {
         assert_eq!(row_range(h.doc(), &row), (0.0, 0.0));
         assert_eq!(g::value_y(f64::NAN, 0.0, row.h, 0.0, 0.0), (row.h / 2.0).floor(), "on the middle row");
         // Drawn: the marks, in the lane's own colour, are there.
-        let marks = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 48 && m.vertices[0].color == FORMULA_INK)).count();
+        let marks = h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 12 && m.vertices[0].color == FORMULA_INK)).count();
         assert!(marks > 0, "the marks of the NaN samples");
         // ... and the line through them: the one-pixel columns of a long run in the lane's colour.
         let line = h.shapes.iter().any(|c| match &c.shape {
@@ -4571,7 +4717,7 @@ mod menu_tests {
             h.frame(vec![]);
             // Marks of the channel's colour inside the first lane (the lanes of one phase share a colour).
             let (mid, half) = (h.row(0).y, lane_layout(h.doc())[0].h / 2.0);
-            h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 48 && m.vertices[0].color == color && (m.vertices[0].pos.y - mid).abs() < half)).count()
+            h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Mesh(m) if m.vertices.len() == 12 && m.vertices[0].color == color && (m.vertices[0].pos.y - mid).abs() < half)).count()
         };
         assert!(own(false) > 0, "the lane with finite samples draws");
         assert_eq!(own(true), 0, "an all-NaN lane draws nothing");
@@ -4613,7 +4759,7 @@ mod menu_tests {
     }
 
     /// #245: with marks shown (above 4 px per sample) the first sample's mark is drawn whole at the plot's left
-    /// edge, its two left columns over the label column; the right edge is the client's own.
+    /// edge, its left column over the label column; the right edge is the client's own.
     #[test]
     fn the_first_samples_mark_is_not_clipped_at_the_plots_left_edge() {
         let mut h = Harness::new();
@@ -4623,20 +4769,20 @@ mod menu_tests {
         h.frame(vec![]);
         let (full, plot) = h.app.geo.view_rects.unwrap();
         let left = full.left() + h.app.geo.view_left;
-        // A mark is the twelve unit squares of `sample_mark` in one mesh: the first sample's spans x - 2 ..= x + 1.
+        // A mark is the three rows of `sample_mark` in one mesh: the first sample's spans x - 1 ..= x + 1.
         let marks: Vec<(&egui::Mesh, Rect)> = h
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Mesh(m) if m.vertices.len() == 48 => Some((m, c.clip_rect)),
+                Shape::Mesh(m) if m.vertices.len() == 12 => Some((m, c.clip_rect)),
                 _ => None,
             })
             .collect();
         assert!(!marks.is_empty(), "marks are drawn at this scale");
-        let first_marks: Vec<_> = marks.iter().filter(|(m, _)| m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min) == left - 2.0).collect();
+        let first_marks: Vec<_> = marks.iter().filter(|(m, _)| m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min) == left - 1.0).collect();
         assert!(!first_marks.is_empty(), "a mark at the first sample (left {left})");
         for (_, clip) in first_marks {
-            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
+            assert!(clip.left() <= left - 1.0, "its clip {clip:?} leaves the column left of the plot");
         }
         // The right edge: no mark is let past the client's right edge.
         for (m, clip) in &marks {
@@ -4645,7 +4791,7 @@ mod menu_tests {
     }
 
     /// #259: a pasted analog lane shifted in time so that a sample lies on the divider draws that sample's mark whole,
-    /// its two columns over the label column — the lane painter of a file lane paints both kinds alike
+    /// its left column over the label column — the lane painter of a file lane paints both kinds alike
     /// (before #259 the pasted lane's mark at the divider was cut at the plot's left edge).
     #[test]
     fn a_pasted_lanes_mark_at_the_divider_is_not_clipped_at_the_plots_left_edge() {
@@ -4667,21 +4813,21 @@ mod menu_tests {
         let rows = lane_layout(h.doc());
         let pend = rows.iter().position(|r| matches!(r.key, Lane::Computed(j) if h.doc().pending_of(j).is_some())).expect("the pasted lane");
         let (mid, half) = (h.row(pend).y, rows[pend].h / 2.0);
-        // A mark is the twelve unit squares of `sample_mark` in one mesh: the sample on the divider spans x - 2 ..= x + 1.
+        // A mark is the three rows of `sample_mark` in one mesh: the sample on the divider spans x - 1 ..= x + 1.
         let at_divider: Vec<Rect> = h
             .shapes
             .iter()
             .filter_map(|c| match &c.shape {
-                Shape::Mesh(m) if m.vertices.len() == 48 => {
+                Shape::Mesh(m) if m.vertices.len() == 12 => {
                     let (x0, y) = (m.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), m.vertices[0].pos.y);
-                    (x0 == left - 2.0 && (y - mid).abs() < half).then_some(c.clip_rect)
+                    (x0 == left - 1.0 && (y - mid).abs() < half).then_some(c.clip_rect)
                 }
                 _ => None,
             })
             .collect();
         assert!(!at_divider.is_empty(), "the pasted lane's sample on the divider is drawn (left {left})");
         for clip in at_divider {
-            assert!(clip.left() <= left - 2.0, "its clip {clip:?} leaves the two columns left of the plot");
+            assert!(clip.left() <= left - 1.0, "its clip {clip:?} leaves the column left of the plot");
         }
     }
 
@@ -5214,6 +5360,36 @@ mod menu_tests {
         assert!(h.doc().chans.iter().filter(|c| c.window.is_some()).count() == 1);
     }
 
+    /// #533: a formula channel in limits is cut at its own lane like a file one; a combined lane whose limits come from
+    /// one member cuts every member's curve.
+    #[test]
+    fn a_limited_formula_curve_and_a_combined_lanes_curves_are_clipped_to_the_lane() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        // The curves cut by the lane of channel `k`, by their colour.
+        let cut = |h: &Harness, k: ChanKey| {
+            let rows = lane_layout(h.doc());
+            let li = rows.iter().position(|r| r.has(k)).unwrap();
+            let top = 8.0 + rows[..li].iter().map(|r| r.h).sum::<f32>() + h.doc().vscroll;
+            let lane = |c: &egui::epaint::ClippedShape| (c.clip_rect.top() - (top + 5.0)).abs() < 0.5;
+            h.shapes.iter().filter(|c| lane(c) && matches!(c.shape, Shape::Mesh(_) | Shape::Path(_) | Shape::Vec(_))).count()
+        };
+        let x = ChanKey::Computed(0);
+        // The other lanes out of the way, so that the formula's is in view.
+        h.app.active_doc_mut().unwrap().chans.iter_mut().skip(2).for_each(|c| c.visible = false);
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 0, "no limits, no clip of the lane's own");
+        assert!(h.app.active_doc_mut().unwrap().set_shown_window(x, 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, x), 1);
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Analog(0), ChanKey::Analog(1)].into();
+        assert!(d.combine_selected() && d.set_shown_window(ChanKey::Analog(1), 0.0, 10.0));
+        h.frame(vec![]);
+        assert_eq!(cut(&h, ChanKey::Analog(0)), 2, "both members");
+    }
+
     /// #47: the ribbon's vertical-visor toggles place В1 / В2 / В3 at ¼ / ½ / ¾ of the plot's visible width
     /// (the view's client without the vertical scroll bar), the quarter a truncated integer division.
     #[test]
@@ -5734,10 +5910,9 @@ mod menu_tests {
         let k = [ChanKey::Analog(0)];
         assert!(chips(h.doc(), &k).is_empty());
         let d = h.app.active_doc_mut().unwrap();
-        d.chans[0].window = Some(crate::oscgeom::Window { lo: 0.0, hi: 1.0, kind: 0 });
         d.chans[0].mode = ValueMode::FirstHarmonic;
         d.chans[0].adc_counts = true;
-        assert_eq!(chips(h.doc(), &k), ["↕", "H1", "#"]);
+        assert_eq!(chips(h.doc(), &k), ["H1", "#"]);
     }
 
     /// A marker is an outline in `text` with no fill and no `checked` blue; the pointer over it gives `sunken`
@@ -5790,7 +5965,7 @@ mod menu_tests {
         assert_eq!(named(&h), Some(Color32::from_rgb(9, 8, 7)));
     }
 
-    /// A discrete row: the design's height, a solid bar in the curve colour (black by default) where the signal is 1 (the accent when
+    /// A discrete row: the design's height, a solid bar in the curve colour (grey by default) where the signal is 1 (the accent when
     /// selected), the value at visor 1 at the right of the panel, «−» while inverted.
     #[test]
     fn a_discrete_row_draws_a_solid_bar_and_its_value() {
@@ -5798,31 +5973,132 @@ mod menu_tests {
         let mut h = Harness::new();
         let rows = lane_layout(h.doc());
         let li = rows.iter().position(|r| matches!(r.key, ChanKey::Digital(0))).expect("a discrete row");
-        assert_eq!(rows[li].h, 47.0);
+        assert_eq!(rows[li].h, 24.0);
         let k_on = (0..h.doc().osc.sample_count()).find(|&k| h.doc().dig_on(0, k)).expect("the demo's first discrete channel turns on");
         h.app.active_doc_mut().unwrap().main_cursor = k_on;
         h.frame(vec![]);
         let top = lane_top(&h, li);
         let bars = |h: &Harness, col: Color32| -> Vec<Rect> {
-            h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0 => Some(r.rect), _ => None }).collect()
+            h.shapes.iter().filter_map(|c| match &c.shape { Shape::Rect(r) if r.fill == col && r.rect.height() == 12.0 && r.rect.top() >= top && r.rect.bottom() <= top + 24.0 => Some(r.rect), _ => None }).collect()
         };
-        let b = bars(&h, crate::theme::TEXT);
-        assert!(!b.is_empty(), "a bar in the curve colour (black by default)");
-        assert_eq!(b[0].center().y, top + 23.0, "centred on the row's middle");
+        let b = bars(&h, crate::theme::DISCRETE_BAR);
+        assert!(!b.is_empty() && bars(&h, crate::theme::TEXT).is_empty(), "a bar in the curve colour (grey by default)");
+        assert_eq!(b[0].center().y, top + 12.0, "centred on the row's middle");
         let right = 8.0 + h.app.geo.view_left;
-        let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 23.5)).abs() < 16.0 && p.x < right && p.x > right - 40.0);
+        let one = texts(&h).into_iter().find(|(s, _, p)| s == "1" && (p.y - (top + 12.0)).abs() < 12.0 && p.x < right && p.x > right - 40.0);
         assert!(one.is_some(), "the value 1 right-aligned in the panel: {:?}", texts(&h).iter().filter(|t| t.0 == "1").collect::<Vec<_>>());
         // Selected: the accent.
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.frame(vec![]);
-        assert!(!bars(&h, crate::theme::ACCENT).is_empty() && bars(&h, crate::theme::TEXT).is_empty());
+        assert!(!bars(&h, crate::theme::ACCENT).is_empty() && bars(&h, crate::theme::DISCRETE_BAR).is_empty());
         // Inverted: the minus sign after the name.
         h.app.active_doc_mut().unwrap().dig_mut(0).invert = true;
         h.frame(vec![]);
         assert!(texts(&h).iter().any(|(s, ..)| s == "−"));
     }
 
-    /// #409: the curve-colour command colours a discrete channel's bar (black by default); the name colour does not.
+    /// #630: the line between two discrete rows, a pasted one among them, is grey; the one over the first, under the last and
+    /// on both sides of a time axis between them is the usual one: the two neighbours decide.
+    #[test]
+    fn the_line_between_two_discrete_rows_is_grey() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        {
+            let d = h.app.active_doc_mut().unwrap();
+            while d.osc.digital.len() < 4 {
+                let mut c = d.osc.digital[0].clone();
+                c.id = format!("D{}", d.osc.digital.len() + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            d.selection = [ChanKey::Digital(0)].into();
+        }
+        h.app.copy_channels_for_merge();
+        h.app.paste_channels_for_merge();
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [ChanKey::Digital(1)].into();
+        d.add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        d.selection.clear();
+        for i in 1..d.chans.len() {
+            d.chans[i].visible = false;
+        }
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert!(rows.iter().any(|r| matches!(r.key, ChanKey::Computed(_))) && rows.iter().any(|r| matches!(r.key, ChanKey::Axis(_))), "a pasted row and an axis");
+        let (mut grey, mut usual) = (0, 0);
+        for li in 0..rows.len() - 1 {
+            let y = lane_top(&h, li) + rows[li].h - 1.0;
+            let colours: Vec<_> = h.shapes.iter().filter_map(|s| match &s.shape {
+                Shape::LineSegment { points, stroke } if points[0].y == points[1].y && (points[0].y - y - 0.5).abs() < 0.01 && points[1].x - points[0].x > 100.0 => Some((stroke.color.clone(), stroke.width)),
+                _ => None,
+            }).collect();
+            let both = is_discrete(h.doc(), &rows[li]) && is_discrete(h.doc(), &rows[li + 1]);
+            let want = if both { crate::theme::DISCRETE_LINE } else { crate::theme::LANE_BORDER };
+            assert_eq!(colours, [(eframe::epaint::ColorMode::Solid(want), 1.0)], "under {:?}", rows[li].key);
+            if both { grey += 1 } else { usual += 1 }
+        }
+        assert!(grey >= 2 && usual >= 3, "{grey} grey, {usual} usual");
+    }
+
+    /// #630: whatever the scale, the bar, the texts and the pasted row's arrows lie in the row, over the line under it, and the
+    /// bar is on the texts' middle.
+    #[test]
+    fn everything_in_a_discrete_row_fits_it_at_every_scale() {
+        for (dpi, zoom) in SCALES.into_iter().chain([(96, 0.75), (120, 0.75)]) {
+            crate::dpi::set(dpi);
+            crate::dpi::with_zoom(zoom, || {
+                let what = format!("{dpi} dpi, zoom {zoom}");
+                let mut h = Harness::new();
+                h.ctx.set_fonts(crate::app_fonts());
+                let d = h.app.active_doc_mut().unwrap();
+                d.dig_mut(0).invert = true;
+                d.selection = [ChanKey::Digital(0)].into();
+                h.app.copy_channels_for_merge();
+                h.app.paste_channels_for_merge();
+                let d = h.app.active_doc_mut().unwrap();
+                d.selection.clear();
+                d.chans.iter_mut().for_each(|c| c.visible = false);
+                d.xscale = Some(0.05);
+                h.idle(3);
+                let rows = lane_layout(h.doc());
+                let x = 8.0 + h.app.geo.view_left;
+                let mut seen = 0;
+                for (li, r) in rows.iter().enumerate().filter(|(_, r)| is_discrete(h.doc(), r)) {
+                    let (top, bottom) = (lane_top(&h, li), lane_top(&h, li) + r.h - g::line_w());
+                    let mid = crate::lanecmd::digital_mid(top);
+                    let within = |a: f32, b: f32| a >= top && b <= bottom;
+                    for s in &h.shapes {
+                        let b = s.shape.visual_bounding_rect();
+                        if !(b.center().y > top && b.center().y < bottom) || b.height() > r.h {
+                            continue;
+                        }
+                        match &s.shape {
+                            Shape::Text(t) if b.right() <= x => {
+                                seen += 1;
+                                let line = t.galley.rect.translate(t.pos.to_vec2());
+                                assert!(within(line.top(), line.bottom()), "{what}: {:?} {line:?} in {top}..{bottom}", t.galley.text());
+                                assert!((line.center().y - mid).abs() <= 1.0, "{what}: {:?} on the middle {mid}: {line:?}", t.galley.text());
+                                assert_eq!(t.galley.job.sections[0].format.font_id.size, crate::dpi::zfont(13.0), "{what}");
+                            }
+                            Shape::Rect(q) if q.fill == crate::theme::DISCRETE_BAR => {
+                                seen += 1;
+                                assert!(within(b.top(), b.bottom()) && (b.center().y - mid).abs() < 0.01 && b.top() > top && b.bottom() < bottom, "{what}: the bar {b:?} in {top}..{bottom}");
+                            }
+                            Shape::Path(_) => {
+                                seen += 1;
+                                assert!(within(b.top(), b.bottom()), "{what}: an arrow {b:?} in {top}..{bottom}");
+                            }
+                            _ => {}
+                        }
+                    }
+                }
+                assert!(seen >= 7, "{what}: two names, the value, the minus, a bar, two arrows: {seen}");
+            });
+        }
+        crate::dpi::set(96);
+    }
+
+    /// #409: the curve-colour command colours a discrete channel's bar (grey by default); the name colour does not.
     #[test]
     fn the_curve_colour_command_colours_a_discrete_bar() {
         crate::dpi::set(96);
@@ -5833,19 +6109,19 @@ mod menu_tests {
         h.app.active_doc_mut().unwrap().main_cursor = k_on;
         h.frame(vec![]);
         let top = lane_top(&h, li);
-        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 22.0 && r.rect.top() >= top && r.rect.bottom() <= top + 47.0)).count();
-        assert!(bars(&h, crate::theme::TEXT) > 0, "black by default");
+        let bars = |h: &Harness, col: Color32| h.shapes.iter().filter(|c| matches!(&c.shape, Shape::Rect(r) if r.fill == col && r.rect.height() == 12.0 && r.rect.top() >= top && r.rect.bottom() <= top + 24.0)).count();
+        assert!(bars(&h, crate::theme::DISCRETE_BAR) > 0, "grey by default");
         let blue = Color32::from_rgb(10, 60, 200);
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.active_doc_mut().unwrap().set_name_color_selected(Color32::from_rgb(200, 10, 10));
         h.app.active_doc_mut().unwrap().selection.clear();
         h.frame(vec![]);
-        assert!(bars(&h, crate::theme::TEXT) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
+        assert!(bars(&h, crate::theme::DISCRETE_BAR) > 0 && bars(&h, Color32::from_rgb(200, 10, 10)) == 0, "the name colour leaves the bar alone");
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.active_doc_mut().unwrap().set_color_selected(blue);
         h.app.active_doc_mut().unwrap().selection.clear();
         h.frame(vec![]);
-        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::TEXT) == 0, "the bar is in the curve colour");
+        assert!(bars(&h, blue) > 0 && bars(&h, crate::theme::DISCRETE_BAR) == 0, "the bar is in the curve colour");
     }
 
     /// The ruler sits directly under the last lane, and is pinned to the bottom when the lanes fill the view.
@@ -5949,7 +6225,7 @@ mod menu_tests {
         let before = h.doc().comments[0].kind.clone();
         drag(&mut h, at(600.0), at(500.0));
         assert_eq!(h.doc().comments[0].kind, before, "a locked line stays");
-        assert!(!h.doc().v_shown[0], "no визир under a selected element");
+        assert!(!h.doc().v_shown[0], "no візир under a selected element");
         // Unlocked with its text hidden: the end still drags.
         let d = h.app.active_doc_mut().unwrap();
         d.comments[0].locked = false;
@@ -5968,7 +6244,7 @@ mod menu_tests {
         let key = |k| event::key(k);
         let mut h = Harness::new();
         let d = h.app.active_doc_mut().unwrap();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: crate::app::ChanKey::Analog(0), value: 0.0, from: 0, to: 50 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         d.comment_hot = Some(0);
         d.set.modified = false;
         let value = |h: &Harness| match h.doc().comments[0].kind {
@@ -6386,7 +6662,7 @@ mod menu_tests {
         };
         {
             let d = h.app.active_doc_mut().unwrap();
-            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 0.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
             d.comment_hot = Some(0);
             d.set.modified = false;
         }
@@ -6499,7 +6775,7 @@ mod menu_tests {
         let enter = || event::key(egui::Key::Enter);
         let mut h = Harness::new();
         let old = h.doc().osc.analog[0].id.clone();
-        h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        h.app.active_doc_mut().unwrap().comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         h.app.drags.rename_edit = Some((0, "Новое".to_string()));
         h.frame(vec![]);
         h.frame(vec![enter()]);
@@ -6983,6 +7259,13 @@ mod menu_tests {
         let span = full.1 - full.0;
         assert!((w.hi - (full.1 - 0.25 * span)).abs() < 1e-6 * span.abs().max(1.0));
         assert!((w.lo - (full.0 + 0.5 * span)).abs() < 1e-6 * span.abs().max(1.0));
+        // The zoom is an undo step of its own.
+        let ranges = |h: &Harness| h.doc().chans.iter().map(|c| c.window).collect::<Vec<_>>();
+        assert_eq!(h.doc().undo.len(), 1);
+        h.app.dispatch(Command::Undo);
+        assert!(ranges(&h).iter().all(Option::is_none), "undone");
+        h.app.dispatch(Command::Redo);
+        assert_eq!(h.doc().chans[0].window, Some(w), "redone");
         h.app.active_doc_mut().unwrap().selection.insert(ChanKey::Analog(0));
         h.app.dispatch(Command::ResetZoom);
         assert!(h.doc().chans[0].window.is_none());
@@ -7177,8 +7460,59 @@ ASCII
         h.frame(vec![key(egui::Key::Enter)]);
         h.frame(vec![]);
         assert!(h.app.lane_menu.is_none(), "picked and closed");
-        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Отображать на частотной диаграмме»");
+        assert_ne!(h.doc().chans[0].on_freq, before, "the first row: «Відображати на частотній діаграмі»");
         assert_eq!(h.doc().main_cursor, v1);
+    }
+
+    /// #533: the channel menu's two items of the display limits, after «Прямокутне збільшення»: «Змінити…» opens the window
+    /// and is grey without an analog channel selected; «Скинути…» is there only while a selected channel has limits, and
+    /// drops them (the lane's height stays) as one undo step.
+    #[test]
+    fn the_channel_menu_changes_and_resets_the_display_limits() {
+        let mut h = Harness::new();
+        let rows_of = |h: &Harness| -> Vec<(String, Pos2, Color32)> {
+            h.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.galley.text().to_string(), t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None }).collect()
+        };
+        let open = |h: &mut Harness| {
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            assert!(h.app.lane_menu.is_some());
+            rows_of(h)
+        };
+        let (zoom, change, reset) = (tr("cmenu-rect-zoom"), tr("cmenu-limits"), tr("cmenu-limits-reset"));
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == zoom).expect("the rectangle zoom's row");
+        assert_eq!(texts[at + 1].0, change, "right after it");
+        assert!(!texts.iter().any(|t| t.0 == reset), "no limits to reset");
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert!(h.app.lane_menu.is_none() && h.app.dlg.limits.take().is_some(), "the window opens");
+        let d = h.app.active_doc_mut().unwrap();
+        d.set_shown_window(ChanKey::Analog(0), 1.0, 2.0);
+        d.chans[0].height = Some(1.2);
+        h.frame(vec![]);
+        let texts = open(&mut h);
+        let at = texts.iter().position(|t| t.0 == change).unwrap();
+        assert_eq!(texts[at + 1].0, reset);
+        h.button(texts[at + 1].1, egui::PointerButton::Primary);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().chans[0].height), (None, Some(1.2)));
+        h.app.dispatch(Command::Undo);
+        assert_eq!((h.doc().shown_window(ChanKey::Analog(0)), h.doc().undo.len()), (Some((1.0, 2.0)), 0), "one step");
+        // Limits on a channel that is not selected offer nothing.
+        h.app.active_doc_mut().unwrap().set_window_of(ChanKey::Analog(0), None);
+        h.app.active_doc_mut().unwrap().set_shown_window(ChanKey::Analog(1), 1.0, 2.0);
+        h.frame(vec![]);
+        assert!(!open(&mut h).iter().any(|t| t.0 == reset));
+        h.frame(vec![event::key(egui::Key::Escape)]);
+        h.frame(vec![]);
+        // Only a discrete channel selected: grey, and a click does nothing.
+        let ink = |texts: &[(String, Pos2, Color32)]| texts.iter().find(|t| t.0 == change).map(|t| (t.1, t.2)).unwrap();
+        let enabled = ink(&open(&mut h)).1;
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into();
+        h.frame(vec![]);
+        let (pos, off) = ink(&rows_of(&h));
+        assert_ne!(off, enabled, "grey");
+        h.button(pos, egui::PointerButton::Primary);
+        assert!(h.app.dlg.limits.is_none());
     }
 
     /// The label of each new channel-menu entry runs its own command (through the real menu: a right click, a click on
@@ -7210,6 +7544,49 @@ ASCII
         assert_eq!(h.doc().comment_mode, 0);
         pick(&mut h, "Лінія рівня");
         assert_eq!(h.doc().comment_mode, 2);
+        let (n, first) = (h.doc().osc.analog.len(), h.doc().osc.analog[0].id.clone());
+        pick(&mut h, "Дублювати канал");
+        assert!(h.doc().osc.analog.len() == n + 1 && h.doc().osc.analog[1].id == format!("{first} (2)"));
+        h.app.undo();
+        pick(&mut h, "Видалити канал");
+        assert!(h.doc().osc.analog.len() == n - 1 && h.doc().osc.analog[0].id != first);
+        // The last row, for every selected channel; off when nothing would be left.
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = (0..n - 1).map(ChanKey::Analog).collect();
+        let label = |d: &crate::app::Doc| count_label("cmenu-delete", d.selection.len());
+        assert_eq!(label(d), format!("Видалити канали ({})", n - 1));
+        d.selection.extend((0..d.osc.digital.len()).map(ChanKey::Digital));
+        let label = label(d);
+        let top = h.row(0);
+        h.button(top, egui::PointerButton::Secondary);
+        let at = item(&h, &label).unwrap_or_else(|| panic!("{label} is in the menu"));
+        h.button(at, egui::PointerButton::Primary);
+        assert_eq!(h.doc().osc.analog.len(), n - 1);
+    }
+
+    /// «Дублювати канал» is greyed out when the record can have no more copies; a click on it picks nothing.
+    #[test]
+    fn the_duplicate_row_is_off_without_room_for_a_copy() {
+        let mut h = Harness::new();
+        let click = |h: &mut Harness| {
+            h.app.active_doc_mut().unwrap().selection.clear();
+            let top = h.row(0);
+            h.button(top, egui::PointerButton::Secondary);
+            let row = h.shapes.iter().find_map(|c| if let Shape::Text(t) = &c.shape { (t.galley.text() == "Дублювати канал").then(|| (t.pos + t.galley.rect.center().to_vec2(), t.fallback_color)) } else { None });
+            let (at, ink) = row.expect("the row is in the menu");
+            h.button(at, egui::PointerButton::Primary);
+            (ink == crate::theme::palette().disabled(), h.app.lane_menu.is_some())
+        };
+        // As many copies as channels, for a record past the limit.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let n = h.doc().osc.analog.len();
+        assert_eq!(click(&mut h), (false, false));
+        assert_eq!(h.doc().osc.analog.len(), n + 1);
+        h.app.undo();
+        let all: Vec<ChanKey> = crate::chandlg::rows(h.doc());
+        h.app.duplicate_channels(0, &all);
+        assert_eq!(click(&mut h), (true, true), "off, and the menu stays");
+        assert_eq!(h.doc().osc.analog.len(), 2 * n);
     }
 
     /// The centre of the first text `label` drawn last frame.
@@ -7551,6 +7928,93 @@ ASCII
         let rect = h.menu_rect();
         assert!((rect.width() - reference.width()).abs() < 1.0, "{rect:?} vs fresh {reference:?}");
         assert!((rect.height() - reference.height()).abs() < 1.0, "{rect:?} vs fresh {reference:?}");
+    }
+
+    /// #628: «Приховати» hides every selected channel, whatever its kind, with the combined lane it is in, and takes it out
+    /// of the selection; as before it is no undo step. A selected time axis has a command of its own.
+    #[test]
+    fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
+        let (a0, a1, a2, x, y, d0) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Digital(0));
+        let (pa, pd) = (ChanKey::Computed(2), ChanKey::Computed(3));
+        let mut failed = Vec::new();
+        for (selected, gone) in [
+            (vec![d0], vec![d0]),
+            (vec![x], vec![x]),
+            (vec![a0], vec![a0]),
+            // Combined: a1 and y.
+            (vec![y], vec![a1, y]),
+            (vec![a1], vec![a1, y]),
+            (vec![pa], vec![pa]),
+            (vec![pd], vec![pd]),
+            (vec![a2, x, d0, pd], vec![a2, x, d0, pd]),
+        ] {
+            let mut app = demo_app();
+            app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).unwrap();
+            app.active_doc_mut().unwrap().selection = [a0, d0].into();
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+            let d = app.active_doc_mut().unwrap();
+            assert!(!d.pending_digital(2) && d.pending_digital(3));
+            let g = d.osc.analog[1].unit.clone();
+            d.computed[1].unit = g;
+            d.selection = [a1, y].into();
+            assert!(d.combine_selected());
+            let axis = ChanKey::Axis(d.add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false));
+            let all = |d: &Doc| -> Vec<ChanKey> { lane_layout(d).iter().flat_map(|r| if r.members.is_empty() { vec![r.key] } else { r.members.clone() }).collect() };
+            let (before, steps) = (all(d), d.undo.len());
+            d.selection = selected.iter().copied().chain([axis]).collect();
+            app.run_menu_cmd(0, MenuCmd::Hide);
+            let d = app.active_doc().unwrap();
+            let want: Vec<ChanKey> = before.iter().copied().filter(|k| !gone.contains(k)).collect();
+            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps {
+                failed.push((selected, all(d), d.selection.clone()));
+            }
+        }
+        assert!(failed.is_empty(), "(selected, still there, still selected): {failed:#?}");
+    }
+
+    /// #628: an item of the channel menu that does nothing to what is selected is off. (By the keyboard's list of the
+    /// menu's rows.)
+    #[test]
+    fn the_channel_menus_items_are_off_where_they_do_nothing() {
+        let on = |h: &Harness, first: &str, n: usize| -> Vec<bool> {
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            let of = ["cmenu-on-freq", "cmenu-on-vector", "cmenu-on-circle", "cmenu-adc", "cmenu-hide", "cmenu-instant", "cmenu-rms", "cmenu-h1", "cmenu-invert", "cmenu-remove-dc", "cmenu-reset-zoom"];
+            let at = of.iter().position(|&r| r == first).unwrap();
+            k.enabled[at..at + n].to_vec()
+        };
+        let open_with = |kind: &str, copies: usize| {
+            let mut h = Harness::new();
+            (0..copies).for_each(|_| h.app.dispatch(Command::AddCopy(crate::app::Pane::Vector)));
+            h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            h.idle(2);
+            let li = lane_layout(h.doc()).iter().position(|r| match r.key {
+                ChanKey::Analog(_) => kind == "analog",
+                ChanKey::Computed(_) => kind == "computed",
+                _ => kind == "discrete",
+            });
+            let at = Pos2::new(60.0, border_y(&h, li.unwrap()) - 20.0);
+            h.button(at, egui::PointerButton::Secondary);
+            h.idle(2);
+            assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Channels), "{kind}");
+            h
+        };
+        let open = |kind: &str| open_with(kind, 0);
+        for (kind, curves, adc) in [("analog", true, true), ("computed", true, false), ("discrete", false, false)] {
+            let h = open(kind);
+            assert_eq!(on(&h, "cmenu-on-freq", 1), [curves], "{kind}: on the frequency diagram");
+            assert_eq!(on(&h, "cmenu-adc", 1), [adc], "{kind}: ADC counts");
+            assert_eq!(on(&h, "cmenu-hide", 1), [true], "{kind}: hide");
+            assert_eq!(on(&h, "cmenu-instant", 3), [curves; 3], "{kind}: the value modes");
+            assert_eq!(on(&h, "cmenu-invert", 3), [true, curves, curves], "{kind}: invert, remove the DC, the first size");
+            if !curves {
+                assert_eq!(on(&h, "cmenu-on-vector", 2), [false; 2], "{kind}: on the other diagrams");
+            }
+            // The list of several diagrams of a type.
+            let h = open_with(kind, 1);
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            assert_eq!(k.subs.iter().find(|s| s.1 == 1).map(|s| s.2), Some(curves), "{kind}: the vector diagrams");
+        }
     }
 
     #[test]
@@ -8132,44 +8596,41 @@ ASCII
         assert!(jump(&co) > 1.0 || dev(&co).0 > 0.6, "the old path was ragged: {:?} {}", dev(&co), jump(&co));
     }
 
-    /// A sample's mark is one circle in vector mode (white inside, the channel's colour round it), the 4 x 4 ring of
-    /// unit squares on screen.
+    /// A sample's mark is one filled circle in vector mode, without a stroke; on screen a solid 3 x 3 dot in the curve's
+    /// colour, its middle on the rounded point.
     #[test]
     fn a_vector_sample_mark_is_a_circle() {
         let q = Pos2::new(40.3, 22.8);
         let c = Color32::from_rgb(10, 120, 200);
         let v = series_shapes(1.0, true, |p| sample_mark(p, q, c));
-        assert!(v.len() == 2 && v.iter().all(|s| matches!(s.shape, Shape::Circle(_))), "{v:?}");
-        let rings: Vec<_> = v.iter().filter_map(|s| match &s.shape { Shape::Circle(c) => Some(c), _ => None }).collect();
-        assert!(rings.iter().all(|r| r.center == q && r.radius == 1.0), "egui strokes outside the radius");
-        assert!(rings.iter().any(|r| r.fill == Color32::WHITE) && rings.iter().any(|r| r.stroke.color == c && r.stroke.width == 1.0));
+        assert!(matches!(&v[..], [s] if matches!(&s.shape, Shape::Circle(o) if o.center == q && o.radius == 1.5 && o.fill == c && o.stroke == Stroke::NONE)), "{v:?}");
         let s = series_shapes(1.0, false, |p| sample_mark(p, q, c));
-        assert!(matches!(&s[0].shape, Shape::Mesh(m) if m.vertices.len() == 48));
+        let [s] = &s[..] else { panic!("{s:?}") };
+        let Shape::Mesh(m) = &s.shape else { panic!("{s:?}") };
+        assert!(m.vertices.len() == 12 && m.vertices.iter().all(|v| v.color == c), "three rows, one colour");
+        assert_eq!(m.calc_bounds(), Rect::from_min_max(Pos2::new(39.0, 22.0), Pos2::new(42.0, 25.0)));
     }
 
-    /// The vector mark is as big as the preview raster's: the ring walked at 2 px a point spans 8 x 8 px with a pen of
-    /// 2 px, the box of the ink the raster draws (it was 11 x 11 with a 3 px ring when the pen was taken as centred).
+    /// The vector mark is as big as the preview raster's: the circle walked at 2 px a point is 6 px across, the box of the
+    /// ink the raster draws, and has no pen.
     #[test]
     fn a_vector_sample_mark_is_as_big_as_the_rasters() {
         let (size, ppp, q, c) = (Vec2::new(40.0, 30.0), 2.0, Pos2::new(15.0, 12.0), Color32::from_rgb(10, 120, 200));
         let rec = crate::vector::Recorder::painted(size, ppp, |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
-        let rings = rec.rings();
-        assert_eq!(rings.len(), 1, "{:?}", rec.calls);
-        let (outer, inner, pen) = rings[0];
+        let dots: Vec<_> = rec.calls.iter().filter_map(|c| if let crate::vector::Call::Ellipse { radius, fill, stroke, .. } = c { Some((*radius, *fill, *stroke)) } else { None }).collect();
+        assert!(matches!(dots[..], [(_, Some(_), None)]), "{:?}", rec.calls);
         let layer = crate::raster::capture(size, ppp, 1.0, &egui::FontDefinitions::default(), |ctx| sample_mark(&ctx.layer_painter(egui::LayerId::background()), q, c));
         let mut scene = crate::scene::Scene::white(80, 60, 192.0);
         scene.layers.push(layer);
         let canvas = scene.rasterise();
         let ink: Vec<(usize, usize)> = (0..canvas.h).flat_map(|y| (0..canvas.w).map(move |x| (x, y))).filter(|&(x, y)| canvas.get(x, y) != [255, 255, 255]).collect();
         let span = |f: fn(&(usize, usize)) -> usize| ink.iter().map(f).max().unwrap() - ink.iter().map(f).min().unwrap() + 1;
-        let want = span(|p| p.0);
-        assert_eq!((want, span(|p| p.1)), (8, 8), "the raster's mark is 4 x 4 pt of 2 px");
-        assert!((2.0 * outer - want as f32).abs() < 0.01, "the walked ring spans {} px against the raster's {want}", 2.0 * outer);
-        assert!((outer - inner - 2.0).abs() < 0.01 && pen == 2.0, "a 2 px ring: {outer} {inner} {pen}");
+        assert_eq!((span(|p| p.0), span(|p| p.1)), (6, 6), "the raster's mark is 3 x 3 pt of 2 px");
+        assert!((dots[0].0 - Vec2::splat(3.0)).length() < 0.01, "the walked circle is as wide: {:?}", dots[0].0);
     }
 
     /// Display scaling and the channel-area scale (ribbon item 35): a lane is scaled once from its height in 100 %
-    /// units, a discrete row is `zs(47)`, the need is the header's (scaled by the same factor); the stored heights
+    /// units, a discrete row is `zs(24)`, the need is the header's (scaled by the same factor); the stored heights
     /// (`y_analog`, the per-lane base) stay in 100 % units.
     #[test]
     fn lane_heights_scale_once_and_the_stored_heights_stay_in_100_units() {
@@ -8180,12 +8641,12 @@ ASCII
                 h.app.active_doc_mut().unwrap().y_analog = 300.0;
                 let rows = lane_layout(h.doc());
                 for r in &rows {
-                    let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(47.0) } else { crate::dpi::zs(300.0) };
+                    let want = if matches!(r.key, ChanKey::Digital(_)) { crate::dpi::zs(24.0) } else { crate::dpi::zs(300.0) };
                     assert_eq!(r.h, want, "{:?} at {dpi} dpi, zoom {zoom}", r.key);
                 }
                 if (dpi, zoom) == (96, 2.0) {
                     assert_eq!(rows.iter().map(|r| r.h).collect::<Vec<_>>().first().copied(), Some(600.0), "a 300 lane is 600 high at zoom 2");
-                    assert_eq!(rows.last().map(|r| r.h), Some(94.0), "a discrete row is 47 x 2");
+                    assert_eq!(rows.last().map(|r| r.h), Some(48.0), "a discrete row is 24 x 2");
                 }
                 assert_eq!(h.doc().lane_base_h(ChanKey::Analog(0)), 300.0, "stored heights stay in 100 % units");
                 // The default (93) is lifted to the header's need, itself scaled.
@@ -8429,8 +8890,8 @@ ASCII
     }
 
     /// #383: off Windows at egui's fractional scale the discrete bars (their runs and, zoomed out, their ticks) and the
-    /// sample marks lie on whole device pixels: every bar's edges and every mark pixel's corners are on the device grid,
-    /// a mark's box is `round(4 · ppp)` device pixels. At one pixel a point the bars and the marks are unchanged.
+    /// sample marks lie on whole device pixels: every bar's edges and the corners of every row of a mark are on the device grid,
+    /// a mark is 3 device pixels at 125 %, 5 at 150 % (as on Windows at these scales). At one pixel a point the bars and the marks are unchanged.
     #[test]
     fn the_bars_and_marks_are_on_whole_device_pixels_at_a_fractional_scale() {
         crate::dpi::set(96);
@@ -8481,13 +8942,13 @@ ASCII
         }
         let at = Pos2::new(30.3, 27.6);
         assert_eq!(mark(at), crate::dpi::with_device(1.0, || mark(at)), "one pixel a point: the mark unchanged");
-        for ppp in [1.25f32, 1.5] {
+        for (ppp, m) in [(1.25f32, 3.0f32), (1.5, 5.0)] {
             crate::dpi::with_device(ppp, || {
                 let px = mark(at);
                 let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
-                assert!(!px.is_empty() && px.iter().all(|r| [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|&v| on_grid(v))), "ppp {ppp}: a mark pixel off the device grid");
+                assert!(!px.is_empty() && px.iter().all(|r| [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|&v| on_grid(v))), "ppp {ppp}: a mark's row off the device grid");
                 let bbox = px.iter().fold(px[0], |a, r| a.union(*r));
-                assert!((bbox.width() * ppp - (4.0 * ppp).round()).abs() < 1e-3, "ppp {ppp}: the mark is {} device pixels", bbox.width() * ppp);
+                assert!((bbox.width() * ppp - m).abs() < 1e-3 && (bbox.height() * ppp - m).abs() < 1e-3, "ppp {ppp}: the mark is {} device pixels", bbox.width() * ppp);
             });
         }
     }
@@ -8546,65 +9007,51 @@ ASCII
         crate::dpi::set(96);
     }
 
-    /// The marks' size is `zs(4)` pixels, they show from `25·f > zs(4)` (f > 0.16 at 100 %): the gate follows the
-    /// scale, and the 4 x 4 ring of 100 % is exactly its twelve pixels around four white ones.
+    /// The marks show from `25·f > zs(4)` (f > 0.16 at 100 %), whatever their size. A mark is a solid round dot in the
+    /// curve's colour alone, about three quarters of `zs(4)` pixels wide.
     #[test]
-    fn sample_marks_are_zs4_pixels_and_show_above_that_many_pixels_per_sample() {
-        for (dpi, zoom) in SCALES {
+    fn sample_marks_are_solid_dots_and_show_above_zs4_pixels_per_sample() {
+        // At [`SCALES`].
+        let sizes = [3usize, 3, 5, 6, 6, 6, 6, 7, 8];
+        for ((dpi, zoom), n) in SCALES.into_iter().zip(sizes) {
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
-                let m = crate::dpi::zs(4.0);
-                let at = f64::from(m) / g::px_per_sample();
-                assert_eq!(mark_size(), m);
-                assert!(!sample_marks_shown(at * 0.999), "{dpi} dpi, zoom {zoom}: not below {m} px a sample");
-                assert_eq!(sample_marks_shown(0.16), m < 4.0, "the 100 % threshold: f > 0.16");
-                assert!(sample_marks_shown(at * 1.001), "{dpi} dpi, zoom {zoom}: above {m} px a sample");
-                // The ring: an m x m box whose ink is symmetric left-right and top-bottom, white inside, never touching
-                // the box's corners.
+                let what = format!("{dpi} dpi, zoom {zoom}");
+                let above = crate::dpi::zs(4.0);
+                let at = f64::from(above) / g::px_per_sample();
+                assert!(!sample_marks_shown(at * 0.999), "{what}: not below {above} px a sample");
+                assert_eq!(sample_marks_shown(0.16), above < 4.0, "the 100 % threshold: f > 0.16");
+                assert!(sample_marks_shown(at * 1.001), "{what}: above {above} px a sample");
                 let size = Vec2::new(40.0, 40.0);
                 let colour = Color32::from_rgb(10, 120, 200);
                 let c = crisp_canvas(size, |ctx| sample_mark(&egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size)), Pos2::new(20.0, 20.0), colour));
-                let col = [colour.r(), colour.g(), colour.b()];
-                // The box is centred on the widened pen (`sample_mark`): it starts at floor(20 - ⌊(w - 1) / 2⌋ + w / 2 - m / 2).
-                let pen = crate::dpi::zs(1.0);
-                let x0 = (20.0 - ((pen - 1.0) / 2.0).floor() + pen / 2.0 - m / 2.0).floor() as usize;
-                let y0 = x0;
-                let n = m as usize;
-                for y in 0..c.h {
-                    for x in 0..c.w {
-                        let inside = (x0..x0 + n).contains(&x) && (y0..y0 + n).contains(&y);
-                        if !inside {
-                            assert_eq!(c.px[y * c.w + x], [255, 255, 255], "ink outside the {m} px box at {x},{y} ({dpi} dpi, zoom {zoom})");
-                        }
-                    }
-                }
-                let pix = |i: usize, j: usize| c.px[(y0 + j) * c.w + x0 + i];
-                let ring = (0..n).flat_map(|j| (0..n).map(move |i| (i, j))).filter(|&(i, j)| pix(i, j) == col).count();
-                assert!(ring > 0 && (0..n).all(|j| (0..n).all(|i| pix(i, j) == pix(n - 1 - i, j) && pix(i, j) == pix(i, n - 1 - j))), "{dpi} dpi, zoom {zoom}: the ring is symmetric");
-                assert_eq!(pix(0, 0), [255, 255, 255], "a round ring: the corner is empty");
-                assert_eq!(pix(n / 2, n / 2), [255, 255, 255], "the middle is white");
-                // The pen across the middle row's left edge is `w` pixels (the ring's thickness).
-                let w = crate::dpi::zs(1.0) as usize;
-                let run = (0..n).take_while(|&i| pix(i, n / 2) == col).count();
-                assert_eq!(run, w, "the ring is {w} px thick at {dpi} dpi, zoom {zoom}");
-                if n == 4 {
-                    assert_eq!(ring, 8, "100 %: the eight ring pixels (and four white) of GDI's ellipse");
-                }
+                let ink: Vec<(usize, usize)> = (0..c.h).flat_map(|y| (0..c.w).map(move |x| (x, y))).filter(|&(x, y)| c.px[y * c.w + x] != [255, 255, 255]).collect();
+                assert!(ink.iter().all(|&(x, y)| c.px[y * c.w + x] == [colour.r(), colour.g(), colour.b()]), "{what}: the curve's colour, no fringe");
+                // Its box: as much on each side of the curve's pen, which covers `pen` pixels from 20 - ⌊(pen - 1) / 2⌋;
+                // at 150 % a pixel more right of it and below.
+                let pen = crate::dpi::zs(1.0) as usize;
+                let from = 20 - (pen - 1) / 2 - (n - pen) / 2;
+                let has = |i: usize, j: usize| ink.contains(&(from + i, from + j));
+                assert!((n - pen) % 2 == usize::from(dpi == 144) && n >= pen + 2 && (n as f32) < above, "{what}: centred, wider than the pen, smaller than the ring was");
+                assert!(ink.iter().all(|&(x, y)| (from..from + n).contains(&x) && (from..from + n).contains(&y)), "{what}: in a box of {n}");
+                assert!((0..n).all(|k| has(n / 2, k) && has(k, n / 2)), "{what}: as wide and as high as the box, solid through the middle");
+                assert!((0..n).all(|j| (0..n).all(|i| has(i, j) == has(n - 1 - i, j) && has(i, j) == has(i, n - 1 - j) && has(i, j) == has(j, i))), "{what}: symmetric");
+                assert!((0..n).all(|j| (0..n).filter(|&i| i > 0 && has(i, j) != has(i - 1, j)).count() <= 2), "{what}: no hole");
+                assert_eq!(has(0, 0), n == 3, "{what}: round from five pixels up; three are a square");
             });
         }
         crate::dpi::set(96);
     }
 
-    /// The ring is centred on the widened pen: the rows of a flat line lie at the middle of the ring's box (and the
-    /// columns likewise, by the same formula), at the scales where m and the pen are both even or both odd (150 % and
-    /// 200 %).
+    /// The dot is centred on the widened pen: the rows of a flat line lie at the middle of the dot's (and the columns
+    /// likewise, by the same formula), at every scale but 150 %, where it is half a pixel lower and to the right.
     #[test]
     fn a_sample_mark_is_centred_on_the_widened_pen() {
         let colour = Color32::from_rgb(10, 120, 200);
         let size = Vec2::new(120.0, 80.0);
-        for dpi in [144, 192] {
+        for (dpi, m) in [(96, 3), (120, 3), (144, 5), (158, 6), (168, 6), (192, 6)] {
             crate::dpi::set(dpi);
-            let (m, w) = (crate::dpi::zs(4.0) as usize, crate::dpi::zs(1.0) as usize);
+            let w = crate::dpi::zs(1.0) as usize;
             let c = crisp_canvas(size, |ctx| {
                 let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
                 draw_series(&p, (0, 3), &|_| 1.0, &|k| (10.0 + k * 25.0) as f32, 10.0, 60.0, (-4.5, 4.5), colour, 1.0, true);
@@ -8614,19 +9061,19 @@ ASCII
                 let ys: Vec<usize> = (0..c.h).filter(|&y| ink(x, y)).collect();
                 (ys[0], *ys.last().unwrap())
             };
-            // Between the marks: the line alone, `w` rows. At the second mark's column: the ring's top and bottom rows.
+            // Between the marks: the line alone, `w` rows. At the second mark's column: the dot's top and bottom rows.
             let (l0, l1) = rows(48);
             assert_eq!(l1 + 1 - l0, w, "{dpi} dpi: the line is {w} rows");
-            let mx = 35;
-            let (b0, b1) = rows(mx);
-            assert_eq!(b1 + 1 - b0, m, "{dpi} dpi: the ring's box is {m} rows");
-            assert_eq!(l0 + l1 + 1, b0 + b1 + 1, "{dpi} dpi: the line's rows lie at the middle of the ring's box");
-            // Columns: the ring's top row is symmetric about the box's middle, which is the pen's middle (the line's run
+            let (b0, b1) = rows(35);
+            assert_eq!(b1 + 1 - b0, m, "{dpi} dpi: the dot is {m} rows");
+            let off = usize::from(dpi == 144);
+            assert_eq!(l0 + l1 + off, b0 + b1, "{dpi} dpi: the line's rows lie at the middle of the dot's");
+            // Columns: the dot's top row is symmetric about its middle, which is the pen's middle (the line's run
             // `[x, x + w)` starts ⌊(w − 1) / 2⌋ before the rounded column).
             let cols: Vec<usize> = (25..46).filter(|&x| ink(x, b0)).collect();
             let (r0, r1) = (*cols.first().unwrap(), *cols.last().unwrap());
             let mid_x = f64::from((10.0 + 25.0_f32).round() - ((w as f32 - 1.0) / 2.0).floor() + w as f32 / 2.0);
-            assert_eq!((r0 + r1 + 1) as f64, 2.0 * mid_x, "{dpi} dpi: the ring is centred on the pen's column");
+            assert_eq!((r0 + r1 + 1 - off) as f64, 2.0 * mid_x, "{dpi} dpi: the dot is centred on the pen's column");
         }
         crate::dpi::set(96);
     }
@@ -8639,7 +9086,7 @@ ASCII
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
                 let (w, tail) = (crate::dpi::zs(1.0), crate::dpi::zs(4.0));
-                let bar_h = 2.0 * crate::dpi::zs(11.0);
+                let bar_h = 2.0 * crate::dpi::zs(6.0);
                 let bars = |xscale: f64| -> Vec<Rect> {
                     let mut h = Harness::new();
                     // The view starts just before the first transition of a discrete channel.
@@ -8671,10 +9118,10 @@ ASCII
         crate::dpi::set(96);
     }
 
-    /// A pasted analog curve (`Shape::line`) is `zs(1)` wide and carries `zs(4)` marks (design §2).
+    /// A pasted analog curve (`Shape::line`) is `zs(1)` wide and carries the marks of a file's curve (design §2).
     #[test]
-    fn a_pasted_curve_is_zs1_wide_with_zs4_marks() {
-        for (dpi, zoom) in [(96, 1.0), (144, 1.0), (158, 1.0), (192, 1.0), (96, 2.0)] {
+    fn a_pasted_curve_is_zs1_wide_with_marks() {
+        for (dpi, zoom, m) in [(96, 1.0, 3.0), (144, 1.0, 5.0), (158, 1.0, 6.0), (192, 1.0, 6.0), (96, 2.0, 6.0)] {
             crate::dpi::set(dpi);
             crate::dpi::with_zoom(zoom, || {
                 let mut h = Harness::new();
@@ -8694,12 +9141,12 @@ ASCII
                 let widths: Vec<f32> = h.shapes.iter().filter_map(|c| match &c.shape { Shape::Path(p) if p.points.iter().all(|q| (q.y - mid).abs() < half) && p.points.len() > 10 => Some(p.stroke.width), _ => None }).collect();
                 let w = crate::dpi::zs(1.0);
                 assert!(!widths.is_empty() && widths.iter().all(|&x| x == w), "{dpi} dpi, zoom {zoom}: {widths:?}");
-                let m = crate::dpi::zs(4.0);
+                let color = rows[pend].members.iter().find_map(|m| if let Lane::Computed(j) = m { Some(h.doc().computed[*j].color) } else { None }).unwrap();
                 let marks: Vec<f32> = h
                     .shapes
                     .iter()
                     .filter_map(|c| match &c.shape {
-                        Shape::Mesh(me) if !me.vertices.is_empty() && me.vertices.iter().any(|v| v.color == Color32::WHITE) && (me.vertices[0].pos.y - mid).abs() < half => {
+                        Shape::Mesh(me) if !me.vertices.is_empty() && me.vertices.iter().all(|v| v.color == color) && (me.vertices[0].pos.y - mid).abs() < half => {
                             let (x0, x1) = (me.vertices.iter().map(|v| v.pos.x).fold(f32::MAX, f32::min), me.vertices.iter().map(|v| v.pos.x).fold(f32::MIN, f32::max));
                             Some(x1 - x0)
                         }
@@ -8776,7 +9223,7 @@ ASCII
         hold(&mut h, from, from + Vec2::new(0.0, 20.0));
         release(&mut h, from + Vec2::new(0.0, 20.0));
         assert_eq!(heights(&h)[1], before[1] + 20.0);
-        assert!(!h.doc().v_shown[0], "no визир was placed by the press");
+        assert!(!h.doc().v_shown[0], "no візир was placed by the press");
     }
 
     #[test]
@@ -9177,6 +9624,27 @@ ASCII
         assert_eq!((h.doc().panel_w, h.doc().chans[1].height), (None, one));
     }
 
+    /// #481: a pressed grip makes Undo / Redo wait in its own document only: another document's history is no part of the
+    /// drag's step.
+    #[test]
+    fn a_grip_of_another_document_does_not_hold_undo_and_redo() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let serial = h.doc().serial;
+        h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
+        let one = h.doc().chans[1].height;
+        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: h.doc().lane_view_state() };
+        let panel = |doc| crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: None };
+        let grips = [(Some(lane(serial + 1)), None), (None, Some(panel(serial + 1)))];
+        for (lane_resize, panel_resize) in grips {
+            (h.app.drags.lane_resize, h.app.drags.panel_resize) = (lane_resize, panel_resize);
+            h.app.undo();
+            assert_eq!(h.doc().chans[1].height, None, "undone while another document's grip is held");
+            h.app.redo();
+            assert_eq!(h.doc().chans[1].height, one, "redone while another document's grip is held");
+        }
+    }
+
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
     /// the undo that takes the name back and the redo that gives it again (was: "never placed").
     #[test]
@@ -9329,6 +9797,424 @@ ASCII
         let mut want: Vec<ChanKey> = before.iter().copied().filter(|k| *k != before[0] && *k != before[2]).collect();
         want.extend([before[0], before[2]]);
         assert_eq!(got, want, "the selected lanes moved together, in their own order");
+    }
+
+    /// The demo with three discrete channels and an added time axis below the first lane.
+    fn with_axis() -> (Harness, ChanKey) {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let d = h.app.active_doc_mut().unwrap();
+        while d.osc.digital.len() < 3 {
+            let mut c = d.osc.digital[0].clone();
+            c.id = format!("D{}", d.osc.digital.len() + 1);
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        d.selection = [ChanKey::Analog(0)].into();
+        let id = d.add_axis("Axis", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+        d.selection.clear();
+        h.idle(2);
+        (h, ChanKey::Axis(id))
+    }
+
+    /// An added time axis (#357) dragged by its header: to the nearest border, also among the discrete rows and from the
+    /// middle of a lane, where a channel would be combined; one step each.
+    #[test]
+    fn an_added_axis_is_dragged_among_the_discrete_rows_too() {
+        let (mut h, x) = with_axis();
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let before = keys(&h);
+        assert_eq!(before[1], x);
+        let at = |h: &Harness, k: ChanKey| keys(h).iter().position(|&r| r == k).unwrap();
+        let drop = |h: &mut Harness, to: ChanKey, low: bool| {
+            let (from, li) = (at(h, x), at(h, to));
+            let row = lane_layout(h.doc())[li].h;
+            let y = border_y(h, li) - row * if low { 0.25 } else { 0.75 };
+            drag_row_to(h, from, Pos2::new(60.0, y));
+            let line = h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::LineSegment { stroke, .. } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT)));
+            assert!(line, "the insertion line");
+            h.frame(vec![event::primary(Pos2::new(60.0, y), false)]);
+            h.frame(vec![]);
+        };
+        drop(&mut h, ChanKey::Digital(1), true);
+        assert_eq!(at(&h, x), at(&h, ChanKey::Digital(1)) + 1);
+        drop(&mut h, ChanKey::Digital(0), false);
+        assert_eq!(at(&h, x) + 1, at(&h, ChanKey::Digital(0)));
+        drop(&mut h, ChanKey::Analog(2), true);
+        assert_eq!(at(&h, x), at(&h, ChanKey::Analog(2)) + 1);
+        assert!(h.doc().chans.iter().all(|c| c.group.is_none()) && h.app.dlg.alerts.is_empty(), "nothing was combined");
+        assert_eq!(h.doc().undo.len(), 3);
+        (0..3).for_each(|_| h.app.undo());
+        assert_eq!(keys(&h), before);
+        // A channel dropped on the axis' middle is not combined with it.
+        let to = Pos2::new(60.0, border_y(&h, 1) - 32.0);
+        drag_row_to(&mut h, 3, to);
+        h.frame(vec![event::primary(to, false)]);
+        h.frame(vec![]);
+        assert_eq!(keys(&h), before);
+        assert!(h.app.dlg.alerts.is_empty() && h.doc().chans.iter().all(|c| c.group.is_none()));
+    }
+
+    /// #627: discrete rows dragged by their names, one and several, up among the analog lanes and above the first, and an
+    /// analog lane down among them and below the last: the insertion line stands at the border the drop goes to, the lanes
+    /// are drawn there, each drag is one step.
+    #[test]
+    fn discrete_rows_are_dragged_among_the_analog_lanes() {
+        let (mut h, x) = with_axis();
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let (own, a, d) = (keys(&h), ChanKey::Analog, ChanKey::Digital);
+        // Dragged; more selected with it; the row dropped on, how far down it; the rows below those dragged.
+        type Case = (ChanKey, &'static [ChanKey], ChanKey, f32, Option<ChanKey>);
+        let cases: [Case; 7] = [
+            (d(1), &[], a(1), 0.3, Some(a(1))),
+            (d(1), &[], a(1), 0.6, Some(a(2))),
+            (d(0), &[ChanKey::Digital(2)], a(0), 0.05, Some(a(0))),
+            (a(0), &[], d(1), 0.4, Some(d(1))),
+            (a(0), &[], d(2), 0.9, None),
+            (a(2), &[ChanKey::Digital(1)], x, 0.2, Some(x)),
+            (x, &[], d(0), 0.7, Some(d(1))),
+        ];
+        for (n, (k, more, on, part, below)) in cases.into_iter().enumerate() {
+            let at = |h: &Harness, k: ChanKey| keys(h).iter().position(|&r| r == k).unwrap();
+            let from = h.row(at(&h, k));
+            let (li, rows) = (at(&h, on), lane_layout(h.doc()));
+            let y = border_y(&h, li) - rows[li].h * (1.0 - part);
+            h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+            let mut what = more.to_vec();
+            what.push(k);
+            h.app.active_doc_mut().unwrap().selection = what.iter().copied().collect();
+            let to = Pos2::new(60.0, y);
+            for s in 1..=60 {
+                h.frame(vec![egui::Event::PointerMoved(from + (to - from) * (s as f32 / 60.0))]);
+            }
+            h.frame(vec![]);
+            let line = h.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT) && points[0].y == points[1].y => Some(points[0].y),
+                _ => None,
+            });
+            let slot = below.map_or(rows.len(), |k| at(&h, k));
+            let want_y = border_y(&h, slot.max(1) - 1) - if slot == 0 { rows[0].h } else { 0.0 };
+            assert!(line.is_some_and(|l| (l - want_y).abs() <= 2.0), "case {n}: the line at {line:?}, the border at {want_y}");
+            h.frame(vec![event::primary(to, false)]);
+            h.frame(vec![]);
+            let mut want: Vec<ChanKey> = own.iter().copied().filter(|r| !what.contains(r)).collect();
+            let i = below.map_or(want.len(), |k| want.iter().position(|&r| r == k).unwrap());
+            want.splice(i..i, own.iter().copied().filter(|r| what.contains(r)));
+            assert_eq!(keys(&h), want, "case {n}");
+            assert!(h.app.dlg.alerts.is_empty() && h.doc().chans.iter().all(|c| c.group.is_none()), "case {n}: nothing combined");
+            // The name is drawn in its new row.
+            let name = crate::chandlg::row_name(h.doc(), k);
+            let row = h.row(at(&h, k));
+            let half = lane_layout(h.doc())[at(&h, k)].h / 2.0;
+            let drawn = h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == name && t.pos.x < 200.0 && (t.pos.y - row.y).abs() <= half));
+            assert!(drawn, "case {n}: «{name}» in its row");
+            assert_eq!(h.doc().undo.len(), 1, "case {n}: one step");
+            h.app.undo();
+            h.app.active_doc_mut().unwrap().redo.clear();
+            h.idle(8);
+            assert_eq!(keys(&h), own, "case {n}: undone");
+        }
+    }
+
+    /// #627: the arrow keys take a horizontal visor over a discrete row and an axis to the next lane it can stand on, down
+    /// and up again; a drag over such a row leaves it on the last lane.
+    #[test]
+    fn a_horizontal_visor_steps_over_discrete_rows() {
+        let (mut h, x) = with_axis();
+        let d = h.app.active_doc_mut().unwrap();
+        // The first lane, a discrete row, the axis, the second lane.
+        assert!(d.move_lanes(&[ChanKey::Digital(1)], 1));
+        h.app.chrome.copy_focus = crate::app::CopyFocus::View;
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert_eq!(rows[..4].iter().map(|r| r.key).collect::<Vec<_>>(), [ChanKey::Analog(0), ChanKey::Digital(1), x, ChanKey::Analog(1)]);
+        // Near the bottom of the first lane.
+        h.held = egui::Modifiers::SHIFT;
+        h.button(Pos2::new(700.0, border_y(&h, 0) - 4.0), egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        let on = |h: &Harness| h.doc().hviz[0].chan;
+        assert_eq!(on(&h), Some(ChanKey::Analog(0)));
+        for (key, to) in [(egui::Key::ArrowDown, ChanKey::Analog(1)), (egui::Key::ArrowUp, ChanKey::Analog(0))] {
+            let mut n = 0;
+            while on(&h) != Some(to) {
+                h.frame(vec![event::key(key)]);
+                h.frame(vec![]);
+                n += 1;
+                assert!(n < 12, "{key:?}: still on {:?}", on(&h));
+            }
+        }
+        // Up to the lane above when that has been scrolled out: it stays.
+        let tall = |h: &mut Harness, y: f32| {
+            h.app.active_doc_mut().unwrap().set_y_analog(y);
+            h.idle(2);
+        };
+        let y_analog = h.doc().y_analog;
+        tall(&mut h, 400.0);
+        let scroll = lane_layout(h.doc())[0].h + 10.0;
+        h.app.active_doc_mut().unwrap().vscroll = -scroll;
+        h.idle(2);
+        assert_eq!(h.doc().vscroll, -scroll, "the lanes are taller than the view");
+        h.held = egui::Modifiers::SHIFT;
+        let at = Pos2::new(640.0, border_y(&h, 2) - scroll + 5.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)));
+        for _ in 0..12 {
+            h.frame(vec![event::key(egui::Key::ArrowUp)]);
+            h.frame(vec![]);
+        }
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)), "no lane out of the view");
+        h.app.active_doc_mut().unwrap().vscroll = 0.0;
+        tall(&mut h, y_analog);
+        // Dragged down over the discrete row: it stays on the lane above.
+        let hv = |h: &Harness| h.doc().hviz[0].value;
+        let (from, before) = (Pos2::new(700.0, border_y(&h, 0) - 20.0), hv(&h));
+        h.held = egui::Modifiers::SHIFT;
+        h.button(from, egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        assert_ne!(hv(&h), before);
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        for dy in [10.0, 25.0, 40.0] {
+            h.frame(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, dy))]);
+            h.frame(vec![]);
+            assert_eq!(on(&h), Some(ChanKey::Analog(0)), "{dy} px down");
+        }
+        h.frame(vec![event::primary(from + Vec2::new(0.0, 40.0), false)]);
+    }
+
+    /// #627: with discrete rows among the lanes an area is drawn over all the rows it spans, and spans them still when others
+    /// come between; the rectangle zoom and a level line work on a lane below a discrete row and not on that; one height
+    /// for the selected lanes leaves the discrete rows theirs; the row pressed is the row under the pointer.
+    #[test]
+    fn the_tools_work_on_the_rows_of_a_mixed_view() {
+        let (mut h, _) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.path = None;
+        doc.axes.clear();
+        // A0 D1 A1 D0 A2 ...
+        assert!(doc.move_lanes(&[d(1)], 1) && doc.move_lanes(&[d(0)], 3));
+        h.idle(2);
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(1), d(0), a(2)]);
+        for (li, k) in keys(&h).into_iter().enumerate().take(6) {
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().selection, [k].into(), "row {li}");
+        }
+        h.app.active_doc_mut().unwrap().selection.clear();
+        // An area from the first discrete row to the second.
+        h.app.active_doc_mut().unwrap().comment_mode = 3;
+        let y = |h: &Harness, li: usize| h.row(li).y;
+        let (from, to) = (Pos2::new(700.0, y(&h, 1)), Pos2::new(800.0, y(&h, 3)));
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(to)]);
+        h.frame(vec![event::primary(to, false)]);
+        h.idle(2);
+        let area = |h: &Harness| h.doc().comments.iter().find_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None });
+        assert_eq!(area(&h), Some((d(1), d(0))));
+        let rect = |h: &Harness| h.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Rect(r) if r.fill == crate::theme::alpha(255, 0, 0, 64) => Some((r.rect.top(), r.rect.bottom())), _ => None }).expect("the area");
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 3)));
+        assert!(h.app.active_doc_mut().unwrap().move_lanes(&[a(4)], 2));
+        h.idle(2);
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(4), a(1), d(0)]);
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 4)), "with a row more between");
+        h.app.active_doc_mut().unwrap().comments.clear();
+        // A level line: on the lane, not on the discrete row.
+        for (li, n) in [(1, 0), (3, 1)] {
+            h.app.active_doc_mut().unwrap().comment_mode = 2;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().comments.len(), n, "row {li}");
+        }
+        let d2 = h.app.active_doc_mut().unwrap();
+        d2.comments.clear();
+        d2.comment_mode = 0;
+        // The rectangle zoom, the same.
+        for (li, on) in [(1, false), (3, true)] {
+            h.app.drags.rect_zoom = RectZoom::Armed;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+            assert_eq!(matches!(h.app.drags.rect_zoom, RectZoom::Dragging { chan: 1, .. }), on, "row {li}");
+            h.frame(vec![event::primary(at, false)]);
+            h.idle(2);
+        }
+        // One height for the selected.
+        let heights = |h: &Harness| lane_layout(h.doc()).iter().map(|r| (r.key, r.h)).collect::<Vec<_>>();
+        let was = heights(&h);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.selection = [a(0), d(1), a(1)].into();
+        doc.set_lane_heights(&doc.resize_targets(&[a(1)]), 200.0);
+        for ((k, now), (_, h0)) in heights(&h).into_iter().zip(was) {
+            assert_eq!(now, if [a(0), a(1)].contains(&k) { 200.0 } else { h0 }, "{k:?}");
+        }
+    }
+
+    /// #627, #630: the line under a row of a mixed view is grey between two discrete neighbours only, wherever they stand.
+    #[test]
+    fn the_grey_line_of_a_mixed_view_is_between_two_discrete_rows_only() {
+        let (mut h, x) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        // Two discrete rows below the first lane, one between an axis and a lane below them.
+        assert!(doc.move_lanes(&[d(0), d(2)], 1) && doc.move_lanes(&[d(1)], 4));
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert_eq!(rows[..6].iter().map(|r| r.key).collect::<Vec<_>>(), [a(0), d(0), d(2), x, d(1), a(1)]);
+        let grey: Vec<usize> = (0..rows.len() - 1)
+            .filter(|&li| {
+                let y = border_y(&h, li) - 0.5;
+                let line = h.shapes.iter().rev().find_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke } if points[0].y == points[1].y && (points[0].y - y).abs() < 0.6 && points[1].x - points[0].x > 1000.0 => Some(stroke.color.clone()),
+                    _ => None,
+                });
+                let line = line.unwrap_or_else(|| panic!("no line under row {li}"));
+                assert!([crate::theme::DISCRETE_LINE, crate::theme::LANE_BORDER].map(eframe::epaint::ColorMode::Solid).contains(&line), "row {li}");
+                line == eframe::epaint::ColorMode::Solid(crate::theme::DISCRETE_LINE)
+            })
+            .collect();
+        assert_eq!(grey, [1], "under the first of the two neighbours only");
+    }
+
+    /// #627: a discrete channel dragged with an analog one onto a diagram: the diagram takes the analog one; of discrete
+    /// ones alone it takes none.
+    #[test]
+    fn a_diagram_takes_the_analog_channels_of_a_mixed_drag() {
+        let drag = ChanDrag::of(vec![ChanKey::Digital(0), ChanKey::Analog(1), ChanKey::Axis(3)], 7);
+        assert!(drag.has_channels() && drag.keys() == [ChanKey::Analog(1)]);
+        assert_eq!(drag.row_keys(), [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Axis(3)]);
+        let drag = ChanDrag::of(vec![ChanKey::Digital(0)], 7);
+        assert!(!drag.has_channels() && drag.keys().is_empty());
+    }
+
+    /// A right click on an added time axis, in the panel or in the plot, selects it and opens its menu; no visor moves.
+    #[test]
+    fn a_right_click_on_an_added_axis_opens_its_menu_and_moves_no_visor() {
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let y = border_y(&h, 1) - 30.0;
+        for px in [60.0, 700.0] {
+            h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(1)].into();
+            h.button(Pos2::new(px, y), egui::PointerButton::Secondary);
+            assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Axis(id)), "at {px}");
+            assert_eq!(h.doc().selection, [x].into());
+            assert_eq!((h.doc().v_shown, h.doc().aux_cursor), ([false; 3], 0));
+            h.frame(vec![event::key(egui::Key::Escape)]);
+            h.idle(2);
+            assert!(h.app.lane_menu.is_none());
+        }
+        // The next lane's plot takes the press as before; so does the left button over the axis.
+        h.button(Pos2::new(700.0, border_y(&h, 2) - 30.0), egui::PointerButton::Secondary);
+        assert!(h.app.lane_menu.is_none() && h.doc().v_shown == [false, true, false]);
+        h.button(Pos2::new(600.0, y), egui::PointerButton::Primary);
+        assert_eq!(h.doc().v_shown, [true, true, false]);
+    }
+
+    /// The «0» of an axis that counts from a visor stands beside the visor's line, which would go through it: to the right,
+    /// at the plot's right edge to the left. While the visor is not shown it is centred on its tick, as every value.
+    #[test]
+    fn the_zero_of_a_visors_axis_stands_beside_the_visors_line() {
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let zero = format!("0 {}", tr("unit-ms"));
+        let client = h.app.geo.view_rects.unwrap().1;
+        for v in 0..3 {
+            let d = h.app.active_doc_mut().unwrap();
+            (d.xscale, d.first, d.v_shown) = (Some(0.25), 0, [false; 3]);
+            // Apart: visor 2 on visor 1's place takes visor 3's pen.
+            (d.main_cursor, d.aux_cursor, d.v3_cursor) = (0, 0, 0);
+            d.v_shown[v] = true;
+            d.set_axis_zero(id, crate::timeaxis::AxisZero::Visor(v));
+            // In the middle, and ten points from the right edge.
+            let left = client.left() + h.app.geo.view_left;
+            let last = ((client.right() - 10.0 - left) / 6.25) as usize;
+            for (k, right) in [(40, true), (last, false)] {
+                let d = h.app.active_doc_mut().unwrap();
+                *[&mut d.main_cursor, &mut d.aux_cursor, &mut d.v3_cursor][v] = k;
+                h.idle(2);
+                let line = h.shapes.iter().find_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::VISOR[v]) && points[0].x == points[1].x => Some(points[0].x),
+                    _ => None,
+                });
+                let line = line.expect("the visor's line");
+                let row = border_y(&h, 1) - 64.0..border_y(&h, 1);
+                let label = |h: &Harness| h.shapes.iter().find_map(|c| if let egui::Shape::Text(t) = &c.shape { (t.galley.text() == zero && row.contains(&t.pos.y)).then(|| t.galley.rect.translate(t.pos.to_vec2())) } else { None }).expect("the zero's label");
+                let r = label(&h);
+                let gap = if right { r.left() - line } else { line - r.right() };
+                assert!((1.0..8.0).contains(&gap), "visor {v} at {k}: the line at {line}, the label {r:?}");
+                assert!(r.right() <= client.right());
+                if right {
+                    h.app.active_doc_mut().unwrap().toggle_vizir(v, 1000.0, 100.0);
+                    h.idle(2);
+                    assert!((label(&h).center().x - line).abs() <= 1.0);
+                    h.app.active_doc_mut().unwrap().toggle_vizir(v, 1000.0, 100.0);
+                }
+            }
+        }
+    }
+
+    /// The menu's commands, each one undo step; the unit and the zero it has already are none.
+    #[test]
+    fn the_added_axis_menu_sets_its_unit_and_zero_and_renames_hides_and_deletes_it() {
+        use crate::timeaxis::AxisZero;
+        let (mut h, x) = with_axis();
+        let Lane::Axis(id) = x else { unreachable!() };
+        let run = |h: &mut Harness, c: AxisCmd| h.app.run_menu_cmd(0, MenuCmd::Axis(id, c));
+        run(&mut h, AxisCmd::Unit(TimeUnit::Milli));
+        run(&mut h, AxisCmd::Zero(AxisZero::Start));
+        assert!(h.doc().undo.is_empty());
+        run(&mut h, AxisCmd::Unit(TimeUnit::Sec));
+        run(&mut h, AxisCmd::Zero(AxisZero::Visor(2)));
+        let a = h.doc().axis(id).unwrap();
+        assert_eq!((a.unit, a.zero), (TimeUnit::Sec, AxisZero::Visor(2)));
+        run(&mut h, AxisCmd::Rename);
+        let mut st = h.app.dlg.axis_name.take().expect("the dialog");
+        assert_eq!((st.id, st.text.as_str()), (id, "Axis"));
+        // A blank name is refused; Enter then renames.
+        for (text, open) in [("  ", true), (" Second ", false)] {
+            st.text = text.into();
+            h.app.dlg.axis_name = Some(st.clone());
+            let (ctx, raw) = (h.ctx.clone(), egui::RawInput { events: vec![event::key(egui::Key::Enter)], ..Default::default() });
+            let _ = ctx.run(raw, |ctx| h.app.axis_name_window(ctx));
+            assert_eq!(h.app.dlg.axis_name.is_some(), open, "{text:?}");
+        }
+        assert_eq!(h.doc().axis(id).unwrap().name, "Second");
+        run(&mut h, AxisCmd::Hide);
+        assert!(!lane_layout(h.doc()).iter().any(|r| r.key == x));
+        run(&mut h, AxisCmd::Delete);
+        assert!(h.doc().axes.is_empty());
+        assert_eq!(h.doc().undo.len(), 5);
+        // The menu of an axis that has gone closes.
+        let doc = h.doc().serial;
+        h.app.lane_menu = Some(LaneMenu { serial: 99, doc, pos: Pos2::new(300.0, 300.0), kind: LaneMenuKind::Axis(id) });
+        h.idle(1);
+        assert!(h.app.lane_menu.is_none());
+    }
+
+    /// No comment, level line or horizontal visor stands on an added time axis.
+    #[test]
+    fn an_added_axis_takes_no_comment_level_or_horizontal_visor() {
+        let (mut h, _) = with_axis();
+        h.app.active_doc_mut().unwrap().path = None;
+        let y = border_y(&h, 1) - 30.0;
+        for mode in [2, 3] {
+            h.app.active_doc_mut().unwrap().comment_mode = mode;
+            h.button(Pos2::new(700.0, y), egui::PointerButton::Primary);
+            assert!(h.doc().comments.is_empty(), "tool {mode}");
+        }
+        // An area drawn from the next lane over the axis stays on the channels.
+        h.app.active_doc_mut().unwrap().comment_mode = 3;
+        let from = Pos2::new(700.0, border_y(&h, 2) - 30.0);
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(Pos2::new(800.0, y))]);
+        h.frame(vec![event::primary(Pos2::new(800.0, y), false)]);
+        h.idle(1);
+        let areas: Vec<_> = h.doc().comments.iter().filter_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None }).collect();
+        assert_eq!(areas, [(ChanKey::Analog(1), ChanKey::Analog(1))]);
+        h.app.active_doc_mut().unwrap().comment_mode = 0;
+        h.held = egui::Modifiers::SHIFT;
+        h.button(Pos2::new(900.0, y), egui::PointerButton::Primary);
+        assert!(h.doc().hviz.iter().all(|v| !v.shown && v.chan.is_none()));
     }
 
     #[test]

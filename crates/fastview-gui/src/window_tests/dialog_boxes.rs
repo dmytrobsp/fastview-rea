@@ -8,7 +8,6 @@ type OpenDialog = fn(&mut App, &std::path::Path);
 
 /// A way to open each of the program's dialogs on the demo record, by name.
 fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
-    use crate::diagram::DiagCmd;
     use app::Command as C;
     let dialogs: Vec<(&str, OpenDialog)> = vec![
         ("diagram comment", |a, _| a.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() })),
@@ -19,6 +18,12 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
             a.dlg.names_offers.push_back(crate::recdlg::NamesOffer { doc, choice: fvb_core::comtrade::Encoding::Cp1251, rows: vec![(fvb_core::comtrade::Encoding::Cp1251, "cp1251", "Ua".into())] });
         }),
         ("ratios", |a, _| a.dispatch(C::Coefficients)),
+        ("display limits", |a, _| {
+            let d = a.active_doc_mut().unwrap();
+            d.selection = (0..d.chans.len()).map(app::ChanKey::Analog).collect();
+            a.dlg.limits = crate::limits_dlg::LimitsDlg::of(&a.docs[0]);
+            assert!(a.dlg.limits.is_some());
+        }),
         ("settings", |a, _| a.dispatch(C::Settings)),
         ("record parameters", |a, _| a.dispatch(C::FileParams)),
         ("channel map", |a, _| a.dispatch(C::ChannelMap)),
@@ -35,8 +40,16 @@ fn every_dialog() -> Vec<(&'static str, OpenDialog)> {
         }),
         ("add formula", |a, _| a.open_formula_dlg()),
         ("windows", |a, _| a.open_windows_dialog()),
+        ("large record", |a, _| {
+            let size = fvb_core::comtrade::RecordSize { samples: 3_000_000, analog: 96, digital: 64 };
+            a.large.asking.push_back((std::path::PathBuf::from("a-long-enough-record-name.cfg"), size));
+        }),
+        ("delete channels", |a, _| {
+            a.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            a.ask_delete(0, &[app::ChanKey::Analog(0)]);
+            assert!(a.dlg.delete.is_some());
+        }),
         ("colour", |a, _| a.slots.color_dialog = Some(egui::Color32::from_rgb(10, 20, 30))),
-        ("frequency settings", |a, _| a.diag_cmd(PaneId::FREQUENCY, DiagCmd::FreqSettings, Pos2::ZERO)),
         ("pair", |a, _| {
             let names: Vec<String> = a.docs[0].osc.analog.iter().map(|c| c.id.clone()).collect();
             a.diag.pair_dlg = Some(crate::diagram_ui::PairDialog { pane: PaneId::DIFFERENTIAL, diff: true, pairs: Vec::new(), a: Some(names[0].clone()), b: Some(names[1].clone()), sel: None, list_focus: false });
@@ -98,23 +111,24 @@ fn the_every_dialog_finder_scans_a_folder_of_the_tests_own() {
 }
 
 /// #460: in every dialog whose client scrolls at 165 % on a 728 px and a 560 px work area (the record parameters,
-/// the program settings, the ratios, quick analysis, the frequency settings, the pair dialog, the two comment
+/// the program settings, the ratios, quick analysis, the pair dialog, the two comment
 /// texts; save as PDF first scrolls on 400 px and is taken there too), Tab and Shift+Tab give the focus to the stop they move to, which keeps it, and bring it into the
 /// dialog's view: round the ring both ways (forward after the client is wheeled to its end), in every pass after
 /// the key the focus is that stop's, and once the scroll has landed the stop lies inside the dialog below its
-/// caption (a stop taller than the view, from its top). Stops below and above the view are reached. (The finder and the add-formula dialog are left out: their
-/// folder / function tree keeps a focus of its own, which egui's focus does not hold.)
+/// caption (a stop taller than the view, from its top). Stops below and above the view are reached, the finder's folder
+/// tree and the add-formula dialog's function tree among them (#472).
 #[test]
 fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
     dpi::set(158);
     let tab = |shift: bool| vec![event::key_mod(egui::Key::Tab, if shift { egui::Modifiers::SHIFT } else { egui::Modifiers::NONE })];
     let (mut below, mut above) = (0, 0);
     let mut scrolled: Vec<String> = Vec::new();
+    let mut trees = std::collections::HashSet::new();
     let finder = tempfile::tempdir().unwrap();
     for h in [728.0f32, 560.0, 400.0] {
         for (name, open) in every_dialog() {
             // 400 px only for the dialog that first scrolls there (save as PDF), to keep the test short.
-            if matches!(name, "finder" | "add formula") || (h < 500.0 && name != "save as PDF") {
+            if h < 500.0 && name != "save as PDF" {
                 continue;
             }
             let name = format!("{name} at {h} px");
@@ -159,6 +173,9 @@ fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
                             target = ctx.data(|d| d.get_temp::<(egui::Id, u64)>(egui::Id::new("fv_tabbed_to"))).filter(|t| t.1 + 1 == pass).map(|t| t.0);
                         }
                         let to = target.unwrap_or_else(|| panic!("{at}: Tab moved to no stop"));
+                        if k == 3 && ["finder_tree", "af_tree"].iter().any(|t| to == egui::Id::new(t)) {
+                            trees.insert(to);
+                        }
                         assert_eq!(ctx.memory(|m| m.focused()), Some(to), "{at}: the stop Tab moved to has the focus");
                         let r = ctx.read_response(to).map(|r| r.rect).unwrap_or_else(|| panic!("{at}: the stop is not drawn"));
                         let w = win().unwrap().expand(0.5);
@@ -175,7 +192,8 @@ fn tab_keeps_the_focus_and_brings_it_into_a_scrolled_dialogs_view() {
             }
         }
     }
-    for want in ["record parameters", "settings", "quick analysis", "frequency settings", "pair"] {
+    assert_eq!(trees.len(), 2, "both trees were Tabbed into a scrolled view: {scrolled:?}");
+    for want in ["record parameters", "settings", "quick analysis", "pair", "finder", "add formula"] {
         assert!(scrolled.contains(&format!("{want} at 560 px")), "{want} scrolls at 560 px and was Tabbed: {scrolled:?}");
     }
     assert!(scrolled.contains(&"save as PDF at 400 px".to_string()), "save as PDF scrolls at 400 px and was Tabbed: {scrolled:?}");
@@ -226,7 +244,7 @@ fn there_is_no_help_ui() {
         .collect();
     assert!(app.page_setup_is_up(), "Page Setup is up");
     assert!(texts.iter().any(|t| *t == crate::i18n::tr("btn-cancel")), "its buttons are drawn: {texts:?}");
-    assert!(!texts.iter().any(|t| t.contains("Справка")), "no «Справка»: {texts:?}");
+    assert!(!texts.iter().any(|t| t.contains("Довідка")), "no «Довідка»: {texts:?}");
 }
 
 /// A dialog taller than the work area hangs from its top
@@ -303,31 +321,41 @@ fn the_view_ignores_input_beside_any_dialog() {
 }
 
 /// Tab into a dialog's edit selects its text, so typing replaces it
-/// (Tab into «Кількість гармонік», «0» → 0, not «100»).
+/// (Tab into the formula window's name, «0» → 0, not «abc0»).
 #[test]
 fn tab_into_an_edit_selects_its_text() {
     let mut w = Win::new();
-    w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
+    w.app.open_formula_dlg();
+    w.app.slots.formula_dlg.as_mut().unwrap().name = "abc".into();
     w.idle(3);
-    w.key(egui::Key::Tab);
-    w.idle(1);
+    let name = egui::Id::new("af_name");
+    for _ in 0..20 {
+        w.key(egui::Key::Tab);
+        w.idle(1);
+        if w.ctx.memory(|m| m.has_focus(name)) {
+            break;
+        }
+    }
+    assert!(w.ctx.memory(|m| m.has_focus(name)), "Tab reached the name");
     w.run(vec![egui::Event::Text("0".into())]);
     w.idle(1);
-    assert_eq!(w.app.diag.freq_dlg.as_ref().map(|d| d.harmonics.as_str()), Some("0"));
+    assert_eq!(w.app.slots.formula_dlg.as_ref().map(|d| d.name.as_str()), Some("0"));
 }
 
 /// A popup item chosen with Enter opens its dialog, which does not take
-/// that Enter as its own OK (the frequency menu's «Налаштування»).
+/// that Enter as its own button (the circle's «Канали», «Створити пару…»).
 #[test]
 fn a_menu_enter_does_not_reach_the_dialog_it_opens() {
     let mut w = Win::new();
-    w.app.open_diag_menu(crate::app::PaneId::FREQUENCY, diagram_ui::MenuKind::Full, Pos2::new(300.0, 700.0));
-    w.idle(1);
-    w.key(egui::Key::ArrowDown);
+    w.app.dispatch(app::Command::ActivatePane(crate::app::PaneId::CIRCLE));
+    w.idle(2);
+    let at = w.app.insts[crate::app::PaneId::CIRCLE].toolbar.expect("the circle").left_top() + Vec2::new(30.0, 20.0);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert!(w.app.diag.menu.is_some(), "the list open");
     w.key(egui::Key::ArrowDown);
     w.key(egui::Key::Enter);
     w.idle(2);
-    assert!(w.app.diag.freq_dlg.is_some(), "the dialog stays open");
+    assert!(w.app.diag.pair_dlg.is_some(), "the dialog stays open");
 }
 
 /// Opening «Швидкий аналіз» and leaving it with Esc does not mark
@@ -361,6 +389,24 @@ fn no_shortcuts_under_a_message_box() {
     assert!(!w.app.dlg.alerts.is_empty(), "the box is still up");
 }
 
+/// A message box that comes up over an open list of a diagram's toolbar closes the list, and the keys are the box's.
+#[test]
+fn a_message_box_closes_a_diagrams_list() {
+    let mut w = Win::new();
+    w.app.dispatch(app::Command::ActivatePane(PaneId::VECTOR));
+    w.idle(2);
+    let bar = w.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar drawn");
+    let at = bar.left_top() + Vec2::new(24.0, 20.0);
+    w.press(egui::PointerButton::Primary, at, at);
+    assert!(w.app.diag.menu.is_some(), "«Канали» open");
+    w.app.dlg.push_alert("Повідомлення.");
+    w.idle(2);
+    assert!(w.app.diag.menu.is_none() && !w.app.dlg.alerts.is_empty(), "the list closes");
+    w.key(egui::Key::Enter);
+    w.idle(1);
+    assert!(w.app.dlg.alerts.is_empty(), "Enter is the box's");
+}
+
 /// Enter in an open drop-down picks its highlighted item and the
 /// dialog stays (the quick-analysis sheet's arm combos; Enter used to run
 /// the dialog's default button).
@@ -391,15 +437,18 @@ fn enter_in_an_open_drop_down_picks_and_keeps_the_dialog() {
 #[test]
 fn dialogs_take_enter_and_escape() {
     let mut w = Win::new();
-    w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
-    w.app.diag.freq_dlg.as_mut().unwrap().periods = "0".into();
+    w.app.dispatch(app::Command::FileParams);
+    w.idle(3);
+    w.app.dlg.file_params.as_mut().unwrap().rate_text = "x".into();
     w.key(egui::Key::Enter);
-    assert!(w.app.diag.freq_dlg.is_some() && w.app.dlg.alerts.len() == 1, "OK refused with a message");
+    assert!(w.app.dlg.file_params.is_some() && w.app.dlg.alerts.len() == 1, "the button refused with a message");
     w.key(egui::Key::Enter);
-    assert!(w.app.dlg.alerts.is_empty() && w.app.diag.freq_dlg.is_some(), "the box closes, the dialog stays");
+    w.idle(1);
+    assert!(w.app.dlg.alerts.is_empty() && w.app.dlg.file_params.is_some(), "the box closes, the dialog stays");
     assert!(w.ctx.memory(|m| m.focused()).is_some(), "the refused field has the focus (CDataExchange::Fail)");
     w.key(egui::Key::Escape);
-    assert!(w.app.diag.freq_dlg.is_none() && w.app.dlg.alerts.is_empty(), "Esc cancels");
+    w.idle(1);
+    assert!(!w.app.slots.show_file_params && w.app.dlg.alerts.is_empty(), "Esc cancels");
 }
 
 /// A load in flight with the progress dialog up is modal: the frame takes no input while it is
@@ -539,8 +588,8 @@ fn a_floating_pane_takes_no_input_while_a_dialog_is_up() {
     use docking::Place;
     use egui::PointerButton::Primary;
     let mut w = Win::new();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector pane").1;
-    let at = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
+    let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the vector pane");
+    let at = Pos2::new(docked.left() + 60.0, docked.top() + 10.0);
     let ev = |at, pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(at, true), ev(at, false)]);

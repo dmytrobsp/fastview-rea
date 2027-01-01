@@ -126,7 +126,21 @@ fn the_file_button_opens_the_menu_from_any_point() {
     }
 }
 
-/// The «Файл» menu is the application menu's panel, 490 px wide, not the
+/// «Зберегти» and «Зберегти як…» say what each writes in a tooltip; the other items have none (#574).
+#[test]
+fn the_two_saves_have_tooltips_in_the_menu() {
+    let mut w = Win::new();
+    w.press(egui::PointerButton::Primary, Pos2::new(62.0, 116.0), Pos2::new(62.0, 116.0));
+    let tip_over = |w: &mut Win, y: f32| {
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(120.0, y))]);
+        w.idle(16);
+        crate::tips::visible_anchor(&w.ctx).is_some_and(|r| r.y_range().contains(y))
+    };
+    // The rows from the menu's top: Open, Save, Save as, Explorer.
+    assert_eq!([176.0, 220.0, 264.0, 312.0].map(|y| tip_over(&mut w, y)), [false, true, true, false]);
+}
+
+/// The «Файл» menu is the application menu's panel, 552 px wide, not the
 /// window's width; hovering «Друк» puts its sub-items in the right
 /// column.
 #[test]
@@ -140,7 +154,7 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         ids.iter().filter(|l| l.order == egui::Order::Foreground).filter_map(|l| m.area_rect(l.id)).max_by(|a, b| a.area().total_cmp(&b.area()))
     });
     let menu = menu.expect("the menu is open");
-    assert!((489.0..=494.0).contains(&menu.width()), "{menu:?}");
+    assert!((551.0..=556.0).contains(&menu.width()), "{menu:?}");
     let sub = |w: &Win| w.ctx.data(|d| d.get_temp::<(Option<AppSub>, u64)>(app_sub_id())).and_then(|s| s.0);
     assert_eq!(sub(&w), None);
     let print = (0..(menu.height() as i32 / 4))
@@ -152,8 +166,8 @@ fn app_menu_is_two_columns_and_shows_print_items_on_the_right() {
         })
         .expect("a «Друк» item");
     // Across to the first sub-item, «Параметри сторінки» (under the 6 px top margin and the column's 30 px header).
-    let target = Pos2::new(menu.left() + 300.0, menu.top() + 6.0 + 30.0 + 15.0);
-    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 230.0, print.y))]);
+    let target = Pos2::new(menu.left() + 340.0, menu.top() + 6.0 + 30.0 + 15.0);
+    w.run(vec![egui::Event::PointerMoved(Pos2::new(menu.left() + 275.0, print.y))]);
     // Windows' page setup is a system dialog: held up by the test gate, so the frames cannot see it ended.
     #[cfg(windows)]
     let _gate = crate::sysdlg::testing::gate();
@@ -220,7 +234,7 @@ fn shortcuts_as_egui_winit_sends_them() {
 fn the_pane_menu_floats_and_docks() {
     use docking::Place;
     let mut w = Win::new();
-    let f = w.app.geo.pane_canvas.iter().find(|(q, _)| *q == app::PaneId::FREQUENCY).map(|(_, r)| *r).expect("the frequency diagram drawn");
+    let f = w.under_caption(PaneId::FREQUENCY);
     w.press(egui::PointerButton::Secondary, Pos2::new(f.left() + 80.0, f.top() - 10.0), Pos2::new(f.left() + 80.0, f.top() - 10.0));
     assert!(w.app.dock.pane_menu.is_some(), "the pane menu opens");
     w.key(egui::Key::ArrowDown);
@@ -238,21 +252,6 @@ fn the_pane_menu_floats_and_docks() {
     w.key(egui::Key::Enter);
     w.idle(2);
     assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Docked, "«Закріплене»");
-}
-
-/// A property grid leaves the right-click to its pane: the pane's menu
-/// opens there («Плаваюче / Закріплене / …» over «Тип блоку»).
-#[test]
-fn a_right_click_on_the_property_grid_opens_its_panes_menu() {
-    let mut w = Win::new();
-    w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
-    w.idle(2);
-    let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
-    let at = Pos2::new(grid.left() + 40.0, grid.bottom() - 20.0);
-    w.press(egui::PointerButton::Secondary, at, at);
-    let (_, pane, _, menu) = w.app.dock.pane_menu.expect("the pane menu opens");
-    assert_eq!(pane, app::PaneId::CIRCLE);
-    assert_eq!(menu.pos, at, "at the pointer");
 }
 
 /// #44 at the lane menu's call site: near the screen's foot the menu's bottom edge lies at the point.
@@ -314,6 +313,7 @@ fn copy_pictures_the_view_or_the_focused_diagram() {
     w.app.dispatch(app::Command::Copy);
     assert!(w.app.clip.get().is_some());
     // The circle diagram's property grid: the document, no picture.
+    w.app.diag.chars_shown = true;
     w.app.dispatch(app::Command::ActivatePane(app::PaneId::CIRCLE));
     w.idle(2);
     let grid = w.app.geo.pane_grid.first().map(|g| g.1).expect("the circle pane's grid");
@@ -323,7 +323,7 @@ fn copy_pictures_the_view_or_the_focused_diagram() {
     w.app.dispatch(app::Command::Copy);
     assert_eq!(w.app.clip.picture(), None, "no picture with the grid focused");
     assert!(w.app.clip.get().is_some_and(|t| t.contains("<channels")), "the document alone");
-    // A press in the diagram below the grid gives the pane the focus.
+    // A press in the diagram beside the grid gives the pane the focus.
     let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::CIRCLE).expect("the circle canvas").1;
     w.press(Primary, canvas.center(), canvas.center());
     assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Diagram(app::PaneId::CIRCLE));

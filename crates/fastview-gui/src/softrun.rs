@@ -152,55 +152,25 @@ impl Soft {
         if self.viewport.decorations == Some(false) {
             crate::winframe::inset_screen(&mut raw, self.ctx.zoom_factor());
         }
-        // A close request (WM_CLOSE: Alt+F4, the taskbar) closes the window
-        // unless the app cancels it this frame, as eframe does.
-        let mut closing = self.info.events.iter().any(|e| matches!(e, egui::ViewportEvent::Close));
-        self.info.events.clear();
-        // Quick key presses each in a pass of their own; the last pass's
-        // picture is shown, every pass's textures kept.
-        let mut textures = egui::TexturesDelta::default();
-        let mut last = None;
-        for mut raw in crate::one_press_per_pass(raw) {
-            crate::dialogs::take_dialog_tabs(&self.ctx, &mut raw);
-            let app = &mut self.app;
-            crate::printq::set_app(app);
-            // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
-            let in_frame = crate::printq::frame_guard();
-            let mut out = self.ctx.run(raw, |ctx| {
-                app.frame_ui(ctx);
-                app.splash(ctx);
-            });
-            drop(in_frame);
-            if tracing() {
-                let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.repaint_delay);
-                trace(&format!("pass: repaint in {delay:?} causes {:?}", self.ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>()));
-            }
+        crate::printq::set_app(&mut self.app);
+        let (ctx, wake) = (&self.ctx, &mut self.wake);
+        let done = run_passes(&mut self.app, ctx, &mut self.info, raw, |info, out| {
             state.handle_platform_output(window, std::mem::take(&mut out.platform_output));
-            textures.append(std::mem::take(&mut out.textures_delta));
             if let Some(vp) = out.viewport_output.get(&egui::ViewportId::ROOT) {
                 let mut actions = egui::ahash::HashSet::default();
-                egui_winit::process_viewport_commands(&self.ctx, &mut self.info, vp.commands.iter().cloned(), window, &mut actions);
-                if vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::Close)) {
-                    event_loop.exit();
-                    return;
-                }
-                if vp.commands.iter().any(|c| matches!(c, egui::ViewportCommand::CancelClose)) {
-                    closing = false;
-                }
-                self.wake = if vp.repaint_delay.is_zero() {
+                egui_winit::process_viewport_commands(ctx, info, vp.commands.iter().cloned(), window, &mut actions);
+                *wake = if vp.repaint_delay.is_zero() {
                     window.request_redraw();
                     None
                 } else {
                     Instant::now().checked_add(vp.repaint_delay)
                 };
             }
-            last = Some(out);
-        }
-        if closing {
+        });
+        let Some((out, textures)) = done else {
             event_loop.exit();
             return;
-        }
-        let Some(out) = last else { return };
+        };
         let size = window.inner_size();
         let t0 = Instant::now();
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
@@ -208,6 +178,39 @@ impl Soft {
         blit(window, &canvas);
         trace(&format!("frame {}×{} in {:?}; dragged {:?}, down {}, top {:?}", size.width, size.height, t0.elapsed(), self.ctx.dragged_id(), self.ctx.input(|i| i.pointer.any_down()), self.ctx.pointer_latest_pos().and_then(|p| self.ctx.layer_id_at(p))));
     }
+}
+
+/// The passes of one frame over `raw`, quick key presses each in a pass of their own, each pass's output given to `shown`
+/// with the window's `info`. Gives the last pass's output, whose picture is shown, and every pass's textures; `None` when
+/// the program ends.
+///
+/// It ends as with eframe: with a frame that has a close request which no pass answers with `CancelClose`. WM_CLOSE
+/// (Alt+F4, the taskbar) is such a request, and so is the program's own `ViewportCommand::Close` (✕ in our caption, the
+/// last answer to the questions about unsaved work): egui-winit notes it in `info`, and the next frame has it (#611).
+fn run_passes(app: &mut App, ctx: &egui::Context, info: &mut egui::ViewportInfo, raw: egui::RawInput, mut shown: impl FnMut(&mut egui::ViewportInfo, &mut egui::FullOutput)) -> Option<(egui::FullOutput, egui::TexturesDelta)> {
+    let mut closing = raw.viewport().close_requested();
+    info.events.clear();
+    let mut textures = egui::TexturesDelta::default();
+    let mut last = None;
+    for mut raw in crate::one_press_per_pass(raw) {
+        crate::dialogs::take_dialog_tabs(ctx, &mut raw);
+        // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
+        let in_frame = crate::printq::frame_guard();
+        let mut out = ctx.run(raw, |ctx| {
+            app.frame_ui(ctx);
+            app.splash(ctx);
+        });
+        drop(in_frame);
+        if tracing() {
+            let delay = out.viewport_output.get(&egui::ViewportId::ROOT).map(|v| v.repaint_delay);
+            trace(&format!("pass: repaint in {delay:?} causes {:?}", ctx.repaint_causes().iter().map(|c| c.to_string()).collect::<Vec<_>>()));
+        }
+        textures.append(std::mem::take(&mut out.textures_delta));
+        closing &= !out.viewport_output.get(&egui::ViewportId::ROOT).is_some_and(|v| v.commands.contains(&egui::ViewportCommand::CancelClose));
+        shown(info, &mut out);
+        last = Some(out);
+    }
+    if closing { None } else { last.map(|out| (out, textures)) }
 }
 
 /// The OS cursor in the window's client coordinates (physical pixels).
@@ -247,5 +250,110 @@ fn blit(window: &Window, c: &crate::raster::Canvas) {
             SetDIBitsToDevice(dc, 0, 0, c.w as u32, c.h as u32, 0, 0, 0, c.h as u32, bgra.as_ptr().cast(), &info, DIB_RGB_COLORS);
             ReleaseDC(hwnd, dc);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::testkit::{demo_app, event, next_input};
+    use egui::{pos2, vec2, Event, Key, Pos2, ViewportCommand, ViewportEvent, ViewportId};
+
+    /// The program as this runner has it, without a window.
+    struct Run {
+        app: App,
+        ctx: egui::Context,
+        info: egui::ViewportInfo,
+        /// The last frame asked for another one at once.
+        again: bool,
+    }
+
+    impl Run {
+        /// The demo record with a change that is not saved, or without one.
+        fn new(changed: bool) -> Run {
+            let mut app = demo_app();
+            app.chrome.own_caption = true;
+            let mut r = Run { app, ctx: egui::Context::default(), info: egui::ViewportInfo::default(), again: false };
+            (0..3).for_each(|_| assert!(r.frame(vec![])));
+            r.app.docs[0].set.modified = changed;
+            // What the frames save is kept: `save_workspace` writes the panes' places here.
+            r.app.persist = true;
+            r.app.store.view.clear();
+            r
+        }
+
+        /// One frame; false when the program ended with it.
+        fn frame(&mut self, events: Vec<Event>) -> bool {
+            let mut raw = next_input(&self.ctx, vec2(1320.0, 860.0), events);
+            raw.viewports.insert(ViewportId::ROOT, self.info.clone());
+            let again = &mut self.again;
+            run_passes(&mut self.app, &self.ctx, &mut self.info, raw, |info, out| {
+                let vp = &out.viewport_output[&ViewportId::ROOT];
+                // As `egui_winit::process_viewport_commands`, which needs a window.
+                info.events.extend(vp.commands.iter().filter(|c| **c == ViewportCommand::Close).map(|_| ViewportEvent::Close));
+                *again = vp.repaint_delay.is_zero();
+            })
+            .is_some()
+        }
+
+        /// A quick click, all in one frame, and the frames it asks for; false when the program ended.
+        fn click(&mut self, at: Pos2) -> bool {
+            self.frame(vec![Event::PointerMoved(at)]) && self.frame(vec![event::primary(at, true), event::primary(at, false)]) && self.settle()
+        }
+
+        fn settle(&mut self) -> bool {
+            for _ in 0..3 {
+                if !self.again {
+                    break;
+                }
+                if !self.frame(vec![]) {
+                    return false;
+                }
+            }
+            true
+        }
+
+        fn workspace_saved(&self) -> bool {
+            self.app.store.view.keys().any(|k| k.starts_with("Workspace/"))
+        }
+    }
+
+    /// ✕ in the caption.
+    const CLOSE: Pos2 = pos2(1310.0, 15.0);
+
+    /// ✕ in our caption asks about unsaved work as WM_CLOSE does; while the question is up another ✕ or WM_CLOSE does
+    /// nothing; «Скасувати» keeps the program open, «Ні» ends it, with the workspace saved.
+    #[test]
+    fn the_captions_close_button_asks_about_unsaved_work() {
+        for by_caption in [true, false] {
+            let close = |r: &mut Run| {
+                if by_caption {
+                    return r.click(CLOSE);
+                }
+                r.info.events.push(ViewportEvent::Close);
+                r.frame(vec![]) && r.settle()
+            };
+            let mut r = Run::new(true);
+            assert!(close(&mut r), "caption {by_caption}: the program ended without the question");
+            assert!(r.app.setfile.prompt.is_some_and(|p| p.exit), "caption {by_caption}: asked");
+            assert!(close(&mut r) && r.app.setfile.prompt.is_some_and(|p| p.exit), "caption {by_caption}: once is enough");
+            // Not the ✕, which the question covers: the program's own command.
+            r.ctx.send_viewport_cmd(ViewportCommand::Close);
+            assert!(r.frame(vec![]) && r.settle() && r.app.setfile.prompt.is_some_and(|p| p.exit), "a command meanwhile");
+            assert!(r.frame(vec![event::key(Key::Escape)]) && r.settle());
+            assert!(r.app.setfile.prompt.is_none() && !r.workspace_saved(), "caption {by_caption}: cancelled");
+            assert!(close(&mut r) && r.app.setfile.prompt.is_some(), "caption {by_caption}: asked again");
+            r.app.answer_save_prompt(&r.ctx.clone(), Some(false));
+            assert!(!(r.frame(vec![]) && r.frame(vec![])), "caption {by_caption}: «Ні» ends the program");
+            assert!(r.workspace_saved(), "caption {by_caption}");
+        }
+    }
+
+    /// With nothing to save ✕ ends the program at once, the workspace saved.
+    #[test]
+    fn the_captions_close_button_ends_a_program_with_nothing_to_save() {
+        let mut r = Run::new(false);
+        assert!(!r.click(CLOSE), "it ended");
+        assert!(r.workspace_saved() && r.app.setfile.prompt.is_none());
     }
 }

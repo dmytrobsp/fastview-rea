@@ -73,7 +73,7 @@ fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
     let client = w.app.geo.view_rects.expect("the view").1;
     let canvas = |w: &Win, p: PaneId| w.app.geo.pane_canvas.iter().find(|(q, _)| *q == p).unwrap_or_else(|| panic!("{p:?}")).1;
     let (vector, freq) = (canvas(&w, PaneId::VECTOR), canvas(&w, PaneId::FREQUENCY));
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial });
     let at = |w: &mut Win, p: Pos2| {
         w.run(vec![egui::Event::PointerMoved(p)]);
         w.run(vec![])
@@ -113,8 +113,8 @@ fn a_channel_drag_shows_the_drop_cursor_over_its_targets_only() {
     assert_eq!(lanes::drop_picture(&w.ctx), dragcursor::Drop::None, "the drag over: the picture is off");
 }
 
-/// The circle's drop target is its window (property grid and diagram), not
-/// the pane's toolbar around it; the differential pane has none; a
+/// The circle's drop target is all under its toolbar, not
+/// the toolbar; the differential pane has none; a
 /// floating window over the view is no part of the view (#73).
 #[test]
 fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
@@ -122,12 +122,11 @@ fn the_circle_toolbar_and_the_differential_pane_are_no_drop_targets() {
     use docking::Place;
     let mut w = Win::new();
     let serial = w.app.active_doc().unwrap().serial;
-    // The vector and circle panes share a dock: the toolbar column right of the vector canvas is the circle pane's too.
-    let toolbar = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).map(|(_, r)| Pos2::new(r.right() + 8.0, r.center().y)).expect("the vector diagram");
     w.app.dispatch(Command::ActivatePane(PaneId::CIRCLE));
     w.idle(3);
     let circle = w.app.geo.drop_targets.iter().find(|(p, _)| *p == PaneId::CIRCLE).expect("the circle window").1;
-    let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], doc: serial };
+    let toolbar = w.app.insts[PaneId::CIRCLE].toolbar.expect("drawn").center();
+    let payload = || lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial };
     let at = |w: &mut Win, p: Pos2| {
         egui::DragAndDrop::set_payload(&w.ctx, payload());
         w.run(vec![egui::Event::PointerMoved(p)]);
@@ -196,7 +195,7 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
         (Pos2::new(client.left() + 320.0, client.top() + rows[..same].iter().map(|r| r.h).sum::<f32>() + rows[same].h / 2.0), c0, cs)
     };
     let drop_from = |w: &mut Win, from_doc: u64| {
-        egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], doc: from_doc });
+        egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], digital: vec![], doc: from_doc });
         w.run(vec![egui::Event::PointerMoved(to)]);
         let cursor = w.run(vec![]);
         w.run(vec![ev(to, true)]);
@@ -213,8 +212,9 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
     assert!(grouped(&w), "the control: a drop on the record's own view");
     w.app.docs[b].chans[c0].group = None;
     w.app.docs[b].chans[cs].group = None;
-    w.app.docs[b].set.modified = false;
+    // The lanes taken apart are a change to save (#574): the watch sees it first.
     w.idle(2);
+    w.app.docs[b].set.modified = false;
     // From the other record: nothing.
     assert_eq!(drop_from(&mut w, sa), egui::CursorIcon::NoDrop, "the cursor over another record's view");
     assert!(!grouped(&w), "no combine on the other record");
@@ -224,7 +224,7 @@ fn a_channel_dropped_on_another_records_view_does_nothing() {
     // Nor on a diagram that shows the other record.
     let freq = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).unwrap().1;
     w.app.docs[b].chans[c0].on_freq = false;
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], doc: sa });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![c0], computed: vec![], axes: vec![], digital: vec![], doc: sa });
     w.run(vec![egui::Event::PointerMoved(freq.center())]);
     assert_eq!(w.run(vec![]), egui::CursorIcon::NoDrop, "the cursor over a diagram of the other record");
     w.run(vec![ev(freq.center(), true)]);
@@ -317,7 +317,7 @@ fn a_channel_dropped_on_a_slid_out_pane_over_a_docked_diagram_misses_the_docked_
     }
     // The pane holds the focus (so it stays out) and a drag from the lanes is in flight.
     w.press(Primary, to, to);
-    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], doc: w.app.active_doc().unwrap().serial });
+    egui::DragAndDrop::set_payload(&w.ctx, lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: w.app.active_doc().unwrap().serial });
     w.run(vec![egui::Event::PointerMoved(to)]);
     w.run(vec![ev(to, true)]);
     w.run(vec![ev(to, false)]);

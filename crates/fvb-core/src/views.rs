@@ -32,13 +32,16 @@ pub fn vector_header_value(v: f64) -> String {
 /// 0, else `"%w.(w−2)f"` with `w = |⌊log10 |z|⌋| + 3` (of the unscaled
 /// value — INFERRED); value and prefix from the canonical unit.
 pub fn vector_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
-    let (scaled, u) = si_scaled(v, unit, tr);
-    if v > 1.0 || v == 0.0 {
-        format!("{scaled:.2} {u}")
-    } else {
-        let w = (v.log10().floor().abs() + 3.0) as usize;
-        format!("{scaled:w$.p$} {u}", p = w - 2)
-    }
+    let number = |scaled: f64| {
+        if v > 1.0 || v == 0.0 {
+            format!("{scaled:.2}")
+        } else {
+            let w = (v.log10().floor().abs() + 3.0) as usize;
+            format!("{scaled:w$.p$}", p = w - 2)
+        }
+    };
+    let (scaled, u) = si_shown(v, unit, tr, number);
+    format!("{} {u}", number(scaled))
 }
 
 /// Angle of `z` relative to `reference`, wrapped to (−π, π]; absolute
@@ -159,7 +162,7 @@ pub fn fmt_gp(v: f64, p: usize) -> String {
 /// The per-channel readout text: `" %-8g %s"` with an SI
 /// prefix on the unit.
 pub fn readout_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
-    let (scaled, unit) = si_scaled(v, unit, tr);
+    let (scaled, unit) = si_shown(v, unit, tr, fmt_g);
     if v < 0.0 {
         format!("{:<8} {unit}", fmt_g(scaled))
     } else {
@@ -202,6 +205,70 @@ pub fn si(v: f64) -> (f64, &'static str) {
     }
 }
 
+/// [`si`] for a value shown as the text `number` makes of it: where that text rounds to 1000, the next prefix, «1 A» and
+/// not «1000 mA»; the last prefix stays.
+pub fn si_rounded(v: f64, number: impl Fn(f64) -> String) -> (f64, &'static str) {
+    let (scaled, key) = si(v);
+    let full = v.is_finite() && number(scaled).trim().parse::<f64>().is_ok_and(|t| t.abs() >= 1000.0);
+    let next = match key {
+        "prefix-nano" => "prefix-micro",
+        "prefix-micro" => "prefix-milli",
+        "prefix-milli" => "",
+        "" => "prefix-kilo",
+        "prefix-kilo" => "prefix-mega",
+        "prefix-mega" => "prefix-giga",
+        "prefix-giga" => "prefix-tera",
+        "prefix-tera" => "prefix-peta",
+        _ => return (scaled, key),
+    };
+    if full { (to_prefix(v, next), next) } else { (scaled, key) }
+}
+
+/// The prefix of the two ends of a range shown as [`fmt_g`] has them, one for both: the larger end's ([`si_rounded`]).
+pub fn si_prefix(lo: f64, hi: f64) -> &'static str {
+    si_rounded(lo.abs().max(hi.abs()), fmt_g).1
+}
+
+/// `v` in the units of the prefix `key` ([`si`]).
+pub fn to_prefix(v: f64, key: &str) -> f64 {
+    match prefix_power(key) {
+        (k, false) => v * k,
+        (k, true) => v / k,
+    }
+}
+
+/// The inverse of [`to_prefix`].
+pub fn from_prefix(v: f64, key: &str) -> f64 {
+    match prefix_power(key) {
+        (k, false) => v / k,
+        (k, true) => v * k,
+    }
+}
+
+/// A prefix as a whole number, and whether it is a multiple (else a fraction), so that both ways round once.
+fn prefix_power(key: &str) -> (f64, bool) {
+    match key {
+        "prefix-nano" => (1e9, false),
+        "prefix-micro" => (1e6, false),
+        "prefix-milli" => (1e3, false),
+        "prefix-kilo" => (1e3, true),
+        "prefix-mega" => (1e6, true),
+        "prefix-giga" => (1e9, true),
+        "prefix-tera" => (1e12, true),
+        "prefix-peta" => (1e15, true),
+        _ => (1.0, true),
+    }
+}
+
+/// A range as a channel's header shows it: `[-0.12, 75] кВ`, one SI prefix for both ends; without a unit the brackets
+/// alone.
+pub fn range_text(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
+    let unit = unit.into();
+    let prefix = if si_unit(&unit.canon) { si_prefix(lo, hi) } else { "" };
+    let text = if unit.canon.to_lowercase() == "none" { String::new() } else { format!("{}{}", prefix_text(prefix, tr), unit.text(tr)) };
+    format!("[{}, {}] {text}", fmt_g(to_prefix(lo, prefix)), fmt_g(to_prefix(hi, prefix))).trim_end().to_owned()
+}
+
 /// The text of the prefix key [`si`] returns.
 pub fn prefix_text(key: &str, tr: crate::Tr) -> String {
     if key.is_empty() {
@@ -213,11 +280,16 @@ pub fn prefix_text(key: &str, tr: crate::Tr) -> String {
 
 /// `v` scaled for display and its unit with the SI prefix, when the
 /// canonical unit takes one; the text is the unit as the interface shows
-/// it («В», «мА», «Ом», «В/с»; "V", "mA", "Ω", "V/s").
+/// it («В», «мА», «Ом», «В/с»; "V", "mA", "Ω", "V/s"). For a value that is shown: [`si_shown`].
 pub fn si_scaled(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> (f64, String) {
+    si_shown(v, unit, tr, |_| String::new())
+}
+
+/// [`si_scaled`] for a value shown as the text `number` makes of the scaled one ([`si_rounded`]).
+pub fn si_shown(v: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr, number: impl Fn(f64) -> String) -> (f64, String) {
     let unit = unit.into();
     if si_unit(&unit.canon) {
-        let (s, p) = si(v);
+        let (s, p) = si_rounded(v, number);
         (s, format!("{}{}", prefix_text(p, tr), unit.text(tr)))
     } else {
         (v, unit.text(tr))
@@ -235,7 +307,7 @@ pub fn stats_value_text(v: f64, unit: impl Into<crate::units::Shown>, tr: crate:
     // The readout lower-cases the unit before the "none" test
     // (`_wcslwr_s`): «None» / «NONE» blank too.
     let unit = if unit.canon.to_lowercase() == "none" { crate::units::Shown::default() } else { unit };
-    let (s, u) = si_scaled(v.abs(), unit, tr);
+    let (s, u) = si_shown(v.abs(), unit, tr, fmt_g);
     let u: String = u.chars().take(5).collect();
     Some(format!("{}{:<6} {u}", if v < 0.0 { "-" } else { " " }, fmt_g(s)))
 }
@@ -279,6 +351,37 @@ mod tests {
             }
         }
         assert_eq!(readout_text(70_710.2, crate::units::Shown::file("V", false), &uk), " 70.7102  кВ");
+    }
+
+    /// A value that its text rounds to 1000 has the next prefix, so that no text has more digits than its place; the last
+    /// prefix stays, and so does a unit that takes none.
+    #[test]
+    fn a_number_rounded_to_1000_takes_the_next_prefix() {
+        let lane = |v: f64, unit: &str| stats_value_text(v, unit, &en).unwrap();
+        assert_eq!([lane(0.999_998, "A"), lane(0.999_999_8, "A"), lane(-0.999_999_8, "A")], [" 999.998 mA", " 1      A", "-1      A"]);
+        assert_eq!([lane(999.999_6, "V"), lane(-999.999_6, "V"), lane(1000.0, "V"), lane(999.999, "V")], [" 1      kV", "-1      kV", " 1      kV", " 999.999 V"]);
+        assert_eq!([lane(9.999_999_9e-7, "A"), lane(9.999_999_9e8, "W"), lane(9.999_999_9e14, "W")], [" 1      \u{b5}A", " 1      GW", " 1      PW"]);
+        assert_eq!([lane(9.999_999_9e17, "W"), lane(3e18, "W"), lane(999.999_9, "nom")], [" 1000   PW", " 3000   PW", " 1000   nom"]);
+        assert_eq!((readout_text(-0.999_999_8, "A", &en), readout_text(999.999_6, "V", &en)), ("-1       A".into(), " 1        kV".into()));
+        assert_eq!([0.999_998, 0.317, 999.996, 999.99].map(|v| vector_value_text(v, "V", &en)), ["1.00 V", "317.00 mV", "1.00 kV", "999.99 V"]);
+        assert_eq!((range_text(-999.999_9, 5.0, "V", &en), range_text(0.0, 999.0, "V", &en)), ("[-1, 0.005] kV".into(), "[0, 999] V".into()));
+    }
+
+    /// #533: a range's text has one prefix, the larger end's, which reads both ways exactly.
+    #[test]
+    fn a_range_has_one_prefix() {
+        assert_eq!(range_text(-120.0, 75_000.0, "V", &uk), "[-0.12, 75] кВ");
+        assert_eq!(range_text(-75_000.0, 120.0, crate::units::Shown::file("V", true), &en), "[-75, 0.12] kV/s");
+        assert_eq!(range_text(-0.0005, 0.0, "A", &uk), "[-500, 0] мкА");
+        assert_eq!(range_text(-1e5, 2.0, "", &uk), "[-100000, 2]");
+        assert_eq!(range_text(1.0, 2.0, crate::units::Shown::computed("None"), &uk), "[1, 2]");
+        assert_eq!(range_text(0.0, 30_000.0, "bar", &uk), "[0, 30000] bar", "only listed units get a prefix");
+        for v in [1e-8, 2e-5, 0.3, 0.0, 7.0, 1.2e4, -3.4e7, 5e10, 6e13, 7e17] {
+            let key = si_prefix(v, 0.0);
+            assert_eq!((to_prefix(v, key), key), si(v), "{v}");
+            assert!((from_prefix(to_prefix(v, key), key) - v).abs() <= v.abs() * 1e-15, "{v}");
+        }
+        assert_eq!((from_prefix(75.0, "prefix-kilo"), from_prefix(0.12, "prefix-kilo"), from_prefix(5.0, "prefix-milli")), (75_000.0, 120.0, 0.005));
     }
 
     #[test]

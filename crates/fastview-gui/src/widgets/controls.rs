@@ -169,7 +169,7 @@ pub fn win_radio(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool) -> bool 
 pub fn win_radio_en(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabled: bool) -> bool {
     let resp = ui.interact(r, radio_id(ui, r, text), if enabled { egui::Sense::click() } else { egui::Sense::hover() });
     // A group's checked button is its tab stop (Tab enters a group there);
-    // a press focuses an unchecked one too (as in the frequency settings), which holds
+    // a press focuses an unchecked one too (as in the program settings), which holds
     // the focus as it gets checked.
     let pressed = ui.input(|i| i.pointer.primary_pressed()) && resp.contains_pointer();
     let held = ui.memory(|m| m.has_focus(resp.id));
@@ -224,9 +224,23 @@ fn tabbed_in(ui: &egui::Ui, r: &egui::Response) -> bool {
 /// has the focus), radius 4; the selection in the `selection` tint, the text `text`, from 6 px in. `focus` focuses it with its text selected
 /// (as a dialog's first edit opens, or after a refused value's message).
 pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
+    let inner = Rect::from_min_max(r.min + Vec2::new(5.0, 2.0), r.max - Vec2::new(2.0, 2.0));
+    edit_line(ui, (r, inner), id, text, focus, (dlg_font(), egui::Align::LEFT))
+}
+
+/// A [`win_edit`] for a number: Roboto Mono, at the right, in the middle of a field of any height.
+pub fn win_edit_number(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, focus: bool) -> egui::Response {
+    let font = egui::FontId::monospace(crate::dpi::dlg_font(12.0));
+    let h = ui.fonts(|f| f.row_height(&font)) + 2.0;
+    let side = crate::dpi::dlg_x(8.0);
+    let inner = Rect::from_min_max(Pos2::new(r.left() + side, (r.center().y - h / 2.0).round()), Pos2::new(r.right() - side, r.bottom()));
+    edit_line(ui, (r, inner), id, text, focus, (font, egui::Align::RIGHT))
+}
+
+/// A single-line edit framed at `r`, its text in `inner`.
+fn edit_line(ui: &mut egui::Ui, (r, inner): (Rect, Rect), id: egui::Id, text: &mut String, focus: bool, (font, align): (egui::FontId, egui::Align)) -> egui::Response {
     let painter = ui.painter().clone();
     let frame = painter.add(egui::Shape::Noop);
-    let inner = Rect::from_min_max(r.min + Vec2::new(5.0, 2.0), r.max - Vec2::new(2.0, 2.0));
     let mut child = ui.new_child(egui::UiBuilder::new().max_rect(inner));
     child.visuals_mut().selection.bg_fill = crate::theme::SELECTION;
     child.visuals_mut().selection.stroke = Stroke::new(1.0f32, ACCENT);
@@ -234,7 +248,7 @@ pub fn win_edit(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, foc
     if inactive {
         hide_focus(child.visuals_mut());
     }
-    let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(dlg_font()).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
+    let mut out = egui::TextEdit::singleline(text).id(id).frame(false).font(font).horizontal_align(align).margin(egui::Margin::symmetric(1.0, 1.0)).desired_width(inner.width() - 2.0).show(&mut child);
     tab_stop(ui, out.response.id, StopKind::Edit);
     // Focused by the dialog, or reached with Tab (the dialog manager's
     // EM_SETSEL for DLGC_HASSETSEL; e.g. Tab into «Кількість гармонік» then a
@@ -625,7 +639,10 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     let g = ui.fonts(|f| f.layout_no_wrap(text.to_owned(), font.clone(), Color32::BLACK));
     let n = buttons.len() as f32;
     let side = crate::dpi::img(32.0);
-    let (bw, bh, gap) = (s(75.0), s(23.0), s(10.0));
+    // Every button as wide as the longest text needs.
+    let text_w = |t: &str| ui.fonts(|f| f.layout_no_wrap(t.to_owned(), dlg_font(), Color32::BLACK).size().x);
+    let bw = buttons.iter().map(|b| text_w(b) + s(20.0)).fold(s(75.0), f32::max).ceil();
+    let (bh, gap) = (s(23.0), s(10.0));
     let w = (s(61.0) + g.size().x + s(31.0)).max(s(15.0) + bw * n + gap * (n - 1.0) + s(15.0)).ceil();
     let white_h = (s(23.0) + side + s(23.0)).max(g.size().y + s(46.0)).ceil();
     let (client, _) = ui.allocate_exact_size(Vec2::new(w, white_h + s(42.0)), egui::Sense::hover());
@@ -670,7 +687,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
     if at.is_none() && pressed.is_none() {
         // The control it takes the focus from is its owner's to restore.
         let prev = ui.memory(|m| m.focused());
-        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_box_took"), prev));
+        ui.ctx().data_mut(|d| d.insert_temp(egui::Id::new("fv_focus_took"), prev));
         ui.memory_mut(|m| m.request_focus(ids[0]));
     }
     pressed

@@ -26,11 +26,11 @@ type MainItem = (&'static str, bool, Option<Command>, Option<AppSub>);
 
 /// The menu panel's width and its item column's, in design points at 100 %.
 fn main_w() -> f32 {
-    s(490.0)
+    s(552.0)
 }
 
 fn main_left_w() -> f32 {
-    s(190.0)
+    s(252.0)
 }
 
 fn main_right_w() -> f32 {
@@ -62,7 +62,7 @@ fn slot_text(ui: &egui::Ui, key: &str, id: &str, at: egui::Pos2, ink: Color32, r
     let top = (at.y - g.size().y / 2.0).round();
     ui.painter().galley(egui::pos2(at.x, top), g, ink);
     if f.cut {
-        tips::pointer_tip(ui, resp, tips::TipImage::None, "", &tr(key), false);
+        tips::pointer_tip(ui, resp, "", &tr(key), false);
     }
 }
 
@@ -128,6 +128,15 @@ fn plain_row(ui: &mut egui::Ui, text: &str) -> egui::Response {
 /// A row of the «More» page: its label from the language file, in the row's width.
 fn key_row(ui: &mut egui::Ui, key: &str) -> egui::Response {
     plain_row(ui, &tr(key))
+}
+
+/// The tooltip of the left column's item `label`, for the two whose difference their names do not tell.
+fn main_tip(label: &str) -> Option<(&'static str, &'static str)> {
+    match label {
+        "menu-save" => Some(("tip-save-title", "tip-save-desc")),
+        "menu-save-as" => Some(("tip-save-as-title", "tip-save-as-desc")),
+        _ => None,
+    }
 }
 
 impl App {
@@ -219,6 +228,9 @@ impl App {
                             } else {
                                 menu_rects.push((crate::keytips::Target::Extras, r.rect, true));
                             }
+                            if let Some((title, desc)) = main_tip(label) {
+                                crate::tips::pointer_tip(ui, &r, &tr(title), &tr(desc), true);
+                            }
                             if r.hovered() {
                                 sub = opens;
                             }
@@ -288,7 +300,7 @@ impl App {
                                         menu_rects.push((crate::keytips::Target::Recent(k), r.rect, true));
                                     }
                                     // The full path as a plain tip.
-                                    tips::pointer_tip(ui, &r, tips::TipImage::None, "", &path.display().to_string(), false);
+                                    tips::pointer_tip(ui, &r, "", &path.display().to_string(), false);
                                     if r.clicked() {
                                         cmds.push(Command::OpenPath(path.clone()));
                                         ui.close_menu();

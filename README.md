@@ -7,20 +7,27 @@
 A cross-platform program in Rust (Linux, Windows and macOS) for relay-protection engineers: it
 views fault records (COMTRADE), computes and analyses channels, and plots protection characteristics.
 
-![CASTOR: the demo record with three visors, the ribbon and the diagram panes](docs/screenshot.png)
+![CASTOR: the demo record with two visors and an added time axis, the vector and the circle diagram docked beside it](docs/screenshot.png)
 
 ## What it does
 
 **Oscillogram.** Records open in tabs, each with lanes of analog and discrete channels: per-channel scaling, every
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
-groups, five visors with their readouts in the status bar, comments (a moment, a level line, an area), rectangle
-zoom. Records load on a worker thread, so the window never waits.
+groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
+their readouts in the status bar, comments (a moment, a level line, an area), rectangle zoom, and added time axes that
+count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order, the
+discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
+Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left
+as they are, and duplicated, each copy shown in a way of its own; the record's own file is not changed by either. Records
+load on a worker thread, so the window never waits.
 
 **Diagrams** in docking panes beside the oscillogram: the circle (impedance) diagram with protection characteristics,
-impedance loci and R/X pairs; the differential diagram; the vector diagram; the frequency diagram. Each has its own
-zoom and pan, toolbar and menus (the circle and differential diagrams also zoom to a right-drag rectangle and pan with
-the middle button). Several diagrams of one type can be open at once, each with its own settings; on Windows a diagram
-can be dragged out of the main window into a window of its own and back.
+impedance loci and R/X pairs; the differential diagram; the vector diagram; the frequency diagram, a chart per channel.
+Everything a diagram does is on its toolbar: what it shows, the visors it is read at, its values, the channels' names;
+tables beside or below it give the values. The circle and differential diagrams have a panel with their characteristics;
+they zoom with Ctrl and the wheel, the buttons under them or a right-drag rectangle, and pan with the wheel or the middle
+button. Several diagrams of one type can be open at once, each with its own settings; on Windows a diagram can be dragged
+out of the main window into a window of its own and back.
 
 **Protection characteristics.** Pick a device block (e.g. a line-protection block) and see its characteristics —
 distance protection, differential, loss-of-field, out-of-step, power direction, universal shapes; edit the settings,
@@ -31,6 +38,10 @@ library can be loaded with **File → Characteristics library .fvb…**.
 **Analysis.** Quick analysis generates computed channels — symmetric and zero-sequence components, impedances,
 differential currents, formulas — in a complete formula language. Two records can be merged, synchronised by start
 time, by the fault component or by the pre-fault state, with resampling.
+
+**Saving.** Save writes only the settings beside the record (`.set`); Save as… writes a new oscillogram, with the computed,
+pasted and duplicated channels as channels of its own, and the settings that go with it, in the COMTRADE standard (1991, 1999,
+2013) and the data format that you choose.
 
 **Output.** Print and print preview of the oscillogram and the diagrams, Save as PDF, channels to CSV, the window as a
 PNG.
@@ -48,7 +59,8 @@ What CASTOR does not do (yet, or on purpose) is in [docs/KNOWN-LIMITS.md](docs/K
   the single-file `.cff` (2013), read and written, with the `.hdr` and the other sections that come with a record.
   Names are read as UTF-8 or in the Cyrillic code pages (1251, 866, KOI8-R). The rules CASTOR follows at each
   revision are in [docs/comtrade.md](docs/comtrade.md).
-- **`.set`** record settings (channel colours, scales, computed channels, comments), read and written beside a record.
+- **`.set`** record settings (channel colours, scales and limits, computed channels, added time axes, comments, the
+  diagrams), read and written beside a record.
 - **`.fvb`** characteristic libraries: XML (UTF-8 or UTF-16) of blocks, characteristics, their parameters and
   geometry, every number an expression in the formula language. The bundled `assets/library.uk.fvb` and
   `assets/library.en.fvb` are such files.
@@ -61,7 +73,8 @@ are attached to each [release](https://github.com/dmytrobsp/fastview-rea/release
 0.9.0, which has none); every push to `main` also leaves them as CI artifacts. Each download is one archive with the
 program, this README and the licences directly inside (no folders). CI artifacts are zips made by GitHub, which drop
 the executable bit: on Linux / macOS run `chmod +x castor` after unpacking one (release archives keep it). On Linux the
-app needs GTK 3 (file dialogs) and a Wayland or X11 session.
+app needs GTK 3 (file dialogs) and a Wayland or X11 session; on Windows (10 or later) it needs nothing
+else installed.
 
 ## Build & run
 
@@ -120,11 +133,14 @@ crates/
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view
-    diagram.rs diagram_ui.rs popmenu.rs   diagrams, menus
+    limits.rs limits_dlg.rs selkeys.rs   display limits, selecting channels by kind and quantity
+    timeaxis.rs axis_page.rs   the added time axes, the page that adds one
+    diagram.rs diagram_ui.rs   the diagrams' model, their printed pages and copied pictures
+    diagwin/       the diagram windows: toolbar, drop-down lists, tables, the characteristics' panel, a file per diagram
+    popmenu.rs     menus
     diaginst.rs paneid.rs   each diagram's own state, diagram numbers
     views/doc_area.rs       document tab groups
     views/dock_ui.rs        docking of the diagram panes
-    views/char_pane.rs      circle / differential pane
     views/outside.rs        diagram windows outside the main window
     widgets/       toolkit without the application: dialog window, controls, property grid, scroll bar, tree, text
     dialogs.rs chandlg.rs recdlg.rs finder.rs quick_ui.rs merge_ui.rs

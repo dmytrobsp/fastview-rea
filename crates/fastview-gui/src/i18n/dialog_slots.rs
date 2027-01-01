@@ -24,6 +24,11 @@ const RADIO: &str = "a dialog, the text of a radio button";
 const LABEL: &str = "a dialog, a static text (its room runs up to the next control on the line)";
 const CHECK: &str = "a dialog, the text of a check box";
 
+/// A quantity's heading in the display limits' window.
+const fn heading(key: &'static str) -> Slot {
+    Slot { face: Face::Bold, size: 12.0, ..row(key, "heading", "the display limits' window, a quantity's heading", 328.0) }
+}
+
 /// The dialogs' registered slots (see [`super::fit::all_slots`]).
 pub const DIALOG_SLOTS: &[Slot] = &[
     row("btn-ok", "button", BUTTON, 65.0),
@@ -39,13 +44,6 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("print-preview", "button", BUTTON, 170.0),
     row("merge-sync", "button", "the merge bar, the Synchronize button", 90.0),
     row("merge-join", "button", "the merge bar, the Merge button", 90.0),
-    row("freq-group-calc", "group", GROUP, 286.0),
-    row("freq-group-values", "group", GROUP, 286.0),
-    row("freq-group-norm", "group", GROUP, 286.0),
-    row("freq-absolute", "radio", RADIO, 126.0),
-    row("freq-percent", "radio", RADIO, 251.0),
-    row("freq-by-fundamental", "radio", RADIO, 173.0),
-    row("freq-by-rms", "radio", RADIO, 209.0),
     row("pdf-group-pages", "group", GROUP, 286.0),
     row("pdf-group-paper", "group", GROUP, 286.0),
     row("pdf-all", "radio", RADIO, 164.0),
@@ -69,8 +67,6 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("color-red", "label", LABEL, 52.5),
     row("color-green", "label", LABEL, 52.5),
     row("color-blue", "label", LABEL, 52.5),
-    row("freq-periods", "label", LABEL, 181.5),
-    row("freq-harmonics", "label", LABEL, 180.0),
     row("print-name", "label", LABEL, 54.0),
     row("print-state", "label", LABEL, 79.5),
     row("print-type", "label", LABEL, 81.0),
@@ -94,5 +90,11 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("fileparams-duration", "label", LABEL, 144.0),
     row("fileparams-sample-rate", "label", LABEL, 144.0),
     row("fileparams-encoding", "label", LABEL, 144.0),
+    heading("quantity-voltage"),
+    heading("quantity-current"),
+    heading("quantity-none"),
+    heading("quantity-adc"),
+    row("limits-upper", "label", LABEL, 166.0),
+    row("limits-lower", "label", LABEL, 166.0),
     row("settings-dst-folder", "label", LABEL, 607.5),
 ];

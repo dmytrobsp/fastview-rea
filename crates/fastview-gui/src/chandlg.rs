@@ -47,6 +47,8 @@ pub fn format_part(col: usize) -> Option<NamePart> {
 
 /// The message of a name already taken (the key of its text; show it through `tr`).
 pub const MSG_NAME_TAKEN: &str = "chan-name-taken";
+/// A name that no formula could say, for a channel that formulas use ([`Doc::unsayable`]).
+pub const MSG_NAME_IN_FORMULA: &str = "chan-name-in-formula";
 /// The message of a computed channel's rename (the key of its text; show it through `tr`).
 pub const MSG_NO_RENAME_COMPUTED: &str = "chan-no-rename-computed";
 
@@ -70,6 +72,8 @@ pub struct ChannelsDlg {
     pub formatting: bool,
     /// The toggle's rect and id at the last frame (for tests).
     pub toggle_rect: Option<Rect>,
+    /// A channel row's menu (a right click on it) and the channels it is for.
+    pub menu: Option<(crate::popmenu::PopMenu, Vec<ChanKey>)>,
     pub toggle_id: Option<egui::Id>,
 }
 
@@ -100,7 +104,7 @@ pub fn digital_row(doc: &Doc, k: ChanKey) -> bool {
     match k {
         ChanKey::Digital(_) => true,
         ChanKey::Computed(j) => doc.pending_digital(j),
-        ChanKey::Analog(_) => false,
+        ChanKey::Analog(_) | ChanKey::Axis(_) => false,
     }
 }
 
@@ -117,10 +121,12 @@ pub enum PairRow {
 pub enum DlgRow {
     Chan(ChanKey),
     Pair(PairRow),
+    /// An added time axis (its id, #357): its name and the box that shows or hides it.
+    Axis(u32),
 }
 
 /// Every row in the dialog's order: the analog channels, one row per
-/// differential pair, one per R/X pair, then the discrete channels.
+/// differential pair, one per R/X pair, then the discrete channels, then the added time axes.
 pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
     let (dig, chan): (Vec<ChanKey>, Vec<ChanKey>) = rows(doc).into_iter().partition(|&k| digital_row(doc, k));
     chan.into_iter()
@@ -128,6 +134,7 @@ pub fn dlg_rows(doc: &Doc) -> Vec<DlgRow> {
         .chain((0..doc.dif_pairs.len()).map(|i| DlgRow::Pair(PairRow::Dif(i))))
         .chain((0..doc.rx_pairs.len()).map(|i| DlgRow::Pair(PairRow::Rx(i))))
         .chain(dig.into_iter().map(DlgRow::Chan))
+        .chain(doc.axes.iter().map(|a| DlgRow::Axis(a.id)))
         .collect()
 }
 
@@ -176,6 +183,7 @@ pub fn row_name(doc: &Doc, key: ChanKey) -> String {
         ChanKey::Analog(i) => doc.osc.analog[i].id.clone(),
         ChanKey::Computed(j) => doc.computed[j].name.clone(),
         ChanKey::Digital(k) => doc.osc.digital[k].id.clone(),
+        ChanKey::Axis(id) => doc.axis(id).map_or_else(String::new, |a| a.name.clone()),
     }
 }
 
@@ -184,7 +192,7 @@ fn unit_of(doc: &Doc, key: ChanKey) -> Option<String> {
     match key {
         ChanKey::Analog(i) => Some(if doc.chans[i].adc_counts { String::new() } else { doc.osc.analog[i].unit.clone() }),
         ChanKey::Computed(j) => Some(doc.computed[j].canon_unit().to_string()),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -218,7 +226,7 @@ pub fn circle_refresh_flags(doc: &mut Doc) {
                 let c = &mut doc.computed[j];
                 Some((&mut c.on_circle, &mut c.on_vector))
             }
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         };
         if let Some((c, v)) = flags {
             if !circle {
@@ -280,16 +288,16 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                 match m {
                     ChanKey::Analog(i) => doc.chans[i].visible = false,
                     ChanKey::Computed(j) => doc.computed[j].visible = false,
-                    ChanKey::Digital(_) => {}
+                    ChanKey::Digital(_) | ChanKey::Axis(_) => {}
                 }
-                doc.selection.remove(&m);
+                doc.deselect(m);
             }
         }
         (ChanKey::Analog(i), 1) => doc.chans[i].visible = true,
         (ChanKey::Computed(j), 1) => {
             doc.computed[j].visible = v;
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Digital(k), 1) => {
@@ -297,7 +305,7 @@ pub fn set_cell(doc: &mut Doc, key: ChanKey, col: usize, v: bool) {
                 *f = v;
             }
             if !v {
-                doc.selection.remove(&key);
+                doc.deselect(key);
             }
         }
         (ChanKey::Analog(i), 2) => doc.chans[i].on_freq = v,
@@ -374,9 +382,10 @@ pub fn toggle_column(doc: &mut Doc, col: usize) {
                             *f = v;
                         }
                     }
+                    ChanKey::Axis(_) => {}
                 }
                 if !v {
-                    doc.selection.remove(&k);
+                    doc.deselect(k);
                 }
             }
         }
@@ -407,7 +416,7 @@ pub fn toggle_column(doc: &mut Doc, col: usize) {
             let set = eligible.iter().filter(|&&k| match k {
                 ChanKey::Computed(j) => doc.computed[j].on_circle && !pending(doc, j),
                 ChanKey::Analog(i) => doc.chans[i].on_circle,
-                ChanKey::Digital(_) => false,
+                ChanKey::Digital(_) | ChanKey::Axis(_) => false,
             }).count() + doc.rx_pairs.iter().filter(|p| p.on).count();
             let v = set < eligible.len() + doc.rx_pairs.len();
             for k in eligible {
@@ -461,7 +470,7 @@ pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
 pub fn shown_after_rename(doc: &Doc, key: ChanKey, name: &str) -> String {
     match key {
         _ if !name.is_empty() => name.to_string(),
-        ChanKey::Analog(_) | ChanKey::Digital(_) => doc.original_name(key).unwrap_or_else(|| row_name(doc, key)),
+        ChanKey::Analog(_) | ChanKey::Digital(_) | ChanKey::Axis(_) => doc.original_name(key).unwrap_or_else(|| row_name(doc, key)),
         // A pasted lane: its name as pasted, decoded now.
         ChanKey::Computed(j) => doc.computed[j].name_raw.as_ref().map_or_else(|| row_name(doc, key), |r| r.seen.clone()),
     }
@@ -491,14 +500,19 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     let shown = shown_after_rename(doc, key, name);
     let alias = !name.is_empty();
     let name = shown.as_str();
+    if doc.unsayable(key, name) {
+        return Err(MSG_NAME_IN_FORMULA);
+    }
     // A level or an area keeps the name it was made on: after a rename it
     // no longer resolves (nor is drawn) and is saved with that name; one
     // naming the new name now resolves (the painters look the names up
     // among the shown ones each time).
     let recs: Vec<_> = doc.comments.iter().map(|c| doc.comment_rec(c)).collect();
+    doc.formulas_follow(key, name);
     match key {
         ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
         ChanKey::Digital(k) => doc.osc.digital[k].id = name.to_string(),
+        ChanKey::Axis(_) => return Ok(()),
         // A pasted lane: its pasted channel is renamed along, so the paste
         // keeps its link (the two are found by bit 14).
         ChanKey::Computed(j) => {
@@ -569,7 +583,7 @@ fn coef_channel(doc: &Doc, k: ChanKey) -> Option<&fvb_core::comtrade::AnalogChan
     match k {
         ChanKey::Analog(i) => doc.osc.analog.get(i),
         ChanKey::Computed(j) => doc.pending_of(j)?.pasted.channel.as_ref().ok(),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -577,7 +591,7 @@ fn coef_channel_mut(doc: &mut Doc, k: ChanKey) -> Option<&mut fvb_core::comtrade
     match k {
         ChanKey::Analog(i) => doc.osc.analog.get_mut(i),
         ChanKey::Computed(j) => doc.pending_of_mut(j)?.pasted.channel.as_mut().ok(),
-        ChanKey::Digital(_) => None,
+        ChanKey::Digital(_) | ChanKey::Axis(_) => None,
     }
 }
 
@@ -975,8 +989,11 @@ fn sine_glyph(p: &egui::Painter, m: Pos2, c: Color32) {
     p.add(egui::Shape::line(pts, Stroke::new(1.3f32, c)));
 }
 
+/// The image of an added time axis' row ([`row_icon`]).
+const AXIS_IMAGE: u8 = 10;
+
 /// The row's image at x + 5, by its index: a channel 8 (a
-/// discrete one 9), a differential pair 4, an R/X pair 3 — our drawings.
+/// discrete one 9), a differential pair 4, an R/X pair 3, a time axis [`AXIS_IMAGE`] — our drawings.
 fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
     let at = Rect::from_min_size(Pos2::new(r.left() + 5.0, r.center().y - 8.0), Vec2::splat(16.0));
     match image {
@@ -987,6 +1004,7 @@ fn row_icon(p: &egui::Painter, r: Rect, image: u8, c: Color32) {
             p.add(egui::Shape::line(pts.iter().map(|&(x, y)| m + Vec2::new(x, y)).collect(), Stroke::new(1.3f32, c)));
         }
         3 => header_glyph(p, at, 4, c),
+        AXIS_IMAGE => crate::axis_page::paint_glyph(p, at.center(), c),
         _ => header_glyph(p, at, 5, c),
     }
 }
@@ -1101,7 +1119,7 @@ impl App {
         let pal = crate::theme::palette();
         // The dialog holds only the list: no OK button. Enter only commits a
         // running rename; Esc closes the dialog, a running rename dropped.
-        let esc = self.dialog_keys(ctx) == Some(false);
+        let esc = st.menu.is_none() && self.dialog_keys(ctx) == Some(false);
         if st.refused && self.dlg.alerts.is_empty() {
             st.refused = false;
             st.rename = None;
@@ -1112,6 +1130,8 @@ impl App {
         let mut renamed: Vec<(String, String)> = Vec::new();
         // A colour cell clicked: what the colour dialog changes and the colour it starts from.
         let mut pick_colour: Option<(crate::app::ColorTarget, Color32)> = None;
+        // A row clicked with the right button: where, and the channels its menu is for.
+        let mut menu_at: Option<(Pos2, Vec<ChanKey>)> = None;
         // The «Форматування» toggle pressed, and the width of the columns it shows or hides.
         let mut toggled = false;
         let mut fmt_w = 0.0;
@@ -1246,8 +1266,33 @@ impl App {
                                 }
                                 continue;
                             }
+                            DlgRow::Axis(id) => {
+                                let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
+                                for c in 0..ncols {
+                                    let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
+                                    if c == 0 {
+                                        let p = ui.painter().with_clip_rect(r);
+                                        row_icon(&p, r, AXIS_IMAGE, pal.accent);
+                                        p.text(r.left_center() + Vec2::new(26.0, 0.0), egui::Align2::LEFT_CENTER, row_name(doc, ChanKey::Axis(id)), crate::dialogs::dlg_font(), ink);
+                                        continue;
+                                    }
+                                    let shown = (c == 1).then(|| doc.lane_visible(ChanKey::Axis(id)));
+                                    let b = cell_mark(ui.painter(), r, shown, pal.accent);
+                                    st.marks.push((cell_inside(r), b));
+                                    if let (Some(on), true) = (shown, ui.interact(r, ui.id().with(("fv_ch_axis", id, c)), Sense::click()).clicked()) {
+                                        crate::timeaxis::axis_step(doc, |d| d.show_axis(id, !on));
+                                        doc.drop_bar_position();
+                                    }
+                                }
+                                continue;
+                            }
                         };
                         let (rr, _) = ui.allocate_exact_size(Vec2::new(list.width(), row_h), Sense::hover());
+                        let mut right = None;
+                        // The channels the open menu is for.
+                        if st.menu.as_ref().is_some_and(|(_, keys)| keys.contains(&key)) {
+                            ui.painter().rect_filled(cell_inside(rr), 0.0, SEL_BG);
+                        }
                         for c in 0..ncols {
                             let r = Rect::from_min_size(rr.min + Vec2::new(col_x(c), 0.0), Vec2::new(col_w(c), row_h));
                             if c == 0 {
@@ -1296,6 +1341,7 @@ impl App {
                                 // A finished rename leaves no caret behind: the next one starts at the text's start.
                                 ui.data_mut(|d| d.remove::<egui::text_edit::TextEditState>(egui::Id::new(("fv_ch_rename", key))));
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_name", key)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 // Every name in black; a renamed channel's original
                                 // name follows in (150, 150, 150).
                                 let p = ui.painter().with_clip_rect(r);
@@ -1322,6 +1368,7 @@ impl App {
                                     (crate::app::ColorTarget::NameOf(key), doc.name_color_of(key))
                                 };
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 let b = color_mark(ui.painter(), r, col);
                                 st.marks.push((cell_inside(r), b));
                                 if resp.clicked() {
@@ -1329,6 +1376,7 @@ impl App {
                                 }
                             } else {
                                 let resp = ui.interact(r, ui.id().with(("fv_ch_cell", key, c)), Sense::click());
+                                right = right.or(resp.interact_pointer_pos().filter(|_| resp.secondary_clicked()));
                                 let b = cell_mark(ui.painter(), r, cell(doc, key, c), pal.accent);
                                 st.marks.push((cell_inside(r), b));
                                 if resp.clicked() && format_part(c).is_some() {
@@ -1341,6 +1389,11 @@ impl App {
                                     doc.drop_bar_position();
                                 }
                             }
+                        }
+                        // The menu of the lanes' selected channels when the row is one of them, else of this one.
+                        if let Some(p) = right {
+                            let keys = if doc.selection.contains(&key) { doc.selection.iter().copied().collect() } else { vec![key] };
+                            menu_at = Some((p, keys));
                         }
                     }
                 });
@@ -1370,6 +1423,23 @@ impl App {
         }
         if let Some(m) = alert {
             self.dlg.push_alert(tr(m));
+        }
+        if let Some((at, keys)) = menu_at {
+            self.lane_menu_serial += 1;
+            st.menu = Some((crate::popmenu::PopMenu::new(self.lane_menu_serial, at).opened_in(ctx.cumulative_pass_nr()), keys));
+        }
+        if let Some((mut menu, keys)) = st.menu.take() {
+            let d = &self.docs[ai];
+            let count = d.channels_of(&keys).len();
+            let entry = |key: &str, enabled: bool, delete: bool| crate::popmenu::Entry::item(crate::lanes::count_label(key, count), enabled, crate::popmenu::Mark::None, delete);
+            let entries = [entry("cmenu-duplicate", d.can_duplicate(&keys), false), entry("cmenu-delete", d.can_delete(&keys), true)];
+            let out = crate::popmenu::show(ctx, "fv_channels_menu", &mut menu, &entries);
+            if let Some(delete) = out.chosen {
+                st.rename = None;
+                if delete { self.ask_delete(ai, &keys) } else { self.duplicate_channels(ai, &keys) }
+            } else if !out.close {
+                st.menu = Some((menu, keys));
+            }
         }
         if open && !esc {
             self.dlg.channels = Some(st);
@@ -1732,7 +1802,7 @@ mod tests {
         use crate::comments::{Comment, CommentKind};
         let mut d = demo_doc();
         let old = d.osc.analog[0].id.clone();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Новое"), Ok(()));
         assert!(matches!(&d.comments[0].kind, CommentKind::Kept(r) if matches!(&r.kind, fvb_core::recset::CommentKindRec::Level { channel, .. } if *channel == old)));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), &old), Ok(()));
@@ -2061,6 +2131,7 @@ mod ui_tests {
         assert!(grid.iter().all(|&r| match r {
             DlgRow::Chan(k) => (6..=8).all(|c| cell(d, k, c) == Some(false)),
             DlgRow::Pair(p) => (6..=8).all(|c| pair_cell(d, p, c).is_none()),
+            DlgRow::Axis(_) => true,
         }), "every channel plain");
         let undo0 = d.undo.len();
         h.click(ch_cell(h.ch_origin(), Some(0), 6));
@@ -2088,6 +2159,71 @@ mod ui_tests {
         // The dialog's cells show the state.
         h.frame(vec![]);
         assert_eq!(cell(&h.app.docs[0], ChanKey::Digital(0), 8), Some(true));
+    }
+
+    /// A row hidden by its box, by its column's header or by «Приховати» is no start of a Shift+click range any more: of an
+    /// analog channel, one hidden with its group, a formula channel and a discrete one.
+    #[test]
+    fn a_channel_hidden_in_the_window_or_by_the_menu_is_no_anchor_of_a_range() {
+        let doc = || {
+            let mut app = crate::testkit::demo_app();
+            app.append_computed(&[("X".into(), "Ua+Ub".into())]).unwrap();
+            let d = app.active_doc_mut().unwrap();
+            d.selection = [ChanKey::Analog(1), ChanKey::Analog(2)].into();
+            assert!(d.combine_selected());
+            app
+        };
+        let (a0, a1, a2, f, g) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Digital(0));
+        type Hide = fn(&mut Doc, ChanKey);
+        let cell: Hide = |d, k| set_cell(d, k, 1, false);
+        let column: Hide = |d, _| toggle_column(d, 1);
+        let menu: Hide = |d, k| {
+            d.selection = [k].into();
+            d.hide_selected();
+        };
+        let mut failed = Vec::new();
+        for (how, hide, hidden, anchor) in [("cell", cell, a0, a0), ("cell", cell, a1, a2), ("cell", cell, f, f), ("cell", cell, g, g), ("column", column, a0, f), ("menu", menu, a0, a0), ("menu", menu, a1, a2), ("menu", menu, f, f), ("menu", menu, g, g)] {
+            // Another row's anchor stays, unless every row is hidden.
+            for (at, want) in [(anchor, None), (ChanKey::Analog(3), (how != "column").then_some(ChanKey::Analog(3)))] {
+                let mut app = doc();
+                let d = app.active_doc_mut().unwrap();
+                d.sel_anchor = Some(at);
+                hide(d, hidden);
+                assert!(!d.lane_visible(anchor), "{how} {hidden:?}");
+                if d.sel_anchor != want {
+                    failed.push((how, hidden, at, d.sel_anchor));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "the anchor after hiding: {failed:?}");
+    }
+
+    /// #357: an added time axis has a row of its own after the channels, with its name; a click on its box in the
+    /// oscillogram's column hides it and shows it again, an undo step each; the other columns, the column's header and a
+    /// click on its name change nothing.
+    #[test]
+    fn an_added_time_axis_is_listed_with_its_visibility_box() {
+        use crate::timeaxis::AxisZero;
+        let mut h = Harness::new();
+        let id = h.app.docs[0].add_axis("Axis", crate::app::TimeUnit::Milli, AxisZero::Start, false);
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let row = dlg_rows(&h.app.docs[0]).len() - 1;
+        assert_eq!(dlg_rows(&h.app.docs[0])[row], DlgRow::Axis(id));
+        assert!(!rows(&h.app.docs[0]).contains(&ChanKey::Axis(id)), "it is no channel");
+        for (on, steps) in [(false, 1), (true, 2)] {
+            h.click(ch_cell(h.ch_origin(), Some(row), 1));
+            assert_eq!((h.app.docs[0].axes[0].visible, h.app.docs[0].undo.len()), (on, steps));
+        }
+        for c in [0, 2, 5, 6, CURVE_COLOR_COL, NAME_COLOR_COL] {
+            h.click(ch_cell(h.ch_origin(), Some(row), c));
+        }
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        h.click(ch_cell(h.ch_origin(), None, 1));
+        let d = &h.app.docs[0];
+        assert!(d.axes[0].visible && d.undo.len() == 2 && h.app.slots.color_dialog.is_none() && h.app.dlg.alerts.is_empty());
+        assert!(h.app.dlg.channels.as_ref().is_some_and(|c| c.rename.is_none()));
     }
 
     /// Round 2 (the maintainer): the name-colour column (9) shows each channel's name colour; a click opens the colour
@@ -2183,9 +2319,9 @@ mod ui_tests {
         assert_eq!(h.app.slots.color_dialog, Some(new));
         colour_ok(&mut h, new);
         assert_eq!(h.app.docs[0].undo.len(), undo0 + 1, "no step for the same colour");
-        // A discrete channel: its bar colour (black until it has one), then the bar recoloured.
+        // A discrete channel: its bar colour (grey until it has one), then the bar recoloured.
         h.click(ch_cell(h.ch_origin(), Some(trip), CURVE_COLOR_COL));
-        assert_eq!((h.app.slots.color_dialog, h.app.slots.color_target), (Some(crate::app::NAME_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
+        assert_eq!((h.app.slots.color_dialog, h.app.slots.color_target), (Some(crate::app::BAR_COLOR), crate::app::ColorTarget::CurveOf(ChanKey::Digital(0))), "the dialog on the bar's colour");
         let blue = Color32::from_rgb(10, 60, 200);
         colour_ok(&mut h, blue);
         assert_eq!((h.app.docs[0].dig(0).color, h.app.docs[0].bar_color_of(ChanKey::Digital(0))), (Some(blue), blue), "the bar's colour");
@@ -2345,8 +2481,8 @@ mod ui_tests {
     }
 
     /// #469 review, Minor 3: an OK on the colour a channel already shows changes nothing — from the «Канали» cell and
-    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's black bar, a
-    /// formula channel's colour and a pasted discrete channel's black bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
+    /// from the channel menu alike, for an analog channel's automatic colour, a discrete channel's grey bar, a
+    /// formula channel's colour and a pasted discrete channel's grey bar (re-review 2, Minor A): no custom mark (the automatic colour keeps following the channel's place), nothing
     /// for the `.set`, no undo step.
     #[test]
     fn an_ok_on_the_colour_shown_changes_nothing() {
@@ -2356,13 +2492,13 @@ mod ui_tests {
             let mut h = Harness::new();
             h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
             h.app.docs[0].computed[0].custom_color = false;
-            // A pasted discrete channel pending its merge (a computed record of the discrete kind), black.
+            // A pasted discrete channel pending its merge (a computed record of the discrete kind), grey.
             h.app.docs[0].selection = [ChanKey::Digital(0)].into_iter().collect();
             h.app.copy_channels_for_merge();
             h.app.paste_channels_for_merge();
             let d = &h.app.docs[0];
             let pend = (0..d.computed.len()).find(|&j| d.pending_digital(j)).expect("a pasted discrete lane");
-            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::NAME_COLOR, "its bar black");
+            assert_eq!(d.bar_color_of(ChanKey::Computed(pend)), crate::app::BAR_COLOR, "its bar grey");
             h.app.dispatch(Command::ChannelsDialog);
             h.frame(vec![]);
             h.frame(vec![]);
@@ -2434,6 +2570,58 @@ mod ui_tests {
             }
         }
         crate::dpi::set(96);
+    }
+
+    /// A right click on a row offers the deletion of its channel, or of the lanes' selected ones when it is one of them; Esc
+    /// closes the menu, not the window (#584).
+    #[test]
+    fn a_rows_menu_deletes_its_channel() {
+        let mut h = Harness::new();
+        h.app.dispatch(Command::ChannelsDialog);
+        h.frame(vec![]);
+        h.frame(vec![]);
+        let menu = |h: &Harness| h.app.dlg.channels.as_ref().and_then(|s| s.menu.clone());
+        let right = |h: &mut Harness, row: usize, col: usize| {
+            let p = ch_cell(h.ch_origin(), Some(row), col);
+            h.frame(vec![egui::Event::PointerMoved(p), event::button(p, egui::PointerButton::Secondary, true)]);
+            h.frame(vec![event::button(p, egui::PointerButton::Secondary, false)]);
+            h.frame(vec![]);
+        };
+        let names = |h: &Harness| rows(&h.app.docs[0]).into_iter().map(|k| row_name(&h.app.docs[0], k)).collect::<Vec<_>>();
+        let was = names(&h);
+        h.app.docs[0].selection = [ChanKey::Analog(0), ChanKey::Analog(2)].into();
+        for (row, col, keys) in [(1, 0, vec![ChanKey::Analog(1)]), (2, 1, vec![ChanKey::Analog(0), ChanKey::Analog(2)])] {
+            right(&mut h, row, col);
+            assert_eq!(menu(&h).map(|m| m.1), Some(keys));
+            h.frame(vec![event::key(egui::Key::Escape)]);
+            h.frame(vec![]);
+            assert!(menu(&h).is_none() && h.app.dlg.channels.is_some());
+        }
+        assert!(h.app.docs[0].chans[2].visible, "a right click ticks nothing");
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert_eq!(names(&h), [&was[..2], &["Ub (2)".to_string()], &was[2..]].concat());
+        h.app.undo();
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert_eq!(names(&h), [&was[..1], &was[2..]].concat());
+        assert!(h.app.dlg.channels.is_some());
+        // Without room for one more copy the first row picks nothing, and the menu stays.
+        crate::setfile::MOST_VALUES.with(|m| m.set(0));
+        let all = rows(&h.app.docs[0]);
+        h.app.duplicate_channels(0, &all);
+        let full = names(&h);
+        assert_eq!(full.len(), 2 * all.len());
+        right(&mut h, 1, 0);
+        h.frame(vec![event::key(egui::Key::ArrowDown)]);
+        h.frame(vec![event::key(egui::Key::Enter)]);
+        h.frame(vec![]);
+        assert!(menu(&h).is_some() && names(&h) == full);
     }
 
     #[test]

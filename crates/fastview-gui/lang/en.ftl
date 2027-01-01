@@ -103,11 +103,17 @@ tip-redo-title = Redo (Ctrl+Y)
 # Tooltip sentence: Redo (Ctrl+Y).
 tip-redo-desc = Redo the last undone action.
 
-# Tooltip title: Save.
-tip-save-title = Save
+# Tooltip title: Save (Ctrl+S).
+tip-save-title = Save (Ctrl+S)
 
-# Tooltip sentence: Save.
-tip-save-desc = Save the active record to its file.
+# Tooltip sentence: Save (Ctrl+S).
+tip-save-desc = Save the record's parameter set to the .set file beside it. The record itself does not change.
+
+# Tooltip title: Save as (Ctrl+Shift+S), a menu item.
+tip-save-as-title = Save as… (Ctrl+Shift+S)
+
+# Tooltip sentence: Save as (Ctrl+Shift+S).
+tip-save-as-desc = Make a new record: computed and pasted channels become its own, the rest goes into its parameter set .set.
 
 # Tooltip title: Vector diagram.
 tip-vector-title = Vector diagram
@@ -429,7 +435,7 @@ keytip-menu-load-settings = L
 keytip-menu-settings = T
 keytip-menu-close = Q
 
-# The application menu: an item (190 wide column).
+# The application menu: an item (252 wide column).
 menu-open = Open…
 menu-save = Save
 menu-save-as = Save as…
@@ -437,7 +443,7 @@ menu-explorer = Explorer
 menu-print = Print
 menu-file-params = File parameters…
 menu-comments = Comments
-menu-load-settings = Load settings…
+menu-load-settings = Load parameter set…
 menu-settings = Settings
 menu-close = Close
 menu-extras = More
@@ -470,7 +476,6 @@ menu-about = About…
 lane-toggle-dc = -DC
 lane-toggle-invert = -1
 lane-toggle-rms = RMS
-lane-chip-zoom = ↕
 lane-chip-ratio = K
 lane-chip-h1 = H1
 lane-chip-adc = #
@@ -603,6 +608,14 @@ status-demo-error = Demo: { $error }
 
 error-read-file = Error reading the file { $path }
 
+# The question before a very large record is opened. The memory is in gigabytes.
+large-record =
+    The file { $name } is very large.
+    Samples per channel: { $samples }; channels: { $analog } analog, { $digital } digital.
+    Opening it needs about { $memory } GB of memory.
+    If the memory does not suffice, the program ends and unsaved changes are lost.
+    Open the file?
+
 # Open-file filter; the patterns in brackets are file syntax.
 filter-records-all = Records (*.cfg, *.cff, *.sto)
 
@@ -640,6 +653,9 @@ status-image-error = Error saving the image: { $error }
 
 # Message box: a rename to a name another channel has.
 chan-name-taken = This channel name is already in use.
+
+# A rename refused: the channel is used in formulas, which could not say the new name.
+chan-name-in-formula = Formulas use this channel, so its name cannot have a quote mark (") or a bracket left open ([).
 
 chan-no-rename-computed = Renaming calculated channels is not allowed.
 
@@ -773,6 +789,10 @@ merge-sync = Synchronise
 
 merge-join = Merge
 
+merge-too-large = The records cannot be merged: the merged record is too large to fit into memory. It would have { $samples } samples per channel ({ $seconds } s at a sampling rate of { $rate } Hz), and the limit for this many channels is { $max }. Sampling rates: the record { $base } Hz, the pasted channels { $pasted } Hz. The pasted channels stay unmerged, and the paste can be undone.
+
+merge-bad-rate = The records cannot be merged: the length of the merged record cannot be worked out — a sampling rate or a sample time is damaged. Sampling rates: the record { $base } Hz, the pasted channels { $pasted } Hz. The pasted channels stay unmerged, and the paste can be undone.
+
 merge-channel-1 = Channel 1
 
 merge-channel-2 = Channel 2
@@ -814,6 +834,22 @@ msg-combine-units =
 # Message box: combining channels of different sampling rates.
 msg-combine-rates = The selected channels have different sampling rates
 
+# The display limits' window: its title, a quantity's heading (another one's is its unit) and the two fields under
+# it.
+limits-title = Display limits
+
+quantity-voltage = Voltage
+
+quantity-current = Current
+
+quantity-none = No unit
+
+quantity-adc = ADC counts
+
+limits-upper = Upper limit
+
+limits-lower = Lower limit
+
 # The channel context menu.
 cmenu-on-freq = Show on the frequency diagram
 
@@ -839,6 +875,10 @@ cmenu-reset-zoom = Restore the original size
 
 cmenu-rect-zoom = Rectangular zoom
 
+cmenu-limits = Change the display limits…
+
+cmenu-limits-reset = Reset the display limits
+
 cmenu-level-line = Level line
 
 cmenu-copy-merge = Copy channels to merge records
@@ -861,6 +901,42 @@ cmenu-name-underline = Underline
 cmenu-name-color = Name colour…
 
 cmenu-plot-color = Plot colour…
+
+# The channel menu, and the menu of a row of the channels' window: a copy of each selected channel, below it; $count is how many they are.
+cmenu-duplicate =
+    { $count ->
+        [1] Duplicate channel
+       *[other] Duplicate channels ({ $count })
+    }
+
+# The channel menu, and the menu of a row of the channels' window: deletes the selected channels; $count is how many they are.
+cmenu-delete =
+    { $count ->
+        [1] Delete channel
+       *[other] Delete channels ({ $count })
+    }
+
+# The question before channels are deleted that others are computed from or are copies of. $gone: the names of the channels to be deleted, $over: of those that depend on them (each up to a few lines). The buttons: btn-keep, btn-delete-too, btn-cancel.
+delete-dependents =
+    Other channels depend on those to be deleted.
+
+    To be deleted:
+    { $gone }
+
+    Depending on them:
+    { $over }
+
+    If you keep them, they become channels of their own:
+    their values stay, the formulas do not.
+
+# The last line of a list of channel names that is too long; $count is how many more there are.
+delete-more = … and { $count } more
+
+# A button of that question: the channels computed from the deleted ones stay.
+btn-keep = Keep
+
+# A button of that question: the channels computed from the deleted ones are deleted too.
+btn-delete-too = Delete them too
 
 # The time ruler context menu.
 rmenu-microseconds = Microseconds
@@ -908,49 +984,97 @@ kmenu-hide = Hide the comment
 
 kmenu-edit-level = Edit the level
 
-# The diagram menus.
-diag-create = Create
-
+# The rows of the diagrams' lists, and names on their toolbars.
 diag-show-all = Show all
 
 diag-hide-all = Hide all
 
 diag-channels = Channels
 
-diag-show-reset = Show the reset characteristics
-
-diag-between = Range between the visors
-
-diag-show-values = Show values
-
-diag-show-reim = Show the real and imaginary parts
-
-diag-show-polar = Show the RMS value and the angle
-
 diag-reload = Reload the characteristic databases
 
 diag-abs-angle = Absolute angle
 
-diag-angle-ref = Angle reference
-
 diag-dir-only = Direction only
 
-diag-settings = Settings
-
-# The diagram's context menu: the submenu that chooses the visors the diagram reads, and its first item (the
-# record's own visors, the default).
+# The button of the visors a plane reads («Візири»), and the first row of its list (the record's own visors, the default),
+# which the lists of the vector and the frequency diagram have too.
 diag-visors = Visors
 diag-visors-record = Record's visors
 
-# Tooltips of the diagram toolbars (the first line of a tooltip is the longer description).
-dtool-channels = Channel setup
+# The toolbar of a diagram's window. A button's name is its label in a window of its own and its tooltip's title; `…-tip` is
+# the tooltip's sentence. A drop-down's label ends with its choice («Angles: IA»).
+dw-channels-tip = What is shown; the list stays open while you tick
+dw-angle = Angles
+dw-angle-tip = Absolute angles, or the channel the angles are counted from
+# The choice in the label of the drop-down above: angles are absolute.
+dw-angle-abs = absolute
+dw-visor = Visor
+dw-visor-tip = The visor the vectors are read at
+# The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the
+# visors the record's view shows.
+dw-visor-record = as in the record
+# The tooltip's sentence ($tip) when the record hides the chosen visor, or one of the chosen pair ($hidden: «V3», «V2, V3»):
+# the diagram reads the record's own ($read: «V1», on a plane «V1 / V2»).
+dw-visor-hidden = { $tip }. Hidden in the record: { $hidden }; the diagram reads { $read }
+dw-values = Values
+dw-values-tip = RMS values and angles in the tables
+dw-names = Names
+dw-names-tip = The channels' names at the arrows' tips
+dw-direction-tip = Every arrow as long as the circle's radius
+# The tables of the vector diagram.
+dw-currents = Currents
+dw-voltages = Voltages
+# The frequency diagram's window. Its visor and values lists; the values chosen, in the button's label (the two in
+# percent head the harmonics' percent column too) and in the list.
+dw-freq-visor-tip = The visor the spectrum is computed at
+dw-freq-values-tip = Absolute values, percent of H1 or of the RMS
+dw-values-abs = absolute
+dw-values-h1 = % of H1
+dw-values-rms = % of RMS
+dw-list-abs = Absolute values
+dw-list-h1 = % of the fundamental (H1)
+dw-list-rms = % of the RMS value
+# Its number fields: the label in a window, the one in a narrow pane, the tooltip's sentence.
+dw-periods = Periods
+dw-periods-short = T
+dw-periods-tip = How many periods to process
+dw-harmonics-count = Harmonics
+dw-harmonics-short = H
+dw-harmonics-tip = How many harmonics to show
+# The sentence above with the numbers the field takes ($max: the largest), when a record is open.
+dw-field-range = { $tip }: 1 to { $max }
+# Its tables: the columns of the fundamental and of the RMS value, the title of the chosen channel's harmonics.
+dw-h1 = H1
+dw-rms = RMS
+dw-harmonics = Harmonics
 
-dtool-dir-only = Show only the direction on the diagram
+# The planes' toolbar (circle and differential) and lists. `dw-values-…`: the choice in the label («Values: Z, φ»), then
+# the rows of the list.
+dw-visors-tip = The visors the trajectory runs between
+dw-plane-values-tip = The channels' values at visor { $visor } in the table
+dw-values-none = none
+dw-values-polar = Z, φ
+dw-values-reim = R + jX
+dw-values-hide = Do not show
+dw-values-polar-row = Z, φ – RMS value and angle
+dw-values-reim-row = R + jX – real and imaginary parts
+dw-between = Between visors
+dw-between-tip = Only the part of the trajectory between the visors
+dw-reset = Reset zones
+dw-reset-tip = Show the reset characteristics too
+dw-plane-names-tip = The channels' names at visor { $visor }
+dw-pair-rx = Create an R / X pair…
+dw-pair-diff = Create an Idiff / Ires pair…
+# The panel with the protection characteristics, and the toggle that shows it beside a docked diagram.
+dw-chars = Characteristics
+dw-chars-tip = The characteristics' panel beside the diagram
+dw-chars-no-room = No room for the characteristics' panel: make the diagram wider
+dw-reload = Reload
+# Under a plane: what a cell of its grid is worth («Cell 2 Ohm · 25 W»).
+dw-cell = Cell { $value }
 
-dtool-reset = Show the reset characteristics
-
-dtool-reset-short = Reset characteristics
-
+# Tooltips of the buttons under a plane.
 dtool-zoom-in = Zoom in
 
 dtool-zoom-out = Zoom out
@@ -964,8 +1088,6 @@ dtool-left = Move left
 dtool-right = Move right
 
 diag-error-int = Enter a whole number.
-
-diag-error-int-range = Enter a whole number from 1 to { $max }.
 
 # The axis label of the restraint current on the differential diagram.
 diag-axis-restraint = Ires
@@ -991,26 +1113,6 @@ pair-right-rx = Reactance
 btn-add = Add
 
 btn-delete = Delete
-
-freq-title = Frequency diagram settings
-
-freq-group-calc = Calculation
-
-freq-periods = Number of periods processed:
-
-freq-harmonics = Number of harmonics:
-
-freq-group-values = Values
-
-freq-absolute = Absolute values
-
-freq-percent = In percent (normalised)
-
-freq-group-norm = Normalisation
-
-freq-by-fundamental = By the fundamental
-
-freq-by-rms = By the RMS value
 
 # The scale-box text of the differential diagram: value and unit.
 diag-axis-value-bare = { " " }{ $value } { $unit }
@@ -1202,18 +1304,97 @@ settings-encoding-note = Note: after the encoding is changed, the change takes e
 
 # --- Save, panes (language work, unit j3) ---
 
+# The title of the system's save dialog of «Save as».
+dialog-save-record = Save the record as
+
 # Save-as filters.
 filter-save-cfg = COMTRADE records (*.cfg)
 
 filter-save-cff = COMTRADE'13 records (*.cff)
 
-filter-set = CASTOR record settings (*.set)
+filter-set = CASTOR parameter set (*.set)
 
 status-no-record-save = No record to save.
 
 error-unknown-format = { $path } — unknown format
 
 prompt-save-changes = Save the changes to { $title }?
+
+# The window of Save As, before the file dialog. The rows of choices: save-standard (1991, 1999, 2013), save-data (ASCII, BINARY, BINARY32, FLOAT32), save-files (save-files-two, save-files-one), save-vectors (btn-one-channel, btn-two-channels).
+save-window-title = Save as a new oscillogram
+save-standard = Standard
+save-data = Data format
+save-files = Files
+save-files-two = .cfg + .dat
+save-files-one = one .cff file
+save-vectors = Vector channels
+btn-one-channel = One channel
+btn-two-channels = Two channels
+btn-next = Next…
+
+# The tips of a choice that is off.
+save-tip-2013 = Only in the 2013 standard
+save-tip-times = Such a file cannot give the times of this record's samples
+
+# Below the rows, for the choice in save-vectors: channels with a magnitude and an angle. $names: some of them, by commas. R, X, P, Q, Re and Im are the ends of the new channels' names, always these letters.
+save-one-channel-is = { $names }: the file has the curve, and the formula in the parameter set (.set) gives the angle. Without it, and in other programs, the circle and vector diagrams are not right.
+save-two-channels-are = { $names }: the file has two parts, R and X, P and Q or Re and Im. The curve of the channel itself and the levels and limits set on it are not in the file.
+
+# What the choice cannot keep. $names: channels, by commas; $limit, $ohms: numbers of ohms; $marks: yes, the file marks missing samples; no, it cannot (1991) and has the limit there; $format: BINARY, ASCII.
+save-note-ohms =
+    { $marks ->
+        [no] Impedances over { $limit } Ω ({ $names }) are written as { $limit } Ω: { $format } has no room for them beside the smaller ones.
+       *[yes] Impedances over { $limit } Ω ({ $names }) are written as “no data”: { $format } has no room for them beside the smaller ones.
+    }
+# The same for channels with different limits. $limits: save-note-ohms-limit of each, by commas.
+save-note-ohms-each =
+    { $marks ->
+        [no] The largest impedances are written as the limit of the channel: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
+       *[yes] The largest impedances are written as “no data”: { $format } has no room for them beside the smaller ones. The limits: { $limits }.
+    }
+save-note-ohms-limit = { $name } — { $limit } Ω
+# $marks: no, the file (1991) cannot mark a sample without a value, and the impedance is $limits there; yes, the record is one of 1991 where they stood so, and the new file marks them.
+save-note-ohms-stand =
+    { $marks ->
+        [no] The 1991 standard does not mark missing data: large impedances stand there ({ $limits }).
+       *[yes] Impedances that stood for missing data ({ $limits }) are written as “no data”.
+    }
+save-note-ohms-lasting = Among them is a lasting value of about { $ohms } Ω.
+save-note-beforehand = FLOAT32 is chosen because { $format } has no room for the largest impedances beside the smaller ones.
+# $count: channels; $part: percent of a channel's range.
+save-note-rounded = Channels rounded: { $count }. The error is up to { $part } % of the channel's range.
+save-note-digits = Channels rounded: { $count }. FLOAT32 has 7 significant digits.
+save-note-counts = Channels shown in ADC counts ({ $names }) will have other counts: they get a new scale in the file.
+save-note-no-angle = The angle of { $names } is not kept: the currents and voltages they are computed from are rounded too much in this format.
+save-note-missing = The 1991 standard does not mark missing data: the value before it stands there.
+save-note-ratios = The 1991 standard has no transformer ratios: they are not in the file.
+save-note-zone = Only the 2013 standard has the time zone: it is not in the file.
+save-note-newer = Older programs may not open such a file.
+save-note-lost = There is no formula any more for { $names }: channels they were computed from have been deleted. With “One channel” their angle is lost.
+
+# A save of a record that is not the same as its file any more: channels were pasted, merged or deleted. The buttons: menu-save-as, btn-parameters-only, btn-cancel.
+prompt-unlike-file =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to keep them,
+    save a new record.
+
+# The same question when channels were deleted: with the parameters only, the file keeps them.
+prompt-deleted-channels =
+    The channels of { $title } are no longer those in its file.
+    A parameter set (.set) holds no channels: to save them
+    without the deleted ones, save a new record.
+    With the parameters only, the deleted channels stay
+    in the file and are there again when it is opened.
+
+# A button of that question: only the parameters are saved.
+btn-parameters-only = Parameters only
+
+# Save As: files the save would replace and the file dialog has not asked about; $name lists them.
+prompt-replace-file =
+    { $count ->
+        [one] The file { $name } already exists. Replace it?
+       *[other] The files { $name } already exist. Replace them?
+    }
 
 # The context menu of a docking pane caption.
 pane-menu-floating = &Floating
@@ -1257,7 +1438,7 @@ diag-header-volts = { $value } V
 diag-header-amps = { $value } A
 
 
-# Quick analysis (the property sheet with six pages). Page titles in the Outlook bar on the left.
+# Quick analysis (the property sheet with seven pages). Page titles in the Outlook bar on the left.
 quick-title = Quick analysis
 quick-calc = Calculate
 quick-cancel = Cancel
@@ -1267,6 +1448,31 @@ quick-page-phase-phase = Phase-to-phase impedances
 quick-page-phase = Phase impedances
 quick-page-differential = Differential currents
 quick-page-formula = Formula editor
+
+# The page of the «Quick analysis» sheet that adds a time axis among the channels (its title in the bar), and its fields.
+quick-page-time-axis = Time axis
+axis-page-title = Additional time axis
+# The name a new axis gets, shown at the left of its row.
+axis-default-name = Time axis
+axis-name = Name
+axis-unit = Units
+# The moment an added time axis counts from: the field on the page and the submenu of the axis' menu.
+axis-zero = Zero of the axis
+axis-zero-start = Start of the record
+axis-zero-trigger = Trigger moment
+axis-zero-v1 = Vertical visor 1
+axis-zero-v2 = Vertical visor 2
+axis-zero-v3 = Vertical visor 3
+# Where the new axis goes.
+axis-place = Place
+axis-place-below = Below the selected channel
+axis-place-end = At the end
+# The button that adds the axis.
+axis-add = Add
+# The menu of an added time axis and the dialog that renames it.
+axis-rename = Rename…
+axis-rename-title = Name of the time axis
+axis-delete = Delete
 # The short caption on the page's icon (differential current).
 quick-glyph-differential = Idiff
 quick-currents = Currents
@@ -1573,6 +1779,12 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+# Save As: $error is the reason in a few words. The program adds the file to the line.
+error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
+# A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
+error-old-file-kept =
+    { $error }
+    The file { $name } could not be put back. Its previous samples are kept beside it, in the file { $kept }.
 
 # The comment the program writes into a merged record (text written into the record, in the language at the moment of merging).
 # Each line is one message: { $n } is the record's number in the merge (1, 2), { $value } the line's value.

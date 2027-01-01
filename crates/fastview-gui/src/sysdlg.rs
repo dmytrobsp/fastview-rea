@@ -30,8 +30,9 @@ pub enum Job {
     /// A task never run inside a frame (#263): the print window and the system page setup, whose callbacks and paint
     /// hook reach the program through a pointer; the CUPS print.
     Outside(Box<dyn FnOnce() -> bool + Send>),
-    /// A save dialog that reports the chosen file type: `filters` are (description, extension).
-    SaveTyped { filters: Vec<(String, String)>, dir: Option<String>, name: String, owner: isize },
+    /// A save dialog that reports the chosen file type: `filters` are (description, extension), `filter` the one chosen
+    /// at first.
+    SaveTyped { filters: Vec<(String, String)>, filter: usize, dir: Option<String>, name: String, title: String, owner: isize },
 }
 
 /// The dialog in progress and what runs when it ends.
@@ -79,30 +80,31 @@ pub fn run(job: Job) -> Picked {
         Job::Save(d) => d.save_file().map(|p| (p, None)),
         Job::Folder(d) => d.pick_folder().map(|p| (p, None)),
         Job::Task(f) | Job::Outside(f) => f().then(|| (PathBuf::new(), None)),
-        Job::SaveTyped { filters, dir, name, owner } => save_typed(&filters, dir, &name, owner),
+        Job::SaveTyped { filters, filter, dir, name, title, owner } => save_typed(&filters, filter, dir, &name, &title, owner),
     }
 }
 
 /// comdlg32's save dialog on Windows, which reports the chosen file type
 /// (OPENFILENAME's nFilterIndex); elsewhere rfd's, which does not.
 #[cfg_attr(test, allow(dead_code))]
-fn save_typed(filters: &[(String, String)], dir: Option<String>, name: &str, owner: isize) -> Picked {
+fn save_typed(filters: &[(String, String)], filter: usize, dir: Option<String>, name: &str, title: &str, owner: isize) -> Picked {
     #[cfg(windows)]
     {
         use windows_sys::Win32::UI::Controls::Dialogs::{GetSaveFileNameW, OFN_EXPLORER, OFN_HIDEREADONLY, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW};
         let wide = |s: &str| s.encode_utf16().collect::<Vec<u16>>();
-        let mut filter: Vec<u16> = Vec::new();
+        let mut types: Vec<u16> = Vec::new();
         for (desc, ext) in filters {
-            filter.extend(wide(desc));
-            filter.push(0);
-            filter.extend(wide(&format!("*.{ext}")));
-            filter.push(0);
+            types.extend(wide(desc));
+            types.push(0);
+            types.extend(wide(&format!("*.{ext}")));
+            types.push(0);
         }
-        filter.push(0);
+        types.push(0);
         let mut file = vec![0u16; 1024];
         let n = wide(name);
         file[..n.len().min(1023)].copy_from_slice(&n[..n.len().min(1023)]);
         let dir_w: Option<Vec<u16>> = dir.map(|d| wide(&d).into_iter().chain(Some(0)).collect());
+        let title_w: Vec<u16> = wide(title).into_iter().chain(Some(0)).collect();
         // SAFETY: every pointer outlives the call; the file buffer's size is
         // given.
         unsafe {
@@ -110,11 +112,12 @@ fn save_typed(filters: &[(String, String)], dir: Option<String>, name: &str, own
             ofn.lStructSize = std::mem::size_of::<OPENFILENAMEW>() as u32;
             // Owned by the frame (`dialogs::file_dialog`).
             ofn.hwndOwner = owner as *mut std::ffi::c_void;
-            ofn.lpstrFilter = filter.as_ptr();
-            ofn.nFilterIndex = 1;
+            ofn.lpstrFilter = types.as_ptr();
+            ofn.nFilterIndex = filter as u32 + 1;
             ofn.lpstrFile = file.as_mut_ptr();
             ofn.nMaxFile = file.len() as u32;
             ofn.lpstrInitialDir = dir_w.as_ref().map_or(std::ptr::null(), |d| d.as_ptr());
+            ofn.lpstrTitle = title_w.as_ptr();
             ofn.Flags = OFN_EXPLORER | OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_HIDEREADONLY | OFN_NOCHANGEDIR;
             if GetSaveFileNameW(&mut ofn) == 0 {
                 return None;
@@ -126,14 +129,33 @@ fn save_typed(filters: &[(String, String)], dir: Option<String>, name: &str, own
     #[cfg(not(windows))]
     {
         let _ = owner;
-        let mut dlg = crate::dialogs::file_dialog();
-        for (desc, ext) in filters {
+        let mut dlg = crate::dialogs::file_dialog().set_title(title);
+        // The first one added is the one chosen at first.
+        for (desc, ext) in filters.iter().skip(filter).chain(&filters[..filter]) {
             dlg = dlg.add_filter(desc.as_str(), &[ext.as_str()]);
         }
         if let Some(d) = dir {
             dlg = dlg.set_directory(d);
         }
         dlg.set_file_name(name).save_file().map(|p| (p, None))
+    }
+}
+
+/// The system's Yes / No box with `text`, No first (inside a [`Job::Task`]); whether Yes was chosen.
+#[cfg_attr(test, allow(dead_code))]
+pub fn confirm(text: &str, owner: isize) -> bool {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{MessageBoxW, IDYES, MB_DEFBUTTON2, MB_ICONWARNING, MB_YESNO};
+        let wide = |s: &str| s.encode_utf16().chain(Some(0)).collect::<Vec<u16>>();
+        // SAFETY: a modal box over our own window (or none) with strings that outlive the call.
+        unsafe { MessageBoxW(owner as *mut std::ffi::c_void, wide(text).as_ptr(), wide(crate::app::APP_TITLE).as_ptr(), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = owner;
+        let ask = rfd::MessageDialog::new().set_level(rfd::MessageLevel::Warning).set_title(crate::app::APP_TITLE);
+        ask.set_description(text).set_buttons(rfd::MessageButtons::YesNo).show() == rfd::MessageDialogResult::Yes
     }
 }
 
@@ -219,17 +241,40 @@ pub mod testing {
     use super::*;
     use std::sync::{Mutex, MutexGuard};
 
-    /// What the next dialog answers once the test lets it (process-wide: only a test that holds `gate()`
-    /// may reach `pick`; the others get the cancel).
+    /// What the next dialog answers once the test lets it (process-wide: the test that holds `gate()` gets it, on its
+    /// thread; the dialogs of the others get the cancel).
     pub static ANSWER: Mutex<Option<std::sync::mpsc::Receiver<Picked>>> = Mutex::new(None);
     static ONE_AT_A_TIME: Mutex<()> = Mutex::new(());
+    /// The thread of the test that took the gate last.
+    static HOLDER: Mutex<Option<std::thread::ThreadId>> = Mutex::new(None);
+
+    /// What a save dialog proposed: the folder, the file name, and the extension of the file type chosen in it.
+    pub type Proposed = (Option<String>, String, String);
+    thread_local! {
+        /// The last save dialog this thread's program asked for.
+        pub static PROPOSED: std::cell::RefCell<Option<Proposed>> = const { std::cell::RefCell::new(None) };
+    }
 
     /// Serialises the tests that use the gate; the next dialog waits for `send`.
     pub fn gate() -> (MutexGuard<'static, ()>, std::sync::mpsc::Sender<Picked>) {
         let g = ONE_AT_A_TIME.lock().unwrap_or_else(|e| e.into_inner());
+        *HOLDER.lock().unwrap() = Some(std::thread::current().id());
         let (tx, rx) = channel();
         *ANSWER.lock().unwrap() = Some(rx);
         (g, tx)
+    }
+
+    /// The answer for a dialog asked for on this thread: the holder's.
+    pub fn take() -> Option<std::sync::mpsc::Receiver<Picked>> {
+        let mine = *HOLDER.lock().unwrap() == Some(std::thread::current().id());
+        mine.then(|| ANSWER.lock().unwrap().take()).flatten()
+    }
+
+    /// The answer to the next dialog of a test that holds the gate already.
+    pub fn next() -> std::sync::mpsc::Sender<Picked> {
+        let (tx, rx) = channel();
+        *ANSWER.lock().unwrap() = Some(rx);
+        tx
     }
 }
 
@@ -245,8 +290,12 @@ impl App {
         let in_frame_ok = !matches!(job, Job::Outside(_));
         #[cfg(test)]
         let runner: Box<dyn FnOnce() -> Picked + Send> = {
+            if let Job::SaveTyped { filters, filter, dir, name, title, .. } = &job {
+                assert_eq!(*title, crate::i18n::tr("dialog-save-record"));
+                testing::PROPOSED.set(Some((dir.clone(), name.clone(), filters[*filter].1.clone())));
+            }
             drop(job);
-            let rx = testing::ANSWER.lock().unwrap().take();
+            let rx = testing::take();
             // A timeout answers as a cancel: a test that blocks on the dialog fails on its assertions, it does not hang CI.
             Box::new(move || rx.and_then(|rx| rx.recv_timeout(std::time::Duration::from_secs(10)).ok()).flatten())
         };
@@ -289,6 +338,20 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(5));
         }
         panic!("timed out: {what}");
+    }
+
+    /// The answer a test holds is for its own dialogs: one that another test, on its own thread, asks for meanwhile gets the
+    /// cancel and leaves it.
+    #[test]
+    fn a_dialog_of_another_test_leaves_the_answer() {
+        let task = || Job::Task(Box::new(|| true));
+        let (_guard, _tx) = testing::gate();
+        std::thread::scope(|s| {
+            s.spawn(|| App::new().pick(task(), |_, _, _| {}));
+        });
+        assert!(testing::ANSWER.lock().unwrap().is_some(), "taken by a dialog of a test that does not hold the gate");
+        App::new().pick(task(), |_, _, _| {});
+        assert!(testing::ANSWER.lock().unwrap().is_none(), "the holder's own takes it");
     }
 
     fn temp_dir(tag: &str) -> PathBuf {
@@ -369,6 +432,7 @@ mod tests {
             app.request_close(i);
             assert!(app.setfile.prompt.is_some());
             app.answer_save_prompt(&ctx, Some(true));
+            app.pass_save_window(None);
             assert!(app.sysdlg_busy(), "the Save As dialog is up");
             assert_eq!(app.docs.len(), before, "still open while the dialog is up");
             answer.send(save.then(|| (dir.join("saved.cfg"), Some(0)))).unwrap();
@@ -407,6 +471,7 @@ mod tests {
         frame(&mut app);
         assert!(app.setfile.prompt.is_some(), "b asks first");
         app.answer_save_prompt(&ctx, Some(true));
+        app.pass_save_window(None);
         assert!(app.sysdlg_busy());
         frame(&mut app);
         frame(&mut app);

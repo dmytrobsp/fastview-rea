@@ -178,6 +178,25 @@ pub fn dock_extent(drop: Drop, size: Vec2, area: Rect) -> f32 {
     }
 }
 
+/// How deep a group was when it was last docked: its size across its edge, or its share beside another group.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct LastDocked {
+    /// The size is a width.
+    pub width: bool,
+    pub extent: f32,
+}
+
+/// The size a group's drop is worked out with ([`dock_extent`]): its window's `size`, but as deep as it was last docked
+/// (`last`), when that was on the drop's axis. (An outside window is much larger than its pane was.)
+pub fn drop_size(drop: Drop, size: Vec2, last: Option<LastDocked>) -> Vec2 {
+    let (Drop::Edge(e, _) | Drop::Beside(e)) = drop else { return size };
+    match last {
+        Some(l) if l.width && e.vertical() => Vec2::new(l.extent, size.y),
+        Some(l) if !l.width && !e.vertical() => Vec2::new(size.x, l.extent),
+        _ => size,
+    }
+}
+
 /// A block's size when it docks at its create size: at least half the documents' area `span` across its edge
 /// → that half, rounded down.
 pub fn start_extent(size: f32, span: f32) -> f32 {
@@ -204,6 +223,79 @@ pub fn keep_mdi_room(size: f32, span: f32, later: usize) -> f32 {
     let floor = crate::dpi::s(CLAMPED_MIN_PT);
     let room = crate::dpi::s(MDI_MIN_PT + 6.0) + later as f32 * (floor + crate::dpi::s(DIVIDER_PX));
     size.min((span - room).max(floor)).min(size.max(floor))
+}
+
+/// The characteristics' panel beside a docked plane: as wide as it is given, and the least it and the plane take
+/// (points at 100 %).
+pub const CHARS_W: f32 = 300.0;
+pub const CHARS_LEAST: f32 = 180.0;
+pub const PLANE_LEAST_W: f32 = 240.0;
+
+/// How a group at the left or right edge grows for the characteristics' panel of the plane in front ([`CHARS_W`]). Its
+/// own size, the base, is what is stored and dragged; the growth is worked out anew in every pass and stored nowhere.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Growth {
+    /// What it would grow by; 0 for a group that does not.
+    pub want: f32,
+    /// The widest it grows to: the documents and the blocks after it keep theirs.
+    pub room: f32,
+    /// The least the plane takes of it, its window's frame included.
+    pub least: f32,
+}
+
+impl Growth {
+    /// The growth of a plane's group that may become `room` wide, `frame` of it round what the plane and the panel share
+    /// ([`pane_frame`]). None where even that has no room for the two.
+    pub fn in_room(room: f32, frame: f32) -> Growth {
+        let s = crate::dpi::s;
+        let least = s(PLANE_LEAST_W) + frame;
+        if room < least + s(CHARS_LEAST) {
+            return Growth::default();
+        }
+        Growth { want: s(CHARS_W), room, least }
+    }
+
+    /// The size shown for the size `base`: that much more, at most the room, but never less than its own.
+    pub fn total(&self, base: f32) -> f32 {
+        if self.want == 0.0 {
+            return base;
+        }
+        base.max((base + self.want).min(self.room))
+    }
+
+    /// The base after a drag of the divider that gives the group `size` in all; it was `base`. Below the room it is the
+    /// size less the whole growth, so that [`Self::total`] shows that size again; a group pulled narrower stops where the
+    /// plane has its least width beside the panel. At the room the divider of a group that has grown stops, a drag past it
+    /// too: the base stays what it was when it fills the room already, else it is the least that does; a size with a
+    /// growth in it is never the base. A group wider than the room by itself has not grown: it is dragged as any other.
+    pub fn dragged(&self, size: f32, base: f32) -> f32 {
+        if self.want == 0.0 {
+            return size;
+        }
+        if size >= self.room {
+            return if base > self.room { size } else { base.max(self.room - self.want) };
+        }
+        if size == self.total(base) {
+            return base;
+        }
+        let least = self.least.min(self.room - self.want).min(base);
+        (size - self.want).max(least)
+    }
+}
+
+/// What a group's width loses to the frames round the content of its front pane: the window's border, a point at each
+/// side, and in a group with a tab strip (`tabbed`) the tab control's.
+pub fn pane_frame(tabbed: bool) -> f32 {
+    2.0 + if tabbed { 2.0 * crate::dpi::s(GROUP_FRAME_PX) } else { 0.0 }
+}
+
+/// What a docked or slid-out group's width holds of a [`Growth`].
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Grown {
+    /// What it has grown by in this pass.
+    pub now: f32,
+    /// What it grows by with the characteristics shown.
+    pub shown: f32,
 }
 
 /// Swap two tabs of a strip's order.
@@ -364,6 +456,8 @@ pub struct Dockable {
     pub slide_extent: Option<f32>,
     hover_since: Option<f64>,
     next_check: f64,
+    /// How deep it (or the group it was a tab of) was when it was last docked in this run.
+    pub last_docked: Option<LastDocked>,
     /// A show with activation asked for (the ribbon's toggle): the next
     /// frame slides the group out and starts the hide check's timer.
     show_req: bool,
@@ -371,7 +465,7 @@ pub struct Dockable {
 
 impl Dockable {
     pub fn new(create: Vec2, spot: Spot) -> Dockable {
-        Dockable { place: Place::Docked, spot, extent: None, gen: 0, order: 0, float_rect: None, create, out: false, slide: 0.0, slide_extent: None, hover_since: None, next_check: 0.0, show_req: false }
+        Dockable { place: Place::Docked, spot, extent: None, gen: 0, order: 0, float_rect: None, create, out: false, slide: 0.0, slide_extent: None, hover_since: None, next_check: 0.0, last_docked: None, show_req: false }
     }
 
     /// The recent floating rect, or the create rect at `origin`.
@@ -1007,6 +1101,12 @@ mod tests {
         assert_eq!(dock_extent(Drop::Edge(Edge::Right, true), Vec2::new(700.0, 300.0), frame), 500.0);
         assert_eq!(dock_extent(Drop::Edge(Edge::Bottom, false), Vec2::new(700.0, 200.0), frame), 200.0);
         assert_eq!(dock_extent(Drop::Beside(Edge::Top), Vec2::new(300.0, 400.0), frame), 300.0);
+        // Back from a window of its own: as deep as it was, on the same axis.
+        let (window, last) = (Vec2::new(1080.0, 720.0), Some(LastDocked { width: true, extent: 360.0 }));
+        assert_eq!(drop_size(Drop::Edge(Edge::Left, true), window, last), Vec2::new(360.0, 720.0));
+        assert_eq!(drop_size(Drop::Beside(Edge::Right), window, last), Vec2::new(360.0, 720.0));
+        assert_eq!(drop_size(Drop::Edge(Edge::Bottom, true), window, last), window, "a width says nothing of a height");
+        assert_eq!((drop_size(Drop::Tab, window, last), drop_size(Drop::Edge(Edge::Left, true), window, None)), (window, window));
     }
 
     #[test]

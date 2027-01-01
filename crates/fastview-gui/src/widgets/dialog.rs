@@ -103,7 +103,7 @@ fn attention_now(ctx: &egui::Context) -> bool {
 }
 
 /// The ink of a disabled label or glyph (`text` at 40 %).
-pub(super) fn off_ink() -> Color32 {
+pub(crate) fn off_ink() -> Color32 {
     crate::theme::palette().disabled()
 }
 /// The caption: 25 px, 31 / 35 at 125 / 150 % (measured on the print dialog).
@@ -425,11 +425,12 @@ impl DialogKeys {
         let saved_key = self.id.with("fv_saved_focus");
         let mine = |f: &egui::Id| self.ring.iter().any(|s| s.0 == *f);
         let focus_here = ctx.memory(|m| m.focused()).filter(mine);
-        // Or the focus a message box took from it (`message_box`).
-        let taken = ctx.data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took"))).flatten().filter(mine);
+        // Or the focus taken from it before it was seen to be covered: by a message box (`message_box`), or by the
+        // tree of a dialog it opened in this very pass (`win_tree`).
+        let taken = ctx.data(|d| d.get_temp::<Option<egui::Id>>(egui::Id::new("fv_focus_took"))).flatten().filter(mine);
         let focus_here = focus_here.or(taken.filter(|_| !self.active));
         if taken.is_some() && !self.active {
-            ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(egui::Id::new("fv_box_took")));
+            ctx.data_mut(|d| d.remove_temp::<Option<egui::Id>>(egui::Id::new("fv_focus_took")));
         }
         if !self.active {
             if let Some(f) = focus_here {
@@ -1093,7 +1094,7 @@ pub fn caption_close(ui: &mut egui::Ui, bar: Rect, id: egui::Id) -> bool {
     if resp.hovered() {
         ui.painter().rect_filled(r, radius(), SUNKEN);
     }
-    crate::tips::pointer_tip_inset(ui, &resp, crate::tips::TipImage::None, "", &tr("btn-close"), false, 3.0);
+    crate::tips::pointer_tip_inset(ui, &resp, "", &tr("btn-close"), false, 3.0);
     // The glyph: a 1.5 pt cross in `muted`.
     let g = Rect::from_center_size(r.center(), Vec2::splat(crate::dpi::s(8.0)));
     let st = Stroke::new(1.5f32, MUTED);

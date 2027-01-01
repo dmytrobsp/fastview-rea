@@ -21,6 +21,12 @@ pub struct DialogState {
     pub hdr_edit: Option<HdrEdit>,
     pub channels: Option<crate::chandlg::ChannelsDlg>,
     pub coef: Option<crate::chandlg::CoefDlg>,
+    /// «Границі відображення» (#533).
+    pub limits: Option<crate::limits_dlg::LimitsDlg>,
+    /// An added time axis being renamed (#357).
+    pub axis_name: Option<crate::axis_page::AxisNameDlg>,
+    /// The question about the channels computed from those to be deleted (#584).
+    pub delete: Option<crate::setfile::DeleteBox>,
     /// Message boxes (MB_OK) waiting for OK, shown one
     /// after another in the order the modal boxes and the posted errors
     /// come.
@@ -81,6 +87,9 @@ impl Default for DialogState {
             hdr_edit: None,
             channels: None,
             coef: None,
+            limits: None,
+            axis_name: None,
+            delete: None,
             alerts: Default::default(),
             alert_frames: 0,
             names_offers: Default::default(),
@@ -357,12 +366,13 @@ impl Doc {
         if let Some(b) = raw {
             let guess = if matches!(program, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&b) } else { program };
             // A UTF-8 record's `.hdr` (a 2013 export's header text) is read
-            // as UTF-8 when it is valid UTF-8 — kept byte for byte on save.
+            // as UTF-8 when it is valid UTF-8 — kept byte for byte on save, but for its line ends.
             let utf8 = self.osc.text_enc == Some(Encoding::Utf8) && std::str::from_utf8(&b).is_ok();
             self.hdr_cp = if utf8 { Encoding::Utf8 } else { guess };
-            self.hdr = Some(comtrade::decode_bytes(&b, self.hdr_cp));
-            // The reader keeps the `.hdr` bytes (written back on every
-            // save) and stores their guessed code page as
+            // One CR at a line end (#540): a comment saved from a settings text that had gained CRs heals.
+            self.hdr = Some(fvb_core::settree::one_cr(&comtrade::decode_bytes(&b, self.hdr_cp)));
+            // The reader keeps the `.hdr` text (written back on every
+            // save, its bytes but for the line ends) and stores their guessed code page as
             // `Comments/Codepage` — the guess
             // under the program encoding, as older `.set` files carry it.
             self.set.tree.section_mut("Comments").set_int("Codepage", crate::setfile::cp_code(guess));
@@ -526,10 +536,11 @@ impl Doc {
                 let unique = new_f.iter().filter(|n| n.to_lowercase() == new_f[i].to_lowercase()).count() == 1;
                 (old_f[i] != new_f[i] && unique).then(|| new_f[i].clone())
             };
-            for c in self.computed.iter_mut().filter(|c| crate::setfile::is_formula(c)) {
+            for c in self.computed.iter_mut().filter(|c| c.formula != crate::merge_ui::PENDING) {
                 c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
             }
         }
+        self.gone_follow_codepage();
         for p in self.dif_pairs.iter_mut().chain(self.rx_pairs.iter_mut()) {
             for n in [&mut p.a, &mut p.b] {
                 if let Some(new) = by_row(n) {
@@ -594,8 +605,12 @@ impl Doc {
     /// The `.hdr` file to write beside a saved `.cfg` (CRLF lines, in the
     /// comment's code page), if the record has a comment.
     pub fn hdr_file_bytes(&self) -> Option<Vec<u8>> {
-        let t = self.hdr.as_ref().filter(|t| !t.is_empty())?;
-        Some(comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
+        self.comment_bytes(self.hdr.clone()?)
+    }
+
+    /// A `.hdr` file's bytes with the comment `t`; `None` when it is empty.
+    pub fn comment_bytes(&self, t: String) -> Option<Vec<u8>> {
+        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
     }
 
     /// Recompute every derived series after a coefficient, primary/secondary
@@ -840,7 +855,7 @@ impl App {
     /// A dialog's default button and Cancel (IsDialogMessage): Enter = OK,
     /// Esc = Cancel — not while a message box is up (it takes them).
     pub fn dialog_keys(&self, ctx: &egui::Context) -> Option<bool> {
-        if !self.dlg.alerts.is_empty() {
+        if !self.dlg.alerts.is_empty() || self.dlg.delete.is_some() || self.large_record_up(ctx) {
             return None;
         }
         ctx.input(|i| if i.key_pressed(egui::Key::Enter) { Some(true) } else if i.key_pressed(egui::Key::Escape) { Some(false) } else { None })
@@ -865,6 +880,8 @@ impl App {
         self.hdr_comment_window(ctx);
         self.channels_window(ctx);
         self.coef_window(ctx);
+        self.limits_window(ctx);
+        self.axis_name_window(ctx);
         self.alert_window(ctx);
         self.names_offer_window(ctx);
     }
@@ -1205,8 +1222,7 @@ impl App {
             // OK: CRs removed, `UserData` written, modified every time.
             Some(true) => {
                 if let Some(d) = self.active_doc_mut() {
-                    d.set.tree.section_mut("Comments").set_str("UserData", &st.text.replace('\r', ""));
-                    d.set.modified = true;
+                    d.type_record_comment(&st.text);
                 }
             }
             Some(false) => {}
@@ -1996,7 +2012,7 @@ mod tests {
         d.init_set_keys();
         d.osc.analog[1].id = "Другой".into();
         for i in [3, 1] {
-            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+            d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(i), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         }
         d.dif_pairs.push(crate::diagram::ChanPair::new("IA ДОМНА 6", "IB ДОМНА 6"));
         app.analysis_tab = AnalysisTab::Zero;
@@ -2052,7 +2068,7 @@ mod tests {
         d.osc.analog[3].id = "Ток линии В".into();
         d.osc.analog[4].id = "Ток линии С".into();
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(4), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(4), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert!(app.append_computed(&[("X".into(), "\"Ток линии С\"*2".into())]).is_some());
         let d = app.active_doc_mut().unwrap();
         let before = d.computed[0].samples.clone();
@@ -2219,7 +2235,7 @@ mod tests {
         d.osc.analog[0].id = "Uл√3".into();
         d.init_record_text(Encoding::Cp1251);
         d.init_set_keys();
-        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false });
+        d.comments.push(Comment { kind: CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 10, to: 20 }, text: String::new(), locked: false, hidden: false, id: Default::default() });
         assert!(app.append_computed(&[("X".into(), "\"Uл√3\"*2".into())]).is_some());
         let formula = |app: &App| app.active_doc().unwrap().computed.iter().find(|c| c.name == "X").unwrap().formula.clone();
         let d = app.active_doc_mut().unwrap();
@@ -2381,7 +2397,8 @@ mod tests {
         d.set.modified = false;
         let st = app.dlg.hdr_edit.take().unwrap();
         let d = app.active_doc_mut().unwrap();
-        d.set.tree.section_mut("Comments").set_str("UserData", &st.text.replace('\r', ""));
+        d.type_record_comment(&st.text);
+        assert!(d.set.modified);
         assert_eq!(d.set.tree.section("Comments").unwrap().get_str("UserData", ""), "a\nb");
         assert_eq!(d.hdr.as_deref(), Some("hdr"));
         let d = app.active_doc_mut().unwrap();
@@ -2603,7 +2620,7 @@ mod tests {
         let mut app = App::new();
         app.add_doc(enc_doc(Encoding::Utf8));
         let (v, c): (PaneId, PaneId) = (app.add_copy(Pane::Vector), app.add_copy(Pane::Circle));
-        app.diag_cmd(v, DiagCmd::ToggleChan(3), egui::Pos2::ZERO);
+        app.diag_cmd(v, DiagCmd::ToggleChan(3));
         let (a, b) = (app.docs[0].osc.analog[3].id.clone(), app.docs[0].osc.analog[4].id.clone());
         app.choice_mut(c).unwrap().rx_pairs.push(ChanPair::new(a, b));
         app.apply_codepage(0, Encoding::Utf8);
@@ -2662,7 +2679,7 @@ mod tests {
         assert!(app.dlg.names_offers.is_empty());
     }
 
-    /// #321: «Налаштування з файлу…» is a batch too: its box counts as the record's one.
+    /// #321: «Завантажити набір параметрів…» is a batch too: its box counts as the record's one.
     #[test]
     fn loading_settings_shows_the_bad_name_box_once() {
         let mut app = mojibake_app();

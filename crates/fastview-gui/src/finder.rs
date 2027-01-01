@@ -199,14 +199,14 @@ fn decode(bytes: &[u8]) -> String {
 
 /// The COMTRADE header reader: station and block from line 1
 /// (block «-» without a second token), the start time from the line after
-/// the channel, frequency and rate lines; `.cfg` dates are month first,
-/// `.cff` day first, swapped when the month is above 12; years below 100 get
-/// +2000.
+/// the channel, frequency and rate lines, its date read as the record's own
+/// reader does ([`fvb_core::comtrade::stamp_date`]): by the revision in line 1.
 pub fn read_comtrade_header(text: &str, cff: bool) -> Option<(String, String, Stamp)> {
     let lines: Vec<&str> = text.lines().filter(|l| !(cff && l.trim_start().starts_with("---"))).collect();
     let first: Vec<&str> = lines.first()?.split(',').collect();
     let station = first.first()?.trim().to_string();
     let block = first.get(1).map(|b| b.trim().to_string()).filter(|b| !b.is_empty()).unwrap_or_else(|| "-".into());
+    let rev = first.get(2).and_then(|r| r.trim().parse().ok()).unwrap_or(1991);
     let total: usize = lines.get(1)?.split(',').next()?.trim().parse().ok()?;
     let mut at = 2 + total + 1;
     let nrates: usize = lines.get(at)?.trim().parse().ok()?;
@@ -216,11 +216,7 @@ pub fn read_comtrade_header(text: &str, cff: bool) -> Option<(String, String, St
     if nums.len() < 7 {
         return None;
     }
-    let (mut mo, mut d) = if cff { (nums[1], nums[0]) } else { (nums[0], nums[1]) };
-    if mo > 12 {
-        std::mem::swap(&mut mo, &mut d);
-    }
-    let y = if nums[2] < 100 { nums[2] + 2000 } else { nums[2] };
+    let (y, mo, d) = fvb_core::comtrade::stamp_date(&format!("{}/{}/{}", nums[0], nums[1], nums[2]), rev)?;
     Some((station, block, Stamp { y: y as i32, mo: mo as u32, d: d as u32, h: nums[3] as u32, mi: nums[4] as u32, s: nums[5] as u32 }))
 }
 
@@ -1201,15 +1197,21 @@ mod tests {
     }
 
     #[test]
-    fn comtrade_header_dates_month_first_for_cfg_day_first_for_cff() {
+    fn comtrade_header_dates_go_by_the_revision() {
         // `.cfg`: 17/08 → month 17 > 12 → swapped to 17 August.
         let (st, bl, t) = read_comtrade_header(CFG, false).unwrap();
         assert_eq!((st.as_str(), bl.as_str()), ("ПС Заря", "Рег-1"));
         assert_eq!((t.y, t.mo, t.d, t.h, t.mi, t.s), (2008, 8, 17, 13, 59, 10));
         let cfg = CFG.replace("17/08/2008,13", "03/04/08,13");
-        assert_eq!(read_comtrade_header(&cfg, false).unwrap().2.mo, 3, ".cfg reads month first");
-        assert_eq!(read_comtrade_header(&cfg, true).unwrap().2.mo, 4, ".cff reads day first");
-        assert_eq!(read_comtrade_header(&cfg, true).unwrap().2.y, 2008);
+        for (rev, month) in [(",1991", 3), ("", 3), (",1999", 4), (",2013", 4)] {
+            let cfg = cfg.replace(",1999", rev);
+            let cff = format!("--- file type: CFG ---\r\n{cfg}");
+            for t in [read_comtrade_header(&cfg, false), read_comtrade_header(&cff, true)] {
+                let t = t.unwrap().2;
+                assert_eq!((t.y, t.mo, t.d), (2008, month, 7 - month), "{rev}");
+            }
+        }
+        assert_eq!(read_comtrade_header(&cfg.replace("03/04/08", "03/04/98"), false).unwrap().2.y, 1998);
         let no_block = CFG.replace("ПС Заря,Рег-1,1999", "ПС Заря");
         assert_eq!(read_comtrade_header(&no_block, false).unwrap().1, "-");
     }

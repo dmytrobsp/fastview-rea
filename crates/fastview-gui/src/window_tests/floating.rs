@@ -19,10 +19,11 @@ fn diagram_panes_float_redock_and_auto_hide() {
         w.idle(2);
     };
     let docked = canvas(&w).expect("the vector pane is drawn");
-    double(&mut w, Pos2::new(docked.left() + 60.0, docked.top() - 10.0));
+    let caption = Pos2::new(docked.left() + 60.0, w.app.geo.dock_rects.at(PaneId::VECTOR).expect("docked").top() + 10.0);
+    double(&mut w, caption);
     assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Floating);
-    let floating = canvas(&w).expect("drawn in its window");
-    double(&mut w, Pos2::new(floating.left() + 60.0, floating.top() - 10.0));
+    let floating = w.app.dock.docks[PaneId::VECTOR].float_rect.expect("its window");
+    double(&mut w, Pos2::new(floating.left() + 60.0, floating.top() + 10.0));
     assert_eq!(w.app.dock.docks[PaneId::VECTOR].place, Place::Docked, "a double-click on the floating caption redocks");
     // Pin: the strip on the right; hover its first button 400 ms.
     w.app.dock.docks[PaneId::VECTOR].pin();
@@ -43,9 +44,8 @@ fn diagram_panes_float_redock_and_auto_hide() {
 fn a_floating_pane_is_no_dialog() {
     use docking::Place;
     let mut w = Win::new();
-    let canvas = |w: &Win| w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r);
-    let docked = canvas(&w).expect("the vector pane is drawn");
-    let at = Pos2::new(docked.left() + 60.0, docked.top() - 10.0);
+    let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("the vector pane is drawn");
+    let at = Pos2::new(docked.left() + 60.0, docked.top() + 10.0);
     let ev = |pressed| event::primary(at, pressed);
     w.run(vec![egui::Event::PointerMoved(at)]);
     w.run(vec![ev(true), ev(false)]);
@@ -65,7 +65,7 @@ fn a_floating_pane_is_no_dialog() {
     // A press on the window's caption, tab strip or toolbar over the
     // view leaves the focus off the view.
     let tab = w.app.geo.pane_tab_rects.iter().map(|(_, r)| r.center()).next().expect("the tab strip");
-    let toolbar = Pos2::new(win.right() - 12.0, win.center().y);
+    let toolbar = w.app.insts[PaneId::VECTOR].toolbar.expect("the toolbar").right_center() - Vec2::new(12.0, 0.0);
     let caption = Pos2::new(win.left() + 60.0, win.top() + 10.0);
     w.press(egui::PointerButton::Primary, caption, caption);
     assert_eq!(w.app.chrome.copy_focus, app::CopyFocus::Pane(PaneId::VECTOR), "the caption gives the pane the focus");
@@ -315,8 +315,8 @@ fn floating_and_slid_out_captions_under_the_short_drag_rule() {
     // Floating: a click (press and release in place) changes nothing,
     // the press shows the move cursor.
     let mut w = Win::new();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::VECTOR).map(|(_, r)| *r).expect("drawn");
-    let dbl = Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0);
+    let docked = w.app.geo.dock_rects.at(PaneId::VECTOR).expect("drawn");
+    let dbl = Pos2::new(docked.left() + 60.0, docked.top() + 10.0);
     w.run(vec![egui::Event::PointerMoved(dbl)]);
     w.run(vec![ev(dbl, true), ev(dbl, false)]);
     w.run(vec![ev(dbl, true), ev(dbl, false)]);
@@ -421,7 +421,7 @@ fn a_pane_floated_for_the_first_time_opens_at_the_frames_corner() {
     let mut w = Win::new();
     w.idle(3);
     let screen = w.ctx.screen_rect();
-    let canvas = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == app::PaneId::FREQUENCY).expect("the frequency diagram").1;
+    let canvas = w.under_caption(PaneId::FREQUENCY);
     assert!(w.ctx.available_rect().min != screen.min, "the ribbon takes the top: the documents' corner is elsewhere");
     double(&mut w, Pos2::new(canvas.left() + 60.0, canvas.top() - 10.0));
     assert_eq!(w.app.dock.docks[PaneId::FREQUENCY].place, Place::Floating);

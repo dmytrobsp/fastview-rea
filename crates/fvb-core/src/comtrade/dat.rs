@@ -202,7 +202,7 @@ fn read_ascii_rows(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Option
         let get = |i: usize| f.get(i).copied().unwrap_or(b"");
         stamps.push(ascii_stamp(get(1), rules));
         for (i, ch) in rec.analog.iter_mut().enumerate() {
-            push_sample(ch, ascii_value(get(2 + i), rules));
+            push_ascii(ch, ascii_value(get(2 + i), rules));
         }
         for (j, ch) in rec.digital.iter_mut().enumerate() {
             ch.samples.push(int_field(trim_blanks(get(2 + na + j))) != 0);
@@ -238,7 +238,7 @@ fn read_ascii_fields(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Opti
         // value = mult·a·raw + b; fields past the end
         // read as 0.
         for ch in rec.analog.iter_mut() {
-            push_sample(ch, ascii_value(sc.field(), rules));
+            push_ascii(ch, ascii_value(sc.field(), rules));
         }
         for ch in rec.digital.iter_mut() {
             ch.samples.push(sc.int() != 0);
@@ -255,7 +255,7 @@ fn width(k: DataFormat) -> usize {
 }
 
 /// A binary data file's record: its size in bytes and the type its values really have ([`Rules::record_size`]).
-fn binary_record(rec: &Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8]) -> Result<(usize, DataFormat), ComtradeError> {
+pub(super) fn binary_record(rec: &Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8]) -> Result<(usize, DataFormat), ComtradeError> {
     let na = rec.analog.len();
     let nd = rec.digital.len();
     // record = 4 (sample#) + 4 (timestamp) + na·width + the digital words.
@@ -394,16 +394,22 @@ fn trim_blanks(f: &[u8]) -> &[u8] {
     &f[s..e]
 }
 
-/// An analog sample from its raw value: `unit · a · raw + b`; a missing one
-/// (`None`) holds the channel's previous value, `b` for its first, and is
+/// [`push_sample`] of an ASCII value, which may have decimals.
+fn push_ascii(ch: &mut AnalogChannel, raw: Option<f64>) {
+    ch.decimals |= raw.is_some_and(|x| x.fract() != 0.0);
+    push_sample(ch, raw);
+}
+
+/// An analog sample from its raw value ([`AnalogChannel::value`]); a missing one
+/// (`None`) holds the channel's previous value, that of 0 for its first, and is
 /// marked in [`AnalogChannel::missing`] (grown only once a sample is missing).
 fn push_sample(ch: &mut AnalogChannel, raw: Option<f64>) {
     let v = match raw {
-        Some(x) => ch.unit_mult * ch.a * x + ch.b,
+        Some(x) => ch.value(x),
         None => {
             ch.missing.resize(ch.samples.len(), false);
             ch.missing.push(true);
-            ch.samples.last().copied().unwrap_or(ch.b)
+            ch.samples.last().copied().unwrap_or(ch.offset())
         }
     };
     ch.samples.push(v);

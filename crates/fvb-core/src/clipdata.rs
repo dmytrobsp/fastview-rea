@@ -4,11 +4,15 @@
 //! The text is the settings-tree XML ([`crate::settree::Node`]) without a
 //! declaration or BOM, CR LF line ends and one TAB per level: a `channels`
 //! root with the record's time base and header, one `channel` child per
-//! copied channel. Numbers keep C printf formats, quirks
-//! included: `num_values` is `%g` (10⁶ samples print `1e+06`, read back by
-//! `_wtoi` as 1), `times` are µs printed `%i` (only the low 32 bits), the
-//! samples `%f,` with a trailing comma.
+//! copied channel. Numbers keep C printf formats:
+//! `num_values` is `%g`, so from 10⁶ samples up it is in exponent form
+//! (`1e+006`), rounded to 6 digits, and says nothing about the count: the
+//! lists are then read whole (#551). `times` are whole µs written in full
+//! (64-bit: a record may be longer than the 35.8 minutes 32 bits hold, #547),
+//! the samples `%f,` with a trailing comma, with more decimals where six would cut a value.
 
+use crate::comtrade::fmt_exact;
+use crate::recset::flag;
 use crate::settree::Node;
 use crate::views::fmt_g;
 
@@ -26,7 +30,7 @@ pub struct ClipRecord {
     pub times_us: Vec<i64>,
     /// `net_frequency`: the nominal frequency per sample.
     pub net_frequency: Vec<f64>,
-    /// `num_values` as written; [`ClipRecord::parse`] reads it with `_wtoi`.
+    /// `num_values` as written; [`value_count`] reads it.
     pub num_values: String,
     pub station_id: String,
     pub block_id: String,
@@ -44,7 +48,13 @@ pub struct ClipRecord {
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct ClipChannel {
     pub name: String,
+    /// The canonical unit, without a prefix: the unit of the `data`, `mul` and `offset`.
     pub dimension: String,
+    /// `file_unit`: the unit as the channel's file has it («кВ», "kV/s"), only while that is not the `dimension`. A paste
+    /// gives the channel its own scale in it back; an older release does not read it and keeps the canonical unit.
+    pub file_unit: String,
+    /// `angle` = `none`: the values do not give a phasor ([`crate::comtrade::Angle`]); an older release does not read it.
+    pub no_angle: bool,
     pub discrete: bool,
     pub desc2: String,
     pub desc3: String,
@@ -67,17 +77,23 @@ pub struct ClipChannel {
     /// `name_format`: the name's format (1 bold, 2 italic, 4 underline), only while not plain; a value that is not a
     /// whole number 0–7 reads as plain.
     pub name_format: i32,
+    /// `show_flags`: how the channel shows its values, by the bits of a `.set`'s `ShowFlags` ([`VIEW_FLAGS`] of them),
+    /// only while not plain. The `data` are the file's values all the same.
+    pub show_flags: u32,
     pub record_start_date: String,
     pub record_start_time: String,
     pub duration_ms: String,
     pub data: Vec<f64>,
 }
 
+/// The bits of [`ClipChannel::show_flags`]: RMS, first harmonic, without the DC part, inverted, ADC counts.
+pub const VIEW_FLAGS: u32 = flag::MODE_RMS | flag::MODE_HARMONIC | flag::REMOVE_DC | flag::INVERT | flag::ADC;
+
 fn join<T>(v: &[T], f: impl Fn(&T) -> String) -> String {
     v.iter().map(f).collect::<Vec<_>>().join(",")
 }
 
-fn flag(b: bool) -> &'static str {
+fn yes(b: bool) -> &'static str {
     if b {
         "true"
     } else {
@@ -97,6 +113,29 @@ pub fn wtoi(s: &str) -> i64 {
     sign * digits.parse::<i64>().unwrap_or(0)
 }
 
+/// The count `num_values` gives the `times` and `net_frequency` lists, read with `_wtoi`; `None` in exponent form
+/// (`%g` of 10⁶ and more: rounded, and `_wtoi` would read it as 1), where each list is as long as its own text (#551).
+pub fn value_count(num_values: &str) -> Option<usize> {
+    (!num_values.contains(['e', 'E'])).then(|| wtoi(num_values).max(0) as usize)
+}
+
+/// Releases up to 0.10.1 wrote each time cut to 32 bits (#547): in a list whose every time fits 32 bits, a step back
+/// of more than 2³¹ µs is that cut wrapping round, and 2³² µs are added from there on, once per wrap. A list written
+/// whole past 2³¹ µs holds a time outside 32 bits and is left alone.
+fn unwrap_times(times: &mut [i64]) {
+    if times.iter().any(|&t| i32::try_from(t).is_err()) {
+        return;
+    }
+    let (mut before, mut wraps) = (0, 0);
+    for t in times {
+        if before - *t > 1 << 31 {
+            wraps += 1 << 32;
+        }
+        before = *t;
+        *t += wraps;
+    }
+}
+
 /// `_wtof`: the longest leading decimal number (with an exponent), 0 if none.
 pub(crate) fn wtof(s: &str) -> f64 {
     let s = s.trim_start();
@@ -111,7 +150,7 @@ impl ClipRecord {
         root.set("num_values", &self.num_values);
         root.set("time_multiplier", &fmt_g(self.time_multiplier));
         root.set("discr_frequency", &format!("{}", self.rate as i32));
-        root.set("times", &join(&self.times_us, |&t| format!("{}", t as i32)));
+        root.set("times", &join(&self.times_us, i64::to_string));
         root.set("net_frequency", &join(&self.net_frequency, |&f| fmt_g(f)));
         root.set("stationID", &self.station_id);
         root.set("blockID", &self.block_id);
@@ -122,14 +161,18 @@ impl ClipRecord {
             let mut n = Node::new("channel");
             n.set("name", &c.name);
             n.set("dimension", &c.dimension);
+            if !c.file_unit.is_empty() && c.file_unit != c.dimension {
+                n.set("file_unit", &c.file_unit);
+            }
+            if c.no_angle {
+                n.set("angle", "none");
+            }
             n.set("type", if c.discrete { "discret" } else { "analog" });
             n.set("desc2", &c.desc2);
             n.set("desc3", &c.desc3);
             n.set("values_type", if c.primary_values { "primary" } else { "secondary" });
-            n.set("primary_mode", flag(c.primary_mode));
+            n.set("primary_mode", yes(c.primary_mode));
             for (k, v) in [
-                ("mul", c.mul),
-                ("offset", c.offset),
                 ("timeShift", c.time_shift),
                 ("primary_value", c.primary_value),
                 ("secondary_value", c.secondary_value),
@@ -138,9 +181,12 @@ impl ClipRecord {
             ] {
                 n.set(k, &fmt_g(v));
             }
+            // The scale is written whole: what a merged record is saved with.
+            n.set("mul", &fmt_exact(c.mul));
+            n.set("offset", &fmt_exact(c.offset));
             n.set("normal_state", &c.normal_state.to_string());
             n.set("values_count", &c.data.len().to_string());
-            n.set("custom_color_set", flag(c.color.is_some()));
+            n.set("custom_color_set", yes(c.color.is_some()));
             n.set("color_custom", &c.color.unwrap_or(0).to_string());
             if let Some(col) = c.name_color {
                 n.set("name_color", &col.to_string());
@@ -148,10 +194,27 @@ impl ClipRecord {
             if c.name_format != 0 {
                 n.set("name_format", &c.name_format.to_string());
             }
+            if c.show_flags & VIEW_FLAGS != 0 {
+                n.set("show_flags", &(c.show_flags & VIEW_FLAGS).to_string());
+            }
             n.set("record_start_date", &c.record_start_date);
             n.set("record_start_time", &c.record_start_time);
             n.set("duration_milli_sec", &c.duration_ms);
-            n.set("data", &c.data.iter().map(|v| format!("{v:.6},")).collect::<String>());
+            // Six decimals, and more for a channel of small steps: a thousandth of one.
+            let step = c.mul.abs();
+            let decimals = if step > 0.0 && step < 1e-3 { (3.0 - step.log10().floor()).min(17.0) as usize } else { 6 };
+            // A value between the steps is no ADC count but a FLOAT32 file's own: nine significant digits, all such a file
+            // holds. (A whole number of steps to within the rounding of value = scale × count + offset.)
+            let decimals_of = |v: f64| {
+                let count = (v - c.offset) / c.mul;
+                let rounding = 8.0 * f64::EPSILON * (v.abs() + c.offset.abs()) / step;
+                if c.discrete || v == 0.0 || (count - count.round()).abs() <= rounding {
+                    decimals
+                } else {
+                    (8.0 - v.abs().log10().floor()).max(decimals as f64) as usize
+                }
+            };
+            n.set("data", &c.data.iter().map(|&v| format!("{v:.0$},", decimals_of(v))).collect::<String>());
             root.children.push(n);
         }
         // The document starts with the declaration line (seen
@@ -162,12 +225,13 @@ impl ClipRecord {
         out.replace("\r\n", "\n").replace('\n', "\r\n")
     }
 
-    /// Read a clipboard document as the paste does: `num_values` by `_wtoi`
-    /// bounds the `times` (`_wtoi64`) and `net_frequency` (`_wtof`) arrays;
+    /// Read a clipboard document as the paste does: [`value_count`] of `num_values`
+    /// bounds the `times` (`_wtoi64`) and `net_frequency` (`_wtof`) arrays,
+    /// the times an older release cut to 32 bits made whole again;
     /// channels only under a `channels` root.
     pub fn parse(text: &str) -> Option<ClipRecord> {
         let root = Node::parse(text).ok()?;
-        let n = wtoi(&root.get("num_values", "")).max(0) as usize;
+        let n = value_count(&root.get("num_values", "")).unwrap_or(usize::MAX);
         let times_attr = root.get("times", "");
         let freq_attr = root.get("net_frequency", "");
         let mut rec = ClipRecord {
@@ -184,6 +248,7 @@ impl ClipRecord {
             channels: Vec::new(),
             valid: root.tag == "channels",
         };
+        unwrap_times(&mut rec.times_us);
         if !rec.valid {
             return Some(rec);
         }
@@ -201,6 +266,8 @@ impl ClipRecord {
             rec.channels.push(ClipChannel {
                 name: g("name"),
                 dimension: g("dimension"),
+                file_unit: g("file_unit"),
+                no_angle: g("angle") == "none",
                 discrete: g("type") == "discret",
                 desc2: g("desc2"),
                 desc3: g("desc3"),
@@ -217,6 +284,7 @@ impl ClipRecord {
                 color: (g("custom_color_set") == "true").then(|| wtoi(&g("color_custom")) as u32),
                 name_color: c.attrs.contains_key("name_color").then(|| wtoi(&g("name_color")) as u32),
                 name_format: g("name_format").trim().parse::<i32>().ok().filter(|b| (0..=7).contains(b)).unwrap_or(0),
+                show_flags: g("show_flags").trim().parse::<u32>().unwrap_or(0) & VIEW_FLAGS,
                 record_start_date: g("record_start_date"),
                 record_start_time: g("record_start_time"),
                 duration_ms: g("duration_milli_sec"),
@@ -289,7 +357,7 @@ mod tests {
         // has it).
         assert!(t.starts_with("<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<channels blockID=\"7\" discr_frequency=\"1000\" hdrFile=\"\" net_frequency=\"50,50,50\" num_values=\"3\""));
         assert!(t.contains("stationID=\"ПС &lt;1&gt;\""));
-        assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.250000,0.000000,\""));
+        assert!(t.contains("\r\n\t<channel color_custom=\"0\" custom_color_set=\"false\" data=\"1.000000,-2.25000000,0.000000100000000,\""));
         assert!(t.contains(" mul=\"0.5\" "));
         assert!(t.ends_with("</channels>\r\n"));
     }
@@ -321,23 +389,119 @@ mod tests {
         }
     }
 
+    /// #582: the unit of the channel's file goes with it when it is not the values' own, the scale in full, and the values
+    /// of small steps with the decimals they need. An older release reads the rest: the values, scale and offset in the
+    /// unit without a prefix.
+    #[test]
+    fn the_files_unit_and_a_small_step_round_trip() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("file_unit"), "absent while it is the dimension");
+        let c = &mut r.channels[0];
+        (c.dimension, c.file_unit, c.mul, c.offset) = ("V".into(), "mV".into(), 1.23456789e-7, 0.123456789);
+        c.data = vec![1.23456789e-7 * 3.0, -0.004, 12.0];
+        let text = r.to_text();
+        assert!(text.contains("dimension=\"V\"") && text.contains("file_unit=\"mV\""));
+        let back = &ClipRecord::parse(&text).unwrap().channels[0];
+        assert_eq!((back.dimension.as_str(), back.file_unit.as_str(), back.mul, back.offset), ("V", "mV", 1.23456789e-7, 0.123456789), "the scale and the offset in full");
+        assert!(back.data.iter().zip(&r.channels[0].data).all(|(a, b)| (a - b).abs() < 1.3e-10), "a thousandth of a step: {:?}", back.data);
+        (r.channels[0].mul, r.channels[0].data[1]) = (0.001, -0.0035);
+        r.channels[0].offset = 0.0005;
+        assert!(r.to_text().contains(",-0.003500,"), "six decimals else");
+    }
+
+    /// A value that is not a whole number of steps (a FLOAT32 file's, whatever its scale) has nine significant digits at
+    /// least, all that such a file holds; one that is keeps the decimals of the step, so the text of an ordinary channel
+    /// does not grow. A discrete channel's stay as they were.
+    #[test]
+    fn a_value_between_steps_has_nine_digits() {
+        let mut r = sample();
+        let floats: Vec<f32> = vec![1.234568e-4, -9.876543e-7, 3.4e-12, 0.1, -1.5, 12.345678, 123_456.79, 7.0, 0.0, f32::MIN_POSITIVE, f32::MAX];
+        for (mul, offset) in [(1.0, 0.0), (0.01, 0.0), (1000.0, 0.0), (0.0, 0.0)] {
+            let c = &mut r.channels[0];
+            (c.mul, c.offset, c.data) = (mul, offset, floats.iter().map(|&v| f64::from(v)).collect());
+            let back = ClipRecord::parse(&r.to_text()).unwrap().channels[0].data.iter().map(|&v| v as f32).collect::<Vec<_>>();
+            assert_eq!(back, floats, "the scale {mul}");
+        }
+        for (mul, offset) in [(0.01, 0.5), (0.0123456789, -250.0), (2.7407232e3, 0.0), (0.001, 1e6)] {
+            let c = &mut r.channels[0];
+            c.data = (-32767..32768).step_by(13).map(|n| mul * f64::from(n) + offset).collect();
+            let six: String = c.data.iter().map(|v| format!("{v:.6},")).collect();
+            (c.mul, c.offset) = (mul, offset);
+            assert!(r.to_text().contains(&format!(" data=\"{six}\"")), "six decimals for the scale {mul}");
+        }
+        let c = &mut r.channels[0];
+        (c.discrete, c.mul, c.offset, c.data) = (true, 0.0, 0.0, vec![0.0, 1.0]);
+        assert!(r.to_text().contains(" data=\"0.000000,1.000000,\""));
+    }
+
+    /// #570: how a channel is shown goes with it, absent while plain; bits that say no view, and text, read as none.
+    #[test]
+    fn the_view_round_trips() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("show_flags"), "absent while plain");
+        r.channels[0].show_flags = flag::INVERT | flag::ADC | flag::VISIBLE;
+        let text = r.to_text();
+        assert!(text.contains("show_flags=\"6144\""));
+        assert_eq!(ClipRecord::parse(&text).unwrap().channels[0].show_flags, flag::INVERT | flag::ADC);
+        for bad in ["-1", "x", "", "32769"] {
+            let t = text.replace("show_flags=\"6144\"", &format!("show_flags=\"{bad}\""));
+            assert_eq!(ClipRecord::parse(&t).unwrap().channels[0].show_flags, 0, "{bad}");
+        }
+    }
+
     #[test]
     fn round_trip_with_the_older_quirks() {
         let back = ClipRecord::parse(&sample().to_text()).unwrap();
-        assert_eq!(back.channels[0].data, [1.0, -2.25, 0.0], "%f drops values below 5e-7");
+        assert_eq!(back.channels[0].data, [1.0, -2.25, 1e-7], "%f would drop a value below 5e-7");
         assert_eq!(back.times_us, [0, 1000, 2000]);
         assert_eq!(back.station_id, "ПС <1>");
-        // 10⁶ samples: num_values "1e+006" (MSVC 12) bounds the arrays to one entry.
+        // 10⁶ samples: num_values "1e+006" (MSVC 12) is no count, the lists are read whole (#551).
         let mut big = sample();
         big.num_values = fmt_g(1e6);
         assert_eq!(big.num_values, "1e+006");
-        assert_eq!(ClipRecord::parse(&big.to_text()).unwrap().times_us, [0]);
-        // Times above 2³¹ µs keep only the low 32 bits.
-        big.times_us = vec![(1i64 << 31) + 5];
-        assert!(big.to_text().contains("times=\"-2147483643\""));
+        let back = ClipRecord::parse(&big.to_text()).unwrap();
+        assert_eq!((back.times_us, back.net_frequency), (vec![0, 1000, 2000], vec![50.0; 3]));
+        // A plain count still bounds the lists.
+        big.num_values = "2".into();
+        let back = ClipRecord::parse(&big.to_text()).unwrap();
+        assert_eq!((back.times_us, back.net_frequency), (vec![0, 1000], vec![50.0; 2]));
         // Another root tag: no channels.
         let other = ClipRecord::parse("<other num_values=\"1\"><channel name=\"x\"/></other>").unwrap();
         assert!(!other.valid && other.channels.is_empty());
+    }
+
+    /// #547: a time is written whole, not cut to 32 bits: past 2³¹ µs (35.8 min) and 2³² µs (71.6 min) it reads back
+    /// as it was, and a time that fits 32 bits is written as it always was.
+    #[test]
+    fn long_times_round_trip_whole() {
+        let mut r = sample();
+        r.times_us = vec![-1000, i64::from(i32::MAX), 1 << 31, (1 << 32) + 5, 5_400_000_000];
+        r.num_values = "5".into();
+        let t = r.to_text();
+        assert!(t.contains("times=\"-1000,2147483647,2147483648,4294967301,5400000000\""), "{t}");
+        assert_eq!(ClipRecord::parse(&t).unwrap().times_us, r.times_us);
+    }
+
+    /// A release up to 0.10.1 wrote each time cut to 32 bits: such a list reads back as the true times, past 2³¹ µs,
+    /// past 2³² µs and over a second wrap. A smaller step back stays, and so does a list that holds a time outside
+    /// 32 bits (written whole).
+    #[test]
+    fn times_cut_to_32_bits_are_read_whole_again() {
+        let mut r = sample();
+        let mut read = |times: &[i64]| {
+            (r.num_values, r.times_us) = (times.len().to_string(), times.to_vec());
+            ClipRecord::parse(&r.to_text()).unwrap().times_us
+        };
+        let cut = |times: &[i64]| times.iter().map(|&t| i64::from(t as i32)).collect::<Vec<_>>();
+        // A sample each 1000 s: past 2³¹, past 2³² and past 2³² + 2³¹.
+        let long: Vec<i64> = (0..8).map(|i| i * 1_000_000_000).collect();
+        assert_eq!(read(&cut(&long)), long);
+        // Steps back of 1 µs and of 2³¹ µs exactly stay.
+        for times in [[0, 2000, 1999], [-5000, -6000, 0], [0, i64::from(i32::MAX), -1]] {
+            assert_eq!(read(&times), times);
+        }
+        let whole = [3_000_000_000, 0, 1000];
+        assert_eq!(read(&whole), whole);
     }
 
     /// The merged header's lines in Ukrainian (as `lang/uk.ftl` makes them).

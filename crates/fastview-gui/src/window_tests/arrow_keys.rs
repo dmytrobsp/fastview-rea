@@ -20,6 +20,69 @@ fn the_loading_dialogs_arrows_pass_between_the_bar_and_cancel() {
     assert_eq!(focused(&w), cancel, "and back");
 }
 
+/// #357: the sheet's page «Вісь часу»: Enter («Додати») adds an axis of the fields below the selected channel and closes the
+/// sheet, no formula channel is made; Esc adds nothing; a blank name keeps the sheet open. A record of discrete channels
+/// only opens the sheet on this page, its other pages off; the `.set` gets no page's section from it.
+#[test]
+fn the_quick_sheets_time_axis_page_adds_an_axis() {
+    use crate::app::ChanKey;
+    use crate::timeaxis::AxisZero;
+    let open = |analog: bool| {
+        let mut w = Win::new();
+        let d = w.app.active_doc_mut().unwrap();
+        if analog {
+            d.selection = [ChanKey::Analog(1)].into();
+        } else {
+            d.osc.analog.clear();
+            d.chans.clear();
+            d.recompute_signals();
+            d.selection = [ChanKey::Digital(0)].into();
+        }
+        assert!(w.app.is_enabled(&app::Command::QuickAnalysis));
+        w.app.dispatch(app::Command::QuickAnalysis);
+        w.idle(3);
+        w
+    };
+    let mut w = open(true);
+    assert_eq!(w.app.analysis_tab, app::AnalysisTab::Formula);
+    w.app.analysis_tab = app::AnalysisTab::TimeAxis;
+    w.idle(2);
+    assert_eq!((w.app.axis_page.name.as_str(), w.app.axis_page.below), ("Вісь часу", true));
+    w.app.axis_page.name = "  ".into();
+    w.idle(1);
+    w.key(egui::Key::Enter);
+    assert!(w.app.quick_open && w.app.docs[0].axes.is_empty());
+    w.app.axis_page.name = "Друга вісь".into();
+    w.app.axis_page.zero = AxisZero::Visor(0);
+    w.idle(1);
+    w.key(egui::Key::Enter);
+    assert!(!w.app.quick_open);
+    let d = w.app.active_doc().unwrap();
+    assert_eq!(d.axes.iter().map(|a| (a.name.as_str(), a.unit, a.zero)).collect::<Vec<_>>(), [("Друга вісь", d.time_unit, AxisZero::Visor(0))]);
+    assert_eq!(crate::lanes::lane_layout(d)[2].key, ChanKey::Axis(d.axes[0].id));
+    assert_eq!((d.computed.len(), d.undo.len()), (0, 1));
+    assert!(d.set.tree.section("FormulaEditorPage").is_none_or(|s| s.attrs.is_empty()));
+    let mut w = open(true);
+    w.app.analysis_tab = app::AnalysisTab::TimeAxis;
+    w.idle(2);
+    w.key(egui::Key::Escape);
+    assert!(!w.app.quick_open && w.app.docs[0].axes.is_empty() && w.app.docs[0].undo.is_empty());
+    let mut w = open(false);
+    assert!(w.app.quick_open && w.app.analysis_tab == app::AnalysisTab::TimeAxis);
+    // The other pages in the bar take no click.
+    let sheet = w.ctx.memory(|m| m.area_rect(egui::Id::new("fv_quick_sheet"))).expect("the sheet");
+    for y in (sheet.top() as i32 + 40..sheet.bottom() as i32 - 60).step_by(20) {
+        w.click_at_once(Pos2::new(sheet.left() + 75.0, y as f32), egui::PointerButton::Primary);
+        assert_eq!(w.app.analysis_tab, app::AnalysisTab::TimeAxis);
+    }
+    w.idle(1);
+    w.key(egui::Key::Enter);
+    let d = w.app.active_doc().unwrap();
+    assert!(!w.app.quick_open && d.axes.len() == 1);
+    assert_eq!(crate::lanes::lane_layout(d)[1].key, ChanKey::Axis(d.axes[0].id));
+    assert!(crate::quick_ui::PAGE_KEYS.iter().all(|k| d.set.tree.section(k).is_none()));
+}
+
 /// The quick-analysis sheet's page list is the last member of the last span of a page: on the symmetrical,
 /// zero-sequence and formula pages ↓ from the last control of that span moves the focus to the list and
 /// the next arrow goes round; a lone «Відключити» passes the focus to the list and back (#239). The
@@ -384,7 +447,9 @@ fn the_formula_pages_tab_control_follows_the_page_list_in_the_arrow_walk() {
         (egui::Key::ArrowLeft, app::AnalysisTab::Phase),
         (egui::Key::ArrowRight, app::AnalysisTab::Differential),
         (egui::Key::ArrowRight, app::AnalysisTab::Formula),
-        (egui::Key::ArrowRight, app::AnalysisTab::Formula),
+        (egui::Key::ArrowRight, app::AnalysisTab::TimeAxis),
+        (egui::Key::ArrowRight, app::AnalysisTab::TimeAxis),
+        (egui::Key::ArrowLeft, app::AnalysisTab::Formula),
     ] {
         w.key(key);
         assert_eq!(w.app.analysis_tab, want, "{key:?}");
@@ -613,15 +678,11 @@ fn every_dialogs_arrow_spans_follow_its_template() {
         let kinds: Vec<String> = spans(&w, &crate::i18n::tr("print-title")).iter().map(|s| s.to_ascii_uppercase()).collect();
         assert_eq!(kinds, ["PP", "C", "P", "PPCCCCC"], "print");
     }
-    // The ratios, frequency-settings and comment dialogs.
+    // The ratios and comment dialogs.
     let mut w = Win::new();
     w.app.dispatch(app::Command::Coefficients);
     w.idle(4);
     check(&w, &crate::i18n::tr("ratios-title"), &["OPP"]);
-    let mut w = Win::new();
-    w.app.diag_cmd(crate::app::PaneId::FREQUENCY, diagram::DiagCmd::FreqSettings, Pos2::ZERO);
-    w.idle(4);
-    check(&w, &crate::i18n::tr("freq-title"), &["RR", "RR", "PP"]);
     let mut w = Win::new();
     w.app.slots.comment_edit = Some(crate::comments::CommentEdit { idx: 0, text: "x".into() });
     w.idle(4);

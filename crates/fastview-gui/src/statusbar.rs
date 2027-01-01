@@ -167,7 +167,7 @@ impl App {
         let unit = |ch: ChanKey| match ch {
             ChanKey::Analog(i) => d.osc.analog.get(i).map(|a| a.shown_unit()),
             ChanKey::Computed(j) => d.computed.get(j).map(|c| fvb_core::units::Shown::computed(&c.unit)),
-            ChanKey::Digital(_) => None,
+            ChanKey::Digital(_) | ChanKey::Axis(_) => None,
         };
         let hval = |j: usize| -> Option<(ChanKey, f64)> {
             let h = &d.hviz[j];
@@ -192,7 +192,7 @@ impl App {
                 let value = if adc(c1) {
                     format!("{} ", fvb_core::views::fmt_g((dv + 0.5).floor()))
                 } else {
-                    let (v, u) = fvb_core::views::si_scaled(dv, unit(c1).expect("hval checked it"), &crate::i18n::tr);
+                    let (v, u) = fvb_core::views::si_shown(dv, unit(c1).expect("hval checked it"), &crate::i18n::tr, fvb_core::views::fmt_g);
                     format!("{} {u}", fvb_core::views::fmt_g(v))
                 };
                 out.push(StatusField { kind: FieldKind::HInterval, label: FieldKind::HInterval.label(false), value });
@@ -317,6 +317,10 @@ mod tests {
         assert_eq!((s[0].label.as_str(), s[0].value.as_str()), ("Hor. visor 1:", format!("   5 {unit}").as_str()));
         assert_eq!(s[1].value, format!("2005 {unit}"));
         assert_eq!((s[2].label.as_str(), s[2].value.as_str()), ("Hor. interval:", format!("2 k{unit}").as_str()));
+        // A difference that reads 1000 has the next prefix.
+        a.active_doc_mut().unwrap().hviz[1].value = 1_004.999_9;
+        assert_eq!(a.cursor_status().unwrap()[2].value, format!("1 k{unit}"));
+        a.active_doc_mut().unwrap().hviz[1].value = 2005.0;
         a.active_doc_mut().unwrap().chans[0].adc_counts = true;
         let s = a.cursor_status().unwrap();
         assert_eq!((s[0].value.as_str(), s[2].value.as_str()), ("   5 ", "2000 "));

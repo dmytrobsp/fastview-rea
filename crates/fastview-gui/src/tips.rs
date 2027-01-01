@@ -1,44 +1,35 @@
 //! Tooltips, flat (design §2, §4): after half a second over an element — a disabled one too — a white box with a 1 pt
-//! `line` border and radius 6, a bold title and a description wrapped near 210 px; a pane toolbar's tool shows its
-//! picture at the left. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
+//! `line` border and radius 6, a bold title and a description wrapped near 210 px. A ribbon button's tip hangs under it ([`button_tip`]); a toolbar button's opens under the
 //! pointer ([`pointer_tip`]).
 
-use eframe::egui::{self, Color32, Pos2, Rect, Vec2};
-
-/// The image a tooltip shows: a toolbar tool's (its owner's painter of the glyph, given the 22 px cell and the ink), or
-/// none (a plain one-line tip, or title and description).
-#[derive(Clone, Copy)]
-pub enum TipImage<'a> {
-    None,
-    Tool(&'a dyn Fn(&egui::Painter, Rect, Color32)),
-}
+use eframe::egui::{self, Color32, Pos2, Vec2};
 
 /// A ribbon button's tooltip (design §2: a title and one sentence, from the language file), hanging under the button
 /// at its left. `title` empty: a plain one-line tip with `desc` only.
 pub fn button_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str) {
     let at = Pos2::new(r.rect.left(), r.rect.bottom() + crate::dpi::s(6.0));
-    tip(ui, r, at, TipImage::None, title, desc, true, 2.0);
+    tip(ui, r, at, title, desc, true, 2.0);
 }
 
 /// A toolbar button's tooltip: 18 px under the pointer, kept on the
 /// screen; its title bold or not (the panes' vertical toolbars write
 /// it in the regular weight, a dialog's toolbar in bold).
-pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool) {
-    pointer_tip_inset(ui, r, img, title, desc, bold, 2.0);
+pub fn pointer_tip(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, bold: bool) {
+    pointer_tip_inset(ui, r, title, desc, bold, 2.0);
 }
 
 /// [`pointer_tip`] kept `inset` px inside the screen's right edge: a
 /// tooltip the system places stops 8 px short,
 /// a toolbar button's tip only 2.
-pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, img: TipImage, title: &str, desc: &str, bold: bool, inset: f32) {
+pub fn pointer_tip_inset(ui: &egui::Ui, r: &egui::Response, title: &str, desc: &str, bold: bool, inset: f32) {
     let at = ui.ctx().pointer_hover_pos().unwrap_or(r.rect.left_bottom()) + Vec2::new(0.0, crate::dpi::s(18.0));
-    tip(ui, r, at, img, title, desc, bold, inset);
+    tip(ui, r, at, title, desc, bold, inset);
 }
 
 /// The hover timing: shown after 0.5 s over `r` (restarted on entering it
 /// again), not after a press until the pointer leaves.
 #[allow(clippy::too_many_arguments)]
-fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
+fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
     if !r.contains_pointer() {
         return;
     }
@@ -65,7 +56,7 @@ fn tip(ui: &egui::Ui, r: &egui::Response, at: Pos2, img: TipImage, title: &str, 
     }
     // The visible tip's owner, for the auto-hide check.
     ctx.data_mut(|d| d.insert_temp(egui::Id::new("fv_tip_anchor"), (r.rect, pass)));
-    paint(ctx, at, img, title, desc, bold_title, inset);
+    paint(ctx, at, title, desc, bold_title, inset);
 }
 
 /// The rect of the element whose tooltip is up, when one was painted this
@@ -155,7 +146,7 @@ fn plain_layout(ctx: &egui::Context, desc: &str, font: &egui::FontId, text_x: f3
     PlainLayout { text, frame: Vec2::new((text_x + text_w + s(10.0)).round(), s(24.0)) }
 }
 
-fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, bold_title: bool, inset: f32) {
+fn paint(ctx: &egui::Context, at: Pos2, title: &str, desc: &str, bold_title: bool, inset: f32) {
     use crate::dpi::s;
     let p = crate::theme::palette();
     let pitch = s(16.0);
@@ -163,13 +154,10 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
     let font = egui::FontId::proportional(size);
     let bold_font = crate::widgets::text::bold_id(ctx, size);
     let width = |t: &str, f: &egui::FontId| ctx.fonts(|fs| fs.layout_no_wrap(t.to_owned(), f.clone(), p.text).size().x);
-    let plain = matches!(img, TipImage::None) && title.is_empty();
+    let plain = title.is_empty();
     // A plain tip is one line, sized by `plain_layout`: no wrapping for it.
     let lines = if plain { Vec::new() } else { wrap(ctx, desc, &font, wrap_width()) };
-    let text_x = match img {
-        TipImage::Tool(_) => s(29.0),
-        TipImage::None => s(10.0),
-    };
+    let text_x = s(10.0);
     let title_font = if bold_title { &bold_font } else { &font };
     let screen = ctx.screen_rect();
     let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
@@ -184,10 +172,6 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
         let (r, _) = ui.allocate_exact_size(size, egui::Sense::hover());
         let painter = ui.painter();
         painter.rect(r, crate::theme::RADIUS, p.window, egui::Stroke::new(1.0f32, p.line));
-        if let TipImage::Tool(t) = img {
-            // (the toolbar's 22 px cell, the glyph 4 px in)
-            t(painter, Rect::from_min_size(r.min + Vec2::new(s(5.0), s(2.0)), Vec2::splat(s(22.0))), p.icon);
-        }
         if let Some(l) = &plain_tip {
             painter.text(egui::pos2(r.left() + text_x, r.center().y), egui::Align2::LEFT_CENTER, &l.text, font.clone(), p.text);
             return;
@@ -202,6 +186,7 @@ fn paint(ctx: &egui::Context, at: Pos2, img: TipImage, title: &str, desc: &str, 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use eframe::egui::Rect;
 
     #[test]
     fn descriptions_wrap_by_words() {
@@ -209,8 +194,8 @@ mod tests {
         ctx.set_fonts(crate::app_fonts());
         let _ = ctx.run(Default::default(), |_| {});
         let font = egui::FontId::proportional(12.0);
-        let lines = wrap(&ctx, "Удалить постоянную составляющую осциллограммы", &font, 195.0);
-        assert_eq!(lines.join(" "), "Удалить постоянную составляющую осциллограммы");
+        let lines = wrap(&ctx, "Видалити постійну складову осцилограми", &font, 195.0);
+        assert_eq!(lines.join(" "), "Видалити постійну складову осцилограми");
         assert!(lines.len() >= 2, "{lines:?}");
         for l in &lines {
             let w = ctx.fonts(|f| f.layout_no_wrap(l.to_string(), font.clone(), egui::Color32::BLACK).size().x);
@@ -232,7 +217,7 @@ mod tests {
             crate::dpi::set(dpi);
             assert_eq!(wrap_width(), widths, "{dpi}");
             let font = egui::FontId::proportional(crate::dpi::font(12.0));
-            let got = wrap(&ctx, "Показать или скрыть панель параметров осциллограммы", &font, wrap_width());
+            let got = wrap(&ctx, "Показати або сховати панель параметрів осцилограми", &font, wrap_width());
             assert!(got.len() >= 2, "{dpi}: {got:?}");
             assert!(got.len() >= prev);
             prev = got.len();
@@ -346,9 +331,9 @@ mod tests {
             crate::dpi::with_dpi(dpi, || {
                 let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(4000.0, 800.0))), ..Default::default() };
                 // (an area shows from its second pass)
-                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                let mut out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
                 for _ in 0..2 {
-                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), TipImage::None, "", desc, true, 2.0));
+                    out = ctx.run(raw.clone(), |ctx| paint(ctx, Pos2::new(20.0, 20.0), "", desc, true, 2.0));
                 }
                 let (mut rects, mut texts) = (Vec::new(), Vec::new());
                 for cs in &out.shapes {

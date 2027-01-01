@@ -89,7 +89,8 @@ impl OscChannels {
             .collect();
         let mut rates: Vec<f64> = osc.analog.iter().map(|c| c.own_rate).collect();
         let np = |r: f64| osc.period_of(r).max(2);
-        let mut phasors: Vec<Phasors> = samples.iter().enumerate().map(|(i, s)| freqcorr::sliding_phasors(corr.map(|c| c.at_rate(rates[i])), i, s, np(rates[i]))).collect();
+        let of_samples = |i: usize, s: &[f64]| freqcorr::sliding_phasors(corr.map(|c| c.at_rate(rates[i])), i, s, np(rates[i]));
+        let mut phasors: Vec<Phasors> = samples.iter().zip(&osc.analog).enumerate().map(|(i, (s, c))| c.known_phasors().map_or_else(|| of_samples(i, s), <[_]>::to_vec)).collect();
         for c in extra {
             names.push(c.name.clone());
             let ch = phasors.len();

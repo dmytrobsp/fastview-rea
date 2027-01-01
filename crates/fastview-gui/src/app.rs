@@ -282,6 +282,8 @@ pub enum AnalysisTab {
     Phase,
     Differential,
     Formula,
+    /// The page that adds a time axis (#357); it makes no channel.
+    TimeAxis,
 }
 
 /// (channel, mode) → (generation, [finite min, finite max, min, max]).
@@ -310,7 +312,8 @@ pub struct ChanView {
     pub remove_dc: bool,
     /// Show in ADC counts (raw ADC counts instead of scaled units).
     pub adc_counts: bool,
-    /// Vertical window zoom (`Command::RectZoom`), reset by `Command::ResetZoom`.
+    /// The range the channel is drawn in when it is not its own (`Command::RectZoom`, the display limits: see
+    /// [`crate::limits`]), reset by `Command::ResetZoom`.
     pub window: Option<crate::oscgeom::Window>,
     /// Combined channels: channels sharing a group are drawn in one lane (the
     /// lane of the group's first visible member); «Сумістити канали» groups
@@ -343,6 +346,19 @@ pub struct ChanView {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name in its header (default plain).
     pub name_style: NameStyle,
+    /// A merge brought the channel in: it is not in the document's file ([`Doc::unlike_file`]).
+    pub foreign: bool,
+    /// Whether it is a copy of another channel, and what its own copies know it by.
+    pub copying: Copying,
+}
+
+/// How a channel of the record and its copies know of each other (#591): by a number that is the original's.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub struct Copying {
+    /// An original's number, once it has been copied.
+    pub mark: Option<u64>,
+    /// The number of the original this one is a copy of. A copy is not in the document's file.
+    pub of: Option<u64>,
 }
 
 /// What the colour dialog's OK changes: the selected channels' curve or name colour (the channel menu), or one
@@ -358,6 +374,8 @@ pub enum ColorTarget {
 
 /// The default colour of a channel's name (the `text` token of the CASTOR palette, `#1B1F24`).
 pub const NAME_COLOR: egui::Color32 = egui::Color32::from_rgb(0x1B, 0x1F, 0x24);
+/// The colour of a discrete channel's bar without one of its own.
+pub const BAR_COLOR: egui::Color32 = crate::theme::DISCRETE_BAR;
 
 /// The format of a channel's name where the channel area shows it (its header, a discrete row, the printed page):
 /// bold, italic, underlined, any of them together; the default is plain.
@@ -451,6 +469,8 @@ impl ChanView {
             order: None,
             name_color: None,
             name_style: NameStyle::default(),
+            foreign: false,
+            copying: Copying::default(),
         }
     }
 }
@@ -514,14 +534,21 @@ pub struct Computed {
     pub pending_phasors: Vec<Complex64>,
     /// A channel group («Сумістити канали»): formula channels can be members.
     pub group: Option<u32>,
-    /// Creation order: a new analog-kind record goes to the block's end,
-    /// so the block's end lists them by it.
+    /// The channel's own number, by the order of creation.
     pub seq: u64,
+    /// A new analog-kind record goes to the block's end, so the block's end lists them by creation order; a copy (#591)
+    /// has its original's place, below it.
+    pub place: u64,
     /// The colour was set by the colour dialog or a `.set`.
     pub custom_color: bool,
     /// The channel's own rate: set only by «Об’єднати» on the
     /// formula channels present; a later formula has none.
     pub own_rate: f64,
+    /// As [`ChanView::window`], in the values the formula has from the record's stored ones: `raw` divided by `raw_k`.
+    pub window: Option<crate::oscgeom::Window>,
+    /// How many times larger `raw` is than evaluated from the record's values as stored, by the ratios applied to them
+    /// now. It belongs to the values in `raw`: new ones have none until it is asked for ([`Doc::settle_formula_limits`]).
+    pub raw_k: Option<f64>,
     /// As [`ChanView::height`].
     pub height: Option<f32>,
     /// As [`ChanView::order`].
@@ -530,6 +557,9 @@ pub struct Computed {
     pub name_color: Option<egui::Color32>,
     /// As [`ChanView::name_style`].
     pub name_style: NameStyle,
+    /// A channel of its own with the values it has: what its `formula`, which is not evaluated any more, was over has been
+    /// deleted (#584).
+    pub kept: bool,
 }
 
 static NEXT_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -552,6 +582,7 @@ impl Computed {
 
     pub fn new(name: String, formula: String, samples: Vec<f64>, color: egui::Color32) -> Computed {
         let samples_raw = samples.clone();
+        let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Computed {
             name,
             key: None,
@@ -577,24 +608,48 @@ impl Computed {
             name_raw: None,
             pending_phasors: Vec::new(),
             group: None,
-            seq: NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed),
+            seq,
+            place: seq,
             custom_color: false,
             own_rate: 0.0,
+            window: None,
+            raw_k: None,
             height: None,
             order: None,
             name_color: None,
             name_style: NameStyle::default(),
+            kept: false,
         }
+    }
+
+    /// The channel once more, as a new one called `name`, in a lane of its own below it.
+    pub fn anew(&self, name: String) -> Computed {
+        let seq = NEXT_SEQ.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Computed { name, key: None, seq, group: None, order: None, ..self.clone() }
+    }
+
+    /// Whether it is a copy of another computed channel or lane.
+    pub fn is_copy(&self) -> bool {
+        self.place != self.seq
     }
 
     /// New evaluation results; the flags apply at the next
     /// [`Doc::reflag_computed`].
     pub fn set_values(&mut self, samples: Vec<f64>, phasors: Option<Vec<Complex64>>) {
         self.raw = samples.clone();
+        self.raw_k = None;
         self.raw_phasors = phasors.clone();
         self.samples = samples;
         self.phasors = phasors;
         self.display.clear();
+    }
+
+    /// Evaluated values as the sample accessor and the phasor cache return them with the channel's flags: minus the mean
+    /// of the whole periods of `n` samples with remove-DC, negated with invert (the phasors by invert only).
+    pub fn flagged(&self, raw: &[f64], phasors: Option<&[Complex64]>, n: usize) -> (Vec<f64>, Option<Vec<Complex64>>) {
+        let sign = if self.invert { -1.0 } else { 1.0 };
+        let dc = if self.remove_dc { whole_period_mean(raw, n) } else { 0.0 };
+        (raw.iter().map(|x| sign * (x - dc)).collect(), phasors.map(|p| p.iter().map(|z| z * sign).collect()))
     }
 
     /// A pending lane's display cache at own sample `k`.
@@ -858,8 +913,7 @@ pub fn shown_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, dc: f64
 }
 
 /// A horizontal visor: shown, the analog-kind channel (a record channel or a computed one,
-/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units. Not
-/// saved in `.set`.
+/// never a discrete one) whose scale it is on (`None` = never placed), and its value in that channel's units.
 #[derive(Debug, Clone, Copy, Default, PartialEq)]
 pub struct HVizir {
     pub shown: bool,
@@ -874,6 +928,15 @@ pub enum ChanKey {
     Analog(usize),
     Computed(usize),
     Digital(usize),
+    /// An added time axis by its id (`crate::timeaxis`): a row that is no channel.
+    Axis(u32),
+}
+
+impl ChanKey {
+    /// Whether the row is a channel's: an added time axis is none, so the commands over channels pass it by.
+    pub fn is_channel(self) -> bool {
+        !matches!(self, ChanKey::Axis(_))
+    }
 }
 
 /// A document with a change counter: every mutable access (`DerefMut`, so every `&mut Doc` taken from the list,
@@ -924,10 +987,24 @@ pub struct Doc {
     /// Source file path (for re-opening with a different encoding) — the
     /// document's path, which a Save As moves.
     pub path: Option<std::path::PathBuf>,
-    /// The path the record was opened from: the save's
-    /// same-file test compares with it, case-sensitively, and nothing ever
-    /// updates it.
+    /// The document's record file: the one it was opened from, the `.cfg` that was read when that was its `.dat`, or was
+    /// last saved to (#574).
     pub rec_path: Option<std::path::PathBuf>,
+    /// The file the record was opened from, while it is the document's record still: a save there, however its name is
+    /// spelled, does not write it again (`Doc::record_in_place`).
+    pub opened_from: Option<std::path::PathBuf>,
+    /// How the record differs from the one in `rec_path` (#537, #574).
+    pub rec_diff: crate::setfile::RecDiff,
+    /// The times of the record in `rec_path` when the document's are others, to take the marks back to them.
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    /// The channels of the record in `rec_path` that have been deleted from the document.
+    pub gone: Vec<crate::setfile::GoneChannel>,
+    /// The settings as they were before the paste that is not merged yet, when nothing was to be saved then: its undo
+    /// leaves the document unmodified again.
+    pub before_paste: Option<String>,
+    /// The time that merges put in front of the opened record's first sample, s: with it a sample of the record before a
+    /// merge and one after it are known to be of one moment (`crate::places`).
+    pub front: f64,
     /// Vertical visor 1 — "cursor 1" of the diagrams.
     pub main_cursor: usize,
     /// Vertical visor 2 — "cursor 2".
@@ -951,6 +1028,12 @@ pub struct Doc {
     pub dif_pairs: Vec<crate::diagram::ChanPair>,
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
+    /// The added time axes (`crate::timeaxis`), and the id the next one gets.
+    pub axes: Vec<crate::timeaxis::TimeAxis>,
+    pub next_axis: u32,
+    /// Where each vertical visor was last, for the axes that count from it while it is not shown. No record step takes it
+    /// back, as it is the visor's; a settings load, which may bring another place, does.
+    pub visor_last: [crate::timeaxis::VisorPlace; 3],
     pub comments: Vec<Comment>,
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
@@ -970,6 +1053,8 @@ pub struct Doc {
     pub selection: BTreeSet<ChanKey>,
     /// Anchor of a Shift+click range selection.
     pub sel_anchor: Option<ChanKey>,
+    /// Waves and values as told from the channels' samples ([`crate::selkeys`]).
+    pub sorts: crate::selkeys::Sorts,
     /// Next free channel-group id («Сумістити канали»).
     pub next_group: u32,
     /// Each group's members as the document keeps them: their
@@ -1062,7 +1147,8 @@ pub struct Doc {
     /// [`RawName`]), in step with the channels (`Doc::ensure_name_raw`).
     pub name_raw: Vec<RawName>,
     /// The record comment (`.hdr` text) and its code page. After the open only a paste writes them; the comment the user
-    /// types (`Command::HdrComment`) is `Comments/UserData` of the settings, read here at the next open.
+    /// types (`Command::HdrComment`, [`Doc::type_record_comment`]) is `Comments/UserData` of the settings, read here at
+    /// the next open.
     pub hdr: Option<String>,
     pub hdr_cp: Encoding,
     /// A paste made the record comment (`Comments/Codepage` is then 1, stored at save).
@@ -1070,9 +1156,6 @@ pub struct Doc {
     /// The record comment as of the open or the last save that wrote it, in the bytes of a `.hdr` file
     /// ([`Doc::hdr_file_bytes`]): what an undo or redo compares the comment with for the modified mark (#519).
     pub hdr_saved: Option<Vec<u8>>,
-    /// The summaries of pastes the saves wrote to `.hdr` files, each once: the only texts a save may take back from the
-    /// disk (#519), never a comment the record came with.
-    pub hdr_summaries: Vec<Vec<u8>>,
     /// The encoding the names were read in (the program's, or the UTF-8 a
     /// `.cfg` fixes): «Кодування»'s ANSI — the names as read.
     pub read_enc: Encoding,
@@ -1148,6 +1231,12 @@ impl Doc {
             name,
             path: None,
             rec_path: None,
+            opened_from: None,
+            rec_diff: Default::default(),
+            own_grid: None,
+            gone: Vec::new(),
+            before_paste: None,
+            front: 0.0,
             main_cursor: 0,
             aux_cursor: 0,
             v3_cursor: 0,
@@ -1159,6 +1248,9 @@ impl Doc {
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
+            axes: Vec::new(),
+            next_axis: 1,
+            visor_last: Default::default(),
             comments: Vec::new(),
             comment_hot: None,
             tab_color: None,
@@ -1167,6 +1259,7 @@ impl Doc {
             front_stamp: 0,
             selection: BTreeSet::new(),
             sel_anchor: None,
+            sorts: Default::default(),
             next_group: 1,
             group_names: Default::default(),
             comment_mode: 0,
@@ -1196,7 +1289,6 @@ impl Doc {
             hdr_cp: Encoding::Cp1251,
             hdr_pasted: false,
             hdr_saved: None,
-            hdr_summaries: Vec::new(),
             read_enc: Encoding::Cp1251,
             pending: Vec::new(),
             loose_defs: Vec::new(),
@@ -1243,20 +1335,7 @@ impl Doc {
         if let Some(p) = prog {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
-        // The record may have been re-timed or re-scaled (file parameters,
-        // coefficients): rebuild the copy and the whole-period DC from it.
-        self.flagged = self.osc.clone();
-        self.series_gen += 1;
-        self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
-        self.rms.resize(self.osc.analog.len(), Vec::new());
-        self.shown.resize(self.osc.analog.len(), None);
-        for i in 0..self.osc.analog.len() {
-            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
-            // Every readout sums the samples as the accessor returns them: times the shown factor.
-            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
-        }
-        self.flag_digital(false);
+        self.flag_channels();
         // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
         let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
@@ -1291,6 +1370,29 @@ impl Doc {
                 self.batch_error = Some(e.text(&crate::i18n::tr_with));
             }
         }
+    }
+
+    /// The channels as the accessor reads them, by their flags and ratios: what every derived series is built from.
+    pub(crate) fn flag_channels(&mut self) {
+        // The record may have been re-timed or re-scaled (file parameters,
+        // coefficients): rebuild the copy and the whole-period DC from it.
+        self.flagged = self.osc.clone();
+        self.series_gen += 1;
+        self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        self.rms.resize(self.osc.analog.len(), Vec::new());
+        self.shown.resize(self.osc.analog.len(), None);
+        for i in 0..self.osc.analog.len() {
+            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
+            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
+            // Known phasors go with the values.
+            let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
+            if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
+                self.flagged.analog[i].angle = fvb_core::comtrade::Angle::Series(std::sync::Arc::new(p.iter().map(|z| z * by).collect()));
+            }
+            // Every readout sums the samples as the accessor returns them: times the shown factor.
+            self.shown[i] = shown_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i].0, shown_factor(&self.osc.analog[i], &self.chans[i]));
+        }
+        self.flag_digital(false);
     }
 
     /// Analog channel `i`'s window of statistics and phasors: its own rate
@@ -1365,7 +1467,12 @@ impl Doc {
     /// and the rows kill-active kept without a channel, ordered by [`Doc::def_order`] (what it does not know follows
     /// in the present order: the channels, then the rows).
     pub fn definition_list(&self) -> Vec<Def> {
-        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| crate::setfile::is_formula(&self.computed[j])).map(Def::Chan).collect();
+        self.definitions_of(crate::setfile::is_formula)
+    }
+
+    /// [`Doc::definition_list`] with the computed channels `chosen` takes.
+    fn definitions_of(&self, chosen: fn(&Computed) -> bool) -> Vec<Def> {
+        let mut v: Vec<Def> = (0..self.computed.len()).filter(|&j| chosen(&self.computed[j])).map(Def::Chan).collect();
         v.extend((0..self.loose_defs.len()).filter(|&i| !self.computed.iter().any(|c| c.def_name() == self.loose_defs[i].0)).map(Def::Loose));
         let pos = |d: &Def| {
             let n = match d {
@@ -1380,8 +1487,17 @@ impl Doc {
 
     /// The list as (name, formula) pairs, in order: what the `.set` saves as `CalculatedChannels`.
     pub fn definition_pairs(&self) -> Vec<(String, String)> {
-        self.definition_list()
-            .into_iter()
+        self.pairs_of(self.definition_list())
+    }
+
+    /// [`Doc::definition_pairs`] with the formulas that the channels without one ([`Computed::kept`]) had: over the record
+    /// in the file they still are what those channels are.
+    pub(crate) fn file_definitions(&self) -> Vec<(String, String)> {
+        self.pairs_of(self.definitions_of(|c| c.formula != crate::merge_ui::PENDING))
+    }
+
+    fn pairs_of(&self, defs: Vec<Def>) -> Vec<(String, String)> {
+        defs.into_iter()
             .map(|d| match d {
                 Def::Chan(j) => (self.computed[j].def_name().to_string(), self.computed[j].formula.clone()),
                 Def::Loose(i) => self.loose_defs[i].clone(),
@@ -1393,8 +1509,14 @@ impl Doc {
     /// with `create_loose` the rows without a channel become channels (at the block's end, as a new formula is). A
     /// definition's name guard covers the names after it in the list, then `new_names`. A failure ends
     /// the walk (the ones before keep their new values; the channels it created go again with `rollback`, as the
-    /// quick analysis asks, else they stay).
+    /// quick analysis asks, else they stay). Then the display limits of the channels with new values follow them.
     fn evaluate_formula_list_before(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
+        let done = self.walk_formula_list(show_primary, new_names, create_loose, rollback);
+        self.settle_formula_limits(&[]);
+        done
+    }
+
+    fn walk_formula_list(&mut self, show_primary: bool, new_names: &[String], create_loose: bool, rollback: bool) -> Result<(), fvb_core::expr::FormulaError> {
         let is_def = |c: &Computed| crate::setfile::is_formula(c);
         let seq = self.definition_list();
         let names: Vec<String> = seq
@@ -1438,6 +1560,7 @@ impl Doc {
                         let mut cc = Computed::new(c.name.clone(), c.formula, Vec::new(), color);
                         cc.unit = c.unit;
                         cc.set_values(c.samples, c.phasors);
+                        cc.order = self.new_lane_number();
                         self.computed.push(cc);
                         created.push(c.name);
                         let j = self.computed.len() - 1;
@@ -1548,9 +1671,7 @@ impl Doc {
             return;
         }
         let (n, corr) = if c.own_rate != 0.0 { (self.osc.period_of(c.own_rate).max(2), corr.map(|q| q.at_rate(c.own_rate))) } else { (n, corr) };
-        let dc = if c.remove_dc { whole_period_mean(&c.raw, n) } else { 0.0 };
-        c.samples = c.raw.iter().map(|x| sign * (x - dc)).collect();
-        c.phasors = c.raw_phasors.as_ref().map(|p| p.iter().map(|z| z * sign).collect());
+        (c.samples, c.phasors) = c.flagged(&c.raw, c.raw_phasors.as_deref(), n);
         c.display = match c.mode {
             ValueMode::Instant => Vec::new(),
             ValueMode::Rms => (0..c.samples.len()).map(|k| fvb_core::freqcorr::rms_at(corr, fvb_core::freqcorr::OTHER, &c.samples, k, n, 1)).collect(),
@@ -1578,6 +1699,17 @@ impl Doc {
         self.shown.get(i).and_then(Option::as_deref).unwrap_or(&self.flagged.analog[i].samples)
     }
 
+    /// Whether channel `k` has a phasor for the diagrams: not one whose values say nothing of the angle, which cannot be
+    /// worked out ([`fvb_core::comtrade::Angle::Unknown`]).
+    pub fn has_angle(&self, k: ChanKey) -> bool {
+        let known = |c: &fvb_core::comtrade::AnalogChannel| c.angle != fvb_core::comtrade::Angle::Unknown;
+        match k {
+            ChanKey::Analog(i) => self.osc.analog.get(i).is_some_and(known),
+            ChanKey::Computed(j) => self.pending_of(j).is_none_or(|p| p.pasted.channel.as_ref().is_ok_and(known)),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        }
+    }
+
     pub fn rms_at(&self, i: usize, k: usize) -> f64 {
         self.rms[i].get(k).copied().unwrap_or(0.0)
     }
@@ -1601,6 +1733,10 @@ impl Doc {
     }
 
     pub fn harmonic_at(&self, i: usize, k: usize) -> f64 {
+        // The first harmonic is the samples', whatever the channel's phasor.
+        if self.osc.analog.get(i).is_some_and(|c| c.known_phasors().is_some()) {
+            return self.stat_a1(i, k);
+        }
         self.analysis
             .phasors
             .get(i)
@@ -1686,16 +1822,20 @@ impl Doc {
     /// else it flips.
     pub fn toggle_vizir(&mut self, k: usize, width: f32, left: f32) {
         if k < 3 {
+            let unplaced = self.visor_unplaced(k);
             let s = match k {
                 0 => &mut self.main_cursor,
                 1 => &mut self.aux_cursor,
                 _ => &mut self.v3_cursor,
             };
-            if !self.v_shown[k] && *s == 0 {
+            if unplaced {
                 let f = self.xscale.unwrap_or(1.0);
                 let x = left + (((width - left) as i32 / 4) * (k as i32 + 1)) as f32;
                 let n = self.osc.sample_count().max(1);
                 *s = crate::oscgeom::sample_at(x, self.first, f, left).clamp(0, n as i64 - 1) as usize;
+            }
+            if self.v_shown[k] {
+                self.keep_visor_place(k);
             }
             self.v_shown[k] = !self.v_shown[k];
             self.v1_placed |= k == 0 && self.v_shown[k];
@@ -1758,6 +1898,7 @@ impl Doc {
             ChanKey::Computed(j) => self.computed.get(*j).is_some_and(|c| c.formula == crate::merge_ui::PENDING),
             ChanKey::Digital(_) => true,
             ChanKey::Analog(_) => true,
+            ChanKey::Axis(_) => false,
         })
     }
 
@@ -1859,6 +2000,13 @@ pub struct DigFlags {
     pub name_color: Option<egui::Color32>,
     /// The format of the channel's name (default plain).
     pub name_style: NameStyle,
+    /// As [`ChanView::foreign`].
+    pub foreign: bool,
+    /// As [`ChanView::copying`].
+    pub copying: Copying,
+    /// The channel's place among all the rows once the discrete ones are mixed with the others ([`Doc::row_order`]); none
+    /// while they stand after them in the record's order.
+    pub order: Option<i32>,
 }
 
 /// One entry of a document's undo / redo history.
@@ -1866,10 +2014,12 @@ pub struct DigFlags {
 pub enum UndoStep {
     /// A change of the record ([`DocSnapshot`]).
     Record(Box<DocSnapshot>),
-    /// A change of the lanes' heights or places, of the document's lane height or of the panel's width (#394).
+    /// A change of the lanes' heights, places or display limits, of the document's lane height or of the panel's width (#394).
     View(crate::lanesize::ViewStep),
     /// A load of the settings from a file (#478): the document's settings on the other side of it.
     Settings(Box<crate::setfile::SettingsSnapshot>),
+    /// Channels deleted (#584): what went, or for the redo which ones.
+    Delete(crate::setfile::DeleteStep),
 }
 
 impl UndoStep {
@@ -1878,23 +2028,34 @@ impl UndoStep {
     pub fn record(&self) -> Option<&DocSnapshot> {
         match self {
             UndoStep::Record(s) => Some(s),
-            UndoStep::View(_) | UndoStep::Settings(_) => None,
+            UndoStep::View(_) | UndoStep::Settings(_) | UndoStep::Delete(_) => None,
         }
     }
 }
 
 /// A record step of the undo / redo history: the record's data model — the channels with their samples, flags,
 /// selection and pending state, the computed channels, times, rate and
-/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights and places are the lane
-/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset and the
-/// modified flag live outside it and are never restored, but a level / area comment that the restore of another step
-/// dropped with its channel comes back with this one (#414).
+/// header, the channels' groups and the record comment a paste rewrites. The lanes' heights, places and limits are the lane
+/// steps' ([`UndoStep::View`]) and a settings load's ([`UndoStep::Settings`]); visors, comments, the merge offset of
+/// lanes that stay and the modified flag live outside it and are never restored, but a level / area comment that the restore of another step
+/// dropped with its channel comes back with this one (#414), and visors and comments stay at their moment when the step
+/// goes over a merge (#577).
 #[derive(Clone)]
 pub struct DocSnapshot {
     pub osc: Oscillogram,
+    /// [`Doc::rec_diff`] of this record, [`Doc::own_grid`] and [`Doc::gone`].
+    pub rec_diff: crate::setfile::RecDiff,
+    pub own_grid: Option<std::sync::Arc<crate::setfile::OwnGrid>>,
+    pub gone: Vec<crate::setfile::GoneChannel>,
+    /// [`Doc::front`] of this record.
+    pub front: f64,
+    /// Where the visors and marks stood when the record left this state for one with other times, and where they went.
+    pub carried: Option<Box<crate::places::Carried>>,
     pub chans: Vec<ChanView>,
     pub computed: ComputedChans,
     pub pending: Vec<crate::merge_ui::ClipChan>,
+    /// Their offset in time: lanes that are there already keep theirs, which is changed outside the history.
+    pub offset: f64,
     pub selection: BTreeSet<ChanKey>,
     pub digital_visible: Vec<bool>,
     pub dig_flags: Vec<DigFlags>,
@@ -1918,6 +2079,11 @@ pub struct DocSnapshot {
     /// The level / area comments dropped when the record left this state (their channels went), put back when it
     /// returns to it.
     pub dropped: Vec<crate::setfile::DroppedComment>,
+    /// The added time axes; their places are the lane steps' (put in with the lanes').
+    pub axes: Vec<crate::timeaxis::TimeAxis>,
+    /// The step gave the lanes place numbers itself (a time axis added below an analog lane), or took an axis away: its undo
+    /// and redo put the numbers back too, which are the lane steps' otherwise.
+    pub places: bool,
 }
 
 impl DocSnapshot {
@@ -1925,31 +2091,35 @@ impl DocSnapshot {
     /// copied (and then put back by [`DocSnapshot::put`]) or written down below with why the undo leaves it out.
     fn of(d: &Doc) -> DocSnapshot {
         let Doc {
-            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            group_names, hdr, hdr_cp, hdr_pasted,
-            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's.
+            osc, rec_diff, own_grid, gone, front, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            group_names, hdr, hdr_cp, hdr_pasted, axes,
+            // Of it the file names' keys and `Comments/Codepage`; the rest of the tree is a settings load's, but for
+            // the comment the user types (`Doc::type_record_comment`), which no step takes back.
             set,
             // The other steps': the view steps' (`UndoStep::View`: the panel's width, the lane height), and a settings
             // load's (`UndoStep::Settings`: these two too, and `set`'s whole tree).
             panel_w: _, y_analog: _,
-            time_unit: _, show_grid: _, xscale: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
+            time_unit: _, show_grid: _, dif_pairs: _, rx_pairs: _, codepage: _, cp_raw: _,
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
-            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record.
+            // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
+            // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
+            xscale: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
             // Only counts up, so that no number is given twice.
-            next_group: _,
-            // The pasted lanes' offset in time: the merge bar zeroes it once no lane is pending.
-            merge_offset: _,
+            next_group: _, next_axis: _,
+            // Kept by the samples they were read from.
+            sorts: _,
+            merge_offset,
             // What the open or the last save left on the disk, which an undo does not change.
-            hdr_saved: _, hdr_summaries: _,
+            hdr_saved: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
-            name: _, path: _, rec_path: _, cff: _, read_enc: _,
+            name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
             serial: _, mdi_group: _, front_stamp: _, tab_color: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
-            v_shown: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
+            v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
             hide_memo: _, print_ticks: _,
             // Flags and messages of a recompute or an open under way, and a box that shows once per record.
             batch_makes_rows: _, batch_error: _, open_alerts: _, bad_name_noted: _,
@@ -1962,9 +2132,15 @@ impl DocSnapshot {
         } = d;
         DocSnapshot {
             osc: osc.clone(),
+            rec_diff: *rec_diff,
+            own_grid: own_grid.clone(),
+            gone: gone.clone(),
+            front: *front,
+            carried: None,
             chans: chans.clone(),
             computed: computed.clone(),
             pending: pending.clone(),
+            offset: *merge_offset,
             selection: selection.clone(),
             digital_visible: digital_visible.clone(),
             dig_flags: dig_flags.clone(),
@@ -1974,23 +2150,33 @@ impl DocSnapshot {
             hdr: hdr.clone(),
             hdr_cp: *hdr_cp,
             hdr_pasted: *hdr_pasted,
-            hdr_code: set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned(),
+            hdr_code: d.comment_code(),
             loose_defs: loose_defs.clone(),
             def_order: def_order.clone(),
             dropped: Vec::new(),
+            axes: axes.clone(),
+            places: false,
         }
     }
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
-    /// taken `dropped` out before.
-    fn put(self, d: &mut Doc) {
+    /// taken `dropped` and `carried` out before.
+    pub(crate) fn put(self, d: &mut Doc) {
         let DocSnapshot {
-            osc, chans, computed, pending, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _,
+            osc, rec_diff, own_grid, gone, front, carried: _, chans, computed, pending, offset, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, places: _,
         } = self;
+        d.axes = axes;
         d.osc = osc;
+        d.rec_diff = rec_diff;
+        d.own_grid = own_grid;
+        d.gone = gone;
+        d.front = front;
         d.chans = chans;
         d.computed = computed;
+        if d.pending.is_empty() && !pending.is_empty() {
+            d.merge_offset = offset;
+        }
         d.pending = pending;
         d.selection = selection;
         d.digital_visible = digital_visible;
@@ -2000,21 +2186,33 @@ impl DocSnapshot {
         d.def_order = def_order;
         d.set.keys = keys;
         d.group_names = group_names;
+        d.put_record_comment((hdr, hdr_cp, hdr_pasted, hdr_code));
+    }
+}
+
+impl Doc {
+    /// The settings' `Comments/Codepage`.
+    fn comment_code(&self) -> Option<String> {
+        self.set.tree.section("Comments").and_then(|c| c.attrs.get("Codepage")).cloned()
+    }
+
+    /// Puts a record comment in the place of the document's; that one back.
+    pub(crate) fn put_record_comment(&mut self, (hdr, cp, pasted, code): crate::setfile::RecordComment) -> crate::setfile::RecordComment {
+        let was = (self.hdr.take(), self.hdr_cp, self.hdr_pasted, self.comment_code());
         // Only across a paste: when a save between other steps wrote a pasted comment's code page into the settings,
         // their undo leaves it there.
-        if d.hdr_pasted != hdr_pasted {
-            match hdr_code {
-                Some(v) => d.set.tree.section_mut("Comments").set_str("Codepage", &v),
+        if self.hdr_pasted != pasted {
+            match code {
+                Some(v) => self.set.tree.section_mut("Comments").set_str("Codepage", &v),
                 None => {
-                    if let Some(c) = d.set.tree.sections.get_mut("Comments") {
+                    if let Some(c) = self.set.tree.sections.get_mut("Comments") {
                         c.attrs.remove("Codepage");
                     }
                 }
             }
         }
-        d.hdr = hdr;
-        d.hdr_cp = hdr_cp;
-        d.hdr_pasted = hdr_pasted;
+        (self.hdr, self.hdr_cp, self.hdr_pasted) = (hdr, cp, pasted);
+        was
     }
 }
 
@@ -2043,8 +2241,8 @@ pub enum Command {
     Open,          // Ctrl+O
     Save,          // onto the document's file, else Save As
     /// «Зберегти як…».
-    SaveAs,        // Ctrl+S
-    /// «Налаштування з файлу…».
+    SaveAs,        // Ctrl+Shift+S
+    /// «Завантажити набір параметрів…».
     LoadSettings,
     Print,         // Ctrl+P: the print dialog
     PrintPreview,  // the print preview
@@ -2191,6 +2389,8 @@ pub struct App {
     pub formula_page: crate::formula_page::FormulaPage,
     /// Quick-analysis forms (one per tab).
     pub quick: [crate::quick_ui::QuickForms; 5],
+    /// The sheet's page that adds a time axis.
+    pub axis_page: crate::axis_page::AxisPage,
     /// The settings-file prompts and sync (`setfile`).
     pub setfile: crate::setfile::SetUi,
     /// Persisted characteristic settings (only when enabled by `main`).
@@ -2228,6 +2428,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// Very large records waiting for the user's word ([`crate::large_ui`]).
+    pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
     /// open uses as is; emptied by every open that gets past
     /// the `.sto` step.
@@ -2314,6 +2516,7 @@ impl Doc {
                     let mut cc = Computed::new(c.name, c.formula, Vec::new(), color);
                     cc.unit = c.unit;
                     cc.set_values(c.samples, c.phasors);
+                    cc.order = d.new_lane_number();
                     d.computed.push(cc);
                 }
                 d.channels_changed();
@@ -2422,6 +2625,7 @@ impl App {
             quick_shown: [false; 6],
             formula_page: Default::default(),
             quick: Default::default(),
+            axis_page: Default::default(),
             setfile: Default::default(),
             store: Default::default(),
             persist: false,
@@ -2435,6 +2639,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            large: Default::default(),
             mru: Vec::new(),
             merge: None,
             dst_file: None,
@@ -2519,7 +2724,7 @@ impl App {
     // ---------- command dispatch ----------
     /// A command chosen in a menu: one that opens a system file dialog
     /// waits for the next pass, so the menu is gone from the window behind
-    /// the dialog («Налаштування з файлу…» from the application menu, say).
+    /// the dialog («Завантажити набір параметрів…» from the application menu, say).
     pub fn dispatch_from_menu(&mut self, ctx: &egui::Context, cmd: Command) {
         if matches!(cmd, Command::Open | Command::SaveAs | Command::LoadSettings | Command::ExportCsv | Command::Archive | Command::OpenFvb | Command::ExportImage) {
             self.deferred.push((cmd, ctx.cumulative_pass_nr()));
@@ -2636,7 +2841,7 @@ impl App {
         // Nearly every command ends in the views' refresh, which sets the horizontal bar from
         // the first sample again (`lanes::hscroll_page`).
         // Copy (it returns before the refresh) and the commands that only
-        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Налаштування з файлу…», the exports)
+        // open a dialog or a chooser (Open, Print, its preview, Save without a file of its own, Save As, «Завантажити набір параметрів…», the exports)
         // leave the bar alone until the dialog is answered (#232): a confirmed one drops the position in its
         // own continuation ([`Doc::drop_bar_position`]), a cancelled one never does. The same for the other dialog
         // commands (#258): each drops it where its handler reaches the views' refresh, which is
@@ -2731,8 +2936,12 @@ impl App {
             Command::Undo => self.undo(),
             Command::Redo => self.redo(),
             Command::QuickAnalysis => {
-                if self.active_doc().is_some_and(|d| !d.osc.analog.is_empty()) {
-                    self.analysis_tab = AnalysisTab::Formula;
+                // A record of discrete channels only has nothing to calculate: the sheet opens on the page that adds a time
+                // axis (#357).
+                let kinds = self.active_doc().map(|d| (d.osc.analog.is_empty(), d.osc.digital.is_empty(), crate::axis_page::AxisPage::of(d)));
+                if let Some((no_analog, _, page)) = kinds.filter(|k| !(k.0 && k.1)) {
+                    self.analysis_tab = if no_analog { AnalysisTab::TimeAxis } else { AnalysisTab::Formula };
+                    self.axis_page = crate::axis_page::AxisPage { focus: no_analog, ..page };
                     self.quick_open = true;
                     self.quick_shown = [false; 6];
                     // New pages at every opening: defaults, then the `.set`.
@@ -2819,7 +3028,7 @@ impl App {
                 }
             }
             Command::ResetZoom => {
-                // The lane heights it clears are one undo step (#394); the window zoom stays outside the history.
+                // The lane heights and the limits it clears are one undo step (#394, #533).
                 if let Some(serial) = self.active_doc().map(|d| d.serial) {
                     self.lane_step(serial, |d| d.reset_zoom_selected());
                 }
@@ -2888,8 +3097,8 @@ impl App {
     pub fn keymap() -> [(egui::Key, Command); 7] {
         [
             (egui::Key::O, Command::Open),
-            // Ctrl+S is «Зберегти як…».
-            (egui::Key::S, Command::SaveAs),
+            // With Shift it is «Зберегти як…» ([`App::accel_commands`]).
+            (egui::Key::S, Command::Save),
             (egui::Key::P, Command::Print),
             (egui::Key::C, Command::Copy),
             (egui::Key::V, Command::Paste),
@@ -2951,6 +3160,7 @@ impl App {
                         cmds.push(c);
                     }
                 }
+                egui::Event::Key { key: egui::Key::S, pressed: true, modifiers: m, .. } if (m.command || m.ctrl) && m.shift && !m.alt => cmds.push(Command::SaveAs),
                 egui::Event::Copy if plain => cmds.push(Command::Copy),
                 egui::Event::Paste(_) if plain => {
                     self.paste_announced = true;
@@ -2973,6 +3183,7 @@ impl App {
             Command::Paste => self.clip.available() && !crate::merge_ui::has_pending_paste(d),
             Command::Undo => !d.undo.is_empty(),
             Command::Redo => !d.redo.is_empty(),
+            Command::Save => self.can_save(),
             _ => true,
         }
     }
@@ -3066,6 +3277,7 @@ impl App {
         self.mru = (0..10).filter_map(|k| v.get(&format!("MRU/{k}")).map(std::path::PathBuf::from)).collect();
         self.load_program_settings();
         self.apply_stored_area_scale();
+        self.apply_stored_chars();
         self.restore_workspace();
         for p in self.plane_panes() {
             let c = self.plane_mut(p);
@@ -3168,9 +3380,18 @@ impl App {
         let c = self.plane(p);
         let Some((name, chars)) = c.saved() else { return };
         let key = c.key();
-        let Some(d) = self.active_doc_mut() else { return };
+        let Some(d) = self.block_doc_mut(p) else { return };
         fvb_core::recset::write_block(d.set.tree.section_mut(key), &name, &chars);
         d.set.modified = true;
+    }
+
+    /// The record diagram `p`'s block is saved into: the one its values were loaded from — for the pass in which another
+    /// becomes active not yet that one — or, loaded from none so far, the active one.
+    pub(crate) fn block_doc_mut(&mut self, p: PaneId) -> Option<&mut Doc> {
+        match self.plane(p).bound {
+            Some(serial) => self.docs.iter_mut().find(|d| d.serial == serial).map(|d| &mut **d),
+            None => self.active_doc_mut(),
+        }
     }
 
     /// The diagrams' refresh (on a document's activation, `Command::LoadSettings`, …):
@@ -3189,6 +3410,10 @@ impl App {
 
     fn refresh_live_block(&mut self, p: PaneId) {
         let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        if self.insts.get(p).is_none_or(|i| i.chars.is_none()) {
+            return;
+        }
+        self.keep_edit_before(p, self.docs[ai].serial);
         let Some(c) = self.insts.get_mut(p).and_then(|i| i.chars.as_mut()) else { return };
         let r = c.refresh(&self.docs[ai]);
         self.block_alert(r);
@@ -3255,8 +3480,14 @@ impl App {
 
     /// Open a record as a new document. Parsing runs on a worker thread
     /// (the loading dialog); the progress dialog shows only for large
-    /// files and Cancel abandons the open.
+    /// files and Cancel abandons the open. A very large record is asked about
+    /// first ([`crate::large_ui`]).
     pub fn load_comtrade_path(&mut self, path: &std::path::Path) {
+        self.open_record(path, false);
+    }
+
+    /// [`App::load_comtrade_path`]; `asked`: the question about a very large record is answered.
+    pub(crate) fn open_record(&mut self, path: &std::path::Path, asked: bool) {
         // The record's path is made absolute, in backslashes (a report's
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
@@ -3270,6 +3501,10 @@ impl App {
             return;
         }
         if self.loading.iter().any(|l| same(&l.path)) {
+            return;
+        }
+        // Before anything is changed: «Ні» leaves all as it was.
+        if !asked && self.large.hold(path) {
             return;
         }
         // Past the `.sto` step every open empties `-Dst`; a
@@ -3452,10 +3687,15 @@ impl App {
 
     /// Assign a snapshot over the live record. The derived caches (flagged
     /// values, RMS, phasors, pending lanes) are rebuilt from the restored
-    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves; the
-    /// ones the snapshot kept come back.
-    fn restore(d: &mut Doc, s: DocSnapshot) -> Vec<crate::setfile::DroppedComment> {
-        Self::restore_with(d, s, None)
+    /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves (the
+    /// ones the snapshot kept come back), and the places it carried over to other times.
+    fn restore(d: &mut Doc, s: DocSnapshot) -> (Vec<crate::setfile::DroppedComment>, Option<Box<crate::places::Carried>>) {
+        Self::restore_carrying(d, s, None)
+    }
+
+    /// [`App::restore`] of a settings load's side, whose record has the same times.
+    pub(crate) fn restore_with(d: &mut Doc, s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+        Self::restore_carrying(d, s, sweep).0
     }
 
     /// [`App::restore`]; with `sweep` (the undo or redo of a settings load, #478) the formula channels of the two
@@ -3463,19 +3703,45 @@ impl App {
     /// formula channel being left is dropped (kept in the step, as one the restore drops), and no name of one is taken
     /// for a rename; `Some(true)` (a redo, which is the load again) drops, as the load does, the elements kept unbound
     /// too when there was any formula channel.
-    pub(crate) fn restore_with(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> Vec<crate::setfile::DroppedComment> {
+    fn restore_carrying(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> (Vec<crate::setfile::DroppedComment>, Option<Box<crate::places::Carried>>) {
         let formulas: BTreeSet<ChanKey> = match sweep {
             Some(_) => (0..d.computed.len()).filter(|&j| crate::setfile::is_formula(&d.computed[j])).map(ChanKey::Computed).collect(),
             None => BTreeSet::new(),
         };
         let kept_go = sweep == Some(true) && !formulas.is_empty();
-        // The lanes' heights and places change by lane steps only: a record step does not take them back.
+        // The lanes' heights, places and limits change by lane steps only: a record step does not take them back.
         let back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
+        let view = if s.places { view.without_places() } else { view };
+        // The channels taken for the phases, each by its name and how many before it have the same: another list may have
+        // other channels before them.
+        let count = d.osc.analog.len();
+        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| {
+            p.map(|i| {
+                let name = d.osc.analog.get(i?)?.id.clone();
+                Some((d.osc.analog[..i?].iter().filter(|a| a.id == name).count(), name))
+            })
+        });
         let hviz_names = d.hviz_names();
         let comment_names = d.comment_names();
         let keys_before = d.comment_keys();
+        let (front, back_places) = (d.front, s.carried.take());
+        let longer = crate::places::longer(&d.osc, &s.osc);
+        let time = std::mem::take(&mut d.osc.time);
         s.put(d);
+        let now = |i: Option<usize>, was: Option<(usize, String)>| {
+            let (i, (nth, name)) = (i?, was?);
+            let same = d.osc.analog.len() == count;
+            let mut called = (0..d.osc.analog.len()).filter(|&i| d.osc.analog[i].id == name);
+            if same && d.osc.analog[i].id == name {
+                return Some(i);
+            }
+            // (With as many channels as before a name that is not there has been changed.)
+            called.clone().nth(nth).or(called.next()).or(same.then_some(i))
+        };
+        let [u, i] = phases;
+        let (u, i) = (std::array::from_fn(|n| now(d.analysis.u_abc[n], u[n].clone())), std::array::from_fn(|n| now(d.analysis.i_abc[n], i[n].clone())));
+        (d.analysis.u_abc, d.analysis.i_abc) = (u, i);
         d.put_lane_view_state(&view);
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
@@ -3492,6 +3758,14 @@ impl App {
             crate::comments::CommentKind::Moment { .. } => false,
         };
         let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        // Over a merge: the dropped comments keep the places of the record left, the ones put back have those of this one.
+        let carried = (front != d.front || time != d.osc.time).then(|| {
+            let to = std::mem::take(&mut d.osc.time);
+            let at = d.front;
+            let carried = d.carry_places(|k| fvb_core::merge::place_in(&time, front, &to, at, k), longer, back_places.as_deref());
+            d.osc.time = to;
+            Box::new(carried)
+        });
         d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
@@ -3500,7 +3774,7 @@ impl App {
         }
         d.recompute_signals();
         d.refresh_pending();
-        dropped
+        (dropped, carried)
     }
 
     /// Push the document's record, clearing its redo history.
@@ -3518,8 +3792,8 @@ impl App {
         }
     }
 
-    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height or
-    /// place (#394).
+    /// Runs `change` on the document with `serial` and pushes the lane step it made, if it changed a lane's height,
+    /// place or display limits (#394, #533).
     pub fn lane_step(&mut self, serial: u64, change: impl FnOnce(&mut Doc)) {
         let Some(d) = self.docs.iter_mut().find(|d| d.serial == serial) else { return };
         let before = d.lane_view_state();
@@ -3537,13 +3811,14 @@ impl App {
     }
 
     /// Undo: the current record goes to redo, the top of undo
-    /// is restored. No recompute of formulas, and no modified mark but one: when the record comment is then not the one
-    /// last saved (a paste saved and undone, #519), which the change watch does not see.
+    /// is restored. No recompute of formulas, and no modified mark but two, for what the change watch does not see: when
+    /// the record comment is then not the one last saved (a paste saved and undone, #519), and when the step undid or
+    /// redid a merge (#537).
     /// A settings load gives back the settings from before it, everything read from them included, and marks the
-    /// document modified (#478).
+    /// document modified (#478); a record comment typed since stays (#521).
     /// A rename is no undo step, but the snapshot holds the names: one restored across a rename takes it back (or
     /// does it again), and what named the channel on the diagrams follows ([`App::carry_restored_names`]).
-    /// A lane step gives its lanes their heights and places from before it, a panel step the panel its width, a height
+    /// A lane step gives its lanes their heights, places and limits from before it, a panel step the panel its width, a height
     /// step the document its lane height (#394).
     pub fn undo(&mut self) {
         self.step_history(true);
@@ -3555,29 +3830,33 @@ impl App {
     }
 
     /// Takes the top step of the active document's undo (`back`) or redo history, puts it in, and moves it to the other.
-    /// Nothing happens, in any document, while a lane or panel grip is pressed: the drag's step is the change from the
-    /// press to the release, which a step put in between would join.
+    /// Nothing happens in a document while a lane or panel grip pressed in it is held: the drag's step is the change from
+    /// the press to the release, which a step put in between would join. Other documents do not wait.
     fn step_history(&mut self, back: bool) {
-        if self.drags.lane_resize.is_some() || self.drags.panel_resize.is_some() {
+        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
+        let serial = self.docs[ai].serial;
+        if self.drags.lane_resize.as_ref().is_some_and(|r| r.doc == serial) || self.drags.panel_resize.as_ref().is_some_and(|r| r.doc == serial) {
             return;
         }
-        let Some(ai) = self.active.filter(|&a| a < self.docs.len()) else { return };
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
         let other = match step {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
+                cur.places = snap.places;
                 let before = d.chan_names();
-                cur.dropped = Self::restore(d, *snap);
+                d.set.modified |= d.rec_diff != snap.rec_diff;
+                (cur.dropped, cur.carried) = Self::restore(d, *snap);
                 let after = d.chan_names();
                 self.carry_restored_names(ai, before, after);
                 let d = &mut self.docs[ai];
-                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved;
+                d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
+                d.forget_undone_paste();
                 UndoStep::Record(Box::new(cur))
             }
             UndoStep::View(v) => {
                 match &v {
-                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_step(if back { before } else { after }),
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
                 }
@@ -3588,8 +3867,11 @@ impl App {
                 cur.record.dropped = self.put_settings(ai, *s, !back);
                 UndoStep::Settings(Box::new(cur))
             }
+            UndoStep::Delete(s) => UndoStep::Delete(self.step_deletion(ai, s)),
         };
         let d = &mut self.docs[ai];
+        // A formula channel made anew since may have got its limits back.
+        d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
     }
 
@@ -3927,7 +4209,7 @@ mod tests {
         assert_eq!(km.len(), 7);
         let has = |k: egui::Key, c: Command| km.iter().any(|(kk, cc)| *kk == k && *cc == c);
         assert!(has(egui::Key::O, Command::Open));
-        assert!(has(egui::Key::S, Command::SaveAs));
+        assert!(has(egui::Key::S, Command::Save));
         assert!(has(egui::Key::P, Command::Print));
         assert!(has(egui::Key::C, Command::Copy));
         assert!(has(egui::Key::V, Command::Paste));
@@ -4355,21 +4637,20 @@ mod tests {
         assert!(d.chans[3].group.is_some() && d.chans[3].group == d.chans[4].group);
     }
 
-    /// «Об’єднати» takes each channel's own rate, else the record's integer
-    /// rate, for R and the pads (#101):
-    /// a record whose rate was changed in «Параметри файлу» before the merge
-    /// merges at the new one; a second merge after a rate change keeps the
-    /// channels' own rate.
+    /// «Об’єднати» gives the channels the record's integer rate as their own, else the one they have (#101): a record
+    /// whose rate was changed in «Параметри файлу» before the merge gives the new one; a second merge after a rate
+    /// change keeps the channels' own rate. The samples stay at their times (#578).
     #[test]
     fn a_merge_after_a_rate_change_takes_the_records_integer_rate_then_the_own_rates() {
         let mut app = demo_record_app();
+        let time = app.docs[0].osc.time.clone();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(3)]);
         app.copy_channels_for_merge();
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
         app.paste_channels_for_merge();
         app.merge_records();
         let d = &app.docs[0];
-        assert_eq!(d.osc.sample_rate, 2450.0, "R from the record's integer rate, not the first rate line");
+        assert_eq!((d.osc.rate_r, &d.osc.time), (2450.0, &time), "the record's integer rate, not the first rate line");
         assert!(d.osc.analog.iter().all(|c| c.own_rate == 2450.0));
         // Another rate change, then another merge: the channels keep theirs.
         assert_eq!(app.apply_file_rate(0, "1250"), Ok(()));
@@ -4378,7 +4659,7 @@ mod tests {
         app.paste_channels_for_merge();
         app.merge_records();
         let d = &app.docs[0];
-        assert_eq!(d.osc.sample_rate, 2450.0, "the own rates, not the record's new 1250");
+        assert_eq!((d.osc.rate_r, &d.osc.time), (1250.0, &time), "the record keeps its rate");
         assert!(d.osc.analog.iter().all(|c| c.own_rate == 2450.0));
     }
 
@@ -4406,10 +4687,10 @@ mod tests {
 
     /// The frequency diagram's period and harmonic caps follow the
     /// record's integer rate and sample count, not a merged channel's own
-    /// window (the demo record, merged, then set to 2450 Hz: «від 1 до 9»
-    /// periods, «від 1 до 24» harmonics) — #104.
+    /// window (the demo record, merged, then set to 2450 Hz: 9 periods,
+    /// 24 harmonics each) — #104.
     #[test]
-    fn the_frequency_dialog_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
+    fn the_frequency_caps_follow_the_records_rate_after_a_merge_and_a_rate_change() {
         let mut app = demo_record_app();
         app.docs[0].selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
@@ -4418,10 +4699,9 @@ mod tests {
         assert_eq!(app.apply_file_rate(0, "2450"), Ok(()));
         let o = &app.docs[0].osc;
         let (n, r, f) = (o.sample_count(), o.rate_r, o.line_freq);
-        assert_eq!(n, 475, "the merged grid");
-        assert_eq!(crate::diagram_ui::freq_exchange_field("0", "10", n, r, f), Err((0, "Введіть ціле число від 1 до 9.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("1", "999", n, r, f), Err((1, "Введіть ціле число від 1 до 24.".into())));
-        assert_eq!(crate::diagram_ui::freq_exchange_field("9", "10", n, r, f), Ok((9, 10)));
+        assert_eq!(n, 480, "the record's samples");
+        let limits = crate::diagram_ui::FreqLimits::of(n, r, f);
+        assert_eq!((limits.periods, limits.harmonics(1), limits.harmonics(9)), (9, 24, 216));
     }
 
     /// Every reader of a channel's period gives an own rate its window:
@@ -4625,7 +4905,7 @@ mod tests {
     }
 
     /// Invert / DC / modes on a digital channel: enabled by a digital selection alone; invert flips the
-    /// displayed state; the merge bakes it and keeps the flag.
+    /// displayed state; the merge keeps the samples and the flag (#570).
     #[test]
     fn digital_channels_carry_the_value_flags() {
         let mut app = demo_record_app();
@@ -4642,15 +4922,14 @@ mod tests {
         let d = app.active_doc().unwrap();
         assert_eq!(d.dig(0).mode, ValueMode::Rms);
         assert!(d.mode_state(ValueMode::Rms).checked, "the bits are kept for the check");
-        // «Об’єднати»: the inverted values baked, the flag kept — shown
-        // as the raw record again.
+        // «Об’єднати»: the samples as they were, the flag kept — shown inverted still.
         app.active_doc_mut().unwrap().selection = BTreeSet::from([ChanKey::Analog(0)]);
         app.copy_channels_for_merge();
         app.paste_channels_for_merge();
         app.merge_records();
         let d = app.active_doc().unwrap();
         assert!(d.dig(0).invert);
-        assert!(d.osc.digital[0].samples.iter().zip(&raw).take(10).all(|(m, r)| *m != *r), "baked");
+        assert!(d.osc.digital[0].samples.iter().zip(&raw).all(|(m, r)| m == r), "the record's own states");
     }
 
     #[test]
@@ -4695,12 +4974,13 @@ mod tests {
         st.settings.insert(p.clone(), "1+1".into());
         st.visible = false;
         app.active_doc_mut().unwrap().set.modified = false;
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_bool("SightsOnly", false);
         app.save_block(PaneId::CIRCLE);
         let d = app.active_doc().unwrap();
         assert!(d.set.modified);
         let sec = d.set.tree.section("Circle Chart").unwrap();
         assert_eq!(sec.get_str("SelectedBlock", ""), blk.id);
-        assert!(!sec.attrs.contains_key("SightsOnly"), "the section emptied first");
+        assert!(!sec.get_bool("SightsOnly", true), "the plane's options stay");
         // A second document with no section: «Немає»; back: the block and its values.
         let osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
         app.add_doc(Doc::new(osc, "b".into()));
@@ -4715,9 +4995,9 @@ mod tests {
         assert!(!st.visible);
         assert_eq!(app.plane(PaneId::CIRCLE).block_text, None);
         // A saved name the library lacks: block 0, the cell shows the name.
-        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Неизвестный");
+        app.active_doc_mut().unwrap().set.tree.section_mut("Circle Chart").set_str("SelectedBlock", "Невідомий");
         app.refresh_blocks();
-        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Неизвестный")));
+        assert_eq!((app.plane(PaneId::CIRCLE).block_idx, app.plane(PaneId::CIRCLE).block_text.as_deref()), (0, Some("Невідомий")));
     }
 
     /// The shown factor: a «P» record shown in secondary values (the
@@ -5062,7 +5342,7 @@ mod tests {
             locked: false,
             visible: true,
         };
-        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Kept(Box::new(kept)), text: String::new(), locked: false, hidden: false }];
+        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Kept(Box::new(kept)), text: String::new(), locked: false, hidden: false, id: Default::default() }];
         d.comment_hot = Some(0);
         d.computed[0].formula = "Нет*2".into();
         let g = fvb_core::quick::Generated { channels: vec![("Y".into(), "Ub*2".into())], ..Default::default() };
@@ -5074,7 +5354,7 @@ mod tests {
         // Nothing added, nothing deleted: no sweep.
         let mut app = demo_record_app();
         let d = app.active_doc_mut().unwrap();
-        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false }];
+        d.comments = vec![crate::comments::Comment { kind: crate::comments::CommentKind::Moment { pos: 1 }, text: String::new(), locked: false, hidden: false, id: Default::default() }];
         d.comment_hot = Some(0);
         app.apply_quick(&fvb_core::quick::Generated::default());
         assert_eq!(app.active_doc().unwrap().comment_hot, Some(0));
@@ -5738,9 +6018,10 @@ mod undo_gap_tests {
         (d.hdr.clone(), d.hdr_cp, d.hdr_pasted)
     }
 
-    /// The files a save writes for the record comment: the `.hdr`, the `.set`'s `Comments/Codepage`.
+    /// The files a Save As onto the record's own file writes for the record comment: the `.hdr`, the `.set`'s
+    /// `Comments/Codepage`. (Save writes no `.hdr`, #574.)
     fn saved(app: &mut App, dir: &Path) -> (Option<Vec<u8>>, Option<String>) {
-        assert!(app.save_active() && app.dlg.alert().is_none());
+        app.save_doc_to(0, &dir.join("rec.cfg")).unwrap();
         let mut t = fvb_core::recset::SetTree::default();
         assert!(t.load_path(&dir.join("rec.set")));
         (std::fs::read(dir.join("rec.hdr")).ok(), t.section("Comments").and_then(|c| c.attrs.get("Codepage").cloned()))
@@ -5798,40 +6079,6 @@ mod undo_gap_tests {
         }
     }
 
-    /// #519: a save between the paste and its undo wrote the summary and its code page; after the undo the next save
-    /// writes the record's own again, and a record that had no comment has no `.hdr` left with the summary.
-    #[test]
-    fn a_paste_saved_and_undone_leaves_no_summary_behind() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), own.as_deref());
-            let before = comment(&app);
-            let unpasted = saved(&mut app, dir.path());
-            paste(&mut app, A0, A1);
-            let pasted = saved(&mut app, dir.path());
-            assert!(pasted.0.is_some() && pasted.0 != own && pasted.1.as_deref() == Some("1"), "{tag}");
-            let print = doc(&app).settings_print();
-            app.undo();
-            assert_eq!(comment(&app), before, "{tag}");
-            app.redo();
-            assert_eq!(doc(&app).settings_print(), print, "{tag}: the redo is the saved state");
-            app.undo();
-            assert_eq!(saved(&mut app, dir.path()), unpasted, "{tag}: saved as if not pasted");
-        }
-    }
-
-    /// #519: the save removes only the summary it wrote itself: a `.hdr` changed since then stays.
-    #[test]
-    fn a_comment_file_changed_by_another_hand_is_not_removed() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        std::fs::write(dir.path().join("rec.hdr"), "a note of the user's").unwrap();
-        app.undo();
-        assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(b"a note of the user's".as_slice()));
-    }
-
     /// #519: two pastes, each merged: the merge's own undo point keeps the comment of its paste, each paste's undo gives
     /// back the comment from before it, and the redos bring the summaries in order.
     #[test]
@@ -5869,127 +6116,41 @@ mod undo_gap_tests {
         let mut app = opened(dir.path(), Some(&oem_comment()));
         let before = comment(&app);
         paste(&mut app, A0, A1);
-        app.open_hdr_comment();
-        let mut st = app.dlg.hdr_edit.take().expect("the comment dialog");
-        st.text = "typed".into();
-        app.active_doc_mut().unwrap().set.tree.section_mut("Comments").set_str("UserData", &st.text);
+        type_comment(&mut app, "typed");
         bold(&mut app, A0);
         app.undo();
         assert!(doc(&app).hdr_pasted, "the other step's undo leaves the summary");
         app.undo();
-        let typed = |app: &App| doc(app).set.tree.section("Comments").unwrap().get_str("UserData", "");
-        assert_eq!((comment(&app), typed(&app).as_str()), (before, "typed"));
+        assert_eq!((comment(&app), typed(&app).as_deref()), (before, Some("typed")));
         saved(&mut app, dir.path());
         app.close_doc_now(0);
         open(&mut app, &dir.path().join("rec.cfg"));
         assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
     }
 
-    /// #519: a paste saved and undone leaves the summary in the file, so closing asks, whatever the record's own comment
-    /// is; the save clears the mark. A paste undone without a save changed nothing: closing does not ask.
+    /// #519: a paste undone without a save changed nothing: closing does not ask. One saved is in the file with its summary,
+    /// whatever the record's own comment was, and there is no way back over the save (#574); the record it was pasted into
+    /// keeps its comment.
     #[test]
-    fn closing_asks_after_a_saved_paste_is_undone() {
+    fn closing_asks_while_a_paste_is_not_saved() {
         for (tag, own) in comments() {
             let dir = tempfile::tempdir().unwrap();
             let mut app = opened(dir.path(), own.as_deref());
             assert!(!close_asks(&mut app), "{tag}: opened");
             paste(&mut app, A0, A1);
-            assert!(!close_asks(&mut app), "{tag}: a paste not merged");
+            assert!(close_asks(&mut app), "{tag}: a paste not merged (#574)");
             app.undo();
             assert!(!close_asks(&mut app), "{tag}: undone without a save");
             paste(&mut app, A0, A1);
             saved(&mut app, dir.path());
             assert!(!close_asks(&mut app), "{tag}: saved");
-            app.undo();
-            assert!(close_asks(&mut app), "{tag}: the file holds the summary, the record does not");
-            app.request_close(0);
-            assert!(app.setfile.prompt.is_some() && app.docs.len() == 1, "{tag}: the question");
-            app.setfile.prompt = None;
-            saved(&mut app, dir.path());
-            assert!(!close_asks(&mut app), "{tag}: saved without the paste");
+            assert!(doc(&app).undo.is_empty() && doc(&app).pending.is_empty(), "{tag}");
+            let summary = doc(&app).hdr_text();
+            for name in ["rec.cfg", "rec_2.cfg"] {
+                app.save_doc_to(0, &dir.path().join(name)).unwrap();
+                assert_eq!(comment_of_file(dir.path(), name), summary, "{tag} {name}");
+            }
         }
-    }
-
-    /// #519: the second of two pastes undone after a save: the file holds its summary, the record the first one's.
-    #[test]
-    fn closing_asks_after_the_second_paste_is_undone() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        app.merge_records();
-        let first = doc(&app).hdr_file_bytes();
-        paste(&mut app, A2, A1);
-        assert_ne!(saved(&mut app, dir.path()).0, first);
-        assert!(!close_asks(&mut app));
-        app.undo();
-        assert!(close_asks(&mut app));
-        assert_eq!(saved(&mut app, dir.path()).0, first);
-        assert!(!close_asks(&mut app));
-    }
-
-    /// #519: the same for a record saved as `.cff`, whose comment is a section of the file.
-    #[test]
-    fn a_paste_saved_as_cff_and_undone_is_asked_about() {
-        for (tag, own) in comments() {
-            let dir = tempfile::tempdir().unwrap();
-            let mut app = opened(dir.path(), own.as_deref());
-            app.active_doc_mut().unwrap().osc.rev_year = 2013;
-            let text = doc(&app).hdr_text();
-            let cff = dir.path().join("rec.cff");
-            paste(&mut app, A0, A1);
-            app.save_doc_to(0, &cff).unwrap();
-            assert!(!close_asks(&mut app), "{tag}: saved");
-            app.undo();
-            assert!(close_asks(&mut app), "{tag}: undone");
-            app.save_doc_to(0, &cff).unwrap();
-            assert!(!close_asks(&mut app), "{tag}: saved again");
-            app.close_doc_now(0);
-            open(&mut app, &cff);
-            assert_eq!(doc(&app).hdr_text(), text, "{tag}: opened again");
-        }
-    }
-
-    /// #519: the summary goes by its bytes, not by how the file was named: saved elsewhere and back, and (where the
-    /// file system ignores case) under another spelling.
-    #[test]
-    fn the_summary_goes_however_the_file_is_named() {
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
-        app.undo();
-        app.save_doc_to(0, &dir.path().join("rec.cfg")).unwrap();
-        assert!(!dir.path().join("rec.hdr").exists(), "elsewhere and back");
-        app.save_doc_to(0, &dir.path().join("other.cfg")).unwrap();
-        assert!(!dir.path().join("other.hdr").exists(), "a save in between forgets nothing");
-
-        // Two pastes, each summary saved under its own name.
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        app.merge_records();
-        app.save_doc_to(0, &dir.path().join("one.cfg")).unwrap();
-        paste(&mut app, A0, A1);
-        app.save_doc_to(0, &dir.path().join("two.cfg")).unwrap();
-        let read = |n: &str| std::fs::read(dir.path().join(n)).unwrap();
-        assert_ne!(read("one.hdr"), read("two.hdr"));
-        while !doc(&app).undo.is_empty() {
-            app.undo();
-        }
-        for n in ["two", "one"] {
-            app.save_doc_to(0, &dir.path().join(n).with_extension("cfg")).unwrap();
-            assert!(!dir.path().join(n).with_extension("hdr").exists(), "{n}");
-        }
-
-        let dir = tempfile::tempdir().unwrap();
-        let mut app = opened(dir.path(), None);
-        paste(&mut app, A0, A1);
-        saved(&mut app, dir.path());
-        app.undo();
-        let one_file = dir.path().join("REC.HDR").exists();
-        app.save_doc_to(0, &dir.path().join("REC.cfg")).unwrap();
-        assert_eq!(dir.path().join("rec.hdr").exists(), !one_file, "another spelling of the same file");
     }
 
     /// #519: a save takes back only a summary it wrote. The comment the record came with stays on the disk, whatever
@@ -6002,6 +6163,334 @@ mod undo_gap_tests {
         app.docs[0].hdr = None;
         saved(&mut app, dir.path());
         assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), b"Feeder trip");
+    }
+
+    /// The comment dialog («Коментарі»): `text` typed in place of what it shows (`None`: nothing typed), then OK.
+    /// Returns the text it showed.
+    fn comment_dialog(app: &mut App, text: Option<&str>) -> String {
+        app.dispatch(Command::HdrComment);
+        let shown = app.dlg.hdr_edit.as_ref().expect("the comment dialog").text.clone();
+        if let Some(t) = text {
+            app.dlg.hdr_edit.as_mut().unwrap().text = t.into();
+        }
+        // Tab leaves the edit for OK, the default button.
+        let ctx = egui::Context::default();
+        for key in [None, None, Some(egui::Key::Tab), None, Some(egui::Key::Enter), None, None] {
+            let raw = key.map_or_else(egui::RawInput::default, crate::testkit::key_input);
+            let _ = ctx.run(raw, |ctx| app.record_dialogs_ui(ctx));
+        }
+        assert!(app.dlg.hdr_edit.is_none(), "OK closed the dialog");
+        assert!(doc(app).set.modified, "OK marks the record modified");
+        shown
+    }
+
+    fn type_comment(app: &mut App, text: &str) {
+        comment_dialog(app, Some(text));
+    }
+
+    /// The comment the user typed, as the settings hold it.
+    fn typed(app: &App) -> Option<String> {
+        doc(app).set.tree.section("Comments").and_then(|c| c.attrs.get("UserData")).cloned()
+    }
+
+    /// A settings file to load: a lane height, and the comment `user` when there is one.
+    fn write_settings(dir: &Path, name: &str, user: Option<&str>) -> std::path::PathBuf {
+        let mut t = fvb_core::recset::SetTree::default();
+        t.section_mut("View").set_int("YAnalogSize", 200);
+        if let Some(u) = user {
+            t.section_mut("Comments").set_str("UserData", u);
+        }
+        let p = dir.join(name);
+        std::fs::write(&p, t.to_file_bytes()).unwrap();
+        p
+    }
+
+    /// #521: a comment typed after a settings load stays when the load is undone, and when it is done again; what was
+    /// typed before the load comes back with the undo, as long as nothing was typed since. For a loaded file with a
+    /// comment of its own and without one.
+    #[test]
+    fn a_comment_typed_around_a_settings_load_survives_its_undo() {
+        for user in [None, Some("of the file")] {
+            for before in [None, Some("typed before")] {
+                let tag = format!("{user:?}, {before:?}");
+                let dir = tempfile::tempdir().unwrap();
+                let set = write_settings(dir.path(), "loaded.set", user);
+                let mut app = opened(dir.path(), Some(&oem_comment()));
+                if let Some(t) = before {
+                    type_comment(&mut app, t);
+                }
+                // Only the load between: each side has its own comment.
+                app.load_settings_from(0, &set);
+                assert_eq!(typed(&app).as_deref(), user, "{tag}: loaded");
+                app.undo();
+                assert_eq!(typed(&app).as_deref(), before, "{tag}: undone, nothing typed since");
+                app.redo();
+                assert_eq!(typed(&app).as_deref(), user, "{tag}: redone, nothing typed since");
+                // Typed after the load.
+                type_comment(&mut app, "typed after");
+                assert_eq!((doc(&app).undo.len(), doc(&app).redo.len()), (1, 0), "{tag}: the comment is no step of its own");
+                app.undo();
+                assert_ne!(doc(&app).y_analog, 200.0, "{tag}: the load is undone");
+                assert_eq!(typed(&app).as_deref(), Some("typed after"), "{tag}: undone");
+                app.undo();
+                assert_eq!(typed(&app).as_deref(), Some("typed after"), "{tag}: nothing left to undo");
+                app.redo();
+                assert_eq!((doc(&app).y_analog, typed(&app).as_deref()), (200.0, Some("typed after")), "{tag}: redone");
+                // Typed between the undo and the redo: the redo history stays, and the redo leaves the comment.
+                app.undo();
+                type_comment(&mut app, "typed between");
+                app.redo();
+                assert_eq!((doc(&app).y_analog, typed(&app).as_deref()), (200.0, Some("typed between")), "{tag}: redone again");
+            }
+        }
+    }
+
+    /// #521: typed before the load, with another step before it: two undos take back the load and that step, the
+    /// comment stays; the same comment typed again after another one is typed all the same.
+    #[test]
+    fn a_comment_typed_before_a_settings_load_survives_two_undos() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+        let mut app = opened(dir.path(), None);
+        bold(&mut app, A0);
+        type_comment(&mut app, "typed");
+        app.load_settings_from(0, &set);
+        app.undo();
+        assert_eq!(typed(&app).as_deref(), Some("typed"), "the load undone");
+        app.undo();
+        assert_eq!((doc(&app).undo.len(), typed(&app).as_deref()), (0, Some("typed")), "the name's format undone");
+        app.redo();
+        app.redo();
+        assert_eq!(typed(&app).as_deref(), Some("of the file"), "the load again");
+        type_comment(&mut app, "another");
+        type_comment(&mut app, "of the file");
+        app.undo();
+        assert_eq!(typed(&app).as_deref(), Some("of the file"), "typed, though the file says the same");
+    }
+
+    /// #521: the dialog opened after the load and closed by OK with nothing typed: the undo still gives back the comment
+    /// from before the load.
+    #[test]
+    fn the_comment_dialog_confirmed_unchanged_types_nothing() {
+        // A comment of several lines is read from the file with CR LF; the dialog gives it back without the CR.
+        for user in [None, Some("of the file"), Some("of\nthe file"), Some("of the file\n"), Some("\n")] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = write_settings(dir.path(), "loaded.set", user);
+            let mut app = opened(dir.path(), None);
+            type_comment(&mut app, "typed");
+            app.load_settings_from(0, &set);
+            assert_eq!(comment_dialog(&mut app, None).replace('\r', ""), user.unwrap_or_default());
+            app.undo();
+            assert_eq!(typed(&app).as_deref(), Some("typed"), "{user:?}");
+        }
+    }
+
+    /// #521: two loads, a comment typed after the second: no undo or redo of either changes it.
+    #[test]
+    fn a_comment_typed_after_two_settings_loads_survives_both_undos() {
+        let dir = tempfile::tempdir().unwrap();
+        let (one, two) = (write_settings(dir.path(), "one.set", Some("one")), write_settings(dir.path(), "two.set", Some("two")));
+        let mut app = opened(dir.path(), None);
+        app.load_settings_from(0, &one);
+        app.load_settings_from(0, &two);
+        type_comment(&mut app, "typed");
+        for (n, back) in [true, true, false, false].into_iter().enumerate() {
+            if back { app.undo() } else { app.redo() }
+            assert_eq!(typed(&app).as_deref(), Some("typed"), "step {n}");
+        }
+    }
+
+    /// #521 with a paste, which rewrites the record comment as a summary and leaves the typed one: whatever the order of
+    /// the load, the paste and the typing, the undos keep what was typed and give back the comment the record came with.
+    #[test]
+    fn a_typed_comment_survives_the_undo_of_a_load_and_a_paste() {
+        for order in ["load paste type", "paste load type", "paste type load", "load type paste", "type load paste", "type paste load"] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+            let mut app = opened(dir.path(), Some(&oem_comment()));
+            let own = comment(&app);
+            for what in order.split(' ') {
+                match what {
+                    "load" => app.load_settings_from(0, &set),
+                    "paste" => paste(&mut app, A0, A1),
+                    _ => type_comment(&mut app, "typed"),
+                }
+            }
+            assert!(doc(&app).hdr_pasted, "{order}");
+            let last = (comment(&app), typed(&app));
+            assert_eq!(doc(&app).undo.len(), 2, "{order}");
+            app.undo();
+            app.undo();
+            assert_eq!((comment(&app), typed(&app).as_deref()), (own, Some("typed")), "{order}: both undone");
+            app.redo();
+            app.redo();
+            assert_eq!((comment(&app), typed(&app)), last, "{order}: both redone");
+        }
+    }
+
+    /// #521 with saves between the steps: the undo of the load marks the record modified, the typed comment is what each
+    /// save writes, and the record opened again shows it.
+    #[test]
+    fn a_typed_comment_is_saved_across_the_undo_of_a_load() {
+        let dir = tempfile::tempdir().unwrap();
+        let set = write_settings(dir.path(), "loaded.set", Some("of the file"));
+        let mut app = opened(dir.path(), Some(&oem_comment()));
+        // The comment in the saved `.set`.
+        let on_disk = |app: &mut App| {
+            assert!(close_asks(app), "modified");
+            saved(app, dir.path());
+            assert!(!close_asks(app), "saved");
+            let mut t = fvb_core::recset::SetTree::default();
+            assert!(t.load_path(&dir.path().join("rec.set")));
+            t.section("Comments").and_then(|c| c.attrs.get("UserData").cloned())
+        };
+        app.load_settings_from(0, &set);
+        assert_eq!(on_disk(&mut app).as_deref(), Some("of the file"));
+        type_comment(&mut app, "typed");
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"));
+        app.undo();
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"), "the load undone");
+        app.redo();
+        assert_eq!(on_disk(&mut app).as_deref(), Some("typed"), "and done again");
+        app.undo();
+        saved(&mut app, dir.path());
+        app.close_doc_now(0);
+        open(&mut app, &dir.path().join("rec.cfg"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("typed"), "opened again");
+    }
+
+    /// #540: a record whose settings file and comment file have gained CRs at their line ends (synthetic texts) opens
+    /// with one line end each, unmodified, the files untouched; a save writes them as if never damaged, and any number
+    /// of saves and opens after that changes nothing.
+    #[test]
+    fn a_comment_damaged_with_crs_heals_and_stays() {
+        let raw = |text: &str| -> Vec<u8> { [0xFF, 0xFE].into_iter().chain(text.encode_utf16().flat_map(u16::to_le_bytes)).collect() };
+        let element = |user: &str, review: &str| {
+            let user = user.replace("{}", "\r\r\r\n");
+            let review = review.replace("{}", "\r\r\n");
+            raw(&format!(
+                "<?xml version=\"1.0\" encoding=\"utf-16\"?>\r\n<settings>\r\n\t<category name=\"Comments\"{user}>\r\n\
+                 \t\t<category name=\"Moments\">\r\n\t\t\t<category name=\"Moment1\" position=\"1\" text=\"{review}\"/>\r\n\
+                 \t\t</category>\r\n\t</category>\r\n</settings>\r\n"
+            ))
+        };
+        for (tag, user, hdr) in [
+            ("settings and .hdr", " UserData=\"one{}two\"", &b"one\r\r\r\ntwo"[..]),
+            (".hdr only", "", &b"one\r\r\r\ntwo"[..]),
+        ] {
+            let dir = tempfile::tempdir().unwrap();
+            let set = element(user, "three{}four");
+            std::fs::write(dir.path().join("rec.set"), &set).unwrap();
+            let mut app = opened(dir.path(), Some(hdr));
+            assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"), "{tag}");
+            assert_eq!(doc(&app).comments[0].text, "three\r\nfour", "{tag}");
+            assert!(!close_asks(&mut app), "{tag}: not modified");
+            assert_eq!(std::fs::read(dir.path().join("rec.set")).unwrap(), set, "{tag}: untouched");
+            assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), hdr, "{tag}: untouched");
+            let mut first = None;
+            for round in 1..=3 {
+                assert!(app.save_active() && app.dlg.alert().is_none());
+                let files = (std::fs::read(dir.path().join("rec.hdr")).unwrap(), std::fs::read(dir.path().join("rec.set")).unwrap());
+                assert_eq!(files.0, hdr, "{tag}, round {round}: Save leaves the `.hdr` (#574)");
+                assert_eq!(&files, first.get_or_insert_with(|| files.clone()), "{tag}, round {round}");
+                app.close_doc_now(0);
+                open(&mut app, &dir.path().join("rec.cfg"));
+                assert_eq!((doc(&app).hdr.as_deref(), doc(&app).comments[0].text.as_str()), (Some("one\r\ntwo"), "three\r\nfour"), "{tag}, round {round}");
+                assert!(!close_asks(&mut app), "{tag}, round {round}");
+            }
+        }
+    }
+
+    /// #540: a comment typed with several lines is the same after any number of saves and opens.
+    #[test]
+    fn a_typed_comment_of_several_lines_does_not_grow() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        type_comment(&mut app, "one\ntwo");
+        saved(&mut app, dir.path());
+        for round in 1..=3 {
+            app.close_doc_now(0);
+            open(&mut app, &dir.path().join("rec.cfg"));
+            assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"), "round {round}");
+            assert_eq!(saved(&mut app, dir.path()).0.as_deref(), Some(&b"one\r\ntwo"[..]), "round {round}");
+        }
+    }
+
+    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`.
+    #[test]
+    fn a_damaged_cff_comment_section_heals() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
+        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert!(!close_asks(&mut app), "not modified");
+        save_as(&mut app, dir.path(), "copy.cff");
+        let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
+        assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
+        save_as(&mut app, dir.path(), "copy.cfg");
+        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
+    }
+
+    /// The document 0 saved as `name` in `dir`.
+    fn save_as(app: &mut App, dir: &Path, name: &str) {
+        app.save_doc_to(0, &dir.join(name)).unwrap();
+        assert!(!close_asks(app), "{name}: saved");
+    }
+
+    /// The record comment of the file `name` in `dir`, opened afresh.
+    fn comment_of_file(dir: &Path, name: &str) -> String {
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &dir.join(name));
+        doc(&app).hdr_text()
+    }
+
+    /// #522: a `.hdr` the document did not write is neither changed nor hidden by a `.cff` saved beside it.
+    #[test]
+    fn a_cff_leaves_a_comment_file_of_another_hand() {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), None);
+        let hdr = dir.path().join("out.hdr");
+        std::fs::write(&hdr, "a note of the user's").unwrap();
+        // The demo record is of 1999, which a `.cff` cannot hold.
+        let file = fvb_core::comtrade::FileType { rev: 2013, ..doc(&app).osc.file_type() };
+        app.save_doc_with(0, &dir.path().join("out.cff"), crate::setfile::SaveHow { file, complex: Default::default() }).unwrap();
+        assert_eq!(std::fs::read(&hdr).unwrap(), b"a note of the user's");
+        assert_eq!(comment_of_file(dir.path(), "out.cff"), "a note of the user's");
+    }
+
+    /// A 2013 record `rec.cff` in `dir` with the comment section `section`, and `hdr` as the file beside it.
+    fn opened_cff(dir: &Path, section: Option<&str>, hdr: Option<&[u8]>) -> App {
+        let mut osc = fvb_core::comtrade::parse(DEMO_CFG, DEMO_DAT).unwrap();
+        (osc.rev_year, osc.rev_text) = (2013, "2013".into());
+        let sections = fvb_core::comtrade::CffSections { hdr: section.map(Into::into), ..Default::default() };
+        let cff = dir.join("rec.cff");
+        std::fs::write(&cff, fvb_core::comtrade::write_cff(&osc, &sections, Encoding::Cp1251).unwrap()).unwrap();
+        if let Some(b) = hdr {
+            std::fs::write(dir.join("rec.hdr"), b).unwrap();
+        }
+        let mut app = App::new();
+        app.persist = false;
+        open(&mut app, &cff);
+        app
+    }
+
+    /// #522: a `.cff` that is not rewritten leaves the `.hdr` beside it alone; one written with a paste has the summary in it.
+    #[test]
+    fn a_save_onto_the_records_own_cff_leaves_the_comment_files() {
+        let note = b"a note of the user's".as_slice();
+        for (section, hdr) in [(None, None), (None, Some(note)), (Some("of the section"), Some(note))] {
+            let dir = tempfile::tempdir().unwrap();
+            let mut app = opened_cff(dir.path(), section, hdr);
+            let on_disk = || std::fs::read(dir.path().join("rec.hdr")).ok();
+            save_as(&mut app, dir.path(), "rec.cff");
+            assert_eq!(on_disk().as_deref(), hdr, "never written");
+            paste(&mut app, A0, A1);
+            let summary = doc(&app).hdr_text();
+            save_as(&mut app, dir.path(), "rec.cff");
+            assert_eq!(on_disk().as_deref(), hdr, "nor now");
+            assert_eq!(comment_of_file(dir.path(), "rec.cff"), summary);
+        }
     }
 
     /// #517: after a paste merged in between and undone, a save writes every channel's settings under its own name.

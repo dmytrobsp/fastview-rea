@@ -1,12 +1,9 @@
 //! Pure model of the diagram windows:
 //! the circle / differential plane's zoom-pan state and scale,
 //! the characteristic palette, diagram eligibility
-//! by unit, the context-menu contents
-//! (circle / differential / vector / frequency) and the vector / frequency layout rules.
-//! Painting lives in `diagram_ui.rs`.
+//! by unit, the commands of the windows' toolbars and lists ([`DiagCmd`]) and the vector / frequency layout rules.
+//! The windows are in `diagwin`, the pages and the copied pictures in `diagram_ui.rs`.
 
-use crate::i18n::tr;
-use crate::popmenu::{Entry, Mark, MenuImage};
 pub(crate) use crate::raster::{region_runs, scanline_spans};
 
 /// Grid cell of the circle / differential plane on the screen: `LOGPIXELSX · scale / 5`
@@ -20,7 +17,7 @@ pub fn cell_px() -> i32 {
 pub const ZOOM_IN_LIMIT_PX: f64 = 400.0;
 pub const ZOOM_RESET_PX: f64 = 800.0;
 
-/// The farthest a drag-drawn rectangle zooms (#424): well inside where f32 pixel positions and i32 pans stay exact.
+/// The farthest a plane zooms, by the wheel or a drawn rectangle (#424): well inside where f32 pixel positions and i32 pans stay exact.
 pub const ZOOM_MAX: f64 = 1.0e4;
 
 /// A characteristic's colours: operate frame, reset frame, fill and the
@@ -39,15 +36,17 @@ pub const CHAR_PALETTE: [[(u8, u8, u8); 4]; 9] = [
     [(136, 0, 21), (185, 122, 87), (136, 0, 21), (232, 205, 209)],
 ];
 
-/// Alpha of the operate-region fill: one GDI+ rectangle fill at 50/255
+/// Alpha of the operate-region fill on the page and in the copied picture: one GDI+ rectangle fill at 50/255
 /// per visible characteristic, clipped to its operate region;
 /// overlapping characteristics stack, last → first.
 pub const FILL_ALPHA: u8 = 50;
+/// The same in the diagram's window: 0.10, so that the loci stay visible over the zones (#532).
+pub const WINDOW_FILL_ALPHA: u8 = 26;
 
 /// A channel pair of the circle diagram (R | X) or of the
 /// differential diagram (Iдиф | Iгальм, kept in the order its texts
 /// show them): two channel names and the «enabled» flag
-/// toggled from the «Канали» submenu.
+/// toggled from the «Канали» list.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ChanPair {
     pub a: String,
@@ -60,7 +59,7 @@ impl ChanPair {
         ChanPair { a: a.into(), b: b.into(), on: true }
     }
 
-    /// Menu text: «a | b».
+    /// Its text in a list: «a | b».
     pub fn menu_label(&self) -> String {
         format!("{} | {}", self.a, self.b)
     }
@@ -98,6 +97,17 @@ pub fn is_ohm(unit: &str) -> bool {
     unit == "Ohm"
 }
 
+/// Which scales a circle plane shows, ohms and watts / vars, by its loci (`power`: whether each is on the power scale;
+/// an R / X pair is not): the ones they ask for, ohms when there is none (#532). The characteristics are in ohms: without
+/// that scale they are not drawn and take no part in the scaling.
+pub fn circle_scales(power: impl IntoIterator<Item = bool>) -> [bool; 2] {
+    let mut shown = [false; 2];
+    for p in power {
+        shown[usize::from(p)] = true;
+    }
+    if shown == [false; 2] { [true, false] } else { shown }
+}
+
 // ---- circle / differential plane ----------------------------------------
 
 /// Zoom and pan of a circle / differential window (zoom `z`, pans `ox`,
@@ -117,13 +127,16 @@ pub struct PlaneView {
     /// bars from the pan (a zoom, a wheel or button pan) puts it
     /// back where the pan says.
     pub thumb: [Option<i32>; 2],
+    /// The pans the differential window's initial view was given; while the view still has them (and no zoom) it follows
+    /// the window's size ([`PlaneView::keep_quadrant`]).
+    pub home: Option<(i32, i32)>,
     /// The view a zoom rectangle left (#424): its own scale and centre instead of the round ones `z` gives.
     pub fit: Option<Fit>,
 }
 
 impl Default for PlaneView {
     fn default() -> Self {
-        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2], fit: None }
+        PlaneView { z: 1.0, ox: 0, oy: 0, initial_pending: false, thumb: [None; 2], home: None, fit: None }
     }
 }
 
@@ -217,13 +230,17 @@ pub fn max_pan(span: i32, z: f64) -> i32 {
 pub struct Unzoomed {
     pub upc: [f64; 2],
     pub far: [f64; 2],
+    /// What the frame shows past its whole half cells, per axis, in cells: a window's frame is all of its plot, a page's
+    /// is whole cells.
+    pub rest: [f64; 2],
 }
 
 impl Unzoomed {
-    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's.
-    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32) -> Unzoomed {
+    /// From the bar-less plot rect `w` × `h`, its pan spans and the extents `max`, on a device `s` times the screen's; the
+    /// frame shows `rest` past its whole half cells.
+    pub fn of(w: i32, h: i32, spans: (i32, i32), max: [f64; 2], s: f32, rest: [f64; 2]) -> Unzoomed {
         let sc = plane_scale_s(w, h, 1.0, max, s);
-        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)] }
+        Unzoomed { upc: sc.upc, far: [f64::from(max_pan(spans.0, 1.0) + sc.half_cells.0), f64::from(max_pan(spans.1, 1.0) + sc.half_cells.1)], rest }
     }
 }
 
@@ -243,7 +260,7 @@ pub fn pan_limits(z: f64, spans: (i32, i32), sc: &PlaneScale, unzoomed: Option<U
     let ok = |u: f64| u > 0.0 && u.is_finite();
     let Some(u) = unzoomed.filter(|_| z > 1.0) else { return base };
     let Some(m) = (0..2).filter(|&k| ok(u.upc[k]) && ok(sc.upc[k])).map(|k| u.upc[k] / sc.upc[k]).reduce(f64::max) else { return base };
-    let need = |k: usize, half: i32| (m * u.far[k] - f64::from(half) + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
+    let need = |k: usize, half: i32| (m * (u.far[k] + u.rest[k]) - f64::from(half) - u.rest[k] + 0.5 - 1e-9).ceil().clamp(0.0, f64::from(i32::MAX)) as i32;
     (base.0.max(need(0, sc.half_cells.0)), base.1.max(need(1, sc.half_cells.1)))
 }
 
@@ -295,6 +312,14 @@ impl PlaneView {
         sc
     }
 
+    /// This view at `by` times the units per cell `upc` it has in its window, about the same middle, in the exact scale a
+    /// zoom rectangle's view has ([`Fit`]): the copied picture's.
+    pub fn at_scale(&self, upc: [f64; 2], by: f64) -> PlaneView {
+        let (whole, sub) = split(self.origin_cells().map(|v| v / by));
+        let mag = self.fit.map_or(self.z, |f| f.mag) / by;
+        PlaneView { ox: whole[0], oy: whole[1], thumb: [None; 2], fit: Some(Fit { upc: upc.map(|u| u * by), mag, sub }), ..*self }
+    }
+
     /// The origin's offset from the plot's centre in cells, x right and y down: the pans and what a zoom rectangle
     /// added below a cell.
     pub fn origin_cells(&self) -> [f64; 2] {
@@ -302,10 +327,12 @@ impl PlaneView {
         [f64::from(self.ox) + sub[0], f64::from(self.oy) + sub[1]]
     }
 
-    /// Pan one axis by `delta` cells, refused when `|o + delta| > limit`.
+    /// Pan one axis by `delta` cells, refused past `limit`, but not on the way back from past it (the plane was made
+    /// smaller).
     pub fn pan(&mut self, x_axis: bool, delta: i32, limit: i32) -> bool {
         let o = if x_axis { &mut self.ox } else { &mut self.oy };
-        if o.saturating_add(delta).saturating_abs() > limit {
+        let to = o.saturating_add(delta);
+        if to.saturating_abs() > limit && to.saturating_abs() >= o.saturating_abs() {
             return false;
         }
         *o += delta;
@@ -331,14 +358,22 @@ impl PlaneView {
         self.thumb[usize::from(!x_axis)] = Some(pos);
     }
 
+    /// The whole plane again at the zoom `z` (≤ 1), where it was at first: its origin in the middle, the differential
+    /// diagram's at quadrant I.
+    pub fn whole(&mut self, z: f64) {
+        (self.ox, self.oy) = self.home.unwrap_or((0, 0));
+        (self.z, self.fit, self.thumb) = (z, None, [None; 2]);
+    }
+
     /// Zoom ×1.5 (in) or ×0.666… (out, as a double) about the
     /// origin, either way only when the gate allows it
     /// (on both planes): the pixels per unit of the zoom's scale ([`zoom_scale`]: Ω, or power on a plane without an Ω
     /// scale) at the current zoom (`ppu_at(z)`), scaled by z′ / z, times the
     /// larger characteristic extent stays under 400 px — an empty plane has
-    /// no finite scale and refuses both; at `z′ ≤ 1` the pans reset to 0.
+    /// no finite scale and refuses both; at `z′ ≤ 1` the pans go back ([`PlaneView::whole`]).
     ///
-    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper).
+    /// The 400 px gate is scaled by `k` (the display scale on screen, 1 on paper). A plane without characteristics has no
+    /// such gate and stops at [`ZOOM_MAX`].
     ///
     /// From a view a zoom rectangle left (#424) the step is the same factor on its own scale (no snapping to a round
     /// one), about the plot's centre (the whole origin offset scales with it, so what is in the middle stays there):
@@ -350,7 +385,7 @@ impl PlaneView {
         if let Some(mut f) = self.fit {
             let m = if zoom_in { 1.5 } else { 0.6666666666666666 };
             if !zoom_in && self.z * m <= 1.0 {
-                (self.z, self.fit, self.ox, self.oy, self.thumb) = (self.z * m, None, 0, 0, [None; 2]);
+                self.whole(self.z * m);
                 return true;
             }
             let o = self.origin_cells();
@@ -372,14 +407,13 @@ impl PlaneView {
         let z = self.z * if zoom_in { 1.5 } else { 0.6666666666666666 };
         let Some(ppu) = ppu_at(self.z) else { return false };
         let px = ppu * z / self.z * char_max;
-        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k {
+        if px.is_nan() || px >= ZOOM_IN_LIMIT_PX * k || zoom_in && z > ZOOM_MAX {
             return false;
         }
         self.z = z;
         self.thumb = [None; 2];
         if z <= 1.0 {
-            self.ox = 0;
-            self.oy = 0;
+            self.whole(z);
         }
         true
     }
@@ -459,12 +493,29 @@ impl PlaneView {
         true
     }
 
-    /// The differential window's initial view: the origin pushed to the
-    /// lower left in 2-cell steps, showing quadrant I.
+    /// The differential page's initial view, when it is printed or copied before its window was seen: the origin pushed to
+    /// the lower left in 2-cell steps, showing quadrant I.
     pub fn push_lower_left(&mut self, limit_x: i32, limit_y: i32) {
         while self.pan(false, 2, limit_y) {}
         while self.pan(true, -2, limit_x) {}
         self.initial_pending = false;
+        self.home = Some((self.ox, self.oy));
+    }
+
+    /// The view still has the pans of the differential window's initial one, and no zoom.
+    pub fn at_home(&self) -> bool {
+        self.home == Some((self.ox, self.oy)) && self.z == 1.0 && self.fit.is_none()
+    }
+
+    /// The differential window's initial view in a grid `w` × `h`: the origin two cells from its left and its foot, so
+    /// that quadrant I shows with its axes and their numbers. Set on the first paint, and again when the window's size
+    /// changes, until the view is moved or zoomed (#532).
+    pub fn keep_quadrant(&mut self, w: i32, h: i32) {
+        if self.initial_pending || self.at_home() {
+            let half = |span: i32| (span / 2 / cell_px() - 2).max(0);
+            (self.ox, self.oy) = (-half(w), half(h));
+            (self.home, self.initial_pending) = (Some((self.ox, self.oy)), false);
+        }
     }
 }
 
@@ -497,21 +548,6 @@ pub fn pan_from_scroll(pos: i32, limit: i32, m: i32) -> i32 {
     } else {
         let l = limit.abs();
         ((f64::from(limit) * f64::from(m / 2 - pos) * 2.0 / f64::from(m)).round() as i32).clamp(-l, l)
-    }
-}
-
-/// Line / page step of the thumb (±100).
-pub fn scroll_step(pos: i32, forward: bool, m: i32) -> i32 {
-    if forward {
-        if pos + 100 < m {
-            pos + 100
-        } else {
-            m - 1
-        }
-    } else if pos - 100 <= 0 {
-        0
-    } else {
-        pos - 100
     }
 }
 
@@ -665,12 +701,12 @@ pub fn freq_x_label(hz: f64) -> String {
     }
 }
 
-// ---- context menus --------------------------------------------------------
+// ---- the windows' commands -------------------------------------------------
 
-/// A command of a diagram window; each variant's doc gives its menu item or toolbar button.
+/// A command of a diagram window; each variant's doc gives its button or its row in a list.
 #[derive(Debug, Clone, PartialEq)]
 pub enum DiagCmd {
-    /// «Створити»: the pair dialog (`PairDialog`).
+    /// «Створити пару…»: the pair dialog (`PairDialog`).
     CreatePairs,
     /// «Показати всі» / «Приховати всі».
     ShowAll(bool),
@@ -678,152 +714,59 @@ pub enum DiagCmd {
     ToggleChan(usize),
     /// Toggle pair j (circle: after the channels; differential: the only items).
     TogglePair(usize),
-    /// «Відображати характеристики повернення» (menu or toolbar).
+    /// «Повернення»: the reset characteristics.
     ShowReset,
-    /// «Діапазон між візирами» (menu or toolbar).
+    /// «Між візирами»: only the samples between the visors.
     BetweenCursors,
-    /// Readout mode 1 or 2 (menu or toolbar), the checked one
-    /// returning to 0; the differential diagram's one item toggles.
+    /// The readout of a plane: 0 none, 1 R + jX, 2 the magnitude and the angle; on the differential diagram 0 or 1.
     Readout(u8),
-    /// «Перезавантажити бази характеристик» (menu or toolbar).
+    /// «Оновити»: the characteristic databases loaded again.
     Reload,
-    /// Toolbar: zoom ×1.5 / ×⅔.
+    /// The buttons under a plane: zoom ×1.5 / ×⅔.
     Zoom(bool),
-    /// Toolbar: (x axis, delta) — ↑ oy −2, ↓ oy +2, ← ox −2, → ox +2.
+    /// The buttons under a plane: (x axis, delta) — ↑ oy −2, ↓ oy +2, ← ox −2, → ox +2.
     Pan(bool, i32),
-    /// Toolbar: pop the «Канали» submenu at the pointer.
-    ChannelsMenu,
-    /// Toolbar: pop the «Відлік кутів» submenu at the pointer.
-    AngleMenu,
     /// «Абсолютний кут» (None) or a channel: the angle reference.
     AngleRef(Option<String>),
-    /// «Показувати значення» (vector; menu or toolbar).
+    /// «Значення» (the vector diagram).
     ShowValues,
-    /// «Лише напрямок» (menu or toolbar).
+    /// «Лише напрямок».
     DirectionOnly,
-    /// «Налаштування» (frequency): the frequency settings dialog (`FreqDialog`).
-    FreqSettings,
+    /// «Назви»: the channels' names at the arrows' tips, at visor В1 on a plane.
+    ShowNames,
+    /// The frequency diagram's «Значення», «Періодів» and «Гармонік».
+    FreqValues(FreqValues),
+    FreqPeriods(usize),
+    FreqHarmonics(usize),
     /// The visors the diagram reads (#156, decision 16): the record's, a visor or a pair.
     Visor(crate::diaginst::VisorChoice),
 }
 
-/// A channel as a diagram menu lists it: index (analog, then computed),
-/// name, unit, the diagram flag.
-#[derive(Debug, Clone)]
-pub struct MenuChan {
-    pub idx: usize,
-    pub name: String,
-    pub unit: String,
-    pub on: bool,
+/// What the bars of the frequency diagram read.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FreqValues {
+    Absolute,
+    /// Percent of the fundamental, of the RMS.
+    OfH1,
+    OfRms,
 }
 
-/// Insert `e` at `pos` like `InsertMenu(MF_BYPOSITION)`: past the end appends.
-fn insert_at(list: &mut Vec<Entry<DiagCmd>>, pos: usize, e: Entry<DiagCmd>) {
-    let p = pos.min(list.len());
-    list.insert(p, e);
-}
-
-fn check(label: impl Into<String>, on: bool, cmd: DiagCmd) -> Entry<DiagCmd> {
-    Entry::item(label, true, Mark::Check(on), cmd)
-}
-
-/// The circle menu's «Канали» submenu: «Створити», «Показати всі»,
-/// «Приховати всі», ─, then each eligible (Ohm / VA) channel inserted at position
-/// `i + 3` and each R | X pair at `nCh + 4 + j` — positions past the end
-/// append, as `InsertMenu(MF_BYPOSITION)` does.
-pub fn circle_channels_menu(doc_open: bool, chans: &[MenuChan], n_ch: usize, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
-        Entry::Sep,
-    ];
-    for c in chans.iter().filter(|c| circle_pane_unit_ok(&c.unit)) {
-        insert_at(&mut m, c.idx + 3, check(c.name.clone(), c.on, DiagCmd::ToggleChan(c.idx)));
+impl FreqValues {
+    pub fn of(o: &crate::diaginst::DiagOpts) -> FreqValues {
+        match (o.freq_percent, o.freq_use_rms) {
+            (false, _) => FreqValues::Absolute,
+            (true, false) => FreqValues::OfH1,
+            (true, true) => FreqValues::OfRms,
+        }
     }
-    for (j, p) in pairs.iter().enumerate() {
-        insert_at(&mut m, n_ch + 4 + j, check(p.menu_label(), p.on, DiagCmd::TogglePair(j)));
+
+    /// Chosen in `o`. The norm of the percents stays through absolute values: the table of harmonics has both.
+    pub fn set(self, o: &mut crate::diaginst::DiagOpts) {
+        o.freq_percent = self != FreqValues::Absolute;
+        if o.freq_percent {
+            o.freq_use_rms = self == FreqValues::OfRms;
+        }
     }
-    m
-}
-
-/// The differential menu's «Канали» submenu: the Iдиф | Iгальм pairs
-/// inserted at position 4 + j, after the separator.
-pub fn diff_channels_menu(doc_open: bool, pairs: &[ChanPair]) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-create"), doc_open, Mark::None, DiagCmd::CreatePairs),
-        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
-        Entry::Sep,
-    ];
-    for (j, p) in pairs.iter().enumerate() {
-        insert_at(&mut m, j + 4, check(p.menu_label(), p.on, DiagCmd::TogglePair(j)));
-    }
-    m
-}
-
-/// The circle or differential diagram's menu, in order.
-pub fn plane_menu(diff: bool, channels: Vec<Entry<DiagCmd>>, show_reset: bool, between: bool, readout: u8) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::sub(tr("diag-channels"), channels),
-        Entry::Sep,
-        check(tr("diag-show-reset"), show_reset, DiagCmd::ShowReset),
-        check(tr("diag-between"), between, DiagCmd::BetweenCursors),
-    ];
-    if diff {
-        m.push(check(tr("diag-show-values"), readout != 0, DiagCmd::Readout(1)));
-    } else {
-        m.push(check(tr("diag-show-reim"), readout == 1, DiagCmd::Readout(1)));
-        m.push(check(tr("diag-show-polar"), readout == 2, DiagCmd::Readout(2)));
-    }
-    m.push(Entry::Sep);
-    m.push(Entry::item(tr("diag-reload"), true, Mark::None, DiagCmd::Reload));
-    m
-}
-
-/// The vector / frequency menu's «Канали» submenu: «Показати всі», «Приховати всі», ─ and the
-/// listed channels inserted at position `3 + i`, after the separator
-/// (a skipped channel leaves no hole).
-pub fn simple_channels_menu(chans: &[MenuChan]) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-show-all"), true, Mark::Image(MenuImage::EyePlus), DiagCmd::ShowAll(true)),
-        Entry::item(tr("diag-hide-all"), true, Mark::Image(MenuImage::EyeMinus), DiagCmd::ShowAll(false)),
-        Entry::Sep,
-    ];
-    for c in chans {
-        insert_at(&mut m, c.idx + 3, check(c.name.clone(), c.on, DiagCmd::ToggleChan(c.idx)));
-    }
-    m
-}
-
-/// «Відлік кутів» (vector menu): «Абсолютний кут», ─, then the
-/// vector-flagged channels as a radio group.
-pub fn angle_menu(flagged: &[String], current: Option<&str>) -> Vec<Entry<DiagCmd>> {
-    let mut m = vec![
-        Entry::item(tr("diag-abs-angle"), true, Mark::Radio(current.is_none()), DiagCmd::AngleRef(None)),
-        Entry::Sep,
-    ];
-    for n in flagged {
-        m.push(Entry::item(n.clone(), true, Mark::Radio(current == Some(n.as_str())), DiagCmd::AngleRef(Some(n.clone()))));
-    }
-    m
-}
-
-/// The vector diagram's menu, without the angles-in-radians item.
-pub fn vector_menu(channels: Vec<Entry<DiagCmd>>, angles: Vec<Entry<DiagCmd>>, show_values: bool, dir_only: bool) -> Vec<Entry<DiagCmd>> {
-    vec![
-        Entry::sub(tr("diag-channels"), channels),
-        Entry::Sep,
-        Entry::sub(tr("diag-angle-ref"), angles),
-        Entry::Sep,
-        check(tr("diag-show-values"), show_values, DiagCmd::ShowValues),
-        check(tr("diag-dir-only"), dir_only, DiagCmd::DirectionOnly),
-    ]
-}
-
-/// The frequency diagram's menu.
-pub fn freq_menu(channels: Vec<Entry<DiagCmd>>) -> Vec<Entry<DiagCmd>> {
-    vec![Entry::sub(tr("diag-channels"), channels), Entry::Sep, Entry::item(tr("diag-settings"), true, Mark::None, DiagCmd::FreqSettings)]
 }
 
 /// The frequency diagram's geometry in device pixels for the
@@ -1013,16 +956,6 @@ mod tests {
         assert_eq!(flat_bar_pen(1, 0), None, "and a bar with no height draws nothing there");
     }
 
-    fn labels(m: &[Entry<DiagCmd>]) -> Vec<String> {
-        m.iter()
-            .map(|e| match e {
-                Entry::Item { label, .. } => label.clone(),
-                Entry::Sub { label, .. } => format!("{label} ▸"),
-                Entry::Sep => "─".into(),
-            })
-            .collect()
-    }
-
     #[test]
     fn vector_layout_clears_the_header() {
         // 400 × 300, legend band: b = 300 − (6 + 14); the header corner
@@ -1142,8 +1075,6 @@ mod tests {
         assert_eq!((page, m), (5000, 5000));
         assert_eq!(scroll_pos(0, 10, m), 2500);
         assert_eq!(pan_from_scroll(1500, 10, m), 4, "pos → o keeps the factor 2");
-        assert_eq!(scroll_step(50, false, m), 0);
-        assert_eq!(scroll_step(4950, true, m), 4999);
     }
 
     /// diff-pan (0.9.0 smoke test): the thumb shows every pan within the limit — the whole bar spans −limit…limit
@@ -1198,7 +1129,7 @@ mod tests {
                 let omega = 0.05 * 10f64.powf(f64::from(i) / 60.0);
                 for power in [0.0, 0.37, 13.0, 4100.0] {
                     let max = [omega, power];
-                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0);
+                    let u1 = Unzoomed::of(w, h - 20, (w, h - 20), max, 1.0, [0.0; 2]);
                     let round = [1.5, 2.25, 3.375, 5.0625].map(|z| (z, plane_scale(spans.0, spans.1, z, max)));
                     let fitted = [1.001, 1.6, 7.3, 40.0].map(|f| {
                         let mut sc = plane_scale(spans.0, spans.1, f, max);
@@ -1228,7 +1159,7 @@ mod tests {
         assert!(checked[0] > 50_000 && checked[1] > 30_000, "{checked:?}");
         // Up to z = 1 (and without a scale) the plain limit.
         let sc = plane_scale(600, 400, 1.0, [10.0, 0.0]);
-        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0);
+        let u = Unzoomed::of(600, 400, (600, 400), [10.0, 0.0], 1.0, [0.0; 2]);
         assert_eq!(pan_limits(1.0, (600, 400), &sc, Some(u)), (max_pan(600, 1.0), max_pan(400, 1.0)));
         assert_eq!(pan_limits(0.5, (600, 400), &sc, Some(u)), (max_pan(600, 0.5), max_pan(400, 0.5)));
         assert_eq!(pan_limits(3.0, (600, 400), &plane_scale(600, 400, 3.0, [0.0; 2]), Some(u)), (max_pan(600, 3.0), max_pan(400, 3.0)));
@@ -1242,7 +1173,7 @@ mod tests {
     fn a_round_step_that_shrinks_the_cell_more_than_z_still_reaches() {
         crate::dpi::set(96);
         let (w, h) = (300, 300);
-        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0);
+        let u = Unzoomed::of(w, h, (w, h), [7.2, 0.0], 1.0, [0.0; 2]);
         assert_eq!(u.upc[0], 2.0);
         let spans = (w - 16, h - 16);
         let sc = plane_scale(spans.0, spans.1, 1.5, [7.2, 0.0]);
@@ -1264,7 +1195,7 @@ mod tests {
         crate::dpi::set(96);
         let (w, h) = (300, 300);
         let max = [0.06, 0.2];
-        let u = Unzoomed::of(w, h, (w, h), max, 1.0);
+        let u = Unzoomed::of(w, h, (w, h), max, 1.0, [0.0; 2]);
         let spans = (w - 16, h - 16);
         let sc = plane_scale(spans.0, spans.1, 3.375, max);
         for (k, (a, b)) in [(0.009, 0.003), (0.03, 0.009)].into_iter().enumerate() {
@@ -1309,38 +1240,14 @@ mod tests {
         assert!(circle_pane_unit_ok("VA") && !circle_pane_unit_ok("W"));
     }
 
+    /// The scales a circle plane shows by its loci: none, ohms (an R / X pair is in ohms), power, both (#532).
     #[test]
-    fn circle_channel_items_follow_insert_menu_positions() {
-        let ch = |idx: usize, name: &str, unit: &str| MenuChan { idx, name: name.into(), unit: unit.into(), on: false };
-        // Channels 0 and 1 eligible: inserted at 3 and 4, before the separator.
-        let m = circle_channels_menu(true, &[ch(0, "Z1", "Ohm"), ch(1, "S", "VA")], 2, &[ChanPair::new("R", "X")]);
-        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "Z1", "S", "─", "R | X"]);
-        // Only channel 5 eligible: position 8 is past the end → appended.
-        let m = circle_channels_menu(true, &[ch(0, "Ia", "A"), ch(5, "Z", "Ohm")], 6, &[]);
-        assert_eq!(labels(&m), ["Створити", "Показати всі", "Приховати всі", "─", "Z"]);
-    }
-
-    #[test]
-    fn menus_in_resource_order() {
-        let m = plane_menu(false, vec![], true, false, 2);
-        assert_eq!(
-            labels(&m),
-            [
-                "Канали ▸",
-                "─",
-                "Відображати характеристики повернення",
-                "Діапазон між візирами",
-                "Показувати дійсну та уявну частини",
-                "Показувати діюче значення та кут",
-                "─",
-                "Перезавантажити бази характеристик"
-            ]
-        );
-        let m = plane_menu(true, vec![], true, false, 1);
-        assert_eq!(labels(&m)[4], "Показувати значення");
-        let v = vector_menu(vec![], angle_menu(&["Ua".into()], Some("Ua")), true, false);
-        assert_eq!(labels(&v), ["Канали ▸", "─", "Відлік кутів ▸", "─", "Показувати значення", "Лише напрямок"]);
-        assert!(!labels(&v).iter().any(|l| l.contains("радиан")), "no radians item");
+    fn a_circle_planes_scales_follow_what_it_shows() {
+        let (ohm, power) = (false, true);
+        assert_eq!(circle_scales([]), [true, false], "nothing: ohms");
+        assert_eq!(circle_scales([ohm, ohm]), [true, false]);
+        assert_eq!(circle_scales([power]), [false, true]);
+        assert_eq!(circle_scales([power, ohm, power]), [true, true]);
     }
 
     /// The frequency geometry on screen: a 600×200 client, 3 channels, 10 harmonics.
