@@ -752,11 +752,11 @@ pub fn find_block(lib: &Library, name: &str) -> Option<usize> {
     })
 }
 
-/// Whether two paths name the same file (both made absolute where they
-/// exist; case ignored where the file system ignores it).
+/// Whether two paths name the same file (both with their links and short names followed, one that is not there by its
+/// folder; case ignored where the file system ignores it).
 pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     let full = |p: &std::path::Path| {
-        let s = std::fs::canonicalize(p).unwrap_or_else(|_| p.to_path_buf()).to_string_lossy().into_owned();
+        let s = crate::recfiles::full(p).to_string_lossy().into_owned();
         if cfg!(windows) {
             s.to_lowercase()
         } else {
@@ -2226,6 +2226,27 @@ impl DocSnapshot {
             other: BTreeSet::new(),
             marks: Vec::new(),
         }
+    }
+
+    /// The names of the record, read in `read`, are read in the code page `cp` ([`Doc::read_names_again`]), as an undo would
+    /// have them now.
+    pub(crate) fn names_read_in(&mut self, read: Encoding, cp: Encoding) {
+        let mut d = Doc::shell(self.osc.header(), String::new());
+        (d.read_enc, d.codepage) = (read, cp);
+        let swap = |s: &mut DocSnapshot, d: &mut Doc| {
+            std::mem::swap(&mut s.osc, &mut d.osc);
+            std::mem::swap(&mut s.chans, &mut d.chans);
+            std::mem::swap(&mut s.computed, &mut d.computed);
+            std::mem::swap(&mut s.pending, &mut d.pending);
+            std::mem::swap(&mut s.name_raw, &mut d.name_raw);
+            std::mem::swap(&mut s.dig_flags, &mut d.dig_flags);
+            std::mem::swap(&mut s.loose_defs, &mut d.loose_defs);
+            std::mem::swap(&mut s.gone, &mut d.gone);
+            std::mem::swap(&mut s.keys, &mut d.set.keys);
+        };
+        swap(self, &mut d);
+        d.read_names_again();
+        swap(self, &mut d);
     }
 
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
@@ -3833,6 +3854,8 @@ impl App {
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
+        // (Before anything is told by its name.)
+        d.read_names_again();
         let moved = d.rejoin(live, &own, &other, sweep.is_some());
         for (k, new) in &moved.renamed_here {
             for (_, name) in d.hviz.iter().zip(&mut hviz_names).filter(|(h, _)| h.chan == Some(*k)) {
@@ -3955,6 +3978,8 @@ impl App {
         }
         let d = &mut self.docs[ai];
         let Some(step) = (if back { d.undo.pop() } else { d.redo.pop() }) else { return };
+        // (A settings step has the pages as they were with its names.)
+        let picks = if matches!(step, UndoStep::Record(_) | UndoStep::Delete(_)) { d.page_picks(None) } else { Vec::new() };
         let other = match step {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
@@ -3985,6 +4010,9 @@ impl App {
             UndoStep::Delete(s) => UndoStep::Delete(self.step_deletion(ai, s)),
         };
         let d = &mut self.docs[ai];
+        d.follow_page_picks(picks);
+        // An automatic colour in the step is that of a name since changed (#609).
+        d.recolor();
         // A formula channel evaluated anew since may have got its limits back.
         d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }

@@ -1789,6 +1789,8 @@ error-cfg-analog-count = У файлі .cfg не читається кількі
 error-bad-dat = Не вдалося прочитати дані файлу .dat
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = Файли нової осцилограми записано, але прочитати її не вдалося ({ $error }). У вкладці лишилася попередня осцилограма.
+# Save As onto a file that is open in another tab, which is refused; the file dialog opens again. $file is the file, $tab the title of the tab.
+error-save-onto-open-file = Файл { $file } відкрито в іншій вкладці («{ $tab }»). Виберіть іншу назву або спершу закрийте ту вкладку.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.
 error-old-file-kept =
     { $error }

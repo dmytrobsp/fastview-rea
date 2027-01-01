@@ -421,12 +421,30 @@ impl Doc {
         self.show_names_in(cp)
     }
 
+    /// The record put back by an undo or a redo has its names as they read in the code page of then, which no step takes
+    /// back: they are read in the one of now, and what the step has over them follows.
+    pub(crate) fn read_names_again(&mut self) {
+        let (read, cp) = (self.read_enc, self.codepage);
+        let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id));
+        let pasted = self.computed.iter().filter_map(|c| Some((c.name_raw.as_ref()?, &c.name)));
+        // (The bytes of a name that no page of theirs can say are no reading of it, [`added_name`].)
+        let other = |(r, name): (&crate::app::RawName, &String)| !(r.alias && r.seen == *name) && r.seen != decode_name(&r.bytes, read, cp);
+        if !self.name_raw.iter().zip(names).chain(pasted).any(other) {
+            return;
+        }
+        // (The comments are not the step's: they find their channels afterwards.)
+        let comments = std::mem::take(&mut self.comments);
+        self.show_names_in(cp);
+        self.comments = comments;
+    }
+
     /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
     fn show_names_in(&mut self, cp: Encoding) -> Vec<(String, String)> {
         use crate::app::ChanKey;
         let from = self.codepage;
         let read = self.read_enc;
         let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
+        let picks = self.page_picks(None);
         // Every channel's name before (the formulas' resolver order: analog,
         // computed, then digital, `OscChannels`; then every row for the rest).
         let formula_names = |d: &Doc| -> Vec<String> {
@@ -567,8 +585,10 @@ impl Doc {
                 let unique = new_f.iter().filter(|n| n.to_lowercase() == new_f[i].to_lowercase()).count() == 1;
                 (old_f[i] != new_f[i] && unique).then(|| new_f[i].clone())
             };
-            for c in self.computed.iter_mut().filter(|c| c.formula != crate::merge_ui::PENDING) {
-                c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
+            // Those of the formula editor's rows that have no channel yet too (#603).
+            let formulas = self.computed.iter_mut().map(|c| &mut c.formula).filter(|f| *f != crate::merge_ui::PENDING);
+            for f in formulas.chain(self.loose_defs.iter_mut().map(|d| &mut d.1)) {
+                *f = fvb_core::expr::rename_channel_refs(f, &by_ref);
             }
         }
         self.gone_follow_codepage();
@@ -579,19 +599,8 @@ impl Doc {
                 }
             }
         }
-        // The pages' channel picks only: a combo's `channelName` (the first
-        // four pages) and an arm's `IA` / `IB` / `IC` (the differential page's `Leg_%d`).
-        for k in &crate::quick_ui::PAGE_KEYS[..5] {
-            let Some(sec) = self.set.tree.sections.get_mut(*k) else { continue };
-            for (name, node) in &mut sec.children {
-                let keys: &[&str] = if name.starts_with("Leg_") { &["IA", "IB", "IC"] } else { &["channelName"] };
-                for key in keys {
-                    if let Some(new) = node.attrs.get(*key).and_then(|v| by_row(v)) {
-                        node.attrs.insert((*key).to_string(), new);
-                    }
-                }
-            }
-        }
+        self.follow_page_picks(picks);
+        self.recolor();
         // A level or area stays bound to its channel; one kept unbound
         // (from a `.set`, or a rename) is tried again with the new names.
         let comments = std::mem::take(&mut self.comments);

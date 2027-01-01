@@ -7,6 +7,7 @@
 use super::delete::{DeleteStep, Taken};
 use super::{complex, DroppedComment, UndoStep};
 use crate::app::{App, ChanKey, Computed, Copying, Doc};
+use crate::lanesize::ViewStep;
 use crate::merge_ui::{ClipChan, PENDING};
 use fvb_core::comtrade::{self, Encoding};
 use fvb_core::recset::SetNode;
@@ -145,7 +146,12 @@ impl Doc {
     /// size, or than it has channels, are not made, which [`super::DocSet::cut`] says.
     pub(super) fn read_copies(&mut self) -> Vec<DroppedComment> {
         let there = self.copies();
+        // (Their sections go with them, but the tree has those of the ones to come already.)
+        let tree = (!there.is_empty()).then(|| self.set.tree.clone());
         let dropped = if there.is_empty() { Vec::new() } else { self.take_copies(&there) };
+        if let Some(t) = tree {
+            self.set.tree = t;
+        }
         let nodes: Vec<SetNode> = self.set.tree.section("View").and_then(|v| v.child(COPIES)).map(|c| complex::numbered(c, "").cloned().collect()).unwrap_or_default();
         let na = self.osc.analog.len();
         let mut keys: Vec<String> = (0..na + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
@@ -308,6 +314,7 @@ impl Doc {
         }
         let ids = |osc: &fvb_core::Oscillogram, keys: &[String]| (osc.analog.len(), osc.digital.len(), keys.to_vec());
         let now = ids(&self.osc, &self.set.keys);
+        let kept = colours_kept(&self.chans, &self.osc);
         for steps in [&mut self.undo, &mut self.redo] {
             let other = |s: &UndoStep| match s {
                 UndoStep::Record(r) => ids(&r.osc, &r.keys) != now,
@@ -320,21 +327,48 @@ impl Doc {
             for s in steps {
                 let r = match s {
                     UndoStep::Record(r) => r,
-                    UndoStep::Settings(s) => &mut s.record,
+                    UndoStep::Settings(s) => {
+                        s.lanes.keep_colours(&colours_kept(&s.record.chans, &s.record.osc));
+                        &mut s.record
+                    }
+                    UndoStep::View(ViewStep::Lanes { before, after }) => {
+                        before.keep_colours(&kept);
+                        after.keep_colours(&kept);
+                        continue;
+                    }
                     UndoStep::Delete(_) | UndoStep::View(_) => continue,
                 };
+                keep_colours(&mut r.chans, &r.osc);
                 r.chans.iter_mut().for_each(|c| c.copying = Copying::default());
                 r.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
             }
         }
+        keep_colours(&mut self.chans, &self.osc);
         self.chans.iter_mut().for_each(|c| c.copying = Copying::default());
         self.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
-        // They count among the places the colours come from now: the ones shown stay, as the file's settings have them.
-        for (place, k) in crate::chandlg::rows(self).into_iter().enumerate() {
-            if let ChanKey::Analog(i) = k {
-                let a = &self.osc.analog[i];
-                self.chans[i].custom_color |= self.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
-            }
+    }
+}
+
+/// The automatic colours of the analog channels `chans` of `osc` that are others once the copies among them count among the
+/// places the colours come from. The ones shown stay then, as the settings of the file the copies are channels in have them.
+fn colours_kept(chans: &[crate::app::ChanView], osc: &fvb_core::Oscillogram) -> Vec<Option<eframe::egui::Color32>> {
+    let mut place = 0;
+    let kept = |(i, (c, a)): (usize, (&crate::app::ChanView, &comtrade::AnalogChannel))| {
+        if c.copying.of.is_some() {
+            return None;
+        }
+        let shown = crate::app::channel_color(&a.id, &a.phase, place);
+        place += 1;
+        Some(shown).filter(|shown| *shown != crate::app::channel_color(&a.id, &a.phase, i))
+    };
+    chans.iter().zip(&osc.analog).enumerate().map(kept).collect()
+}
+
+fn keep_colours(chans: &mut [crate::app::ChanView], osc: &fvb_core::Oscillogram) {
+    let kept = colours_kept(chans, osc);
+    for (c, colour) in chans.iter_mut().zip(kept).filter(|(c, _)| !c.custom_color) {
+        if let Some(colour) = colour {
+            (c.color, c.custom_color) = (colour, true);
         }
     }
 }

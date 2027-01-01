@@ -202,19 +202,10 @@ fn is_made(c: &crate::app::Computed) -> bool {
     c.formula != PENDING
 }
 
-/// The section keys of the channels, `texts` being the station, the recorder and their names in the file: what an open makes of
-/// the names in the code page `names`, the program reading them in `read` ([`Doc::init_record_text`], [`Doc::file_key`]).
-fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> {
-    let read = if names == Encoding::Utf8 { names } else { read };
-    let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
-    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.iter().flat_map(|b| crate::recdlg::guessed(b).to_vec()).collect::<Vec<_>>()) } else { read };
-    // (A name with a byte 0xA0 at an end keeps it in its key, [`Doc::init_set_keys`].)
-    let key = |b: &Vec<u8>| {
-        let named = || crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess);
-        let bytes = if crate::recdlg::guessed(b).len() < b.len() { b.clone() } else { named() };
-        comtrade::decode_bytes(&bytes, Encoding::Cp1251)
-    };
-    bytes.iter().skip(2).map(key).collect()
+/// The section keys of the channels called `names` in a file, in the code page `page`: their bytes, as an open has them
+/// ([`Doc::init_set_keys`]).
+fn section_keys(names: &[String], page: Encoding) -> Vec<String> {
+    names.iter().map(|n| comtrade::decode_bytes(&comtrade::encode_text(n, page), Encoding::Cp1251)).collect()
 }
 
 /// The sections of `t` under the keys `keys` (the old one, the new one, whether it was a formula channel's), all at once.
@@ -597,8 +588,7 @@ impl Doc {
         in_file.extend(digital_files);
 
         // The keys of the settings' sections.
-        let texts: Vec<&str> = [&self.osc.station, &self.osc.device].into_iter().chain(&in_file).map(String::as_str).collect();
-        let set_keys = section_keys(&texts, cp, self.read_enc);
+        let set_keys = section_keys(&in_file, cp);
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         for i in 0..na + self.osc.digital.len() {
             let new = &set_keys[if i < na { i } else { i + made.len() }];
@@ -812,6 +802,7 @@ impl Doc {
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
         self.name_raw.clone_from(&new.name_raw);
+        let (read, shown_in) = (self.read_enc, self.codepage);
         let page = (self.codepage != new.codepage).then_some(new.codepage);
         if page.is_some() {
             (self.codepage, self.cp_raw) = (new.codepage, None);
@@ -828,7 +819,12 @@ impl Doc {
         member(&mut self.group_names);
         for step in self.undo.iter_mut().chain(&mut self.redo) {
             let r = match step {
-                UndoStep::Record(r) => &mut **r,
+                UndoStep::Record(r) => {
+                    if r.keys == old {
+                        r.names_read_in(read, shown_in);
+                    }
+                    &mut **r
+                }
                 UndoStep::Settings(s) => {
                     rekey(&mut s.tree, &keys);
                     if s.codepage != new.codepage {
@@ -837,7 +833,7 @@ impl Doc {
                     &mut s.record
                 }
                 UndoStep::Delete(s) => {
-                    s.follow_names(&new_member, page);
+                    s.follow_names(&new_member, page.map(|p| [read, shown_in, p]));
                     continue;
                 }
                 UndoStep::View(_) => continue,

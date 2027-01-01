@@ -838,11 +838,12 @@ fn the_names_of_copies_in_the_file_differ() {
 #[test]
 fn a_copy_of_a_renamed_channel_keeps_its_colour() {
     let (mut app, dir) = opened();
-    crate::chandlg::rename(&mut app.docs[0], Analog(4), "Ic").unwrap();
     let was = app.docs[0].curve_color_of(Analog(4));
-    app.docs[0].channels_changed();
+    crate::chandlg::rename(&mut app.docs[0], Analog(4), "Ic").unwrap();
     let colour = app.docs[0].curve_color_of(Analog(4));
     assert_ne!(colour, was);
+    app.docs[0].channels_changed();
+    assert_eq!(app.docs[0].curve_color_of(Analog(4)), colour, "at once, not at the next change (#609)");
     copy(&mut app, &["Ic"]);
     assert!(app.save_active());
     let again = reopened(dir.path(), "own");

@@ -1,0 +1,561 @@
+//! What names a channel follows its name, and its settings find it: renames, «Кодування», settings files, Save As
+//! (#601, #603, #609, #573, #667).
+
+use super::beside_tests::{names_of, record_of, save};
+use super::new_record_tests::{again, answered, opened};
+use super::own_set_tests::set;
+use crate::app::{App, ChanKey, Command};
+use crate::quick_ui::PAGE_KEYS;
+use eframe::egui;
+use fvb_core::comtrade::{self, Encoding};
+use std::path::Path;
+
+/// Channel `k` gets the name `name` as «Канали» and the lane give it.
+fn rename(app: &mut App, k: ChanKey, name: &str) {
+    if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, name).unwrap() {
+        app.rename_channel(0, &old, &new);
+    }
+}
+
+/// The channels picked on the quick analysis's first page (Ia) and on the differential one (arm 1, Ia), by the settings.
+fn picks(app: &App) -> [String; 2] {
+    let t = &app.docs[0].set.tree;
+    let a = t.section(PAGE_KEYS[0]).and_then(|s| s.child("IA")).map(|n| n.get_str("channelName", ""));
+    let b = t.section(PAGE_KEYS[4]).and_then(|s| s.child("Leg_0")).map(|n| n.get_str("IA", ""));
+    [a, b].map(Option::unwrap_or_default)
+}
+
+fn pick(app: &mut App, name: &str) {
+    let t = &mut app.docs[0].set.tree;
+    t.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", name);
+    t.section_mut(PAGE_KEYS[4]).child_mut("Leg_0").set_str("IA", name);
+}
+
+/// The first page shown anew has the channel `name` chosen as Ia.
+fn page_has(app: &mut App, name: &str) {
+    app.dispatch(Command::QuickAnalysis);
+    app.analysis_tab = crate::app::AnalysisTab::Symmetric;
+    app.quick_show_page();
+    assert_eq!(app.quick[0].ia, name);
+    app.quick_open = false;
+}
+
+/// #601: the pages of the quick analysis follow a channel renamed in «Канали» and in its lane, and its name given back.
+#[test]
+fn the_quick_analysis_follows_a_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    pick(&mut app, "Ia");
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    assert_eq!(picks(&app), ["Струм"; 2]);
+    page_has(&mut app, "Струм");
+    app.finish_rename(0, 1, "Струм 2", true);
+    assert_eq!(picks(&app), ["Струм 2"; 2], "in the lane");
+    page_has(&mut app, "Струм 2");
+    app.finish_rename(0, 1, "", true);
+    assert_eq!(picks(&app), ["Ia"; 2], "the file's name again");
+    // Another channel's rename leaves it.
+    rename(&mut app, ChanKey::Analog(0), "Напруга");
+    assert_eq!(picks(&app), ["Ia"; 2]);
+}
+
+/// #601: a rename is no step, so an undo and a redo leave it and the pick; what a step takes away and brings back with a name
+/// of another page or one that has been given since is picked by its name of then.
+#[test]
+fn the_quick_analysis_follows_an_undo_over_a_rename() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    pick(&mut app, "Ia");
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    assert!(!app.docs[0].pending.is_empty());
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    app.undo();
+    assert!(app.docs[0].pending.is_empty());
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), picks(&app)), ("Струм", ["Струм", "Струм"].map(String::from)), "undone");
+    app.redo();
+    assert_eq!(picks(&app), ["Струм"; 2], "redone");
+    // The channel deleted, its name given to another one, and back: it has another name.
+    app.delete_channels(0, &[ChanKey::Analog(1)], false);
+    rename(&mut app, ChanKey::Analog(0), "Струм");
+    app.undo();
+    let names: Vec<String> = [0, 1].map(|i| app.docs[0].osc.analog[i].id.clone()).to_vec();
+    assert!(names[0] == "Струм" && names[1] != "Струм", "{names:?}");
+}
+
+/// #601: after a load of settings the pages name the channels as these are called then: by the file's names where the file
+/// says so, one saved before the rename included, and by the loaded names where the file has no pages (an old INI one). An
+/// undo and a redo of the load too.
+#[test]
+fn the_quick_analysis_follows_a_loaded_settings_file() {
+    for (case, want) in [("aliases", ["Один", "Два", "Один"]), ("no aliases", ["Ua", "Ia", "Ia"]), ("ini", ["Ua", "Два", "Два"])] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut other = opened(dir.path(), "BINARY", 1999);
+        pick(&mut other, if case == "aliases" { "Ua" } else { "Ia" });
+        other.append_computed(&[("K".into(), "Ia*2".into())]).unwrap();
+        if case == "aliases" {
+            rename(&mut other, ChanKey::Analog(0), "Один");
+            rename(&mut other, ChanKey::Analog(1), "Два");
+        }
+        other.docs[0].set.modified = true;
+        other.dispatch(Command::Save);
+        let kept = dir.path().join("kept.set");
+        std::fs::rename(dir.path().join("rec.set"), &kept).unwrap();
+        if case == "ini" {
+            std::fs::write(&kept, comtrade::encode_text("[Ia]\r\nAliasName=Два\r\n", Encoding::Cp1251)).unwrap();
+        }
+
+        let mut app = again(&dir.path().join("rec.cfg"));
+        rename(&mut app, ChanKey::Analog(1), "Один");
+        pick(&mut app, "Один");
+        let names = |app: &App| [0, 1].map(|i| app.docs[0].osc.analog[i].id.clone());
+        app.load_settings_from(0, &kept);
+        assert!(app.dlg.alert().is_none(), "{case}: {:?}", app.dlg.alert());
+        assert_eq!((names(&app), picks(&app)), ([want[0], want[1]].map(String::from), [want[2]; 2].map(String::from)), "{case}");
+        assert_eq!(app.docs[0].computed.len(), usize::from(case != "ini"), "{case}: its formula");
+        app.undo();
+        assert_eq!((names(&app), picks(&app)), (["Ua", "Один"].map(String::from), ["Один"; 2].map(String::from)), "{case}: undone");
+        app.redo();
+        assert_eq!((names(&app), picks(&app)), ([want[0], want[1]].map(String::from), [want[2]; 2].map(String::from)), "{case}: redone");
+    }
+}
+
+/// #601: «Кодування» renames a picked channel on the pages, a deleted one too, which an undo of the deletion gives back.
+#[test]
+fn the_quick_analysis_follows_the_code_page() {
+    for deleted in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+        let mut app = again(&rec);
+        assert_eq!(names_of(&app)[3], "Струм");
+        pick(&mut app, "Струм");
+        if deleted {
+            app.delete_channels(0, &[ChanKey::Analog(1)], false);
+            assert_eq!(app.docs[0].osc.analog.len(), 2);
+        }
+        app.apply_codepage(0, Encoding::Cp1251);
+        if deleted {
+            app.undo();
+        }
+        let now = names_of(&app)[3].clone();
+        assert_ne!(now, "Струм");
+        assert_eq!(picks(&app), [now.clone(), now], "deleted: {deleted}");
+        app.apply_codepage(0, Encoding::Cp866);
+        assert_eq!(picks(&app), ["Струм"; 2], "deleted: {deleted}");
+    }
+}
+
+/// #603: the formula editor's rows without a channel follow «Кодування» and a rename as the computed channels' formulas do,
+/// and can be calculated after it.
+#[test]
+fn a_row_without_a_channel_follows_the_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.append_computed(&[("K".into(), "Струм*2".into())]).unwrap();
+    app.docs[0].loose_defs.push(("R".into(), "струм*3+K".into()));
+    app.apply_codepage(0, Encoding::Cp1251);
+    let now = names_of(&app)[3].clone();
+    assert_ne!(now, "Струм");
+    assert_eq!(app.docs[0].computed[0].formula, format!("\"{now}\"*2"));
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), format!("\"{now}\"*3+K"))]);
+    app.apply_codepage(0, Encoding::Cp866);
+    rename(&mut app, ChanKey::Analog(1), "Перший");
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), "\"Перший\"*3+K".to_string())]);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.run_definition_batch();
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    assert_eq!(app.docs[0].computed.len(), 2, "calculated");
+}
+
+/// What the settings beside `rec` have for the channel whose bytes are `name`.
+fn section_of(dir: &Path, name: &[u8]) -> Option<fvb_core::recset::SetNode> {
+    set(dir, "rec").section(&comtrade::decode_bytes(name, Encoding::Cp1251)).cloned()
+}
+
+/// #667: a name whose letters the guessed page has not keeps its key, and is no rename after «Кодування», Save and reopen.
+#[test]
+fn a_name_the_guessed_page_cannot_say_has_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Iі", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    assert_eq!((app.docs[0].codepage, names_of(&app)[2].as_str()), (Encoding::Cp866, "U¦"));
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    let section = section_of(dir.path(), &[b'U', 0xB3]).expect("under its own bytes");
+    assert_eq!(section.get_str("AliasName", ""), "");
+    let mut app = again(&rec);
+    assert_eq!(names_of(&app)[2], "Uі");
+    assert!(app.docs[0].chans[0].invert && app.docs[0].original_name(ChanKey::Analog(0)).is_none());
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(names_of(&app)[2], "U¦", "it follows");
+}
+
+/// #667: two names that differ only in such a letter have settings of their own.
+#[test]
+fn names_that_differ_in_a_lost_letter_have_their_own_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Uє", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    app.docs[0].chans[1].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    let app = again(&rec);
+    assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [false, true]);
+}
+
+/// The settings beside `rec` with the key of each name of `names` (bytes) as older versions wrote it (by hand here: the
+/// letters 866 has not are «?»), and the name of `alias` given as that channel's alias.
+fn with_older_keys(dir: &Path, names: &[(&[u8], &str)], alias: Option<&str>) {
+    let mut t = set(dir, "rec");
+    for (bytes, older) in names {
+        let mut s = t.sections.remove(&comtrade::decode_bytes(bytes, Encoding::Cp1251)).unwrap();
+        if let Some(a) = alias {
+            s.set_str("AliasName", a);
+        }
+        s.set_str("name", older);
+        t.sections.insert(older.to_string(), s);
+    }
+    std::fs::write(dir.join("rec.set"), t.to_file_bytes()).unwrap();
+}
+
+/// #667: an older `.set` with the lossy key is found, its name no rename any more; the next save has the whole key alone.
+#[test]
+fn an_older_lossy_key_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Ia", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.append_computed(&[("K".into(), "Uі*2".into())]).unwrap();
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    with_older_keys(dir.path(), &[(&[b'U', 0xB3], "U?")], Some("Uі"));
+    let mut app = again(&rec);
+    let d = &app.docs[0];
+    assert!(d.chans[0].invert, "found");
+    assert_eq!((d.osc.analog[0].id.as_str(), d.original_name(ChanKey::Analog(0))), ("Uі", None));
+    assert_eq!(d.computed.len(), 1, "{:?}", d.open_alerts);
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    assert!(section_of(dir.path(), &[b'U', 0xB3]).is_some() && section_of(dir.path(), b"U?").is_none());
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(names_of(&app)[2], "U¦");
+}
+
+/// #667: the lossy key is never taken for a channel's when it is another channel's own, or when two would fit.
+#[test]
+fn an_older_lossy_key_is_never_another_channels() {
+    for (second, whose) in [("U?", Some(1)), ("Uє", None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["S", "Uі", second, "D1"], Encoding::Cp1251);
+        let mut app = again(&rec);
+        app.docs[0].chans.iter_mut().for_each(|c| c.invert = true);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        let mut t = set(dir.path(), "rec");
+        let mut keep = t.sections.remove("Uі").unwrap();
+        keep.set_str("name", "U?");
+        t.sections.remove(second);
+        t.sections.insert("U?".into(), keep);
+        std::fs::write(dir.path().join("rec.set"), t.to_file_bytes()).unwrap();
+        let app = again(&rec);
+        assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [whose == Some(0), whose == Some(1)], "{second}");
+    }
+}
+
+/// The colour of analog channel `i`, and whether it is one of its own.
+fn colour(app: &App, i: usize) -> (egui::Color32, bool) {
+    let c = &app.docs[0].chans[i];
+    (c.color, c.custom_color)
+}
+
+/// #609: the automatic colour of a renamed channel is that of its name from the rename on, and a given one stays: the same in
+/// the tab, in the file after Save and Save As, and when the channels change later.
+#[test]
+fn a_renamed_channel_has_one_colour_everywhere() {
+    let (green, red) = (egui::Color32::from_rgb(0, 114, 41), egui::Color32::from_rgb(200, 10, 20));
+    for given in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        if given {
+            app.docs[0].set_color_of(ChanKey::Analog(2), red);
+        }
+        rename(&mut app, ChanKey::Analog(2), "Ib 2");
+        let want = if given { (red, true) } else { (green, false) };
+        assert_eq!(colour(&app, 2), want, "renamed, given: {given}");
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 2), want, "after a change of the channels, given: {given}");
+        app.dispatch(Command::Save);
+        assert_eq!(colour(&again(&dir.path().join("rec.cfg")), 2), want, "saved, given: {given}");
+        let out = dir.path().join("out.cfg");
+        save(&mut app, &out);
+        assert_eq!(colour(&app, 2), want, "the tab after Save As, given: {given}");
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 2), want, "and later, given: {given}");
+        let new = again(&out);
+        assert_eq!((new.docs[0].osc.analog[2].id.as_str(), colour(&new, 2)), ("Ib 2", want), "the new record, given: {given}");
+    }
+}
+
+/// #609: so it is with a name that another code page gives the channel, at the open too.
+#[test]
+fn an_automatic_colour_follows_the_name_in_the_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    // (Without a phase in the file, its name says it in 866: a Cyrillic «б».)
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Ia", "Пуск"], Encoding::Cp866);
+    let text = std::fs::read(&rec).unwrap();
+    let at = text.windows(6).position(|w| w == b"3,F,,,").unwrap();
+    let mut text = text;
+    text.splice(at + 2..at + 3, comtrade::encode_text("Iб", Encoding::Cp866));
+    std::fs::write(&rec, text).unwrap();
+    let green = egui::Color32::from_rgb(0, 114, 41);
+    let mut app = again(&rec);
+    assert_eq!((app.docs[0].osc.analog[2].id.as_str(), colour(&app, 2)), ("Iб", (green, false)), "opened");
+    app.apply_codepage(0, Encoding::Cp1251);
+    let other = (crate::app::table_color(2), false);
+    assert_eq!(colour(&app, 2), other);
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(colour(&app, 2), (green, false));
+    let out = dir.path().join("out.cfg");
+    save(&mut app, &out);
+    assert_eq!(colour(&again(&out), 2), (green, false));
+}
+
+/// The merge and the paste are a step each.
+fn twice(app: &mut App, go: fn(&mut App)) {
+    go(app);
+    go(app);
+}
+
+/// An undo or a redo leaves the code page as it is now, and so the names of the channels it brings back read in it, with what
+/// names them.
+#[test]
+fn an_undo_leaves_the_names_in_the_code_page_of_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.docs[0].selection = [ChanKey::Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    app.merge_records();
+    let na = app.docs[0].osc.analog.len();
+    assert_eq!(na, 4, "{:?}", app.dlg.alert());
+    let at = app.docs[0].osc.analog.iter().position(|a| a.id.starts_with("Струм") && a.id != "Струм").unwrap();
+    let merged = app.docs[0].osc.analog[at].id.clone();
+    app.append_computed(&[("K".into(), format!("\"{merged}\"*2"))]).unwrap();
+    twice(&mut app, App::undo);
+    assert_eq!(app.docs[0].osc.analog.len(), 3);
+    app.apply_codepage(0, Encoding::Cp1251);
+    let own = names_of(&app);
+    twice(&mut app, App::redo);
+    let d = &app.docs[0];
+    let want = crate::recdlg::decode_name(&comtrade::encode_text(&merged, Encoding::Cp866), Encoding::Cp1251, Encoding::Cp1251);
+    assert_ne!(want, merged);
+    assert_eq!(d.osc.analog[at].id, want);
+    assert!(own.iter().all(|n| names_of(&app).contains(n)), "{own:?}");
+    let k = d.computed.iter().find(|c| c.name == "K").expect("the formula over it");
+    assert_eq!(k.formula, format!("\"{want}\"*2"));
+    twice(&mut app, App::undo);
+    assert_eq!(names_of(&app), own);
+}
+
+/// So it is with the file's name of a renamed channel that comes back when every other name reads alike in both pages.
+#[test]
+fn an_undo_reads_a_renamed_channels_own_name_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Ua", "Струм", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    rename(&mut app, ChanKey::Analog(1), "Ia");
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    let d = &mut app.docs[0];
+    d.computed[0].name_raw = Some(crate::app::RawName { bytes: comtrade::encode_text("Струм 2", Encoding::Cp866), seen: "Струм 2".into(), alias: true });
+    app.merge_records();
+    let named = |app: &App| app.docs[0].osc.analog.iter().enumerate().filter_map(|(i, _)| app.docs[0].original_name(ChanKey::Analog(i))).find(|n| n.ends_with(" 2"));
+    assert_eq!(named(&app).as_deref(), Some("Струм 2"));
+    twice(&mut app, App::undo);
+    app.apply_codepage(0, Encoding::Cp1251);
+    twice(&mut app, App::redo);
+    assert_eq!(named(&app).as_deref(), Some("‘ваг¬ 2"));
+}
+
+/// #609: an undo of a step from before a rename, which holds the colour of then, leaves the automatic one of the name of now.
+#[test]
+fn an_undo_leaves_the_automatic_colour_of_the_name_of_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(2), egui::Color32::from_rgb(200, 10, 20)));
+    rename(&mut app, ChanKey::Analog(2), "Ib 2");
+    app.undo();
+    assert_eq!(colour(&app, 2), (egui::Color32::from_rgb(0, 114, 41), false));
+}
+
+/// The bytes of the files `name`.cfg and .dat in `dir`.
+fn bytes_of(dir: &Path, name: &str) -> [Vec<u8>; 2] {
+    ["cfg", "dat"].map(|e| std::fs::read(dir.join(name).with_extension(e)).unwrap())
+}
+
+/// #573: a Save As onto the file of another tab is refused with a message that names the tab; no file changes, and the file
+/// dialog is there again, for a name that the record is saved under then.
+#[test]
+fn a_save_as_onto_the_file_of_another_tab_is_refused() {
+    use crate::sysdlg::testing;
+    use std::{cell::Cell, rc::Rc};
+    let (_guard, first) = testing::gate();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let rec = dir.path().join("rec.cfg");
+    save(&mut app, &dir.path().join("other.cfg"));
+    super::own_set_tests::open(&mut app, &rec);
+    assert_eq!(app.docs.iter().map(|d| d.title()).collect::<Vec<_>>(), ["other.cfg", "rec.cfg"]);
+    app.docs[0].chans[0].invert = true;
+    app.append_computed(&[("K".into(), "Ua*2".into())]);
+    let files = (bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other"));
+    let saved = Rc::new(Cell::new(None));
+    let out = saved.clone();
+    let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+    app.ask_file(0, how, false, Box::new(move |_, _, ok| out.set(Some(ok))));
+    // The name in other letters, as Windows takes it.
+    let typed = if cfg!(windows) { dir.path().join("REC.CFG") } else { rec.clone() };
+    // (The dialog that follows one is asked for by its answer.)
+    let message = testing::next();
+    testing::PROPOSED.take();
+    first.send(Some((typed, None))).unwrap();
+    answered(&mut app, "a message", |_| testing::NOTICED.with_borrow(Option::is_some));
+    let text = testing::NOTICED.take().unwrap();
+    assert!(text.contains("«rec.cfg»") && text.to_lowercase().contains("файл rec.cfg"), "{text}");
+    assert!(testing::PROPOSED.take().is_none(), "the message first");
+    let second = testing::next();
+    message.send(None).unwrap();
+    answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
+    assert_eq!(saved.get(), None, "nothing is settled yet");
+    assert_eq!((bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other")), files);
+    second.send(Some((dir.path().join("third.cfg"), None))).unwrap();
+    answered(&mut app, "saved", |_| saved.get().is_some());
+    assert_eq!((saved.get(), app.docs[0].title().as_str()), (Some(true), "third.cfg"));
+    assert!(testing::NOTICED.take().is_none());
+}
+
+/// #573: the file of another tab by any spelling of its path, its `.cfg` or `.dat`; the document's own file is no other tab's.
+#[test]
+fn a_file_open_in_another_tab_is_known_by_any_spelling() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::create_dir(dir.path().join("in")).unwrap();
+    for by in ["cfg", "dat"] {
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        save(&mut app, &dir.path().join("other.cfg"));
+        super::own_set_tests::open(&mut app, &dir.path().join("rec").with_extension(by));
+        let [mine, its] = [0, 1].map(|i| app.docs[i].serial);
+        let tab = |serial: u64, name: &str| app.open_in_another_tab(serial, &dir.path().join(name));
+        let title = Some(format!("rec.{by}"));
+        for name in ["rec.cfg", "rec.dat", "in/../rec.cfg", "./rec.cfg"] {
+            assert_eq!(tab(mine, name), title, "{name}");
+            assert_eq!(tab(its, name), None, "its own: {name}");
+        }
+        if cfg!(windows) {
+            assert_eq!(tab(mine, "Rec.CFG"), title);
+        }
+        for name in ["rec.cff", "rec2.cfg", "in/rec.cfg"] {
+            assert_eq!(tab(mine, name), None, "{name}");
+        }
+        assert_eq!(tab(mine, "other.cfg"), None);
+        assert_eq!(tab(its, "other.cfg").as_deref(), Some("other.cfg"));
+        #[cfg(unix)]
+        {
+            std::os::unix::fs::symlink(dir.path().join("rec.cfg"), dir.path().join(format!("link-{by}.cfg"))).unwrap();
+            assert_eq!(tab(mine, &format!("link-{by}.cfg")), title);
+        }
+        // The files gone from the disk: the tab still writes there.
+        for f in ["rec.cfg", "rec.dat"] {
+            std::fs::remove_file(dir.path().join(f)).unwrap();
+        }
+        assert_eq!(tab(mine, "in/../rec.cfg"), title);
+    }
+}
+
+/// A copy keeps its name and its settings over a load of the settings it was saved in.
+#[test]
+fn a_copy_keeps_its_settings_over_a_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    app.duplicate_channels(0, &[ChanKey::Analog(1)]);
+    let names = names_of(&app);
+    assert_eq!(names[4], "Струм (2)");
+    app.docs[0].chans[2].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    std::fs::copy(dir.path().join("rec.set"), dir.path().join("kept.set")).unwrap();
+    assert_eq!(names_of(&again(&dir.path().join("rec.cfg"))), names, "opened again");
+    app.load_settings_from(0, &dir.path().join("kept.set"));
+    assert_eq!((names_of(&app), app.docs[0].chans[2].invert), (names, true));
+}
+
+/// #667: a record gone from the disk is written again with its names byte for byte, so that its settings are found.
+#[test]
+fn a_record_written_again_has_its_names_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Sі", "Uі", "Ia", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    let names = names_of(&app);
+    for f in ["rec.cfg", "rec.dat"] {
+        std::fs::remove_file(dir.path().join(f)).unwrap();
+    }
+    app.dispatch(Command::Save);
+    let text = std::fs::read(&rec).unwrap();
+    assert!(text.windows(3).any(|w| w == [b'U', 0xB3, b',']) && text.starts_with(&[b'S', 0xB3, b',']), "{:?}", comtrade::decode_bytes(&text, Encoding::Cp1251));
+    let back = again(&rec);
+    assert_eq!((names_of(&back), back.docs[0].chans[0].invert), (names, true));
+}
+
+/// #601: a picked copy that was deleted while the code page changed is picked still when it is back.
+#[test]
+fn a_picked_copy_comes_back_in_another_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.duplicate_channels(0, &[ChanKey::Analog(1)]);
+    assert_eq!(names_of(&app)[4], "Струм (2)");
+    pick(&mut app, "Струм (2)");
+    app.delete_channels(0, &[ChanKey::Analog(2)], false);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.undo();
+    let now = names_of(&app)[4].clone();
+    assert_ne!(now, "Струм (2)");
+    assert_eq!(picks(&app), [now.clone(), now]);
+}
+
+/// A copy made after a load of settings, both taken back before a Save As whose file has the names in another code page:
+/// the redo of both gives it its name.
+#[test]
+fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uжаба", "Ia", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    app.load_settings_from(0, &dir.path().join("rec.set"));
+    app.duplicate_channels(0, &[ChanKey::Analog(0)]);
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+    app.undo();
+    app.undo();
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
+    save(&mut app, &dir.path().join("out.cfg"));
+    assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
+    app.redo();
+    app.redo();
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+    app.apply_codepage(0, Encoding::Cp866);
+    app.apply_codepage(0, Encoding::Cp1251);
+    assert_eq!(names_of(&app)[3], "Uжаба (2)");
+}
