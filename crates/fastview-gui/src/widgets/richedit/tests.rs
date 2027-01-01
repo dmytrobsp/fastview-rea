@@ -639,6 +639,22 @@ fn a_press_held_still_selects_nothing() {
     }
 }
 
+/// A text that moves under a held press, by a value that grows or the wheel, is no drag either.
+#[test]
+fn a_text_that_moves_under_a_press_selects_nothing() {
+    let mut r = Rig::new("КЗ [0] струм у фазі\n2\n3\n4\n5");
+    r.key(Key::Home, CTRL);
+    let p = r.point(8, 0.1);
+    r.press(p, Modifiers::NONE);
+    assert_eq!(r.at(), 8);
+    r.values[0] = Some("1049.25 мс");
+    r.idle(3);
+    assert_eq!((r.at(), r.ed.selection()), (8, 8..8));
+    r.run(vec![event::wheel(-1.0, Modifiers::NONE)]);
+    r.idle(3);
+    assert_eq!((r.ed.scroll, r.at(), r.ed.selection()), (24, 8, 8..8));
+}
+
 /// A button pressed by the keyboard: the key is the button's, not a letter of the field that gets the keyboard from it.
 #[test]
 fn the_key_that_presses_a_button_is_not_typed() {
@@ -701,9 +717,20 @@ fn the_caret_is_never_within_a_letter() {
     // (The mark behind the field has no width: its two places are one point.)
     clicked.insert(5);
     assert_eq!(clicked.into_iter().collect::<Vec<_>>(), stops);
-    for w in 1..200 {
-        let l = r.lines_in(w as f32);
-        assert!(l.rows.iter().all(|x| stops.contains(&x.units.start) && stops.contains(&x.units.end)), "{w}: {:?}", l.rows.iter().map(|x| x.units.clone()).collect::<Vec<_>>());
+    // A letter of two pictures is wide: each of its halves has the place on its side.
+    for (part, at) in [(0.1, 8), (0.4, 8), (0.6, 12), (0.9, 12)] {
+        let (a, b) = (r.lines().x(8.into()), r.lines().x(12.into()));
+        r.click(pos2(r.view().left() + a + (b - a) * part, top), 1);
+        assert_eq!(r.at(), at, "{part} of it");
+    }
+    // Rows: with and without a better place to break, and a mark behind a space.
+    for t in [text, "xй👩\u{200D}🔧👩\u{200D}🔧y", "а \u{301}б \u{301}в"] {
+        let r = Rig::new(t);
+        for w in 1..200 {
+            let l = r.lines_in(w as f32);
+            let bad = l.rows.iter().find(|x| within_a_letter(r.ed.text(), x.units.end));
+            assert!(bad.is_none(), "{t:?} at {w}: {:?}", bad.unwrap().units);
+        }
     }
     // Delete takes the letter, Backspace its mark first.
     r.key(Key::Home, CTRL);
