@@ -850,7 +850,7 @@ impl App {
     /// the tooltip's tokens (white, a `line` border), a disabled element's at 40 %.
     pub fn keytips_paint(&self, ctx: &egui::Context) {
         let Some(level) = self.chrome.keytips.level else { return };
-        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_keytips")));
+        let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(crate::crisp::KEYTIPS_LAYER)));
         let font = egui::FontId::proportional(crate::dpi::font(11.0));
         let o = painter.layout_no_wrap("O".into(), font.clone(), Color32::BLACK).size();
         for (keys, target) in crate::keytips::tips(level) {

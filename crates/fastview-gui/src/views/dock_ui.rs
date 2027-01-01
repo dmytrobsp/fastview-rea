@@ -1392,7 +1392,7 @@ impl App {
             // Over the main window an outside window is dragged under its own markers' windows, above it (#156).
             self.outside_markers(ctx, &markers, hot, pos, &preview);
         } else {
-            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_dock_markers")));
+            let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(crate::crisp::DOCK_MARKERS_LAYER)));
             let fill = crate::theme::ACCENT.gamma_multiply(0.24);
             let stroke = egui::Stroke::new(crate::dpi::s(2.0), crate::theme::ACCENT);
             for r in &preview {
@@ -2040,7 +2040,7 @@ fn edge_ix(e: crate::docking::Edge) -> usize {
 /// outline (`outline`: the drop target) or a solid `accent` bar (not `outline`: the edge being moved), on top of
 /// everything (no dithered black pattern).
 pub fn drag_outline(ctx: &egui::Context, r: egui::Rect, outline: bool) {
-    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new("fv_drag_outline")));
+    let painter = ctx.layer_painter(egui::LayerId::new(egui::Order::Tooltip, egui::Id::new(crate::crisp::DRAG_OUTLINE_LAYER)));
     let accent = crate::theme::palette().accent;
     let r = egui::Rect::from_min_max(r.min.round(), r.max.round());
     if outline {

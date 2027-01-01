@@ -76,6 +76,18 @@ pub fn px_at(y: f32, w: f32) -> f32 {
     }
 }
 
+/// The y to draw the border of a lane ending at `end` by, a line `w` wide: its last rows. Off Windows at egui's
+/// fractional scale they are the `w` device pixels ending where the rule at `end` starts, so the last lane's border
+/// merges into the rule: `px_at` steps back in points, 1.25 or 1.75 pixels, and left an empty row between (#635).
+pub fn lane_border_y(end: f32, w: f32) -> f32 {
+    let d = crate::dpi::device();
+    if d == 1.0 {
+        px_at(end - w, w)
+    } else {
+        (end * d).round() / d - w / 2.0
+    }
+}
+
 /// The fit scale at the current work-area scale: start at 1.0 and halve while
 /// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
