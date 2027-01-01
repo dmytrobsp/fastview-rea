@@ -716,10 +716,7 @@ impl App {
         let panes = self.pane_keys();
         let slid = top.and_then(|l| crate::views::slid_pane_unit(l, &panes));
         let popup = slid.is_none() && top.is_some_and(|l| l.order >= egui::Order::Foreground);
-        let editor = top.is_some_and(|l| {
-            let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
-            self.drags.rename_edit.as_ref().is_some_and(|(i, _)| l == at("fv_rename", *i)) || self.drags.level_edit.as_ref().is_some_and(|(i, _)| l == at("fv_level_edit", *i))
-        });
+        let editor = top.is_some_and(|l| self.inline_edit_layers().contains(&Some(l)));
         let [c0, c1, g0, g1] = match slid {
             Some(u) => self.geo.slid_ranges.at(u).unwrap_or([0; 4]),
             None if popup => [0; 4],
@@ -766,16 +763,34 @@ impl App {
         }
     }
 
+    /// A menu, a popup or a list is open in `ctx`'s window. (The boxes a name and a level are typed in are layers too.)
+    pub(crate) fn menu_up(&self, ctx: &egui::Context) -> bool {
+        let edits = self.inline_edit_layers();
+        self.menu_layers(ctx).into_iter().any(|l| !edits.contains(&Some(l)))
+    }
+
+    /// The layers of the boxes open in the view: a lane's name and a level line's value being typed.
+    fn inline_edit_layers(&self) -> [Option<egui::LayerId>; 2] {
+        let at = |name: &str, i: usize| egui::LayerId::new(egui::Order::Foreground, egui::Id::new(name).with(i));
+        [self.drags.rename_edit.as_ref().map(|e| at("fv_rename", e.0)), self.drags.level_edit.as_ref().map(|e| at("fv_level_edit", e.0))]
+    }
+
+    /// The menus, popups and lists of `ctx`'s window shown in this pass or the last: its foreground layers that are no
+    /// pane's. (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
+    pub(crate) fn menu_layers(&self, ctx: &egui::Context) -> Vec<egui::LayerId> {
+        let panes = self.pane_keys();
+        ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect())
+    }
+
     /// A press on the ribbon or the status bar takes no
     /// focus (#186): a frame control that held the
     /// keyboard (the merge bar's combo or buttons, the ▾) keeps it, so its keys
     /// still reach it; egui drops the focus of a widget at any press elsewhere.
     pub fn keep_key_focus(&mut self, ctx: &egui::Context) {
-        // The foreground layers (menus, popups) now and last frame: one that appeared while a frame control
+        // The menus now and last frame: one that appeared while a frame control
         // holds the keyboard is a menu the press opened, which has the keys.
         let panes = self.pane_keys();
-        let now: Vec<egui::LayerId> = ctx.memory(|m| m.areas().visible_layer_ids().into_iter().filter(|l| l.order == egui::Order::Foreground && !crate::views::is_floating_pane_layer(*l, &panes) && crate::views::slid_pane_unit(*l, &panes).is_none() && !crate::views::is_pane_chrome_layer(*l, &panes)).collect());
-        // (A pane that slides out on hover is a foreground layer too, without a press: not a menu.)
+        let now = self.menu_layers(ctx);
         let appeared = now.iter().any(|l| !self.chrome.fg_prev.contains(l));
         self.chrome.fg_prev = now;
         let Some(owner) = self.chrome.key_owner else { return };

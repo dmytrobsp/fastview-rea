@@ -1174,10 +1174,14 @@ impl App {
         if self.slots.modal_up {
             dialogs::backdrop(ctx, "fv_modal_backdrop", egui::Order::PanelResizeLine);
             self.chrome.keytips.exit();
-        } else if !self.keytips_input(ctx) && self.print.preview.is_none() {
-            // Print preview swaps the main accelerators for its own.
-            self.handle_keys(ctx);
-            self.select_keys(ctx);
+        } else {
+            self.mdi.menu_open = self.menu_up(ctx);
+            self.record_keys(ctx, self.print.preview.is_none() && !self.chrome.keytips.shown());
+            if !self.keytips_input(ctx) && self.print.preview.is_none() {
+                // Print preview swaps the main accelerators for its own.
+                self.handle_keys(ctx);
+                self.select_keys(ctx);
+            }
         }
 
         let pal = theme::palette();
@@ -1221,6 +1225,7 @@ impl App {
         // (the panes and strips stay).
         self.diagram_panes(ctx);
         self.render_tab(ctx);
+        self.step_record();
         self.track_copy_focus(ctx);
         self.outside_lists_join();
         self.dialogs_ui(ctx);

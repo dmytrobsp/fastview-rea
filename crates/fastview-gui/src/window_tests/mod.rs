@@ -22,6 +22,7 @@ mod opening;
 mod pane_grid;
 mod plane_bars;
 mod plane_chars;
+mod record_keys;
 mod record_tabs;
 mod scaling;
 mod select_keys;

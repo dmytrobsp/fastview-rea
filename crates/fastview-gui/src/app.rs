@@ -3144,10 +3144,8 @@ impl App {
     pub fn accel_commands(&mut self, events: &[egui::Event], edit: (u8, u8), plain: bool) -> Vec<Command> {
         let mut cmds = Vec::new();
         let (mut edit_copies, mut edit_pastes) = edit;
-        // No MDI keys: Windows' MDI keys (Ctrl+F4 / Ctrl+F6 / Ctrl+Tab)
-        // act through a child window's system menu, which the tabbed
-        // documents have not — Ctrl+Tab and Ctrl+F4 do
-        // nothing with two documents open.
+        // Ctrl+Tab and Ctrl+Shift+Tab, the next and the previous record, are no commands of this table: they are taken
+        // before it ([`App::record_keys`], #647). Ctrl+F4 and Ctrl+F6 do nothing.
         // Each key by the modifiers it came with: in a slow frame Ctrl
         // may be up again by the frame's end (the software runner).
         // `Copy` / `Paste` come only from their shortcuts (Ctrl+Shift

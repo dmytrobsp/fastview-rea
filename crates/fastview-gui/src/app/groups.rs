@@ -266,6 +266,10 @@ pub struct MdiUi {
     pub front_counter: u64,
     /// A document group's ▾ list was open at the last frame.
     pub doc_list_open: bool,
+    /// A menu or a list of the main window was open as the frame began.
+    pub menu_open: bool,
+    /// How many records on (or back) Ctrl+Tab goes as the frame ends.
+    pub steps: i32,
     /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
     /// group's view is drawn with its own front document as the active one, #425). True outside the MDI groups.
     pub view_in_front: bool,
@@ -280,6 +284,8 @@ impl Default for MdiUi {
             drop: None,
             front_counter: 0,
             doc_list_open: false,
+            menu_open: false,
+            steps: 0,
             view_in_front: true,
         }
     }

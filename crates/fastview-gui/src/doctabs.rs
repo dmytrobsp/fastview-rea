@@ -357,6 +357,61 @@ impl App {
     }
 }
 
+impl App {
+    /// Ctrl+Tab and Ctrl+Shift+Tab of the pass that begins, in the main window or an outside one (`ctx`), taken before
+    /// anything else sees them: egui would move its focus by them and a text field of several lines would write a tab. They
+    /// are kept for [`App::step_record`]; not with a menu or a list open, in the middle of a drag, or where the caller has
+    /// other keys (`free` false). A control with the focus gives it up as by a click elsewhere, its text to the record it was
+    /// typed for.
+    pub(crate) fn record_keys(&mut self, ctx: &egui::Context, free: bool) {
+        let mut steps = Vec::new();
+        ctx.input_mut(|i| {
+            i.events.retain(|e| match e {
+                egui::Event::Key { key: egui::Key::Tab, pressed: true, modifiers: m, .. } if m.ctrl && !m.alt => {
+                    steps.push(if m.shift { -1 } else { 1 });
+                    false
+                }
+                _ => true,
+            });
+        });
+        if steps.is_empty() {
+            return;
+        }
+        let drag = self.drags.under_way() || ctx.input(|i| i.pointer.any_down());
+        // A menu of the main window counts for the outside windows too.
+        let go = free && !self.menu_up(ctx) && !self.mdi.menu_open && !drag && self.docs.len() > 1;
+        ctx.memory_mut(|m| {
+            // The move of the focus that egui made of the key as the pass began goes to a control that is not there.
+            let focus = m.focused();
+            for stop in [true, false] {
+                if let Some(f) = m.focused() {
+                    m.surrender_focus(f);
+                }
+                if stop {
+                    m.interested_in_focus(egui::Id::new("fv_ctrl_tab"));
+                }
+            }
+            if let Some(f) = focus.filter(|_| !go) {
+                m.request_focus(f);
+            }
+        });
+        if go {
+            self.mdi.steps += steps.iter().sum::<i32>();
+        }
+    }
+
+    /// The record that Ctrl+Tab asked for in this frame ([`App::record_keys`]), in the order of the tabs, a tab group after the
+    /// other, round at the ends. Called after everything is drawn: what was being typed is with its record by then.
+    pub(crate) fn step_record(&mut self) {
+        let steps = std::mem::take(&mut self.mdi.steps);
+        let mut order: Vec<usize> = (0..self.docs.len()).collect();
+        order.sort_by_key(|&i| self.docs[i].mdi_group);
+        let Some(at) = order.iter().position(|&i| self.active == Some(i)).filter(|_| steps != 0) else { return };
+        let to = (at as i32 + steps).rem_euclid(order.len() as i32) as usize;
+        self.dispatch(app::Command::ActivateDoc(order[to]));
+    }
+}
+
 /// The document list button's fill (design 4): `window` at rest, `sunken` under the pointer, `pressed` while pressed
 /// or while its list is open.
 pub(crate) fn doc_menu_fill(pal: &theme::Palette, open: bool, down: bool, hot: bool) -> egui::Color32 {

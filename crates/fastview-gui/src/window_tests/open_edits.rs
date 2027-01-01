@@ -49,18 +49,21 @@ fn shown(w: &Win, p: PaneId) -> (usize, usize) {
     (w.app.opts(p).freq_periods, w.app.opts(p).freq_harmonics)
 }
 
-/// Another record becomes the active one: by a command, by a click on its tab in one pass, by a load that is over (which
+/// Another record becomes the active one: by a command, by a click on its tab in one pass, by Ctrl+Tab, by a load that is over (which
 /// the pass sees after it has drawn the diagrams). The number is the first record's, which is modified; the second is not
 /// touched. A number the field does not take changes nothing.
 #[test]
 fn a_typed_number_stays_with_its_record() {
-    for how in ["command", "tab", "loaded"] {
+    for how in ["command", "tab", "keys", "loaded"] {
         for (k, text, want) in [(0, "3", (3, 10)), (1, "7", (1, 7)), (0, "0", (1, 10))] {
             let mut w = over(if how == "loaded" { 1 } else { 2 }, F);
             type_in(&mut w, F, k, text);
             assert_eq!((shown(&w, F), w.app.docs[0].set.modified), ((1, 10), false), "only typed");
             match how {
                 "command" => w.app.dispatch(app::Command::ActivateDoc(1)),
+                "keys" => {
+                    w.run(vec![event::key_mod(egui::Key::Tab, egui::Modifiers::CTRL)]);
+                }
                 "tab" => {
                     let at = w.app.geo.doc_tab_rects[1].center();
                     w.run(vec![egui::Event::PointerMoved(at)]);

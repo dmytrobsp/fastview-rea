@@ -215,12 +215,10 @@ fn shortcuts_as_egui_winit_sends_them() {
     w.run(vec![egui::Event::Paste("x".into())]);
     w.run(vec![up]);
     assert_eq!(pending(&w), 1, "pasted once");
-    // No MDI keys with tabbed documents: Ctrl+Tab, Ctrl+F6 and
-    // Ctrl+F4 change nothing.
+    // Ctrl+F6 and Ctrl+F4 change nothing (Ctrl+Tab: `record_keys`).
     w.app.dispatch(app::Command::Demo);
     w.idle(2);
     assert_eq!((w.app.docs.len(), w.app.active), (2, Some(1)));
-    w.key(egui::Key::Tab);
     w.key(egui::Key::F6);
     w.app.docs[1].set.modified = false;
     w.key(egui::Key::F4);
