@@ -2023,6 +2023,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bad.cfg");
         std::fs::write(&path, "not a comtrade header").unwrap();
+        std::fs::write(dir.join("bad.dat"), "").unwrap();
         let mut app = App::new();
         app.load_comtrade_path(&path);
         for _ in 0..200 {
@@ -2033,6 +2034,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(dir.join("bad.dat"));
         let _ = std::fs::remove_dir(&dir);
         assert!(app.docs.is_empty());
         let (msg, icon) = app.dlg.alerts.front().expect("a box");
