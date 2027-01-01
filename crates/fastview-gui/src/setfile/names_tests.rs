@@ -166,3 +166,101 @@ fn a_row_without_a_channel_follows_the_code_page() {
     assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
     assert_eq!(app.docs[0].computed.len(), 2, "calculated");
 }
+
+/// What the settings beside `rec` have for the channel whose bytes are `name`.
+fn section_of(dir: &Path, name: &[u8]) -> Option<fvb_core::recset::SetNode> {
+    set(dir, "rec").section(&comtrade::decode_bytes(name, Encoding::Cp1251)).cloned()
+}
+
+/// #667: a name whose letters the guessed page has not keeps its key, and is no rename after «Кодування», Save and reopen.
+#[test]
+fn a_name_the_guessed_page_cannot_say_has_its_key() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Iі", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    assert_eq!((app.docs[0].codepage, names_of(&app)[2].as_str()), (Encoding::Cp866, "U¦"));
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    let section = section_of(dir.path(), &[b'U', 0xB3]).expect("under its own bytes");
+    assert_eq!(section.get_str("AliasName", ""), "");
+    let mut app = again(&rec);
+    assert_eq!(names_of(&app)[2], "Uі");
+    assert!(app.docs[0].chans[0].invert && app.docs[0].original_name(ChanKey::Analog(0)).is_none());
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(names_of(&app)[2], "U¦", "it follows");
+}
+
+/// #667: two names that differ only in such a letter have settings of their own.
+#[test]
+fn names_that_differ_in_a_lost_letter_have_their_own_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Uє", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    app.docs[0].chans[1].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    let app = again(&rec);
+    assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [false, true]);
+}
+
+/// The settings beside `rec` with the key of each name of `names` (bytes) as older versions wrote it (by hand here: the
+/// letters 866 has not are «?»), and the name of `alias` given as that channel's alias.
+fn with_older_keys(dir: &Path, names: &[(&[u8], &str)], alias: Option<&str>) {
+    let mut t = set(dir, "rec");
+    for (bytes, older) in names {
+        let mut s = t.sections.remove(&comtrade::decode_bytes(bytes, Encoding::Cp1251)).unwrap();
+        if let Some(a) = alias {
+            s.set_str("AliasName", a);
+        }
+        s.set_str("name", older);
+        t.sections.insert(older.to_string(), s);
+    }
+    std::fs::write(dir.join("rec.set"), t.to_file_bytes()).unwrap();
+}
+
+/// #667: an older `.set` with the lossy key is found, its name no rename any more; the next save has the whole key alone.
+#[test]
+fn an_older_lossy_key_is_found() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Uі", "Ia", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.append_computed(&[("K".into(), "Uі*2".into())]).unwrap();
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    with_older_keys(dir.path(), &[(&[b'U', 0xB3], "U?")], Some("Uі"));
+    let mut app = again(&rec);
+    let d = &app.docs[0];
+    assert!(d.chans[0].invert, "found");
+    assert_eq!((d.osc.analog[0].id.as_str(), d.original_name(ChanKey::Analog(0))), ("Uі", None));
+    assert_eq!(d.computed.len(), 1, "{:?}", d.open_alerts);
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    assert!(section_of(dir.path(), &[b'U', 0xB3]).is_some() && section_of(dir.path(), b"U?").is_none());
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(names_of(&app)[2], "U¦");
+}
+
+/// #667: the lossy key is never taken for a channel's when it is another channel's own, or when two would fit.
+#[test]
+fn an_older_lossy_key_is_never_another_channels() {
+    for (second, whose) in [("U?", Some(1)), ("Uє", None)] {
+        let dir = tempfile::tempdir().unwrap();
+        let rec = record_of(dir.path(), ["S", "Uі", second, "D1"], Encoding::Cp1251);
+        let mut app = again(&rec);
+        app.docs[0].chans.iter_mut().for_each(|c| c.invert = true);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        let mut t = set(dir.path(), "rec");
+        let mut keep = t.sections.remove("Uі").unwrap();
+        keep.set_str("name", "U?");
+        t.sections.remove(second);
+        t.sections.insert("U?".into(), keep);
+        std::fs::write(dir.path().join("rec.set"), t.to_file_bytes()).unwrap();
+        let app = again(&rec);
+        assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [whose == Some(0), whose == Some(1)], "{second}");
+    }
+}
