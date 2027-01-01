@@ -1841,7 +1841,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
     use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
     use egui::pos2;
     let s = crate::dpi::s;
-    let r = r.shrink(s(2.0));
+    let r = p.round_rect_to_pixels(r.shrink(s(2.0)));
     p.rect_filled(r, crate::theme::RADIUS, if on { CHECKED } else { WINDOW });
     p.rect_stroke(r, crate::theme::RADIUS, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     let ink = ACCENT;
@@ -1997,6 +1997,8 @@ fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &crate::i18n::Fitted
     use crate::theme::{ACCENT, BORDER, CHECKED, SUNKEN, TEXT};
     let galley = p.layout_no_wrap(title.text.clone(), egui::FontId::proportional(title.size), TEXT);
     let on = front || hot;
+    // (Buttons that share an edge take lengths between pixels: each goes to whole ones, its neighbour's edge with it.)
+    let rect = p.round_rect_to_pixels(rect);
     p.rect_filled(rect, 0.0, if on { CHECKED } else { SUNKEN });
     p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     let text = p.with_clip_rect(rect);
