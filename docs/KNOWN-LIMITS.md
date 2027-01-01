@@ -46,6 +46,11 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **Discrete rows among the analog ones in older versions.** CASTOR 0.10.1 and older show the discrete rows below the others
   and, when they save the settings, leave the places of the discrete rows out: opened again in a newer version, the discrete
   rows are below the others too ([#627](https://github.com/dmytrobsp/fastview-rea/issues/627)).
+- **Two records of one name in older versions.** CASTOR 0.11 and older open `rec.cfg` and `rec.cff` both with `rec.set` and do
+  not know `rec.cfg.set` and `rec.cff.set`, where the second of the two has its settings; what they save into `rec.set` still
+  says that it is the first one's. A record they save under the same name in another folder as the other type (`rec.cfg` as
+  `rec.cff`) carries that note too, and a newer version opens it without its settings
+  ([#650](https://github.com/dmytrobsp/fastview-rea/issues/650)).
 - **Very long records and other readers.** A reader that keeps time stamps in 32 bits may not read an ASCII record past 71
   minutes (4.3 s in nanoseconds): CASTOR raises `timemult` only past the standard's 10 characters. Revision 1991 has no
   `timemult`, and a BINARY record has the low 32 bits of each stamp: without a whole rate CASTOR counts them on, but cannot
