@@ -2,6 +2,7 @@
 //! can say its times.
 
 use super::cfg::{data_format, format_name, DataFormat, RateSection};
+use super::dat::unwrap_stamps;
 use super::write::{time_lines, written_format};
 use super::{comtrade_rate, encode_text, rate_times, round_fv, stamp_date, stamp_date_text, year_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
 
@@ -157,7 +158,7 @@ impl Oscillogram {
     /// The times of the samples as they are read back from the record's file.
     pub fn written_times(&self) -> Vec<f64> {
         let (kind, rules) = (written_format(self), Rules::of(self.rev_year));
-        let (by_sections, mult) = time_lines(self, kind);
+        let (by_sections, mult) = time_lines(self);
         if rules.time && by_sections {
             return rate_times(&self.rate_segs, self.time.len());
         }
@@ -165,20 +166,23 @@ impl Oscillogram {
         let rates: Vec<RateSection> = self.rate_segs.iter().map(|&(rate, end_sample)| RateSection { rate, end_sample }).collect();
         let r = comtrade_rate(&rates, self.line_freq);
         let by_rate = !rules.time && kind != DataFormat::Ascii && r != 0.0;
-        let one = |(k, &t): (usize, &f64)| {
-            if by_rate {
-                return round_fv(k as f64 * 1e6 / r * mult) / 1e6;
-            }
+        if by_rate {
+            return (0..self.time.len()).map(|k| round_fv(k as f64 * 1e6 / r * mult) / 1e6).collect();
+        }
+        let one = |&t: &f64| {
             let stamp = round_fv(round_fv(t * per_s) / mult);
-            let stamp = match (rules.time, kind) {
-                (true, DataFormat::Ascii) => stamp,
+            Some(match (rules.time, kind) {
+                (_, DataFormat::Ascii) => stamp,
                 (true, _) => stamp.clamp(0.0, f64::from(u32::MAX - 1)),
-                // (1991 reads them as whole numbers of 32 bits with a sign, which run over.)
+                // (1991 has the low 32 bits in a binary record.)
                 (false, _) => f64::from(stamp as i64 as i32),
-            };
-            round_fv(stamp * mult) / per_s
+            })
         };
-        self.time.iter().enumerate().map(one).collect()
+        let mut stamps: Vec<Option<f64>> = self.time.iter().map(one).collect();
+        if !rules.time {
+            unwrap_stamps(&mut stamps);
+        }
+        stamps.into_iter().flatten().map(|s| round_fv(s * mult) / per_s).collect()
     }
 
     /// Whether the record's file says its times: each sample within a µs, or a hundredth of a step in a long record, of where it

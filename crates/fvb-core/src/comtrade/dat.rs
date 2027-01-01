@@ -31,6 +31,33 @@ fn int_field(f: &[u8]) -> i32 {
     }
 }
 
+/// A time stamp of revision 1991 as [`int_field`] reads a field, but in full: CASTOR writes ASCII stamps so, past 32 bits
+/// too.
+fn long_field(f: &[u8]) -> i64 {
+    let (mut v, mut neg) = (0i64, false);
+    for &c in f {
+        match c {
+            b'0'..=b'9' => v = v.saturating_mul(10).saturating_add(i64::from(c - b'0')),
+            b'-' => neg = !neg,
+            _ => break,
+        }
+    }
+    if neg { -v } else { v }
+}
+
+/// Revision 1991 has 32 bits for the stamp of a binary record, and another writer may count ASCII ones in 32 bits too, with a
+/// sign or without: where a stamp falls by more than half of that range, the count has run over, and the 2³² are put back.
+pub(super) fn unwrap_stamps(stamps: &mut [Option<f64>]) {
+    let (mut over, mut last) = (0.0, None);
+    for t in stamps.iter_mut().flatten() {
+        if last.is_some_and(|l| l - *t > f64::from(1u32 << 31)) {
+            over += f64::from(u32::MAX) + 1.0;
+        }
+        last = Some(*t);
+        *t += over;
+    }
+}
+
 /// An ASCII analog field: its number, `None` for a missing value where the
 /// revision has the markers (an empty field or 99999).
 fn ascii_value(f: &[u8], rules: Rules) -> Option<f64> {
@@ -41,14 +68,10 @@ fn ascii_value(f: &[u8], rules: Rules) -> Option<f64> {
     (!(rules.missing && (empty || x == 99999.0)) && x.is_finite()).then_some(x)
 }
 
-/// An ASCII time-stamp field: with the standard's time rule its number
-/// (`None` when empty), else the integer field.
+/// An ASCII time-stamp field: its number, with the standard's time rule as it is written, else the whole number
+/// ([`long_field`]); `None` when empty.
 fn ascii_stamp(f: &[u8], rules: Rules) -> Option<f64> {
-    if rules.time {
-        (!f.iter().all(|c| matches!(c, 9 | 32))).then(|| c_atof(f))
-    } else {
-        Some(f64::from(int_field(f)))
-    }
+    (!f.iter().all(|c| matches!(c, 9 | 32))).then(|| if rules.time { c_atof(f) } else { long_field(f) as f64 })
 }
 
 impl<'a> AsciiScan<'a> {
@@ -120,6 +143,9 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     }
     let rows = rec.analog.first().map_or(stamps.len(), |c| c.samples.len());
     stamps.truncate(rows);
+    if !rules.time {
+        unwrap_stamps(&mut stamps);
+    }
     for ch in rec.analog.iter_mut().filter(|c| !c.missing.is_empty()) {
         ch.missing.resize(ch.samples.len(), false);
     }
