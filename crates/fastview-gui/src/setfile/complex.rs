@@ -97,27 +97,92 @@ thread_local! {
 /// The samples at a record's beginning that tell most curves apart from what a formula gives.
 pub(super) const BEGINNING: usize = 4096;
 
+/// What a computed channel's complex value is to its samples.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub(super) enum Kind {
+    /// It is their phasor, the samples being taken so many µs after the record's times: 0, or the skew of the channels that it is
+    /// worked out from (#467).
+    Wave(f64),
+    /// The samples are those of channels of several skews put together: a wave, but its angle is not told by one skew.
+    Mixed,
+    /// It is a value of its own.
+    Complex,
+}
+
+/// Which computed channels are of the kind `kind`.
+pub(super) fn of_kind(kinds: &[Kind], kind: Kind) -> Vec<usize> {
+    (0..kinds.len()).filter(|&j| kinds[j] == kind).collect()
+}
+
 impl Doc {
     /// The computed channels whose complex value is not the phasor of their samples, but for the rounding.
     pub(super) fn complex_formulas(&self) -> Vec<usize> {
-        let own = |j: usize| {
+        of_kind(&self.kinds(), Kind::Complex)
+    }
+
+    /// What each computed channel is.
+    pub(super) fn kinds(&self) -> Vec<Kind> {
+        let mut skews: Vec<f64> = (0..self.osc.analog.len()).map(|i| self.osc.counted_skew_us(i)).filter(|s| *s != 0.0).collect();
+        skews.sort_by(f64::total_cmp);
+        skews.dedup();
+        let level = std::cell::OnceCell::new();
+        let kind = |j: usize| {
             let c = &self.computed[j];
-            let Some(z) = c.raw_phasors.as_ref().filter(|_| c.formula != PENDING) else { return false };
+            let Some(z) = c.raw_phasors.as_ref().filter(|_| c.formula != PENDING) else { return Kind::Wave(0.0) };
             #[cfg(test)]
             COMPARED.with(|n| n.set(n.get() + 1));
-            // The beginning tells most of them: what is apart there by more than all of it allows is apart.
-            let begin = c.raw.len().min(BEGINNING);
-            let size = |z: &[Complex64]| z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
-            let most = size(z).max(2.0 * c.raw.iter().map(|v| v.abs()).filter(|x| x.is_finite()).fold(0.0, f64::max));
-            let first = freqcorr::sliding_phasors(self.computed_corr(j), freqcorr::OTHER, &c.raw[..begin], self.computed_period(j));
-            if z.iter().zip(&first).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * most) {
-                return true;
+            if let Some(s) = [0.0].iter().chain(&skews).find(|s| !self.apart(j, z, **s)) {
+                return Kind::Wave(*s);
             }
-            let of_samples = freqcorr::sliding_phasors(self.computed_corr(j), freqcorr::OTHER, &c.raw, self.computed_period(j));
-            let peak = z.iter().chain(&of_samples).map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
-            z.iter().zip(&of_samples).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * peak)
+            let wave = !skews.is_empty() && level.get_or_init(|| self.phasors_without_skew())[j].as_ref().is_some_and(|z| !self.apart(j, z, 0.0));
+            if wave { Kind::Mixed } else { Kind::Complex }
         };
-        (0..self.computed.len()).filter(|&j| own(j)).collect()
+        (0..self.computed.len()).map(kind).collect()
+    }
+
+    /// The complex values that the formula channels would have if no channel had a skew; none of another channel, nor from the first
+    /// formula on that fails.
+    fn phasors_without_skew(&self) -> Vec<Option<Vec<Complex64>>> {
+        let mut flat = self.flagged.clone();
+        flat.analog.iter_mut().for_each(|c| c.skew = self.osc.common_skew);
+        let mut all = vec![None; self.computed.len()];
+        let mut done: Vec<ComputedChannel> = self.computed.iter().filter(|c| !is_formula(c)).map(|c| c.as_core()).collect();
+        for d in self.definition_list() {
+            let crate::app::Def::Chan(j) = d else { continue };
+            let c = &self.computed[j];
+            // (Its own name does not matter to it, as in a group below.)
+            let new = self.eval_formulas_over(&flat, &done, &[(String::from("\u{0}"), c.formula.clone())], &[], self.primary_values());
+            let Some(z) = new.ok().and_then(|mut n| n.pop()).map(|n| n.phasors) else { break };
+            let sign = if c.invert { -1.0 } else { 1.0 };
+            for name in std::iter::once(&c.name).chain(&c.key) {
+                done.push(ComputedChannel { name: name.clone(), phasors: z.as_ref().map(|z| z.iter().map(|z| z * sign).collect()), ..c.as_core() });
+            }
+            all[j] = z;
+        }
+        all
+    }
+
+    /// Whether the complex values `z` of computed channel `j` are not the phasor of its samples, these being taken `skew` µs after the
+    /// record's times.
+    fn apart(&self, j: usize, z: &[Complex64], skew: f64) -> bool {
+        let c = &self.computed[j];
+        let phasors = |x: &[f64]| {
+            let corr = self.computed_corr(j);
+            let mut p = freqcorr::sliding_phasors(corr, freqcorr::OTHER, x, self.computed_period(j));
+            freqcorr::turn_back(corr, freqcorr::OTHER, &mut p, skew * 1e-6, self.osc.window_freq(c.own_rate));
+            p
+        };
+        // The beginning tells most of them: what is apart there by more than all of it allows is apart.
+        let begin = c.raw.len().min(BEGINNING);
+        let size = |z: &[Complex64]| z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
+        let most = size(z).max(2.0 * c.raw.iter().map(|v| v.abs()).filter(|x| x.is_finite()).fold(0.0, f64::max));
+        let first = phasors(&c.raw[..begin]);
+        if z.iter().zip(&first).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * most) {
+            return true;
+        }
+        let of_samples = phasors(&c.raw);
+        let peak = z.iter().chain(&of_samples).map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
+        z.iter().zip(&of_samples).any(|(a, b)| a.is_finite() != b.is_finite() || (a - b).norm() > 1e-6 * peak)
     }
 
     /// Those of the channels `complex` that no formula can give their complex value in a new record: one that has only its
@@ -323,7 +388,7 @@ impl Doc {
 /// that fit them.
 pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
     for g in groups_of(t) {
-        for as_0_11 in readings(&g, lacks_samples(osc)) {
+        for as_0_11 in readings(&g, osc) {
             if !waits(&g, osc, keys) {
                 break;
             }
@@ -362,8 +427,16 @@ fn lacks_samples(osc: &Oscillogram) -> bool {
 /// How the curves of group `g` may have been worked out, as 0.11.0 did ([`Oscillogram::as_0_11`]) or as now: first as the release
 /// that wrote the group did it. The other way too: 0.11.0 notes its own distances ([`ROUNDED`]) in a group of this release
 /// when it saves the record anew. Once where the two are the same: without a correction, and where no DC part is taken off
-/// ADC counts, nor off a channel of a record that lacks samples (`gaps`), whose mean they are out of now.
-fn readings(g: &SetNode, gaps: bool) -> Vec<bool> {
+/// ADC counts, nor off a channel of a record that lacks samples (`gaps`), whose mean they are out of now, nor does a channel's
+/// skew count.
+///
+/// In a record with skews the way of now is first in any case: where a curve is the same by both, as an impedance's is, the
+/// angle without the skew is the wrong one. A curve that 0.11.0 alone gives keeps the angle it had there.
+fn readings(g: &SetNode, osc: &Oscillogram) -> Vec<bool> {
+    let gaps = lacks_samples(osc);
+    if (0..osc.analog.len()).any(|i| osc.counted_skew(i) != 0.0) {
+        return vec![false, true];
+    }
     let flags = |n: &SetNode| n.get_int("ShowFlags", 0) as u32;
     let counts = |n: &SetNode| flags(n) & flag::REMOVE_DC != 0 && (gaps || flags(n) & flag::ADC != 0);
     if g.child("Correction").is_none() && !numbered(g, "Channel").any(counts) && !(gaps && numbered(g, "Formula").any(counts)) {
@@ -412,7 +485,7 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
         let merged = g.get_bool(MERGED, false);
         // Those that fit, then, when a channel is left, those that are near.
         let mut worked: Vec<Worked> = Vec::new();
-        for as_0_11 in readings(&g, lacks_samples(osc)) {
+        for as_0_11 in readings(&g, osc) {
             if !waits(&g, osc, keys) {
                 break;
             }

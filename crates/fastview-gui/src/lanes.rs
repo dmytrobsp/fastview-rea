@@ -773,6 +773,23 @@ pub struct OscView<'a> {
     pub hover: Option<Pos2>,
 }
 
+/// What a channel's skew does to its curve ([`OscView::skewed`]): each sample is drawn `skew` seconds after its row's time.
+struct Skewed<'a> {
+    times: &'a [f64],
+    skew: f64,
+    /// The samples to draw.
+    span: (usize, usize),
+}
+
+impl Skewed<'_> {
+    /// How many samples to the right of its place sample `k` is, by the step there.
+    fn by(&self, k: usize) -> f64 {
+        let k = k.min(self.times.len().saturating_sub(2));
+        let step = self.times.get(k + 1).map_or(0.0, |t| t - self.times[k]);
+        if step > 0.0 { self.skew / step } else { 0.0 }
+    }
+}
+
 impl OscView<'_> {
     pub fn x_of(&self, k: f64) -> f32 {
         g::x_of(k, self.first, self.f, self.left)
@@ -873,7 +890,15 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                let draw = |p: &egui::Painter, span, x_of: &dyn Fn(f64) -> f32| draw_series(p, span, &|k| mode_disp(doc, i, k), x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
+                                match self.skewed(i, (first, last)) {
+                                    Some(skewed) => {
+                                        // From the samples that it brings into the view, cut at the plot's left edge.
+                                        let p = series_painter.with_clip_rect(Rect::from_min_max(Pos2::new(left, f32::NEG_INFINITY), Pos2::new(f32::INFINITY, f32::INFINITY)).intersect(series_painter.clip_rect()));
+                                        draw(&p, skewed.span, &|k| x_of(k + skewed.by(k as usize)));
+                                    }
+                                    None => draw(series_painter, (first, last), &x_of),
+                                }
                             }
                         }
                         // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
@@ -893,6 +918,24 @@ impl OscView<'_> {
         name_rect
     }
 
+    /// Where the curve of analog channel `i` is drawn for its skew, when of the samples `first..=last` in view one is half a pixel or more
+    /// from its place by it; the numbers at the visor are its samples' all the same (#467).
+    fn skewed(&self, i: usize, (first, last): (usize, usize)) -> Option<Skewed<'_>> {
+        let skew = self.doc.osc.counted_skew(i);
+        if skew == 0.0 || last < first {
+            return None;
+        }
+        let mut s = Skewed { times: &self.doc.osc.time, skew, span: (first, last) };
+        let ends = [s.by(first), s.by(last)];
+        let (least, most) = (ends[0].min(ends[1]), ends[0].max(ends[1]));
+        if most.max(-least) * g::px_per_sample() * self.f < 0.5 {
+            return None;
+        }
+        let whole = |x: f64| x.max(0.0).ceil() as usize;
+        s.span = (first.saturating_sub(whole(most)), (last + whole(-least)).min(s.times.len().saturating_sub(1)));
+        Some(s)
+    }
+
     /// The times of pending lane `j` against the record.
     fn pasted_times(&self, j: usize) -> Option<(g::PastedTimes<'_>, &crate::merge_ui::ClipChan)> {
         self.doc.pasted_times(j)
@@ -902,8 +945,13 @@ impl OscView<'_> {
     /// top + h − 21) first, then its own samples k..min(N, ⌈W/(25f·R/r)⌉ + k)
     /// at their times (`PastedTimes::xs`), marks above 4 px per sample.
     fn pasted_analog(&self, pp: &egui::Painter, j: usize, top: f32, h: f32, range: (f64, f64), color: Color32) {
-        let Some((t, p)) = self.pasted_times(j) else { return };
+        let Some((mut t, p)) = self.pasted_times(j) else { return };
         let Ok(a) = &p.pasted.channel else { return };
+        // At the times of its samples, as a channel of the record ([`OscView::skewed`]).
+        let skewed = Skewed { times: &self.doc.osc.time, skew: p.pasted.skew(), span: (0, 0) };
+        if (skewed.by(self.first) * g::px_per_sample() * self.f).abs() >= 0.5 {
+            t.offset += skewed.skew;
+        }
         paste_icon(pp, Pos2::new(self.left + crate::dpi::zs(2.0), top + h - crate::dpi::zs(21.0)), true);
         let n = a.samples.len();
         let k = t.first(self.first, n);
@@ -11415,3 +11463,6 @@ mod scan_tests;
 
 #[cfg(test)]
 mod gap_tests;
+
+#[cfg(test)]
+mod skew_tests;

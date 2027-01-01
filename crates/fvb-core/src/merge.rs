@@ -46,7 +46,7 @@ impl SyncMsg {
 }
 
 /// One channel taking part in a synchronisation: its sample times (seconds
-/// from its own record start), its values (flagged) and its
+/// from its own record start, each later by the channel's skew), its values (flagged) and its
 /// samples per period.
 #[derive(Debug, Clone, Copy)]
 pub struct SyncChan<'a> {
@@ -360,7 +360,8 @@ fn pick_at(l: &Lane, x: &[bool], t: f64, j: usize) -> bool {
     x.get(k).copied().unwrap_or(false)
 }
 
-/// A pasted channel: its own times (from its record start) and values.
+/// A pasted channel: its own times (from its record start) and values. Its `skew` is what counts of it in its own record
+/// ([`Oscillogram::counted_skew`], in µs): its samples were taken that much after `times`.
 #[derive(Debug, Clone)]
 pub struct Pasted {
     pub channel: Result<AnalogChannel, DigitalChannel>,
@@ -375,6 +376,11 @@ impl Pasted {
     /// The rate its samples were taken at, for the frequency correction; 0: the document's.
     pub fn sampled_at(&self) -> f64 {
         if self.file_rate > 0.0 { self.file_rate } else { self.rate }
+    }
+
+    /// How much later than its times its samples were taken, in seconds.
+    pub fn skew(&self) -> f64 {
+        self.channel.as_ref().map_or(0.0, |a| a.skew * 1e-6)
     }
 
     fn len(&self) -> usize {
@@ -943,6 +949,9 @@ impl Lane<'_> {
 /// - One has: every channel goes onto an even grid at the highest rate, a multiple of the network frequency, on which the
 ///   record's first sample is one.
 ///
+/// The samples of a channel with a skew are taken at their own moments, that much after its record's times (one under 1 µs is
+/// dropped, as such an offset is), and what is resampled has no skew left. Own samples that stay keep theirs.
+///
 /// A sample the grid has a time for keeps its value; between samples an analog channel is a parabola through three of them
 /// and a digital one the nearest, the earlier where its steps differ (a list of events). Outside a channel's record there is
 /// no signal: a stored 0 (in the channel's unit, not in ADC counts), and off for a digital channel; an analog one has none in
@@ -988,7 +997,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
             }
         }
         let missing = if missing.contains(&true) { missing } else { Vec::new() };
-        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, ..emptied(a) }
+        AnalogChannel { samples, own_freq, own_freq_gen: crate::comtrade::next_freq_gen(), missing, own_rate, skew: base.common_skew, ..emptied(a) }
     };
     let digital = |l: &Lane, d: &DigitalChannel| -> DigitalChannel {
         let samples = l
@@ -1006,10 +1015,12 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let time = sorted.as_deref().unwrap_or(&base.time);
         let rough = rough(time);
         let lane = |r: f64, n: usize| Lane { t: &time[..n.min(time.len())], step: 1.0 / rate(r), shift: -g.begin, rough };
-        for (dst, c) in out.analog.iter_mut().zip(&base.analog) {
+        for (i, (dst, c)) in out.analog.iter_mut().zip(&base.analog).enumerate() {
             let ordered = order.as_ref().map(|o| analog_in_order(c, o));
             let c = ordered.as_ref().unwrap_or(c);
-            *dst = analog(&lane(c.own_rate, c.samples.len()), c);
+            let l = lane(c.own_rate, c.samples.len());
+            // Its samples are at their own moments; the grid's times have no skew.
+            *dst = analog(&Lane { shift: l.shift + base.counted_skew(i), ..l }, c);
         }
         for (dst, c) in out.digital.iter_mut().zip(&base.digital) {
             let ordered = order.as_ref().map(|o| digital_in_order(c, o));
@@ -1032,7 +1043,7 @@ pub fn merge(base: &Oscillogram, pasted: &[&Pasted], offset: f64, formulas: usiz
         let order = order_of(times);
         let sorted = order.as_ref().map(|o| in_order(times, o));
         let t = sorted.as_deref().unwrap_or(times);
-        let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times), rough: rough(t) };
+        let l = Lane { t, step: 1.0 / rate_or_mean(p.rate, times).max(f64::MIN_POSITIVE), shift: offset - begin_of(times) + p.skew(), rough: rough(t) };
         match (&p.channel, &order) {
             (Ok(a), None) => out.analog.push(analog(&l, a)),
             (Ok(a), Some(o)) => out.analog.push(analog(&l, &analog_in_order(a, o))),

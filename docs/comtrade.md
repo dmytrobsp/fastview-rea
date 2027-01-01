@@ -34,7 +34,7 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   `a · x + b` in the line's unit, `x` being the number in the data file. CASTOR keeps values in the unit without its SI
   prefix, so for a channel in kV it is `(a · x + b) · 1000` V: the prefix goes with the offset as with the scale. ADC
   counts and the writer go the same way back. `min` and `max` are not used when reading.
-  `skew` is kept and written back, but the samples are not shifted by it.
+  `skew` is counted in the angles and written back as it is ([below](#the-skew-of-a-channel)).
 - **Digital lines**, `Dn,ch_id,ph,ccbm,y` (1991: `Dn,ch_id,y`). The normal state `y` is kept and written back.
 - **`lf`**, the line frequency. It may be 0 (a DC or simulated record). The record's integer rate is then its
   sample rate itself, the nominal frequency track is 0 throughout (never NaN), and the analysis window has the
@@ -62,6 +62,34 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   cannot say. Another code is shown as it is.
 - At 2013 the lines after the data-file type are read by position. An empty `timemult` line reads as 1, and an
   empty time-code line keeps the time-quality line in its place.
+
+### The skew of a channel
+
+A recorder with one converter takes the samples of a row one after another: each channel has its `skew`, how many µs after the
+start of the sample period, the time of the row, its samples were taken. Up to 0.11 it was kept only, and at 50 Hz the angle
+between two channels 200 µs apart was 3.6° off. Now it is counted ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)):
+
+- **The phasor** of a channel is that of its samples turned back by 2π · f · skew, `f` being the network frequency, and under the
+  frequency correction the measured one at that sample; in a record that names no network frequency, that of the window. So it is
+  the phasor at the time of the row, and the angles between channels are right wherever one is read: the vector, the circle and
+  the differential diagram, the quick analysis, `arg:`, impedances, powers, symmetrical components and every other formula over
+  phasors.
+- **What has no angle stays**: the samples, RMS, the size of a harmonic, the mean, `fault:`, the numbers at the visor, the CSV.
+- **The curve** is drawn at the times the samples were taken, where that is half a pixel or more at the zoom; the numbers at the
+  visor are those of the row all the same. So is a pasted channel's.
+- **An instantaneous formula** (`Ua-Ub`) is over the samples of a row as they are, and its curve stands at the time of the row:
+  where its channels have other skews its samples, and the RMS over them, are of moments that much apart. Its phasor is worked
+  out from the phasors, and is right.
+- **A skew that all channels of the file have** says nothing of the angles between them: it is not counted, and not one bit is
+  other than without it. Nor is one longer than both a sample period and a period of the network: it is no skew but a damaged number.
+- **A merge**: a channel whose samples stay keeps its skew. One that is resampled is taken at its samples' own moments and has
+  none left (in a record where all have one and the same, that one, which its times stand for). A skew under 1 µs is dropped
+  there, as an offset of that size is. A copied channel takes its skew along; the merge bar counts it.
+- **A new record** has the skews of its own channels. A formula channel that is a wave over channels of one skew gets that one; over
+  several, its formula goes into the `.set` for the angle, and it stays one channel. Without the
+  `.set` its angle is that of its samples.
+- **A file of 0.11**: each channel with an angle of its own (an impedance, a power) opens with it. Where its curve is the same with
+  the skew and without, as an impedance's is, the angle is the right one, else the one that 0.11 gave.
 
 ## The data file
 
@@ -179,7 +207,8 @@ line frequency of 0 it is the rate itself, rounded to a whole number (1234.5 Hz 
 of samples. It counts with the rate of the file itself, not with R, while none was typed
 ([#658](https://github.com/dmytrobsp/fastview-rea/issues/658)): else a steady wave would read differently by its phase, at
 1000 Hz and 60 Hz by 1 % and 4°. Without a rate in the `.cfg` that is the mean rate of even stamps; where these agree with R
-to their rounding it is R, and with uneven steps too. A pasted channel has the rate of its own file, a merged one that of the
+to their rounding it is R; it is R, too, where all steps are equal and R is within the rounding of one (a recorder that rounds
+its step once, 833 µs for 1200 Hz), and where the steps are uneven. A pasted channel has the rate of its own file, a merged one that of the
 record it is in. A record with several rate sections has no such correction: its list is off in «Параметри файлу», with a tip,
 and a choice that an older `.set` stored is kept ([#681](https://github.com/dmytrobsp/fastview-rea/issues/681)).
 
@@ -372,11 +401,6 @@ that has the key without it (written before «а» was kept, for one) is still a
 (settings, formulas, pairs, marks, not the texts typed) goes to the channel; of «Фаз» and «Фаза» in one record, what it
 says of «Фаз» belongs to «Фаз». A new record that would have a name beginning or ending with the byte 0xA0 is written in
 1251 when that holds the names.
-
-## What is not supported
-
-- A channel's `skew` is kept but the samples are not shifted by it
-  ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)).
 
 ## The standard
 
