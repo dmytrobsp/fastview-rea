@@ -305,7 +305,7 @@ fn what_is_computed_from_a_channel() {
 #[test]
 fn kept_channels_have_their_values() {
     let (mut app, _dir) = with_formulas();
-    let was: Vec<(String, Vec<f64>, Option<Vec<num_complex::Complex64>>)> = app.docs[0].computed.iter().map(|c| (c.name.clone(), c.samples.clone(), c.phasors.clone())).collect();
+    let was: Vec<_> = app.docs[0].computed.iter().map(|c| (c.name.clone(), c.samples.clone(), c.phasors.clone())).collect();
     let before = all_of(&app);
     delete(&mut app, &["Ua"], false);
     let check = |d: &Doc| {
@@ -409,7 +409,7 @@ fn kept_channels_go_through_a_merge() {
     assert_eq!(names(d), pasted);
     assert_eq!(d.computed.len(), 4);
     for (c, was) in d.computed.iter().zip(&was) {
-        assert_eq!((c.samples.len(), c.phasors.as_ref().map_or(n, Vec::len)), (n, n), "{}", c.name);
+        assert_eq!((c.samples.len(), c.phasors.as_ref().map_or(n, |p| p.len())), (n, n), "{}", c.name);
         assert_eq!((c.samples[137], c.phasors.as_ref().map(|z| z[137])), *was, "{}", c.name);
     }
     assert!(d.computed[0].samples[450].abs() < 1e-12, "no signal after the record's end");
@@ -990,7 +990,7 @@ fn equal_names() {
     assert_eq!((over(d, Analog(1)), over(d, Analog(2))), (1, 0));
     // A discrete channel comes after the computed ones.
     d.osc.digital[0].id = "X".into();
-    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400], Color32::RED));
+    d.computed.push(crate::app::Computed::new("Z".into(), "X".into(), vec![0.0; 400].into(), Color32::RED));
     assert_eq!((over(d, Digital(0)), over(d, Computed(0))), (0, 1));
 }
 

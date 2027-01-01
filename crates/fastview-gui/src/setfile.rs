@@ -58,6 +58,8 @@ pub enum About {
     UnlikeFile,
     /// The window of a Save As ([`save_window`]).
     File,
+    /// A save under way ([`saving`]): nothing is asked.
+    Saving,
 }
 
 /// What a Save As makes of the document.
@@ -89,6 +91,8 @@ pub struct SetUi {
     then: Then,
     /// The window of a Save As, while it is open ([`About::File`]).
     pub window: Option<SaveWindow>,
+    /// The save under way on a thread ([`About::Saving`]).
+    pub saving: Option<Saving>,
     /// Documents still to ask about while leaving the program.
     pub exit_queue: Option<Vec<usize>>,
     /// Every question answered: let the window close.
@@ -406,6 +410,19 @@ fn gone(p: &std::path::Path) -> bool {
     !p.exists() && (save_kind(p) != Some(".cfg") || !["dat", "DAT", "Dat"].iter().any(|e| p.with_extension(e).exists()))
 }
 
+/// Whether another path is that of a file of the record that `target` is one of: itself, or the `.cfg` or the `.dat` that go with
+/// it, there or not, by any spelling.
+pub(crate) fn one_record(target: &std::path::Path) -> impl Fn(&std::path::Path) -> bool {
+    let whole = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
+        let two = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("dat"));
+        let there = two.then(|| comtrade::sibling_paths(p).ok()).flatten().map(|(cfg, dat)| [cfg, dat]);
+        let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
+        std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
+    };
+    let ours = whole(target);
+    move |p| whole(p).iter().any(|a| ours.iter().any(|b| crate::app::same_file(a, b)))
+}
+
 /// Whether the record file `p` is on the disk: a `.cfg` with its `.dat`, found as the reader finds them.
 fn record_there(p: &std::path::Path) -> bool {
     if save_kind(p) == Some(".cfg") { comtrade::sibling_paths(p).is_ok() } else { p.exists() }
@@ -444,6 +461,11 @@ pub fn save_target(p: std::path::PathBuf, exts: &[&str], chosen: Option<usize>) 
 }
 
 impl Doc {
+    /// The file that the document's record is in, or was opened by.
+    pub(crate) fn record_file(&self) -> Option<&std::path::Path> {
+        self.rec_path.as_deref().or(self.path.as_deref())
+    }
+
     /// Set the channel panel's width (`None`: automatic) and write it into the document's settings as a whole number;
     /// the document is marked modified when the stored number changes.
     pub fn set_panel_w(&mut self, w: Option<f32>) {
@@ -1338,7 +1360,7 @@ impl Doc {
                 let r = recset::read_channel(&sec, &cur);
                 d.set_analog_flags(i, r.show_flags);
                 let a = &mut d.osc.analog[i];
-                a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq);
+                a.own_freq = recset::read_net_freq(&sec, a.samples.len(), &a.own_freq).into();
                 a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
                 a.primary = r.primary_mul;
                 a.secondary = r.secondary_mul;
@@ -1600,84 +1622,6 @@ impl App {
         }
     }
 
-    /// Save document `di` as a new record in `target` (Save As, #574): its pasted channels go in as «Об'єднати» puts them,
-    /// its computed channels become channels of the record, its channels have the names they are shown by ([`new_record`]).
-    /// With its `.set`, `.hdr` and the record all is written or nothing; the record itself is not when the target is the
-    /// file it was opened from and holds it as it is. The target is the document's file from then on: read again when
-    /// channels were made or put in, so that the tab holds what the file does. When anything fails the document is as it was.
-    /// `complex`: what becomes of the computed channels with a complex value of their own.
-    pub fn save_doc_with(&mut self, di: usize, target: &std::path::Path, how: SaveHow) -> Result<(), String> {
-        self.keep_open_edits(di);
-        if di >= self.docs.len() {
-            return Err(crate::i18n::tr("status-no-record-save"));
-        }
-        self.note_vectors(di);
-        if self.docs[di].pending.is_empty() {
-            return self.save_new_record(di, target, how, false);
-        }
-        let before = self.docs[di].put_pasted_in()?;
-        let done = self.save_new_record(di, target, how, true);
-        if done.is_err() {
-            self.docs[di].put_back(before);
-        } else if self.active == Some(di) {
-            self.merge = None;
-        }
-        done
-    }
-
-    /// [`App::save_doc_with`] of a document without pasted channels; `put_in`: they have just been put into it.
-    fn save_new_record(&mut self, di: usize, target: &std::path::Path, how: SaveHow, put_in: bool) -> Result<(), String> {
-        let old = self.docs[di].set_file_type(how.file, self.encoding);
-        let done = self.write_new_record(di, target, how.complex, put_in, old.as_ref().map(|o| o.file));
-        if let (Err(_), Some(old)) = (&done, old) {
-            self.docs[di].put_file_type(old);
-        }
-        done
-    }
-
-    /// `converted`: the document's record has the header of another file type now; the one it had.
-    fn write_new_record(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs, put_in: bool, converted: Option<comtrade::FileType>) -> Result<(), String> {
-        let d = &self.docs[di];
-        let mut new = d.new_record(complex);
-        #[cfg(test)]
-        let shown = as_shown::Shown::of(d, &new, complex, converted);
-        let same = converted.is_none() && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
-        let record = (!same).then(|| new.record(d, converted));
-        let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
-        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
-        if new.has_made() || put_in || converted.is_some() || new.read_enc != self.docs[di].read_enc {
-            self.open_new_record(di, target, &new)?;
-            // The diagrams read the record in the tab anew.
-            self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
-            self.docs[di].saved();
-        } else {
-            let d = &mut self.docs[di];
-            d.copies_are_channels();
-            d.is_file_now(target);
-            d.names_are_the_files(&new);
-            // The channels as the file has them.
-            let anew: Vec<_> = record.into_iter().flat_map(|(r, anew)| anew.into_iter().map(|i| (i, r.analog[i].clone())).collect::<Vec<_>>()).collect();
-            let changed = !anew.is_empty() || !new.orphans.is_empty();
-            for (i, c) in anew {
-                d.has_from_file(i, c);
-            }
-            for &i in &new.orphans {
-                d.osc.analog[i].angle = comtrade::Angle::Unknown;
-            }
-            if changed {
-                d.recompute_signals();
-            }
-            d.set.tree = new.tree;
-            d.saved();
-        }
-        self.setfile.watched = None;
-        #[cfg(test)]
-        if !same {
-            shown.check(&self.docs[di], target);
-        }
-        Ok(())
-    }
-
     /// [`App::save_doc_with`] in the record's own revision and data-file type.
     #[cfg(test)]
     pub fn save_doc_as(&mut self, di: usize, target: &std::path::Path, complex: ComplexAs) -> Result<(), String> {
@@ -1714,46 +1658,12 @@ impl App {
             }
         }
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.read_enc)), comment, false)?;
+        d.write_record(target, &t, Some((&rec, d.read_enc)), comment, false).map_err(|e| if let Failed::Because(why) = e { why } else { String::new() })?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
         d.saved();
         Ok(())
-    }
-
-    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
-    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
-    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
-    /// without a comment empties a `.hdr` that is there (the question before the save names it).
-    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), String> {
-        let d = &self.docs[di];
-        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
-        let mut files = Vec::new();
-        let hdr = target.with_extension("hdr");
-        if kind == ".cfg" {
-            match comment.clone().and_then(|t| d.comment_bytes(t)) {
-                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, b)),
-                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Vec::new())),
-                _ => {}
-            }
-        }
-        files.push((recset::set_path(target), t.to_file_bytes()));
-        if let Some((rec, names)) = record {
-            if kind == ".cff" {
-                let mut sections = d.cff_sections();
-                if let Some(t) = comment {
-                    sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
-                }
-                sections.hdr.get_or_insert_default();
-                files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
-            } else {
-                let (cfg, dat) = comtrade::write(rec, names);
-                files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
-            }
-        }
-        // All or none: a record there stays whole when they cannot be written.
-        crate::recfiles::write_all(&files).map_err(|e| e.to_string())
     }
 
     /// `Command::Save`: the document's parameters into the `.set` beside its file, nothing else (#574): not the `.hdr`,
@@ -1938,26 +1848,18 @@ impl App {
     /// The title of another tab than the one of the document with `serial` whose record a save to `target` would write over
     /// (#573): one open from that file, or from the `.cfg` or `.dat` that go with it, or being opened from it.
     fn open_in_another_tab(&self, serial: u64, target: &std::path::Path) -> Option<String> {
-        let whole = |p: &std::path::Path| -> Vec<std::path::PathBuf> {
-            let two = p.extension().is_some_and(|e| e.eq_ignore_ascii_case("cfg") || e.eq_ignore_ascii_case("dat"));
-            let there = two.then(|| comtrade::sibling_paths(p).ok()).flatten().map(|(cfg, dat)| [cfg, dat]);
-            let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
-            std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
-        };
-        let ours = whole(target);
-        let is = |p: &std::path::Path| whole(p).iter().any(|a| ours.iter().any(|b| crate::app::same_file(a, b)));
-        let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.rec_path.as_ref().or(d.path.as_ref()).is_some_and(|p| is(p)));
+        let is = one_record(target);
+        let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.record_file().is_some_and(&is));
         let opening = || self.loading.iter().find(|l| is(&l.path)).and_then(|l| l.path.file_name()).map(|n| n.to_string_lossy().into_owned());
         other.map(|d| d.title()).or_else(opening)
     }
 
     /// The save of the document with `serial` to the file picked for it; `then` gets whether it was saved.
     fn save_picked(&mut self, ctx: &egui::Context, serial: u64, path: &std::path::Path, how: SaveHow, then: AfterSave) {
-        let Some(ai) = self.doc_by_serial(serial) else { return then(self, ctx, false) };
-        self.docs[ai].drop_bar_position();
-        let done = self.save_doc_with(ai, path, how);
-        let ok = self.reported(done, path);
-        then(self, ctx, ok);
+        match self.doc_by_serial(serial) {
+            Some(ai) => self.start_saving(ctx, ai, path, how, then),
+            None => then(self, ctx, false),
+        }
     }
 
     fn reported(&mut self, done: Result<(), String>, path: &std::path::Path) -> bool {
@@ -2143,6 +2045,11 @@ impl App {
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
+        // A save under way is not cut off: the program closes when it is over.
+        if self.close_after_saving() {
+            ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
+            return;
+        }
         if let Some(ai) = self.active {
             self.keep_open_edits(ai);
         }
@@ -2203,8 +2110,10 @@ impl App {
             (self.setfile.then, self.setfile.window) = (Then(None), None);
             return;
         };
-        if p.about == About::File {
-            return self.save_window_ui(ctx);
+        match p.about {
+            About::File => return self.save_window_ui(ctx),
+            About::Saving => return self.saving_window(ctx),
+            About::UnlikeFile | About::Changes => {}
         }
         let title = d.path.as_ref().and_then(|p| p.file_name()).map_or_else(|| d.name.clone(), |s| s.to_string_lossy().into_owned());
         let mut answer: Option<Option<bool>> = None;
@@ -2219,7 +2128,7 @@ impl App {
                 let (icon, text, buttons) = match p.about {
                     About::UnlikeFile if d.rec_diff.deleted => (crate::dialogs::MsgIcon::Exclamation, "prompt-deleted-channels", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
                     About::UnlikeFile => (crate::dialogs::MsgIcon::Exclamation, "prompt-unlike-file", ["menu-save-as", "btn-parameters-only", "btn-cancel"]),
-                    About::File => return,
+                    About::File | About::Saving => return,
                     About::Changes => (crate::dialogs::MsgIcon::Question, "prompt-save-changes", ["btn-yes", "btn-no", "btn-cancel"]),
                 };
                 let buttons = buttons.map(crate::i18n::tr);
@@ -2237,7 +2146,7 @@ impl App {
         if let Some(a) = answer {
             match p.about {
                 About::UnlikeFile => self.answer_unlike_file(ctx, a),
-                About::File => {}
+                About::File | About::Saving => {}
                 About::Changes => self.answer_save_prompt(ctx, a),
             }
         }
@@ -2268,6 +2177,57 @@ pub struct SettingsSnapshot {
     codepage: Encoding,
     cp_raw: Option<i32>,
     visors: [crate::timeaxis::VisorPlace; 3],
+}
+
+impl Doc {
+    /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
+    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
+    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
+    /// without a comment empties a `.hdr` that is there (the question before the save names it).
+    fn write_record(&self, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), Failed> {
+        use crate::recfiles::Content;
+        let d = self;
+        let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
+        let mut files = Vec::new();
+        let hdr = target.with_extension("hdr");
+        if kind == ".cfg" {
+            match comment.clone().and_then(|t| d.comment_bytes(t)) {
+                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, Content::Bytes(b))),
+                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Content::Bytes(Vec::new()))),
+                _ => {}
+            }
+        }
+        files.push((recset::set_path(target), Content::Bytes(t.to_file_bytes())));
+        // The samples go out piece by piece: of a long record they take long and much room (#596).
+        let n = record.map_or(0, |(rec, _)| rec.sample_count()).max(1) as f64;
+        let rows = move |k: usize| {
+            d.reached(k as f64 / n);
+            #[cfg(test)]
+            if let Some(c) = &d.saving {
+                c.at(saving::Point::Writing);
+            }
+            if d.stopped() { Err(std::io::Error::other("cancelled")) } else { Ok(()) }
+        };
+        if let Some((rec, names)) = record {
+            if kind == ".cff" {
+                let mut sections = d.cff_sections();
+                if let Some(t) = comment {
+                    sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
+                }
+                sections.hdr.get_or_insert_default();
+                if rec.rev_year < 2013 {
+                    return Err(cff_refusal(comtrade::CffRevisionError).into());
+                }
+                files.push((target.to_path_buf(), Content::Written(Box::new(move |out| comtrade::write_cff_to(rec, &sections, names, out, &mut { rows })))));
+            } else {
+                files.push((target.with_extension("dat"), Content::Written(Box::new(move |out| comtrade::write_dat(rec, out, &mut { rows })))));
+                files.push((target.to_path_buf(), Content::Bytes(comtrade::write_cfg(rec, names))));
+            }
+        }
+        // All or none: a record there stays whole when they cannot be written.
+        let placed = || if d.may_place() { Ok(()) } else { Err(std::io::Error::other("cancelled")) };
+        crate::recfiles::write_each(files, placed).map_err(|e| if d.stopped() { Failed::Cancelled } else { Failed::Because(e.to_string()) })
+    }
 }
 
 impl Doc {
@@ -2547,10 +2507,13 @@ pub(crate) use new_record::lost_in;
 mod own_set;
 mod page_picks;
 mod save_window;
+mod saving;
 mod view_state;
 
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
+pub use saving::{Control, Saving};
+use saving::Failed;
 pub(crate) use delete::{formula_refs, found, RecordComment};
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
@@ -2567,6 +2530,8 @@ pub(crate) use copies::MOST_VALUES;
 mod delete_tests;
 #[cfg(test)]
 mod formats_tests;
+#[cfg(test)]
+mod long_tests;
 #[cfg(test)]
 mod merged_tests;
 #[cfg(test)]
@@ -2851,7 +2816,7 @@ mod tests {
         let d = &mut app.docs[0];
         let n = d.osc.sample_count();
         for name in ["X", "Y"] {
-            d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n], egui::Color32::RED));
+            d.computed.push(Computed::new(name.into(), "Ua".into(), vec![0.0; n].into(), egui::Color32::RED));
         }
         d.channels_changed();
         let c = |kind| Comment { kind, text: String::new(), locked: false, hidden: false, id: Default::default() };
@@ -2955,7 +2920,7 @@ mod tests {
         assert!(nd > 0, "the demo record has digital channels");
         let first = d.file_key(na);
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Inserted".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Inserted".into(), phase: String::new(), normal: 0, samples: samples.into(), own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
         d.move_appended(na, na, 0, nd);
         assert_eq!(d.file_key(na), "Inserted");
@@ -4012,7 +3977,7 @@ mod tests {
             let d = &mut app.docs[di];
             d.dig_mut(0).invert = true;
             let n = d.osc.analog[0].samples.len();
-            d.osc.analog[0].own_freq = vec![50.5; n];
+            d.osc.analog[0].own_freq = vec![50.5; n].into();
             d.computed[0].invert = true;
             d.computed[0].mode = crate::app::ValueMode::Rms;
             d.reflag_computed(0);

@@ -1957,7 +1957,7 @@ mod tests {
         assert_eq!(d.computed[lanes[0]].name, d.computed[lanes[1]].name, "alike in 866");
         let own = |d: &Doc, j: usize| match &d.pending_of(j).unwrap().pasted.channel {
             Ok(a) => a.samples.clone(),
-            Err(_) => Vec::new(),
+            Err(_) => Default::default(),
         };
         assert_eq!((own(d, lanes[0]), own(d, lanes[1])), (b.clone(), c.clone()));
         // An offset change redraws each lane from its own channel.
@@ -2328,7 +2328,7 @@ mod tests {
         d.set_codepage(Encoding::Cp866);
         let (na, nd) = (d.osc.analog.len(), d.osc.digital.len());
         let samples = vec![false; d.osc.sample_count()];
-        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples, own_rate: 0.0 });
+        d.osc.digital.push(fvb_core::DigitalChannel { index: nd as u32 + 1, id: "Ток".into(), phase: String::new(), normal: 0, samples: samples.into(), own_rate: 0.0 });
         d.digital_visible.resize(nd + 1, true);
         d.move_appended(na, na, nd, nd);
         assert_eq!(d.original_name(ChanKey::Digital(nd)), None, "the file's name");

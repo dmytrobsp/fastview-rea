@@ -445,9 +445,9 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         d.computed[0].unit = "V".into();
         let n = d.osc.sample_count();
-        d.computed[0].set_values(vec![f64::NAN; n], None);
+        d.computed[0].set_values(vec![f64::NAN; n].into(), None);
         d.shown.resize(d.osc.analog.len(), None);
-        d.shown[0] = Some(vec![f64::NAN; n]);
+        d.shown[0] = Some(vec![f64::NAN; n].into());
         d.shown[1] = Some((0..n).map(|k| 49.0 + (k % 3) as f64).collect());
         d.series_gen += 1;
         let texts = |app: &mut App, sel: &[ChanKey]| {
@@ -457,10 +457,10 @@ mod tests {
         assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"]);
         assert_eq!(texts(&mut app, &[A, k]), ["0", "0"], "none has a value");
         let d = app.active_doc_mut().unwrap();
-        d.shown[0] = Some(vec![0.0; n]);
+        d.shown[0] = Some(vec![0.0; n].into());
         d.series_gen += 1;
         assert_eq!(texts(&mut app, &[A, B, k]), ["51", "0"], "zeros are values");
-        app.active_doc_mut().unwrap().osc.analog[0].missing = vec![true; n];
+        app.active_doc_mut().unwrap().osc.analog[0].missing = vec![true; n].into();
         assert_eq!(texts(&mut app, &[A, B, k]), ["51", "49"], "but not of samples that are all missing");
     }
 

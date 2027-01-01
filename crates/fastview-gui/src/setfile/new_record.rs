@@ -2,7 +2,7 @@
 //! channel under the name it is shown by (#579), and the settings that go with it.
 
 use super::complex::{self, ComplexAs};
-use crate::app::{App, ChanKey, ChanView, Doc, DocSnapshot, HVizir, Pane, RawName, UndoStep};
+use crate::app::{App, ChanKey, ChanView, Doc, HVizir, Pane, RawName, UndoStep};
 use crate::comments::{Comment, CommentKind};
 use crate::diagram::ChanPair;
 use crate::merge_ui::PENDING;
@@ -65,6 +65,11 @@ impl NewRecord {
         !self.made.is_empty()
     }
 
+    /// The channels made are in the file: their samples are not kept.
+    pub fn made_is_written(&mut self) {
+        self.made = Vec::new();
+    }
+
     /// The record to write, with the channels' values as `d` shows them, never others; and which of its own channels are
     /// not `d`'s after a merge: whose values the file has a step apart, or whose complex value the settings' formulas give
     /// at the new times.
@@ -89,6 +94,10 @@ impl NewRecord {
         // scale and the numbers it has in its file: the time added to it has the nearest value to 0 that these can say.
         if d.rec_diff.any() || converted.is_some() {
             for i in 0..d.osc.analog.len() {
+                d.reached(0.5 + 0.5 * i as f64 / d.osc.analog.len() as f64);
+                if d.stopped() {
+                    break;
+                }
                 if let Some(from) = converted {
                     if let Some(l) = d.put_into_type(&mut osc, i, i, from) {
                         complex::set_limit(&mut self.tree, &self.set_keys, i, l.ohms);
@@ -101,7 +110,7 @@ impl NewRecord {
                     read = comtrade::as_written(&osc, &osc.analog[i]);
                 }
                 if read != osc.analog[i].samples {
-                    osc.analog[i].samples = read;
+                    osc.analog[i].samples = read.into();
                     anew.push(i);
                 }
             }
@@ -115,7 +124,7 @@ impl NewRecord {
             let expected: Vec<usize> = known.chain(self.angled.iter().copied()).collect();
             let mut read = osc.clone();
             for i in 0..read.analog.len() {
-                read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]);
+                read.analog[i].samples = comtrade::as_written(&osc, &osc.analog[i]).into();
                 if expected.contains(&i) {
                     read.analog[i].angle = Angle::Unknown;
                 }
@@ -357,16 +366,16 @@ impl Doc {
     pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
-            return (c.raw.clone(), None);
+            return (c.raw.to_vec(), None);
         }
         let k = fvb_core::units::normalize(c.unit.trim()).mult;
-        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_deref().filter(|_| complex), k, self.computed_period(j), None)
+        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_ref().map(|z| z.as_slice()).filter(|_| complex), k, self.computed_period(j), None)
     }
 
     /// [`Doc::kept_curve`] of its complex value, for the two parts.
     pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
-        let z = c.raw_phasors.as_deref().unwrap_or_default();
+        let z: &[Complex64] = c.raw_phasors.as_ref().map_or(&[], |z| z);
         if !is_ohm(&c.unit) {
             return (z.to_vec(), None);
         }
@@ -532,7 +541,7 @@ impl Doc {
                 }
                 let [Some((r, re)), Some((x, im))] = two else { continue };
                 let k = fvb_core::units::normalize(c.unit.trim()).mult;
-                let z = c.raw_phasors.as_deref().unwrap_or_default();
+                let z: &[Complex64] = c.raw_phasors.as_ref().map_or(&[], |z| z);
                 let peak = z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
                 if z.iter().zip(&c.raw).any(|(z, v)| z.re.is_finite() != v.is_finite() || (z.re - v).abs() > 1e-9 * peak) {
                     lost.push(j);
@@ -825,7 +834,7 @@ impl Doc {
                 UndoStep::Settings(s) => &mut s.record.osc,
                 UndoStep::Delete(_) | UndoStep::View(_) => continue,
             };
-            if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples == self.osc.analog[i].samples) {
+            if let Some(a) = osc.analog.get_mut(i).filter(|a| a.samples.is_shared_with(&self.osc.analog[i].samples) || a.samples == self.osc.analog[i].samples) {
                 *a = AnalogChannel { id: a.id.clone(), primary: a.primary, secondary: a.secondary, own_freq: std::mem::take(&mut a.own_freq), own_freq_gen: a.own_freq_gen, own_rate: a.own_rate, ..c.clone() };
             }
         }
@@ -938,67 +947,41 @@ fn moved_comment(c: &Comment, to: &dyn Fn(ChanKey) -> ChanKey, times: &dyn Fn(Ch
 /// The diagrams with their sections in the settings.
 const CHARTS: [(Pane, &str); 4] = [(Pane::Circle, "Circle Chart"), (Pane::Differential, "Diff Chart"), (Pane::Vector, "Vector Chart"), (Pane::Frequency, "Frequency Chart")];
 
-/// A document set aside before its pasted channels go into its record for a save, to be as it was when that fails.
-pub(super) struct SetAside {
-    record: DocSnapshot,
-    history: [Vec<UndoStep>; 2],
-    cursors: [usize; 3],
-    visors: [crate::timeaxis::VisorPlace; 3],
-    hviz: [HVizir; 2],
-    comments: Vec<Comment>,
+/// How a document is looked at, for the one that takes its place.
+pub(super) struct Seen {
     first: usize,
     xscale: Option<f64>,
     open_fit: Option<crate::app::OpenFit>,
+    visor_last: [crate::timeaxis::VisorPlace; 3],
+    selection: Vec<ChanKey>,
     sel_anchor: Option<ChanKey>,
-    offset: f64,
-    set: super::DocSet,
-    hdr_saved: Option<Vec<u8>>,
-    roles: ([Option<usize>; 3], [Option<usize>; 3]),
+    /// The channels' roles, which the file does not have.
+    roles: ([Option<usize>; 3], [Option<usize>; 3], bool),
 }
 
 impl Doc {
-    pub(super) fn set_aside(&mut self) -> SetAside {
-        SetAside {
-            record: App::snapshot_of_doc(self),
-            history: [std::mem::take(&mut self.undo), std::mem::take(&mut self.redo)],
-            cursors: [self.main_cursor, self.aux_cursor, self.v3_cursor],
-            visors: self.visor_last,
-            hviz: self.hviz,
-            comments: self.comments.clone(),
+    pub(super) fn seen(&self) -> Seen {
+        Seen {
             first: self.first,
             xscale: self.xscale,
             open_fit: self.open_fit,
-            sel_anchor: self.sel_anchor,
-            offset: self.merge_offset,
-            set: self.set.clone(),
-            hdr_saved: self.hdr_saved.clone(),
-            roles: (self.analysis.u_abc, self.analysis.i_abc),
+            visor_last: self.visor_last,
+            selection: self.selection.iter().copied().filter(|k| k.is_channel()).collect(),
+            sel_anchor: self.sel_anchor.filter(|k| k.is_channel()),
+            roles: (self.analysis.u_abc, self.analysis.i_abc, self.analysis.calc_ib),
         }
     }
 
-    /// The pasted channels go into the record as «Об'єднати» puts them; the document as it was before, for a save that
-    /// fails. Refused, it is as it was.
-    pub(super) fn put_pasted_in(&mut self) -> Result<SetAside, String> {
-        let before = self.set_aside();
-        match self.merge_pending() {
-            Ok(_) => Ok(before),
-            Err(why) => {
-                self.put_back(before);
-                Err(why)
-            }
-        }
+    /// The channels `orphans` have no phasor any more.
+    pub(super) fn lose_angles(&mut self, orphans: &[usize]) {
+        orphans.iter().for_each(|&i| self.osc.analog[i].angle = Angle::Unknown);
     }
 
-    pub(super) fn put_back(&mut self, was: SetAside) {
-        was.record.put(self);
-        [self.undo, self.redo] = was.history;
-        [self.main_cursor, self.aux_cursor, self.v3_cursor] = was.cursors;
-        (self.visor_last, self.hviz, self.comments, self.first) = (was.visors, was.hviz, was.comments, was.first);
-        (self.xscale, self.open_fit, self.sel_anchor, self.merge_offset) = (was.xscale, was.open_fit, was.sel_anchor, was.offset);
-        (self.set, self.hdr_saved) = (was.set, was.hdr_saved);
-        (self.analysis.u_abc, self.analysis.i_abc) = was.roles;
-        self.recompute_signals();
-        self.refresh_pending();
+    /// What is worked out of the record's samples is that of `from`, which has the same ones.
+    pub(super) fn take_worked_out(&mut self, from: Doc) {
+        (self.flagged, self.shown, self.rms, self.dc_mean) = (from.flagged, from.shown, from.rms, from.dc_mean);
+        self.analysis.phasors = from.analysis.phasors;
+        self.series_gen += 1;
     }
 }
 
@@ -1025,14 +1008,10 @@ impl App {
         CHARTS.into_iter().filter(|(kind, _)| !self.type_shown(*kind) || !used(*kind)).map(|(_, section)| section).collect()
     }
 
-    /// The new record of document `di`, written to `target`, takes the document's place in its tab, as it is read from the
-    /// file, and is looked at as the document was. The error, when it cannot be read: the document stays then.
-    pub(super) fn open_new_record(&mut self, di: usize, target: &std::path::Path, new: &NewRecord) -> Result<(), String> {
-        let read = crate::app::open_file(target, self.docs[di].read_enc, None).map_err(|e| {
-            let why = e.text(&crate::i18n::tr_with);
-            crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
-        })?;
-        let (was, mut d) = (&self.docs[di], *read);
+    /// The new record of document `di`, `doc` as it is read from its file, takes the document's place in its tab, and is
+    /// looked at as the document was.
+    pub(super) fn put_new_record(&mut self, di: usize, doc: Box<Doc>, seen: Seen, new: &NewRecord) {
+        let (was, mut d) = (&self.docs[di], *doc);
         // An open makes channels of all definitions; those without one were left so.
         d.loose_defs = d.definition_pairs();
         d.def_order = d.loose_defs.iter().map(|l| l.0.clone()).collect();
@@ -1052,13 +1031,12 @@ impl App {
         d.dif_pairs = pairs("Diff Chart", recset::DIFF_KEYS).into_iter().map(|p| ChanPair { a: p.b, b: p.a, on: p.visible }).collect();
 
         (d.serial, d.mdi_group, d.front_stamp, d.tab_color) = (was.serial, was.mdi_group, was.front_stamp, was.tab_color);
-        (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.open_fit, was.vscroll, was.vbar_pos);
+        (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (seen.first, was.hscroll_pos, seen.xscale, seen.open_fit, was.vscroll, was.vbar_pos);
         (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
-        d.visor_last = was.visor_last;
-        d.selection = was.selection.iter().filter(|k| k.is_channel()).map(|&k| new.key(k)).collect();
-        d.sel_anchor = was.sel_anchor.filter(|k| k.is_channel()).map(|k| new.key(k));
-        // The channels' roles, which the file does not have.
-        (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = (was.analysis.u_abc, was.analysis.i_abc, was.analysis.calc_ib);
+        d.visor_last = seen.visor_last;
+        d.selection = seen.selection.into_iter().map(|k| new.key(k)).collect();
+        d.sel_anchor = seen.sel_anchor.map(|k| new.key(k));
+        (d.analysis.u_abc, d.analysis.i_abc, d.analysis.calc_ib) = seen.roles;
         let serial = d.serial;
         *self.docs[di] = d;
         for i in self.insts.values_mut() {
@@ -1086,6 +1064,5 @@ impl App {
             }
         }
         self.rename_on_diagrams(serial, &new.renamed);
-        Ok(())
     }
 }

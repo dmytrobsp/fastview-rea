@@ -112,7 +112,7 @@ impl Shown {
                     // none again.)
                     values: match stood {
                         Some(l) => c.samples.iter().map(|v| if v.abs() >= l - c.step().abs() { f64::NAN } else { *v }).collect(),
-                        None if unmarked && !ohm => c.samples.clone(),
+                        None if unmarked && !ohm => c.samples.to_vec(),
                         None => whole(c),
                     },
                     scale: kept.then(|| (c.a, c.b, c.raw_unit.clone())),
@@ -148,7 +148,7 @@ impl Shown {
                 was.push(one(format!("{}, the real part", c.name), at, z.iter().map(|z| z.re).collect()));
                 was.push(one(format!("{}, the imaginary part", c.name), at + 1, z.iter().map(|z| z.im).collect()));
             } else {
-                was.push(one(c.name.clone(), at, c.raw.clone()));
+                was.push(one(c.name.clone(), at, c.raw.to_vec()));
             }
         }
         // What a channel lacks at the end is missing.

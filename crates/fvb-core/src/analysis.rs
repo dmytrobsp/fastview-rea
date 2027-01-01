@@ -4,6 +4,7 @@
 //! overlay.
 
 use crate::comtrade::Oscillogram;
+use crate::series::Series;
 use crate::signal::*;
 use num_complex::Complex64;
 
@@ -37,9 +38,10 @@ fn is_voltage(unit: &str) -> bool {
 }
 
 /// Derived per-channel phasor series plus three-phase groups.
+#[derive(Clone)]
 pub struct Analysis {
     /// Phasor series aligned to the oscillogram samples, one per analog channel.
-    pub phasors: Vec<Phasors>,
+    pub phasors: Vec<Series<Complex64>>,
     /// Channel indices assigned to voltage phases (A,B,C). Initially auto-detected
     /// from channel names; the user can reassign them (the channel-role
     /// mapping, e.g. the channel-role dialog).
@@ -77,13 +79,13 @@ impl Analysis {
         let n = osc.samples_per_cycle().max(2);
         // Each channel at its own period (else the record's).
         let own = |i: usize| osc.analog.get(i).map_or(0.0, |c| c.own_rate);
-        let phasors: Vec<Phasors> = series
+        let phasors: Vec<Series<Complex64>> = series
             .iter()
             .enumerate()
             .map(|(i, x)| {
                 let p = match osc.analog.get(i).and_then(|c| c.known_phasors()) {
-                    Some(p) => p.to_vec(),
-                    None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)),
+                    Some(p) => p.to_vec().into(),
+                    None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)).into(),
                 };
                 done(i);
                 p

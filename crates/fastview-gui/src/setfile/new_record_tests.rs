@@ -644,14 +644,11 @@ fn an_unreadable_new_record_leaves_the_document() {
     // A save whose file cannot be read again: one without a sample is refused at an open.
     app.docs[0].osc.trigger_sample = 30;
     let whole = std::mem::take(&mut app.docs[0].osc.time);
-    assert!(app.save_doc_to(0, &dir.path().join("empty.cfg")).is_err());
+    let e = app.save_doc_to(0, &dir.path().join("empty.cfg")).unwrap_err();
     assert!(dir.path().join("empty.cfg").exists(), "written");
     app.docs[0].osc.time = whole;
     let d = &app.docs[0];
     assert_eq!((d.osc.trigger_sample, d.title().as_str(), d.computed.len(), d.set.modified), (30, "rec.cfg", 1, true));
-    let new = app.docs[0].new_record(super::ComplexAs::One);
-    let to = dir.path().join("none.cfg");
-    let e = app.open_new_record(0, &to, &new).unwrap_err();
     let text = crate::i18n::tr_args("error-new-record-unread", &[("error", "|".into())]);
     assert!(text.split('|').all(|part| e.contains(part)), "{e}");
     let d = &app.docs[0];

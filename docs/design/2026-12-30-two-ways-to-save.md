@@ -154,6 +154,24 @@ A channel keeps its scale and numbers while the new type can have them, else it 
 record afterwards, opened from its file: its undo history ends with a save in another type, as with computed channels. The rules are in
 [comtrade.md](../comtrade.md#another-standard-or-data-format).
 
+### A save of a long record (#596, 0.12.0)
+
+A record of more than a million analog values (samples times channels) is saved on a thread of its own, and so is what «Далі…» has to
+find out for it. The small window of the loading stands there meanwhile: the bar and «Скасувати» (Esc).
+
+- **The record cannot change under the save.** It works on a copy of the document, made when it begins. The copy takes next to no
+  memory: a record's samples are shared by its copies until one of them is changed (`fvb_core::Series`), and then only that
+  one changes. What the save makes is put into the document at the end, on the window's thread.
+- **Meanwhile** the window is drawn, moved and resized, and another record may finish opening; commands, clicks and keys wait, as
+  with every window of a question.
+- **A cancel** counts until the new files begin to take their places: the document, the folder and the files there are as
+  before. From then on «Скасувати» is off; the rest is reading the new record back.
+- **A failure** says why in a box. Nothing is in place then, and the document is as it was; but for a new record that cannot be read
+  back: its files are there, and the old document stays.
+- **Closing the program** waits: it closes when the record is saved. When the save fails or is cancelled it stays open.
+
+The samples go to the disk piece by piece, without a copy of the whole file in memory. A short record is saved at once, as before.
+
 ## A record's comment is its own (#595, #541, 0.12.0)
 
 The `.hdr` goes by the file's name only, so a record could show the comment of another one: a new `.cfg` beside a `.hdr`

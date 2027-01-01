@@ -800,6 +800,7 @@ fn a_long_record_is_told_of_at_the_end() {
                     let first = app.setfile.window.as_ref().unwrap().notes();
                     testing::PROPOSED.take();
                     app.answer_save_window(&eframe::egui::Context::default(), true);
+                    super::long_tests::settle(&mut app);
                     if let Some(w) = &app.setfile.window {
                         assert!(w.notes() != first && testing::PROPOSED.take().is_none(), "{tag}: it stays to say more");
                         assert_eq!(w.notes(), said, "{tag}");

@@ -27,7 +27,7 @@ fn show(d: &mut Doc, how: usize) {
 /// What is shown of the channel called `name`, in the unit without a prefix: its samples and its phasors.
 fn seen(d: &Doc, name: &str) -> (Vec<f64>, Option<Vec<Complex64>>) {
     match d.key_by_name(name).unwrap() {
-        ChanKey::Analog(i) => (d.osc.analog[i].samples.clone(), d.has_angle(ChanKey::Analog(i)).then(|| d.analysis.phasors[i].clone())),
+        ChanKey::Analog(i) => (d.osc.analog[i].samples.to_vec(), d.has_angle(ChanKey::Analog(i)).then(|| d.analysis.phasors[i].to_vec())),
         ChanKey::Computed(j) => {
             let c = &d.computed[j];
             let k = fvb_core::units::normalize(c.unit.trim()).mult;

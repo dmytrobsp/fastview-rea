@@ -11,6 +11,20 @@ use tempfile::TempPath;
 const REPLACE: Duration = Duration::from_millis(500);
 const PUT_BACK: Duration = Duration::from_millis(2000);
 
+/// Writes what a file holds, piece by piece.
+pub type Writer<'a> = Box<dyn FnOnce(&mut dyn Write) -> Result<()> + 'a>;
+
+/// What a file is to hold.
+pub enum Content<'a> {
+    Bytes(Vec<u8>),
+    Written(Writer<'a>),
+}
+
+/// Writes `files`, all of them or none ([`write_each`]).
+pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
+    write_each(files.iter().map(|(p, b)| (p.clone(), Content::Written(Box::new(|out: &mut dyn Write| out.write_all(b))))).collect(), || Ok(()))
+}
+
 /// Writes `files`, all of them or none. Each is written whole to a temporary file in its folder first; then they take
 /// the places in the order given, the files there before set aside until the last one is in, and put back when one
 /// cannot be placed. So the disk has to hold the old and the new ones together, and the folder to take a new file.
@@ -20,10 +34,13 @@ const PUT_BACK: Duration = Duration::from_millis(2000);
 /// A file replaced is a new one: it keeps its Unix permissions, not its owner, creation time, Windows attributes or an
 /// access list of its own (it gets the folder's), and another hard link to it stays the old file. A symbolic link stays,
 /// the file it points to is replaced.
-pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
+///
+/// `place` is asked once, when all of them are written and before the first takes its place: an error from it leaves everything as
+/// it was.
+pub fn write_each(files: Vec<(PathBuf, Content)>, place: impl FnOnce() -> Result<()>) -> Result<()> {
     let mut new = Vec::new();
-    for (file, bytes) in files {
-        let file = full(file);
+    for (file, content) in files {
+        let file = full(&file);
         // A rename asks for no right to write the file it replaces, a read-only one on Unix for instance.
         let old = match std::fs::OpenOptions::new().write(true).open(&file) {
             Ok(f) => Some(f.metadata()?.permissions()),
@@ -31,7 +48,14 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
             Err(e) => return Err(e),
         };
         let mut t = beside(&file, ".castor-")?;
-        t.write_all(bytes)?;
+        match content {
+            Content::Bytes(b) => t.write_all(&b)?,
+            Content::Written(write) => {
+                let mut out = std::io::BufWriter::with_capacity(1 << 18, &mut t);
+                write(&mut out)?;
+                out.flush()?;
+            }
+        }
         t.as_file().sync_all()?;
         #[cfg(unix)]
         if let Some(p) = &old {
@@ -40,8 +64,9 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
         }
         new.push((t.into_temp_path(), file, old.is_some()));
     }
+    place()?;
     let mut placed = Vec::new();
-    match place(new, &mut placed) {
+    match put_in_place(new, &mut placed) {
         Ok(()) => {
             for old in placed.iter().filter_map(|(_, old)| old.as_ref()) {
                 let _ = patiently(REPLACE, || std::fs::remove_file(old));
@@ -52,7 +77,7 @@ pub fn write_all(files: &[(PathBuf, Vec<u8>)]) -> Result<()> {
     }
 }
 
-/// Undoes what [`place`] had begun when it failed with `e`, waiting for `time` at most for each file another program holds;
+/// Undoes what [`put_in_place`] had begun when it failed with `e`, waiting for `time` at most for each file another program holds;
 /// returns the error to report, which names an old file that could not go back.
 fn put_back(placed: Vec<(PathBuf, Option<PathBuf>)>, e: Error, time: Duration) -> Error {
     placed.into_iter().rev().fold(e, |e, (file, old)| match old {
@@ -72,8 +97,8 @@ fn put_back(placed: Vec<(PathBuf, Option<PathBuf>)>, e: Error, time: Duration) -
 }
 
 /// Moves the new files to their places; `placed` gets each place begun, with where the file that was there is now: only
-/// [`write_all`] deletes that one.
-fn place(new: Vec<(TempPath, PathBuf, bool)>, placed: &mut Vec<(PathBuf, Option<PathBuf>)>) -> Result<()> {
+/// [`write_each`] deletes that one.
+fn put_in_place(new: Vec<(TempPath, PathBuf, bool)>, placed: &mut Vec<(PathBuf, Option<PathBuf>)>) -> Result<()> {
     let last = new.len().saturating_sub(1);
     for (i, (t, file, there)) in new.into_iter().enumerate() {
         let set_aside = there && i < last;

@@ -1340,6 +1340,11 @@ btn-one-channel = One channel
 btn-two-channels = Two channels
 btn-next = Next…
 
+# While a long record is saved (saving-title) or a choice of the window is looked into (save-checking-title): the titles of the small window with the bar and btn-cancel. error-save-stopped: the save broke off by a fault of the program.
+saving-title = Saving the oscillogram
+save-checking-title = Checking before the save
+error-save-stopped = The save broke off by a fault of the program
+
 # The tips of a choice that is off.
 save-tip-2013 = Only in the 2013 standard
 save-tip-times = Such a file cannot give the times of this record's samples

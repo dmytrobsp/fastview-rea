@@ -82,7 +82,7 @@ fn record_bytes(dir: &Path, stem: &str, kind: &str) -> Vec<Option<Vec<u8>>> {
 }
 
 /// The names and the samples of the channels in the file `path`, read afresh.
-fn channels(path: &Path) -> Vec<(String, Vec<f64>)> {
+fn channels(path: &Path) -> Vec<(String, fvb_core::Series<f64>)> {
     let osc = match path.extension().unwrap().to_str().unwrap() {
         "cff" => comtrade::parse_cff(&std::fs::read(path).unwrap(), Encoding::Cp1251).unwrap().0,
         _ => comtrade::load(path).unwrap(),

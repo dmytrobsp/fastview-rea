@@ -1786,7 +1786,7 @@ mod tests {
     #[test]
     fn header_clicks_use_the_column_counts() {
         let mut d = demo_doc();
-        d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![].into(), Color32::RED));
         toggle_column(&mut d, 2);
         assert!(d.chans.iter().all(|c| c.on_freq) && d.computed[0].on_freq);
         assert_eq!(cell(&d, ChanKey::Computed(0), 2), Some(true));
@@ -1834,7 +1834,7 @@ mod tests {
     fn the_circle_refresh_keeps_ohm_and_va_only() {
         let mut d = demo_doc();
         for (name, unit) in [("P", "W"), ("Q", "var"), ("Z", "OHM"), ("S", "VA")] {
-            let mut c = crate::app::Computed::new(name.into(), "Ua".into(), vec![], Color32::RED);
+            let mut c = crate::app::Computed::new(name.into(), "Ua".into(), vec![].into(), Color32::RED);
             c.unit = unit.into();
             c.on_circle = true;
             d.computed.push(c);
@@ -1847,7 +1847,7 @@ mod tests {
     #[test]
     fn rename_refuses_taken_names_and_computed_channels() {
         let mut d = demo_doc();
-        d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        d.computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![].into(), Color32::RED));
         assert_eq!(rename(&mut d, ChanKey::Computed(0), "Y"), Err(MSG_NO_RENAME_COMPUTED));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "Ub"), Err(MSG_NAME_TAKEN));
         assert_eq!(rename(&mut d, ChanKey::Analog(0), "X"), Err(MSG_NAME_TAKEN));
@@ -2281,7 +2281,7 @@ mod ui_tests {
     #[test]
     fn the_curve_colour_cell_recolours_its_own_channel_with_undo() {
         let mut h = Harness::new();
-        h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![].into(), Color32::RED));
         h.app.docs[0].computed[0].custom_color = true;
         h.app.dispatch(Command::ChannelsDialog);
         h.frame(vec![]);
@@ -2495,7 +2495,7 @@ mod ui_tests {
         let mut failures: Vec<String> = Vec::new();
         for via_menu in [false, true] {
             let mut h = Harness::new();
-            h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+            h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![].into(), Color32::RED));
             h.app.docs[0].computed[0].custom_color = false;
             // A pasted discrete channel pending its merge (a computed record of the discrete kind), grey.
             h.app.docs[0].selection = [ChanKey::Digital(0)].into_iter().collect();

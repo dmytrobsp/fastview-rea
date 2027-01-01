@@ -126,7 +126,7 @@ pub fn plane_app(n: PlaneChans) -> App {
     let mut add = |name: String, unit: &str, color: usize, at: &dyn Fn(usize) -> Complex64, circle: bool| {
         let z: Vec<Complex64> = (0..len).map(at).collect();
         let mut c = crate::app::Computed::new(name, "Ua".into(), z.iter().map(|z| z.re).collect(), crate::theme::PHASE[color % 3]);
-        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z));
+        (c.unit, c.on_circle, c.phasors) = (unit.into(), circle, Some(z.into()));
         d.computed.push(c);
     };
     let phase = |k: usize| (["AB", "BC", "CA"][k % 3], k / 3 + 1);

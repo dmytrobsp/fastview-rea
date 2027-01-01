@@ -185,7 +185,7 @@ fn a_steady_channel_keeps_its_angle_beside_an_earlier_paste() {
                     let mut w = window(&mut app);
                     w.how = how;
                     let d = &mut app.docs[0];
-                    w.look(d, Encoding::Cp1251, true);
+                    w.told.look(how, d, Encoding::Cp1251, true);
                     let said = w.notes().contains(&crate::i18n::tr_args("save-note-no-angle", &[("names", "Z".into())]));
                     let new = dir.path().join("new.cfg");
                     app.save_doc_with(0, &new, how).unwrap();
@@ -292,7 +292,7 @@ fn a_new_scale_for_missing_samples_is_counted() {
         open(&mut app, &path);
         let mut w = SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default());
         w.how.file = file(1991, DataFormat::Int16);
-        w.look(&mut app.docs[0], Encoding::Cp1251, false);
+        w.look(&mut app.docs[0], Encoding::Cp1251);
         let said = w.notes().join("\n");
         let count = crate::i18n::tr_args("save-note-rounded", &[("count", 1.into()), ("part", "0.0008".into())]);
         assert_eq!(said.contains(&count), missing, "{said}");

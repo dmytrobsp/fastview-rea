@@ -1338,6 +1338,11 @@ btn-one-channel = Один канал
 btn-two-channels = Два канали
 btn-next = Далі…
 
+# While a long record is saved (saving-title) or a choice of the window is looked into (save-checking-title): the titles of the small window with the bar and btn-cancel. error-save-stopped: the save broke off by a fault of the program.
+saving-title = Збереження осцилограми
+save-checking-title = Перевірка перед збереженням
+error-save-stopped = Збереження перервалося через помилку програми
+
 # The tips of a choice that is off.
 save-tip-2013 = Є лише в стандарті 2013
 save-tip-times = Такий файл не може передати час відліків цієї осцилограми

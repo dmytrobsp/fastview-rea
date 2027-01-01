@@ -570,7 +570,7 @@ fn the_loci_and_their_marks_are_clipped_to_the_grid_area() {
     let d = app.active_doc_mut().unwrap();
     let n = d.osc.sample_count();
     let wave: Vec<f64> = (0..n).map(|k| 3e3 * (k as f64 * 0.3).sin() + 1e5 * (k == 7) as u8 as f64).collect();
-    let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave, Color32::from_rgb(1, 2, 3));
+    let mut z = crate::app::Computed::new("Z".into(), "Zf: ()".into(), wave.into(), Color32::from_rgb(1, 2, 3));
     (z.unit, z.on_circle) = ("Ohm".into(), true);
     d.computed.push(z);
     app.insts[PaneId::CIRCLE].opts.circle_between_cursors = false;

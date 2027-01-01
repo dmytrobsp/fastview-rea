@@ -17,8 +17,8 @@ fn with_impedance(app: &mut App) {
 /// The phasors the diagrams read of the channel called `name`.
 fn phasors(d: &Doc, name: &str) -> Vec<Complex64> {
     match d.key_by_name(name).unwrap() {
-        ChanKey::Analog(i) => d.analysis.phasors[i].clone(),
-        ChanKey::Computed(j) => d.computed[j].phasors.clone().unwrap(),
+        ChanKey::Analog(i) => d.analysis.phasors[i].to_vec(),
+        ChanKey::Computed(j) => d.computed[j].phasors.clone().unwrap().to_vec(),
         k => panic!("{k:?}"),
     }
 }

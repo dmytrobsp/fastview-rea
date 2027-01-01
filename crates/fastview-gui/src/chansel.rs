@@ -764,7 +764,7 @@ mod tests {
     fn the_adc_item_with_only_formula_channels() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
-        d.computed.push(crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()], eframe::egui::Color32::RED));
+        d.computed.push(crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()].into(), eframe::egui::Color32::RED));
         let j = d.computed.len() - 1;
         d.selection = BTreeSet::from([ChanKey::Computed(j)]);
         assert_eq!(d.flag_state(ChanFlag::Adc), ItemState { enabled: true, checked: false });
@@ -779,7 +779,7 @@ mod tests {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let unit = d.osc.analog[0].unit.clone();
-        let mut c = crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()], eframe::egui::Color32::RED);
+        let mut c = crate::app::Computed::new("A0".into(), "1".into(), vec![0.0; d.osc.time.len()].into(), eframe::egui::Color32::RED);
         c.unit = unit.clone();
         d.computed.push(c);
         let j = d.computed.len() - 1;
@@ -818,7 +818,7 @@ mod tests {
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.time.len();
         for name in ["P", "Q"] {
-            d.computed.push(crate::app::Computed::new(name.into(), "1".into(), vec![0.0; n], eframe::egui::Color32::RED));
+            d.computed.push(crate::app::Computed::new(name.into(), "1".into(), vec![0.0; n].into(), eframe::egui::Color32::RED));
         }
         d.channels_changed();
         let place = |d: &Doc, k| crate::chandlg::rows(d).iter().position(|&r| r == k).unwrap();

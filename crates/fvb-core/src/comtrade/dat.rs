@@ -151,10 +151,10 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     };
     let n = rec.rate_segs.last().map_or(0, |s| s.1).min(dat.len() / row_bytes + 1);
     for ch in rec.analog.iter_mut() {
-        ch.samples = Vec::with_capacity(n);
+        ch.samples = Vec::with_capacity(n).into();
     }
     for ch in rec.digital.iter_mut() {
-        ch.samples = Vec::with_capacity(n);
+        ch.samples = Vec::with_capacity(n).into();
     }
     // Each row's time stamp as read, in the file's units (`None`: missing).
     let mut stamps: Vec<Option<f64>> = Vec::new();
@@ -175,7 +175,7 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
     let mult = rec.time_mult;
     rec.time = if rules.time {
         if have_rates(&rec.rate_segs) {
-            rate_times(&rec.rate_segs, rows)
+            rate_times(&rec.rate_segs, rows).into()
         } else {
             // The stamps × the multiplier, in whole µs (whole ns at a
             // nanosecond record); a missing stamp takes the previous sample's time.
@@ -196,7 +196,7 @@ pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog
         // to whole µs — whatever the rates say.
         stamps.iter().map(|t| round_fv(t.unwrap_or(0.0) * mult) / 1e6).collect()
     } else if have_rates(&rec.rate_segs) {
-        rate_times_1991(&rec.rate_segs, rows, mult)
+        rate_times_1991(&rec.rate_segs, rows, mult).into()
     } else {
         stamps.iter().map(|t| round_fv(t.unwrap_or(0.0) * mult) / 1e6).collect()
     };

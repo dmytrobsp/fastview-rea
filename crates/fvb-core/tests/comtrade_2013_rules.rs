@@ -52,7 +52,7 @@ fn binary(ft: &str, first: u32, rows: &[(u32, Vec<f64>, Vec<bool>)]) -> Vec<u8> 
 }
 
 fn samples(rec: &Oscillogram, ch: usize) -> Vec<f64> {
-    rec.analog[ch].samples.clone()
+    rec.analog[ch].samples.to_vec()
 }
 
 /// The `.cfg` line ending (`\r\n`) and the trailer of a 2013 record: timemult, time codes, time quality.
@@ -745,7 +745,7 @@ fn the_writer_writes_stamps_when_the_sections_do_not_fit() {
         assert_eq!(rec.time, [0.0, 0.001, 0.002, 0.003, 0.004], "{ft}: by the rate");
         let (c, _) = write(&rec, Encoding::Cp1251);
         assert!(String::from_utf8(c).unwrap().contains("\r\n1\r\n1000,5\r\n"), "{ft}: the sections fit, kept");
-        rec.time = vec![0.0, 0.003, 0.004, 0.0105, 0.02];
+        rec.time = vec![0.0, 0.003, 0.004, 0.0105, 0.02].into();
         let (c, _) = write(&rec, Encoding::Cp1251);
         assert!(String::from_utf8(c).unwrap().contains("\r\n0\r\n0,5\r\n"), "{ft}: stamps only");
         same_times(&rec, ft);
@@ -757,7 +757,7 @@ fn the_writer_writes_stamps_when_the_sections_do_not_fit() {
 fn a_record_without_a_revision_keeps_its_times() {
     let text = cfg("", 1, 0, "0\r\n0,3\r\n", "ASCII", "2\r\n");
     let rec = parse(&text, b"1,0,5\r\n2,500,6\r\n3,1000,7\r\n").unwrap();
-    assert_eq!((rec.rev_text.as_str(), rec.time.clone()), ("", vec![0.0, 0.001, 0.002]));
+    assert_eq!((rec.rev_text.as_str(), rec.time.to_vec()), ("", vec![0.0, 0.001, 0.002]));
     same_times(&rec, "no revision");
 }
 
@@ -813,7 +813,7 @@ fn rates_and_the_multiplier_are_written_in_full() {
     assert!(String::from_utf8(c).unwrap().contains("\r\n1\r\n1000,24\r\n"), "whole rates stay whole");
     // 1.234567 × 4 for 20 000 s: written in full, the last time back within half a stamp.
     let mut rec = parse(&cfg("2013", 1, 0, "0\r\n0,3\r\n", "BINARY", "1.234567\r\n0,0\r\n0,0\r\n"), &binary("BINARY", 1, &[(0, vec![1.0], vec![]), (10, vec![2.0], vec![]), (20, vec![3.0], vec![])])).unwrap();
-    rec.time = vec![0.0, 10_000.0, 20_000.0];
+    rec.time = vec![0.0, 10_000.0, 20_000.0].into();
     let (c, d) = write(&rec, Encoding::Cp1251);
     let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
     assert_eq!(back.time_mult, 1.234567 * 4.0, "the raised multiplier in full");
@@ -831,7 +831,7 @@ fn a_zero_multiplier_is_written_as_one() {
         let text = comtrade::decode_bytes(&c, Encoding::Cp1251);
         assert!(text.contains(&format!("\r\n{ft}\r\n1\r\n")), "{ft}: {text}");
         let back = parse(&text, &d).unwrap();
-        assert_eq!((back.time_mult, back.time.clone()), (1.0, vec![0.0, 0.001, 0.002]), "{ft}");
+        assert_eq!((back.time_mult, back.time.to_vec()), (1.0, vec![0.0, 0.001, 0.002]), "{ft}");
     }
 }
 
@@ -864,7 +864,7 @@ fn a_five_second_nanosecond_record_round_trips() {
     rec.format = "BINARY".into();
     let (c, d) = write(&rec, Encoding::Cp1251);
     let back = parse(&comtrade::decode_bytes(&c, Encoding::Cp1251), &d).unwrap();
-    assert_eq!((back.time_mult, back.time.clone()), (2.0, vec![0.0, 2.5, 5.0]));
+    assert_eq!((back.time_mult, back.time.to_vec()), (2.0, vec![0.0, 2.5, 5.0]));
 }
 
 /// Every numeric `.cfg` field goes back in full (the shortest text that reads back the same; whole numbers stay

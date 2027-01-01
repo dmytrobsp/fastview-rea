@@ -399,8 +399,8 @@ pub struct ComputedChannel {
     pub name: String,
     pub unit: String,
     pub formula: String,
-    pub samples: Vec<f64>,
-    pub phasors: Option<Vec<num_complex::Complex64>>,
+    pub samples: crate::series::Series<f64>,
+    pub phasors: Option<crate::series::Series<num_complex::Complex64>>,
     /// The channel's own rate, 0 for a formula added after the merge.
     pub own_rate: f64,
 }
@@ -497,8 +497,8 @@ pub fn evaluate_batch_late(
             name: unique_name(name, &taken),
             unit: crate::expr::formula_unit(formula, &chans),
             formula: formula.clone(),
-            samples,
-            phasors: all_c.then_some(cplx),
+            samples: samples.into(),
+            phasors: all_c.then_some(cplx.into()),
             own_rate: 0.0,
         };
         all.push(ch.clone());

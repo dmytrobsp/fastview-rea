@@ -4810,7 +4810,7 @@ mod menu_tests {
             let n = d.osc.sample_count();
             d.shown = vec![None; d.osc.analog.len()];
             if nan {
-                d.shown[0] = Some(vec![f64::NAN; n]);
+                d.shown[0] = Some(vec![f64::NAN; n].into());
             }
             d.series_gen += 1;
             d.xscale = Some(1.0);

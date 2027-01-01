@@ -9,12 +9,12 @@ use fvb_core::wave::{self, Sort};
 use std::collections::{BTreeSet, HashMap};
 
 /// The sorts told from the channels' samples, each kept while its samples stay ([`Read`]).
-#[derive(Debug, Default)]
+#[derive(Debug, Default, Clone)]
 pub struct Sorts(HashMap<ChanKey, (Read, Sort)>);
 
 /// What a sort was read from: the samples' place and length, a hash of some of them (another series may take a freed
 /// one's place), and the periods.
-#[derive(Debug, PartialEq)]
+#[derive(Debug, Clone, PartialEq)]
 struct Read {
     at: usize,
     len: usize,

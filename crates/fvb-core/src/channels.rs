@@ -4,19 +4,22 @@
 use crate::comtrade::Oscillogram;
 use crate::expr::Channels;
 use crate::freqcorr::{self, FreqCorr};
-use crate::signal::{self, Phasors};
+use crate::signal;
 use num_complex::Complex64;
+use std::borrow::Cow;
+use std::cell::OnceCell;
 
 /// Channels of one oscillogram plus already-computed channels, addressed by
-/// name, with the per-channel methods.
-pub struct OscChannels {
+/// name, with the per-channel methods. The values are the record's own, not copies of them (#596).
+pub struct OscChannels<'a> {
     names: Vec<String>,
     /// Canonical units: the record's, then the computed channels'.
     units: Vec<String>,
     /// Per channel (k, r, s) ratios; 1 for computed channels.
     ratios: Vec<(f64, f64, f64)>,
-    samples: Vec<Vec<f64>>,
-    phasors: Vec<Phasors>,
+    samples: Vec<Cow<'a, [f64]>>,
+    /// Each channel's, worked out when a formula asks for it first.
+    phasors: Vec<OnceCell<Cow<'a, [Complex64]>>>,
     n: usize,
     /// Per channel: its own rate (0 = the record's), the correction's.
     rates: Vec<f64>,
@@ -27,37 +30,27 @@ pub struct OscChannels {
     /// fault / phasor are 0.
     digital_from: usize,
     /// The record's nominal-frequency track.
-    freq: Vec<f64>,
+    freq: &'a [f64],
     /// The record's harmonic-1 gain (1 for every record we open, #59).
     gain1: f64,
-    /// The frequency correction, its samples kept here.
-    corr: Option<KeptCorr>,
+    /// The frequency correction.
+    corr: Option<FreqCorr<'a>>,
     /// Per analog channel, its values as the late accessor returns them where they differ from the instantaneous accessor's
     /// (primary-stored data): what a channel reference after an analysis function reads (#30).
     late: Vec<Option<Vec<f64>>>,
 }
 
-/// [`FreqCorr`] with samples of its own.
-struct KeptCorr {
-    chan: usize,
-    freq: Vec<f64>,
-    fs: f64,
-    file: Option<(f64, f64)>,
-    nominal: f64,
-    as_0_11: bool,
-}
-
-impl OscChannels {
+impl<'a> OscChannels<'a> {
     /// The analog channels of `osc` followed by the computed channels added
     /// earlier (their stored complex series, if any, is their phasor).
     /// `show_primary` is the display-in-primary-units switch.
-    pub fn new(osc: &Oscillogram, extra: &[crate::quick::ComputedChannel], show_primary: bool) -> OscChannels {
+    pub fn new(osc: &'a Oscillogram, extra: &'a [crate::quick::ComputedChannel], show_primary: bool) -> OscChannels<'a> {
         OscChannels::new_with(osc, extra, show_primary, crate::freqcorr::of(osc))
     }
 
     /// [`OscChannels::new`] with the frequency correction `corr`; every
     /// channel but the frequency one, computed ones included, is corrected.
-    pub fn new_with(osc: &Oscillogram, extra: &[crate::quick::ComputedChannel], show_primary: bool, corr: Option<FreqCorr<'_>>) -> OscChannels {
+    pub fn new_with(osc: &'a Oscillogram, extra: &'a [crate::quick::ComputedChannel], show_primary: bool, corr: Option<FreqCorr<'a>>) -> OscChannels<'a> {
         OscChannels::new_shown(osc, None, extra, show_primary, corr)
     }
 
@@ -65,7 +58,7 @@ impl OscChannels {
     /// (`shown[i]` is channel `i` as it returns it: x·k − dc·k, negated for «Інвертувати»,
     /// #105). Without them the stored values are multiplied by k here, which is `(x − dc)·k` once the
     /// DC is removed and differs from the accessor's order in the last bits.
-    pub fn new_shown(osc: &Oscillogram, shown: Option<&[&[f64]]>, extra: &[crate::quick::ComputedChannel], show_primary: bool, corr: Option<FreqCorr<'_>>) -> OscChannels {
+    pub fn new_shown(osc: &'a Oscillogram, shown: Option<&[&'a [f64]]>, extra: &'a [crate::quick::ComputedChannel], show_primary: bool, corr: Option<FreqCorr<'a>>) -> OscChannels<'a> {
         let n = osc.samples_per_cycle().max(2);
         // Channel names are the COMTRADE ids with trailing spaces trimmed.
         let mut names: Vec<String> = osc.analog.iter().map(|c| c.id.trim_end_matches(' ').to_string()).collect();
@@ -87,26 +80,25 @@ impl OscChannels {
             })
             .collect();
         // Instantaneous values are the stored values times k.
-        let mut samples: Vec<Vec<f64>> = osc
+        let mut samples: Vec<Cow<'a, [f64]>> = osc
             .analog
             .iter()
             .zip(&ratios)
             .enumerate()
             .map(|(i, (c, (k, _, _)))| match shown.and_then(|s| s.get(i)) {
-                Some(x) => x.to_vec(),
-                None => c.samples.iter().map(|v| v * k).collect(),
+                Some(x) => Cow::Borrowed(*x),
+                None => c.samples.iter().map(|v| v * k).collect::<Vec<_>>().into(),
             })
             .collect();
         let mut rates: Vec<f64> = osc.analog.iter().map(|c| c.own_rate).collect();
         let np = |r: f64| osc.period_of(r).max(2);
-        let of_samples = |i: usize, s: &[f64]| freqcorr::sliding_phasors(corr.map(|c| c.at_rate(rates[i])), i, s, np(rates[i]));
-        let mut phasors: Vec<Phasors> = samples.iter().zip(&osc.analog).enumerate().map(|(i, (s, c))| c.known_phasors().map_or_else(|| of_samples(i, s), <[_]>::to_vec)).collect();
+        let known = |p: Option<&'a [Complex64]>| p.map_or_else(OnceCell::new, |p| OnceCell::from(Cow::Borrowed(p)));
+        let mut phasors: Vec<OnceCell<Cow<'a, [Complex64]>>> = osc.analog.iter().map(|c| known(c.known_phasors())).collect();
         for c in extra {
             names.push(c.name.clone());
-            let ch = phasors.len();
-            phasors.push(c.phasors.clone().unwrap_or_else(|| freqcorr::sliding_phasors(corr.map(|q| q.at_rate(c.own_rate)), ch, &c.samples, np(c.own_rate))));
+            phasors.push(known(c.phasors.as_ref().map(|p| p.as_slice())));
             rates.push(c.own_rate);
-            samples.push(c.samples.clone());
+            samples.push(Cow::Borrowed(c.samples.as_slice()));
             ratios.push((1.0, 1.0, 1.0));
         }
         // Digital channels, 1 / 0 as the accessor reads them
@@ -114,8 +106,8 @@ impl OscChannels {
         let digital_from = names.len();
         for d in &osc.digital {
             names.push(d.id.trim_end_matches(' ').to_string());
-            samples.push(d.samples.iter().map(|&b| f64::from(u8::from(b))).collect());
-            phasors.push(Vec::new());
+            samples.push(d.samples.iter().map(|&b| f64::from(u8::from(b))).collect::<Vec<_>>().into());
+            phasors.push(known(Some(&[])));
             rates.push(0.0);
             ratios.push((1.0, 1.0, 1.0));
         }
@@ -130,22 +122,22 @@ impl OscChannels {
             n,
             periods: rates.iter().map(|&r| np(r)).collect(),
             rates,
-            freq: osc.freq_track.clone(),
+            freq: &osc.freq_track,
             gain1: osc.harmonic1_gain,
-            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }),
+            corr,
             late: Vec::new(),
         }
     }
 
     /// The values the late accessor returns for the analog channels that need their own series ([`late_series`]).
-    pub fn with_late(mut self, late: Vec<Option<Vec<f64>>>) -> OscChannels {
+    pub fn with_late(mut self, late: Vec<Option<Vec<f64>>>) -> Self {
         self.late = late;
         self
     }
 
     /// The correction for channel `ch`, if any.
     fn fc(&self, ch: usize) -> Option<FreqCorr<'_>> {
-        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, fs: c.fs, file: c.file, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
+        self.corr.and_then(|c| c.at_rate(self.rates[ch]).for_chan(ch))
     }
 
     /// Channel `ch`'s window (used by the signal functions).
@@ -154,7 +146,7 @@ impl OscChannels {
     }
 
     pub fn len(&self) -> usize {
-        self.samples.first().map_or(0, Vec::len)
+        self.samples.first().map_or(0, |s| s.len())
     }
 
     pub fn is_empty(&self) -> bool {
@@ -162,7 +154,7 @@ impl OscChannels {
     }
 }
 
-impl Channels for OscChannels {
+impl Channels for OscChannels<'_> {
     /// The first exact-case match, else the first
     /// case-insensitive one.
     fn resolve(&self, name: &str) -> Option<usize> {
@@ -193,7 +185,8 @@ impl Channels for OscChannels {
         }
     }
     fn phasor(&self, ch: usize, idx: usize) -> Complex64 {
-        self.phasors[ch].get(idx).copied().unwrap_or_default()
+        let of_samples = || freqcorr::sliding_phasors(self.corr.map(|c| c.at_rate(self.rates[ch])), ch, &self.samples[ch], self.n_of(ch)).into();
+        self.phasors[ch].get_or_init(of_samples).get(idx).copied().unwrap_or_default()
     }
     fn rms(&self, ch: usize, idx: usize) -> f64 {
         if ch >= self.digital_from {
