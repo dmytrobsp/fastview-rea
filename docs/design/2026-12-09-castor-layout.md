@@ -529,9 +529,10 @@ vertical separators between the ribbon's groups, as drawn (§1).
   inset at the left. A tab is 50 wider than its name (14 before it, the ✕ 18.5 from its right end), 240 at most; the front one
   has a square outline over the strip's whole height, `accent` on `checked`, its name in semibold; the front tab of a tab
   group that is not the active one the same in `line` on `window`. After each other tab stands a divider 16 high, none beside
-  the front one. Every tab has its ✕, which closes that record and leaves the active one active. Names are 12.5, their numbers
+  the front one. Every tab has its ✕, which closes that record and changes nothing else: the
+  active one stays active, also when the ✕ is in another tab group (of the active one itself: the tab after it comes). Names are 12.5, their numbers
   in Roboto Mono, on one baseline. Tabs that do not fit: the long names give way first, down to 80 a tab, then tabs drop out
-  around the front one and are reached through the ▾ list; under 110 only the front one keeps its ✕. The records have no
+  and are reached through the ▾ list; those shown stay where they are as long as the front one is among them; under 110 only the front one keeps its ✕. The records have no
   colours of their own any more.
   A record with unsaved changes (the flag a close asks by) has a blue dot before its name, 6 wide, its middle 9 in; the name
   then starts 17 in and the tab stays as wide. The tab's tooltip and the ▾ list have the dot too.

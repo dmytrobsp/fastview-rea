@@ -71,6 +71,8 @@ pub struct FrameGeo {
     pub doc_tab_rects: Vec<egui::Rect>,
     /// The records (`Doc::serial`) whose tabs this frame show the dot of unsaved changes.
     pub dotted: Vec<u64>,
+    /// The ✕ of the record tabs as last drawn, by record (`Doc::serial`).
+    pub tab_crosses: Vec<(u64, egui::Rect)>,
     /// Each document group's ▾ button as last drawn.
     pub list_buttons: Vec<egui::Rect>,
 
@@ -115,6 +117,7 @@ impl Default for FrameGeo {
             mdi_strips: Vec::new(),
             doc_tab_rects: Vec::new(),
             dotted: Vec::new(),
+            tab_crosses: Vec::new(),
             list_buttons: Vec::new(),
             kt_rects: Vec::new(),
             focus_other: Vec::new(),
@@ -262,6 +265,10 @@ pub struct MdiUi {
     pub vertical: bool,
     /// A document tab let go off its strip (its document's serial, where).
     pub drop: Option<(u64, egui::Pos2)>,
+    /// The record (`Doc::serial`) whose ✕ was pressed in the strip drawn last.
+    pub close: Option<u64>,
+    /// The strip drawn last made a record the active one.
+    pub activated: bool,
     /// The counter behind `Doc::front_stamp`.
     pub front_counter: u64,
     /// A document group's ▾ list was open at the last frame.
@@ -282,6 +289,8 @@ impl Default for MdiUi {
             len: 0.0,
             vertical: true,
             drop: None,
+            close: None,
+            activated: false,
             front_counter: 0,
             doc_list_open: false,
             menu_open: false,

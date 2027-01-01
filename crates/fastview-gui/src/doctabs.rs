@@ -60,22 +60,27 @@ pub(crate) fn tab_layout(n: usize, act: usize, avail: f32) -> (usize, usize, f32
 }
 
 /// The record tabs that show in `avail` and their widths, of tabs that would be `natural` wide: all at their own widths
-/// while they fit, then the widest shrinking to one width, no tab under `min`; then as many as fit so (at least one) in a
-/// window that holds the active tab `act`, the rest reached through the ▾ list. Returns (first shown, the widths).
-pub(crate) fn tab_row(natural: &[f32], act: usize, avail: f32, min: f32) -> (usize, Vec<f32>) {
+/// while they fit, then the widest shrinking to one width, no tab under `min`; then as many as fit so (at least one), the
+/// rest reached through the ▾ list: those from `was`, the first one shown before, on, as far as they hold the active tab
+/// `act`, so that a press on a tab moves none. Returns (first shown, the widths).
+pub(crate) fn tab_row(natural: &[f32], act: usize, was: usize, avail: f32, min: f32) -> (usize, Vec<f32>) {
     let least = |k: usize| natural[k].min(min);
-    // As many as fit from the first on; the active one not among them: as many as fit before it.
-    let (mut from, mut to, mut sum) = (0, 0, 0.0);
-    while to < natural.len() && sum + least(to) <= avail {
+    let n = natural.len();
+    let mut from = was.min(act).min(n.saturating_sub(1));
+    let (mut to, mut sum) = (from, 0.0);
+    while to < n && sum + least(to) <= avail {
         sum += least(to);
         to += 1;
     }
-    if act >= to && act < natural.len() {
+    let after = act >= to && act < n;
+    if after {
+        // The active one the last.
         (from, to, sum) = (act, act + 1, least(act));
-        while from > 0 && sum + least(from - 1) <= avail {
-            from -= 1;
-            sum += least(from);
-        }
+    }
+    // Room left after the last one goes to those before.
+    while from > 0 && (to == n || after) && sum + least(from - 1) <= avail {
+        from -= 1;
+        sum += least(from);
     }
     let shown = &natural[from..to];
     // The one width the wider ones get: what the narrower ones leave, shared.
@@ -142,7 +147,10 @@ impl App {
         let mut at = strip.left() + 1.0;
         let avail = (strip.right() - 1.0 - dpi::s(TAB_LIST_ROOM) - at).max(0.0);
         let act_pos = members.iter().position(|&i| front(i)).unwrap_or(0);
-        let (first, widths) = tab_row(&natural, act_pos, avail, dpi::s(TAB_MIN_W));
+        let row_id = ui.id().with("fv_doc_tabs_from");
+        let was = ui.data(|d| d.get_temp::<usize>(row_id)).unwrap_or(0);
+        let (first, widths) = tab_row(&natural, act_pos, was, avail, dpi::s(TAB_MIN_W));
+        ui.data_mut(|d| d.insert_temp(row_id, first));
         let mut tabs: Vec<Tab> = Vec::new();
         for ((&i, title), (w, &own_w)) in members.iter().zip(&titles).skip(first).zip(widths.into_iter().zip(&natural[first..])) {
             let (front, unsaved) = (front(i), needs_save_prompt(&self.docs[i]));
@@ -163,6 +171,7 @@ impl App {
                 let sense = egui::Sense { focusable: front, ..egui::Sense::click() };
                 let resp = ui.interact(hit, egui::Id::new(("fv_doc_tab_close", self.docs[i].serial)), sense);
                 crate::tips::pointer_tip(ui, &resp, "", &i18n::tr("tab-close"), false);
+                self.geo.tab_crosses.push((self.docs[i].serial, hit));
                 if resp.clicked() {
                     close = Some(i);
                 }
@@ -281,15 +290,29 @@ impl App {
         });
         if let Some(i) = activate {
             self.dispatch(app::Command::ActivateDoc(i));
+            self.mdi.activated = true;
         }
-        let at = ui.ctx().input(|inp| inp.pointer.latest_pos());
+        let (at, moved) = ui.ctx().input(|inp| (inp.pointer.latest_pos(), inp.pointer.delta().x));
         // Past the other tab's middle, so tabs of unequal widths do not swap
-        // back and forth.
+        // back and forth; by a move of the pointer towards it, not by the tabs moving under the pointer.
         if let (Some(i), Some(at)) = (dragged, at) {
             let own = tabs.iter().find(|t| t.doc == i).map_or(0.0, |t| t.rect.center().x);
-            if let Some(j) = tabs.iter().find(|t| t.doc != i && t.rect.contains(at) && (t.rect.center().x > own) == (at.x > t.rect.center().x)).map(|t| t.doc) {
-                self.docs.swap(i, j);
-                self.active = Some(j);
+            let passed = |t: &&Tab| {
+                let (c, right) = (t.rect.center().x, t.rect.center().x > own);
+                t.doc != i && t.rect.contains(at) && right == (at.x > c) && moved != 0.0 && right == (moved > 0.0)
+            };
+            if let Some(j) = tabs.iter().find(passed).map(|t| t.doc) {
+                // Past every tab between, which keep their order (the other groups' records keep their places).
+                let mut i = i;
+                let mut way: Vec<usize> = members.iter().copied().filter(|m| (i.min(j)..=i.max(j)).contains(m) && *m != i).collect();
+                if j < i {
+                    way.reverse();
+                }
+                for k in way {
+                    self.docs.swap(i, k);
+                    i = k;
+                }
+                (self.active, self.mdi.activated) = (Some(j), true);
             }
             // Off the strip: the outline of where it would go (4 px).
             if !strip.contains(at) {
@@ -304,8 +327,9 @@ impl App {
                 self.mdi.drop = Some((self.docs[i].serial, at));
             }
         }
+        // (Once every group is drawn: the records' numbers shift.)
         if let Some(i) = close {
-            self.dispatch(app::Command::CloseDoc(i));
+            self.mdi.close = Some(self.docs[i].serial);
         }
     }
 }
@@ -433,19 +457,23 @@ mod tests {
     #[test]
     fn the_long_names_shrink_first_then_tabs_drop_out() {
         let natural = [100.0, 240.0, 90.0, 240.0];
-        assert_eq!(tab_row(&natural, 0, 700.0, 80.0), (0, natural.to_vec()));
-        assert_eq!(tab_row(&natural, 0, 590.0, 80.0), (0, vec![100.0, 200.0, 90.0, 200.0]));
-        assert_eq!(tab_row(&natural, 0, 350.0, 80.0), (0, vec![87.0, 87.0, 87.0, 87.0]));
+        assert_eq!(tab_row(&natural, 0, 0, 700.0, 80.0), (0, natural.to_vec()));
+        assert_eq!(tab_row(&natural, 0, 0, 590.0, 80.0), (0, vec![100.0, 200.0, 90.0, 200.0]));
+        assert_eq!(tab_row(&natural, 0, 0, 350.0, 80.0), (0, vec![87.0, 87.0, 87.0, 87.0]));
         let many = [120.0; 12];
         for act in 0..12 {
-            let (from, widths) = tab_row(&many, act, 380.0, 80.0);
+            let (from, widths) = tab_row(&many, act, 0, 380.0, 80.0);
             assert_eq!(widths, [95.0; 4], "{act}");
             assert!((from..from + 4).contains(&act) && from + 4 <= 12, "{act}: from {from}");
             assert!(act >= 4 || from == 0, "{act}: from the first while it holds the active one");
         }
+        // From where it was while the active one is there; no further than the active one, nor past the last tab.
+        for (act, was, from) in [(5, 3, 3), (3, 3, 3), (6, 3, 3), (7, 3, 4), (2, 3, 2), (11, 20, 8), (9, 8, 8), (10, 10, 8)] {
+            assert_eq!(tab_row(&many, act, was, 380.0, 80.0), (from, vec![95.0; 4]), "{act} active, from {was}");
+        }
         // A name narrower than the least width keeps its own.
-        assert_eq!(tab_row(&[60.0, 240.0, 240.0], 0, 230.0, 80.0), (0, vec![60.0, 85.0, 85.0]));
-        assert_eq!(tab_row(&many, 4, 10.0, 80.0), (4, vec![10.0]), "one tab at least");
-        assert_eq!(tab_row(&[], 0, 100.0, 80.0), (0, vec![]));
+        assert_eq!(tab_row(&[60.0, 240.0, 240.0], 0, 0, 230.0, 80.0), (0, vec![60.0, 85.0, 85.0]));
+        assert_eq!(tab_row(&many, 4, 0, 10.0, 80.0), (4, vec![10.0]), "one tab at least");
+        assert_eq!(tab_row(&[], 0, 0, 100.0, 80.0), (0, vec![]));
     }
 }

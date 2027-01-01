@@ -36,9 +36,9 @@ impl App {
         // view takes the click as well (the visor moves).
         let press = ctx.input(|i| i.pointer.any_pressed().then(|| i.pointer.interact_pos()).flatten());
         // Not on a group's ▾ button: that press activates nothing (the
-        // title stays, the button holds the focus).
-        let on_list_button = |p: egui::Pos2| self.geo.list_buttons.iter().any(|r| r.contains(p));
-        if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_list_button(p)) {
+        // title stays, the button holds the focus). Nor on a ✕: it closes its record, the active one stays.
+        let on_button = |p: egui::Pos2| self.geo.list_buttons.iter().chain(self.geo.tab_crosses.iter().map(|c| &c.1)).any(|r| r.contains(p));
+        if let Some(p) = press.filter(|&p| ctx.layer_id_at(p).is_some_and(|l| l.order == egui::Order::Background) && !on_button(p)) {
             if let Some(h) = self.geo.mdi_rects.iter().position(|r| r.contains(p)) {
                 if self.active_doc().map(|d| d.mdi_group) != Some(h) {
                     if let Some(f) = self.group_front(h) {
@@ -56,6 +56,7 @@ impl App {
             let n = self.group_count();
             self.geo.mdi_strips = vec![egui::Rect::NOTHING; n];
             self.geo.list_buttons = vec![egui::Rect::NOTHING; n];
+            self.geo.tab_crosses.clear();
             self.mdi.doc_list_open = false;
             // The active group last: what the frame keeps of a view this
             // pass is the active document's.
@@ -63,15 +64,21 @@ impl App {
             for g in (0..n).filter(|&g| g != active_g).chain([active_g]) {
                 let mut child = ui.new_child(egui::UiBuilder::new().max_rect(self.geo.mdi_rects[g]).id_salt(("fv_mdi_group", g)));
                 let front = self.group_front(g);
-                let real = std::mem::replace(&mut self.active, front);
+                // By its serial: a tab moved in the strip shifts the records' numbers.
+                let real = self.active_doc().map(|d| d.serial);
+                (self.active, self.mdi.activated) = (front, false);
                 self.doc_group_ui(&mut child, g, g == active_g);
-                // Unless the group's own strip changed it.
-                if self.active == front {
-                    self.active = real;
+                // Unless the group's own strip activated a record, the front one it had too.
+                if !self.mdi.activated {
+                    self.active = real.and_then(|s| self.doc_by_serial(s));
                 }
             }
             for g in 0..n.saturating_sub(1) {
                 self.group_edge(ui, g);
+            }
+            // A ✕ pressed in a strip: with every group drawn and the active record in its place again.
+            if let Some(i) = self.mdi.close.take().and_then(|s| self.doc_by_serial(s)) {
+                self.dispatch(crate::app::Command::CloseDoc(i));
             }
             // A lane menu belongs to the document whose view opened it (a menu is opened only in the active view):
             // it closes once that document is closed, is no group's front document any more (its view is not
