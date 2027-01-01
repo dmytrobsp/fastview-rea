@@ -46,15 +46,45 @@ fn long_field(f: &[u8]) -> i64 {
 }
 
 /// Revision 1991 has 32 bits for the stamp of a binary record, and another writer may count ASCII ones in 32 bits too, with a
-/// sign or without: where a stamp falls by more than half of that range, the count has run over, and the 2³² are put back.
+/// sign or without: where a stamp falls by more than half of that range, and the next ones go on from there by a few steps
+/// each, the count has run over, and the 2³² are put back. A stamp as far off as that which the next ones do not go on from
+/// is damaged: it counts for nothing. Where the ones before were is the median of the last three, so that one damaged one
+/// among them does not tell.
 pub(super) fn unwrap_stamps(stamps: &mut [Option<f64>]) {
-    let (mut over, mut last) = (0.0, None);
-    for t in stamps.iter_mut().flatten() {
-        if last.is_some_and(|l| l - *t > f64::from(1u32 << 31)) {
-            over += f64::from(u32::MAX) + 1.0;
+    const HALF: f64 = (1u64 << 31) as f64;
+    const WHOLE: f64 = (1u64 << 32) as f64;
+    let raw: Vec<f64> = stamps.iter().flatten().copied().collect();
+    // What has run over; the last three sound stamps with it, the newest last, and how many there are.
+    let (mut over, mut before, mut sound) = (0.0, [0.0_f64; 3], 0usize);
+    for (i, t) in stamps.iter_mut().flatten().enumerate() {
+        let (now, after) = (raw[i] + over, &raw[i + 1..raw.len().min(i + 4)]);
+        if sound > 0 {
+            let [a, b, last] = before;
+            let usual = if sound < 3 { last } else { a.max(b).min(a.min(b).max(last)) };
+            if (now - usual).abs() > HALF {
+                // The record's step: the smallest one beside here, a second at least.
+                let sound_ones = &before[3 - sound.min(3)..];
+                let step = sound_ones.windows(2).chain(after.windows(2)).map(|w| (w[1] - w[0]).abs()).fold(f64::INFINITY, f64::min).max(1e6);
+                let goes_on = |(k, &u): (usize, &f64)| (0.0..=4.0 * (k + 1) as f64 * step).contains(&(u + over - now));
+                let on = after.iter().enumerate().filter(|&x| goes_on(x)).count();
+                if !after.is_empty() && 2 * on <= after.len() {
+                    *t = now;
+                    continue;
+                }
+                if now < usual {
+                    // Near the start the stamps before may be the damaged ones: a run-over there has a step like the next.
+                    let step = now + WHOLE - last;
+                    if sound >= 3 || after.first().is_none_or(|&next| step >= 0.0 && step <= 4.0 * (next + over - now).max(1.0)) {
+                        over += WHOLE;
+                    } else {
+                        sound = 0;
+                    }
+                }
+            }
         }
-        last = Some(*t);
-        *t += over;
+        *t = raw[i] + over;
+        before = [before[1], before[2], *t];
+        sound += 1;
     }
 }
 

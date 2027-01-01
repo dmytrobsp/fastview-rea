@@ -124,9 +124,9 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
     ch.samples.iter().enumerate().map(one).collect()
 }
 
-/// How a file of `osc` says its times: whether the rate sections do, and the multiplier its stamps are
+/// How a file of `osc` with the data's `kind` says its times: whether the rate sections do, and the multiplier its stamps are
 /// divided by (see [`write_rows`]).
-pub(super) fn time_lines(osc: &Oscillogram) -> (bool, f64) {
+pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
     let (rules, rev, n) = (Rules::of(osc.rev_year), !osc.rev_text.is_empty(), osc.sample_count());
     let by_sections = !rules.time
         || (!osc.rate_segs.is_empty()
@@ -136,7 +136,9 @@ pub(super) fn time_lines(osc: &Oscillogram) -> (bool, f64) {
     let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };
     if rev && rules.time && mult > 0.0 {
         let last = osc.time.iter().fold(0.0f64, |m, &t| m.max(round_fv(t * per_s)));
-        let factor = (last / mult / f64::from(u32::MAX - 1)).ceil();
+        // The largest stamp: of a binary record, and of the 10 characters of an ASCII one.
+        let most = if kind == DataFormat::Ascii { 9_999_999_999.0 } else { f64::from(u32::MAX - 1) };
+        let factor = (last / mult / most).ceil();
         if factor > 1.0 {
             mult *= factor;
         }
@@ -198,7 +200,7 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     // they are written only when they give the record's own times (to 1 µs);
     // otherwise (a merged grid, stamps only) `0` / `0,n` and the time stamps
     // carry the time axis.
-    let (by_sections, mult) = time_lines(osc);
+    let (by_sections, mult) = time_lines(osc, kind);
     if by_sections {
         cfg.push_str(&format!("{}\r\n", osc.rate_segs.len()));
         for (rate, end) in &osc.rate_segs {
@@ -212,8 +214,8 @@ pub(super) fn write_rows(osc: &Oscillogram, names: Encoding, kind: DataFormat) -
     // binary alike, so it reads back as the same time. A file without a
     // revision has no multiplier line: 1; a multiplier of 0 is written as 1
     // (stamps × 0 would put every sample at 0). From 1999 stamps past 32 bits
-    // raise the multiplier by a whole factor, so the last one fits, in ASCII
-    // too. Revision 1991 has no multiplier: its ASCII stamps go out in full,
+    // (binary) or 10 characters (ASCII) raise the multiplier by a whole factor,
+    // so the last one fits. Revision 1991 has no multiplier: its ASCII stamps go out in full,
     // its binary ones as their low 32 bits ([`super::dat::unwrap_stamps`]).
     let per_s = osc.stamp_per_second();
     let stamp = |k: usize| round_fv(round_fv(osc.time.get(k).copied().unwrap_or(0.0) * per_s) / mult);

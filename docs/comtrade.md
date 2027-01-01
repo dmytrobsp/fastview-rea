@@ -130,10 +130,11 @@ stamp × the multiplier. With a line frequency of 0, R is the rate itself, round
 1234).
 
 A 1991 stamp is a whole number, read in full from ASCII data and as a signed 32-bit one from binary data. Where a
-stamp falls by more than 2³¹ from the one before, a 32-bit count (with a sign or without) has run over: 2³² are added
-to it and all that follow. So a record of any length keeps rising times, and a negative first stamp (a start before
-the trigger) stays as it is. In a binary record a pause of 2³¹ units (35 minutes) or more between two samples cannot
-be told this way.
+stamp falls by more than 2³¹ from the one before and the stamps go on from the new low value, a 32-bit count (with a
+sign or without) has run over: 2³² are added to it and all that follow. So a record of any length keeps rising times,
+and a negative first stamp (a start before the trigger) stays as it is. A stamp more than 2³¹ off the ones before, which
+those after it do not go on from, is damaged and moves no other. In a binary record a pause of 2³¹ units (35
+minutes) or more between two samples cannot be told this way.
 
 ## Writing
 
@@ -150,9 +151,11 @@ be told this way.
   out as its value.
 - The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
   `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
-  not divided; a `timemult` of 0 is written as 1). From 1999 a stamp that would pass 32 bits (71 minutes in µs, 4.3 s
-  in ns), in ASCII or binary data, raises `timemult` by a whole factor, so the last one fits; in a record timed by its
-  stamps the times are then rounded to that many units.
+  not divided; a `timemult` of 0 is written as 1). From 1999 `timemult` is raised by a whole factor where the last
+  stamp would not fit: past 32 bits in binary data (71 minutes in µs, 4.3 s in ns), past the standard's 10 characters
+  (9999999999: 2 h 46 min in µs, 10 s in ns) in ASCII data; in a record timed by its stamps the times are then rounded
+  to that many units. An ASCII stamp between the two is exact and valid by the standard, but a reader that keeps stamps
+  in 32 bits may not read it.
 - Revision 1991 has no `timemult` line in a file CASTOR writes. ASCII stamps are written in full, so past 35 minutes
   they pass a signed 32-bit number, past 71 an unsigned one and past 2 h 46 min the standard's 10 characters: CASTOR
   reads them, another reader may not. A binary record has the low 32 bits of each stamp.
@@ -223,8 +226,8 @@ the comma for it in the first line (else the revision would be read as the devic
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
   step), cannot be chosen, with a paste
-  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record (without a whole one, no pause of 35
-  minutes or more), and only a nanosecond record of 2013 has steps under a few microseconds.
+  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record (without a whole one it is off past 35
+  minutes, where other programs would read negative times; a record that came so may be saved so), and only a nanosecond record of 2013 has steps under a few microseconds.
 
 ## `.cff` (2013)
 

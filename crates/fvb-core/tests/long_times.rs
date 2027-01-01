@@ -1,7 +1,7 @@
 //! Long records: the times of the data file's stamps past 31 and 32 bits (#549, #550), and a round trip of whatever is
 //! written.
 
-use fvb_core::comtrade::{self, parse, write, DataFormat, Encoding, FileType, Oscillogram};
+use fvb_core::comtrade::{self, parse, parse_cff, write, CffSections, DataFormat, Encoding, FileType, Oscillogram};
 
 /// A record of one analog and one discrete channel at revision `rev`, its rows given.
 fn record(rev: i32, format: &str, rates: &str, mult: &str, dat: &[u8]) -> Oscillogram {
@@ -65,27 +65,107 @@ fn binary_1991_stamps_past_31_bits_come_back() {
     assert_eq!(back.time, times);
     let stamp = |k: usize| u32::from_le_bytes(dat[k * 12 + 4..k * 12 + 8].try_into().unwrap());
     assert_eq!(stamp(8), (4_800_000_000u64 % (1 << 32)) as u32, "the low 32 bits");
-    assert!(stamped(1991, "BINARY", &times).times_kept());
+    // Another program reads such a stamp with its sign: past 35 minutes the type is not offered.
+    assert!(!stamped(1991, "BINARY", &times).times_kept());
+    assert!(stamped(1991, "BINARY", &[0.0, 1000.0, 2147.0]).times_kept());
     // A pause of more than half of what 32 bits count cannot be told.
     assert!(!stamped(1991, "BINARY", &[0.0, 1.0, 3000.0]).times_kept());
     assert!(stamped(1991, "ASCII", &[0.0, 1.0, 3000.0]).times_kept());
 }
 
 #[test]
-fn ascii_stamps_past_32_bits_raise_timemult() {
+fn ascii_stamps_past_their_10_characters_raise_timemult() {
     for rev in [1999, 2013] {
-        let times: Vec<f64> = (0..11).map(|k| f64::from(k) * 1000.0).collect();
+        let times: Vec<f64> = (0..13).map(|k| f64::from(k) * 1000.0).collect();
         let (back, cfg, dat) = again(&stamped(rev, "ASCII", &times));
-        assert!(cfg.contains("\r\nASCII\r\n3\r\n"), "{rev}: {cfg}");
-        let last: u64 = String::from_utf8(dat).unwrap().lines().last().unwrap().split(',').nth(1).unwrap().trim().parse().unwrap();
-        assert!(last <= u64::from(u32::MAX), "{rev}: {last}");
-        // (In steps of 3 µs.)
-        assert_eq!(back.time_mult, 3.0, "{rev}");
-        assert!(back.time.iter().zip(&times).all(|(a, b)| (a - b).abs() < 1.5e-6), "{rev}: {:?}", back.time);
+        assert!(cfg.contains("\r\nASCII\r\n2\r\n"), "{rev}: {cfg}");
+        let last = String::from_utf8(dat).unwrap().lines().last().unwrap().split(',').nth(1).unwrap().trim().to_string();
+        assert_eq!(last, "6000000000", "{rev}");
+        assert_eq!((back.time_mult, back.time), (2.0, times.clone()), "{rev}");
+        // Up to 9999999999 µs the stamps are written as they are, past 32 bits too.
+        let (back, cfg, dat) = again(&stamped(rev, "ASCII", &[0.0, 0.000001, 9999.999999]));
+        assert!(cfg.contains("\r\nASCII\r\n1\r\n") && String::from_utf8(dat).unwrap().contains("3,9999999999,"), "{rev}: {cfg}");
+        assert_eq!(back.time, [0.0, 0.000001, 9999.999999], "{rev}");
     }
-    // Under 71 minutes nothing changes.
-    let (_, cfg, dat) = again(&stamped(1999, "ASCII", &[0.0, 4294.0]));
-    assert!(cfg.contains("\r\nASCII\r\n1\r\n") && String::from_utf8(dat).unwrap().contains("2,4294000000,"));
+    // Nanoseconds: 5 s is past 32 bits, within 10 characters.
+    let mut rec = stamped(2013, "ASCII", &[0.0, 0.000000001, 5.0]);
+    rec.stamps.start_time = "00:00:00.000000000".into();
+    let (back, cfg, dat) = again(&rec);
+    assert!(cfg.contains("\r\nASCII\r\n1\r\n") && String::from_utf8(dat).unwrap().contains("3,5000000000,"), "{cfg}");
+    assert_eq!(back.time, rec.time);
+}
+
+/// `rec`'s data file with the stamps of these rows replaced, read again.
+fn damaged(rec: &Oscillogram, rows: &[(usize, String)]) -> Vec<f64> {
+    let (cfg, dat) = write(rec, Encoding::Cp1251);
+    let mut lines: Vec<String> = String::from_utf8(dat).unwrap().lines().map(str::to_string).collect();
+    for (k, stamp) in rows {
+        let mut f: Vec<&str> = lines[*k].split(',').collect();
+        f[1] = stamp;
+        lines[*k] = f.join(",");
+    }
+    parse(&comtrade::decode_bytes(&cfg, Encoding::Cp1251), (lines.join("\r\n") + "\r\n").as_bytes()).unwrap().time
+}
+
+#[test]
+fn a_damaged_stamp_is_no_run_over() {
+    let rec = stamped(1991, "ASCII", &(0..8).map(f64::from).collect::<Vec<_>>());
+    for rows in [vec![3], vec![0], vec![1], vec![7], vec![3, 4], vec![0, 1]] {
+        for stamp in ["0", "3000000000", "-3000000000", "99999999999"] {
+            let got = damaged(&rec, &rows.iter().map(|&k| (k, stamp.to_string())).collect::<Vec<_>>());
+            for (k, t) in got.iter().enumerate().filter(|(k, _)| !rows.contains(k)) {
+                assert_eq!(*t, k as f64, "rows {rows:?} = {stamp}: {got:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn damaged_stamps_leave_the_others() {
+    let mut random = Random(0x2545_F491_4F6C_DD1D);
+    for case in 0..3000 {
+        // A short record; a long one of CASTOR's, in full; and one of a 32-bit counter, with a sign or without.
+        let kind = random.below(4);
+        let n = 8 + random.below(60) as usize;
+        let step = if kind == 0 { 1 + random.below(10_000) } else { 100_000_000 + random.below(200_000_000) };
+        let times: Vec<u64> = (0..n as u64).map(|k| k * step).collect();
+        let counted = |us: u64| match kind {
+            2 => (us as u32).to_string(),
+            3 => (us as u32 as i32).to_string(),
+            _ => us.to_string(),
+        };
+        let rec = stamped(1991, "ASCII", &times.iter().map(|&t| t as f64 / 1e6).collect::<Vec<_>>());
+        let mut rows: Vec<(usize, String)> = times.iter().enumerate().map(|(k, &t)| (k, counted(t))).collect();
+        // One or two damaged stamps, side by side or apart.
+        let first = random.below(n as u64) as usize;
+        let second = if random.below(2) == 0 { first + 1 } else { random.below(n as u64) as usize };
+        let bad: Vec<usize> = if random.below(2) == 0 { vec![first] } else { vec![first, second.min(n - 1)] };
+        // (Beside a run-over, a damaged stamp cannot be told from it.)
+        let over = |k: usize| k > 0 && (kind == 2 && times[k] >> 32 != times[k - 1] >> 32 || kind == 3 && (times[k] + (1 << 31)) >> 32 != (times[k - 1] + (1 << 31)) >> 32);
+        if bad.iter().any(|&b| (b.saturating_sub(3)..b + 4).any(|k| k < n && over(k))) {
+            continue;
+        }
+        for &k in &bad {
+            rows[k].1 = (random.below(20_000_000_000) as i64 - 10_000_000_000).to_string();
+        }
+        // (So is a damaged one among the first that is just where a count would run over from.)
+        let like_over = |k: usize| {
+            let v: i64 = rows[k].1.parse().unwrap();
+            k < 3 && (k + 1..n).take(4).any(|j| (0..=8 * step as i64).contains(&(rows[j].1.parse::<i64>().unwrap() + (1 << 32) - v)))
+        };
+        if bad.iter().any(|&k| like_over(k)) {
+            continue;
+        }
+        // Two are told where both are far off (by more than the level before them trails), past the first three rows; one anywhere.
+        let far = |k: usize| (rows[k].1.parse::<i64>().unwrap() - counted(times[k]).parse::<i64>().unwrap()).abs() > (1 << 31) + 3 * step as i64;
+        if bad.len() == 2 && bad[0] != bad[1] && !bad.iter().all(|&k| k >= 3 && far(k)) {
+            continue;
+        }
+        let got = damaged(&rec, &rows);
+        for (k, t) in got.iter().enumerate().filter(|(k, _)| !bad.contains(k)) {
+            assert_eq!(*t, times[k] as f64 / 1e6, "case {case}, kind {kind}, rows {bad:?} = {:?}: {got:?}", bad.iter().map(|&b| &rows[b].1).collect::<Vec<_>>());
+        }
+    }
 }
 
 /// xorshift64: the same records every run.
@@ -132,13 +212,20 @@ fn every_written_record_reads_back_with_its_times() {
                 let (back, ..) = again(&rec);
                 let what = format!("case {case}, {rev} {data:?}, {sections} sections, {n} samples to {}", rec.time[n - 1]);
                 assert_eq!(back.time, rec.written_times(), "{what}");
-                // (1991 has one rate for a binary record, and cannot tell a pause of more than half of its 32 bits.)
-                let paused = rec.time.windows(2).any(|w| w[1] - w[0] > 2147.0);
-                if !(rev == 1991 && data == DataFormat::Int16 && (sections > 0 || paused)) {
+                // (1991 has one rate for a binary record, and without one is not offered past 35 minutes.)
+                let long = rec.time[n - 1] > 2147.48;
+                if !(rev == 1991 && data == DataFormat::Int16 && (sections > 0 || long)) {
                     assert!(rec.times_kept(), "{what}");
                 }
+                // The same record as one file.
+                if rev == 2013 {
+                    let file = comtrade::write_cff(&rec, &CffSections::default(), Encoding::Cp1251).unwrap();
+                    assert_eq!(parse_cff(&file, Encoding::Cp1251).unwrap().0.time, back.time, "{what}: .cff");
+                }
                 // What is read is written again with the same times.
-                if rec.times_kept() {
+                // (A record that came as 1991 BINARY is saved so however long it is.)
+                let paused = rec.time.windows(2).any(|w| w[1] - w[0] > 2147.0);
+                if rec.times_kept() || (rev == 1991 && sections == 0 && !paused) {
                     assert_eq!(again(&back).0.time, back.time, "{what}: a second time");
                 }
             }
