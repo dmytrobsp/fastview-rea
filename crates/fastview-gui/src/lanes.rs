@@ -452,7 +452,7 @@ impl<'a> LanePaint<'a> {
         // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
         // the divider, the borders' colour, is painted again after them ([`Self::paint_ruler_band`]). The zero lines, curves, headers and
         // visors come later, over the border, as before.
-        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
+        let border_y = |li: usize, r: &Row| g::lane_border_y(tops[li] + r.h, lw);
         // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
         // border is left out, so the rule is `lw` thick, not twice that.
         let rule_y = g::px_at(plot_bottom, lw);
@@ -8949,6 +8949,55 @@ ASCII
                 assert!(!px.is_empty() && px.iter().all(|r| [r.min.x, r.min.y, r.max.x, r.max.y].iter().all(|&v| on_grid(v))), "ppp {ppp}: a mark's row off the device grid");
                 let bbox = px.iter().fold(px[0], |a, r| a.union(*r));
                 assert!((bbox.width() * ppp - m).abs() < 1e-3 && (bbox.height() * ppp - m).abs() < 1e-3, "ppp {ppp}: the mark is {} device pixels", bbox.width() * ppp);
+            });
+        }
+    }
+
+    /// #635: off Windows at egui's fractional scale there is one line under the last row, the rule, a pen of whole device
+    /// pixels, at every number of rows, with and without the difference band, the lanes filling the view or not.
+    #[test]
+    fn one_line_under_the_last_row_at_a_fractional_scale() {
+        crate::dpi::set(96);
+        for ppp in [1.25f32, 1.5, 1.75] {
+            crate::dpi::with_device(ppp, || {
+                let mut h = Harness::new();
+                h.ctx.set_pixels_per_point(ppp);
+                h.frame(vec![]);
+                let (analog, digital) = (h.doc().chans.len(), h.doc().osc.digital.len());
+                for rows in 1..=analog + digital {
+                    for band in [false, true] {
+                        let d = h.app.active_doc_mut().unwrap();
+                        d.diff_band = band;
+                        (0..analog).for_each(|i| d.set_lane_visible(ChanKey::Analog(i), i < rows));
+                        (0..digital).for_each(|i| d.set_lane_visible(ChanKey::Digital(i), analog + i < rows));
+                        // Scrolled to the end where the lanes overflow.
+                        d.vscroll = -1.0e6;
+                        h.frame(vec![]);
+                        h.frame(vec![]);
+                        let client = h.app.geo.view_rects.unwrap().1;
+                        let doc = h.doc();
+                        let below = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+                        let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
+                        let vmin = -(content + below - 2.0 - client.height()).max(0.0);
+                        let end = (client.top() + doc.vscroll.clamp(vmin, 0.0) + content + below).min(client.bottom()) - below;
+                        // The device pixel rows the black and the discrete lines cover next to the lanes' end.
+                        let lines = [crate::theme::LANE_BORDER, crate::theme::DISCRETE_LINE].map(eframe::epaint::ColorMode::Solid);
+                        let mut covered = std::collections::BTreeSet::new();
+                        for s in &h.shapes {
+                            if let Shape::LineSegment { points, stroke } = &s.shape {
+                                if lines.contains(&stroke.color) && points[0].y == points[1].y && (points[1].x - points[0].x).abs() > 100.0 && (points[0].y - end).abs() < 4.0 {
+                                    let top = ((points[0].y - stroke.width / 2.0) * ppp).round() as i64;
+                                    let bottom = ((points[0].y + stroke.width / 2.0) * ppp).round() as i64;
+                                    let clip = (s.clip_rect.top() * ppp).round() as i64..(s.clip_rect.bottom() * ppp).round() as i64;
+                                    covered.extend((top..bottom).filter(|y| clip.contains(y)));
+                                }
+                            }
+                        }
+                        let px: Vec<i64> = covered.into_iter().collect();
+                        let pen = ppp.round() as usize;
+                        assert!(px.len() == pen && px.windows(2).all(|w| w[1] == w[0] + 1), "ppp {ppp}, {rows} rows, band {band}: rows {px:?} inked at the lanes' end {}", end * ppp);
+                    }
+                }
             });
         }
     }
