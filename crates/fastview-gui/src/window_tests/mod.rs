@@ -30,6 +30,7 @@ mod tree_focus;
 
 use super::*;
 use crate::app::PaneId;
+use crate::doctabs::*;
 use crate::testkit::{self, demo_app, event, next_input, Harness};
 use eframe::egui::{Pos2, Rect, Vec2};
 

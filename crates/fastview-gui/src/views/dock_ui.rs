@@ -401,14 +401,14 @@ impl App {
                 let in_window_float = self.dock.docks[v.unit].place.floats() && self.outside.drawing.is_none();
                 let fits = natural.iter().sum::<f32>() <= avail || in_window_float;
                 let act_pos = members.iter().position(|&p| p == v.front).unwrap_or(0);
-                let (first, count, uniform) = if fits { (0, members.len(), 0.0) } else { crate::tab_layout(members.len(), act_pos, avail / crate::dpi::k()) };
+                let (first, count, uniform) = if fits { (0, members.len(), 0.0) } else { crate::doctabs::tab_layout(members.len(), act_pos, avail / crate::dpi::k()) };
                 for (k, &p) in members.iter().enumerate().skip(first).take(count) {
                     let on = p == v.front;
                     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
                     let name = pane_name(p);
                     let width = if fits { natural[k] } else { crate::dpi::s(uniform) };
                     if !fits && k > first {
-                        ui.add_space(crate::dpi::s(crate::TAB_GAP));
+                        ui.add_space(crate::dpi::s(crate::doctabs::TAB_GAP));
                     }
                     let fitted = if fits { None } else { Some(fit_pane_name(ui.ctx(), p, font.size, width - pad)) };
                     let g = ui.painter().layout_no_wrap(fitted.as_ref().map_or_else(|| name.clone(), |f| f.text.clone()), fitted.as_ref().map_or(font.clone(), |f| egui::FontId::proportional(f.size)), ink);
@@ -1755,13 +1755,13 @@ pub(crate) fn pane_name(p: PaneId) -> String {
 /// Diagram `p`'s name in `room` points, for a fitted row: shrunk, then cut with «…». A copy's number is kept and the
 /// type's words are cut («Векторна діагр… 2»), so the copies of one type stay apart.
 pub(crate) fn fit_pane_name(ctx: &egui::Context, p: PaneId, size: f32, room: f32) -> crate::i18n::Fitted {
-    let whole = crate::tab_name_fit(ctx, &pane_name(p), size, room, false);
+    let whole = crate::doctabs::tab_name_fit(ctx, &pane_name(p), size, room, false);
     if !whole.cut || p.n == 0 {
         return whole;
     }
     let suffix = format!(" {}", p.n + 1);
     let suffix_w = ctx.fonts(|f| f.layout_no_wrap(suffix.clone(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
-    let mut title = crate::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w, false);
+    let mut title = crate::doctabs::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w, false);
     title.text.push_str(&suffix);
     title.cut = true;
     title
