@@ -1,6 +1,7 @@
 //! The tree view of the dialogs (`win_tree`).
 
-use super::dialog::{dlg_font, outline, tab_stop, under_message, StopKind};
+use crate::outline::Outline;
+use super::dialog::{dlg_font, tab_stop, under_message, StopKind};
 use crate::theme::{ACCENT, BORDER, LINE, MUTED, SUNKEN, TEXT, WINDOW};
 use eframe::egui::{self, Pos2, Rect, Stroke, Vec2};
 
@@ -45,8 +46,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
     let mut ev = TreeEvents::default();
     let focused = tree_focus(ui, r, id, start_focused);
     let p = ui.painter().clone();
-    p.rect_filled(r, 0.0, WINDOW);
-    outline(&p, r, 0.0, BORDER);
+    p.boxed(r, 0.0, WINDOW, Stroke::new(1.0f32, BORDER));
     let inner = r.shrink(1.0);
     // Whether row i has a later sibling (a row of its depth before any
     // shallower one).
@@ -127,8 +127,7 @@ pub fn win_tree(ui: &mut egui::Ui, r: Rect, id: egui::Id, rows: &[TreeRow], line
                     if row.has_children {
                         let b = Rect::from_min_size(Pos2::new(x - 4.0, mid - 4.0), Vec2::splat(9.0));
                         // A flat box with a `muted` sign.
-                        p.rect_filled(b, 2.0, WINDOW);
-                        outline(&p, b, 2.0, MUTED);
+                        p.boxed(b, 2.0, WINDOW, Stroke::new(1.0f32, MUTED));
                         let sign = Stroke::new(1.0f32, MUTED);
                         p.hline(b.left() + 2.0..=b.right() - 2.0, b.center().y, sign);
                         if !row.expanded {

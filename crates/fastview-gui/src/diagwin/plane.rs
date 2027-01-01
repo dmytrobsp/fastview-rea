@@ -3,6 +3,7 @@
 //! input of a plane — its scale, zoom and pans, what it shows — are `diagram_ui`'s and shared with its page and its
 //! copied picture, which have a painter of their own (`plane_page`).
 
+use crate::outline::Outline;
 use super::table::{Col, Row, Table};
 use super::toolbar::{Button, Choice, Item, Kind};
 use super::namelist::{self, NameList};
@@ -358,7 +359,7 @@ fn foot(ui: &egui::Ui, id: egui::Id, parts: ([Rect; 6], Rect), value: Option<&st
         if let Some(text) = [tr_args("dw-cell", &[("value", value.into())]), value.to_string()].into_iter().find(|t| x + font_w(ctx, t, &f) <= room.right()) {
             namelist::frame(p, Rect::from_min_max(whole.min, pos2((x + font_w(ctx, &text, &f) + s(CELL_PAD)).ceil(), whole.bottom())));
             let square = Rect::from_min_size(pos2(room.left(), room.center().y - side / 2.0).round(), Vec2::splat(side));
-            p.rect(square.shrink(0.5), 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
+            p.boxed(square, 0.0, theme::SUNKEN, Stroke::new(1.0f32, theme::OUTLINE));
             p.text(pos2(x, room.center().y), Align2::LEFT_CENTER, text, f, theme::SCALE_TEXT);
         }
     }

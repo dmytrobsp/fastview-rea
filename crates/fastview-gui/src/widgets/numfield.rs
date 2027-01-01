@@ -67,7 +67,7 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
     if !f.enabled {
         p.text(pos2(arrows.left() - s(PAD) * 0.75, r.center().y), Align2::RIGHT_CENTER, f.value.to_string(), mono, fade(theme::TEXT));
         paint_arrows(&p, arrows, [None; 2], [false; 2]);
-        p.set(frame, outline(r, fade(theme::BORDER)));
+        p.set(frame, outline(p.ctx().pixels_per_point(), r, fade(theme::BORDER)));
         crate::tips::button_tip(ui, &hover, f.tip.0, f.tip.1);
         return None;
     }
@@ -135,7 +135,7 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
 
     let bad = if focused { wrong(&text) } else { wrong(&now.to_string()) };
     paint_arrows(&p, arrows, [now < f.max, now > 1].map(Some), hot);
-    p.set(frame, outline(r, if bad { theme::ERROR } else if focused { theme::ACCENT } else { theme::BORDER }));
+    p.set(frame, outline(p.ctx().pixels_per_point(), r, if bad { theme::ERROR } else if focused { theme::ACCENT } else { theme::BORDER }));
     if !focused {
         crate::tips::button_tip(ui, &hover, f.tip.0, f.tip.1);
     }
@@ -146,8 +146,8 @@ pub(crate) fn show(ui: &mut egui::Ui, id: egui::Id, r: Rect, f: &NumberField) ->
     (now != f.value).then_some(now)
 }
 
-fn outline(r: Rect, c: egui::Color32) -> egui::Shape {
-    egui::Shape::Rect(egui::epaint::RectShape::new(r.shrink(0.5), s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, c)))
+fn outline(ppp: f32, r: Rect, c: egui::Color32) -> egui::Shape {
+    crate::outline::shape(ppp, r, s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, c))
 }
 
 /// The line before the arrows and the two of them: whether each can step (none: the field is disabled), and is under the
@@ -299,7 +299,7 @@ mod tests {
         /// The colour of field `k`'s outline.
         fn outline(&mut self, k: usize) -> egui::Color32 {
             self.run(vec![]);
-            self.shapes.iter().find_map(|c| if let egui::Shape::Rect(r) = &c.shape { (r.rect == place(k).shrink(0.5)).then_some(r.stroke.color) } else { None }).expect("the outline")
+            self.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).find(|b| b.0 == place(k)).expect("the outline").2
         }
     }
 

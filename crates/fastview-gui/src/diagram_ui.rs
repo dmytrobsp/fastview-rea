@@ -8,6 +8,7 @@
 //! page (`vector_page`, `plane_page`, `frequency_page`: the printed page and the copied picture, no input). They share
 //! a painter while they look alike; a window that gets a look of its own leaves the shared painter to the page.
 
+use crate::outline::Outline;
 use crate::app::{App, ChanKey, Doc, Pane, PaneId};
 use crate::diaginst::{Shown, VisorChoice};
 use crate::i18n::{tr, tr_args};
@@ -2216,8 +2217,7 @@ impl App {
             let lr = r(18, 90, 354, 222);
             let inner = lr.shrink(1.0);
             let p = ui.painter().clone();
-            p.rect_filled(lr, 0.0, crate::theme::WINDOW);
-            crate::dialogs::frame_outline(&p, lr);
+            p.boxed(lr, 0.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::BORDER));
             // At > 100 % the header and rows from the font's height (25 /
             // 17 px at 100 %), the columns at the base units.
             let by = crate::dpi::base_units().1 as f32;
@@ -2782,7 +2782,7 @@ impl VectorPaint<'_> {
 
     fn swatch(&self, r: Rect, color: Color32) {
         self.p.rect_filled(r, 0.0, color);
-        self.p.px_rect_stroke(r, 0.0, dev_pen(self.s, Color32::BLACK));
+        self.p.px_rect_stroke(r, dev_pen(self.s, Color32::BLACK));
     }
 
     /// The legend: one centred row (from x = m when it does not fit).
@@ -3040,7 +3040,7 @@ impl FreqPaint<'_> {
             let x0 = tl.swatch_x(g, c, self.width(&name));
             let sw = Rect::from_min_max(self.pt(x0, yb + g.dev(3)), self.pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             p.rect_filled(sw, 0.0, ch.color);
-            p.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
+            p.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), Stroke::new(dline(1.0), Color32::BLACK));
             p.text(self.pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), FREQ_INK);
             if tl.rows > 1 {
                 continue;
@@ -3105,7 +3105,7 @@ impl FreqPaint<'_> {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         self.p.add(egui::Shape::mesh(mesh));
-        self.p.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
+        self.p.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), Stroke::new(dline(1.0), color));
     }
 
     /// A bar's value above it, centred in its slot (from `sl`), or turned along the bar (from `bl`) when the slot is
@@ -3214,7 +3214,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) -> Rect 
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));
-    painter.px_rect_stroke(rect, 0.0, pen);
+    painter.px_rect_stroke(rect, pen);
     painter.px_vline(x0 + l, top..=top + 2.0 * h, pen);
     painter.px_hline(rect.x_range(), top + h, pen);
     for (row, (label, value)) in [(tr("diag-header-umax"), ut), (tr("diag-header-imax"), it)].into_iter().enumerate() {
@@ -4959,6 +4959,9 @@ mod tests {
     /// pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins). In 0.12.0
     /// (#622) the frequency pages, the first: the record is read at its first sample, before a whole period, where there is
     /// no fundamental, and the percentages are «—» instead of 0; with 0 in their place the pages had the old hashes.
+    /// Also in 0.12.0 (#668) the pages of both tables printed to 300 dpi and the 600 dpi ones, with rows of text cut
+    /// by a cell's edge: the test raster rounds the clip as the screen does, so a pixel the clip covers less than half
+    /// is no longer painted. With the old rounding the pages had the old hashes; the printed page is drawn as vectors.
     fn check_part(rich: bool, part: Part) {
         assert_eq!(page_hashes(rich, Some(part)), part_rows(rich, part));
     }
@@ -5003,30 +5006,30 @@ mod tests {
     }
 
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
-    (96, 96, false, 1, 15474969261920824503),
-    (96, 96, false, 2, 3422094879517752064),
-    (96, 96, false, 3, 13512807416014875298),
-    (96, 96, false, 4, 14160892643171291953),
-    (96, 192, false, 1, 15807813686775862560),
-    (96, 192, false, 2, 14703064189859268549),
-    (96, 192, false, 3, 11178490647370052034),
-    (96, 192, false, 4, 1977017589514496226),
-    (96, 300, false, 1, 3439454938971120103),
-    (96, 300, false, 2, 3259681560426736126),
-    (96, 300, false, 3, 16405474996926587483),
-    (96, 300, false, 4, 9270370342290499635),
+    (96, 96, false, 1, 4170196633025883959),
+    (96, 96, false, 2, 8411485763495626880),
+    (96, 96, false, 3, 12729271127404002594),
+    (96, 96, false, 4, 752972253280814513),
+    (96, 192, false, 1, 6830751825697742460),
+    (96, 192, false, 2, 11146439965177284465),
+    (96, 192, false, 3, 17919003284625680934),
+    (96, 192, false, 4, 16910753909033086134),
+    (96, 300, false, 1, 7087530220437878483),
+    (96, 300, false, 2, 14670757442338915386),
+    (96, 300, false, 3, 6614197874697996271),
+    (96, 300, false, 4, 13120621678404239135),
     (96, 400, false, 1, 1467519961799483319),
     (96, 400, false, 2, 4294652543260630893),
     (96, 400, false, 3, 4131672681872197395),
     (96, 400, false, 4, 5657440919747850154),
-    (96, 600, false, 1, 6452466989277311),
-    (96, 600, false, 2, 14996351523674776401),
-    (96, 600, false, 3, 15181586421665311498),
-    (96, 600, false, 4, 16334221566575265544),
-    (158, 300, false, 1, 3439454938971120103),
-    (158, 300, false, 2, 3259681560426736126),
-    (158, 300, false, 3, 16405474996926587483),
-    (158, 300, false, 4, 9270370342290499635),
+    (96, 600, false, 1, 13704944026855544802),
+    (96, 600, false, 2, 11640690045383692980),
+    (96, 600, false, 3, 13425861964007179447),
+    (96, 600, false, 4, 17213995189042035113),
+    (158, 300, false, 1, 7087530220437878483),
+    (158, 300, false, 2, 14670757442338915386),
+    (158, 300, false, 3, 6614197874697996271),
+    (158, 300, false, 4, 13120621678404239135),
     (158, 400, false, 1, 1467519961799483319),
     (158, 400, false, 2, 4294652543260630893),
     (158, 400, false, 3, 4131672681872197395),
@@ -5034,46 +5037,46 @@ mod tests {
     ];
 
     const GOLDEN_PAGES: &[(u32, u32, bool, usize, u64)] = &[
-    (96, 110, true, 1, 6249004196838408498),
-    (96, 110, true, 2, 11535502309521546083),
-    (96, 110, true, 3, 2344993185966038107),
-    (96, 110, true, 4, 6451927070580494519),
-    (96, 150, false, 1, 2090805391101425069),
-    (96, 150, false, 2, 17357797001796820817),
-    (96, 150, false, 3, 11422824316039974631),
-    (96, 150, false, 4, 10530798699212939263),
-    (96, 300, false, 1, 6027757247220426794),
-    (96, 300, false, 2, 13603460489670233203),
-    (96, 300, false, 3, 2609020823713417124),
-    (96, 300, false, 4, 13120135967502545371),
-    (120, 110, true, 1, 6249004196838408498),
-    (120, 110, true, 2, 11535502309521546083),
-    (120, 110, true, 3, 2344993185966038107),
-    (120, 110, true, 4, 6451927070580494519),
-    (120, 150, false, 1, 2090805391101425069),
-    (120, 150, false, 2, 17357797001796820817),
-    (120, 150, false, 3, 11422824316039974631),
-    (120, 150, false, 4, 10530798699212939263),
-    (120, 300, false, 1, 6027757247220426794),
-    (120, 300, false, 2, 13603460489670233203),
-    (120, 300, false, 3, 2609020823713417124),
-    (120, 300, false, 4, 13120135967502545371),
-    (158, 110, true, 1, 6249004196838408498),
-    (158, 110, true, 2, 11535502309521546083),
-    (158, 110, true, 3, 2344993185966038107),
-    (158, 110, true, 4, 6451927070580494519),
-    (158, 150, false, 1, 2090805391101425069),
-    (158, 150, false, 2, 17357797001796820817),
-    (158, 150, false, 3, 11422824316039974631),
-    (158, 150, false, 4, 10530798699212939263),
-    (192, 110, true, 1, 6249004196838408498),
-    (192, 110, true, 2, 11535502309521546083),
-    (192, 110, true, 3, 2344993185966038107),
-    (192, 110, true, 4, 6451927070580494519),
-    (192, 150, false, 1, 2090805391101425069),
-    (192, 150, false, 2, 17357797001796820817),
-    (192, 150, false, 3, 11422824316039974631),
-    (192, 150, false, 4, 10530798699212939263),
+    (96, 110, true, 1, 7405612149284124298),
+    (96, 110, true, 2, 15616853922214538939),
+    (96, 110, true, 3, 14269575139926921651),
+    (96, 110, true, 4, 15224023509208653743),
+    (96, 150, false, 1, 11728582014382862296),
+    (96, 150, false, 2, 6274091183571048992),
+    (96, 150, false, 3, 9776826708888774206),
+    (96, 150, false, 4, 11606740708960652394),
+    (96, 300, false, 1, 2674530673628806838),
+    (96, 300, false, 2, 6670343344491869383),
+    (96, 300, false, 3, 8050807189283053840),
+    (96, 300, false, 4, 17046261137825493183),
+    (120, 110, true, 1, 7405612149284124298),
+    (120, 110, true, 2, 15616853922214538939),
+    (120, 110, true, 3, 14269575139926921651),
+    (120, 110, true, 4, 15224023509208653743),
+    (120, 150, false, 1, 11728582014382862296),
+    (120, 150, false, 2, 6274091183571048992),
+    (120, 150, false, 3, 9776826708888774206),
+    (120, 150, false, 4, 11606740708960652394),
+    (120, 300, false, 1, 2674530673628806838),
+    (120, 300, false, 2, 6670343344491869383),
+    (120, 300, false, 3, 8050807189283053840),
+    (120, 300, false, 4, 17046261137825493183),
+    (158, 110, true, 1, 7405612149284124298),
+    (158, 110, true, 2, 15616853922214538939),
+    (158, 110, true, 3, 14269575139926921651),
+    (158, 110, true, 4, 15224023509208653743),
+    (158, 150, false, 1, 11728582014382862296),
+    (158, 150, false, 2, 6274091183571048992),
+    (158, 150, false, 3, 9776826708888774206),
+    (158, 150, false, 4, 11606740708960652394),
+    (192, 110, true, 1, 7405612149284124298),
+    (192, 110, true, 2, 15616853922214538939),
+    (192, 110, true, 3, 14269575139926921651),
+    (192, 110, true, 4, 15224023509208653743),
+    (192, 150, false, 1, 11728582014382862296),
+    (192, 150, false, 2, 6274091183571048992),
+    (192, 150, false, 3, 9776826708888774206),
+    (192, 150, false, 4, 11606740708960652394),
     ];
 
     /// A region whose rings are all degenerate has no fill to send: no empty polygon on the page.

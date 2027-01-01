@@ -5,6 +5,7 @@
 //! time. A list that stays open ([`List::stay`]) closes on a press outside it, Esc or its own button; the others on a
 //! choice too. A press on its own button is not a press outside: the button's click closes it (`App::bar_act`).
 
+use crate::outline::Outline;
 use super::Sample;
 use crate::dpi::{font, s};
 use crate::oscgeom::PixelLines;
@@ -159,7 +160,7 @@ pub(crate) fn show<C: Clone>(ctx: &egui::Context, base: &str, menu: &mut PopMenu
     egui::Area::new(popmenu::area_id(base, menu.serial)).kind(egui::UiKind::Menu).order(egui::Order::Foreground).fixed_pos(at).constrain(false).show(ctx, |ui| {
         let (r, _) = ui.allocate_exact_size(rect.size(), Sense::hover());
         let p = ui.painter().clone();
-        p.rect(r.shrink(0.5), s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, theme::LINE));
+        p.boxed(r, s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, theme::LINE));
         let id = ui.id();
         let scrolls = last > 0;
         let right = if scrolls { r.right() - s(6.0) - slim_w() } else { r.right() - s(3.0) };
@@ -216,7 +217,7 @@ fn mark(p: &egui::Painter, c: Pos2, m: Mark) {
         Mark::Check(on) => {
             let half = (s(13.0) / 2.0).round();
             let r = Rect::from_center_size(c, Vec2::splat(2.0 * half));
-            p.rect(r.shrink(0.5), s(3.0), if on { theme::CHECKED } else { theme::WINDOW }, pen(on, theme::LINE));
+            p.boxed(r, s(3.0), if on { theme::CHECKED } else { theme::WINDOW }, pen(on, theme::LINE));
             if on {
                 let k = crate::dpi::k();
                 p.add(egui::Shape::line(vec![c + vec2(-3.4, 0.0) * k, c + vec2(-0.8, 2.6) * k, c + vec2(3.6, -2.8) * k], Stroke::new(1.6 * k, theme::ACCENT)));

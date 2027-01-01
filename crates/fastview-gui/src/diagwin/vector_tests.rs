@@ -362,7 +362,7 @@ fn the_visor_button_names_what_is_read() {
 fn frames(r: &mut Rig) -> Vec<Rect> {
     r.idle(1);
     let d = r.app.geo.pane_canvas[0].1;
-    r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.fill == theme::WINDOW && q.stroke.color == theme::BORDER && d.contains_rect(q.rect)).then_some(q.rect) } else { None }).collect()
+    r.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|&(q, fill, line)| fill == theme::WINDOW && line == theme::BORDER && d.contains_rect(q)).map(|b| b.0).collect()
 }
 
 /// The rows of the scales' frame, each with its texts from the left and their places.

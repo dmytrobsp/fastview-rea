@@ -6110,10 +6110,9 @@ mod menu_tests {
         let faces = |h: &Harness| -> Vec<(Color32, Color32)> {
             h.shapes
                 .iter()
-                .filter_map(|c| match &c.shape {
-                    Shape::Rect(r) if (r.rect.size().x - 23.0).abs() < 0.01 && (r.rect.size().y - 23.0).abs() < 0.01 => Some((r.fill, r.stroke.color)),
-                    _ => None,
-                })
+                .filter_map(|c| crate::outline::read(&c.shape))
+                .filter(|(r, ..)| (r.size().x - 24.0).abs() < 0.01 && (r.size().y - 24.0).abs() < 0.01)
+                .map(|(_, fill, line)| (fill, line))
                 .collect()
         };
         assert!(faces(&h).is_empty(), "no marker, no box");
@@ -7638,7 +7637,7 @@ ASCII
         assert!(before("•", &tr("cmenu-on-vector")), "SetRadio: a bullet");
         assert_eq!(texts.iter().filter(|t| *t == "✓").count(), 0, "items with an image show it, not a tick");
         // The menu's own boxes (the header's selected fill and checked toggle face lie inside the lane panel's clip).
-        let boxes = h.shapes.iter().filter(|c| c.clip_rect.min == Pos2::ZERO && matches!(&c.shape, Shape::Rect(r) if r.fill == crate::theme::CHECKED)).count();
+        let boxes = h.shapes.iter().filter(|c| c.clip_rect.min == Pos2::ZERO && crate::outline::read(&c.shape).is_some_and(|b| b.1 == crate::theme::CHECKED)).count();
         assert_eq!(boxes, 3, "Invert, Instantaneous values and the vector flag");
     }
 

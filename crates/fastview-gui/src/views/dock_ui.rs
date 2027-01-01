@@ -2,6 +2,7 @@
 //! auto-hide strips and the groups slid out of them, the groups floating inside the main window, the drag of a group
 //! with its markers, and the drop of channels on a diagram. (A group floating outside the main window: `outside`.)
 
+use crate::outline::Outline;
 use super::outside;
 use crate::app::{App, ChanKey, Command, Pane, PaneId};
 use crate::i18n::tr;
@@ -381,7 +382,7 @@ impl App {
         let strip_h = crate::dpi::measured(24.0, 30.0, 34.0);
         let strip = egui::TopBottomPanel::bottom(egui::Id::new(("pane_tabs", v.unit))).show_separator_line(false).exact_height(strip_h).frame(egui::Frame::none().fill(brush)).show_inside(ui, |ui| {
             let band = ui.max_rect();
-            ui.painter().hline(band.x_range(), band.top() + 0.5, egui::Stroke::new(1.0f32, crate::theme::LINE));
+            ui.painter().px_hline(band.x_range(), band.top() + 0.5, egui::Stroke::new(1.0f32, crate::theme::LINE));
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
             ui.add_space(1.0);
             ui.horizontal(|ui| {
@@ -422,9 +423,9 @@ impl App {
                     }
                     let pnt = ui.painter();
                     if on {
-                        pnt.rect(rect.shrink2(egui::vec2(0.0, 0.5)), crate::theme::RADIUS, crate::theme::CHECKED, egui::Stroke::new(1.0f32, crate::theme::ACCENT));
+                        pnt.boxed(rect, crate::theme::RADIUS, crate::theme::CHECKED, egui::Stroke::new(1.0f32, crate::theme::ACCENT));
                     } else if r.hovered() {
-                        pnt.rect_filled(rect.shrink2(egui::vec2(0.0, 0.5)), crate::theme::RADIUS, crate::theme::SUNKEN);
+                        pnt.rect_filled(rect, crate::theme::RADIUS, crate::theme::SUNKEN);
                     }
                     pnt.galley(egui::pos2(rect.left() + crate::dpi::s(6.0), rect.center().y - g.size().y / 2.0), g, ink);
                     // A cut name: the full one is the tooltip.
@@ -1840,7 +1841,7 @@ fn dock_marker(p: &egui::Painter, r: egui::Rect, d: crate::docking::Drop, on: bo
     use crate::theme::{ACCENT, BORDER, CHECKED, WINDOW};
     use egui::pos2;
     let s = crate::dpi::s;
-    let r = r.shrink(s(2.0));
+    let r = p.round_rect_to_pixels(r.shrink(s(2.0)));
     p.rect_filled(r, crate::theme::RADIUS, if on { CHECKED } else { WINDOW });
     p.rect_stroke(r, crate::theme::RADIUS, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     let ink = ACCENT;
@@ -1974,11 +1975,11 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
         let pin = button(ui, c, "pin");
         let pt = ui.painter();
         if auto_hide {
-            pt.px_rect_stroke(egui::Rect::from_min_max(c + egui::vec2(-s(1.0), -s(2.0)), c + egui::vec2(s(3.0), s(2.0))), 0.0, st);
+            pt.px_rect_stroke(egui::Rect::from_min_max(c + egui::vec2(-s(1.0), -s(2.0)), c + egui::vec2(s(3.0), s(2.0))), st);
             pt.px_vline(c.x - s(1.0), (c.y - s(3.0))..=(c.y + s(3.0)), st);
             pt.px_hline((c.x - s(4.0))..=(c.x - s(1.0)), c.y, st);
         } else {
-            pt.px_rect_stroke(egui::Rect::from_min_max(c + egui::vec2(-s(2.0), -s(4.0)), c + egui::vec2(s(2.0), s(1.0))), 0.0, st);
+            pt.px_rect_stroke(egui::Rect::from_min_max(c + egui::vec2(-s(2.0), -s(4.0)), c + egui::vec2(s(2.0), s(1.0))), st);
             pt.px_hline((c.x - s(3.0))..=(c.x + s(3.0)), c.y + s(1.0), st);
             pt.px_vline(c.x, (c.y + s(1.0))..=(c.y + s(4.0)), st);
         }
@@ -1996,6 +1997,8 @@ fn strip_button(p: &egui::Painter, rect: egui::Rect, title: &crate::i18n::Fitted
     use crate::theme::{ACCENT, BORDER, CHECKED, SUNKEN, TEXT};
     let galley = p.layout_no_wrap(title.text.clone(), egui::FontId::proportional(title.size), TEXT);
     let on = front || hot;
+    // (Buttons that share an edge take lengths between pixels: each goes to whole ones, its neighbour's edge with it.)
+    let rect = p.round_rect_to_pixels(rect);
     p.rect_filled(rect, 0.0, if on { CHECKED } else { SUNKEN });
     p.rect_stroke(rect, 0.0, egui::Stroke::new(1.0f32, if on { ACCENT } else { BORDER }));
     let text = p.with_clip_rect(rect);

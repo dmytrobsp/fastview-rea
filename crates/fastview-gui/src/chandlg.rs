@@ -2,6 +2,7 @@
 //! каналів», `ChannelsDlg`) and `Command::Coefficients` («Коефіцієнти
 //! трансформації», `CoefDlg`).
 
+use crate::outline::Outline;
 use crate::app::{App, ChanKey, Doc, NamePart};
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, Pos2, Rect, Sense, Stroke, Vec2};
@@ -977,8 +978,7 @@ pub fn mark_rect(r: Rect) -> Rect {
 fn color_mark(p: &egui::Painter, r: Rect, col: Color32) -> Rect {
     let b = mark_rect(r);
     let k = b.width() / 13.0;
-    p.rect_filled(b, 3.0 * k, col);
-    p.rect_stroke(b.shrink(0.5), 3.0 * k, Stroke::new(1.0f32, crate::theme::LINE));
+    p.boxed(b, 3.0 * k, col, Stroke::new(1.0f32, crate::theme::LINE));
     b
 }
 
@@ -1019,8 +1019,7 @@ fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) -> R
         Some(true) => (crate::theme::ACCENT, crate::theme::ACCENT),
         Some(false) => (crate::theme::WINDOW, crate::theme::LINE),
     };
-    p.rect_filled(b, 3.0 * k, fill);
-    p.rect_stroke(b.shrink(0.5), 3.0 * k, Stroke::new(1.0f32, frame));
+    p.boxed(b, 3.0 * k, fill, Stroke::new(1.0f32, frame));
     if v == Some(true) {
         let o = b.min;
         p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5) * k, o + Vec2::new(5.5, 9.0) * k, o + Vec2::new(10.0, 4.0) * k], Stroke::new(1.5f32 * k, Color32::WHITE)));
@@ -1063,8 +1062,7 @@ fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> (bool, egui::Id) {
     };
     let radius = crate::dpi::s(crate::theme::RADIUS);
     let p = ui.painter();
-    p.rect_filled(r, radius, fill);
-    p.rect_stroke(r.shrink(0.5), radius, Stroke::new(1.0f32, edge));
+    p.boxed(r, radius, fill, Stroke::new(1.0f32, edge));
     let (icon_w, pad, gap) = toggle_metrics();
     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
     // «Aa»: a capital and a small letter in the bold face, their baselines together.
@@ -1185,8 +1183,7 @@ impl App {
                 st.toggle_id = Some(id);
                 // The formatting columns' width: the window's change when they are shown or hidden.
                 fmt_w = col_x(COLS) - col_x(FORMAT_COLS);
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
+                ui.painter().boxed(list, 0.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::BORDER));
                 let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
                 let ink = crate::theme::TEXT;
                 for c in 0..ncols {
@@ -1494,8 +1491,7 @@ impl App {
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 255), Sense::hover());
                 let list = crate::dialogs::dp(client, 11.0, 11.0, 491.0, 359.0);
                 let inner = list.shrink(1.0);
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
+                ui.painter().boxed(list, 0.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::BORDER));
                 let by = crate::dpi::base_units().1 as f32;
                 let (row_h, hdr_h) = (by + 6.0, by + 12.0);
                 let cols = [(0.0, dx(155.0)), (dx(155.0), dx(308.0) - dx(155.0)), (dx(308.0), dx(461.0) - dx(308.0))];
@@ -2312,7 +2308,7 @@ mod ui_tests {
         // The cell shows the new colour.
         h.frame(vec![]);
         let swatch = h.app.dlg.channels.as_ref().unwrap().marks.iter().map(|m| m.1).find(|b| b.contains(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL))).expect("Ub's swatch");
-        assert!(h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Rect(r) if r.rect == swatch && r.fill == new)), "the swatch in the new colour");
+        assert!(fills_at(&h, swatch).contains(&new), "the swatch in the new colour");
         // The same colour again: no step.
         h.click(ch_cell(h.ch_origin(), Some(ub), CURVE_COLOR_COL));
         assert_eq!(h.app.slots.color_dialog, Some(new));
@@ -2346,10 +2342,7 @@ mod ui_tests {
 
     /// The fills of the shapes drawn exactly over `r`.
     fn fills_at(h: &Harness, r: Rect) -> Vec<Color32> {
-        h.shapes.iter().filter_map(|c| match &c.shape {
-            egui::Shape::Rect(s) if s.rect == r => Some(s.fill),
-            _ => None,
-        }).filter(|f| *f != Color32::TRANSPARENT).collect()
+        h.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| b.0 == r && b.1 != Color32::TRANSPARENT).map(|b| b.1).collect()
     }
 
     /// #469: the «Форматування» toggle on the strip above the headers shows (pressed: `checked`) or hides (not

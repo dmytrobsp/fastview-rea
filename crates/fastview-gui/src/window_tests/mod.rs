@@ -5,6 +5,7 @@
 mod arrow_keys;
 mod auto_hide;
 mod channel_drops;
+mod crisp_outlines;
 mod dialog_boxes;
 mod docked;
 mod dumps;

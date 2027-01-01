@@ -6,6 +6,7 @@
 //! The grid's state (the selected row, the focus, the open groups, the scroll, the edits under way) is egui's temporary
 //! data under the grid's `key`: a pane that keeps its key keeps its grid.
 
+use crate::outline::Outline;
 use super::face::{button_face, chevron, FaceState};
 use super::slimbar::{slim_bar, slim_w, wheel_first};
 use super::text::{bold_id, cut_in, font_w, label, Piece};
@@ -203,7 +204,7 @@ impl PropertyGrid {
         let (p, pal) = (ui.painter(), theme::palette());
         button_face(p, r, &pal, state, false);
         if self.selected == key && self.focused && !open {
-            p.rect_stroke(r.shrink(0.5), theme::RADIUS, Stroke::new(1.0f32, theme::ACCENT));
+            p.outline(r, theme::RADIUS, Stroke::new(1.0f32, theme::ACCENT));
         }
         let shown = choice.text.clone().or_else(|| choice.names.get(choice.current).cloned()).unwrap_or_default();
         let at = pos2(r.left() + s(10.0), r.center().y);
@@ -343,7 +344,7 @@ impl PropertyGrid {
         // The same row of another set or of another owner is another edit.
         let edit = key.with(("edit", self.owner, set));
         let on = ui.memory(|m| m.has_focus(edit));
-        ui.painter().rect(field.shrink(0.5), s(4.0), if on { theme::WINDOW } else { theme::SUNKEN }, Stroke::new(1.0f32, if on { theme::ACCENT } else { theme::BORDER }));
+        ui.painter().boxed(field, s(4.0), if on { theme::WINDOW } else { theme::SUNKEN }, Stroke::new(1.0f32, if on { theme::ACCENT } else { theme::BORDER }));
         // The edit fills its field, on a child that leaves the row's allocation alone.
         let font = FontId::monospace(self.look.value);
         let top = ((field.height() - ui.fonts(|f| f.row_height(&font))) / 2.0).max(0.0);
@@ -547,7 +548,7 @@ fn tip(ui: &egui::Ui, resp: &egui::Response, text: &str) {
 fn check_box(p: &egui::Painter, c: egui::Pos2, check: &GroupCheck) {
     let half = (s(13.0) / 2.0).round();
     let r = Rect::from_center_size(c.round(), Vec2::splat(2.0 * half));
-    p.rect(r.shrink(0.5), s(3.0), if check.on { check.fill } else { theme::WINDOW }, Stroke::new(crate::dpi::line(1.2), check.frame));
+    p.boxed(r, s(3.0), if check.on { check.fill } else { theme::WINDOW }, Stroke::new(crate::dpi::line(1.2), check.frame));
     if check.on {
         let (c, k) = (r.center(), crate::dpi::k());
         p.add(egui::Shape::line(vec![c + vec2(-3.4, 0.0) * k, c + vec2(-0.8, 2.6) * k, c + vec2(3.6, -2.8) * k], Stroke::new(1.6 * k, check.frame)));
