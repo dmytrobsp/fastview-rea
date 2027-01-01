@@ -548,7 +548,15 @@ impl Doc {
     /// Remember the channels' file names (after the names were decoded).
     pub fn init_set_keys(&mut self) {
         self.set.keys.clear();
-        let keys: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        let n = self.osc.analog.len() + self.osc.digital.len();
+        let raw = |i: usize| self.name_raw.get(2 + i).filter(|r| !r.alias && self.name_raw.len() == 2 + n);
+        // A name with a byte 0xA0 at an end has it in its key in any page, whether it shows or not.
+        let keys: Vec<String> = (0..n)
+            .map(|i| match raw(i).filter(|r| crate::recdlg::guessed(&r.bytes).len() < r.bytes.len()) {
+                Some(r) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
+                None => self.file_key(i),
+            })
+            .collect();
         self.set.keys = keys;
         self.ensure_name_raw();
     }
@@ -1078,6 +1086,9 @@ fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) 
     }
 }
 
+/// The sections of the settings that are no channel's.
+const RESERVED: [&str; 8] = ["CalculatedChannels", "Circle Chart", "Comments", "Diff Chart", "Frequency Chart", "Oscillogram", "Vector Chart", "View"];
+
 /// Renames what names a channel in `t` for the names (old, new) of `names` and the section keys `keys` (old, new, -):
 /// these attributes and no other, so that a text a person typed or a value stays.
 fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &[(String, String)]) {
@@ -1172,55 +1183,38 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
-    /// A `.set` written before the names of a record in 866 kept an «а» at their ends (#652) names such a channel
-    /// without it: what it says of that name goes to the channel.
-    fn find_cut_names(&mut self) {
+    /// A channel's section is found under its key with or without the byte 0xA0 at an end (#652): a `.set` written
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either. Such a section
+    /// moves to the channel's key, and what else names the channel there follows. Never another channel's section.
+    fn adopt_sections(&mut self) {
         let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        // Sections of channels that are no channels of the file: formulas' and copies'.
+        let calculated = self.set.tree.section("CalculatedChannels").map(recset::read_calculated).unwrap_or_default();
+        let copied = self.set.tree.section("View").and_then(|v| v.child(copies::COPIES));
+        let taken: Vec<String> = file.iter().cloned().chain(calculated.into_iter().map(|c| c.0)).chain(copied.into_iter().flat_map(|c| c.children.values().map(|n| n.get_str("Name", "")))).collect();
+        let bare = |k: &str| k.trim().to_string();
         let mut keys: Vec<(String, String, bool)> = Vec::new();
         let mut names: Vec<(String, String)> = Vec::new();
         for (i, key) in file.iter().enumerate() {
-            // (The letter is U+00A0 in a key, which is 1251 text.)
-            let cut = key.trim().to_string();
-            let claimed = file.contains(&cut) || keys.iter().any(|k| k.0 == cut);
-            if cut == *key || claimed || self.set.tree.section(key).is_some() || self.set.tree.section(&cut).is_none() {
+            if self.set.tree.section(key).is_some() || file.iter().filter(|k| bare(k) == bare(key)).count() > 1 {
                 continue;
             }
+            let mut found = self.set.tree.sections.keys().filter(|s| bare(s) == bare(key) && !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str()));
+            let (Some(old), None) = (found.next().cloned(), found.next()) else { continue };
+            // (The name the settings call it by, and the one it shows now.)
             if let Some(raw) = self.name_raw.get(2 + i) {
-                let blank = |b: &u8| b.is_ascii_whitespace() || *b == 0xA0;
-                let from = raw.bytes.iter().position(|b| !blank(b)).unwrap_or(0);
-                let to = raw.bytes.iter().rposition(|b| !blank(b)).map_or(0, |p| p + 1);
-                let was = crate::recdlg::decode_name(&raw.bytes[from..to.max(from)], self.read_enc, self.codepage);
-                names.push((was, raw.seen.clone()));
+                let was = crate::recdlg::decode_name(&comtrade::encode_text(&old, Encoding::Cp1251), self.read_enc, self.codepage);
+                if was != raw.seen {
+                    names.push((was, raw.seen.clone()));
+                }
             }
-            keys.push((cut, key.clone(), false));
+            keys.push((old, key.clone(), false));
         }
         if keys.is_empty() {
             return;
         }
         new_record::rekey(&mut self.set.tree, &keys);
         rename_channels_in(&mut self.set.tree, &keys, &names);
-    }
-
-    /// A record whose page is 1251, as the guess and the settings have settled it, has the byte 0xA0 at a name's end as a
-    /// blank (#652): it goes from the names, their bytes and their settings keys, before anything reads them.
-    fn trim_blank_names(&mut self) {
-        if self.codepage != Encoding::Cp1251 || !matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) {
-            return;
-        }
-        let names = [&mut self.osc.station, &mut self.osc.device].into_iter().chain(self.osc.analog.iter_mut().map(|c| &mut c.id)).chain(self.osc.digital.iter_mut().map(|c| &mut c.id));
-        for (p, name) in names.enumerate() {
-            let cut = name.trim();
-            if cut.len() == name.len() {
-                continue;
-            }
-            *name = cut.to_string();
-            if let Some(raw) = self.name_raw.get_mut(p) {
-                (raw.bytes, raw.seen) = (comtrade::encode_text(name, Encoding::Cp1251), name.clone());
-            }
-            if let Some(key) = p.checked_sub(2).and_then(|i| self.set.keys.get_mut(i)) {
-                *key = key.trim().to_string();
-            }
-        }
     }
 
     /// The first half of the read of the settings tree into the document: everything up to the
@@ -1278,11 +1272,7 @@ impl Doc {
                 d.cp_raw = None;
             }
         }
-        // (A load of settings later finds the names settled.)
-        if !from_command {
-            d.trim_blank_names();
-        }
-        d.find_cut_names();
+        d.adopt_sections();
         let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         swept.extend(d.read_copies());

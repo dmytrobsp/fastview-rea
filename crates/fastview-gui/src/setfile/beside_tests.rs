@@ -387,9 +387,9 @@ fn a_1251_record_reads_its_padded_names_as_before() {
 #[test]
 fn a_run_of_blanks_is_no_letters() {
     let dir = tempfile::tempdir().unwrap();
-    let app = again(&record_of(dir.path(), ["Фаз\u{a0}\u{a0}", "\u{a0}\u{a0}\u{a0}U", "I \u{a0}\u{a0}", "Д"], Encoding::Cp1251));
+    let app = again(&record_of(dir.path(), ["St\u{a0}\u{a0}", "\u{a0}\u{a0}\u{a0}U", "I \u{a0}\u{a0}", "D"], Encoding::Cp1251));
     let names = names_of(&app);
-    assert_eq!([&names[0], &names[2], &names[3]], ["Фаз", "U", "I"]);
+    assert_eq!([&names[0], &names[2], &names[3], &names[5]], ["St", "U", "I", "D"]);
 }
 
 /// A `.hdr` with nothing in it is no question.
@@ -467,4 +467,197 @@ fn a_load_of_an_older_set_file_is_undone() {
     assert_eq!(names_of(&app), names);
     assert_eq!(app.docs[0].settings_print(), before);
     assert!(!app.docs[0].chans[0].invert && app.docs[0].computed.is_empty() && app.docs[0].rx_pairs.is_empty());
+}
+
+/// A change of the page by hand («Кодування») or by a `.set` loaded by command.
+fn change_page(app: &mut App, dir: &Path, page: Encoding, by_set: bool) {
+    if by_set {
+        let at = dir.join("page.cfg");
+        set_page(&at, super::cp_code(page), None);
+        app.load_settings_from(0, &at.with_extension("set"));
+    } else {
+        app.docs[0].set_codepage(page);
+    }
+}
+
+/// The blank at a name's end follows the page however it changes: the names, a channel's settings through Save and a
+/// reopen, a formula that names the channel, Save As, and the way back.
+#[test]
+fn a_change_of_page_settles_the_blank_too() {
+    let latin = (["St\u{a0}", "Ua\u{a0}", "Ia", "D1"], Encoding::Cp1251);
+    let guessed_1251 = (["ЇЄЇЄ№№№№", "Фаза", "№№№", "Да"], Encoding::Cp866);
+    for ((names, written), page, want) in [(latin, Encoding::Cp1251, "Ua"), (guessed_1251, Encoding::Cp866, "Фаза")] {
+        for by_set in [false, true] {
+            let tag = format!("{want}, by a set: {by_set}");
+            let dir = tempfile::tempdir().unwrap();
+            let rec = record_of(dir.path(), names, written);
+            let mut app = again(&rec);
+            let (before, was) = (names_of(&app), app.docs[0].codepage);
+            change_page(&mut app, dir.path(), page, by_set);
+            let after = names_of(&app);
+            assert_eq!(after[2], want, "{tag}");
+            change_page(&mut app, dir.path(), was, by_set);
+            assert_eq!(names_of(&app), before, "{tag}: and back");
+            change_page(&mut app, dir.path(), page, by_set);
+            if by_set {
+                app.undo();
+                assert_eq!(names_of(&app), before, "{tag}: undone");
+                app.redo();
+            }
+            assert_eq!(names_of(&app), after, "{tag}");
+            app.append_computed(&[("K".into(), format!("{want}*2"))]).unwrap_or_else(|| panic!("{tag}: {:?}", app.dlg.alert()));
+            app.docs[0].chans[0].invert = true;
+            app.docs[0].set.modified = true;
+            app.dispatch(Command::Save);
+            let reopened = again(&rec);
+            assert_eq!(names_of(&reopened), after, "{tag}: saved");
+            assert!(reopened.docs[0].chans[0].invert && reopened.docs[0].computed.len() == 1, "{tag}: {:?}", reopened.docs[0].open_alerts);
+            let out = dir.path().join("out.cfg");
+            save(&mut app, &out);
+            let new = again(&out);
+            // (The formula channel is one of its channels.)
+            let own: Vec<String> = names_of(&new).into_iter().filter(|n| n != "K").collect();
+            assert_eq!(own, after, "{tag}: a new record");
+            assert!(new.docs[0].chans[0].invert, "{tag}");
+        }
+    }
+}
+
+/// A random model: records with the byte 0xA0 at names' ends, opened, turned to another page by hand or by a `.set`,
+/// undone, saved, saved as a new record and reopened: the names and a setting of each channel are those of a plain model.
+#[test]
+fn random_chains_of_pages_and_saves_keep_names_and_settings() {
+    #[derive(Clone)]
+    struct Model {
+        page: Encoding,
+        /// Inverted, of the two analog channels. (A loaded `.set` that says the page only leaves them as they are.)
+        flags: [bool; 2],
+    }
+    let shown = |b: &[u8], page: Encoding| {
+        let t: String = comtrade::decode_bytes(b, page).chars().map(comtrade::best_fit_1251).collect();
+        if page == Encoding::Cp1251 { t.trim_matches(|c: char| c == '\u{a0}' || c == ' ').to_string() } else { t }
+    };
+    let mut modelled = 0;
+    for seed in 0..120u64 {
+        let mut s = seed.wrapping_mul(0x9E37_79B9_7F4A_7C15) ^ 0xD1B5_4A32_D192_ED03;
+        let mut random = |n: u64| {
+            s ^= s << 13;
+            s ^= s >> 7;
+            s ^= s << 17;
+            s % n
+        };
+        // The station, the two analog names and the discrete one: each its own first letter.
+        let bytes: Vec<Vec<u8>> = ["S", "U", "I", "D"]
+            .iter()
+            .map(|first| {
+                let word = ["", "ab", "фаз", "Напруг"][random(4) as usize];
+                let page = if random(2) == 0 { Encoding::Cp866 } else { Encoding::Cp1251 };
+                let mut b = comtrade::encode_text(&format!("{first}{word}"), page);
+                if random(2) == 0 {
+                    b.push(0xA0);
+                }
+                b
+            })
+            .collect();
+        let dir = tempfile::tempdir().unwrap();
+        drop(opened(dir.path(), "BINARY", 1999));
+        let rec = dir.path().join("rec.cfg");
+        let mut file = std::fs::read(&rec).unwrap();
+        for (old, new) in ["S,", "Ua,", "Ia,", "D1,"].iter().zip(&bytes) {
+            let at = file.windows(old.len()).position(|w| w == old.as_bytes()).unwrap();
+            file.splice(at..at + old.len() - 1, new.iter().copied());
+        }
+        std::fs::write(&rec, file).unwrap();
+        let blankless = |b: &[u8]| b.strip_suffix(&[0xA0]).unwrap_or(b).to_vec();
+        let counted: Vec<u8> = [&bytes[0][..], b"D", &bytes[1], &bytes[2], b"F", &bytes[3], b"D2"].iter().flat_map(|b| blankless(b)).collect();
+        let guess = comtrade::detect_codepage(&counted);
+        // (A name that the guessed page cannot say byte for byte has a settings key that loses a part of it: not modelled.)
+        let whole = |b: &[u8]| comtrade::encode_text(&shown(&blankless(b), guess), guess) == blankless(b);
+        if !bytes.iter().all(|b| whole(b)) {
+            continue;
+        }
+        modelled += 1;
+        let mut app = again(&rec);
+        let mut model = Model { page: guess, flags: [false; 2] };
+        let mut disk: Option<(Encoding, [bool; 2])> = None;
+        let mut history: Vec<Model> = Vec::new();
+        let mut log = Vec::new();
+        for _ in 0..10 {
+            let page = [Encoding::Cp866, Encoding::Cp1251][random(2) as usize];
+            match random(8) {
+                0 => {
+                    let i = random(2) as usize;
+                    app.docs[0].chans[i].invert ^= true;
+                    model.flags[i] ^= true;
+                    log.push(format!("invert {i}"));
+                }
+                1 => {
+                    app.docs[0].set_codepage(page);
+                    model.page = page;
+                    log.push(format!("page {page:?}"));
+                }
+                2 => {
+                    history.push(model.clone());
+                    change_page(&mut app, dir.path(), page, true);
+                    model.page = page;
+                    log.push(format!("load a set {page:?}"));
+                }
+                3 => {
+                    if let Some(was) = history.pop() {
+                        app.undo();
+                        model = was;
+                        log.push("undo".into());
+                    }
+                }
+                4 => {
+                    app.docs[0].set.modified = true;
+                    app.dispatch(Command::Save);
+                    disk = Some((model.page, model.flags));
+                    // A copy of it, half of the time with its keys cut as an older version wrote them.
+                    let mut t = set(dir.path(), "rec");
+                    if random(2) == 0 {
+                        let cut: Vec<String> = t.sections.keys().filter(|k| k.ends_with('\u{a0}')).cloned().collect();
+                        for k in cut {
+                            let section = t.sections.remove(&k).unwrap();
+                            t.sections.insert(k.trim().to_string(), section);
+                        }
+                    }
+                    std::fs::write(dir.path().join("kept.set"), t.to_file_bytes()).unwrap();
+                    log.push("save".into());
+                }
+                5 => {
+                    let out = tempfile::tempdir().unwrap();
+                    let to = out.path().join("out.cfg");
+                    let want = names_of(&app);
+                    save(&mut app, &to);
+                    let new = again(&to);
+                    assert_eq!(names_of(&new), want, "seed {seed}: {log:?}, save as, bytes {bytes:?}");
+                    assert_eq!([new.docs[0].chans[0].invert, new.docs[0].chans[1].invert], model.flags, "seed {seed}: {log:?}, save as");
+                    log.push("save as".into());
+                }
+                6 => {
+                    if let Some((page, flags)) = disk {
+                        history.push(model.clone());
+                        app.load_settings_from(0, &dir.path().join("kept.set"));
+                        model = Model { page, flags };
+                        log.push("load the saved set".into());
+                    }
+                }
+                _ => {}
+            }
+            // (A save as leaves the tab with the new record: the old one is opened again, as by «reopen».)
+            if log.last().is_some_and(|l| l == "save as") || random(6) == 0 {
+                app = again(&rec);
+                model = Model { page: disk.map_or(guess, |d| d.0), flags: disk.map_or([false; 2], |d| d.1) };
+                history.clear();
+                log.push("reopen".into());
+            }
+            let o = &app.docs[0].osc;
+            let got = [o.station.clone(), o.analog[0].id.clone(), o.analog[1].id.clone(), o.digital[0].id.clone()];
+            let want: Vec<String> = bytes.iter().map(|b| shown(b, model.page)).collect();
+            assert_eq!(got.to_vec(), want, "seed {seed}: {log:?}, bytes {bytes:?}");
+            assert_eq!([app.docs[0].chans[0].invert, app.docs[0].chans[1].invert], model.flags, "seed {seed}: {log:?}, bytes {bytes:?}");
+        }
+    }
+    assert!(modelled > 40, "{modelled}");
 }

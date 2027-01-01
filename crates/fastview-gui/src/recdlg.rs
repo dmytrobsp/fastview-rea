@@ -229,7 +229,13 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 pub fn decode_name(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
     let fit = |s: String| s.chars().map(comtrade::best_fit_1251).collect::<String>();
     if matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        return fit(comtrade::decode_bytes(bytes, cp));
+        let name = fit(comtrade::decode_bytes(bytes, cp));
+        // In 1251 the byte 0xA0 at an end is a blank; in 866 it is «а» (#652).
+        let blank = |c: char| c == '\u{a0}' || c.is_ascii_whitespace();
+        if cp == Encoding::Cp1251 && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
+            return name.trim_matches(blank).to_string();
+        }
+        return name;
     }
     let as_read = comtrade::decode_bytes(bytes, read);
     let ansi = || comtrade::recode(&fit(as_read.clone()), Encoding::Cp1251, Encoding::Cp1251);
@@ -373,7 +379,10 @@ impl Doc {
         self.read_enc = enc;
         if matches!(enc, Encoding::Cp1251 | Encoding::Cp866) {
             let cp = comtrade::detect_codepage(&self.name_bytes());
-            self.set_codepage(cp);
+            // The bytes as read, kept from before anything is worked out of them.
+            let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id));
+            self.name_raw = names.map(|n| crate::app::RawName { bytes: comtrade::encode_text(n, enc), seen: n.clone(), alias: false }).collect();
+            self.show_names_in(cp);
         }
         let raw: Option<Vec<u8>> = match &self.cff.hdr {
             Some(t) => Some(comtrade::encode_text(t, enc)),
@@ -406,11 +415,16 @@ impl Doc {
     /// names it after (formulas, quick-analysis picks, levels and areas,
     /// pairs); the names changed are returned (old, new).
     pub fn set_codepage(&mut self, cp: Encoding) -> Vec<(String, String)> {
-        use crate::app::ChanKey;
-        let from = self.codepage;
-        if from == cp {
+        if self.codepage == cp {
             return Vec::new();
         }
+        self.show_names_in(cp)
+    }
+
+    /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
+    fn show_names_in(&mut self, cp: Encoding) -> Vec<(String, String)> {
+        use crate::app::ChanKey;
+        let from = self.codepage;
         let read = self.read_enc;
         let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
         // Every channel's name before (the formulas' resolver order: analog,

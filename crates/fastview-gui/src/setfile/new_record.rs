@@ -208,7 +208,12 @@ fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> 
     let read = if names == Encoding::Utf8 { names } else { read };
     let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
     let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.iter().flat_map(|b| crate::recdlg::guessed(b).to_vec()).collect::<Vec<_>>()) } else { read };
-    let key = |b: &Vec<u8>| comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess), Encoding::Cp1251);
+    // (A name with a byte 0xA0 at an end keeps it in its key, [`Doc::init_set_keys`].)
+    let key = |b: &Vec<u8>| {
+        let named = || crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess);
+        let bytes = if crate::recdlg::guessed(b).len() < b.len() { b.clone() } else { named() };
+        comtrade::decode_bytes(&bytes, Encoding::Cp1251)
+    };
     bytes.iter().skip(2).map(key).collect()
 }
 
