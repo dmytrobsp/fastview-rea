@@ -249,6 +249,20 @@ fn read_ascii_fields(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Opti
     }
 }
 
+/// The fields of a piece of ASCII data as the reader that takes them in order finds them ([`read_ascii_fields`]); a ^Z
+/// at the end is none.
+pub(super) fn ascii_fields(piece: &[u8]) -> u64 {
+    let mut sc = AsciiScan { b: piece, at: 0 };
+    let mut n = 0;
+    loop {
+        sc.blank();
+        if sc.at >= piece.len() {
+            return n;
+        }
+        n += u64::from(sc.field() != [0x1A]);
+    }
+}
+
 /// The bytes of one analog value.
 fn width(k: DataFormat) -> usize {
     if k == DataFormat::Int16 { 2usize } else { 4 }

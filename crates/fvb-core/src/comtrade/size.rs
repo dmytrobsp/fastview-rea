@@ -6,7 +6,7 @@ use std::path::Path;
 
 use super::cff::{cff_dat_header, cff_section};
 use super::cfg::{parse_cfg, DataFormat};
-use super::dat::binary_record;
+use super::dat::{ascii_fields, binary_record};
 use super::encoding::{cfg_utf8, decode_text_enc};
 use super::{sibling_paths, Encoding, Oscillogram, Rules};
 
@@ -72,26 +72,27 @@ fn size_of(rec: &Oscillogram, fmt: DataFormat, data_len: u64, read: ReadAt) -> O
 }
 
 /// The rows of an ASCII data file. A file of up to three pieces is counted whole. A longer one is estimated from the
-/// mean row of pieces at its beginning, middle and end; the `.cfg`'s sample count, which is exact for a sound record,
-/// is taken only where it is within 5 % of that estimate.
+/// mean row of pieces round 1/6, 1/2 and 5/6 of it (the sample numbers and stamps grow longer along the file); the
+/// `.cfg`'s sample count, which is exact for a sound record, is taken only where it is within 5 % of that estimate.
 fn ascii_rows(rec: &Oscillogram, rules: Rules, data_len: u64, read: ReadAt) -> Option<u64> {
     let piece = piece_len(rec);
     let whole = data_len <= 3 * piece as u64;
-    let places = if whole { vec![(0, data_len as usize)] } else { vec![(0, piece), ((data_len - piece as u64) / 2, piece), (data_len - piece as u64, piece)] };
-    let (mut lines, mut commas, mut bytes) = (0u64, 0u64, 0u64);
-    for (k, &(at, len)) in places.iter().enumerate() {
+    // (A file longer than three pieces has room for half a piece either side of each of these places.)
+    let places = if whole { vec![(0, data_len as usize)] } else { [1, 3, 5].map(|sixth| (data_len / 6 * sixth - piece as u64 / 2, piece)).to_vec() };
+    let (mut lines, mut fields, mut bytes) = (0u64, 0u64, 0u64);
+    for &(at, len) in &places {
         let data = read(at, len)?;
         // Whole lines only: a piece from inside the file begins and ends in the middle of one.
-        let start = if k == 0 { 0 } else { data.iter().position(|&c| c == b'\n').map_or(0, |p| p + 1) };
+        let start = if at == 0 { 0 } else { data.iter().position(|&c| c == b'\n').map_or(0, |p| p + 1) };
         let end = if at + data.len() as u64 >= data_len { data.len() } else { data.iter().rposition(|&c| c == b'\n').map_or(data.len(), |p| p + 1) };
         // No two line ends (rows longer than a piece, or no line ends at all): the piece as it is.
         let part = data.get(start..end).filter(|p| !p.is_empty()).unwrap_or(&data);
         lines += part.split(|&c| c == b'\n').filter(|l| !l.iter().all(|c| matches!(c, 9 | 13 | 32 | 0x1A))).count() as u64;
-        commas += part.iter().filter(|&&c| c == b',').count() as u64;
+        fields += ascii_fields(part);
         bytes += part.len() as u64;
     }
     // The older reader takes the fields in order, wherever the line ends fall: rows by the fields there are.
-    let rows = if rules.ascii_rows { lines } else { (commas + lines).div_ceil(2 + (rec.analog.len() + rec.digital.len()) as u64) };
+    let rows = if rules.ascii_rows { lines } else { fields.div_ceil(2 + (rec.analog.len() + rec.digital.len()) as u64) };
     if whole {
         return Some(rows);
     }
@@ -263,6 +264,61 @@ mod tests {
             assert_eq!(got(60_000), 60_000, "{rev}");
             for claim in [0, 10, 33_000, 114_000, 2_000_000_000] {
                 assert!((58_800..61_200).contains(&got(claim)), "{rev} {claim}: {}", got(claim));
+            }
+        }
+    }
+
+    /// A one-channel ASCII data file of `n` rows that is nowhere but in the pieces read of it: its length, and [`ReadAt`].
+    fn one_channel(n: u64) -> (u64, impl FnMut(u64, usize) -> Option<Vec<u8>>) {
+        let row = |k: u64| format!("{k},{},-1234\r\n", k * 1000).into_bytes();
+        // The rows with sample numbers of the same width are as long: (first offset, first number, numbers, row length).
+        let (mut blocks, mut total, mut first) = (Vec::new(), 0, 1);
+        while first <= n {
+            let (count, len) = ((first * 10).min(n + 1) - first, row(first).len() as u64);
+            blocks.push((total, first, count, len));
+            total += count * len;
+            first *= 10;
+        }
+        let read = move |at: u64, len: usize| {
+            let (from, first, count, width) = *blocks.iter().rev().find(|b| b.0 <= at).unwrap();
+            let mut k = first + ((at - from) / width).min(count);
+            let skip = ((at - from) % width) as usize;
+            let mut out = Vec::new();
+            while out.len() < skip + len && k <= n {
+                out.extend(row(k));
+                k += 1;
+            }
+            out.drain(..skip.min(out.len()));
+            out.truncate(len);
+            Some(out)
+        };
+        (total, read)
+    }
+
+    #[test]
+    fn a_long_record_of_one_channel_is_not_over_estimated() {
+        // The first rows have the short sample numbers and stamps (#563).
+        for n in [200_000, 5_000_000, 60_000_000, 99_000_000] {
+            let (len, mut read) = one_channel(n);
+            for claim in [0, n] {
+                let got = record_size(&cfg(1999, 1, 0, claim, "ASCII"), len, &mut read).unwrap().samples;
+                assert!((n / 100 * 98..=n / 100 * 102).contains(&got), "{n} {claim}: {got}");
+                assert!(claim == 0 || got == claim, "the sample count {n}, not {got}");
+            }
+        }
+    }
+
+    #[test]
+    fn a_tab_separated_record_is_counted_by_the_readers_fields() {
+        // Before 2013 a tab ends a field too; blanks and an empty field count as the reader has them.
+        for n in [1000, 60_000] {
+            let tabs: String = String::from_utf8(ascii(n, 3, 2)).unwrap().replace(',', "\t");
+            let mixed: String = String::from_utf8(ascii(n, 3, 2)).unwrap().replace(",-1234", ", \t-1234");
+            for (what, dat) in [("tabs", tabs), ("blanks", mixed + "\x1a\r\n")] {
+                for rev in [1991, 1999] {
+                    let got = of_cfg(&cfg(rev, 3, 2, 0, "ASCII"), dat.as_bytes(), dat.len() as u64).unwrap().samples;
+                    assert!((n * 98 / 100..=n * 102 / 100).contains(&got), "{what} {rev} {n}: {got}");
+                }
             }
         }
     }
