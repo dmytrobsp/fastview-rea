@@ -415,6 +415,42 @@ fn shrunk_by_half(line: &str) -> bool {
     !line.contains(".intersects(") && (half_pen || grown || half.iter().any(|h| line.contains(h)))
 }
 
+/// The lines of a source file that the program runs, numbered from 1: all but the bodies of its test modules. (A test
+/// module kept in a file of its own, `mod tests;`, takes only that line.)
+fn program_lines(text: &str) -> Vec<(usize, &str)> {
+    let mut out = Vec::new();
+    // Under `#[cfg(test)]`; and, inside such a module's body, the line that closes it.
+    let (mut test, mut closes): (bool, Option<String>) = (false, None);
+    for (k, line) in text.lines().enumerate() {
+        if let Some(end) = &closes {
+            if line == end {
+                closes = None;
+            }
+            continue;
+        }
+        let code = line.split("//").next().unwrap_or("").trim();
+        if code == "#[cfg(test)]" {
+            test = true;
+        } else if test && code.ends_with('{') && (code.starts_with("mod ") || code.starts_with("pub mod ") || code.starts_with("pub(crate) mod ")) {
+            closes = Some(format!("{}}}", &line[..line.len() - line.trim_start().len()]));
+            test = false;
+            continue;
+        } else if !code.is_empty() && !code.starts_with("#[") {
+            test = false;
+        }
+        out.push((k + 1, line));
+    }
+    out
+}
+
+/// The check below reads past a test module that is in a file of its own, and past one written where it stands.
+#[test]
+fn the_source_check_reads_all_but_the_test_modules_bodies() {
+    let text = "#[cfg(test)]\nmod tests;\nlet a = r.shrink(0.5);\n#[cfg(test)]\nmod near {\n    let b = r.shrink(0.5);\n}\nlet c = r.shrink(0.5);\n";
+    let found: Vec<usize> = program_lines(text).into_iter().filter(|(_, l)| shrunk_by_half(l)).map(|(k, _)| k).collect();
+    assert_eq!(found, [3, 8]);
+}
+
 #[test]
 fn no_outline_is_drawn_on_a_rectangle_shrunk_by_half() {
     assert!(shrunk_by_half("p.rect_stroke(r.shrink(0.5), 2.0, pen);"));
@@ -431,11 +467,10 @@ fn no_outline_is_drawn_on_a_rectangle_shrunk_by_half() {
                 if name != "window_tests" {
                     dirs.push(path);
                 }
-            } else if name.ends_with(".rs") && !name.ends_with("_tests.rs") {
+            } else if name.ends_with(".rs") && name != "tests.rs" && !name.ends_with("_tests.rs") {
                 let text = std::fs::read_to_string(&path).unwrap();
-                // A file's own test module, at its end, may name the fault.
-                let code = text.split("\n#[cfg(test)]\nmod ").next().unwrap();
-                found.extend(code.lines().enumerate().filter(|(_, l)| shrunk_by_half(l)).map(|(k, l)| format!("{name}:{}: {}", k + 1, l.trim())));
+                // (A file's own tests may name the fault.)
+                found.extend(program_lines(&text).into_iter().filter(|(_, l)| shrunk_by_half(l)).map(|(k, l)| format!("{name}:{k}: {}", l.trim())));
             }
         }
     }
