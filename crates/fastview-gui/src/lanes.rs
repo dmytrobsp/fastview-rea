@@ -3835,7 +3835,7 @@ pub(crate) fn lane_stats(
                 // Max / Min over every finite own sample.
                 let len = a.samples.len();
                 let (_, i_hi, _) = t.bracket(k_main, len);
-                let p = t.own_period(n);
+                let p = t.own_period(n, doc.osc.line_freq);
                 // NaN and samples past the values read 0; the
                 // flags applied (`Computed::pending_own`).
                 let mut x: Vec<f64> = c.pending_own.clone();

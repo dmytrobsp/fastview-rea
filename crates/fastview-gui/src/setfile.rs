@@ -2480,6 +2480,8 @@ mod merged_tests;
 #[cfg(test)]
 mod complex_tests;
 #[cfg(test)]
+mod older_tests;
+#[cfg(test)]
 mod new_record_tests;
 #[cfg(test)]
 mod ohms_tests;

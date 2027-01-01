@@ -855,12 +855,10 @@ pub fn whole_period_mean(s: &[f64], p: usize) -> f64 {
 
 /// A channel's values as the channel math reads them: the ADC
 /// code in ADC mode, minus its DC with «Видалити постійну складову», negated with
-/// «Інвертувати».
-pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64), k: f64) -> Vec<f64> {
-    let base = if v.adc_counts { adc_codes(c) } else { c.samples.clone() };
-    // The accessor subtracts k·(the stored mean) — in ADC mode too, where the mean is
-    // of the codes and the code itself is not scaled (the units mix).
-    let dc = if v.adc_counts { k * dc_code } else { dc };
+/// «Інвертувати». The ratio is in none of it: [`shown_series`] applies it to the values, and the codes have none, so that
+/// their own mean is what stands them round zero (#580).
+pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64)) -> Vec<f64> {
+    let (base, dc) = if v.adc_counts { (adc_codes(c), dc_code) } else { (c.samples.clone(), dc) };
     base.into_iter()
         .map(|x| {
             let x = if v.remove_dc { x - dc } else { x };
@@ -1407,11 +1405,16 @@ impl Doc {
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        if self.osc.as_0_11 {
+            // (There the ratio times the counts' mean was taken off the counts, #580.)
+            for ((m, c), v) in self.dc_mean.iter_mut().zip(&self.osc.analog).zip(&self.chans) {
+                m.1 *= display_k(c, v.primary);
+            }
+        }
         self.rms.resize(self.osc.analog.len(), Vec::new());
         self.shown.resize(self.osc.analog.len(), None);
         for i in 0..self.osc.analog.len() {
-            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
+            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
             // Known phasors go with the values.
             let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
             if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
@@ -1423,8 +1426,8 @@ impl Doc {
         self.flag_digital(false);
     }
 
-    /// Analog channel `i`'s window of statistics and phasors: its own rate
-    /// ÷ 50 when it has one, else the record's.
+    /// Analog channel `i`'s window of statistics and phasors: a period at its own rate
+    /// when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
         self.osc.period_of(self.osc.analog.get(i).map_or(0.0, |c| c.own_rate)).max(2)
     }
@@ -1667,11 +1670,11 @@ impl Doc {
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
             // A pasted channel (bit 14) over its own samples: N from its own
-            // rate ÷ 50, its own rate for the correction.
+            // rate, which is the correction's too.
             let Some(p) = self.pending.iter().find(|p| p.lane == c.seq) else { return };
             match &p.pasted.channel {
                 Ok(a) => {
-                    let pn = if p.pasted.rate == 0.0 { n } else { (p.pasted.rate / 50.0).round().max(1.0) as usize };
+                    let pn = if p.pasted.rate == 0.0 { n } else { self.osc.period_of(p.pasted.rate).max(1) };
                     let own_corr = corr.map(|q| fvb_core::freqcorr::FreqCorr { fs: if p.pasted.rate == 0.0 { q.fs } else { p.pasted.rate }, ..q });
                     // Read ×k in the copied channel's display mode.
                     let k = p.display_k();
@@ -4667,7 +4670,7 @@ mod tests {
         // The merged channel keeps its period, the record's follows the new rate (#71).
         assert_eq!((d.osc.samples_per_cycle(), d.period_of(3)), (25, 40));
         let want = fvb_core::freqcorr::sliding_rms(fvb_core::freqcorr::of(&d.osc).map(|c| c.at_rate(r)), 3, d.shown_samples(3), d.period_of(3));
-        assert_eq!(d.rms[3], want, "the RMS window is the own rate / 50");
+        assert_eq!(d.rms[3], want, "the RMS window is a period at the own rate");
         assert_ne!(d.period_of(3), d.osc.samples_per_cycle());
         // A formula added now has none: it follows the record's rate.
         assert!(app.append_computed(&[("X".into(), "Ib".into())]).is_some());
@@ -5051,8 +5054,8 @@ mod tests {
 
     /// The shown factor: a «P» record shown in secondary values (the
     /// default) is scaled by secondary / primary, an «S» record shown
-    /// in primary values by primary / secondary; ADC + remove-DC subtracts k·mean
-    /// of the codes from the unscaled code.
+    /// in primary values by primary / secondary; ADC + remove-DC subtracts the mean
+    /// of the codes, which have no ratio (#580).
     #[test]
     fn display_factor_both_ways_and_adc_dc() {
         let app = demo_record_app();
@@ -5073,10 +5076,10 @@ mod tests {
         assert!(display_k(&ch, false).is_nan());
         ch.samples = vec![1.0, 3.0];
         let v = ChanView { adc_counts: false, remove_dc: true, invert: false, ..view.clone() };
-        assert_eq!(flag_series(&ch, &v, (2.0, 7.0), 4.0), [-1.0, 1.0], "the k of the raw values is applied later");
+        assert_eq!(flag_series(&ch, &v, (2.0, 7.0)), [-1.0, 1.0], "the k of the raw values is applied later");
         let v = ChanView { adc_counts: true, remove_dc: true, invert: false, ..view };
         let codes = adc_codes(&ch);
-        assert_eq!(flag_series(&ch, &v, (2.0, 7.0), 4.0), [codes[0] - 28.0, codes[1] - 28.0], "code − k·mean code");
+        assert_eq!(flag_series(&ch, &v, (2.0, 7.0)), [codes[0] - 7.0, codes[1] - 7.0], "code − mean code");
     }
 
     /// The formula editor: deleting a row removes the channel at

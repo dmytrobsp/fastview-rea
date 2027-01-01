@@ -127,7 +127,7 @@ fn chart(p: &egui::Painter, r: Rect, look: &Look, all: &FreqReading, c: &Spectru
     let n = all.k_max + 1;
     let slot = (r.width() - 2.0 * s(12.0)) / n as f32;
     // The values of a chart stand one way: level while the widest fits its slot, else all turned along their bars.
-    let value = |k: usize| if c.bins[k].is_finite() { all.label(c, k) } else { "—".into() };
+    let value = |k: usize| all.label(c, k);
     let widest = (0..n).map(|k| font_w(ctx, &value(k), &small)).fold(0.0, f32::max);
     let turned = widest + s(2.0) > slot;
     let line = look.scale * 1.2;
@@ -140,7 +140,7 @@ fn chart(p: &egui::Painter, r: Rect, look: &Look, all: &FreqReading, c: &Spectru
     let top = all.top(c);
     let middle = |k: usize| plot.left() + (k as f32 + 0.5) * slot;
     let bar = (slot * 0.62).min(s(28.0)).round().max(1.0);
-    let bars: Vec<f32> = c.bins[..n].iter().map(|v| if v.is_finite() && *v > 0.0 { (v / top) as f32 * plot.height() } else { 0.0 }).map(|h| if h >= 0.1 { h.round().max(1.0) } else { 0.0 }).collect();
+    let bars: Vec<f32> = c.bins[..n].iter().enumerate().map(|(k, v)| if v.is_finite() && *v > 0.0 && all.has_bar(c, k) { (v / top) as f32 * plot.height() } else { 0.0 }).map(|h| if h >= 0.1 { h.round().max(1.0) } else { 0.0 }).collect();
     for (k, h) in bars.iter().enumerate().filter(|(_, h)| **h > 0.0) {
         let left = (middle(k) - bar / 2.0).round();
         p.rect_filled(Rect::from_min_max(pos2(left, plot.bottom() - h), pos2(left + bar, plot.bottom())), 0.0, c.color);
@@ -188,13 +188,13 @@ fn channels_table(r: &FreqReading) -> Table {
     Table { key: "freq-chans", title: tr("diag-channels"), of: None, scale: String::new(), cols: vec![col("dw-h1"), col("dw-rms")], rows, numbered: false }
 }
 
-/// A percent in the table: five characters at most before its sign.
-fn percent_text(v: f64) -> String {
+/// A percent in the table: five characters at most before its sign; «—» for none.
+fn percent_text(v: Option<f64>) -> String {
     match v {
-        v if !v.is_finite() => "—".into(),
-        v if v < 999.95 => format!("{v:.1} %"),
-        v if v < 99_999.5 => format!("{v:.0} %"),
-        v => format!("{v:.0e} %"),
+        None => "—".into(),
+        Some(v) if v < 999.95 => format!("{v:.1} %"),
+        Some(v) if v < 99_999.5 => format!("{v:.0} %"),
+        Some(v) => format!("{v:.0e} %"),
     }
 }
 
@@ -229,8 +229,7 @@ fn harmonics_table(r: &FreqReading, c: &Spectrum) -> Table {
         .into_iter()
         .enumerate()
         .map(|(k, name)| {
-            let percent = if c.bins[k].is_finite() { r.percent_of(c, k) } else { f64::NAN };
-            Row { sample: Sample::None, name, cells: vec![hz(k), percent_text(percent), table::value_text(c.bins[k], top, &c.shown)] }
+            Row { sample: Sample::None, name, cells: vec![hz(k), percent_text(r.percent_of(c, k)), table::value_text(c.bins[k], top, &c.shown)] }
         })
         .collect();
     Table { key: "freq-harmonics", title: tr("dw-harmonics"), of: Some((c.name.clone(), c.color)), scale: String::new(), cols, rows, numbered: true }

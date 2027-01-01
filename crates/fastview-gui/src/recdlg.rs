@@ -691,7 +691,7 @@ impl Doc {
         fvb_core::freqcorr::of(&self.osc).filter(|_| fvb_core::freqcorr::selected_extra(&self.osc) != Some(j)).map(|c| c.at_rate(self.computed.get(j).map_or(0.0, |c| c.own_rate)))
     }
 
-    /// Formula channel `j`'s window: its own rate ÷ 50 when it has one.
+    /// Formula channel `j`'s window: a period at its own rate when it has one.
     pub fn computed_period(&self, j: usize) -> usize {
         self.osc.period_of(self.computed.get(j).map_or(0.0, |c| c.own_rate)).max(2)
     }

@@ -275,6 +275,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         extra_freq: Vec::new(),
         text_enc: None,
         text_bom: false,
+        as_0_11: false,
     };
     // The loader rebuilds the frequency candidates, which
     // selects the first one.
