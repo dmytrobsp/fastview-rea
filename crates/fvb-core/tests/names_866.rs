@@ -48,7 +48,8 @@ fn an_866_name_in_a_cff_keeps_its_letter() {
     assert_eq!([&r.station, &r.analog[0].id, &r.digital[0].id].map(|n| in_866(n)), ["Фаза", "Uа", "Да"]);
 }
 
-/// In 1251, UTF-8 and KOI8-R the byte or character U+00A0 is a blank as before.
+/// Read in UTF-8, U+00A0 is a blank as before; in KOI8-R the byte 0xA0 is none. Read in 1251 a lone one at an end stays,
+/// for the program to settle with the code page, and two or more go.
 #[test]
 fn other_code_pages_read_as_before() {
     let blank = "\u{a0}";
@@ -56,7 +57,10 @@ fn other_code_pages_read_as_before() {
     let want = ["Підстанція", "Рег", "Струм", "Дія"];
     let owned = want.map(named);
     let padded = [owned[0].as_str(), &owned[1], &owned[2], &owned[3]];
-    assert_eq!(names(&cfg(padded, Encoding::Cp1251), Encoding::Cp1251, Encoding::Cp1251), want);
+    assert_eq!(names(&cfg(padded, Encoding::Cp1251), Encoding::Cp1251, Encoding::Cp1251), padded);
+    let many = want.map(|n| format!("{blank}{blank} {n} {blank}{blank}{blank}"));
+    let many = [many[0].as_str(), &many[1], &many[2], &many[3]];
+    assert_eq!(names(&cfg(many, Encoding::Cp1251), Encoding::Cp1251, Encoding::Cp1251), want);
     assert_eq!(names(&cfg(padded, Encoding::Utf8), Encoding::Utf8, Encoding::Utf8), want);
     // In KOI8-R 0xA0 is a line-drawing character, which the reader gives as «?»: kept.
     let bytes: Vec<u8> = cfg(["~S", "D~", "~U~", "K~"], Encoding::Koi8r).into_iter().map(|b| if b == b'~' { 0xA0 } else { b }).collect();

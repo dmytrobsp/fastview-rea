@@ -116,6 +116,13 @@ pub struct SettingsDlg {
     pub language: String,
 }
 
+/// The bytes of a name that the guess of the code page counts: not a 0xA0 at an end, which may be a blank.
+pub(crate) fn guessed(name: &[u8]) -> &[u8] {
+    let from = name.iter().position(|&b| b != 0xA0).unwrap_or(name.len());
+    let to = name.iter().rposition(|&b| b != 0xA0).map_or(from, |p| p + 1);
+    &name[from..to]
+}
+
 /// The bytes of the `.hdr` file beside the record `record`.
 pub(crate) fn comment_file(record: &std::path::Path) -> Option<Vec<u8>> {
     ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(record.with_extension(e)).ok())
@@ -339,13 +346,14 @@ impl Doc {
     }
 
     /// The raw bytes the code-page guess reads (station and recorder, then
-    /// every channel name appended).
+    /// every channel name appended), each without a byte 0xA0 at its ends: it
+    /// may be a blank ([`guessed`]).
     fn name_bytes(&self) -> Vec<u8> {
         let names = [self.osc.station.as_str(), self.osc.device.as_str()]
             .into_iter()
             .chain(self.osc.analog.iter().map(|c| c.id.as_str()))
             .chain(self.osc.digital.iter().map(|c| c.id.as_str()));
-        names.flat_map(|n| comtrade::encode_text(n, self.codepage)).collect()
+        names.flat_map(|n| guessed(&comtrade::encode_text(n, self.codepage)).to_vec()).collect()
     }
 
     /// After a file is read: the names are decoded with the program encoding

@@ -1078,6 +1078,69 @@ fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) 
     }
 }
 
+/// Renames what names a channel in `t` for the names (old, new) of `names` and the section keys `keys` (old, new, -):
+/// these attributes and no other, so that a text a person typed or a value stays.
+fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &[(String, String)]) {
+    let new_of = |v: &str| names.iter().find(|(was, _)| was == v).map(|(_, now)| now.clone());
+    let formula_of = |f: &str| {
+        let low = |r: &str| names.iter().find(|(was, _)| was.to_lowercase() == r).map(|(_, now)| now.clone());
+        fvb_core::expr::rename_channel_refs(f, &low)
+    };
+    let rename = |n: &mut SetNode, attrs: &[&str]| {
+        for a in attrs {
+            if let Some(new) = n.attrs.get(*a).and_then(|v| new_of(v)) {
+                n.set_str(a, &new);
+            }
+        }
+    };
+    for (title, section) in &mut t.sections {
+        match title.as_str() {
+            "CalculatedChannels" => {
+                let mut calc = recset::read_calculated(section);
+                calc.iter_mut().for_each(|(_, f)| *f = formula_of(f));
+                recset::write_calculated(section, &calc);
+            }
+            "Comments" => {
+                for list in ["Areas", "Levels"] {
+                    for e in section.children.get_mut(list).into_iter().flat_map(|l| l.children.values_mut()) {
+                        rename(e, &["channel", "channelFrom", "channelTo"]);
+                    }
+                }
+            }
+            "Diff Chart" | "Circle Chart" => {
+                for pair in section.children.get_mut("Channels").into_iter().flat_map(|c| c.children.values_mut()) {
+                    rename(pair, &[recset::DIFF_KEYS.0, recset::DIFF_KEYS.1, recset::CIRCLE_KEYS.0, recset::CIRCLE_KEYS.1]);
+                }
+            }
+            "Vector Chart" => rename(section, &["AngleChannelName"]),
+            "Oscillogram" => {
+                rename(section, &["FrequencyChannel"]);
+                complex::rename_group_names(section, &|n| rename(n, &["Name"]), &formula_of);
+            }
+            "View" => {
+                if let Some(v) = section.children.get_mut("Visors") {
+                    rename(v, &["Channel1", "Channel2"]);
+                }
+                // A copy says its original by its key.
+                for c in section.children.get_mut(copies::COPIES).into_iter().flat_map(|c| c.children.values_mut()) {
+                    if let Some((_, new, _)) = c.attrs.get("File").and_then(|f| keys.iter().find(|k| k.0 == *f)) {
+                        c.set_str("File", new);
+                    }
+                }
+            }
+            page if crate::quick_ui::PAGE_KEYS.contains(&page) => {
+                for (child, node) in &mut section.children {
+                    rename(node, &["channelName"]);
+                    if child.starts_with("Leg_") {
+                        rename(node, &["IA", "IB", "IC"]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The display-mode bits 7–9.
 pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
@@ -1135,22 +1198,27 @@ impl Doc {
             return;
         }
         new_record::rekey(&mut self.set.tree, &keys);
-        let new_of = |v: &str| names.iter().find(|(was, _)| was == v).map(|(_, now)| now.clone());
-        for (title, section) in &mut self.set.tree.sections {
-            if title == "CalculatedChannels" {
-                let mut calc = recset::read_calculated(section);
-                for (_, formula) in &mut calc {
-                    let low = |r: &str| names.iter().find(|(was, _)| was.to_lowercase() == r).map(|(_, now)| now.clone());
-                    *formula = fvb_core::expr::rename_channel_refs(formula, &low);
-                }
-                recset::write_calculated(section, &calc);
+        rename_channels_in(&mut self.set.tree, &keys, &names);
+    }
+
+    /// A record whose page is 1251, as the guess and the settings have settled it, has the byte 0xA0 at a name's end as a
+    /// blank (#652): it goes from the names, their bytes and their settings keys, before anything reads them.
+    fn trim_blank_names(&mut self) {
+        if self.codepage != Encoding::Cp1251 || !matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) {
+            return;
+        }
+        let names = [&mut self.osc.station, &mut self.osc.device].into_iter().chain(self.osc.analog.iter_mut().map(|c| &mut c.id)).chain(self.osc.digital.iter_mut().map(|c| &mut c.id));
+        for (p, name) in names.enumerate() {
+            let cut = name.trim();
+            if cut.len() == name.len() {
                 continue;
             }
-            // (The record comment is a text, no name.)
-            let typed = section.attrs.remove("UserData");
-            new_record::rename_values(section, &new_of);
-            if let Some(t) = typed {
-                section.set_str("UserData", &t);
+            *name = cut.to_string();
+            if let Some(raw) = self.name_raw.get_mut(p) {
+                (raw.bytes, raw.seen) = (comtrade::encode_text(name, Encoding::Cp1251), name.clone());
+            }
+            if let Some(key) = p.checked_sub(2).and_then(|i| self.set.keys.get_mut(i)) {
+                *key = key.trim().to_string();
             }
         }
     }
@@ -1209,6 +1277,10 @@ impl Doc {
             if named.is_some() {
                 d.cp_raw = None;
             }
+        }
+        // (A load of settings later finds the names settled.)
+        if !from_command {
+            d.trim_blank_names();
         }
         d.find_cut_names();
         let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
@@ -2268,7 +2340,7 @@ impl Doc {
                 out.push(dat);
             }
             // Without a comment the save empties it.
-            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f == self.new_comment_bytes().unwrap_or_default()) {
+            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || f == self.new_comment_bytes().unwrap_or_default()) {
                 out.push(hdr);
             }
         }
@@ -2299,7 +2371,8 @@ impl Doc {
         }
         let hdr = target.with_extension("hdr");
         let there = std::fs::read(&hdr).ok()?;
-        if there == self.new_comment_bytes().unwrap_or_default() {
+        // (An empty one says nothing.)
+        if there.is_empty() || there == self.new_comment_bytes().unwrap_or_default() {
             return None;
         }
         // (Its text as an open reads it, whatever its line ends.)

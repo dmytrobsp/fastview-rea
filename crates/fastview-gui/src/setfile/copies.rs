@@ -14,7 +14,7 @@ use std::collections::{BTreeSet, HashSet};
 
 /// The child of `View` with the copies, numbered in their order from 1: `Name`, the section with the copy's view, `File` and
 /// `Nth`, its original among the channels of the file.
-const COPIES: &str = "Copies";
+pub(super) const COPIES: &str = "Copies";
 
 #[cfg(test)]
 thread_local! {

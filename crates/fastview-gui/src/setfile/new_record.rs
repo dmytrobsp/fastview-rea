@@ -207,7 +207,7 @@ fn is_made(c: &crate::app::Computed) -> bool {
 fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> {
     let read = if names == Encoding::Utf8 { names } else { read };
     let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
-    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.concat()) } else { read };
+    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.iter().flat_map(|b| crate::recdlg::guessed(b).to_vec()).collect::<Vec<_>>()) } else { read };
     let key = |b: &Vec<u8>| comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess), Encoding::Cp1251);
     bytes.iter().skip(2).map(key).collect()
 }
@@ -240,7 +240,7 @@ pub(super) fn rekey(t: &mut SetTree, keys: &[(String, String, bool)]) {
 }
 
 /// Every attribute of `n` and what is in it that holds one of the names `new_of` knows.
-pub(super) fn rename_values(n: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
+fn rename_values(n: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
     for v in n.attrs.values_mut() {
         if let Some(new) = new_of(v) {
             *v = new;
@@ -775,8 +775,9 @@ impl Doc {
         let page = self.names_page(names.clone().map(String::as_str));
         let (cfg, dat) = comtrade::write(osc, page);
         // The page an open takes by itself, the program reading in 1251.
-        let raw: Vec<u8> = names.flat_map(|n| comtrade::encode_text(n, page)).collect();
-        let opened = if comtrade::cfg_utf8(&cfg, false).is_some() { Encoding::Utf8 } else { comtrade::detect_codepage(&raw) };
+        let raw: Vec<u8> = names.clone().flat_map(|n| comtrade::encode_text(n, page)).collect();
+        let counted: Vec<u8> = names.clone().flat_map(|n| crate::recdlg::guessed(&comtrade::encode_text(n, page)).to_vec()).collect();
+        let opened = if comtrade::cfg_utf8(&cfg, false).is_some() { Encoding::Utf8 } else { comtrade::detect_codepage(&counted) };
         let mut files = vec![("cfg", cfg), ("dat", dat)];
         if opened != page && !raw.is_ascii() {
             let mut t = SetTree::default();

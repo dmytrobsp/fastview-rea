@@ -1,6 +1,6 @@
 //! The `.cfg` reader: its lines into a record without samples, the data-file type, and the number fields.
 
-use super::encoding::{detect_codepage, encode_text, Encoding};
+use super::encoding::Encoding;
 use super::{comtrade_rate, AnalogChannel, ComtradeError, DigitalChannel, Oscillogram, Rules, Stamps};
 
 /// The tokenizer's integer: blanks skipped, then decimal
@@ -64,25 +64,41 @@ pub(super) struct RateSection {
     pub(super) end_sample: usize,
 }
 
-/// A station, recorder or channel name: without the blanks around it, but for U+00A0. That one is the byte 0xA0 read in
-/// 1251, which in 866 is the letter «а»; [`trim_names`] says whether it is a blank too.
+/// A station, recorder or channel name: without the blanks around it, but for a lone U+00A0 at an end. That one is the
+/// byte 0xA0 read in 1251, which in 866 is the letter «а»; [`trim_names`] and the program, which settles the code page,
+/// say whether it is a blank too. Two or more in a row are blanks (#652).
 fn name_field(s: &str) -> String {
-    s.trim_matches(|c: char| c.is_whitespace() && c != '\u{a0}').to_string()
-}
-
-/// Takes U+00A0 from the ends of the names too, as a blank of the record's code page; but for a record read in 1251 whose
-/// names are 866 ones by the guess an open makes ([`detect_codepage`]): there it is the byte of «а», and stays (#652).
-pub(super) fn trim_names(rec: &mut Oscillogram, read: Encoding) {
-    let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
-    let mut names: Vec<&mut String> = names.collect();
-    if matches!(read, Encoding::Cp1251 | Encoding::Auto) {
-        let guess: Vec<u8> = names.iter().flat_map(|n| encode_text(n.trim(), Encoding::Cp1251)).collect();
-        if detect_codepage(&guess) == Encoding::Cp866 {
-            return;
+    let chars: Vec<char> = s.chars().collect();
+    let blank = |c: char| c.is_whitespace() && c != '\u{a0}';
+    let (mut from, mut to) = (0, chars.len());
+    loop {
+        let run = chars[from..to].iter().take_while(|&&c| c == '\u{a0}').count();
+        match run {
+            0 if from < to && blank(chars[from]) => from += 1,
+            0 | 1 => break,
+            _ => from += run,
         }
     }
-    for n in &mut names {
-        **n = n.trim().to_string();
+    loop {
+        let run = chars[from..to].iter().rev().take_while(|&&c| c == '\u{a0}').count();
+        match run {
+            0 if from < to && blank(chars[to - 1]) => to -= 1,
+            0 | 1 => break,
+            _ => to -= run,
+        }
+    }
+    chars[from..to].iter().collect()
+}
+
+/// Takes the lone U+00A0 from the ends of the names too, as a blank of the record's code page; but not for a record read
+/// in 1251, where it may be «а» of 866: the program takes it away once the page is settled, when that is 1251.
+pub(super) fn trim_names(rec: &mut Oscillogram, read: Encoding) {
+    if matches!(read, Encoding::Cp1251 | Encoding::Auto) {
+        return;
+    }
+    let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+    for n in names {
+        *n = n.trim().to_string();
     }
 }
 

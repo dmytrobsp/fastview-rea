@@ -458,6 +458,19 @@ pub(super) fn keep_groups(now: &mut SetTree, was: &SetTree) {
     }
 }
 
+/// Renames the channels in the groups of `node` (`Oscillogram`): each channel's node by `channel`, each formula by
+/// `formula`.
+pub(super) fn rename_group_names(node: &mut SetNode, channel: &dyn Fn(&mut SetNode), formula: &dyn Fn(&str) -> String) {
+    let Some(groups) = node.children.get_mut(GROUPS) else { return };
+    for (title, n) in groups.children.values_mut().flat_map(|g| g.children.iter_mut()) {
+        if title.starts_with("Channel") {
+            channel(n);
+        } else if let Some(f) = n.attrs.get("Formula").map(|f| formula(f)) {
+            n.set_str("Formula", &f);
+        }
+    }
+}
+
 /// The places in the groups of `node` (`Oscillogram`) follow the section keys that `new_of` knows.
 pub(super) fn rekey_groups(node: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
     let Some(groups) = node.children.get_mut(GROUPS) else { return };

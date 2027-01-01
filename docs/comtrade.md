@@ -280,10 +280,12 @@ program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
 
-Blanks around a station, recorder or channel name go. U+00A0 is one too, but for a record read in 1251 whose names are
-866 ones by the guess of an open: its byte 0xA0 is «а» there, and stays (#652). A `.set` written before that names such a
-channel without the letter; what it says of that name goes to the channel. A new record that would have a name beginning
-or ending with that byte is written in 1251 when that holds the names.
+Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
+name's end is the byte 0xA0, which is «а» of 866: it goes only when the record's page, as the guess and then the `.set`
+settle it, is 1251 (#652). Two or more in a row are blanks. A `.set` written before «а» was kept names such a channel
+without the letter; what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to the
+channel. Of «Фаз» and «Фаза» in one record, what an older `.set` says of «Фаз» belongs to «Фаз». A new record that would
+have a name beginning or ending with the byte 0xA0 is written in 1251 when that holds the names.
 
 ## What is not supported
 
