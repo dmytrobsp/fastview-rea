@@ -1113,7 +1113,8 @@ impl Doc {
     /// without it: what it says of that name goes to the channel.
     fn find_cut_names(&mut self) {
         let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
-        let (mut keys, mut names): (Vec<(String, String, bool)>, Vec<(String, String)>) = Default::default();
+        let mut keys: Vec<(String, String, bool)> = Vec::new();
+        let mut names: Vec<(String, String)> = Vec::new();
         for (i, key) in file.iter().enumerate() {
             // (The letter is U+00A0 in a key, which is 1251 text.)
             let cut = key.trim().to_string();
