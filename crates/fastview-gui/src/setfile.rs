@@ -1955,6 +1955,14 @@ impl App {
         }) {
             self.chrome.frame_normal = Some(r);
         }
+        // The inner size at the outer position (egui's `with_position`); a minimised window has neither.
+        let placement = ctx.input(|i| {
+            let v = i.viewport();
+            let inner = v.inner_rect.filter(|_| v.minimized != Some(true))?;
+            let at = v.outer_rect.map_or(inner.min, |o| o.min);
+            Some((egui::Rect::from_min_size(at, inner.size()), v.maximized.unwrap_or(false)))
+        });
+        self.chrome.frame_last = placement.or(self.chrome.frame_last);
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
@@ -1964,14 +1972,7 @@ impl App {
         let queue: Vec<usize> = if self.setfile.exit_ok { Vec::new() } else { (0..self.docs.len()).filter(|&i| needs_save_prompt(&self.docs[i])).collect() };
         if queue.is_empty() {
             // The frame closes: the workspace is saved.
-            // The inner size at the outer position (egui's `with_position`).
-            let placement = ctx.input(|i| {
-                let v = i.viewport();
-                let inner = v.inner_rect?;
-                let at = v.outer_rect.map_or(inner.min, |o| o.min);
-                Some((egui::Rect::from_min_size(at, inner.size()), v.maximized.unwrap_or(false)))
-            });
-            self.save_workspace(placement);
+            self.save_workspace(self.chrome.frame_last);
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);

@@ -90,6 +90,12 @@ pub fn ring_wanted() -> bool {
 /// window the system's frame, which has no ring to leave out. Set once at start-up.
 static UNDECORATED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 
+/// [`set_undecorated`]'s answer.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn undecorated() -> bool {
+    UNDECORATED.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn set_undecorated(undecorated: bool) {
     UNDECORATED.store(undecorated, std::sync::atomic::Ordering::Relaxed);
 }

@@ -56,6 +56,7 @@ mod oscgeom;
 mod paneid;
 mod pdfout;
 mod persist;
+mod placement;
 mod places;
 mod popmenu;
 mod print_ui;
@@ -469,7 +470,11 @@ fn main() -> eframe::Result<()> {
     // the work area less its borders (`first_run_client`; for example
     // 1906 × 1016 shown of a 2560 × 1392 work area at 100 %).
     let mut placement = None;
-    if let Some((r, max)) = window_placement(&persist::Store::load()) {
+    let saved = window_placement(&persist::Store::load());
+    // The monitor it was on may be gone.
+    #[cfg(windows)]
+    let saved = saved.map(|(r, max)| (placement::on_screen(r, &popmenu::monitors()), max));
+    if let Some((r, max)) = saved {
         viewport = viewport.with_inner_size(r.size()).with_position(r.min).with_maximized(max);
         placement = (!max).then_some(r);
     } else if let Some(size) = default_frame_size() {
@@ -485,6 +490,13 @@ fn main() -> eframe::Result<()> {
         viewport.inner_size = viewport.inner_size.map(|v| v / s);
         viewport.min_inner_size = viewport.min_inner_size.map(|v| v / s);
         viewport.position = viewport.position.map(|p| (p.to_vec2() / s).to_pos2());
+    }
+    // eframe's window is made restored on Windows and maximised when it is ready for it (`placement::maximise_hidden`).
+    #[cfg(windows)]
+    let maximised = saved.filter(|&(_, max)| max).map(|(r, _)| r);
+    #[cfg(windows)]
+    {
+        viewport.maximized = None;
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Command line: `-Dst <dir>`, `-Find` (open
@@ -517,6 +529,10 @@ fn main() -> eframe::Result<()> {
             #[cfg(windows)]
             if let Some(native) = window_scale(cc) {
                 device_window(&cc.egui_ctx, native);
+            }
+            #[cfg(windows)]
+            if let Some(r) = maximised {
+                placement::maximise_hidden(cc, r);
             }
             Ok(Box::new(app))
         }),
@@ -599,6 +615,11 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     app.chrome.own_caption = own_caption;
     app.chrome.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
     app.chrome.splash_until = Some(2.0);
+    #[cfg(windows)]
+    if placement::started_minimised() {
+        app.chrome.minimise = true;
+        app.chrome.splash_until = None;
+    }
     app.print.fonts = fonts;
     let c = ctx.clone();
     app.instance = inst_dir.and_then(|d| instance::serve(d, move || c.request_repaint()));
@@ -1132,6 +1153,10 @@ impl App {
                 // the window by Windows' suggestion.
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition((r.min.to_vec2() / ppp).to_pos2()));
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(r.size() / ppp));
+            }
+            // After the size and the place, which the window comes back to, maximised or not.
+            if std::mem::take(&mut self.chrome.minimise) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
             }
         }
         if self.chrome.min_size_ppp != native {
