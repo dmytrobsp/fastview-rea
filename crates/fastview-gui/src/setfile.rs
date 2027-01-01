@@ -1493,7 +1493,7 @@ impl App {
         let same = converted.is_none() && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
         let record = (!same).then(|| new.record(d, converted));
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
-        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment())?;
+        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
         if new.has_made() || put_in || converted.is_some() {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
@@ -1567,7 +1567,7 @@ impl App {
             }
         }
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment)?;
+        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
@@ -1576,15 +1576,19 @@ impl App {
     }
 
     /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
-    /// record's `comment`, all of them or none.
-    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>) -> Result<(), String> {
+    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
+    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
+    /// without a comment empties a `.hdr` that is there (the question before the save names it).
+    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), String> {
         let d = &self.docs[di];
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         let mut files = Vec::new();
         let hdr = target.with_extension("hdr");
-        if let Some(b) = comment.clone().filter(|_| kind == ".cfg").and_then(|t| d.comment_bytes(t)) {
-            if !std::fs::read(&hdr).is_ok_and(|f| f == b) {
-                files.push((hdr, b));
+        if kind == ".cfg" {
+            match comment.clone().and_then(|t| d.comment_bytes(t)) {
+                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, b)),
+                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Vec::new())),
+                _ => {}
             }
         }
         files.push((recset::set_path(target), t.to_file_bytes()));
@@ -1594,6 +1598,7 @@ impl App {
                 if let Some(t) = comment {
                     sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
                 }
+                sections.hdr.get_or_insert_default();
                 files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
             } else {
                 let (cfg, dat) = comtrade::write(rec, names);
@@ -2213,8 +2218,8 @@ impl Doc {
             if dat.exists() {
                 out.push(dat);
             }
-            let kept = |b: Vec<u8>| std::fs::read(&hdr).is_ok_and(|f| f == b);
-            if hdr.exists() && self.new_comment_bytes().is_some_and(|b| !kept(b)) {
+            // Without a comment the save empties it.
+            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f == self.new_comment_bytes().unwrap_or_default()) {
                 out.push(hdr);
             }
         }
@@ -2316,6 +2321,8 @@ pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
 #[cfg(test)]
 mod as_shown;
+#[cfg(test)]
+mod beside_tests;
 #[cfg(test)]
 mod copies_tests;
 #[cfg(test)]

@@ -116,6 +116,16 @@ pub struct SettingsDlg {
     pub language: String,
 }
 
+/// The bytes of the `.hdr` file beside the record `record`.
+pub(crate) fn comment_file(record: &std::path::Path) -> Option<Vec<u8>> {
+    ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(record.with_extension(e)).ok())
+}
+
+/// `record` is a `.cff` with a `.cfg` of the same name beside it.
+fn cff_beside_cfg(record: &std::path::Path) -> bool {
+    record.extension().is_some_and(|e| e.eq_ignore_ascii_case("cff")) && ["cfg", "CFG", "Cfg"].iter().any(|e| record.with_extension(e).is_file())
+}
+
 /// The comment dialog in record mode: the `.hdr` text and its code page.
 #[derive(Debug, Clone)]
 pub struct HdrEdit {
@@ -359,9 +369,8 @@ impl Doc {
         }
         let raw: Option<Vec<u8>> = match &self.cff.hdr {
             Some(t) => Some(comtrade::encode_text(t, enc)),
-            None => self.path.as_ref().and_then(|p| {
-                ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(p.with_extension(e)).ok())
-            }),
+            // A `.hdr` beside a `.cfg` of the same name is that record's, not a `.cff`'s (#541).
+            None => self.path.as_deref().filter(|p| !cff_beside_cfg(p)).and_then(comment_file),
         };
         if let Some(b) = raw {
             let guess = if matches!(program, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&b) } else { program };

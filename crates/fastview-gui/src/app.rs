@@ -6445,7 +6445,8 @@ mod undo_gap_tests {
         doc(&app).hdr_text()
     }
 
-    /// #522: a `.hdr` the document did not write is neither changed nor hidden by a `.cff` saved beside it.
+    /// #522, #595: a `.hdr` the document did not write is not changed by a `.cff` saved beside it, and the `.cff`, which has
+    /// no comment, does not show it.
     #[test]
     fn a_cff_leaves_a_comment_file_of_another_hand() {
         let dir = tempfile::tempdir().unwrap();
@@ -6456,7 +6457,7 @@ mod undo_gap_tests {
         let file = fvb_core::comtrade::FileType { rev: 2013, ..doc(&app).osc.file_type() };
         app.save_doc_with(0, &dir.path().join("out.cff"), crate::setfile::SaveHow { file, complex: Default::default() }).unwrap();
         assert_eq!(std::fs::read(&hdr).unwrap(), b"a note of the user's");
-        assert_eq!(comment_of_file(dir.path(), "out.cff"), "a note of the user's");
+        assert_eq!(comment_of_file(dir.path(), "out.cff"), "");
     }
 
     /// A 2013 record `rec.cff` in `dir` with the comment section `section`, and `hdr` as the file beside it.

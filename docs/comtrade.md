@@ -180,6 +180,7 @@ standard, the data format and the kind of file chosen in its window ([below](#an
   file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
   the user chooses.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
+  A new record says its comment itself, an empty one too ([below](#a-records-comment-is-its-own)).
 
 ### Another standard or data format
 
@@ -233,12 +234,22 @@ A `.cff` is one file with sections in this order:
   type the CFG section names. A file an older build of CASTOR wrote (int32 rows under `DAT BINARY: n---` for a
   record whose type line says `ASCII`) still reads.
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`: in the window of «Зберегти як…» it can be
-  chosen with that standard. CASTOR writes CFG, then the INF and
-  HDR sections that came with the record, then its own SET section (the record's settings), then the DAT section in
+  chosen with that standard. CASTOR writes CFG, then the INF section
+  that came with the record, the HDR section (empty when there is no comment), then its own SET section (the record's settings), then the DAT section in
   the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
-- **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, if there is one.
-  A save onto the `.cff` the record was opened from, when it is still that record, does not rewrite it and leaves such
-  a `.hdr` alone.
+- **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, but not when a
+  `.cfg` of the same name is there: that `.hdr` is the `.cfg`'s. A save onto the `.cff` the record was opened from, when
+  it is still that record, does not rewrite it and leaves such a `.hdr` alone.
+
+### A record's comment is its own
+
+A record CASTOR writes never shows a comment of another record (#595, #541):
+
+- a `.cff` has an HDR section in any case, empty when there is no comment, so it reads no `.hdr`;
+- a `.cfg` written without a comment beside a `.hdr` that has text empties that file; «Зберегти як…» asks first, as it
+  does before it replaces a `.hdr` by another comment. No `.hdr` is made where there was none;
+- a `.cff` that is not rewritten (another program's, with no HDR section) takes no `.hdr` that stands beside a `.cfg` of its
+  name (above).
 
 ## Text
 
