@@ -2055,12 +2055,24 @@ impl App {
         let plot = full.width() - crate::laneheader::panel_width_set(d, full.width(), d.panel_w);
         let usable = plot >= crate::dpi::s(g::USABLE_PLOT);
         let now = ui.input(|i| i.time);
-        if let Some(o) = following.filter(|o| o.plot == plot) {
-            // A divider still held, or the window's edge (the system's own move loop: no button is seen here), goes on.
-            if usable && now - o.since >= OPEN_FIT_SETTLES && !ui.input(|i| i.pointer.any_down()) {
-                self.docs[ai].open_fit = None;
+        // A divider still held goes on (its release is a frame of its own).
+        let held = ui.input(|i| i.pointer.any_down());
+        // The frame that settles a usable width after its time, with nothing else to draw one.
+        let settle_in = |left: f64| {
+            if usable && !held {
+                ui.ctx().request_repaint_after(std::time::Duration::from_secs_f64(left.max(0.0)));
             }
-            return;
+        };
+        if let Some(o) = following {
+            // The width kept until now first: this frame's may be another one already.
+            if o.plot >= crate::dpi::s(g::USABLE_PLOT) && now - o.since >= OPEN_FIT_SETTLES && !held {
+                self.docs[ai].open_fit = None;
+                return;
+            }
+            if o.plot == plot {
+                settle_in(OPEN_FIT_SETTLES - (now - o.since));
+                return;
+            }
         }
         // Measured as a default-sized MDI child (see `view_width_at_creation`), not at its final size.
         let area = self.geo.mdi_area;
@@ -2075,6 +2087,9 @@ impl App {
         let d: &mut Doc = &mut self.docs[ai];
         d.xscale = Some(scale);
         d.open_fit = (pref.is_none() && (following.is_some() || !usable)).then_some(crate::app::OpenFit { scale, plot, since: now });
+        if d.open_fit.is_some() {
+            settle_in(OPEN_FIT_SETTLES);
+        }
     }
 
     /// Applies the frame's acts in the order they were pushed, then keeps the offsets in their range and runs the

@@ -174,3 +174,101 @@ fn a_record_opened_beside_another_group_fills_its_pane_when_shown() {
     let (plot, record) = plot_and_record(&w);
     assert!(record >= 0.9 * plot, "{record} of {plot} px");
 }
+
+/// The delay after which the frame asks for the next one.
+fn next_frame(w: &mut Win) -> std::time::Duration {
+    let raw = next_input(&w.ctx, w.size, vec![]);
+    let out = w.ctx.run(raw, |ctx| w.app.frame_ui(ctx));
+    out.viewport_output[&egui::ViewportId::ROOT].repaint_delay
+}
+
+/// #620: a usable width that has stood its time is settled also when nothing was drawn meanwhile: the window widened, left
+/// at rest and narrowed again at one stroke (Win+arrow) keeps the scale.
+#[test]
+fn a_width_at_rest_is_settled_without_a_frame_in_between() {
+    let mut w = narrow();
+    w.size.x = 1900.0;
+    w.idle(1);
+    let wide = scale(&w);
+    // Ten seconds without a frame, then the half of the screen.
+    w.t += 10.0;
+    w.size.x = 950.0;
+    w.idle(1);
+    assert_eq!((scale(&w), w.app.active_doc().unwrap().open_fit), (wide, None));
+}
+
+/// #620: while the width has yet to stand its time the frame asks for one at the end of it; once settled, and while the
+/// pane is too narrow to settle at all, for none.
+#[test]
+fn a_frame_is_asked_for_until_the_scale_is_settled() {
+    let calm = |w: &mut Win| (0..80).map(|_| next_frame(w)).last().unwrap();
+    let mut w = narrow();
+    let none = calm(&mut w);
+    assert!(none > std::time::Duration::from_secs(1), "narrow and at rest: {none:?}");
+    w.size.x = 1900.0;
+    w.idle(3);
+    let wait = next_frame(&mut w);
+    assert!(wait <= std::time::Duration::from_millis(500), "{wait:?}");
+    assert!(w.app.active_doc().unwrap().open_fit.is_some(), "not settled yet");
+    let none = calm(&mut w);
+    assert!(none > std::time::Duration::from_secs(1), "settled: {none:?}");
+    assert_eq!(w.app.active_doc().unwrap().open_fit, None);
+}
+
+/// The settings file of the demo record at the scale `x`.
+fn settings_of_scale(name: &str, x: f64) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("castor-open-scale-{name}-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("one.set");
+    std::fs::write(&file, fvb_core::settree::utf16le_crlf(&format!("<settings><category name=\"View\" XScale=\"{x}\"/></settings>"))).unwrap();
+    file
+}
+
+/// #620: a scale read from a settings file is the user's, also when it is the very one the narrow pane gave.
+#[test]
+fn a_loaded_scale_equal_to_the_narrow_one_stays() {
+    let mut w = narrow();
+    let opened = scale(&w);
+    let file = settings_of_scale("same", opened);
+    w.app.load_settings_from(0, &file);
+    w.idle(2);
+    assert_eq!(scale(&w), opened);
+    widen(&mut w, 1900.0);
+    assert_eq!(scale(&w), opened);
+    let _ = std::fs::remove_dir_all(file.parent().unwrap());
+}
+
+/// #620: a settings load made in the narrow pane and undone after it was widened leaves the record following the pane
+/// again, not squeezed for good; scrolled in between or not.
+#[test]
+fn an_undone_settings_load_goes_on_following_the_pane() {
+    for first in [0, 3] {
+        let mut w = narrow();
+        let file = settings_of_scale("undo", 0.5);
+        w.app.load_settings_from(0, &file);
+        w.idle(2);
+        assert_eq!(scale(&w), 0.5);
+        widen(&mut w, 1900.0);
+        w.app.active_doc_mut().unwrap().first = first;
+        w.idle(2);
+        w.app.dispatch(app::Command::Undo);
+        w.idle(2);
+        let (plot, record) = plot_and_record(&w);
+        assert!(scale(&w) != 0.5 && record >= 0.9 * plot, "first {first}: {record} of {plot} px");
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+}
+
+/// #620: a change of the record's times in the narrow pane (a merge at another rate) scales the view with it; that is not
+/// the user's zoom, and the record goes on following the pane.
+#[test]
+fn a_change_of_the_times_goes_on_following_the_pane() {
+    let mut w = narrow();
+    let opened = scale(&w);
+    w.app.active_doc_mut().unwrap().carry_places(|k| k, 0.5, None);
+    w.idle(2);
+    assert_eq!(scale(&w), opened / 2.0);
+    widen(&mut w, 1900.0);
+    let (plot, record) = plot_and_record(&w);
+    assert!(record >= 0.9 * plot, "{record} of {plot} px");
+}

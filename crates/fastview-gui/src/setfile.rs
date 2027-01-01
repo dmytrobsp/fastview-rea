@@ -1232,7 +1232,8 @@ impl Doc {
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         let view = recset::read_view(d.set.tree.section("View"));
         if let Some(x) = view.xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
-            d.xscale = Some(x);
+            // The file's own, also when it is the one a narrow pane gave: it follows nothing.
+            (d.xscale, d.open_fit) = (Some(x), None);
         }
         d.y_analog = view.y_analog as f32;
         let late = d.read_view_state(!from_command);
@@ -2085,6 +2086,7 @@ pub struct SettingsSnapshot {
     time_unit: TimeUnit,
     show_grid: bool,
     xscale: Option<f64>,
+    open_fit: Option<crate::app::OpenFit>,
     dif_pairs: Vec<crate::diagram::ChanPair>,
     rx_pairs: Vec<crate::diagram::ChanPair>,
     codepage: Encoding,
@@ -2104,6 +2106,7 @@ impl Doc {
             time_unit: self.time_unit,
             show_grid: self.show_grid,
             xscale: self.xscale,
+            open_fit: self.open_fit,
             dif_pairs: self.dif_pairs.clone(),
             rx_pairs: self.rx_pairs.clone(),
             codepage: self.codepage,
@@ -2279,6 +2282,11 @@ impl App {
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
+        // A scale that was still following its narrow pane goes on, from the record's beginning as it was then (#620).
+        d.open_fit = s.open_fit;
+        if d.open_fit.is_some() {
+            d.first = 0;
+        }
         (d.dif_pairs, d.rx_pairs) = (s.dif_pairs, s.rx_pairs);
         d.put_visor_places(s.visors);
         d.drop_bar_position();
