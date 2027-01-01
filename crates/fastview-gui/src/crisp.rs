@@ -65,11 +65,9 @@ fn snap(shape: &mut Shape, ppp: f32) {
             }
             stroke.width = pen;
         }
-        // An outline's stroke is centred on its rectangle: the pen's outer edge goes to the pixel grid.
+        // epaint strokes a rectangle outside its edges: the edges go to the pixel grid.
         Shape::Rect(r) if r.stroke.width == HAIRLINE => {
-            let o = r.rect.expand(HAIRLINE / 2.0);
-            let o = Rect::from_min_max(pos2(edge(o.min.x), edge(o.min.y)), pos2(edge(o.max.x), edge(o.max.y)));
-            r.rect = o.shrink(pen / 2.0);
+            r.rect = Rect::from_min_max(pos2(edge(r.rect.min.x), edge(r.rect.min.y)), pos2(edge(r.rect.max.x), edge(r.rect.max.y)));
             r.stroke.width = pen;
         }
         _ => {}
@@ -146,7 +144,7 @@ mod tests {
                     Shape::Rect(r) if r.stroke.color == C => {
                         let w = r.stroke.width;
                         assert!((w * ppp - ppp.round()).abs() < 1e-3, "ppp {ppp}: {} pixels", w * ppp);
-                        let o = r.rect.expand(w / 2.0);
+                        let o = r.rect;
                         assert!([o.min.x, o.min.y, o.max.x, o.max.y].iter().all(|&v| on_grid(v, ppp)), "ppp {ppp}: an outline {o:?}");
                         outlines += 1;
                     }
@@ -154,6 +152,44 @@ mod tests {
                 }
             }
             assert_eq!((segments, outlines, others), (3, 1, 2), "ppp {ppp}");
+        }
+    }
+
+    /// The pixels themselves: across each line and outline side the pen's device pixels are solid and no pixel is shaded.
+    #[test]
+    fn a_snapped_hairline_covers_whole_pixels_solid() {
+        for ppp in [1.25f32, 1.5, 1.75] {
+            let canvas = crate::raster::render(egui::vec2(120.0, 100.0), ppp, None, |ctx| {
+                install(ctx);
+                let p = ctx.layer_painter(LayerId::background());
+                let pen = Stroke::new(1.0f32, Color32::BLACK);
+                p.hline(10.0..=110.0, 20.3, pen);
+                p.vline(100.6, 30.0..=90.0, pen);
+                p.rect_stroke(Rect::from_min_max(pos2(20.3, 40.7), pos2(80.9, 70.2)), 0.0, pen);
+            });
+            // The runs of inked pixels along a row or a column of the canvas; a shaded pixel fails.
+            let runs = |at: &dyn Fn(usize) -> [u8; 3], n: usize| {
+                let mut runs = Vec::new();
+                let mut len = 0;
+                for i in 0..=n {
+                    // (A level or two off by the blending's rounding counts as solid.)
+                    let c = if i < n { at(i) } else { [255; 3] };
+                    let (white, black) = (c.iter().all(|&v| v > 250), c.iter().all(|&v| v < 5));
+                    assert!(white || black, "ppp {ppp}: a shaded pixel {c:?} at {i}");
+                    if black {
+                        len += 1;
+                    } else if len > 0 {
+                        runs.push(len);
+                        len = 0;
+                    }
+                }
+                runs
+            };
+            let pen = ppp.round() as usize;
+            let (x, y) = ((50.0 * ppp) as usize, (55.0 * ppp) as usize);
+            // Down through the line and the outline's top and bottom; across through the outline's sides and the line.
+            assert_eq!(runs(&|i| canvas.px[i * canvas.w + x], canvas.h), [pen; 3], "ppp {ppp}: down");
+            assert_eq!(runs(&|i| canvas.px[y * canvas.w + i], canvas.w), [pen; 3], "ppp {ppp}: across");
         }
     }
 
