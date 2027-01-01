@@ -145,7 +145,12 @@ impl Doc {
     /// size, or than it has channels, are not made, which [`super::DocSet::cut`] says.
     pub(super) fn read_copies(&mut self) -> Vec<DroppedComment> {
         let there = self.copies();
+        // (Their sections go with them, but the tree has those of the ones to come already.)
+        let tree = (!there.is_empty()).then(|| self.set.tree.clone());
         let dropped = if there.is_empty() { Vec::new() } else { self.take_copies(&there) };
+        if let Some(t) = tree {
+            self.set.tree = t;
+        }
         let nodes: Vec<SetNode> = self.set.tree.section("View").and_then(|v| v.child(COPIES)).map(|c| complex::numbered(c, "").cloned().collect()).unwrap_or_default();
         let na = self.osc.analog.len();
         let mut keys: Vec<String> = (0..na + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
@@ -324,18 +329,21 @@ impl Doc {
                     UndoStep::Delete(_) | UndoStep::View(_) => continue,
                 };
                 r.chans.iter_mut().for_each(|c| c.copying = Copying::default());
+                keep_colours(&mut r.chans, &r.osc);
                 r.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
             }
         }
         self.chans.iter_mut().for_each(|c| c.copying = Copying::default());
         self.dig_flags.iter_mut().for_each(|f| f.copying = Copying::default());
-        // They count among the places the colours come from now: the ones shown stay, as the file's settings have them.
-        for (place, k) in crate::chandlg::rows(self).into_iter().enumerate() {
-            if let ChanKey::Analog(i) = k {
-                let a = &self.osc.analog[i];
-                self.chans[i].custom_color |= self.chans[i].color != crate::app::channel_color(&a.id, &a.phase, place);
-            }
-        }
+        keep_colours(&mut self.chans, &self.osc);
+    }
+}
+
+/// The copies among the analog channels `chans` of `osc` count among the places the colours come from now: the ones shown stay,
+/// as the settings of the file they are channels in have them.
+fn keep_colours(chans: &mut [crate::app::ChanView], osc: &fvb_core::Oscillogram) {
+    for (place, (c, a)) in chans.iter_mut().zip(&osc.analog).enumerate() {
+        c.custom_color |= c.color != crate::app::channel_color(&a.id, &a.phase, place);
     }
 }
 

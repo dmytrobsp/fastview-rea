@@ -435,3 +435,21 @@ fn a_file_open_in_another_tab_is_known_by_any_spelling() {
         assert_eq!(tab(mine, "in/../rec.cfg"), title);
     }
 }
+
+/// A copy keeps its name and its settings over a load of the settings it was saved in.
+#[test]
+fn a_copy_keeps_its_settings_over_a_load() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    app.duplicate_channels(0, &[ChanKey::Analog(1)]);
+    let names = names_of(&app);
+    assert_eq!(names[4], "Струм (2)");
+    app.docs[0].chans[2].invert = true;
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    std::fs::copy(dir.path().join("rec.set"), dir.path().join("kept.set")).unwrap();
+    assert_eq!(names_of(&again(&dir.path().join("rec.cfg"))), names, "opened again");
+    app.load_settings_from(0, &dir.path().join("kept.set"));
+    assert_eq!((names_of(&app), app.docs[0].chans[2].invert), (names, true));
+}
