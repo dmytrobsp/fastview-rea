@@ -113,7 +113,7 @@ fn an_older_set_file_is_for_both() {
     std::fs::remove_file(&records[1]).unwrap();
     std::fs::write(dir.path().join("rec.set"), SetTree::default().to_file_bytes()).unwrap();
     save(&mut again(&records[0]));
-    assert_eq!(set(dir.path(), "rec").section("Oscillogram").unwrap().get_str("SavedFor", ""), "cfg");
+    assert_eq!(set(dir.path(), "rec").section("Oscillogram").unwrap().get_str("SavedFor", ""), "rec.cfg");
     assert!(!dir.path().join("rec.cfg.set").exists());
 }
 
@@ -159,6 +159,60 @@ fn a_record_is_deleted_with_its_own_settings() {
     assert!(names(&records[0]).contains("rec.set"), "the other one has its own");
     std::fs::remove_file(dir.path().join("rec.cff.set")).unwrap();
     assert!(!names(&records[0]).contains("rec.set") && !names(&records[1]).contains("rec.set"), "of both");
+}
+
+/// Both records of a name deleted together take a `.set` of both with them, and each other's; each file once.
+#[test]
+fn both_records_are_deleted_with_all_their_settings() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = two_records(dir.path());
+    let deleted = |r: &[PathBuf]| {
+        let mut all: Vec<String> = crate::finder::companions_of_all(r).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect();
+        all.sort();
+        all
+    };
+    std::fs::write(dir.path().join("rec.set"), SetTree::default().to_file_bytes()).unwrap();
+    assert!(!deleted(&records[..1]).contains(&"rec.set".to_string()));
+    for r in [[records[0].clone(), records[1].clone()], [records[1].clone(), records[0].clone()]] {
+        assert_eq!(deleted(&r), ["rec.cff", "rec.cfg", "rec.dat", "rec.set"]);
+    }
+    for r in &records {
+        save(&mut again(r));
+    }
+    assert!(dir.path().join("rec.cfg.set").exists());
+    assert_eq!(deleted(&records), ["rec.cff", "rec.cfg", "rec.cfg.set", "rec.dat", "rec.set"]);
+}
+
+/// A note that names another record than the `.set`'s own counts for none: a version that does not know it has carried it
+/// into the `.set` of a new record, or the record and its `.set` have got another name.
+#[test]
+fn a_note_of_another_name_is_none() {
+    let dir = tempfile::tempdir().unwrap();
+    let records = two_records(dir.path());
+    let mut app = again(&records[0]);
+    app.docs[0].type_record_comment("typed");
+    save(&mut app);
+    let note = |stem: &str| set(dir.path(), stem).section("Oscillogram").unwrap().get_str("SavedFor", "");
+    assert_eq!(note("rec"), "rec.cfg");
+    // The older version saves rec.cfg as out.cff: its settings with all there is in them.
+    std::fs::copy(&records[1], dir.path().join("out.cff")).unwrap();
+    std::fs::copy(dir.path().join("rec.set"), dir.path().join("out.set")).unwrap();
+    assert_eq!(seen(&again(&dir.path().join("out.cff"))).comment, "typed");
+    // And rec.cfg renamed, with its files.
+    for e in ["cfg", "dat", "set"] {
+        std::fs::copy(dir.path().join("rec").with_extension(e), dir.path().join("New").with_extension(e)).unwrap();
+    }
+    assert_eq!(seen(&again(&dir.path().join("New.cfg"))).comment, "typed");
+    save(&mut again(&dir.path().join("out.cff")));
+    assert_eq!(note("out"), "out.cff");
+    // The name in other letters is the same one.
+    let (to, cff) = (dir.path().join(if cfg!(windows) { "REC.set" } else { "rec.set" }), &records[1]);
+    let mut t = set(dir.path(), "rec");
+    t.section_mut("Oscillogram").set_str("SavedFor", "REC.CFG");
+    std::fs::remove_file(dir.path().join("rec.set")).unwrap();
+    std::fs::write(to, t.to_file_bytes()).unwrap();
+    assert_eq!(seen(&again(cff)).comment, "", "the other one's");
+    assert_eq!(seen(&again(&records[0])).comment, "typed");
 }
 
 /// The record `rec` and its comment file, or one with the settings `with`, opened from a folder of its own.
@@ -310,7 +364,7 @@ fn random_chains_of_two_records_of_one_name() {
                         let _ = before.get("a.set").is_some_and(|b| t.load_bytes(b));
                         let whose = t.section("Oscillogram").map(|o| o.get_str("SavedFor", "")).unwrap_or_default();
                         let alone = !files[1 - i].exists() || before.contains_key(["a.cff.set", "a.cfg.set"][i]);
-                        if whose == ["cfg", "cff"][i] || whose.is_empty() && alone {
+                        if whose == ["a.cfg", "a.cff"][i] || whose.is_empty() && alone {
                             free.push("a.set".into());
                         }
                         // (The comment it came with is not asked about.)

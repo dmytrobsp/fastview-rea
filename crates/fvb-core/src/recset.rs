@@ -282,7 +282,7 @@ pub fn record_base(record: &std::path::Path) -> String {
     }
 }
 
-/// In `Oscillogram`: which of the two records of one name the settings were saved for, `cfg` or `cff` (#650).
+/// In `Oscillogram`: the name of the record file the settings were saved for, `rec.cfg` or `rec.cff` (#650).
 const SAVED_FOR: &str = "SavedFor";
 
 /// `cfg` or `cff`, by a record file's extension.
@@ -291,17 +291,25 @@ fn kind_of(record: &Path) -> Option<&'static str> {
     ["cfg", "cff"].into_iter().find(|k| ext.eq_ignore_ascii_case(k))
 }
 
-/// Notes in the settings `t` that they are of the record file `record`. An older version keeps the note and does nothing
-/// with it.
+/// Notes in the settings `t` that they are of the record file `record`. An older version does nothing with the note but
+/// carry it on, into the settings of a new record too.
 pub fn note_record(t: &mut SetTree, record: &Path) {
-    if let Some(kind) = kind_of(record) {
-        t.section_mut("Oscillogram").set_str(SAVED_FOR, kind);
+    if let (Some(_), Some(name)) = (kind_of(record), record.file_name()) {
+        t.section_mut("Oscillogram").set_str(SAVED_FOR, &name.to_string_lossy());
     }
 }
 
+/// `cfg` or `cff`, as the note in the settings `t`, read from the file `set`, says; `None` without one, and for a note of a
+/// record of another name: that came from elsewhere, or the record has been renamed since.
+fn noted_kind(t: &SetTree, set: &Path) -> Option<&'static str> {
+    let note = Path::new(t.section("Oscillogram")?.attrs.get(SAVED_FOR)?);
+    let low = |p: &Path| p.file_stem().map(|s| s.to_string_lossy().to_lowercase());
+    kind_of(note).filter(|_| low(note) == low(set))
+}
+
 /// Where the settings of `rec.cfg` and `rec.cff`, two records of one name in one folder, are (#650). `rec.set` is that of
-/// the record it says it was saved for; one that does not say, an older version's, is read by both, and kept for the other
-/// one when it has nothing else. The record that cannot have it has a file of its own: `rec.cfg.set` or `rec.cff.set`.
+/// the record it says it was saved for; one that does not say ([`noted_kind`]), an older version's, is read by both, and kept
+/// for the other one when it has nothing else. The record that cannot have it has a file of its own: `rec.cfg.set` or `rec.cff.set`.
 pub struct SetFiles {
     record: PathBuf,
     /// The file by the name of both records.
@@ -324,7 +332,7 @@ impl SetFiles {
         let other: &[&str] = if kind == "cfg" { &["cff", "CFF", "Cff"] } else { &["cfg", "CFG", "Cfg"] };
         let there = other.iter().map(|e| record.with_extension(e)).find(|p| p.is_file());
         let mut t = SetTree::default();
-        let said = if shared.exists() && t.load_path(&shared) { t.section("Oscillogram").and_then(|o| o.attrs.get(SAVED_FOR)).map(|k| k == kind) } else { None };
+        let said = if shared.exists() && t.load_path(&shared) { noted_kind(&t, &shared).map(|k| k == kind) } else { None };
         let others = there.unwrap_or_else(|| record.with_extension(other[0]));
         SetFiles { record: record.to_path_buf(), shared, own: Some((named(".set"), others)), said }
     }
@@ -350,6 +358,11 @@ impl SetFiles {
     /// `rec.cfg.set` or `rec.cff.set`, when it is there.
     pub fn named(&self) -> Option<&Path> {
         self.own.as_ref().map(|o| o.0.as_path()).filter(|p| p.is_file())
+    }
+
+    /// The other record of the name, there or not.
+    pub fn other(&self) -> Option<&Path> {
+        self.own.as_ref().map(|o| o.1.as_path())
     }
 
     /// `rec.set`, when it is there and the other record's.

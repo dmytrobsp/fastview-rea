@@ -307,7 +307,7 @@ fn the_archive_opens_as_the_tab_looks() {
             // Its `.set` is its own beside a record of the other type.
             let mut t = SetTree::default();
             assert!(t.load_path(&unpacked.join("rec.set")));
-            assert_eq!(t.section("Oscillogram").unwrap().get_str("SavedFor", ""), if cff { "cff" } else { "cfg" }, "{tag}");
+            assert_eq!(t.section("Oscillogram").unwrap().get_str("SavedFor", ""), if cff { "rec.cff" } else { "rec.cfg" }, "{tag}");
         }
     }
 }

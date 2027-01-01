@@ -100,7 +100,7 @@ impl Doc {
                 files.extend(self.comment_bytes(text).map(|b| ("hdr", b)));
             }
         }
-        recset::note_record(&mut t, std::path::Path::new(if self.is_cff() { "rec.cff" } else { "rec.cfg" }));
+        recset::note_record(&mut t, std::path::Path::new(&format!("{}.{}", self.name, if self.is_cff() { "cff" } else { "cfg" })));
         files.push(("set", t.to_file_bytes()));
         files
     }
