@@ -19,6 +19,44 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)), and the 2013 time-quality fields `tmq_code` /
   `leapsec` are not shown ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); the rules CASTOR follows are
   in [docs/comtrade.md](comtrade.md).
+- **Records up to 100 million analog values** (samples × analog channels). That is the size CASTOR is built and checked
+  for, for now (the maintainer's decision of 2026-12-29): about 4 to 5 GB of memory, a BINARY file of 200 to 300 MB; with
+  8 analog channels 12.5 million samples, with 32 about 3 million. Before a larger one is opened the program says how much
+  memory it needs and asks; if the memory does not suffice after a "yes", the program ends and unsaved work is lost. Each
+  file is counted alone: several large files opened together, or records already open, are not added up. For a large ASCII
+  record the size is an estimate ([#563](https://github.com/dmytrobsp/fastview-rea/issues/563)).
+- **A merge of more than about 4 GiB is refused**, whatever the computer has: about four and a half million samples with 8
+  analog and 16 discrete channels, a million with 32 and 128 ([#527](https://github.com/dmytrobsp/fastview-rea/issues/527)). A computed channel with an angle
+  counts as three channels in it.
+- **Save As of a long record** takes some seconds without showing its progress and holds several copies of the record in memory
+  ([#596](https://github.com/dmytrobsp/fastview-rea/issues/596)).
+- **Impedances in a new oscillogram.** Written as one channel, an impedance has its curve in the file and its formula in the `.set`:
+  without the `.set`, and in other programs, the circle diagram cannot show it rightly. In a file of
+  BINARY or ASCII data an impedance is kept up to a limit that the program finds for each channel, never under 100 Ohm: larger
+  values, over a dead line above all, are written as missing, and in a revision 1991 file, which cannot mark that, as the limit.
+  Save As offers FLOAT32 for such a record, which keeps them all ([#616](https://github.com/dmytrobsp/fastview-rea/issues/616)).
+  Copied into another record such a
+  channel has no angle there ([#574](https://github.com/dmytrobsp/fastview-rea/issues/574)).
+- **Save As in another standard or data format** ([#624](https://github.com/dmytrobsp/fastview-rea/issues/624)). FLOAT32 has about 7
+  significant digits, so an ASCII sample with more is rounded. Revision 1991 has no transformer ratios, no mark for missing samples
+  and no time zone. Where the currents and voltages of a vector channel are rounded by more than about 5 %, its angle is not kept;
+  the window says so. A date with two digits of the year is one of 1970 to 2069.
+- **Copies of channels in older versions.** CASTOR 0.10.1 and older do not show the copies a `.set` names, and a formula over a copy
+  gives their message about a wrong channel name ([#591](https://github.com/dmytrobsp/fastview-rea/issues/591)).
+- **Discrete rows among the analog ones in older versions.** CASTOR 0.10.1 and older show the discrete rows below the others
+  and, when they save the settings, leave the places of the discrete rows out: opened again in a newer version, the discrete
+  rows are below the others too ([#627](https://github.com/dmytrobsp/fastview-rea/issues/627)).
+- **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
+  ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
+  other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
+- **A save cut short can leave a file beside the record.** A record's files are replaced all or none, but if the program
+  or the computer stops between the two replacements, the previous samples stay as `<name>.dat.castor-old-XXXXXX`. With no
+  new `.cfg` in place, renaming that file back to `<name>.dat` restores the record
+  ([#537](https://github.com/dmytrobsp/fastview-rea/issues/537)).
+- **The time a merge adds may read back as another value than 0 in a file of whole numbers.** A merged record is 0 before
+  and after a channel's own record. A `BINARY` file stores it by the channel's scale and offset (`a`, `b`): where the
+  offset puts 0 outside 16 bits, the file holds the nearest value it can; elsewhere 0 is right to half a step of the
+  scale. ([#578](https://github.com/dmytrobsp/fastview-rea/issues/578))
 - **No fault location.** CASTOR has no fault-location analysis (the maintainer's decision of 2026-12-02); a `.set`
   file that carries such settings opens normally, and the section is kept unchanged when the file is saved again.
   ([#324](https://github.com/dmytrobsp/fastview-rea/issues/324))
@@ -33,6 +71,12 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 
 ## Windows and panes
 
+- **Ctrl+Shift+A and a small sine on a large DC part.** The key tells instantaneous waves from RMS or harmonic values by
+  the samples. A sine smaller than about three tenths of the DC part it stands on counts as a value.
+  ([#534](https://github.com/dmytrobsp/fastview-rea/issues/534))
+- **An added time axis and pasted channels.** An axis dropped below a pasted discrete channel that is not merged yet
+  stands above it. After the merge it can be dragged anywhere.
+  ([#357](https://github.com/dmytrobsp/fastview-rea/issues/357))
 - **A channel drag ends at the window's edge.** Channels cannot be dragged into another program or another CASTOR
   window; Copy / Paste moves them between records. ([#75](https://github.com/dmytrobsp/fastview-rea/issues/75))
 - **Diagram windows outside the main window are Windows-only.** On Linux and macOS a diagram floats inside the

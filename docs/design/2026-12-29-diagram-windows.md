@@ -60,6 +60,8 @@ centre by up to two text heights; when that is not enough it is still drawn.
 **Tables.** Rows as drawn; the header stays while the rows scroll; sliders as elsewhere in the program (8 wide in the
 layout), the wheel over a table scrolls it. Whole rows only. When any of a panel's tables scrolls, all keep the slider's
 gutter, so columns stay aligned. A name that does not fit is cut with «…» and its tooltip has it whole.
+In a narrow table the name gives way first, down to its sample and «…», before any number is cut. The number columns are as
+wide as fixed widest samples need, not the values of the moment, so they do not jump as a visor moves (#481).
 - Docked: at most four rows a table.
 - Window: two tables share the height: each gets half, and what one leaves goes to the other.
 - A table without channels is not drawn, header included.
@@ -108,6 +110,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - **Characteristics**: the block's drop-down with the reload button beside it, then one row per characteristic (open /
   close, a check box in its colour, name) and the open ones' parameters with their fields. The property grid's keyboard
   and editing stay as they are; only its look and place change. The splitter above the plane goes.
+  At the start every characteristic is closed (the maintainer, 2026-12-29; the layout draws the first one open).
 - **Values** below the characteristics (window) or below the plane (docked).
 - **Docked**: the toggle at the toolbar's right end shows the characteristics beside the diagram, 300 wide. The pane
   grows by that much towards the oscillogram and gives it back when they are hidden. If there is not enough room, or the
@@ -127,6 +130,8 @@ rules reach them as well: the names (when on) and the circle's scale by channels
   and computed channels, and from now on saved with the record and an undo step, however it was set.
 - The menu's two items stand after «Прямокутне збільшення». «Змінити…» needs an analog channel selected. «Скинути…» is
   there only when a selected channel has a range of its own.
+- The window has no line about the number of channels or the widest limits, though the layout shows one (the maintainer,
+  2026-12-29).
 - The window: a pair of fields per quantity among the selected channels (volts and kilovolts are one), filled with the
   greatest upper and the smallest lower end of all their ranges (the maintainer, 2026-12-31, #629; before, the range of
   the channel with the widest one); the unit is the shown one of the channel whose end is the larger number. A comma or a
@@ -275,3 +280,27 @@ differ, the answers hold.
 | plane-view: the plane, its scale, its footer | #532 | vector-window |
 
 vector-window also splits `pane_window`, `diag_cmd` and `toolbar_buttons` by diagram type, so the last three can run at once.
+
+## Without the values: the list of names (2026-12-30, [#586](https://github.com/dmytrobsp/fastview-rea/issues/586))
+
+Chosen by the maintainer from drawn variants after the first test build; it replaces "with «Значення» off the tables keep the
+names" above. Layouts: `values-off-vector.svg`, `values-off-vector-20.svg` (10 currents and 10 voltages in seven sizes),
+`values-off-circle.svg`, `values-off-differential.svg` in this design's folder.
+
+- «Значення» off (the circle: "none"): no table in any placement; the diagram takes its room. The characteristics stay.
+- «Назви» on: no list. «Назви» off: a framed list, white, the frame of a button, 12 from the edges of the vector diagram, 10 from
+  those of a plane: the channel's line as in the table (dashed for a current, an arrow on the vector diagram) and its name in bold.
+  Currents first, then voltages, with a small gap between them.
+- «I макс» over «U макс» in a frame of the same kind in the vector diagram's upper right corner, only the scale that has channels;
+  the planes' «Клітинка» with its square in one at its present place. With the values on the scales stay in the tables' headers.
+- **The vector diagram's list finds its arrangement**: every number of rows from three up (a group's three phases stay in one column), the
+  groups one under the other or side by side, in the upper left or the lower left corner, never over the scales' frame. Taken is
+  the one that leaves the largest circle, which may move off the middle; at equal size fewer columns and the upper corner win. When the
+  best circle's radius is under a third of the free height or 84 points, the list shows fewer rows, with a slider and the wheel.
+- **A plane's list** stands inside the plane, at most a third of its height, more names go into further columns: the circle's in the upper
+  left corner, the differential's in the lower right one above the axis; when it would hide a curve there, in the first corner that
+  hides none (then the upper right, the upper left, the lower left). It does not jump while a visor is dragged: the corner is chosen
+  anew when the channels, the view or the size change.
+- The list takes no click from the diagram under it but the wheel and the slider when it has one; a name's tooltip is the table's.
+- The printed page and the copied picture keep their legend as it is.
+
