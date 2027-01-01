@@ -139,3 +139,196 @@ UNIT: each rule above, with the `.set` round trips and undo; a model test for ma
 ## Open
 
 1. **The zoom** (section 8): waits for the maintainer's description.
+
+## Answers for the builder
+
+A builder read the design against the code on 2027-01-01. **Where an answer differs from the text above, the answer holds.** The maintainer's own answers of the same day first:
+
+1. **A mark and the mode of its channel.** A mark remembers the mode its channel was shown in when it was set (instantaneous, RMS, a harmonic with its settings). In another mode it is hidden, until the channel comes back to that one («мітка просто ховається до того моменту поки
+   канал не вернеться в той стан за якого мітка була встановлена»). This holds for every mark that stands on the curve or shows a value: time marks, level lines, vertical intervals, texts with an arrow. An interval that shows only time, and a plain text, stay **(C)**. Hidden so, a mark is not among
+   those «Показати приховані мітки» brings back. Primary / secondary, inversion and DC removal change the numbers, not the mode: the mark stays and follows.
+2. **A difference has no sign**, values and time alike.
+3. **A level above or below the curve** is accepted, and the lane's range is widened so that the line is seen; not when the user has given the lane limits: then the line is drawn where it lies, or not at all **(C)**.
+4. **-A, -D, -C** stand in the first row of «Значення» in the small ribbon.
+5. **«Канали»** can be resized and has only ✕.
+6. **0.11 does not show the new marks**; everything else in the `.set` opens there as before.
+7. **A double click on the title bar** maximises, folded or not. The ribbon is folded by the arrow, Ctrl+F1, and a double click on the full ribbon's own free room.
+
+The controller: every other proposal of the reading below is taken as it stands. The band «Різниця між візирами» goes on showing time marks that are not hidden.
+
+### Contradictions, most costly first
+
+1. **Marks are outside the undo history.** Design: "Every change is an undo step". Code: comments are deliberately not in any step (app.rs:2037-2042, 2107); place, move, delete, lock, text push none (lanes.rs:2129-2180, 3319-3325). Two more things follow:
+   - a live preview written into `doc.comments` marks the record modified even after Cancel: the watch only ever sets the flag (setfile.rs:1929).
+   - Answer: a step of its own, `UndoStep::Marks` (3.1); preview and placing live in an app slot, never in the document; one step at OK, at Enter, at the release of a drag. An undo's modified flag comes from the watch by itself.
+2. **The `.set` against the Constraints.** `write_comments` clears and rewrites `Moments`, `Areas`, `Levels` (recset.rs:347-350), other children of `Comments` stay. So a new child `Comments/Marks` survives a save by 0.11, but "saved in the new form" takes the old three from 0.11's sight (question 1 above).
+   - Also "a `.set` of 0.10 and 0.11 opens as it looked" cannot hold for old elements: red, 3 px, tint. Answer: the constraint says "but for marks".
+   - Answer for the form: `Comments/Marks/<n>` (2.1); old lists written empty, except for a kept element whose channel is missing (`CommentKind::Kept`), which goes back in its old form. Elements 0.11 adds are read beside `Marks`.
+3. **A rename unbinds a level or an area today, on purpose** (chandlg.rs:506-509, lanes.rs:2957, test lanes.rs:6773). Design: a mark is bound to a channel, and renaming becomes a double click anywhere (#633): marks would vanish from the lanes. Answer: marks keep their `ChanKey` through a rename; the two `comment_rec` / `comment_of` round trips go; the test and chandlg.rs:1798-1809 are turned round.
+4. **Renaming a computed channel is refused** (`can_rename`, chandlg.rs:455-460). "Formulas follow, as with the others" needs: alias or definition name (`Computed::key`, `push_key_alias`), `formulas_follow`, the quick analysis pages and loose rows (unit `names`, #601, #603). The inline edit knows only an analog index (`rename_edit: (usize, String)`, lanes.rs:2189; `name_rects` only analog rows, and one per row, lanes.rs:510-513), so the other channels of a combined lane have no rectangle to double-click. Answer: alias, as for a file channel; `rename_edit` by `ChanKey`; `row()` gives back a rectangle per member.
+5. **Marks are allowed only for a `.cfg`** (app.rs:1797-1805). The design is silent; in a `.cff` buttons 30-32 would stay grey, though its settings are saved too. Answer (C): allowed for every record; the function goes.
+6. **Hover is the selection today** (`comment_hot`, lanes.rs:2808-2827); the design wants a click. It also prints selected (printout.rs:492-493). Answer: `mark_sel: Option<MarkId>`, hover changes only the cursor; print passes none. Press order in the plot: handles of the selected mark, then visors, then other marks, a pasted lane, the rest as now. Without that order a mark just placed by В1 cannot be grabbed at its point: the visor lies on it and wins (lanes.rs:2410-2414). A press beside all marks deselects and places В1 as today.
+7. **"Italic" for words in Inter: there is no Inter Italic in the program** (main.rs:760-780; assets/fonts has Regular and SemiBold). К in a mark would do nothing for words. Answer: add Inter Italic and SemiBold Italic (about 420 KB each, same licence; fonts README), also to the printed page's and the PDF's font set.
+8. **Harmonics: `ValueMode` is a plain enum of three** used as a hash key, in `.set` bits, in the clipboard, in limits and as `kind` 0-2 of a range (app.rs:290-302, limits.rs:31-37, setfile.rs:246, clipdata.rs:90). Percent breaks one rule of each: the unit is not the channel's, primary / ADC factors do not apply, a range in A means nothing in %. Answer: `ValueMode::Harmonic(Harm { n, periods, norm })`; range `kind` 3 = percent, with factor 1; a range of the other sort is kept but not used while percent, or absolute, is shown. 0.11 drops `kind` 3 (setfile.rs:246) and shows H1: fine.
+9. **The ruler's step is in samples, the design's in time.** `ruler_ticks` and `grid_xs` know only two x's (oscgeom.rs:428-449), used by the screen, band, print and added axes. Four traps:
+   - In a record with several rates the x axis is even in samples, not in time: one step has several widths. Answer: ticks stand at the x of their moment (a fraction between samples), the step is chosen by the narrowest part in view.
+   - Labels are whole ms, seconds have three decimals (oscgeom.rs:500-509): at 0.2 or 0.5 ms they would repeat. Answer: decimals from the step.
+   - Samples are numbered from 1 (oscgeom.rs:506): round numbers then stand on sample index 99, 199, and the left edge has no label. Answer: so.
+   - Long labels («1 000 000 мкс») are wider than 70. Answer: the distance is max(70, widest label + 10).
+10. **The title bar's height** is the system's, 31 at 100 % (ribbon.rs:44-77), and side strips, caption buttons, the DWM margin and snap layouts read it (views/dock_ui.rs:916, 1186, 1271, 1295; winframe.rs:40-50). Folded it is 36. Answer: one `caption_h()` that knows the fold; off Windows or with the system's title bar (`title_row()` false) the folded ribbon is a 36 px row under that bar, without logo and window buttons.
+11. **A double click on the free room** folds the ribbon (design) and maximises the window (ribbon.rs:488). Answer: in the title bar it maximises, folded or not; it folds only on the full ribbon's own free room. Folded, one unfolds by the arrow or Ctrl+F1.
+12. **In the 640 px drawing nothing is left to drag the window by.** Answer: the logo is a drag handle and at least 24 px stay free before the arrow.
+13. **"Buttons above do not close the menu"**, but the two colours open a modal dialog (lanes.rs, `MenuCmd::Color`). Answer: these two close it.
+14. **The rectangle zoom goes**, but its result is the display limits: both write the same range (`ChanView::window`, `Computed::window`). The gesture can go, the range must stay. What is left behind: 2.8.
+15. **Keys.** `popmenu::show` eats Enter, Esc, arrows, Home, End and takes typed letters as mnemonics before its rows are drawn (popmenu.rs:766-782): a text field in a menu gets nothing. The lanes' menu has a second machine of its own (`MenuKeys`, lanes.rs:3336-3352, 3120-3165). Answer: 3.2, one machine, a focused field first.
+16. **Alt = free.** A mark's end is a sample number, so free of peaks and edges, never between samples; the design's "stand on samples … Alt = free" should say so. On some Linux desktops Alt + drag moves the window: note it in KNOWN-LIMITS.
+17. **Ctrl+Tab** is refused by a comment (app.rs:3139-3142), and a test fixes the key table at seven keys (app.rs:4206): change both.
+18. **«Повернути до початкового стану»** already does height and limits in one step (chansel.rs:400-404): only the name and the removal of the two limits' items are work.
+19. **Submenus.** Only lanes.rs has any: the diagrams, «Назва», the axis' zero; `popmenu` has none. So "every context menu" is: channel, time scale, added axis. The «Файл» menu is not one. Good news for U2.
+20. **Wording.** The window's list of controls lacks what the drawing has for a level line: «Пунктир», «На всю довжину каналу», «Прозорість» (45 % in the drawing, "half" in the text: take 50). The drawing's added axis has «Одиниці ›» as a submenu, today five rows (lanes.rs:3635): take the drawing. The ends on a discrete channel stand on its change (snap-discrete.svg, #643), not in the text of §1.
+
+### Gaps
+
+#### 2.1 Marks
+
+| Question | Proposed answer (C) |
+|---|---|
+| `.set` form | `Comments/Marks/<n>`: `Kind`, `Channel`, `ChannelTo`, `From`, `To`, `Value`, `Line` (place in the lane, 0-1), `Side`, `TextX`, `TextY`, `View`, `Frame`, `Arrow`, `Full`, `Dashed`, `Opacity`, `LineColor`, `Locked`, `Visible`, and the text as `Run<i>` children (text or field, format). Unknown or damaged attribute = default; an unknown `Kind` is kept and written back |
+| Load settings from a file | As today: comments are read only at opening (setfile.rs:1115), marks too |
+| Undo of other steps | A merge moves marks by `MarkId` (places.rs); delete, settings load and record restore drop and return them (setfile.rs:720-770, app.rs:3754-3769, setfile/delete.rs). All match on `CommentKind`: 23 files name it or the list |
+| Old moment without a text, old level, old area | A live field is put in: time; level; duration. A text stays in front of it |
+| Old moment's channel | The first visible analog lane, else the first visible row |
+| Old area's lanes not neighbours | The model takes any two channels; "neighbours" is a rule of the button only. Lanes reordered later: the mark goes across what is between |
+| Old "text hidden" (`visible = 0`) | The whole mark hidden |
+| A channel hidden, or deleted | Not drawn while hidden; deleted with it, back with the undo |
+| Combined lane | One lane = one channel: the first in `group_paint_order`; both ends may be in one lane |
+| More than two rows selected, or the same lane twice | Interval off when more than two; with one row both ends on it. Time mark, text: the topmost selected. Axis rows between two lanes do not count |
+| Pasted, not merged lane | No marks (other time grid); a selected one turns the buttons off |
+| Time mark on a discrete channel | Shows the time; the value columns in the window are absent |
+| Vertical interval | Off when an end is discrete or the quantities differ |
+| Text too high for a 24 px discrete row (#636) | It may stand over the row above, on its white ground |
+| A missing sample under a mark (#587) | «—» |
+| Number format in a field | As the header shows it (`Shown`, prefix), 4 digits; time in the main scale's unit, decimals by the sample step |
+| Both visors missing | ⅜ and ⅝ of the view; one missing: the middle |
+| While placing | A click moves В1 as always. Esc, another tool, another tab, undo, save and close cancel. Arrows, Enter and Esc need the view's focus (lanes.rs:2712), so the button gives it back to the view |
+| «Текст … open for typing» | Its window opens with the word selected |
+| ГВ1 stands on another lane, kind changed to level | ГВ1 counts only on the mark's lane; else the field «рівень» takes the value at the mark's point and the focus: that is "the program asks" |
+| Level line behind the curve, in print too | A pass of its own between `paint_ground` and `paint_lanes`, and at the same place in printout.rs |
+| Delete on a fixed mark | Deletes |
+| Ctrl+C with a mark selected | Copies channels as today; marks are not copied |
+
+#### 2.2 Snapping
+
+- A click that places a visor snaps too. The change stands on the first sample of the new state. Hidden and pasted discrete channels: no.
+- The horizontal visor takes computed lanes as today (`hviz_at`), not pasted ones; on a combined lane the peaks of every curve, the value in the lane's scale.
+- Peaks of a large record: per pixel column min / max, not per sample.
+- «Прив'язка візирів» is kept in the program's settings (`View/BindVisors`), not in the record.
+
+#### 2.3 Menus
+
+- «Видалити», «Дублювати» and the marks' item act as now on the selection; «Перейменувати…» only with one channel selected, for a combined lane the first.
+- Hide all / show hidden: all marks of the record; absent without marks.
+- Delete: only with the view's focus, no text field, no dialog, no menu; in an outside diagram window nothing.
+- Keys in the button rows: ↑ ↓ between rows, ← → in a row, → on a «›» opens, ← comes back, Space or Enter presses.
+- A copy of a diagram (№2 …) has its own state (`copy_flag_state`): "on all / some / none" counts over №1 and the copies.
+
+#### 2.4 Harmonics
+
+- Limits for several channels: the smallest of each. N ≤ half the channel's **own** rate / `lf`; periods as `FreqLimits` (diagram_ui.rs:299). `lf` = 0: off.
+- N = 0: the magnitude, as the frequency diagram (signal.rs:83-90). In percent with H1 or RMS 0: «—» (#622). Impedance channels with known angles have only N = 1 (app.rs:1735-1739): N fixed at 1 for them.
+- The panel's presses are no undo steps, like the other modes. Combined lanes take the mode as a whole; combining sets «Миттєві» as today.
+- Keys `Harmonic` = «n p norm» in the channel's section, beside the old bit; clipboard: a new attribute beside `show_flags`. 0.11 shows H1.
+- Ctrl+Shift+A takes it as a value already (selkeys.rs asks only "not instantaneous"). The badge replaces today's chip «1» (lanes.rs:1277, 1335).
+
+#### 2.5 Time scale
+
+- Own step keeps number and unit; another unit of the axis converts it, samples ↔ time sets «Автоматично»; absolute time takes seconds.
+- Absolute time below one second: 1, 2, 5 × 10ⁿ ms.
+- «Як в основної осі» takes the mode and the length, not the lines: the lines start at the axis' own zero.
+- Small ticks: five parts for 1 and 5, four for 2.
+- Keys `View/RulerStep`; `Step` in an axis' node (a save by 0.11 drops this one, setfile.rs:257-262).
+- No undo step for the main scale (unit and grid have none), one for an added axis, as its unit.
+- The step for the print comes from the printed page's own scale.
+
+#### 2.6 Sections
+
+- The list also holds **rows that are no channels**: differential pairs, R/X pairs, time axes (chandlg.rs:119-142), some with boxes. Cards «Пари» and «Осі часу» at the end, fixed, only when there are any.
+- «Впорядкувати за списком» needs an order inside a section, so a drag within one moves the channel, and the order is saved. Combined lanes stay together at their first channel; hidden rows take their place too; axes stay below the row above them.
+- Form: `View/Sections` (not a root section: channels are root sections by name, a channel «Sections» would collide), channels by their name in the file, computed ones by definition name. Sections are in `settings_read`, `DocSnapshot`, `SettingsSnapshot` and the watch.
+- Undo: adding, renaming, moving, deleting a section are one step each (C); folding and the search are no changes and not saved with the record.
+- A click on a name renames today (chandlg.rs:1357-1361): it must become "select", and the double click renames.
+- A new channel whose kind has no section, or a pasted or merged one: «Без розділу». Duplicates stand beside their original.
+- A section's box uses the cell's rules (`cell`, `set_cell`): only where it applies; hiding dissolves combined lanes as today.
+- The search opens folded cards while there is a text in it.
+
+#### 2.7 Ribbon and tabs
+
+- Several tab groups, folded: the list holds the records of all groups, in tab order. Without tabs a record cannot be dragged into a second group: unfold first.
+- Ctrl+Tab: in tab order over all groups, round at the end; also from an outside diagram window.
+- The front tab of a group that is not active: a grey outline and semibold.
+- The dot: `needs_save_prompt`'s flag, for inactive records too.
+- Print preview: always its own full ribbon, whatever the fold. F10 + F: anchored to the folded «Файл».
+- A group's button is blue when any of its own is on; in the narrow form «Значення» shows the mode («RMS»).
+- The scale field: whole numbers; `change_area_scale` and the start-up refuse all but six values today (app.rs:2565, 2598). 0.11 reads 110 as 100.
+
+#### 2.8 What the lanes' rectangle zoom leaves behind
+
+**In the `.set`: nothing of its own.** It sets the channel's range and that is saved as `DisplayLimits` (setfile.rs:230-247), the key the limits' window writes; a file does not say which of the two made it. So a lane zoomed in 0.11 opens in 0.12 in that range, as limits: «Lim.» shows and changes them, «Повернути до початкового стану» takes them away. No migration, and the key must not be dropped.
+
+**Undo**: a zoom is a lane step like any change of limits (lanes.rs:2157-2161); the history is not saved. Nothing to keep.
+
+**Goes with the gesture:**
+- `RectZoom` (app.rs:701), `drags.rect_zoom` (app/groups.rs:129, 174, 198), `Command::RectZoom` (app.rs:2308, 3022) and its state (lanecmd.rs:496), the reset at a change of scale (app.rs:2587) and in `CommentMode` (app.rs:3037);
+- in lanes.rs: `Act::RectZoom`, `Act::WindowZoom`, the press (2450), the rubber line (2473-2490), the cursor (2795), `analog_at` (1690, no other caller), the menu row (3466), and the condition "no rectangle zoom" in the grips, the channel drag, the lost record and the hover (604, 2340, 2382, 2621, 2812);
+- `Doc::apply_window_zoom` (chansel.rs:409) and `window_from_fractions` (oscgeom.rs:380), used by nothing else outside tests;
+- `cmenu-rect-zoom` in both languages; README line 17.
+
+**Stays:** `Window`, `set_shown_window`, `reset_zoom_selected`, the clip of a lane in limits (lanes.rs, `OscView::row`), `Command::ResetZoom`. The diagrams' zoom by a right drag is other code and shares none of this.
+
+**Tests**: those of the gesture go (lanes.rs:7248, 10035; the arming in lanecmd.rs:1077 and lanes.rs:7541). Those that only need a lane with a range, or some drag under way, get another one: limits.rs:361, 561, 685, 786 and window_tests/dumps.rs:466 `set_shown_window`; lanes.rs:5345, 8269, ribbon.rs:1132, window_tests/record_tabs.rs:367 and tab_groups.rs:688 a limit or a visor drag.
+
+Until the new zoom is described and built, a part of a lane's values is enlarged only by numbers, through «Lim.». The new zoom will want the plot's press and drag, so it collides with U9 and U11 in lanes/input: best known before U11 starts.
+
+### Shared parts, built first
+
+**3.1 Marks' model** (`comments.rs` → `marks/model.rs`, no egui)
+
+```rust
+struct Mark { id: MarkId, kind: MarkKind, text: Rich, look: Look, place: Place, locked: bool, hidden: bool }
+enum MarkKind { Interval { a: End, b: End, vertical: bool }, Time { at: End }, Level { chan: ChanKey, value: f64, span: Option<(usize, usize)> }, Text { at: End, frame: bool, arrow: Option<usize> }, Kept(..) }
+struct End { chan: ChanKey, k: usize }
+enum Piece { Text(String, Fmt), Live(Field, Fmt) }          // Rich = Vec<Piece>
+enum Field { Shown, Time(Which), Instant(Which), Rms(Which), Harm(Which, usize), Level }   // Which = Diff | Start | End
+impl Mark { fn chans_mut(&mut self) -> impl Iterator<Item = &mut ChanKey>; fn samples_mut(&mut self) -> impl Iterator<Item = &mut usize>; }
+impl Doc { fn field_text(&self, m: &Mark, f: Field) -> String; }
+impl App { fn mark_step(&mut self, serial: u64, change: impl FnOnce(&mut Vec<Mark>)); }   // UndoStep::Marks(Vec<Mark>): the whole list, swapped
+```
+
+`chans_mut` and `samples_mut` replace the matches in places.rs, setfile.rs, delete.rs, own_set.rs, new_record.rs, merge_ui.rs: with them a fifth kind costs nothing.
+
+**3.2 Panels and menus** (`widgets/panel.rs`, used by popmenu, lanes, ribbon)
+
+```rust
+fn joined(menu: Rect, sub: Rect, at: Side) -> (Shape, Vec<Shape>);      // one outline, the thin line between
+fn place_sub(menu: Rect, row_y: f32, size: Vec2, bounds: Rect) -> (Rect, Side);
+struct Keys { /* hot row, hot cell, in the sub, field has the focus */ }  // replaces MenuKeys
+enum PanelRow<C> { Item{..}, Buttons(Vec<Cell<C>>), Radio{..}, Field(Num<C>), Sep }
+enum Picked<C> { Keep(C), Close(C) }                                     // "does not close the menu"
+```
+
+**3.3 Number field**: widgets/numfield.rs takes whole numbers from 1 (`usize`, `max`). Needed: a least value (0 for a harmonic, 50 for the scale), decimals, a unit at the right, empty for "differ". Extend it, do not write a second one.
+
+**3.4 Peaks and edges** (`snap.rs`, no egui): `nearest_peak(cols: &[(f32, f32)], at: Pos2, min_px) -> Option<Peak>`, `nearest_change(on, range, k, px) -> Option<usize>`. Visors and the marks' ends use both.
+
+**3.5 The scale** (`ruler.rs`, no egui): `fn ticks(s: &Scale, view: &TimeView) -> Vec<Tick>` with `Tick { x, len, label: Option<String> }`; ruler, grid, band, added axes and print read this one list.
+
+### What takes longer than it looks
+
+1. **The text with live fields (U12).** egui's TextEdit has one plain string, its cursor counts that string's characters, its undo keeps strings only. Whole fields that Backspace removes at once, formats on a part, the caret never inside a field, copy and paste, Ctrl+Z: expect an own `TextBuffer` with spans, or an own editor. The riskiest piece; begin early, with a trial first.
+2. **Marks through the history (U4).** Merge, deletion, settings load, Save As and own_set each treat comments in their own way; 0.11.0 found faults just there. Random chains from the first round.
+3. **Harmonic over time (U8).** Each sample sums a whole window (signal.rs:40-60, 103-118; freqcorr.rs:183-197). A million samples, 400 a period, 10 periods: 4·10⁹ products per channel and per press of an arrow in the panel, and `run_definition_batch` runs the formulas too. It needs a running sum (started anew at intervals, against drift) or work in the background; with the measured frequency the window changes its length and the running sum does not fit: that path may need a progress or a limit.
+4. **One outline over two areas (U2).** The submenu's size is known a pass later; fractional scales, menus cut to the screen and scrolling (`scrolled`), left side, top and bottom edges. The maintainer accepts the flush form: set a limit of effort and take it.
+5. **The title bar (U17).** Snap layouts, top resize band (5 px over buttons that begin at 4), side strips, 100-200 %, maximised; only a clone shows it.
+6. **Time marks' layout (U7).** Text left or right, no room at the plot's edge, an interval narrower than its arrows, two lanes of different height, several marks on one spot (nothing says they avoid each other: they do not).
+7. **Tests pinned to today's look**: ruler_ticks, grid and band tests, flat_look.rs (tab colours), the key table, `comment_mode` tests in lanes.rs, scale tests over `AREA_SCALES`. Count them into U3, U5, U11, U16.
+8. **Two languages in fixed slots.** Each new ribbon and menu text is in the slot registry (ribbon_items.rs, last tests) and must fit at every scale in uk and en.
