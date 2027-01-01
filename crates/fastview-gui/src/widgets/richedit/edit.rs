@@ -1,6 +1,7 @@
-//! What the field keeps between two frames: the text, the caret, the selection, the steps to undo. No egui here.
+//! What the field keeps between two frames: the text, the caret, the selection, the steps to undo.
 
 use super::model::{joins, Fmt, Rich, Unit};
+use eframe::egui;
 use std::ops::Range;
 
 /// The steps kept for Ctrl+Z.
@@ -63,6 +64,8 @@ pub(crate) struct Editor<F> {
     pub(super) since: f64,
     /// Where the pointer went down in the field, until it moves.
     pub(super) pressed_at: Option<(f32, f32)>,
+    /// The key that pressed the button the field has the keyboard from, until it is let go: its repeats are not typed.
+    pub(super) held: Option<egui::Key>,
 }
 
 /// Whether the place before unit `i` lies within a letter of several characters.
@@ -129,7 +132,7 @@ impl<F: Clone + PartialEq> Editor<F> {
     /// `text` to be edited, the caret at its end; `fmt` is the format of what is typed while there is no text.
     pub fn new(text: Rich<F>, fmt: Fmt) -> Self {
         let end = text.len();
-        Editor { text, base: fmt, caret: end.into(), anchor: end, undo: Vec::new(), redo: Vec::new(), last: None, preedit: String::new(), goal: None, scroll: 0, wants_focus: false, moved: true, since: 0.0, pressed_at: None }
+        Editor { text, base: fmt, caret: end.into(), anchor: end, undo: Vec::new(), redo: Vec::new(), last: None, preedit: String::new(), goal: None, scroll: 0, wants_focus: false, moved: true, since: 0.0, pressed_at: None, held: None }
     }
 
     pub fn text(&self) -> &Rich<F> {

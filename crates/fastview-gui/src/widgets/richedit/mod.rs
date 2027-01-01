@@ -80,7 +80,6 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
     // The space bar is a letter here, not a press.
     resp.fake_primary_click = false;
     tab_stop(ui, id, StopKind::Edit);
-    // The keys of the frame in which the owner gives it the keyboard are not its own: a button's Space or Enter.
     let given = std::mem::take(&mut ed.wants_focus) && !ctx.memory(|m| m.has_focus(id));
     if given {
         ctx.memory_mut(|m| m.request_focus(id));
@@ -103,7 +102,18 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
         let filter = egui::EventFilter { horizontal_arrows: true, vertical_arrows: true, ..Default::default() };
         ctx.memory_mut(|m| m.set_focus_lock_filter(id, filter));
         let mut composing = !ed.preedit.is_empty();
-        for e in if given { Vec::new() } else { ui.input(|i| i.filtered_events(&filter)) } {
+        let mut events = ui.input(|i| i.filtered_events(&filter));
+        if given {
+            // A button gave it the keyboard: the Space or Enter that pressed the button is not the field's, what comes
+            // after it is.
+            let presses = |e: &Event| matches!(e, Event::Key { key: Key::Space | Key::Enter, pressed: true, .. }) || is_space(e);
+            events.drain(..events.iter().rposition(presses).map_or(0, |k| k + 1));
+            ed.held = ui.input(|i| [Key::Space, Key::Enter].into_iter().find(|&k| i.key_down(k)));
+        }
+        for e in events {
+            if repeats(&mut ed.held, &e) {
+                continue;
+            }
             match &e {
                 Event::Ime(egui::ImeEvent::Preedit(t)) if !t.is_empty() => composing = true,
                 Event::Ime(egui::ImeEvent::Commit(_) | egui::ImeEvent::Disabled) => composing = false,
@@ -119,6 +129,10 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
         }
     } else {
         ed.preedit.clear();
+    }
+    // Let go where it was not seen, behind another window.
+    if !focused || !ui.input(|i| i.focused) {
+        ed.held = None;
     }
     if *ed.text() != before {
         resp.mark_changed();
@@ -162,6 +176,25 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
         }
     }
     resp
+}
+
+fn is_space(e: &Event) -> bool {
+    matches!(e, Event::Text(t) if t == " ")
+}
+
+/// Whether `e` is a repeat of the key `held` down since it pressed a button; the key let go, or pressed anew, is held no
+/// more.
+fn repeats(held: &mut Option<Key>, e: &Event) -> bool {
+    match e {
+        Event::Key { key, pressed, repeat, .. } if Some(*key) == *held => {
+            if *pressed && *repeat {
+                return true;
+            }
+            *held = None;
+            false
+        }
+        _ => *held == Some(Key::Space) && is_space(e),
+    }
 }
 
 /// Where the text's first row begins, on a whole pixel.

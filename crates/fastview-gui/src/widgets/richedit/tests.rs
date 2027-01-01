@@ -26,6 +26,8 @@ struct Rig {
     /// What the button does, and whether it is drawn before the field.
     button: Option<fn(&mut Editor<u8>)>,
     button_first: bool,
+    /// The program's window is in front.
+    front: bool,
 }
 
 fn id() -> egui::Id {
@@ -53,7 +55,7 @@ impl Rig {
         let ctx = egui::Context::default();
         ctx.set_fonts(crate::app_fonts());
         ctx.set_pixels_per_point(ppp);
-        let mut r = Rig { ctx, ed: Editor::new(text, PLAIN), values: [Some("49 мс"), Some("2.83 А"), None], r: Rect::from_min_size(pos2(20.0, 20.0), size), time: 0.0, held: Modifiers::NONE, shapes: vec![], copied: String::new(), ime: None, changed: false, button: None, button_first: false };
+        let mut r = Rig { ctx, ed: Editor::new(text, PLAIN), values: [Some("49 мс"), Some("2.83 А"), None], r: Rect::from_min_size(pos2(20.0, 20.0), size), time: 0.0, held: Modifiers::NONE, shapes: vec![], copied: String::new(), ime: None, changed: false, button: None, button_first: false, front: true };
         r.ed.focus();
         r.idle(2);
         assert!(r.focused());
@@ -63,7 +65,7 @@ impl Rig {
     fn run(&mut self, events: Vec<Event>) {
         let mut raw = next_input(&self.ctx, vec2(900.0, 500.0), events);
         self.time += 0.02;
-        (raw.time, raw.modifiers) = (Some(self.time), self.held);
+        (raw.time, raw.modifiers, raw.focused) = (Some(self.time), self.held, self.front);
         let (ed, values, r, changed, does, first) = (&mut self.ed, self.values, self.r, &mut self.changed, self.button, self.button_first);
         let button = |ui: &egui::Ui, ed: &mut Editor<u8>| {
             let b = ui.interact(Rect::from_min_size(pos2(20.0, 400.0), vec2(40.0, 20.0)), egui::Id::new("button"), Sense::click());
@@ -687,6 +689,95 @@ fn the_key_that_presses_a_button_is_not_typed() {
     r.ed.focus();
     r.typed("б");
     assert_eq!(r.text(), "аб");
+}
+
+/// What is typed right after a button gave the keyboard is the field's, whichever of the two is drawn first and however the
+/// button was pressed.
+#[test]
+fn a_letter_after_a_button_is_not_lost() {
+    let up = |key: Key| Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+    for first in [true, false] {
+        for key in [Some(Key::Space), Some(Key::Enter), None] {
+            let mut r = Rig::new("струм ");
+            r.button = Some(|e| e.insert_field(1));
+            r.button_first = first;
+            r.ctx.memory_mut(|m| m.request_focus(egui::Id::new("button")));
+            r.idle(2);
+            match key {
+                Some(k) => {
+                    r.run([event::key(k)].into_iter().chain((k == Key::Space).then(|| Event::Text(" ".into()))).collect());
+                    r.run(vec![up(k), Event::Text("x".into())]);
+                }
+                None => {
+                    let at = pos2(30.0, 410.0);
+                    r.press(at, Modifiers::NONE);
+                    r.release(at);
+                    r.run(vec![Event::Text("x".into())]);
+                }
+            }
+            r.typed("y ");
+            assert_eq!(r.text(), "струм [1]xy ", "the button first: {first}, by {key:?}");
+        }
+    }
+    // In the very frame of the press too, when the field is drawn after the button.
+    let mut r = Rig::new("");
+    r.button = Some(|e| e.insert_field(1));
+    r.button_first = true;
+    r.ctx.memory_mut(|m| m.request_focus(egui::Id::new("button")));
+    r.idle(2);
+    r.run(vec![event::key(Key::Space), Event::Text(" ".into()), Event::Text("x".into())]);
+    assert_eq!(r.text(), "[1]x");
+}
+
+/// A key held down on a button goes on repeating after the field has the keyboard: none of it is the field's until the key
+/// is let go; the next press is.
+#[test]
+fn a_key_held_on_a_button_is_not_typed() {
+    let up = |key: Key| Event::Key { key, physical_key: None, pressed: false, repeat: false, modifiers: Modifiers::NONE };
+    for first in [true, false] {
+        for (key, typed) in [(Key::Space, " "), (Key::Enter, "\n")] {
+            let down = || [event::key(key)].into_iter().chain((key == Key::Space).then(|| Event::Text(" ".into()))).collect::<Vec<_>>();
+            for apart in [true, false] {
+                let mut r = Rig::new("струм у фазі");
+                r.button = Some(|e| e.format(|f| f.bold = true));
+                r.button_first = first;
+                r.ed.select(6..7);
+                r.ctx.memory_mut(|m| m.request_focus(egui::Id::new("button")));
+                r.idle(2);
+                for _ in 0..6 {
+                    r.run(down());
+                }
+                let case = format!("the button first: {first}, {key:?}");
+                assert_eq!((r.text().as_str(), r.ed.selection(), r.focused()), ("струм у фазі", 6..7, true), "{case}");
+                // A letter typed while the key is still down is one; then the key again, in a frame of its own or not.
+                r.typed("x");
+                r.run(down());
+                if apart {
+                    r.run(vec![up(key)]);
+                    r.run(down());
+                } else {
+                    r.run([down(), vec![up(key)], down()].concat());
+                }
+                assert_eq!(r.text(), format!("струм x{typed} фазі"), "{case}");
+                // Held in the field it repeats as any key.
+                r.run(down());
+                assert_eq!(r.text(), format!("струм x{typed}{typed} фазі"), "{case}");
+            }
+        }
+    }
+    // Let go where no one saw it, in another window: it is not waited for.
+    let mut r = Rig::new("");
+    r.button = Some(|e| e.insert_field(1));
+    r.ctx.memory_mut(|m| m.request_focus(egui::Id::new("button")));
+    r.idle(2);
+    r.run(vec![event::key(Key::Enter)]);
+    r.idle(1);
+    for front in [false, true] {
+        r.front = front;
+        r.idle(1);
+    }
+    r.keys(&[Key::Enter]);
+    assert_eq!(r.text(), "[1]\n");
 }
 
 /// A letter of several characters is one for the mouse, the arrows, Delete and the rows at every width.
