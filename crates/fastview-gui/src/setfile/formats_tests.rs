@@ -289,8 +289,8 @@ fn a_record_of_the_last_century() {
     assert!((into.docs[0].pending[0].start.unwrap() - own - 0.1).abs() < 1e-5, "by their start times");
 }
 
-/// A file that cannot say when the samples are is not offered: 1991 has one rate for a binary record and counts 35 minutes in an
-/// ASCII one, and no revision has half a microsecond in its stamps but 2013 with nine digits.
+/// A file that cannot say when the samples are is not offered: 1991 has one rate for a binary record and counts 35 minutes in one
+/// without a rate, and no revision has half a microsecond in its stamps but 2013 with nine digits.
 #[test]
 fn a_type_that_loses_the_times_is_off() {
     let offers = |app: &mut App| {
@@ -309,10 +309,9 @@ fn a_type_that_loses_the_times_is_off() {
     app.docs[0].osc.rate_segs = vec![(0.0, N)];
     app.docs[0].osc.time = (0..N).map(|k| k as f64 * 8.0).collect();
     let (all, mut w) = offers(&mut app);
-    assert_eq!(all.len(), 6);
-    assert!(!w.offers_rev(1991) && w.offers_rev(1999));
+    assert!(all.len() == 7 && !all.contains(&file(1991, DataFormat::Int16)), "{all:?}");
     w.choose_rev(1991);
-    assert_eq!(w.how.file, file(1999, DataFormat::Ascii), "nothing to choose there");
+    assert_eq!(w.how.file, file(1991, DataFormat::Ascii), "the type it has there");
     // Two samples in a microsecond.
     app.docs[0].osc.time = (0..N).map(|k| k as f64 * 5e-7).collect();
     assert_eq!(offers(&mut app).0, [file(1999, DataFormat::Ascii)], "its own only");

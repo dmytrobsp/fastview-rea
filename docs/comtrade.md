@@ -125,8 +125,19 @@ The sample count comes from the data file, not from the `.cfg`: an `endsamp` bey
 for samples that are not there, and a channel count beyond the `.cfg`'s lines is refused.
 
 In 1991 an ASCII row's time is its stamp × the multiplier. A binary record's time is k / R × the multiplier, where
-R is the record's integer rate (the mean of several rates, snapped to a standard rate). With a line frequency of 0,
-R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
+R is the record's integer rate (the mean of several rates, snapped to a standard rate), or, where that is 0, its
+stamp × the multiplier. With a line frequency of 0, R is the rate itself, rounded to a whole number (1234.5 Hz gives
+1234).
+
+A 1991 stamp is a whole number, read in full from ASCII data and as a signed 32-bit one from binary data. Where a
+stamp falls by more than 2³¹ from the one before and the next ones go on from there or stay that low, a 32-bit count
+(with a sign or without) has run over: 2³² are added to it and all that follow. So a record of any length keeps rising
+times, and a negative first stamp (a start before the trigger) stays as it is. A stamp more than 2³¹ off the one before,
+which the next ones come back from, is damaged and moves no other. A fall from 2³² or past it is no run-over: such
+stamps were written in full, and they are read as they are. A run-over is not always told where pauses of about 10 to
+35 minutes come beside it, or within the first three rows, nor a damaged stamp beside one. In a binary record a pause of
+2³¹ units (35 minutes) or more between two samples cannot be told. A file of several recordings one after another, each
+from a negative start, whose stamps fall back by more than 35 minutes at a joint, is taken as a count run over.
 
 ## Writing
 
@@ -143,8 +154,15 @@ R is the rate itself, rounded to a whole number (1234.5 Hz gives 1234).
   out as its value.
 - The time stamps are written in the record's unit (µs, or ns for a nanosecond 2013 record) divided by
   `timemult`, ASCII and binary alike (a record without a revision field has no `timemult` line, and its stamps are
-  not divided; a `timemult` of 0 is written as 1). A binary stamp that would pass 32 bits raises `timemult` by a
-  whole factor, so the last one fits.
+  not divided; a `timemult` of 0 is written as 1). From 1999 `timemult` is raised by a whole factor where the last
+  stamp would not fit: past 32 bits in binary data (71 minutes in µs, 4.3 s in ns), past the standard's 10 characters
+  (9999999999: 2 h 46 min in µs, 10 s in ns) in ASCII data; in a record timed by its stamps the times are then rounded
+  to that many units. An ASCII stamp between the two is exact and valid by the standard, but a reader that keeps stamps
+  in 32 bits may not read it.
+- A record without a revision field (revision 1991 as CASTOR makes one) has no `timemult` line. Its ASCII stamps are
+  written in full, so past 35 minutes
+  they pass a signed 32-bit number, past 71 an unsigned one and past 2 h 46 min the standard's 10 characters: CASTOR
+  reads them, another reader may not. A binary record has the low 32 bits of each stamp.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes, or for a channel whose
   file had samples with decimals (`12.7739`) of those numbers again, with the digits they had; BINARY int16, BINARY32
   int32 and FLOAT32 float values. From 1999 a sample read as missing is written as the type's marker (ASCII
@@ -213,8 +231,8 @@ the comma for it in the first line (else the revision would be read as the devic
   a BOM.
 - **The times** are written as above, with a `timemult` of 1. A type whose file would not say them, to a microsecond (in a long record a hundredth of a
   step), cannot be chosen, with a paste
-  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record, `ASCII` at 1991 counts microseconds to about
-  35 minutes, and only a nanosecond record of 2013 has steps under a few microseconds.
+  that waits those after its merge: `BINARY` at 1991 has one rate for the whole record (without a whole one it is off past 35
+  minutes, where other programs would read negative times; a record that came so may be saved so), and only a nanosecond record of 2013 has steps under a few microseconds.
 
 ## `.cff` (2013)
 

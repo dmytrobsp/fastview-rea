@@ -2,6 +2,7 @@
 //! can say its times.
 
 use super::cfg::{data_format, format_name, DataFormat, RateSection};
+use super::dat::unwrap_stamps;
 use super::write::{time_lines, written_format};
 use super::{comtrade_rate, encode_text, rate_times, round_fv, stamp_date, stamp_date_text, year_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
 
@@ -154,6 +155,12 @@ impl Oscillogram {
         }
     }
 
+    /// The integer rate a reader of the record's `.cfg` has.
+    fn whole_rate(&self) -> f64 {
+        let rates: Vec<RateSection> = self.rate_segs.iter().map(|&(rate, end_sample)| RateSection { rate, end_sample }).collect();
+        comtrade_rate(&rates, self.line_freq)
+    }
+
     /// The times of the samples as they are read back from the record's file.
     pub fn written_times(&self) -> Vec<f64> {
         let (kind, rules) = (written_format(self), Rules::of(self.rev_year));
@@ -162,28 +169,35 @@ impl Oscillogram {
             return rate_times(&self.rate_segs, self.time.len());
         }
         let per_s = self.stamp_per_second();
-        let rates: Vec<RateSection> = self.rate_segs.iter().map(|&(rate, end_sample)| RateSection { rate, end_sample }).collect();
-        let r = comtrade_rate(&rates, self.line_freq);
+        let r = self.whole_rate();
         let by_rate = !rules.time && kind != DataFormat::Ascii && r != 0.0;
-        let one = |(k, &t): (usize, &f64)| {
-            if by_rate {
-                return round_fv(k as f64 * 1e6 / r * mult) / 1e6;
-            }
+        if by_rate {
+            return (0..self.time.len()).map(|k| round_fv(k as f64 * 1e6 / r * mult) / 1e6).collect();
+        }
+        let one = |&t: &f64| {
             let stamp = round_fv(round_fv(t * per_s) / mult);
-            let stamp = match (rules.time, kind) {
-                (true, DataFormat::Ascii) => stamp,
+            Some(match (rules.time, kind) {
+                (_, DataFormat::Ascii) => stamp,
                 (true, _) => stamp.clamp(0.0, f64::from(u32::MAX - 1)),
-                // (1991 reads them as whole numbers of 32 bits with a sign, which run over.)
+                // (1991 has the low 32 bits in a binary record.)
                 (false, _) => f64::from(stamp as i64 as i32),
-            };
-            round_fv(stamp * mult) / per_s
+            })
         };
-        self.time.iter().enumerate().map(one).collect()
+        let mut stamps: Vec<Option<f64>> = self.time.iter().map(one).collect();
+        if !rules.time {
+            unwrap_stamps(&mut stamps);
+        }
+        stamps.into_iter().flatten().map(|s| round_fv(s * mult) / per_s).collect()
     }
 
     /// Whether the record's file says its times: each sample within a µs, or a hundredth of a step in a long record, of where it
-    /// is, and never nearer to another one.
+    /// is, and never nearer to another one. Other programs read a binary stamp of 1991 with its sign, so a record without a whole
+    /// rate is not said to be kept where its stamps pass that (35 minutes).
     pub fn times_kept(&self) -> bool {
+        let signed = !Rules::of(self.rev_year).time && written_format(self) == DataFormat::Int16 && self.whole_rate() == 0.0;
+        if signed && self.time.iter().any(|&t| round_fv(t * self.stamp_per_second()) > f64::from(i32::MAX)) {
+            return false;
+        }
         let step = self.time.windows(2).map(|w| w[1] - w[0]).filter(|d| *d > 0.0).fold(f64::INFINITY, f64::min);
         let most = (step / 100.0).max(1.000_001e-6).min(step / 4.0);
         self.written_times().iter().zip(&self.time).all(|(a, b)| a == b || (a - b).abs() <= most)
