@@ -125,15 +125,18 @@ fn looks(d: &Doc) -> BTreeMap<String, (String, Vec<f64>)> {
     out
 }
 
-/// `or`: a second value each may have; `step`: of the file the values `b` are from.
-fn same_values(a: &[f64], b: &[f64], off: f64, or: &[f64], step: f64) -> Result<(), String> {
-    let peak = a.iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
+fn peak(v: &[f64]) -> f64 {
+    v.iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// The values `b` are `a` within `off`; what is no number in `a` may be anything. `or`: a second value each may have.
+fn same_values(a: &[f64], b: &[f64], off: f64, or: &[f64]) -> Result<(), String> {
     if a.len() != b.len() {
         return Err(format!("{} and {} samples", a.len(), b.len()));
     }
-    let far = |x: f64, y: f64| (x - y).abs() > off * peak + step / 2.0 + 1e-9;
+    let far = |x: f64, y: f64| (x - y).abs() > off + 1e-9;
     match (0..a.len()).position(|k| a[k].is_finite() && far(a[k], b[k]) && or.get(k).is_none_or(|w| far(*w, b[k]))) {
-        Some(k) => Err(format!("{} for {} at {k} of {peak}", b[k], a[k])),
+        Some(k) => Err(format!("{} for {} at {k}, {off} allowed", b[k], a[k])),
         None => Ok(()),
     }
 }
@@ -152,7 +155,6 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
     let (was, now) = (looks(d), looks(e));
     assert_eq!(was.keys().collect::<Vec<_>>(), now.keys().collect::<Vec<_>>(), "{tag}");
     // The samples at which a channel of the record has another value in the file; a formula over it has another one there.
-    let peak = |v: &[f64]| v.iter().fold(0.0f64, |m, x| m.max(x.abs()));
     let other = d.osc.analog.iter().filter_map(|c| Some((c, &now.get(&c.id)?.1))).fold(vec![false; d.osc.time.len()], |mut o, (c, v)| {
         let off = merged.unwrap_or(0.0) * peak(&c.samples) + 1e-9;
         o.iter_mut().zip(c.samples.iter().zip(v)).for_each(|(o, (x, y))| *o |= (x - y).abs() > off);
@@ -166,8 +168,11 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
         let or = of(d).map(|i| comtrade::as_written(&d.osc, &d.osc.analog[i])).unwrap_or_default();
         let step = of(e).map_or(0.0, |i| e.osc.analog[i].step().abs());
         let formula = merged.is_some() && d.computed.iter().any(|c| c.name == *name);
+        // (A formula over a channel without its DC part has small values of large ones.)
+        let whole = d.osc.analog.iter().zip(&d.chans).filter(|(_, v)| formula && v.remove_dc).map(|(c, _)| peak(&c.samples)).fold(0.0, f64::max);
+        let off = merged.unwrap_or(0.0) * peak(values).max(whole) + step / 2.0;
         let values: Vec<f64> = values.iter().zip(&other).map(|(x, o)| if formula && *o { f64::NAN } else { *x }).collect();
-        same_values(&values, v, merged.unwrap_or(0.0), &or, step).unwrap_or_else(|e| panic!("{tag}: {name}: {e}"));
+        same_values(&values, v, off, &or).unwrap_or_else(|e| panic!("{tag}: {name}: {e}"));
     }
     let lanes = |d: &Doc| crate::lanes::lane_layout(d).iter().filter(|r| r.key.is_channel()).map(|r| d.key_name(r.key)).collect::<Vec<_>>();
     assert_eq!(lanes(d), lanes(e), "{tag}: the order");
