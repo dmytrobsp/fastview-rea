@@ -2187,6 +2187,27 @@ impl DocSnapshot {
         }
     }
 
+    /// The names of the record, read in `read`, are read in the code page `cp` ([`Doc::read_names_again`]), as an undo would
+    /// have them now.
+    pub(crate) fn names_read_in(&mut self, read: Encoding, cp: Encoding) {
+        let mut d = Doc::shell(self.osc.header(), String::new());
+        (d.read_enc, d.codepage) = (read, cp);
+        let swap = |s: &mut DocSnapshot, d: &mut Doc| {
+            std::mem::swap(&mut s.osc, &mut d.osc);
+            std::mem::swap(&mut s.chans, &mut d.chans);
+            std::mem::swap(&mut s.computed, &mut d.computed);
+            std::mem::swap(&mut s.pending, &mut d.pending);
+            std::mem::swap(&mut s.name_raw, &mut d.name_raw);
+            std::mem::swap(&mut s.dig_flags, &mut d.dig_flags);
+            std::mem::swap(&mut s.loose_defs, &mut d.loose_defs);
+            std::mem::swap(&mut s.gone, &mut d.gone);
+            std::mem::swap(&mut s.keys, &mut d.set.keys);
+        };
+        swap(self, &mut d);
+        d.read_names_again();
+        swap(self, &mut d);
+    }
+
     /// Puts the fields back into `d`, and nothing else: what depends on them is [`App::restore_with`]'s, which has
     /// taken `dropped` and `carried` out before.
     pub(crate) fn put(self, d: &mut Doc) {
@@ -3778,6 +3799,7 @@ impl App {
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
+        d.read_names_again();
         let now = |i: Option<usize>, was: Option<(usize, String)>| {
             let (i, (nth, name)) = (i?, was?);
             let same = d.osc.analog.len() == count;

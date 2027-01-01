@@ -5,6 +5,7 @@ use super::beside_tests::{names_of, record_of};
 use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
 use crate::app::{App, ChanKey, Command};
+use crate::comments::{Comment, CommentKind};
 use crate::quick_ui::PAGE_KEYS;
 use fvb_core::comtrade::{self, Encoding};
 use std::path::Path;
@@ -262,5 +263,30 @@ fn an_older_lossy_key_is_never_another_channels() {
         std::fs::write(dir.path().join("rec.set"), t.to_file_bytes()).unwrap();
         let app = again(&rec);
         assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [whose == Some(0), whose == Some(1)], "{second}");
+    }
+}
+
+/// An undo or a redo of an older step leaves the code page as it is now, and so the names read in it, with what names them.
+#[test]
+fn an_undo_leaves_the_names_in_the_code_page_of_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.append_computed(&[("K".into(), "Струм*2".into())]).unwrap();
+    app.docs[0].loose_defs.push(("R".into(), "Струм*3".into()));
+    app.docs[0].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(1), value: 1.0, from: 1, to: 5 }));
+    pick(&mut app, "Струм");
+    app.snapshot_undo();
+    rename(&mut app, ChanKey::Analog(0), "Перша");
+    app.apply_codepage(0, Encoding::Cp1251);
+    let names = names_of(&app);
+    for what in ["undone", "redone"] {
+        if what == "undone" { app.undo() } else { app.redo() }
+        let now = names_of(&app);
+        assert_eq!((&now[3], &now[5]), (&names[3], &names[5]), "{what}");
+        assert_eq!(app.docs[0].original_name(ChanKey::Analog(0)).is_some(), what == "redone", "{what}");
+        assert_eq!(picks(&app), [names[3].clone(), names[3].clone()], "{what}");
+        assert_eq!((app.docs[0].computed[0].formula.clone(), app.docs[0].loose_defs[0].1.clone()), (format!("\"{}\"*2", names[3]), format!("\"{}\"*3", names[3])), "{what}");
+        assert!(matches!(app.docs[0].comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(1), .. }), "{what}");
     }
 }

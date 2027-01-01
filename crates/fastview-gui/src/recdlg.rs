@@ -421,6 +421,20 @@ impl Doc {
         self.show_names_in(cp)
     }
 
+    /// The record put back by an undo or a redo has its names as they read in the code page of then, which no step takes
+    /// back: they are read in the one of now, and what the step has over them follows.
+    pub(crate) fn read_names_again(&mut self) {
+        let (read, cp) = (self.read_enc, self.codepage);
+        let other = |r: &crate::app::RawName| !r.alias && r.seen != decode_name(&r.bytes, read, cp);
+        if !self.name_raw.iter().chain(self.computed.iter().filter_map(|c| c.name_raw.as_ref())).any(other) {
+            return;
+        }
+        // (The comments are not the step's: they find their channels afterwards.)
+        let comments = std::mem::take(&mut self.comments);
+        self.show_names_in(cp);
+        self.comments = comments;
+    }
+
     /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
     fn show_names_in(&mut self, cp: Encoding) -> Vec<(String, String)> {
         use crate::app::ChanKey;

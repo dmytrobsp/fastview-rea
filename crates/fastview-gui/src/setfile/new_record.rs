@@ -802,6 +802,7 @@ impl Doc {
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
         self.name_raw.clone_from(&new.name_raw);
+        let (read, shown_in) = (self.read_enc, self.codepage);
         let page = (self.codepage != new.codepage).then_some(new.codepage);
         if page.is_some() {
             (self.codepage, self.cp_raw) = (new.codepage, None);
@@ -818,7 +819,12 @@ impl Doc {
         member(&mut self.group_names);
         for step in self.undo.iter_mut().chain(&mut self.redo) {
             let r = match step {
-                UndoStep::Record(r) => &mut **r,
+                UndoStep::Record(r) => {
+                    if r.keys == old {
+                        r.names_read_in(read, shown_in);
+                    }
+                    &mut **r
+                }
                 UndoStep::Settings(s) => {
                     rekey(&mut s.tree, &keys);
                     if s.codepage != new.codepage {
