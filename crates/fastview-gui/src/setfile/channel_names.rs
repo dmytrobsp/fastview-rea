@@ -385,7 +385,7 @@ impl Doc {
     }
 
     /// The combined lanes know the computed channel `old` as `new`.
-    pub(super) fn members_called(&mut self, old: &str, new: &str) {
+    fn members_called(&mut self, old: &str, new: &str) {
         let [old, new] = [old, new].map(|n| comtrade::encode_text(n, Encoding::Cp1251));
         self.group_names.values_mut().flatten().filter(|m| **m == old).for_each(|m| m.clone_from(&new));
     }

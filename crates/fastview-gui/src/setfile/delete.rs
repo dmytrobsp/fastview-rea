@@ -805,10 +805,9 @@ impl Doc {
             // Combined anew since, or a formula gone: that stays.
             if keys.len() == members.len() && keys.iter().all(|&k| self.group_of(k).is_none()) {
                 self.make_group(&keys);
-                self.group_names.insert(self.next_group - 1, names);
                 // (One of them may be called otherwise now.)
-                for (old, new) in named.iter().flatten() {
-                    self.members_called(old, new);
+                if keys.iter().all(|&k| names.contains(&self.member_name(k))) {
+                    self.group_names.insert(self.next_group - 1, names);
                 }
             }
         }
