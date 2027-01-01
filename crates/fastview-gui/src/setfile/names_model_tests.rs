@@ -51,9 +51,10 @@ struct Taken {
 
 #[derive(Clone, Debug)]
 enum Step {
-    /// Of the record as a whole, which changed nothing that goes by names: renames, colours and formulas are no steps, and no
-    /// undo takes them back.
+    /// Of the record as a whole, which changed nothing that goes by names: formulas are no steps, and no undo takes them back.
     Record,
+    /// A rename: the channel, and the alias it has on the other side; `None`: the name in the file.
+    Name(u32, Option<String>),
     /// The other side, and the definitions of this one: one made since is of neither and stays.
     Load(Model, BTreeSet<u32>),
     /// A colour given: the channel, and what it had.
@@ -114,6 +115,10 @@ impl Model {
     fn step(&mut self, s: Step) -> Step {
         match s {
             Step::Record => Step::Record,
+            Step::Name(id, was) => {
+                let now = self.by_id(id).map(|c| std::mem::replace(&mut c.alias, was));
+                Step::Name(id, now.flatten())
+            }
             Step::Colour(id, was) => {
                 let now = self.by_id(id).map(|c| std::mem::replace(&mut c.given, was));
                 Step::Colour(id, now.flatten())
@@ -252,6 +257,8 @@ fn chain(seed: u64, steps: usize) {
                 } else if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, &name).unwrap() {
                     app.rename_channel(0, &old, &new);
                 }
+                undo.push(Step::Name(c.id, c.alias.clone()));
+                redo.clear();
                 m.by_id(c.id).unwrap().alias = Some(name.clone());
                 log.push(format!("rename {what} to {name}"));
             }
@@ -259,6 +266,10 @@ fn chain(seed: u64, steps: usize) {
                 let r = crate::chandlg::rename_noted(&mut app.docs[0], k, "").unwrap();
                 if let Some((old, new)) = r {
                     app.rename_channel(0, &old, &new);
+                }
+                if what != shown(&c.bytes, m.page) {
+                    undo.push(Step::Name(c.id, c.alias.clone()));
+                    redo.clear();
                 }
                 m.by_id(c.id).unwrap().alias = None;
                 log.push(format!("the file's name for {what}"));
@@ -344,6 +355,13 @@ fn chain(seed: u64, steps: usize) {
                 for s in undo.iter_mut().chain(&mut redo) {
                     let (old, page) = match s {
                         Step::Record => continue,
+                        Step::Name(id, alias) => {
+                            // (The name of the older file is one typed.)
+                            let (Some(then), Some(now)) = (was.all().find(|c| c.id == *id), m.all().find(|c| c.id == *id)) else { continue };
+                            let name = alias.take().unwrap_or_else(|| shown(&then.bytes, was.page));
+                            *alias = Some(name).filter(|n| *n != shown(&now.bytes, m.page));
+                            continue;
+                        }
                         Step::Colour(id, given) => {
                             // (As below: one automatic by the place without the copies.)
                             let analog = &was.chans[0];

@@ -65,7 +65,8 @@ impl App {
     /// The name check of an in-place edit of column 0: a
     /// leading letter (`MSG_BAD_NAME`), not a channel of the record nor another row
     /// (`MSG_NAME_TAKEN`, case-sensitive — so re-confirming a computed channel's own
-    /// name is refused too).
+    /// name is refused too), nor the one a renamed or deleted channel of the record has in the file ([`MSG_NAME_IN_FILE`]
+    /// of `setfile`).
     fn fp_name_error(&self, row: usize, name: &str) -> Option<&'static str> {
         if !name.chars().next().is_some_and(char::is_alphabetic) {
             return Some(af::MSG_BAD_NAME);
@@ -73,7 +74,10 @@ impl App {
         let d = self.active_doc()?;
         let taken = d.osc.analog.iter().map(|c| c.id.as_str()).chain(d.osc.digital.iter().map(|c| c.id.as_str())).chain(d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]));
         let other_row = self.formula_page.rows.iter().enumerate().any(|(i, r)| i != row && r.0 == name);
-        (taken.into_iter().any(|n| n == name) || other_row).then_some(af::MSG_NAME_TAKEN)
+        if taken.into_iter().any(|n| n == name) || other_row {
+            return Some(af::MSG_NAME_TAKEN);
+        }
+        d.names_in_file().iter().any(|n| crate::setfile::same_name(n, name)).then_some(crate::setfile::MSG_NAME_IN_FILE)
     }
 
     /// End the in-place edit: the text goes into the cell (a
@@ -170,6 +174,7 @@ impl App {
             d.set.modified = true;
             d.channels_changed();
         }
+        let rows = self.active_doc().map(|d| d.beside_the_file(rows.clone())).unwrap_or(rows);
         let p = &mut self.formula_page;
         p.rows = rows;
         p.selected = None;
@@ -210,7 +215,10 @@ impl App {
             let tail: Vec<String> = rows[ri + 1..].iter().map(|r| r.0.clone()).collect();
             match d.eval_formulas_before(&existing, &batch, &tail, show_primary) {
                 Ok(mut added) => {
-                    let c = added.remove(0);
+                    let mut c = added.remove(0);
+                    if found.is_none() {
+                        c.name = d.beside_file_names(c.name);
+                    }
                     match found {
                         Some(i) => {
                             let cc = &mut d.computed[i];

@@ -941,10 +941,11 @@ impl App {
         let at_digital = d.selection.iter().find_map(|k| matches!(k, ChanKey::Digital(_)).then_some(*k)).unwrap_or(ChanKey::Digital(d.osc.digital.len()));
         d.selection.clear();
         for mut c in clip {
-            // A channel of the file that is shown under another name keeps its own in the settings.
+            // A channel of the file that is shown under another name keeps its own in the settings; a formula channel has the
+            // one of its definition there.
+            let hidden = d.names_in_file();
             let taken = |n: &str, d: &Doc| {
-                let mut file = (0..d.osc.analog.len()).map(ChanKey::Analog).chain((0..d.osc.digital.len()).map(ChanKey::Digital));
-                file.any(|k| d.original_name(k).is_some_and(|o| o == n)) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n)
+                hidden.iter().any(|o| o == n) || d.osc.analog.iter().any(|a| a.id == n) || d.osc.digital.iter().any(|x| x.id == n) || d.computed.iter().any(|x| x.name == n || x.def_name() == n) || d.loose_defs.iter().any(|l| l.0 == n)
             };
             let base = crate::i18n::tr_args("merge-pasted-name", &[("name", c.name().into())]);
             let mut name = base.clone();
@@ -2214,11 +2215,11 @@ mod tests {
         }
     }
 
-    /// #357: a rename is no step: a channel renamed between the undo and the redo of a merge is the same one, and the axis
+    /// #357: a channel renamed after a merge is the same one when both have been undone and done again, and the axis
     /// below it stays there, above the channel merged in at its place; among discrete channels of one name too, and among
     /// the analog ones, whose places go with their heights.
     #[test]
-    fn a_rename_between_the_undo_and_the_redo_of_a_merge_moves_no_axis() {
+    fn a_rename_after_a_merge_undone_and_redone_moves_no_axis() {
         use crate::timeaxis::AxisZero;
         let state = |app: &App| {
             let d = app.active_doc().unwrap();
@@ -2253,11 +2254,11 @@ mod tests {
             app.paste_channels_for_merge();
             app.active_doc_mut().unwrap().main_cursor = 5;
             app.merge_records();
+            crate::chandlg::rename(app.active_doc_mut().unwrap(), renamed, "Renamed").unwrap();
             let merged = state(&app);
             while !app.active_doc().unwrap().undo.is_empty() {
                 app.undo();
             }
-            crate::chandlg::rename(app.active_doc_mut().unwrap(), renamed, "Renamed").unwrap();
             while !app.active_doc().unwrap().redo.is_empty() {
                 app.redo();
             }

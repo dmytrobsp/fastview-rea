@@ -48,6 +48,8 @@ pub struct AddFormulaDlg {
     /// Names OK refuses as taken: every channel of the record and every
     /// computed channel.
     pub taken: Vec<String>,
+    /// The names channels of the record have in its file and are not shown by: refused too ([`crate::setfile::MSG_NAME_IN_FILE`]).
+    pub in_file: Vec<String>,
     pub sample_rate: f64,
     pub line_freq: f64,
     /// Where the tree items and OK were drawn (for the UI tests).
@@ -70,6 +72,7 @@ impl AddFormulaDlg {
             form_focus: false,
             channels,
             taken,
+            in_file: Vec::new(),
             sample_rate,
             line_freq,
             item_rects: Vec::new(),
@@ -118,6 +121,10 @@ impl AddFormulaDlg {
             self.alerts.push((e.message(), MsgIcon::Error));
             return false;
         }
+        if self.in_file.iter().any(|n| crate::setfile::same_name(n, &self.member)) {
+            self.alerts.push((crate::setfile::MSG_NAME_IN_FILE, MsgIcon::Error));
+            return false;
+        }
         let Some(f) = af::build(form, &self.values, &crate::i18n::tr) else { return false };
         self.formula = f;
         if !first_ok {
@@ -146,7 +153,8 @@ impl App {
         // while the first is only a row).
         let taken = channels.iter().cloned().chain(d.osc.digital.iter().map(|c| c.id.clone())).chain(rows.iter().map(|r| r.to_string())).collect();
         let name = af::default_name(&rows, &crate::i18n::tr("formula-default-name"));
-        self.slots.formula_dlg = Some(AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq));
+        let in_file = d.names_in_file();
+        self.slots.formula_dlg = Some(AddFormulaDlg { in_file, ..AddFormulaDlg::new(name, channels, taken, d.osc.int_rate_hz(), d.osc.line_freq) });
     }
 
     pub fn formula_dlg_window(&mut self, ctx: &egui::Context) {

@@ -9,7 +9,7 @@ use fvb_core::freqcorr;
 use fvb_core::recset::{SetNode, SetTree};
 
 /// In a file analog channel's section: whether it shows primary values.
-const PRIMARY: &str = "PrimaryValues";
+pub(super) const PRIMARY: &str = "PrimaryValues";
 /// In an analog or formula channel's section: the number of the combined lane it is in (from 1), only while in one.
 const GROUP: &str = "LaneGroup";
 /// In `View`: how many combined lanes there are. Its being there says that the file knows them.

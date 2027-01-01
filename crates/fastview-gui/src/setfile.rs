@@ -814,7 +814,15 @@ impl Doc {
             .collect();
         // A horizontal visor follows its channel by name too; one on a channel that went is "never placed".
         let hnames = self.hviz_names();
+        let seqs: Vec<u64> = self.computed.iter().map(|c| c.seq).collect();
         remove(self);
+        // The selection is on the same channels (#669).
+        let to = |k: ChanKey| match k {
+            ChanKey::Computed(j) => self.computed.iter().position(|c| Some(&c.seq) == seqs.get(j)).map(ChanKey::Computed),
+            k => Some(k),
+        };
+        let selected = (self.selection.iter().filter_map(|&k| to(k)).collect(), self.sel_anchor.and_then(to));
+        (self.selection, self.sel_anchor) = selected;
         if !force && (self.computed.len(), self.osc.digital.len()) == before {
             return None;
         }
@@ -1271,7 +1279,6 @@ impl Doc {
         let mut swept = Vec::new();
         if d.computed.iter().any(is_formula) {
             swept = d.removing_channels_inner(|d| d.computed.retain(|c| !is_formula(c)), false).unwrap_or_default();
-            d.selection.retain(|k| !matches!(k, ChanKey::Computed(_)));
             d.channels_changed();
         }
         // The manager's lists are emptied with them: kept rows and their order go too.
@@ -1302,6 +1309,7 @@ impl Doc {
             }
         }
         d.adopt_sections();
+        d.part_shared_sections();
         let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         // (These are counted among the elements the first sweep left.)
@@ -1413,7 +1421,7 @@ impl Doc {
             // before it kept as channels and the failing one left in the list (#174 / #247: «good, good,
             // failing» shows both good channels, the box once, and all three rows in the list). A row whose name
             // the record already uses enters the list under the name the batch gives it («<name>_2»).
-            let names = fvb_core::quick::batch_names(&d.osc, d.computed.iter().flat_map(|c| [c.name.as_str(), c.def_name()]).chain(d.loose_defs.iter().map(|l| l.0.as_str())), &calc);
+            let names = d.batch_names(&calc);
             for (n, (_, f)) in names.into_iter().zip(&calc) {
                 d.loose_defs.push((n, f.clone()));
             }
@@ -1583,7 +1591,7 @@ impl App {
         let d = &self.docs[di];
         before.record.other = d.formula_seqs();
         let (after, pairs) = (d.names_without_copies(), (d.dif_pairs.clone(), d.rx_pairs.clone()));
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        self.carry_restored_names(di, names, after, &[]);
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
         d.follow_page_picks(picks);
@@ -2480,8 +2488,9 @@ impl App {
         let left = App::restore_with(d, s.record, Some(redo), s.lanes);
         let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
-        // other side is another channel); the pairs are the side's own.
-        self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
+        // other side is another channel), and so does a computed channel that gave way to one (#675); the pairs are the side's own.
+        self.carry_restored_names(di, names, after, &left.moved.gave_way);
+        self.tell_renamed(&left.moved.names());
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
@@ -2538,6 +2547,7 @@ pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], 
     }
 }
 
+mod channel_names;
 mod complex;
 mod copies;
 mod delete;
@@ -2548,6 +2558,8 @@ mod page_picks;
 mod save_window;
 mod view_state;
 
+pub(crate) use channel_names::{same_name, Given, MSG_NAME_IN_FILE};
+pub use channel_names::NameStep;
 pub use complex::ComplexAs;
 pub use save_window::SaveWindow;
 pub(crate) use delete::{formula_refs, found, RecordComment};

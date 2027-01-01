@@ -456,9 +456,10 @@ pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
 }
 
 /// The text a rename refuses ([`MSG_NAME_TAKEN`]): another channel's name as shown or as
-/// in its file (both checked per channel, in the dialog and on the lane), compared case-sensitively.
+/// in its file (both checked per channel, in the dialog and on the lane), compared case-sensitively, but for the channels of
+/// formulas ([`Doc::confused`]).
 pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
-    rows(doc).into_iter().any(|k| k != key && (row_name(doc, k) == name || doc.original_name(k).is_some_and(|f| f == name)))
+    rows(doc).into_iter().any(|k| k != key && (row_name(doc, k) == name || doc.original_name(k).is_some_and(|f| f == name))) || doc.confused(key, name)
 }
 
 /// The name shown after a rename to `name`: it becomes the channel's alias,
@@ -482,9 +483,10 @@ pub fn rename_noted(doc: &mut Doc, key: ChanKey, name: &str) -> Result<Option<(S
 }
 
 /// Commit an in-place rename: unchanged text does nothing; a
-/// name another channel already has is refused with [`MSG_NAME_TAKEN`]. The one place where a channel of a document gets a
+/// name another channel already has is refused with [`MSG_NAME_TAKEN`] ([`name_taken`]). The one place where a channel of a document gets a
 /// name by hand, in «Канали» and in its lane: what names it in the document follows here (the formulas, the pages of the
-/// quick analysis, an automatic colour), what names it on the diagrams by [`App::rename_channel`].
+/// quick analysis, an automatic colour), what names it on the diagrams by [`App::rename_channel`]. One step of the undo
+/// history (#655).
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
     can_rename(doc, key)?;
     if name == row_name(doc, key) {
@@ -501,33 +503,10 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     if doc.unsayable(key, name) {
         return Err(MSG_NAME_IN_FORMULA);
     }
-    // A level or an area keeps the name it was made on: after a rename it
-    // no longer resolves (nor is drawn) and is saved with that name; one
-    // naming the new name now resolves (the painters look the names up
-    // among the shown ones each time).
-    let recs: Vec<_> = doc.comments.iter().map(|c| doc.comment_rec(c)).collect();
-    let picks = doc.page_picks(None);
-    doc.formulas_follow(key, name);
-    match key {
-        ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
-        ChanKey::Digital(k) => doc.osc.digital[k].id = name.to_string(),
-        ChanKey::Axis(_) => return Ok(()),
-        // A pasted lane: its pasted channel is renamed along, so the paste
-        // keeps its link (the two are found by bit 14).
-        ChanKey::Computed(j) => {
-            doc.computed[j].name = name.to_string();
-            if let Some(p) = doc.pending_of_mut(j) {
-                match &mut p.pasted.channel {
-                    Ok(a) => a.id = name.to_string(),
-                    Err(d) => d.id = name.to_string(),
-                }
-            }
-        }
+    if matches!(key, ChanKey::Axis(_)) {
+        return Ok(());
     }
-    doc.mark_alias(key, alias);
-    doc.follow_page_picks(picks);
-    doc.recolor();
-    doc.comments = recs.iter().map(|r| doc.comment_of(r)).collect();
+    doc.name_step(key, name, alias);
     doc.set.modified = true;
     Ok(())
 }

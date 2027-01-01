@@ -1,14 +1,23 @@
 //! Hiding, showing again and renaming a channel as steps of the undo history (#655), the selection when the list of the
 //! channels changes (#669), and the names a channel of the record has in its file, which no computed one gets (#674, #675).
 
-use super::delete_tests::{at, opened};
+use super::delete_tests::{all_of, at, cyrillic, delete, names, open, opened, same};
+use super::history_tests::fresh;
 use super::order_tests::{drag, key, name, rows};
-use crate::app::{App, ChanKey, Command, Doc, ValueMode};
+use crate::app::{App, ChanKey, Command, Doc, PaneId, ValueMode};
 use crate::chandlg::{toggle_cell, toggle_column, undoable};
 use crate::lanecmd::HideKind;
+use crate::comments::{Comment, CommentKind};
+use crate::diaginst::ChosenChart;
+use crate::diagram::ChanPair;
+use crate::i18n::tr_args;
 use crate::lanes::MenuCmd;
+use crate::quick_ui::PAGE_KEYS;
+use fvb_core::comtrade::Encoding;
+use fvb_core::recset::{self, SetTree};
 use std::collections::BTreeSet;
-use ChanKey::{Analog, Digital};
+use std::path::Path;
+use ChanKey::{Analog, Computed, Digital};
 
 fn make(app: &mut App, name: &str, formula: &str) {
     app.append_computed(&[(name.into(), formula.into())]).unwrap_or_else(|| panic!("{name} = {formula}: {:?}", app.dlg.alert()));
@@ -195,4 +204,553 @@ fn a_hiding_undone_after_a_save_is_to_be_saved() {
         app.track_settings();
         assert!(app.docs[0].set.modified, "{back}");
     }
+}
+
+// ---- a rename
+
+/// Channel `n` renamed in the channels' window, or an analog one (`lane`) in its lane.
+fn rename(app: &mut App, n: &str, to: &str, lane: bool) {
+    match at(&app.docs[0], n) {
+        Analog(i) if lane => app.finish_rename(0, i, to, true),
+        k => {
+            if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, to).unwrap() {
+                app.rename_channel(0, &old, &new);
+            }
+        }
+    }
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+}
+
+fn computed(app: &App) -> Vec<String> {
+    app.docs[0].computed.iter().map(|c| format!("{}={}", c.name, c.formula)).collect()
+}
+
+/// Everything that names a channel, as text.
+fn naming(app: &App) -> String {
+    let d = &app.docs[0];
+    let pages = PAGE_KEYS.iter().filter_map(|k| Some(format!("{:?}", d.set.tree.section(k)?))).collect::<Vec<_>>();
+    format!("{}\n{:?} {:?}\n{pages:?}", all_of(app), d.loose_defs, d.def_order)
+}
+
+/// A document where much names Ub, D1 and the pasted lane: formulas, a row of the formula editor, a page of the quick
+/// analysis, pairs, diagrams, marks, a visor.
+fn named() -> (App, tempfile::TempDir) {
+    let (mut app, dir) = opened();
+    paste(&mut app, "Uc", "");
+    let lane = app.docs[0].computed[0].name.clone();
+    make(&mut app, "X", &format!("Ub*2+D1+\"{lane}\""));
+    let lane = at(&app.docs[0], &lane);
+    let d = &mut *app.docs[0];
+    d.loose_defs = vec![("Row".into(), "Ub*3+X".into())];
+    d.set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", "Ub");
+    d.rx_pairs = vec![ChanPair::new("Ub", "Ua")];
+    d.comments = [Analog(1), Digital(1), lane, Analog(0)].map(|k| Comment::new(CommentKind::Level { chan: k, value: 1.0, from: 3, to: 9 })).to_vec();
+    d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(Analog(1)), value: 3.0 };
+    d.undo.clear();
+    let serial = d.serial;
+    app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Ub".into());
+    app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { at: (serial, Analog(1)), name: "Ub".into(), nth: 0 });
+    (app, dir)
+}
+
+/// A rename is one step wherever it is made; the undo and the redo take along all that names the channel, and what was made
+/// since too.
+#[test]
+fn a_rename_is_one_step_with_all_that_follows_it() {
+    for (n, lane) in [("Ub", false), ("Ub", true), ("D1", false), ("pasted", false)] {
+        let (mut app, _dir) = named();
+        let n = if n == "pasted" { app.docs[0].computed[0].name.clone() } else { n.to_string() };
+        let k = at(&app.docs[0], &n);
+        let was = naming(&app);
+        rename(&mut app, &n, "Ib new", lane);
+        assert_eq!((app.docs[0].undo.len(), app.docs[0].key_name(k).as_str()), (1, "Ib new"), "{n}");
+        let renamed = naming(&app);
+        assert!(!computed(&app)[1].contains(&n) && computed(&app)[1].contains("Ib new"), "{n}: {:?}", computed(&app));
+        for _ in 0..2 {
+            app.undo();
+            same(&naming(&app), &was);
+            fresh(&mut app, &n);
+            app.redo();
+            same(&naming(&app), &renamed);
+        }
+        // Made since: a formula, a mark, the choice of a diagram, and what is no step.
+        make(&mut app, "New", "\"Ib new\"*5");
+        let d = &mut *app.docs[0];
+        d.comments.push(Comment::new(CommentKind::Level { chan: k, value: 2.0, from: 1, to: 2 }));
+        (d.chans[1].invert, d.osc.analog[1].primary) = (true, 200.0);
+        app.recompute_doc(0);
+        let on = |app: &App| app.docs[0].comments.iter().filter(|c| c.kind.is_on(k)).count();
+        for (back, name, marks) in [(true, n.as_str(), 2), (false, "Ib new", 1), (true, n.as_str(), 2)] {
+            if back { app.undo() } else { app.redo() }
+            assert_eq!((app.docs[0].key_name(k).as_str(), on(&app)), (name, marks), "{n} {back}");
+            assert!(computed(&app).last().unwrap().ends_with(&format!("\"{name}\"*5")), "{:?}", computed(&app));
+            assert_eq!((app.docs[0].chans[1].invert, app.docs[0].osc.analog[1].primary), (true, 200.0));
+            fresh(&mut app, &n);
+            assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        }
+    }
+}
+
+/// The same name given, a refused one, and a rename given up are no steps, and leave the redo history.
+#[test]
+fn a_rename_that_changes_nothing_is_no_step() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ia", "X", false);
+    app.undo();
+    for (i, text, commit) in [(3, "Ia", true), (3, "", true), (3, "Ub", true), (3, "Y", false)] {
+        app.finish_rename(0, i, text, commit);
+        app.dlg.alerts.clear();
+        assert_eq!((app.docs[0].undo.len(), app.docs[0].redo.len(), app.docs[0].osc.analog[i].id.as_str()), (0, 1, "Ia"), "{text}");
+    }
+}
+
+/// An alias that a computed channel has been given since: the renamed channel gets the first free name at the undo, the status
+/// line says so, and once the name is free the undo gives it.
+#[test]
+fn an_alias_given_away_since() {
+    for taken in ["Bus", "bus"] {
+        let (mut app, _dir) = opened();
+        rename(&mut app, "Ub", "Bus", false);
+        rename(&mut app, "Bus", "Rail", false);
+        make(&mut app, taken, "Ua*7");
+        make(&mut app, "Z", &format!("{taken}*2+Rail"));
+        app.undo();
+        fresh(&mut app, taken);
+        assert_eq!(app.docs[0].osc.analog[1].id, "Bus_2");
+        assert_eq!(computed(&app), [format!("{taken}=Ua*7"), format!("Z={taken}*2+\"Bus_2\"")]);
+        assert_eq!(app.status, tr_args("status-renamed", &[("names", "«Bus» → «Bus_2»".into())]));
+        app.undo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Ub");
+        app.redo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Bus_2");
+        app.redo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Rail");
+        app.docs[0].computed.clear();
+        app.undo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Bus");
+    }
+}
+
+/// Names that differ in the letter case alone, which formulas do not tell: one that would make a formula read the other channel
+/// is refused, and not given by an undo.
+#[test]
+fn names_alike_but_for_the_letter_case() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ub", "ua", false);
+    rename(&mut app, "ua", "Rail", false);
+    app.undo();
+    assert_eq!(app.docs[0].osc.analog[1].id, "ua");
+    app.redo();
+    make(&mut app, "X", "Ua*2");
+    app.undo();
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), computed(&app)), ("ua_2", vec!["X=Ua*2".to_string()]));
+    fresh(&mut app, "undone");
+    assert_eq!(crate::chandlg::rename(&mut app.docs[0], Analog(1), "ua"), Err(crate::chandlg::MSG_NAME_TAKEN));
+    assert_eq!(crate::chandlg::rename(&mut app.docs[0], Analog(1), "ub"), Ok(()), "the other case of its own name");
+    // A formula over the one in small letters finds it: both stay as they are.
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ub", "ua", false);
+    make(&mut app, "X", "ua*2");
+    app.undo();
+    assert_eq!(computed(&app)[0].replace('"', ""), "X=Ub*2");
+    app.redo();
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), computed(&app)), ("ua", vec!["X=ua*2".to_string()]));
+    fresh(&mut app, "redone");
+}
+
+/// «Кодування» between a rename and its undo: the file's name comes back as it reads now, a name typed as it was typed.
+#[test]
+fn a_rename_undone_in_another_code_page() {
+    let (mut plain, _dir) = cyrillic();
+    plain.apply_codepage(0, Encoding::Cp866);
+    let read = names(&plain.docs[0])[1].clone();
+    assert_ne!(read, "Шб");
+    let (mut app, _dir) = cyrillic();
+    make(&mut app, "X", "\"Шб\"*2");
+    rename(&mut app, "Шб", "Шина", false);
+    rename(&mut app, "Шина", "Рейка", false);
+    app.apply_codepage(0, Encoding::Cp866);
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Шина");
+        app.undo();
+        assert_eq!((app.docs[0].osc.analog[1].id.as_str(), app.docs[0].original_name(Analog(1))), (read.as_str(), None));
+        assert_eq!(computed(&app), [format!("X=\"{read}\"*2")]);
+        app.redo();
+        app.redo();
+        assert_eq!(app.docs[0].osc.analog[1].id, "Рейка");
+    }
+    // It is the file's name still, and follows the page.
+    app.undo();
+    app.undo();
+    app.apply_codepage(0, Encoding::Cp1251);
+    assert_eq!(app.docs[0].osc.analog[1].id, "Шб");
+}
+
+/// A record saved anew has the names shown: the undo of a rename before it gives the name of the older file, as one typed.
+#[test]
+fn a_rename_undone_after_a_save_as() {
+    let (mut app, dir) = opened();
+    rename(&mut app, "Ub", "Bus", false);
+    app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
+    assert_eq!(app.docs[0].original_name(Analog(1)), None);
+    app.undo();
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), app.docs[0].original_name(Analog(1)).as_deref()), ("Ub", Some("Bus")));
+    app.redo();
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), app.docs[0].original_name(Analog(1))), ("Bus", None));
+    assert!(!app.docs[0].name_raw[3].alias);
+}
+
+/// A name that formulas made since cannot say is not given back: the channel keeps the one it has, and the status line says so.
+#[test]
+fn a_name_formulas_cannot_say_is_not_given_back() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ub", "a\"b", false);
+    rename(&mut app, "a\"b", "Bus", false);
+    make(&mut app, "X", "Bus*2");
+    app.undo();
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), computed(&app)), ("Bus", vec!["X=Bus*2".to_string()]));
+    assert_eq!(app.status, crate::i18n::tr("status-name-kept"));
+    fresh(&mut app, "kept");
+    app.redo();
+    app.undo();
+    app.undo();
+    assert_eq!(app.docs[0].osc.analog[1].id, "Ub");
+}
+
+/// A pasted lane renamed, merged and a channel of the record renamed after it: each of the steps undone and redone.
+#[test]
+fn renames_around_a_merge() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ua", "First", false);
+    paste(&mut app, "Ub", "Uc");
+    let lane = app.docs[0].computed[0].name.clone();
+    rename(&mut app, &lane, "Lane", false);
+    rename(&mut app, "Ia", "Current", true);
+    make(&mut app, "X", "Lane*2+Current");
+    let serial = app.docs[0].serial;
+    app.lane_step(serial, |d| d.set_lane_heights(&[vec![Analog(0)]], 140.0));
+    app.merge_records();
+    assert!(app.dlg.alert().is_none());
+    rename(&mut app, "Lane", "Merged", false);
+    let mut seen = vec![(names(&app.docs[0]), computed(&app))];
+    while !app.docs[0].undo.is_empty() {
+        app.undo();
+        fresh(&mut app, "undone");
+        seen.push((names(&app.docs[0]), computed(&app)));
+    }
+    assert_eq!(seen.last().unwrap().0, ["Ua", "Ub", "Uc", "Ia", "F", "D0", "D1", "D2", "D3"]);
+    let says = |f: &str| seen.iter().any(|s| s.1.iter().any(|x| x.replace('"', "") == f));
+    assert!(says("X=Lane*2+Ia") && says(&format!("X={lane}*2+Ia")), "{seen:?}");
+    while let Some(was) = seen.pop() {
+        assert_eq!((names(&app.docs[0]), computed(&app)), was);
+        app.redo();
+    }
+}
+
+/// The modified mark of a rename's undo after a save.
+#[test]
+fn a_rename_undone_after_a_save_is_to_be_saved() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "D1", "Trip", false);
+    app.save_settings(0).unwrap();
+    app.undo();
+    app.track_settings();
+    assert!(app.docs[0].set.modified);
+}
+
+// ---- the selection (#669)
+
+/// Whatever changes the list of the channels, the same ones are selected; the ones gone are not.
+#[test]
+fn the_selection_is_on_the_same_channels() {
+    let made = || {
+        let (mut app, dir) = opened();
+        for (n, f) in [("A", "Ua*2"), ("B", "Ua*3"), ("C", "Ua*4")] {
+            make(&mut app, n, f);
+        }
+        (app, dir)
+    };
+    let editor = |app: &mut App, gone: &str| {
+        app.formula_page_open();
+        app.formula_page.rows.retain(|r| r.0 != gone);
+        app.formula_page.dirty = true;
+        app.fp_update();
+        app.fp_apply();
+    };
+    let (mut app, _dir) = made();
+    select(&mut app, &["B", "Ua"]);
+    app.docs[0].sel_anchor = Some(Computed(1));
+    editor(&mut app, "A");
+    assert_eq!((selected(&app), app.docs[0].sel_anchor), (vec!["B".to_string(), "Ua".into()], Some(Computed(0))));
+    editor(&mut app, "B");
+    assert_eq!((selected(&app), app.docs[0].sel_anchor), (vec!["Ua".to_string()], None));
+
+    // Over the undo and the redo of a merge, of a load and of a deletion.
+    let (mut app, dir) = made();
+    let set = dir.path().join("other.set");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    paste(&mut app, "D2", "D1");
+    paste_more(&mut app, "Ub", "Ua");
+    app.merge_records();
+    let over = |app: &mut App, want: &[&str]| {
+        let steps = app.docs[0].undo.len();
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            assert_eq!(selected(app), want, "undo to {}", app.docs[0].undo.len());
+        }
+        while app.docs[0].undo.len() < steps {
+            app.redo();
+            assert_eq!(selected(app), want, "redo to {}", app.docs[0].undo.len());
+        }
+    };
+    editor(&mut app, "A");
+    select(&mut app, &["C", "Uc", "D2"]);
+    over(&mut app, &["C", "D2", "Uc"]);
+    app.load_settings_from(0, &set);
+    assert_eq!(selected(&app), ["D2", "Uc"], "the formulas are others");
+    make(&mut app, "New", "Ua*9");
+    select(&mut app, &["New", "D2"]);
+    app.undo();
+    assert_eq!(selected(&app), ["D2", "New"]);
+    app.redo();
+    assert_eq!(selected(&app), ["D2", "New"]);
+    app.docs[0].undo.clear();
+    delete(&mut app, &["Ua", "D0"], false);
+    select(&mut app, &["New", "D2"]);
+    over(&mut app, &["D2", "New"]);
+}
+
+/// A second paste with the first lanes waiting, as the clipboard has another channel.
+fn paste_more(app: &mut App, from: &str, before: &str) {
+    if waiting(app) {
+        app.merge_records();
+        app.dlg.alerts.clear();
+    }
+    paste(app, from, before);
+}
+
+fn waiting(app: &App) -> bool {
+    !app.docs[0].pending.is_empty()
+}
+
+// ---- the names in the file (#674, #675)
+
+fn computed_name(app: &App, formula: &str) -> String {
+    app.docs[0].computed.iter().find(|c| c.formula == formula).unwrap_or_else(|| panic!("{formula}: {:?}", computed(app))).name.clone()
+}
+
+/// No way gives a computed channel the name a renamed or a deleted channel has in the file.
+#[test]
+fn no_computed_channel_is_called_as_a_channel_is_in_the_file() {
+    for deleted in [false, true] {
+        let start = || {
+            let (mut app, dir) = opened();
+            if deleted { delete(&mut app, &["Ub"], true) } else { rename(&mut app, "Ub", "Bus", false) }
+            (app, dir)
+        };
+        // The quick analysis' way, two over one another.
+        let (mut app, _dir) = start();
+        let given = app.append_computed(&[("Ub".into(), "Ua*7".into()), ("Z".into(), "Ub*2".into())]).unwrap();
+        assert_eq!(given, ["Ub_2", "Z"], "{deleted}");
+        fresh(&mut app, "quick");
+        assert_eq!(app.docs[0].computed[1].samples[37], 14.0 * app.docs[0].osc.analog[0].samples[37], "{deleted}: over the new one");
+        // The formula editor: in place, and «Додати».
+        let (mut app, _dir) = start();
+        make(&mut app, "M", "Ua*7");
+        app.formula_page_open();
+        for name in ["Ub", "ub"] {
+            app.formula_page.edit = Some((0, 0, name.into()));
+            app.fp_commit_edit();
+            assert_eq!((app.formula_page.alert.take(), app.formula_page.rows[0].0.as_str()), (Some(super::MSG_NAME_IN_FILE), "M"));
+        }
+        app.open_formula_dlg();
+        let dlg = app.slots.formula_dlg.as_mut().unwrap();
+        dlg.name = "Ub".into();
+        dlg.values.insert(dlg.values.keys().next().copied().unwrap_or_default(), "Ua*3".into());
+        assert_eq!(dlg.accept(), None);
+        assert_eq!(dlg.alerts.last().map(|a| a.0), Some(super::MSG_NAME_IN_FILE));
+        app.slots.formula_dlg = None;
+        // A list loaded into it.
+        app.fp_load_rows(vec![("Ub".into(), "Ua*3".into()), ("Z".into(), "Ub+1".into())]);
+        app.fp_apply();
+        assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+        assert_eq!(app.docs[0].computed.iter().map(|c| c.name.as_str()).collect::<Vec<_>>(), ["Ub_2", "Z"], "{deleted}");
+        // A row that waits for its channel.
+        let (mut app, _dir) = start();
+        app.docs[0].loose_defs = vec![("Ub".into(), "Ua*3".into())];
+        app.run_definition_batch();
+        assert_eq!((computed_name(&app, "Ua*3").as_str(), app.docs[0].loose_defs.len()), ("Ub_2", 0));
+    }
+    // A copy, whose name the file has; a pasted lane beside a definition of its name.
+    let (mut app, _dir) = opened();
+    make(&mut app, "Uk", "Ua*7");
+    rename(&mut app, "Ub", "Uk (2)", false);
+    rename(&mut app, "Uk (2)", "Bus", false);
+    app.duplicate_channels(0, &[Computed(0)]);
+    assert_eq!(app.docs[0].computed[1].name, "Uk (2)", "a name no channel has");
+}
+
+/// A redo that brings a channel of the record back renames the computed one that has its name in the file by now, with what
+/// names it; the status line says it.
+#[test]
+fn a_computed_channel_gives_way_to_a_channel_that_comes_back() {
+    for how in ["a merge", "a copy"] {
+        let (mut app, _dir) = opened();
+        if how == "a merge" {
+            paste(&mut app, "Ub", "Uc");
+            app.merge_records();
+        } else {
+            app.duplicate_channels(0, &[Analog(1)]);
+        }
+        let back = app.docs[0].osc.analog[2].id.clone();
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+        }
+        make(&mut app, &back, "Ua*7");
+        make(&mut app, "Z", &format!("\"{back}\"*2"));
+        app.docs[0].rx_pairs = vec![ChanPair::new(&back, "Ua")];
+        app.docs[0].comments = vec![Comment::new(CommentKind::Level { chan: Computed(0), value: 1.0, from: 1, to: 9 })];
+        app.docs[0].loose_defs = vec![("Row".into(), format!("\"{back}\"+1"))];
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some(back.clone());
+        let new = format!("{back}_2");
+        for _ in 0..2 {
+            while !app.docs[0].redo.is_empty() {
+                app.redo();
+                let d = &app.docs[0];
+                assert_eq!((d.computed.iter().find(|c| c.formula == "Ua*7").unwrap().name.as_str(), d.rx_pairs[0].a.as_str(), d.loose_defs[0].1.as_str()), (new.as_str(), new.as_str(), format!("\"{new}\"+1").as_str()), "{how}");
+                assert_eq!((app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), computed(&app).contains(&format!("Z=\"{new}\"*2"))), (Some(new.as_str()), true), "{how}");
+                assert!(d.comments[0].kind.is_on(at(d, &new)), "{how}");
+            }
+            assert!(app.status.contains(&format!("«{back}» → «{new}»")), "{how}: {}", app.status);
+            assert_eq!((app.docs[0].osc.analog[2].id.as_str(), app.docs[0].original_name(Analog(2))), (back.as_str(), None), "{how}");
+            fresh(&mut app, how);
+            while !app.docs[0].undo.is_empty() {
+                app.undo();
+                fresh(&mut app, how);
+            }
+        }
+    }
+}
+
+/// #675: the diagrams follow a computed channel that gives way at a load's undo or redo, and the status line says it.
+#[test]
+fn the_diagrams_follow_a_channel_renamed_by_a_loads_undo() {
+    for redo in [false, true] {
+        let (mut app, dir) = opened();
+        let set = dir.path().join("other.set");
+        if redo {
+            rename(&mut app, "Ub", "Bus", false);
+        }
+        let mut t = app.docs[0].set.tree.clone();
+        app.docs[0].store_settings(&mut t, false);
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        rename(&mut app, if redo { "Bus" } else { "Ub" }, if redo { "" } else { "Bus" }, false);
+        app.docs[0].undo.clear();
+        app.load_settings_from(0, &set);
+        if redo {
+            app.undo();
+        }
+        assert_eq!(app.docs[0].osc.analog[1].id, "Ub");
+        make(&mut app, "Bus", "Ua*7");
+        make(&mut app, "Z", "Bus*2");
+        let serial = app.docs[0].serial;
+        app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Bus".into());
+        app.insts[PaneId::FREQUENCY].chosen = Some(ChosenChart { at: (serial, Computed(0)), name: "Bus".into(), nth: 0 });
+        for first in [true, false] {
+            app.status.clear();
+            if redo { app.redo() } else { app.undo() }
+            let d = &app.docs[0];
+            assert_eq!((d.osc.analog[1].id.as_str(), computed(&app)), ("Bus", vec!["Bus_2=Ua*7".to_string(), "Z=\"Bus_2\"*2".into()]), "{redo}");
+            assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Bus_2"), "{redo}");
+            assert_eq!(app.insts[PaneId::FREQUENCY].chosen.as_ref().map(|c| c.name.as_str()), Some("Bus_2"), "{redo}");
+            if first {
+                assert_eq!(app.status, tr_args("status-renamed", &[("names", "«Bus» → «Bus_2»".into())]), "{redo}");
+            }
+            fresh(&mut app, "load");
+            if redo { app.undo() } else { app.redo() }
+        }
+    }
+}
+
+/// The settings of a document whose Ub is called `shown` and inverted, and that has a computed Q in RMS with limits, written
+/// as older versions did a computed channel called Ub: over the other's section.
+fn older_pair(dir: &Path, shown: &str) -> SetTree {
+    let (mut app, _own) = opened();
+    if shown != "Ub" {
+        rename(&mut app, "Ub", shown, false);
+    }
+    app.docs[0].chans[1].invert = true;
+    app.docs[0].osc.analog[1].primary = 300.0;
+    make(&mut app, "Q", "Ua*7");
+    make(&mut app, "Z", "Q*2");
+    app.docs[0].computed[0].mode = ValueMode::Rms;
+    app.docs[0].set_shown_window(Computed(0), -9.0, 9.0);
+    app.docs[0].comments = vec![Comment::new(CommentKind::Level { chan: Computed(0), value: 1.0, from: 1, to: 9 })];
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    let of_q = t.sections.remove("Q").unwrap();
+    let ub = t.section_mut("Ub");
+    for (a, v) in of_q.attrs {
+        if !["name", "AliasName", "PrimaryMul", "SecondaryMul"].contains(&a.as_str()) {
+            ub.attrs.insert(a, v);
+        }
+    }
+    recset::write_calculated(t.section_mut("CalculatedChannels"), &[("Ub".into(), "Ua*7".into()), ("Z".into(), "Ub*2".into())]);
+    super::rename_channels_in(&mut t, &[], &[("Q".into(), "Ub".into())]);
+    std::fs::write(dir.join("own.set"), t.to_file_bytes()).unwrap();
+    t
+}
+
+/// An older settings file that has such a pair: neither channel takes the other's settings, as far as they can be told apart,
+/// at an open and at a load.
+#[test]
+fn an_older_pair_in_one_section_is_told_apart() {
+    for (shown, new) in [("Bus", "Ub_2"), ("Ub_2", "Ub_3")] {
+        for load in [false, true] {
+            let (mut app, dir) = opened();
+            older_pair(dir.path(), shown);
+            if load {
+                app.load_settings_from(0, &dir.path().join("own.set"));
+            } else {
+                app = App::new();
+                app.persist = false;
+                open(&mut app, &dir.path().join("own.cfg"));
+            }
+            let what = format!("{shown}, load {load}");
+            assert!(app.dlg.alert().is_none(), "{what}: {:?}", app.dlg.alert());
+            let d = &app.docs[0];
+            assert_eq!((d.osc.analog[1].id.as_str(), d.original_name(Analog(1)).as_deref(), d.osc.analog[1].primary), (shown, Some("Ub"), 300.0), "{what}");
+            assert_eq!((d.chans[1].mode, d.chans[1].window.is_some()), (ValueMode::Instant, false), "{what}: the other's");
+            assert_eq!((d.computed[0].name.as_str(), d.computed[0].mode, d.computed[0].window.is_some()), (new, ValueMode::Rms, true), "{what}");
+            assert!(d.computed[0].key.is_none() && d.computed[1].formula.contains(new), "{what}: {:?}", computed(&app));
+            assert!(load || d.comments[0].kind.is_on(Computed(0)), "{what}: {:?}", d.comments);
+            fresh(&mut app, &what);
+            // And saved and opened again, each has its own.
+            app.docs[0].chans[1].invert = true;
+            app.save_settings(0).unwrap();
+            let mut again = App::new();
+            again.persist = false;
+            open(&mut again, &dir.path().join("own.cfg"));
+            let d = &again.docs[0];
+            assert_eq!((d.osc.analog[1].id.as_str(), d.chans[1].invert, d.chans[1].mode, d.computed[0].name.as_str(), d.computed[0].invert, d.computed[0].mode), (shown, true, ValueMode::Instant, new, false, ValueMode::Rms), "{what}, again");
+        }
+    }
+}
+
+/// A file in which the section of the name is the record's channel's own leaves it with that one.
+#[test]
+fn a_pair_whose_section_is_the_records() {
+    let (mut app, dir) = opened();
+    app.docs[0].chans[1].mode = ValueMode::Rms;
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    recset::write_calculated(t.section_mut("CalculatedChannels"), &[("Ub".into(), "Ua*7".into())]);
+    std::fs::write(dir.path().join("x.set"), t.to_file_bytes()).unwrap();
+    app.docs[0].chans[1].mode = ValueMode::Instant;
+    app.load_settings_from(0, &dir.path().join("x.set"));
+    let d = &app.docs[0];
+    assert_eq!((d.chans[1].mode, d.computed[0].name.as_str(), d.computed[0].mode), (ValueMode::Rms, "Ub_2", ValueMode::Instant));
 }

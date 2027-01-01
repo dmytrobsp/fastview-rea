@@ -6634,9 +6634,9 @@ mod menu_tests {
         }
     }
 
-    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames, a swap of two names (three renames: Pqrs →
-    /// Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, leaves the names and what names the channels on the diagrams: a copy's choice, every
-    /// angle reference, №1's pairs. (Once an undo put the old names back and left the diagrams on the new ones.)
+    /// The undo and the redo of lane renames (#655), a swap of two names (three renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw →
+    /// Qrst) included, take along what names the channels on the diagrams: a copy's choice, every angle reference, №1's pairs.
+    /// (Once an undo put the old names back and left the diagrams on the new ones.)
     #[test]
     fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
         use crate::app::{Pane, PaneId};
@@ -6670,29 +6670,32 @@ mod menu_tests {
             type_and_enter(h, text);
         };
         // One rename.
-        h.app.snapshot_undo();
         rename(&mut h, 0, "Qz");
         check(&mut h, "Qz", &b, "renamed");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Qz", &b, "undone");
+        check(&mut h, &a, &b, "undone");
         h.app.dispatch(Command::Redo);
         check(&mut h, "Qz", &b, "redone");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Qz", &b, "undone again");
+        check(&mut h, &a, &b, "undone again");
         // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
         // enough for a click on the painted name to open its edit).
         rename(&mut h, 0, "Pqrs");
         rename(&mut h, 1, "Qrst");
         check(&mut h, "Pqrs", "Qrst", "named");
-        h.app.snapshot_undo();
         rename(&mut h, 0, "Tuvw");
         rename(&mut h, 1, "Pqrs");
         rename(&mut h, 0, "Qrst");
         check(&mut h, "Qrst", "Pqrs", "swapped");
-        h.app.dispatch(Command::Undo);
-        check(&mut h, "Qrst", "Pqrs", "the step undone");
-        h.app.dispatch(Command::Redo);
-        check(&mut h, "Qrst", "Pqrs", "the step redone");
+        let ways = [("Tuvw", "Pqrs"), ("Tuvw", "Qrst"), ("Pqrs", "Qrst")];
+        for (n0, n1) in ways {
+            h.app.dispatch(Command::Undo);
+            check(&mut h, n0, n1, "the swap undone");
+        }
+        for (n0, n1) in [ways[1], ways[0], ("Qrst", "Pqrs")] {
+            h.app.dispatch(Command::Redo);
+            check(&mut h, n0, n1, "the swap redone");
+        }
     }
 
     /// End puts the caret after the name: the typed text is appended.
@@ -6866,6 +6869,11 @@ mod menu_tests {
         let now = h.doc().osc.analog[0].id.clone();
         assert!(now != own && now.contains("Qz7"), "{now}");
         assert_ne!(heights(&h)[1], before[1], "and the border drag took effect");
+        // Each is a step of its own.
+        h.app.undo();
+        assert_eq!((heights(&h)[1], h.doc().osc.analog[0].id.as_str()), (before[1], now.as_str()));
+        h.app.undo();
+        assert_eq!(h.doc().osc.analog[0].id, own);
     }
 
     /// The inline rename as the channels dialog's: a level keeps its channel's old name
@@ -8044,7 +8052,7 @@ ASCII
     }
 
     /// #628: «Приховати» hides every selected channel, whatever its kind, with the combined lane it is in, and takes it out
-    /// of the selection; as before it is no undo step. A selected time axis has a command of its own.
+    /// of the selection, one undo step (#655). A selected time axis has a command of its own.
     #[test]
     fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
         let (a0, a1, a2, x, y, d0) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Digital(0));
@@ -9847,7 +9855,7 @@ ASCII
         let all = d.comments.clone();
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "a rename is no step");
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "no step gave it the name");
         assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
         h.app.redo();
         h.frame(vec![]);

@@ -589,16 +589,14 @@ impl App {
         self.rename_on_diagrams(serial, map);
     }
 
-    /// An undo / redo restored the record at `ai` with channel names `after` where it had `before` (analog ids,
-    /// formula names, [`crate::app::Doc::chan_names`]): a rename taken back or done again. The names are matched by
-    /// identity — the analog channel by its index, the formula channel by its index — for a kind whose count is the
-    /// same on both sides, and what named them on the diagrams follows ([`App::rename_channels`]).
-    pub fn carry_restored_names(&mut self, ai: usize, before: (Vec<String>, Vec<String>), after: (Vec<String>, Vec<String>)) {
-        let mut map = Vec::new();
-        for (b, a) in [(before.0, after.0), (before.1, after.1)] {
-            if b.len() == a.len() {
-                map.extend(b.into_iter().zip(a).filter(|(b, a)| b != a));
-            }
+    /// A settings load, or its undo or redo, gave the analog channels of the record at `ai` the names `after` where they had
+    /// `before`, and the computed channels `also` (the old name, the new one) gave way to them. An analog channel is known by
+    /// its place, while there are as many of them, and what named them on the diagrams follows ([`App::rename_channels`]), all
+    /// at once: one may have the name another had.
+    pub fn carry_restored_names(&mut self, ai: usize, before: Vec<String>, after: Vec<String>, also: &[(String, String)]) {
+        let mut map = also.to_vec();
+        if before.len() == after.len() {
+            map.extend(before.into_iter().zip(after).filter(|(b, a)| b != a));
         }
         if !map.is_empty() {
             self.rename_channels(ai, &map);

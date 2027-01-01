@@ -800,8 +800,12 @@ impl Doc {
     /// The names of the record's channels are the ones they are shown by, in its new file: so the settings know them by
     /// these, those in the history too.
     pub(super) fn names_are_the_files(&mut self, new: &NewRecord) {
+        self.ensure_name_raw();
+        let before = self.record_idents(false);
         let old = std::mem::replace(&mut self.set.keys, new.set_keys.clone());
-        self.name_raw.clone_from(&new.name_raw);
+        let old_raw = std::mem::replace(&mut self.name_raw, new.name_raw.clone());
+        let read_then_and_now = old_raw.into_iter().zip(self.name_raw.iter().cloned()).skip(2);
+        let chans: Vec<_> = before.into_iter().zip(read_then_and_now).zip(self.record_idents(false)).map(|(((_, was), (then, now)), (_, id))| (was, then, now, id)).collect();
         let (read, shown_in) = (self.read_enc, self.codepage);
         let page = (self.codepage != new.codepage).then_some(new.codepage);
         if page.is_some() {
@@ -834,6 +838,10 @@ impl Doc {
                 }
                 UndoStep::Delete(s) => {
                     s.follow_names(&new_member, page.map(|p| [read, shown_in, p]));
+                    continue;
+                }
+                UndoStep::View(crate::lanesize::ViewStep::Name(s)) => {
+                    s.follow_file(&chans);
                     continue;
                 }
                 UndoStep::View(_) => continue,

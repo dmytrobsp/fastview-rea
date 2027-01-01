@@ -434,13 +434,16 @@ pub enum ViewStep {
     Panel { before: Option<f32>, after: Option<f32> },
     /// The document's lane height at 100 % (`Doc::y_analog`, `View/YAnalogSize`), which every lane's factor scales.
     Height { before: f32, after: f32 },
+    /// A channel's other name (#655).
+    Name(Box<crate::setfile::NameStep>),
 }
 
 impl ViewStep {
     /// The lane step from `before` to `after` (both of the same document, taken around one change), cut down to what
     /// changed; `None` when nothing did.
     pub(crate) fn lanes(before: LaneViewState, after: LaneViewState) -> Option<ViewStep> {
-        if before.ids != after.ids || before.chans.len() != after.chans.len() {
+        // (A press that begins a drag may end a rename, a step before this one.)
+        if before.ids.len() != after.ids.len() || before.chans.len() != after.chans.len() {
             return None;
         }
         let placed = before.placed_unlike(&after);
@@ -453,7 +456,7 @@ impl ViewStep {
         let listed = what(&before) != what(&after);
         let taken = [0, 1].map(|n| Some(before.hviz[n]).filter(|(h, _)| h.chan.is_some() && after.hviz[n].0.chan.is_none()));
         let cut = |s: &LaneViewState, other: &LaneViewState| LaneViewState {
-            ids: s.ids.clone(),
+            ids: after.ids.clone(),
             chans: all(&s.chans, &other.chans),
             computed: s.computed.iter().filter_map(|(seq, c)| Some((*seq, unlike(c, &other.computed.iter().find(|o| o.0 == *seq)?.1)?))).collect(),
             axes: s.axes.iter().filter(|_| placed).copied().collect(),
@@ -481,7 +484,7 @@ impl ViewStep {
 
     /// Whether it changed no more than the heights, the places and the limits, or the whole view's sizes.
     pub(crate) fn of_lanes_only(&self) -> bool {
-        let ViewStep::Lanes { after: s, .. } = self else { return true };
+        let ViewStep::Lanes { after: s, .. } = self else { return !matches!(self, ViewStep::Name(_)) };
         let more = |v: &LaneView| v.group.is_some() || v.mode.is_some() || v.look.is_some() || v.visible.is_some();
         s.list.is_none() && s.levels == [None; 2] && !s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.1)).any(more)
     }
@@ -981,7 +984,7 @@ impl Doc {
     }
 
     /// The state goes back channel by channel. While the file channel list keeps its length (every undo step but a
-    /// merge's) a channel is the one at the same index: its id may have changed since the snapshot (a rename is no
+    /// merge's) a channel is the one at the same index: its id may have changed since the snapshot (the code page is no
     /// undo step), its index has not. A merge changes the length: then a channel is known by its id, while the ids are
     /// unique in both lists, and takes its own state wherever it now stands; a channel the saved state does not know
     /// (or does not touch) keeps what it has, as do all of them when ids repeat.

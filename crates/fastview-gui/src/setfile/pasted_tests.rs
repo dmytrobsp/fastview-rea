@@ -276,10 +276,10 @@ fn a_deleted_channel_finds_its_lane_after_a_new_name() {
     let mut app = new_app();
     open(&mut app, &record(dir.path(), "own", 1000, 400, "1"));
     app.append_computed(&[("S".into(), "I1*2".into())]).unwrap();
+    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга і струм").unwrap();
     app.docs[0].make_group(&[ChanKey::Analog(0), ChanKey::Computed(0)]);
     app.delete_channels(0, &[ChanKey::Computed(0)], false);
     assert!(app.docs[0].group_of(ChanKey::Analog(0)).is_none());
-    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "Напруга і струм").unwrap();
     app.save_doc_to(0, &dir.path().join("new.cfg")).unwrap();
     assert!(app.docs[0].original_name(ChanKey::Analog(0)).is_none());
     app.undo();

@@ -7,6 +7,7 @@ use crate::app::{App, ChanKey, ColorTarget, Doc, NamePart, TimeUnit, ValueMode};
 use crate::lanes::{AxisCmd, MenuCmd};
 use crate::timeaxis::AxisZero;
 use eframe::egui::{self, Color32};
+use fvb_core::recset::{CommentKindRec, CommentRec};
 use std::collections::{BTreeMap, BTreeSet};
 use ChanKey::{Analog, Digital};
 
@@ -834,7 +835,7 @@ fn a_settings_load_undone_shows_the_values_of_its_flags() {
 /// otherwise, and each formula reads the one it was made over.
 #[test]
 fn a_merged_channel_back_has_a_name_of_its_own() {
-    for how in ["computed", "computed, in small letters", "renamed"] {
+    for how in ["computed", "computed, in small letters"] {
         let (mut app, _dir) = opened();
         paste(&mut app, "Ub", "Uc");
         app.merge_records();
@@ -846,20 +847,19 @@ fn a_merged_channel_back_has_a_name_of_its_own() {
         app.undo();
         assert!(app.docs[0].comments.is_empty());
         let taken = if how.ends_with("letters") { merged.to_lowercase() } else { merged.clone() };
-        let source = if how == "renamed" { rename(&mut app, "Ia", &taken); "Ia" } else { make(&mut app, &taken, "Ua*7"); "Ua" };
+        make(&mut app, &taken, "Ua*7");
         let own = value(&app, &taken);
+        let other = format!("{taken}_2");
         make(&mut app, "Z", &format!("\"{taken}\"*2"));
         for _ in 0..2 {
             for _ in 0..2 {
                 app.redo();
                 fresh(&mut app, how);
-                assert_eq!((value(&app, &taken), value(&app, "Z")), (own, own * 2.0), "{how}, over {source}");
+                assert_eq!((value(&app, &other), value(&app, "Z")), (own, own * 2.0), "{how}");
             }
-            let back = app.docs[0].osc.analog[2].id.clone();
-            assert_ne!(back.to_lowercase(), merged.to_lowercase(), "{how}");
+            assert_eq!(app.docs[0].osc.analog[2].id, merged, "{how}: its name in the file");
             assert_eq!(value(&app, "Over"), 3.0 * value(&app, "Ub"), "{how}");
             assert!(matches!(app.docs[0].comments[..], [crate::comments::Comment { kind: crate::comments::CommentKind::Level { chan: Analog(2), .. }, .. }]), "{how}: {:?}", app.docs[0].comments);
-            assert_eq!(app.docs[0].original_name(Analog(2)).as_deref(), Some(merged.as_str()), "{how}: its name in the file");
             app.undo();
             app.undo();
             fresh(&mut app, how);
@@ -871,9 +871,10 @@ fn a_merged_channel_back_has_a_name_of_its_own() {
 /// The same for a deleted channel, of the record or pasted, with the formula deleted with it.
 #[test]
 fn a_deleted_channel_back_has_a_name_of_its_own() {
-    for what in ["Ub", "D1"] {
+    for (file, what) in [("Ub", "Bus"), ("D1", "Trip")] {
         let (mut app, _dir) = opened();
-        let k = at(&app.docs[0], what);
+        let k = at(&app.docs[0], file);
+        rename(&mut app, file, what);
         make(&mut app, "Over", &format!("{what}*3"));
         let over = value(&app, "Over");
         app.delete_channels(0, &[k], true);
@@ -883,7 +884,7 @@ fn a_deleted_channel_back_has_a_name_of_its_own() {
         for _ in 0..2 {
             app.undo();
             fresh(&mut app, what);
-            assert_eq!((app.docs[0].original_name(k).as_deref(), value(&app, "Z"), value(&app, "Over")), (Some(what), z, over), "{what}: {:?}", computed(&app));
+            assert_eq!((app.docs[0].key_name(k), app.docs[0].original_name(k).as_deref(), value(&app, "Z"), value(&app, "Over")), (format!("{what}_2"), Some(file), z, over), "{what}: {:?}", computed(&app));
             app.redo();
             fresh(&mut app, what);
             assert_eq!(value(&app, "Z"), z);
@@ -1003,13 +1004,13 @@ fn a_deletion_redone_keeps_the_channels_it_kept() {
 #[test]
 fn ratios_names_and_pasted_lanes_stay() {
     let (mut app, _dir) = opened();
+    rename(&mut app, "Ua", "Bus");
+    rename(&mut app, "D1", "Breaker");
+    app.docs[0].undo.clear();
     paste(&mut app, "Ub", "Uc");
     app.apply_file_rate(0, "2000").unwrap();
     let lane = app.docs[0].computed[0].name.clone();
-    rename(&mut app, &lane, "Lane");
     app.docs[0].computed[0].invert = true;
-    rename(&mut app, "Ua", "Bus");
-    rename(&mut app, "D1", "Breaker");
     app.docs[0].osc.analog[3].primary = 500.0;
     let seen = |app: &App| {
         let d = &app.docs[0];
@@ -1023,13 +1024,13 @@ fn ratios_names_and_pasted_lanes_stay() {
     let pasted = |app: &App| app.docs[0].computed.iter().map(|c| (c.name.clone(), c.invert, app.docs[0].pending[0].name().to_string())).collect::<Vec<_>>();
     for _ in 0..2 {
         app.undo();
-        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![("Lane".into(), true, "Lane".into())]), "the rate undone");
+        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![(lane.clone(), true, lane.clone())]), "the rate undone");
         fresh(&mut app, "the rate undone");
         app.undo();
         assert_eq!(seen(&app), was, "the paste undone");
         app.redo();
         app.redo();
-        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![("Lane".into(), true, "Lane".into())]), "redone");
+        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![(lane.clone(), true, lane.clone())]), "redone");
     }
     app.merge_records();
     assert!(app.dlg.alert().is_none());
@@ -1090,8 +1091,8 @@ fn a_row_the_merge_made_a_channel_is_a_row_again() {
     }
 }
 
-/// What names a computed channel by its place finds it after the list has changed: the selection the paste's undo gives back,
-/// the lane that waits before one.
+/// What names a computed channel by its place finds it after the list has changed: the selection, the lane that waits before
+/// one.
 #[test]
 fn what_goes_by_a_place_in_the_list_follows() {
     let (mut app, _dir) = opened();
@@ -1112,15 +1113,15 @@ fn what_goes_by_a_place_in_the_list_follows() {
     };
     gone(&mut app, "C");
     let lane = app.docs[0].computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
-    app.docs[0].selection = [ChanKey::Computed(lane)].into();
+    app.docs[0].selection = [ChanKey::Computed(lane), at(&app.docs[0], "B")].into();
     app.undo();
-    assert_eq!(selected(&app), ["B".to_string()].into());
+    assert_eq!(selected(&app), ["B".to_string()].into(), "the lane is gone");
     gone(&mut app, "A");
     app.redo();
     let d = &app.docs[0];
     let lane = d.computed.iter().find(|c| c.formula == crate::merge_ui::PENDING).unwrap();
     assert_eq!(lane.before, Some(at(d, "B")));
-    assert_eq!(selected(&app), [lane.name.clone()].into());
+    assert_eq!(selected(&app), ["B".to_string()].into());
 }
 
 /// The channel the values are corrected by: a choice made since a step that is none of it stays, a step that brought the
@@ -1303,7 +1304,8 @@ fn a_mark_without_a_channel_stays_through_a_loads_redo() {
     mark(&mut app, "D3", "Before");
     app.load_settings_from(0, &set);
     assert!(app.docs[0].comments.is_empty());
-    mark(&mut app, "D2", "Since");
+    let unbound = CommentRec { kind: CommentKindRec::Level { channel: "Nobody".into(), y: 1.0, from: 1, to: 9 }, text: String::new(), locked: false, visible: true };
+    app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Kept(Box::new(unbound))));
     for _ in 0..2 {
         app.undo();
         assert_eq!(app.docs[0].comments.len(), 2);
