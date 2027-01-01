@@ -113,6 +113,36 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     Ok((rec, sections))
 }
 
+/// The `.cff` file `bytes` with the text `comment` in its HDR section, and everything else as it is: the section is put
+/// before the data when there is none. The text is in the file's own encoding, 1251 but for a file that fixes itself as
+/// UTF-8 ([`cfg_utf8`]), as [`write_cff`] has it. `None` for a file without a DAT section, and for a text that
+/// would read as a section itself.
+pub fn cff_with_comment(bytes: &[u8], comment: &str) -> Option<Vec<u8>> {
+    if comment.to_ascii_lowercase().contains("--- file type:") {
+        return None;
+    }
+    let (data, _, _) = cff_dat_header(bytes)?;
+    let low = bytes[..data].to_ascii_lowercase();
+    let find = |what: &str, from: usize| low[from..].windows(what.len()).position(|w| w == what.as_bytes()).map(|p| p + from);
+    let dat = find("--- file type: dat", 0)?;
+    let nul = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
+    let utf8 = cfg_utf8(&bytes[..nul], true).is_some();
+    let mut text = comment.replace("\r\n", "\n").replace('\n', "\r\n");
+    // (The next header has a line of its own.)
+    if !text.is_empty() && !text.ends_with('\n') {
+        text += "\r\n";
+    }
+    let text = if utf8 { text.into_bytes() } else { to_cp1251(&text) };
+    let (from, to, head) = match find("--- file type: hdr", 0).filter(|p| *p < dat) {
+        Some(p) => {
+            let from = low[p..].iter().position(|b| *b == b'\n')? + p + 1;
+            (from, find("--- file type:", from)?, "")
+        }
+        None => (dat, dat, "--- file type: HDR ---\r\n"),
+    };
+    Some([&bytes[..from], head.as_bytes(), &text, &bytes[to..]].concat())
+}
+
 /// Where a `.cff` is unpacked: `tmp_cfg` in a
 /// `castor_<hex>` folder under the temporary folder (named from the
 /// clock; the hex's form INFERRED).
@@ -163,4 +193,31 @@ pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> 
     }
     out.extend(dat);
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Only the comment's text changes: in a section that is there or in a new one before the data, in the file's encoding,
+    /// whatever its line ends; the data may say anything.
+    #[test]
+    fn a_comment_goes_into_a_cff_and_nothing_else_changes() {
+        let cfg = |station: &str| format!("--- file type: CFG ---\r\n{station},D,2013\r\n1,1A,0D\r\n");
+        let data = b"--- file type: DAT BINARY: 30 ---\r\n\x00\xA0--- file type: HDR ---\r\n\xFF\x00".to_vec();
+        let file = |station: &str, sections: &str| [to_cp1251(&(cfg(station) + sections)), data.clone()].concat();
+        let hdr = |text: &str| format!("--- File Type: hdr ---\r\n{text}");
+        let inf = "--- file type: INF ---\r\nx\r\n";
+        for old in ["", "old\r\n", "old without an end"] {
+            assert_eq!(cff_with_comment(&file("S", &(hdr(old) + inf)), "Нове і\nдва").unwrap(), file("S", &(hdr("Нове і\r\nдва\r\n") + inf)), "{old:?}");
+        }
+        assert_eq!(cff_with_comment(&file("S", inf), "a").unwrap(), file("S", &format!("{inf}--- file type: HDR ---\r\na\r\n")));
+        assert_eq!(cff_with_comment(&file("S", &hdr("old\r\n")), "").unwrap(), file("S", &hdr("")));
+        // UTF-8, by its own text.
+        let utf8 = |h: &str| [(cfg("Станція") + &hdr(h)).into_bytes(), data.clone()].concat();
+        assert_eq!(cff_with_comment(&utf8("старе\r\n"), "日本").unwrap(), utf8("日本\r\n"));
+        // What would read as a section, and a file without data.
+        assert_eq!(cff_with_comment(&file("S", ""), "--- FILE type: DAT ASCII ---"), None);
+        assert_eq!(cff_with_comment(cfg("S").as_bytes(), "a"), None);
+    }
 }

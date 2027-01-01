@@ -283,6 +283,23 @@ are [below](#the-settings-of-two-records-of-one-name)):
 - The archive search deletes with a record its own settings only.
 - CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
 
+### The archive («Архів осцилограми (.zip)»)
+
+The archive has the record as it is shown, saved or not (#649), under the record's own name: the `.cfg` and the `.dat` or the
+`.cff`, the `.hdr`, a `.set`, and a `.csv` of the values. Nothing else on the disk is written and the document stays as it
+is, modified too.
+
+- A record that is the one in its file goes in with the file's own bytes, whatever program wrote it; the `.set` is what
+  «Зберегти» would write then (a renamed channel has its new name there). The comment as it is now is in the `.hdr`, or in the
+  HDR section of the `.cff`, the one thing that differs there. A record gone from the disk, or whose file holds another one
+  since it was opened, is written from the tab.
+- With channels pasted, merged or deleted the archive has what «Зберегти як…» would write in the record's own standard, data
+  format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
+  channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
+  over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+- The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the
+  program that opens it elsewhere would have to guess them.
+
 ## Text
 
 The `.cfg` (and a `.cff`'s text) is UTF-8 when it starts with a byte order mark. A BOM-less file of revision 2013

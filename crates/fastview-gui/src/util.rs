@@ -71,6 +71,8 @@ pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     let mut out = Vec::new();
     let mut central = Vec::new();
     let mut offsets: Vec<u32> = Vec::new();
+    // (Bit 11: the name is in UTF-8.)
+    let flags = |name: &str| if name.is_ascii() { 0u16 } else { 0x0800 };
     for (name, data) in entries {
         offsets.push(out.len() as u32);
         let crc = crc32(data);
@@ -78,7 +80,7 @@ pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         // local file header
         out.extend_from_slice(&0x0403_4b50u32.to_le_bytes());
         out.extend_from_slice(&20u16.to_le_bytes()); // version
-        out.extend_from_slice(&0u16.to_le_bytes()); // flags
+        out.extend_from_slice(&flags(name).to_le_bytes());
         out.extend_from_slice(&0u16.to_le_bytes()); // method: store
         out.extend_from_slice(&0u16.to_le_bytes()); // time
         out.extend_from_slice(&0u16.to_le_bytes()); // date
@@ -97,7 +99,7 @@ pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
         central.extend_from_slice(&0x0201_4b50u32.to_le_bytes());
         central.extend_from_slice(&20u16.to_le_bytes()); // version made by
         central.extend_from_slice(&20u16.to_le_bytes()); // version needed
-        central.extend_from_slice(&0u16.to_le_bytes());
+        central.extend_from_slice(&flags(name).to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());
         central.extend_from_slice(&0u16.to_le_bytes());

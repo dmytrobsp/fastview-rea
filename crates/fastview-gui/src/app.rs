@@ -3688,23 +3688,40 @@ impl App {
         });
     }
 
-    /// Archive the active record (COMTRADE + CSV) into a `.zip` for sending.
+    /// Archive the active record into a `.zip` for sending: its files with the settings and the comment, as it is shown
+    /// ([`App::pack_record`]), and a CSV of its values.
     pub fn archive_record(&mut self) {
         let Some(d) = self.active_doc() else {
             self.status = tr("status-no-record-archive");
             return;
         };
+        // Pasted channels go into the record: refused as «Об'єднати» is, before a file is asked for.
+        if let Some(why) = d.merge_refusal() {
+            self.dlg.push_alert_icon(why, crate::dialogs::MsgIcon::Error);
+            return;
+        }
         let (name, serial) = (format!("{}.zip", d.name), d.serial);
         let dlg = crate::dialogs::file_dialog().add_filter("ZIP", &["zip"]).set_file_name(name);
         self.pick(crate::sysdlg::Job::Save(dlg), move |app, _, picked| {
             let Some((path, _)) = picked else { return };
-            let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
-            d.drop_bar_position();
-            let csv = Self::csv_string(d);
-            let files = d.archive_files().into_iter().chain([("csv", csv.into_bytes())]);
-            let zip = crate::util::zip_store(&files.map(|(ext, b)| (format!("{}.{ext}", d.name), b)).collect::<Vec<_>>());
+            let Some(ai) = app.doc_by_serial(serial) else { return };
+            app.docs[ai].drop_bar_position();
+            let packed = match app.pack_record(ai, Self::csv_string) {
+                Ok(p) => p,
+                Err(e) => {
+                    app.status = tr_args("status-archive-error", &[("error", e.as_str().into())]);
+                    return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error);
+                }
+            };
+            let name = &app.docs[ai].name;
+            let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
             match std::fs::write(&path, zip) {
-                Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
+                Ok(()) => {
+                    app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
+                    if !packed.notes.is_empty() {
+                        app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
+                    }
+                }
                 Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
             }
         });

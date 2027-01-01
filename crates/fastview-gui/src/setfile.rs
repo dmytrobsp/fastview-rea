@@ -1666,26 +1666,7 @@ impl App {
         let d = &self.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        let mut rec = d.osc.clone();
-        for i in 0..rec.analog.len() {
-            if let Some(n) = d.original_name(ChanKey::Analog(i)) {
-                rec.analog[i].id = n;
-            }
-        }
-        for k in 0..rec.digital.len() {
-            if let Some(n) = d.original_name(ChanKey::Digital(k)) {
-                rec.digital[k].id = n;
-            }
-        }
-        // The copies are in the settings.
-        let copies = d.copies();
-        for &k in copies.iter().rev() {
-            match k {
-                ChanKey::Analog(i) => drop(rec.analog.remove(i)),
-                ChanKey::Digital(i) => drop(rec.digital.remove(i)),
-                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
-            }
-        }
+        let rec = d.record_as_in_file();
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
         self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
         let d = &mut self.docs[di];
@@ -1714,12 +1695,7 @@ impl App {
         files.push(set_file(target, t));
         if let Some((rec, names)) = record {
             if kind == ".cff" {
-                let mut sections = d.cff_sections();
-                if let Some(t) = comment {
-                    sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
-                }
-                sections.hdr.get_or_insert_default();
-                files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
+                files.push((target.to_path_buf(), d.cff_file(rec, comment, names)?));
             } else {
                 let (cfg, dat) = comtrade::write(rec, names);
                 files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
@@ -2219,6 +2195,39 @@ pub struct SettingsSnapshot {
 }
 
 impl Doc {
+    /// The bytes of a `.cff` of `rec` with the sections that came with the document's record and its `comment`.
+    fn cff_file(&self, rec: &fvb_core::Oscillogram, comment: Option<String>, names: Encoding) -> Result<Vec<u8>, String> {
+        let mut sections = self.cff_sections();
+        if let Some(t) = comment {
+            sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
+        }
+        sections.hdr.get_or_insert_default();
+        comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)
+    }
+
+    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings.
+    fn record_as_in_file(&self) -> fvb_core::Oscillogram {
+        let mut rec = self.osc.clone();
+        for i in 0..rec.analog.len() {
+            if let Some(n) = self.original_name(ChanKey::Analog(i)) {
+                rec.analog[i].id = n;
+            }
+        }
+        for k in 0..rec.digital.len() {
+            if let Some(n) = self.original_name(ChanKey::Digital(k)) {
+                rec.digital[k].id = n;
+            }
+        }
+        for &k in self.copies().iter().rev() {
+            match k {
+                ChanKey::Analog(i) => drop(rec.analog.remove(i)),
+                ChanKey::Digital(i) => drop(rec.digital.remove(i)),
+                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
+            }
+        }
+        rec
+    }
+
     /// The document's side of a settings load as it stands ([`SettingsSnapshot`]).
     pub(crate) fn settings_snapshot(&self) -> SettingsSnapshot {
         SettingsSnapshot {
@@ -2457,6 +2466,7 @@ pub struct DroppedComment {
     names: [Option<String>; 2],
 }
 
+mod archive;
 mod complex;
 mod copies;
 mod delete;
@@ -2472,6 +2482,8 @@ pub(crate) use delete::RecordComment;
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod as_shown;
 #[cfg(test)]
