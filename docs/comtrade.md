@@ -147,17 +147,18 @@ Revision 1991 has no markers: there −32768 is an ordinary value.
 Up to 0.11 a missing sample was shown, and counted with, as the value it holds: a long stretch without data looked like a
 steady signal. Now there is no value ([#587](https://github.com/dmytrobsp/fastview-rea/issues/587)):
 
-- **The curve** has a gap over missing samples, on paper too; one sample alone between two gaps is a dot at any scale. Min,
-  Max, the lane's range and the range that the limits' window begins with are those of the samples there are.
+- **The curve** has a gap over missing samples, on paper too; samples between two gaps that fall on one pixel, or one alone,
+  are a dot at any scale. Min, Max, the lane's range and the range that the limits' window begins with are those of the
+  samples there are.
 - **What is worked out over a window** (RMS, a harmonic, the mean, a phasor) has no value while the window holds a missing
   sample, one is enough: a period, several in the frequency diagram, three for `Fault:`; under the frequency correction the
   samples that count in the integral, up to two more than a whole period has. Before the first whole window it is 0, as in
   any channel.
 - **A formula** has no value where one of its channels has none, each part by what it reads: `Ua+Ub` at the missing sample,
   `Mod: (Ua)` for a period. Its channel has a gap there, and so has what is worked out from that channel.
-- «—» stands for no value in the lane headers and in the diagrams' tables. The vector diagram has no arrow (none at all when
-  the channel that angles are read from has no value: they are not known), a path is broken, the frequency diagram has no
-  bars. In a CSV the field is empty.
+- «—» stands for no value in the lane headers and in the diagrams' tables. The vector diagram has no arrow; none at all when
+  the channel that the angles are counted from has no value, for they are not known: it stays chosen, and the circle says so.
+  A path is broken, with a dot for a part of it on one pixel. The frequency diagram has no bars. In a CSV the field is empty.
 - **«Видалити постійну складову»** takes off the mean of the whole periods in which no sample is missing; where there is none, of
   the samples there are.
 - **The frequency channel** of the correction may lack samples too. The network frequency counts there, as where the channel

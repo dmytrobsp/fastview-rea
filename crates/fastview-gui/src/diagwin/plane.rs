@@ -10,7 +10,7 @@ use super::namelist::{self, NameList};
 use super::{areas_least, arrange, chars, droplist, icons, names, table, toolbar, visor_name, Act, Arrangement, ListId, Look, Sample};
 use crate::app::{App, Pane, PaneId};
 use crate::diagram::DiagCmd;
-use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
+use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_radius, on_one_pixel, paint_locus_names, Locus, PlaneFrame, PlaneLayout};
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
@@ -304,8 +304,12 @@ fn paint_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool, pai
     let at = |v: &[f64; 2], ppu: f64| f.origin + vec2((v[0] * ppu) as f32, -(v[1] * ppu) as f32);
     let scaled = || loci.iter().filter_map(|l| f.sc.ppu[usize::from(l.power && !diff)].map(|ppu| (l, ppu)));
     for (l, _) in scaled() {
-        for run in locus_runs(f, l, diff).into_iter().filter(|r| r.len() > 1) {
-            p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));
+        for run in locus_runs(f, l, diff) {
+            if l.broken && on_one_pixel(&run, p.ctx().pixels_per_point()) {
+                p.circle_filled(run[0], 1.8 * crate::dpi::k(), l.color);
+            } else if run.len() > 1 {
+                p.add(egui::Shape::line(run, Stroke::new(1.8 * crate::dpi::k(), l.color)));
+            }
         }
     }
     for (l, ppu) in scaled().filter(|(l, _)| l.markers) {

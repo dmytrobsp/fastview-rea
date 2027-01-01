@@ -1025,6 +1025,8 @@ dw-angle = Angles
 dw-angle-tip = Absolute angles, or the channel the angles are counted from
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = absolute
+# In the empty circle, on the page too: why it has no arrows. { $name } is the channel the angles are counted from.
+diag-no-reference = The reference channel { $name } has no value at this point
 dw-visor = Visor
 dw-visor-tip = The visor the vectors are read at
 # The choice in the label of the drop-down above («Visor: as in the record», on a plane «Visors: as in the record»): the

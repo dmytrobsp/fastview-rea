@@ -964,7 +964,7 @@ impl OscView<'_> {
         let c = &self.doc.computed[j];
         let vm = g::ValueMargins::now();
         let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
-        // A line for each run of samples with values; a dot for one alone ([`draw_series`]).
+        // A line for each run of samples with values; a dot for one on a single pixel ([`draw_series`]).
         let gaps = c.own_shown_gaps();
         let runs = gaps.between(k, end - 1);
         for &(a, b) in &runs {
@@ -975,7 +975,7 @@ impl OscView<'_> {
                 sample_mark(pp, *q, color);
             }
         } else {
-            lone_samples(pp, (k, end - 1), gaps, n, &|i| pts[i - k], color);
+            small_runs(pp, (k, end - 1), gaps, n, &|i| pts[i - k], color);
         }
     }
 
@@ -1281,11 +1281,12 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
 }
 
 /// The window a horizontal visor's value is read from: the lane's range, except for a
-/// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
+/// lane none of whose samples is finite (a zero ratio field, or all missing): the min / max loop never moved off its start, DBL_MAX
 /// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, #244).
 fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
     let finite = |k: &ChanKey| match k {
-        Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
+        // (What stands for a missing sample is none.)
+        Lane::Analog(i) => doc.shown_samples(*i).iter().enumerate().any(|(s, v)| v.is_finite() && !doc.gaps_of(*k).at(s)),
         Lane::Computed(j) if doc.pending_of(*j).is_none() => {
             let (lo, hi) = doc.computed.shown_range(*j).finite;
             lo <= hi
@@ -1612,7 +1613,8 @@ fn thin_run(run: &[Pos2], column: f32) -> Vec<Pos2> {
 
 /// A waveform: every sample of `first..=last` as a polyline (a pen of `zs(1)` whole pixels), with
 /// dots at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide. Where the series,
-/// of `n` samples, has no value (`gaps`) there is neither, and one value alone between two gaps is a dot at any scale.
+/// of `n` samples, has no value (`gaps`) there is neither, and values between two gaps that fall on one pixel, or one alone, are a dot at any
+/// scale.
 #[allow(clippy::too_many_arguments)]
 fn draw_series(
     p: &egui::Painter,
@@ -1681,24 +1683,36 @@ fn draw_series(
         sample_mark(p, *q, color);
     }
     if !marks {
-        lone_samples(p, (first, last), gaps, n, &|k| point(k).0, color);
+        small_runs(p, (first, last), gaps, n, &|k| point(k).0, color);
     }
 }
 
-/// The dots of the samples `first..=last` that stand alone between two gaps: no line goes through them. Of those that fall
-/// on one pixel one is drawn.
-fn lone_samples(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
-    // One alone ends at a gap's beginning, or at the record's end.
-    let before = gaps.runs().iter().map(|r| r.0).chain([n]).filter_map(|k| k.checked_sub(1));
-    let (mut column, mut rows) = (i64::MIN, std::collections::HashSet::new());
-    for k in before.skip_while(|k| *k < first).take_while(|k| *k <= last).filter(|k| gaps.alone(*k, n)) {
+/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps: no line of theirs
+/// would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
+fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
+    if gaps.is_empty() {
+        return;
+    }
+    let ppp = if crate::scene::vector() { p.ctx().pixels_per_point() } else { crate::dpi::device() };
+    let pixel = |k: usize| {
         let q = at(k);
-        let (x, y) = (q.x.round() as i64, q.y.round() as i64);
+        ((q.x * ppp).round() as i64, (q.y * ppp).round() as i64)
+    };
+    let (mut column, mut rows) = (i64::MIN, std::collections::HashSet::new());
+    for (a, b) in gaps.between(first, last) {
+        if a == first && a > 0 && !gaps.at(a - 1) || b == last && b + 1 < n && !gaps.at(b + 1) {
+            continue;
+        }
+        let (x, y) = pixel(a);
+        // (The last one first: most runs are longer than a pixel.)
+        if (a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)) {
+            continue;
+        }
         if x != column {
             (column, rows) = (x, Default::default());
         }
         if rows.insert(y) {
-            sample_mark(p, q, color);
+            sample_mark(p, at(a), color);
         }
     }
 }

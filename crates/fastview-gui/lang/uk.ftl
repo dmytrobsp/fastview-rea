@@ -1027,6 +1027,8 @@ dw-angle = Відлік
 dw-angle-tip = Абсолютний кут або канал, від якого рахуються кути
 # The choice in the label of the drop-down above: angles are absolute.
 dw-angle-abs = абсолютний
+# In the empty circle, on the page too: why it has no arrows. { $name } is the channel the angles are counted from.
+diag-no-reference = Опорний канал { $name } не має значення у цій точці
 dw-visor = Візир
 dw-visor-tip = За яким візиром читаються вектори
 # The choice in the label of the drop-down above («Візир: як у записі», on a plane «Візири: як у записі»): the visors the
