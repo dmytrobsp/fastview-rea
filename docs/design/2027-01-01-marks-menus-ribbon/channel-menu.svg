@@ -1,0 +1,282 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1760" height="700" viewBox="0 0 1760 700">
+<title>The harmonics panel and the lane menu</title>
+<rect x="0" y="0" width="1760" height="700" fill="#F1F3F6"/>
+<text x="40" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24"><tspan font-family="Roboto Mono">1.</tspan> Кнопка DFT на стрічці: панель під кнопкою</text>
+<rect x="40" y="174" width="560" height="236" fill="#FFFFFF"/>
+<line x1="414" y1="174" x2="414" y2="410" stroke="#D8D8D8" stroke-width="1"/>
+<line x1="514" y1="174" x2="514" y2="410" stroke="#D8D8D8" stroke-width="1"/>
+<g id="lane_IA_L-1">
+<rect x="40" y="174" width="274" height="118" fill="#E3EBFC"/>
+<text x="48" y="194" font-family="Roboto Mono" font-weight="700" font-size="15" fill="#1B1F24">IA Л-1</text>
+<text x="304" y="194" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">0.353 А</text>
+<text x="48" y="214" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24">RMS:</text>
+<text x="304" y="214" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">3.840 А</text>
+<rect x="280.5" y="263.5" width="23" height="23" rx="5" ry="5" fill="#FFFFFF" stroke="#1B1F24" stroke-width="1"/>
+<text x="285.61" y="279" font-family="Inter" font-weight="500" font-size="9.5" fill="#1B1F24">H<tspan font-family="Roboto Mono">3</tspan></text>
+<line x1="314" y1="276.46" x2="600" y2="276.46" stroke="#C8C8C8" stroke-width="1"/>
+<g id="curve">
+<polyline points="314,267.24 315,267.24 316,267.24 317,267.24 318,267.24 319,267.24 320,267.24 321,267.24 322,267.24 323,267.24 324,267.24 325,267.24 326,267.24 327,267.24 328,267.24 329,267.24 330,267.24 331,267.24 332,267.24 333,267.24 334,267.24 335,267.24 336,267.24 337,267.24 338,267.24 339,267.24 340,267.24 341,267.24 342,267.24 343,267.24 344,267.24 345,267.24 346,267.24 347,267.24 348,267.24 349,267.24 350,267.24 351,267.24 352,267.24 353,267.24 354,267.24 355,267.24 356,267.24 357,267.24 358,267.24 359,267.24 360,267.24 361,267.24 362,267.24 363,267.24 364,267.24 365,267.24 366,267.24 367,267.24 368,267.24 369,267.24 370,267.24 371,267.24 372,267.24 373,267.24 374,267.24 375,267.24 376,267.24 377,267.24 378,267.24 379,267.24 380,267.24 381,267.24 382,267.24 383,267.24 384,267.24 385,267.24 386,267.24 387,267.24 388,267.24 389,267.24 390,267.24 391,267.24 392,267.24 393,267.24 394,267.24 395,267.24 396,267.24 397,267.24 398,267.24 399,267.24 400,267.24 401,267.24 402,267.24 403,267.24 404,267.24 405,267.24 406,267.24 407,267.24 408,267.24 409,267.24 410,267.24 411,267.24 412,267.24 413,267.24 414,267.24 415,267.24 416,267.24 417,267.24 418,267.24 419,267.24 420,267.24 421,267.24 422,267.24 423,267.24 424,267.24 425,267.24 426,267.24 427,267.24 428,267.24 429,267.24 430,267.24 431,267.24 432,267.24 433,267.24 434,267.24 435,267.24 436,267.24 437,267.24 438,267.24 439,267.24 440,267.24 441,267.24 442,267.24 443,267.24 444,267.24 445,267.24 446,267.24 447,267.24 448,267.24 449,267.24 450,267.24 451,267.24 452,267.24 453,267.24 454,267.24 455,267.24 456,267.24 457,267.24 458,267.24 459,267.24 460,267.24 461,267.24 462,267.24 463,267.24 464,267.24 465,265.8 466,264.35 467,262.9 468,261.45 469,260 470,258.55 471,257.1 472,255.65 473,254.2 474,252.76 475,251.31 476,249.86 477,248.41 478,246.96 479,245.51 480,244.06 481,242.61 482,241.17 483,239.72 484,238.27 485,236.82 486,235.37 487,233.92 488,232.47 489,231.02 490,229.58 491,228.13 492,226.68 493,225.23 494,223.78 495,222.33 496,220.88 497,219.43 498,217.99 499,216.54 500,215.09 501,213.64 502,212.19 503,210.74 504,209.29 505,207.84 506,206.4 507,204.95 508,203.5 509,202.05 510,200.6 511,199.15 512,197.7 513,196.25 514,194.8 515,194.8 516,194.8 517,194.8 518,194.8 519,194.8 520,194.8 521,194.8 522,194.8 523,194.8 524,194.8 525,194.8 526,194.8 527,194.8 528,194.8 529,194.8 530,194.8 531,194.8 532,194.8 533,194.8 534,194.8 535,194.8 536,194.8 537,194.8 538,194.8 539,194.8 540,194.8 541,194.8 542,194.8 543,194.8 544,194.8 545,194.8 546,194.8 547,194.8 548,194.8 549,194.8 550,194.8 551,194.8 552,194.8 553,194.8 554,194.8 555,194.8 556,194.8 557,194.8 558,194.8 559,194.8 560,194.8 561,194.8 562,194.8 563,194.8 564,194.8 565,194.8 566,194.8 567,194.8 568,194.8 569,194.8 570,194.8 571,194.8 572,194.8 573,194.8 574,194.8 575,194.8 576,194.8 577,194.8 578,194.8 579,194.8 580,194.8 581,194.8 582,194.8 583,194.8 584,194.8 585,194.8 586,194.8 587,194.8 588,194.8 589,194.8 590,194.8 591,194.8 592,194.8 593,194.8 594,194.8 595,194.8 596,194.8 597,194.8 598,194.8 599,194.8 600,194.8" fill="none" stroke="#B7860B" stroke-width="1.5" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="292" x2="600" y2="292" stroke="#1B1F24" stroke-width="1.2"/>
+</g>
+<g id="lane_IB_L-1">
+<rect x="40" y="292" width="274" height="118" fill="#FFFFFF"/>
+<text x="48" y="312" font-family="Roboto Mono" font-weight="700" font-size="15" fill="#1B1F24">IB Л-1</text>
+<text x="304" y="312" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">3.102 А</text>
+<text x="48" y="332" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24">RMS:</text>
+<text x="304" y="332" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">3.910 А</text>
+<line x1="314" y1="351" x2="600" y2="351" stroke="#C8C8C8" stroke-width="1"/>
+<g id="curve_2">
+<polyline points="314,351 315,350.33 316,349.65 317,348.99 318,348.33 319,347.68 320,347.04 321,346.42 322,345.82 323,345.24 324,344.68 325,344.15 326,343.64 327,343.16 328,342.71 329,342.29 330,341.91 331,341.57 332,341.26 333,340.98 334,340.75 335,340.56 336,340.41 337,340.3 338,340.23 339,340.2 340,340.22 341,340.27 342,340.37 343,340.51 344,340.7 345,340.92 346,341.18 347,341.48 348,341.82 349,342.19 350,342.6 351,343.04 352,343.51 353,344.01 354,344.54 355,345.09 356,345.67 357,346.26 358,346.88 359,347.51 360,348.15 361,348.81 362,349.48 363,350.15 364,350.82 365,351.5 366,352.17 367,352.84 368,353.5 369,354.15 370,354.79 371,355.41 372,356.02 373,356.61 374,357.17 375,357.71 376,358.23 377,358.72 378,359.17 379,359.6 380,359.99 381,360.35 382,360.67 383,360.95 384,361.19 385,361.39 386,361.56 387,361.68 388,361.76 389,361.8 390,361.79 391,361.75 392,361.66 393,361.53 394,361.36 395,361.14 396,360.89 397,360.6 398,360.28 399,359.91 400,359.51 401,359.08 402,358.62 403,358.13 404,357.61 405,357.06 406,356.49 407,355.9 408,355.29 409,354.66 410,354.02 411,353.36 412,352.7 413,352.03 414,351.36 415,350.68 416,350.01 417,349.34 418,348.68 419,348.02 420,347.38 421,346.75 422,346.14 423,345.55 424,344.98 425,344.43 426,343.9 427,343.41 428,342.94 429,342.51 430,342.11 431,341.74 432,341.42 433,341.12 434,340.87 435,340.66 436,340.48 437,340.35 438,340.26 439,340.21 440,340.2 441,340.24 442,340.31 443,340.43 444,340.59 445,340.8 446,341.04 447,341.32 448,341.63 449,341.99 450,342.38 451,342.8 452,343.25 453,343.74 454,344.25 455,344.79 456,345.36 457,345.94 458,346.55 459,347.17 460,347.81 461,348.46 462,349.12 463,349.79 464,348.85 465,351.55 466,354.25 467,356.93 468,359.59 469,362.22 470,364.8 471,367.33 472,369.8 473,372.19 474,374.5 475,376.72 476,378.84 477,380.85 478,382.74 479,384.51 480,386.15 481,387.65 482,389 483,390.21 484,391.27 485,392.17 486,392.9 487,393.48 488,393.89 489,394.13 490,394.2 491,394.1 492,393.84 493,393.41 494,392.81 495,392.05 496,391.13 497,390.05 498,388.82 499,387.44 500,385.92 501,384.26 502,382.48 503,380.57 504,378.54 505,376.41 506,374.18 507,371.86 508,369.45 509,366.98 510,364.44 511,361.85 512,359.22 513,356.55 514,353.87 515,351.17 516,348.47 517,345.78 518,343.11 519,340.47 520,337.88 521,335.33 522,332.85 523,330.44 524,328.1 525,325.86 526,323.71 527,321.68 528,319.75 529,317.95 530,316.28 531,314.74 532,313.34 533,312.09 534,311 535,310.06 536,309.28 537,308.66 538,308.21 539,307.92 540,307.8 541,307.85 542,308.07 543,308.46 544,309.02 545,309.73 546,310.61 547,311.65 548,312.84 549,314.18 550,315.66 551,317.28 552,319.04 553,320.91 554,322.91 555,325.01 556,327.22 557,329.52 558,331.9 559,334.36 560,336.88 561,339.46 562,342.08 563,344.74 564,347.42 565,350.12 566,352.82 567,355.51 568,358.18 569,360.83 570,363.44 571,366 572,368.5 573,370.93 574,373.29 575,375.55 576,377.73 577,379.79 578,381.75 579,383.58 580,385.29 581,386.87 582,388.3 583,389.59 584,390.73 585,391.71 586,392.53 587,393.19 588,393.69 589,394.02 590,394.18 591,394.18 592,394 593,393.66 594,393.15 595,392.47 596,391.64 597,390.64 598,389.49 599,388.19 600,386.75" fill="none" stroke="#15803D" stroke-width="1.5" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="410" x2="600" y2="410" stroke="#1B1F24" stroke-width="1.2"/>
+</g>
+<line x1="314" y1="174" x2="314" y2="410" stroke="#1B1F24" stroke-width="1.2"/>
+<rect x="40" y="174" width="560" height="236" fill="none" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="40" y="54" width="560" height="118" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="58.5" y="64.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="70.26" y="82.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">-A</text>
+<rect x="58.5" y="98.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="70.19" y="116.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">-D</text>
+<rect x="58.5" y="132.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="70.12" y="150.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">-C</text>
+<rect x="106.5" y="64.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="109.5" y="82.3" font-family="Inter" font-weight="500" font-size="9.5" fill="#1B1F24">Instant</text>
+<rect x="106.5" y="98.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="112.31" y="116.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">RMS</text>
+<rect x="106.5" y="132.5" width="37" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="113.71" y="150.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">DFT</text>
+<rect x="154.5" y="64.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="162.84" y="82.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">Min</text>
+<rect x="154.5" y="98.5" width="37" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="160.31" y="116.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">RMS</text>
+<rect x="154.5" y="132.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="165.27" y="150.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">H<tspan font-family="Roboto Mono">1</tspan></text>
+<rect x="202.5" y="64.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="209.97" y="82.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">-DC</text>
+<rect x="202.5" y="98.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="214.1" y="116.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">−<tspan font-family="Roboto Mono">1</tspan></text>
+<rect x="202.5" y="132.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="209.45" y="150.3" font-family="Inter" font-weight="500" font-size="11.5" fill="#1B1F24">Lim.</text>
+<rect x="109" y="168" width="268" height="118" rx="7" ry="7" fill="#00000014"/>
+<rect x="106.5" y="164.5" width="267" height="118" rx="7" ry="7" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="118" y="192.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Гармоніка</text>
+<rect x="194.5" y="174.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="228" y="192.5" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1B1F24" text-anchor="end">3</text>
+<line x1="236" y1="175" x2="236" y2="201" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M242.5 185 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M242.5 191 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="265" y="192.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470"><tspan font-family="Roboto Mono">150</tspan> Гц</text>
+<text x="118" y="226.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Періодів</text>
+<rect x="194.5" y="208.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="228" y="226.5" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1B1F24" text-anchor="end">1</text>
+<line x1="236" y1="209" x2="236" y2="235" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M242.5 219 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M242.5 225 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="118.5" y="243.5" width="243" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="118.5" y="243.5" width="85" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="127.6" y="261.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Абсолютні</text>
+<text x="215.07" y="261.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від H<tspan font-family="Roboto Mono">1</tspan></text>
+<line x1="280" y1="249" x2="280" y2="265" stroke="#D5DAE1" stroke-width="1"/>
+<text x="288.79" y="261.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від RMS</text>
+<circle cx="46" cy="442" r="2.6" fill="#2563EB"/>
+<text x="60" y="446" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Діє одразу на вибрані канали, кнопки «OK» немає.</text>
+<circle cx="46" cy="467" r="2.6" fill="#2563EB"/>
+<text x="60" y="471" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Клік поза панеллю або Esc закриває її.</text>
+<circle cx="46" cy="492" r="2.6" fill="#2563EB"/>
+<text x="60" y="496" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Ще один клік на DFT відкриває панель знову.</text>
+<circle cx="46" cy="517" r="2.6" fill="#2563EB"/>
+<text x="60" y="521" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Повернутися до звичайної кривої: «Миттєві» або «RMS».</text>
+<circle cx="46" cy="542" r="2.6" fill="#2563EB"/>
+<text x="60" y="546" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Якщо вибрано лише дискретні канали, кнопка сіра.</text>
+<text x="650" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24"><tspan font-family="Roboto Mono">2.</tspan> Меню каналу: та сама панель збоку від кнопки DFT</text>
+<rect x="650" y="54" width="420" height="118" fill="#FFFFFF"/>
+<line x1="1024" y1="54" x2="1024" y2="172" stroke="#D8D8D8" stroke-width="1"/>
+<g id="lane_IA_L-1_2">
+<rect x="650" y="54" width="274" height="118" fill="#E3EBFC"/>
+<text x="658" y="74" font-family="Roboto Mono" font-weight="700" font-size="15" fill="#1B1F24">IA Л-1</text>
+<text x="914" y="74" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">0.353 А</text>
+<text x="658" y="94" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24">RMS:</text>
+<text x="914" y="94" font-family="Roboto Mono" font-weight="400" font-size="15" fill="#1B1F24" text-anchor="end">3.840 А</text>
+<rect x="890.5" y="143.5" width="23" height="23" rx="5" ry="5" fill="#FFFFFF" stroke="#1B1F24" stroke-width="1"/>
+<text x="895.61" y="159" font-family="Inter" font-weight="500" font-size="9.5" fill="#1B1F24">H<tspan font-family="Roboto Mono">3</tspan></text>
+<line x1="924" y1="156.46" x2="1070" y2="156.46" stroke="#C8C8C8" stroke-width="1"/>
+<g id="curve_3">
+<polyline points="924,147.24 925,147.24 926,147.24 927,147.24 928,147.24 929,147.24 930,147.24 931,147.24 932,147.24 933,147.24 934,147.24 935,147.24 936,147.24 937,147.24 938,147.24 939,147.24 940,147.24 941,147.24 942,147.24 943,147.24 944,147.24 945,147.24 946,147.24 947,147.24 948,147.24 949,147.24 950,147.24 951,147.24 952,147.24 953,147.24 954,147.24 955,147.24 956,147.24 957,147.24 958,147.24 959,147.24 960,147.24 961,147.24 962,147.24 963,147.24 964,147.24 965,147.24 966,147.24 967,147.24 968,147.24 969,147.24 970,147.24 971,147.24 972,147.24 973,147.24 974,147.24 975,147.24 976,147.24 977,147.24 978,147.24 979,147.24 980,147.24 981,147.24 982,147.24 983,147.24 984,147.24 985,147.24 986,147.24 987,147.24 988,147.24 989,147.24 990,147.24 991,147.24 992,147.24 993,147.24 994,147.24 995,147.24 996,147.24 997,147.24 998,147.24 999,147.24 1000,147.24 1001,147.24 1002,147.24 1003,147.24 1004,147.24 1005,147.24 1006,147.24 1007,147.24 1008,147.24 1009,147.24 1010,147.24 1011,147.24 1012,147.24 1013,147.24 1014,147.24 1015,147.24 1016,147.24 1017,147.24 1018,147.24 1019,147.24 1020,147.24 1021,147.24 1022,147.24 1023,147.24 1024,147.24 1025,147.24 1026,147.24 1027,147.24 1028,147.24 1029,147.24 1030,147.24 1031,147.24 1032,147.24 1033,147.24 1034,147.24 1035,147.24 1036,147.24 1037,147.24 1038,147.24 1039,147.24 1040,147.24 1041,147.24 1042,147.24 1043,147.24 1044,147.24 1045,147.24 1046,147.24 1047,147.24 1048,147.24 1049,147.24 1050,147.24 1051,147.24 1052,147.24 1053,147.24 1054,147.24 1055,147.24 1056,147.24 1057,147.24 1058,147.24 1059,147.24 1060,147.24 1061,147.24 1062,147.24 1063,147.24 1064,147.24 1065,147.24 1066,147.24 1067,147.24 1068,147.24 1069,147.24 1070,147.24" fill="none" stroke="#B7860B" stroke-width="1.5" stroke-linejoin="round"/>
+</g>
+<line x1="650" y1="172" x2="1070" y2="172" stroke="#1B1F24" stroke-width="1.2"/>
+</g>
+<line x1="924" y1="54" x2="924" y2="172" stroke="#1B1F24" stroke-width="1.2"/>
+<rect x="650" y="54" width="420" height="118" fill="none" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M770 100 H1350 Q1357 100 1357 107 V211 Q1357 218 1350 218 H1096 Q1089 218 1089 225 V553 Q1089 560 1082 560 H770 Q763 560 763 553 V107 Q763 100 770 100 Z" fill="#00000014" stroke="none" stroke-width="1"/>
+<rect x="763" y="100" width="326" height="460" rx="6" ry="6" fill="#00000014"/>
+<rect x="760.5" y="96.5" width="325" height="460" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="774" y="120" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Значення</text>
+<rect x="774.5" y="128.5" width="63" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="782.76" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">Миттєві</text>
+<rect x="843.5" y="128.5" width="41" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="850.76" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">RMS</text>
+<rect x="890.5" y="128.5" width="53" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="899.22" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">DFT</text>
+<path d="M931 138.5 l3.6 3.6 l-3.6 3.6" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="949.5" y="128.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="956.5" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">-DC</text>
+<rect x="992.5" y="128.5" width="31" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1000.8" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">−<tspan font-family="Roboto Mono">1</tspan></text>
+<rect x="1029.5" y="128.5" width="41" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1036.86" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">АЦП</text>
+<text x="774" y="178" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Діаграми</text>
+<rect x="774.5" y="186.5" width="94" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="784" y1="206" x2="784" y2="202" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="788" y1="206" x2="788" y2="195" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="792" y1="206" x2="792" y2="199" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="796" y1="206" x2="796" y2="197" stroke="#2563EB" stroke-width="1.7"/>
+<text x="805.42" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Частотна</text>
+<rect x="874.5" y="186.5" width="94" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="884" y1="206" x2="893" y2="197" stroke="#2563EB" stroke-width="1.5"/>
+<polygon points="897,193 890.5,195.6 894.4,199.5" fill="#2563EB"/>
+<text x="904.86" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Векторна</text>
+<rect x="974.5" y="186.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="990" cy="200" r="6.2" fill="none" stroke="#3B4350" stroke-width="1.5"/>
+<text x="1006.95" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Кругова</text>
+<text x="774" y="236" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Назва і колір</text>
+<rect x="774.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="781.55" y="262.3" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Ж</text>
+<rect x="807.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="816.8" y="262.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">К</text>
+<rect x="840.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="849.36" y="262.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">П</text>
+<rect x="873.5" y="244.5" width="85" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="883" y="251" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<text x="909.45" y="262.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Назва</text>
+<rect x="964.5" y="244.5" width="87" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="974" y="251" width="14" height="14" rx="3" ry="3" fill="#B7860B"/>
+<text x="999.66" y="262.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Графік</text>
+<line x1="770" y1="284.5" x2="1076" y2="284.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="307" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Перейменувати…</text>
+<text x="794" y="334" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Сумістити канали</text>
+<text x="794" y="361" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Дублювати</text>
+<text x="794" y="388" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Копіювати</text>
+<text x="1035.18" y="388" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+C</text>
+<text x="794" y="415" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вставити</text>
+<text x="1035.67" y="415" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+V</text>
+<line x1="770" y1="428.5" x2="1076" y2="428.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="451" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати всі мітки</text>
+<text x="794" y="478" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Повернути до початкового стану</text>
+<line x1="770" y1="491.5" x2="1076" y2="491.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="514" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати</text>
+<text x="794" y="541" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Видалити</text>
+<text x="1035.52" y="541" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Delete</text>
+<path d="M767.5 96.5 H1347.5 Q1354.5 96.5 1354.5 103.5 V207.5 Q1354.5 214.5 1347.5 214.5 H1093.5 Q1086.5 214.5 1086.5 221.5 V549.5 Q1086.5 556.5 1079.5 556.5 H767.5 Q760.5 556.5 760.5 549.5 V103.5 Q760.5 96.5 767.5 96.5 Z" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="774" y="120" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Значення</text>
+<rect x="774.5" y="128.5" width="63" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="782.76" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">Миттєві</text>
+<rect x="843.5" y="128.5" width="41" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="850.76" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">RMS</text>
+<rect x="890.5" y="128.5" width="53" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="899.22" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">DFT</text>
+<path d="M931 138.5 l3.6 3.6 l-3.6 3.6" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="949.5" y="128.5" width="37" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="956.5" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">-DC</text>
+<rect x="992.5" y="128.5" width="31" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1000.8" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">−<tspan font-family="Roboto Mono">1</tspan></text>
+<rect x="1029.5" y="128.5" width="41" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1036.86" y="146.5" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">АЦП</text>
+<text x="774" y="178" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Діаграми</text>
+<rect x="774.5" y="186.5" width="94" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="784" y1="206" x2="784" y2="202" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="788" y1="206" x2="788" y2="195" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="792" y1="206" x2="792" y2="199" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="796" y1="206" x2="796" y2="197" stroke="#2563EB" stroke-width="1.7"/>
+<text x="805.42" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Частотна</text>
+<rect x="874.5" y="186.5" width="94" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="884" y1="206" x2="893" y2="197" stroke="#2563EB" stroke-width="1.5"/>
+<polygon points="897,193 890.5,195.6 894.4,199.5" fill="#2563EB"/>
+<text x="904.86" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Векторна</text>
+<rect x="974.5" y="186.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="990" cy="200" r="6.2" fill="none" stroke="#3B4350" stroke-width="1.5"/>
+<text x="1006.95" y="204.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Кругова</text>
+<text x="774" y="236" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Назва і колір</text>
+<rect x="774.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="781.55" y="262.3" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Ж</text>
+<rect x="807.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="816.8" y="262.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">К</text>
+<rect x="840.5" y="244.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="849.36" y="262.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">П</text>
+<rect x="873.5" y="244.5" width="85" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="883" y="251" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<text x="909.45" y="262.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Назва</text>
+<rect x="964.5" y="244.5" width="87" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="974" y="251" width="14" height="14" rx="3" ry="3" fill="#B7860B"/>
+<text x="999.66" y="262.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Графік</text>
+<line x1="770" y1="284.5" x2="1076" y2="284.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="307" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Перейменувати…</text>
+<text x="794" y="334" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Сумістити канали</text>
+<text x="794" y="361" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Дублювати</text>
+<text x="794" y="388" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Копіювати</text>
+<text x="1035.18" y="388" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+C</text>
+<text x="794" y="415" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вставити</text>
+<text x="1035.67" y="415" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+V</text>
+<line x1="770" y1="428.5" x2="1076" y2="428.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="451" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати всі мітки</text>
+<text x="794" y="478" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Повернути до початкового стану</text>
+<line x1="770" y1="491.5" x2="1076" y2="491.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="794" y="514" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати</text>
+<text x="794" y="541" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Видалити</text>
+<text x="1035.52" y="541" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Delete</text>
+<line x1="1086" y1="106" x2="1086" y2="204" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1098" y="124.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Гармоніка</text>
+<rect x="1174.5" y="106.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1208" y="124.5" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1B1F24" text-anchor="end">3</text>
+<line x1="1216" y1="107" x2="1216" y2="133" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1222.5 117 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1222.5 123 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1245" y="124.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470"><tspan font-family="Roboto Mono">150</tspan> Гц</text>
+<text x="1098" y="158.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Періодів</text>
+<rect x="1174.5" y="140.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1208" y="158.5" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1B1F24" text-anchor="end">1</text>
+<line x1="1216" y1="141" x2="1216" y2="167" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1222.5 151 l3.2 -3.2 l3.2 3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1222.5 157 l3.2 3.2 l3.2 -3.2" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1098.5" y="175.5" width="243" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1098.5" y="175.5" width="85" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="1107.6" y="193.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Абсолютні</text>
+<text x="1195.07" y="193.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від H<tspan font-family="Roboto Mono">1</tspan></text>
+<line x1="1260" y1="181" x2="1260" y2="197" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1268.79" y="193.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">% від RMS</text>
+<text x="1420" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24"><tspan font-family="Roboto Mono">3.</tspan> Меню дискретного каналу</text>
+<rect x="1423" y="58" width="306" height="346" rx="6" ry="6" fill="#00000014"/>
+<rect x="1420.5" y="54.5" width="305" height="346" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="1434" y="76" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Назва і колір</text>
+<rect x="1434.5" y="84.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1441.55" y="102.3" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Ж</text>
+<rect x="1467.5" y="84.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1476.8" y="102.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">К</text>
+<rect x="1500.5" y="84.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1509.36" y="102.3" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">П</text>
+<rect x="1533.5" y="84.5" width="85" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1543" y="91" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<text x="1569.45" y="102.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Назва</text>
+<rect x="1624.5" y="84.5" width="87" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1634" y="91" width="14" height="14" rx="3" ry="3" fill="#7C8592"/>
+<text x="1659.66" y="102.3" font-family="Inter" font-weight="400" font-size="12" fill="#1B1F24">Графік</text>
+<text x="1434" y="136" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Значення</text>
+<rect x="1434.5" y="144.5" width="33" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1443.8" y="162.3" font-family="Inter" font-weight="500" font-size="12" fill="#1B1F24">−<tspan font-family="Roboto Mono">1</tspan></text>
+<line x1="1430" y1="182.5" x2="1716" y2="182.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1454" y="205" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Перейменувати…</text>
+<text x="1454" y="232" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Дублювати</text>
+<text x="1454" y="259" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Копіювати</text>
+<text x="1675.18" y="259" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+C</text>
+<text x="1454" y="286" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вставити</text>
+<text x="1675.67" y="286" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Ctrl+V</text>
+<line x1="1430" y1="299.5" x2="1716" y2="299.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1454" y="322" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати всі мітки</text>
+<line x1="1430" y1="335.5" x2="1716" y2="335.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1454" y="358" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати</text>
+<text x="1454" y="385" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Видалити</text>
+<text x="1675.52" y="385" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Delete</text>
+<text x="1420" y="428" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Лише те, що до нього застосовне:</text>
+<text x="1420" y="447" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">без діаграм, RMS, DFT і суміщення.</text>
+</svg>

@@ -1,0 +1,268 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1700" height="1010" viewBox="0 0 1700 1010">
+<title>The settings window: three variants</title>
+<rect x="0" y="0" width="1700" height="1010" fill="#F1F3F6"/>
+<text x="40" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Варіант А. Усе в одному вікні, на кнопках видно самі значення</text>
+<g id="win_a">
+<rect x="40.5" y="54.5" width="620" height="478" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="56" y="79" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24">Мітка інтервалу</text>
+<path d="M634 69 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="40" y1="94" x2="660" y2="94" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<rect x="60.5" y="108.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="67.29" y="126.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Ж</text>
+<rect x="92.5" y="108.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="106" y="126.5" font-family="Inter" font-size="13" font-style="italic" text-anchor="middle" fill="#1B1F24">К</text>
+<rect x="124.5" y="108.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="133.17" y="126.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">П</text>
+<line x1="133.5" y1="130" x2="142.5" y2="130" stroke="#1B1F24" stroke-width="1.2"/>
+<rect x="164.5" y="108.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="174" y="126.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24">13</text>
+<path d="M208 120.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="242" y="126.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Колір тексту</text>
+<rect x="327.65" y="108.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="335.15" y="115" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M356.15 120.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="389.15" y="126.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Колір ліній</text>
+<rect x="462.93" y="108.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="470.43" y="115" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M491.43 120.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="60.5" y="144.5" width="579" height="77" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="72" y="168" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">КЗ на лінії:</text>
+<rect x="144.85" y="153.5" width="50.01" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="150.35" y="168" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">49 мс</text>
+<text x="72" y="192" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">струм</text>
+<rect x="116.26" y="177.5" width="57.81" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="121.76" y="192" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">2.83 А</text>
+<line x1="179.57" y1="178" x2="179.57" y2="197" stroke="#1B1F24" stroke-width="1.3"/>
+<text x="60" y="248" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Вставити в текст</text>
+<text x="209.5" y="274" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Час</text>
+<text x="314.63" y="274" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Миттєве</text>
+<text x="420.92" y="274" font-family="Inter" font-weight="400" font-size="12" fill="#5B6470">Діюче (RMS)</text>
+<rect x="521.5" y="255.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="531" y="273.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Гармоніка <tspan font-family="Roboto Mono">1</tspan></text>
+<path d="M616 267.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="60" y="306.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Різниця</text>
+<rect x="164.5" y="288.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="220.5" y="306.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">49 мс</text>
+<rect x="283.5" y="288.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="339.5" y="306.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">4.82 А</text>
+<rect x="402.5" y="288.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="458.5" y="306.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">0.17 А</text>
+<rect x="521.5" y="288.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="577.5" y="306.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">0.16 А</text>
+<text x="60" y="340.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Початок (В<tspan font-family="Roboto Mono">1</tspan>)</text>
+<rect x="164.5" y="322.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="220.5" y="340.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">13 мс</text>
+<rect x="283.5" y="322.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="339.5" y="340.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">3.21 А</text>
+<rect x="402.5" y="322.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="458.5" y="340.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">2.83 А</text>
+<rect x="521.5" y="322.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="577.5" y="340.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">2.82 А</text>
+<text x="60" y="374.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Кінець (В<tspan font-family="Roboto Mono">2</tspan>)</text>
+<rect x="164.5" y="356.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="220.5" y="374.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">62 мс</text>
+<rect x="283.5" y="356.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="339.5" y="374.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">-1.61 А</text>
+<rect x="402.5" y="356.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="458.5" y="374.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">2.66 А</text>
+<rect x="521.5" y="356.5" width="112" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="577.5" y="374.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24" text-anchor="middle">2.66 А</text>
+<line x1="60" y1="398" x2="640" y2="398" stroke="#D5DAE1" stroke-width="1"/>
+<text x="60" y="426" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Вигляд</text>
+<rect x="164.5" y="407.5" width="141" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="176" y1="415" x2="176" y2="427" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="192" y1="415" x2="192" y2="427" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="177" y1="421" x2="191" y2="421" stroke="#3B4350" stroke-width="1.4"/>
+<text x="200" y="425.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Горизонтальна</text>
+<rect x="312.5" y="407.5" width="141" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="326" y1="413" x2="338" y2="413" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="326" y1="429" x2="338" y2="429" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="332" y1="414" x2="332" y2="428" stroke="#3B4350" stroke-width="1.4"/>
+<text x="348" y="425.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вертикальна</text>
+<text x="60" y="462" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Положення</text>
+<text x="164" y="461.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">початок</text>
+<rect x="221.68" y="443.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="284.67" y="461.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">13</text>
+<text x="307.18" y="461.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#5B6470" text-anchor="end">мс</text>
+<text x="335.18" y="461.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">кінець</text>
+<rect x="382.57" y="443.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="445.56" y="461.5" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">62</text>
+<text x="468.07" y="461.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#5B6470" text-anchor="end">мс</text>
+<rect x="448.5" y="490.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="487.02" y="508.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">OK</text>
+<rect x="552.5" y="490.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="565.81" y="508.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скасувати</text>
+<text x="720" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Варіант Б. Вкладки, вікно менше</text>
+<g id="win_b">
+<rect x="720.5" y="54.5" width="460" height="360" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="736" y="79" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24">Мітка інтервалу</text>
+<path d="M1154 69 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="720" y1="94" x2="1180" y2="94" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<text x="740" y="116" font-family="Inter" font-weight="600" font-size="12.5" fill="#2563EB">Текст</text>
+<line x1="740" y1="126" x2="776.23" y2="126" stroke="#2563EB" stroke-width="2"/>
+<text x="804.23" y="116" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вигляд</text>
+<text x="876.33" y="116" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Положення</text>
+<line x1="720" y1="127" x2="1180" y2="127" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="740.5" y="142.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="747.29" y="160.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Ж</text>
+<rect x="772.5" y="142.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="786" y="160.5" font-family="Inter" font-size="13" font-style="italic" text-anchor="middle" fill="#1B1F24">К</text>
+<rect x="804.5" y="142.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="813.17" y="160.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">П</text>
+<line x1="813.5" y1="164" x2="822.5" y2="164" stroke="#1B1F24" stroke-width="1.2"/>
+<rect x="844.5" y="142.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="854" y="160.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24">13</text>
+<path d="M888 154.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="740.5" y="178.5" width="419" height="77" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="752" y="202" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">КЗ на лінії:</text>
+<rect x="824.85" y="187.5" width="50.01" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="830.35" y="202" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">49 мс</text>
+<text x="752" y="226" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">струм</text>
+<rect x="796.26" y="211.5" width="57.81" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="801.76" y="226" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">2.83 А</text>
+<line x1="859.57" y1="212" x2="859.57" y2="231" stroke="#1B1F24" stroke-width="1.3"/>
+<text x="740" y="282" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Вставити</text>
+<rect x="740.5" y="292.5" width="129" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="750" y="310.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Різниця</text>
+<path d="M852 304.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="878.5" y="292.5" width="149" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="888" y="310.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Час</text>
+<path d="M1010 304.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1036.5" y="292.5" width="123" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1043.19" y="310.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вставити «<tspan font-family="Roboto Mono">49</tspan> мс»</text>
+<text x="740" y="342" font-family="Inter" font-weight="400" font-size="11.5" fill="#5B6470">Різниця, Початок, Кінець  ×  Час, Миттєве, Діюче, Гармоніка</text>
+<rect x="968.5" y="372.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="1007.02" y="390.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">OK</text>
+<rect x="1072.5" y="372.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1085.81" y="390.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скасувати</text>
+<g id="win_b2">
+<rect x="1204.5" y="54.5" width="460" height="360" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="1220" y="79" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24">Мітка інтервалу</text>
+<path d="M1638 69 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1204" y1="94" x2="1664" y2="94" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<text x="1224" y="116" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Текст</text>
+<text x="1288.23" y="116" font-family="Inter" font-weight="600" font-size="12.5" fill="#2563EB">Вигляд</text>
+<line x1="1288.23" y1="126" x2="1332.33" y2="126" stroke="#2563EB" stroke-width="2"/>
+<text x="1360.33" y="116" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Положення</text>
+<line x1="1204" y1="127" x2="1664" y2="127" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1224" y="161" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Мітка</text>
+<rect x="1324.5" y="142.5" width="141" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="1336" y1="150" x2="1336" y2="162" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1352" y1="150" x2="1352" y2="162" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1337" y1="156" x2="1351" y2="156" stroke="#3B4350" stroke-width="1.4"/>
+<text x="1360" y="160.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Горизонтальна</text>
+<rect x="1472.5" y="142.5" width="141" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="1486" y1="148" x2="1498" y2="148" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1486" y1="164" x2="1498" y2="164" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="1492" y1="149" x2="1492" y2="163" stroke="#3B4350" stroke-width="1.4"/>
+<text x="1508" y="160.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вертикальна</text>
+<text x="1224" y="203" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Кольори</text>
+<text x="1324" y="202.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">текст</text>
+<rect x="1365.35" y="184.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1372.85" y="191" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M1393.85 196.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1428.85" y="202.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">лінії</text>
+<rect x="1460.98" y="184.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1468.48" y="191" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M1489.48 196.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1452.5" y="372.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="1491.02" y="390.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">OK</text>
+<rect x="1556.5" y="372.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1569.81" y="390.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скасувати</text>
+<text x="40" y="578" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Варіант В. Одна кнопка «Вставити» з меню</text>
+<g id="win_c">
+<rect x="40.5" y="596.5" width="520" height="330" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="56" y="621" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24">Мітка інтервалу</text>
+<path d="M534 611 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="40" y1="636" x2="560" y2="636" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<rect x="60.5" y="650.5" width="27" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="67.29" y="668.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Ж</text>
+<rect x="92.5" y="650.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="106" y="668.5" font-family="Inter" font-size="13" font-style="italic" text-anchor="middle" fill="#1B1F24">К</text>
+<rect x="124.5" y="650.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="133.17" y="668.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">П</text>
+<line x1="133.5" y1="672" x2="142.5" y2="672" stroke="#1B1F24" stroke-width="1.2"/>
+<rect x="164.5" y="650.5" width="61" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="174" y="668.5" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#1B1F24">13</text>
+<path d="M208 662.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="236.5" y="650.5" width="111" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="247" y="668.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Вставити</text>
+<path d="M330 662.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="60.5" y="686.5" width="479" height="89" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="72" y="710" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">КЗ на лінії:</text>
+<rect x="144.85" y="695.5" width="50.01" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="150.35" y="710" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">49 мс</text>
+<text x="72" y="734" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">струм</text>
+<rect x="116.26" y="719.5" width="57.81" height="19" rx="4" ry="4" fill="#E3EBFC" stroke="#9DB8F2" stroke-width="1"/>
+<text x="121.76" y="734" font-family="Roboto Mono" font-weight="500" font-size="13" fill="#1D4ED8">2.83 А</text>
+<line x1="179.57" y1="720" x2="179.57" y2="739" stroke="#1B1F24" stroke-width="1.3"/>
+<text x="60" y="808.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Колір тексту</text>
+<rect x="145.66" y="790.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="153.16" y="797" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M174.16 802.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="207.16" y="808.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Колір ліній</text>
+<rect x="280.93" y="790.5" width="45" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="288.43" y="797" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<path d="M309.43 802.5 l3.5 3.5 l3.5 -3.5" fill="none" stroke="#5B6470" stroke-width="1.3" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="60.5" y="832.5" width="141" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="72" y1="840" x2="72" y2="852" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="88" y1="840" x2="88" y2="852" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="73" y1="846" x2="87" y2="846" stroke="#3B4350" stroke-width="1.4"/>
+<text x="96" y="850.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Горизонтальна</text>
+<rect x="208.5" y="832.5" width="141" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="222" y1="838" x2="234" y2="838" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="222" y1="854" x2="234" y2="854" stroke="#3B4350" stroke-width="1.4"/>
+<line x1="228" y1="839" x2="228" y2="853" stroke="#3B4350" stroke-width="1.4"/>
+<text x="244" y="850.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Вертикальна</text>
+<rect x="348.5" y="884.5" width="95" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#2563EB" stroke-width="1"/>
+<text x="387.02" y="902.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">OK</text>
+<rect x="452.5" y="884.5" width="91" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="465.81" y="902.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Скасувати</text>
+<rect x="239" y="686" width="330" height="246" rx="6" ry="6" fill="#00000018"/>
+<rect x="236.5" y="682.5" width="329" height="246" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="250" y="706" font-family="Inter" font-weight="600" font-size="12" fill="#5B6470">Різниця між краями</text>
+<text x="250" y="733" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Час</text>
+<text x="552" y="733" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">49 мс</text>
+<text x="250" y="760" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Миттєве</text>
+<text x="552" y="760" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">4.82 А</text>
+<text x="250" y="787" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Діюче (RMS)</text>
+<text x="552" y="787" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">0.17 А</text>
+<text x="250" y="814" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Гармоніка <tspan font-family="Roboto Mono">1</tspan></text>
+<text x="552" y="814" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">0.16 А</text>
+<line x1="246" y1="827.5" x2="556" y2="827.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="250" y="850" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Початок (В<tspan font-family="Roboto Mono">1</tspan>)</text>
+<path d="M548 841.5 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="250" y="877" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Кінець (В<tspan font-family="Roboto Mono">2</tspan>)</text>
+<path d="M548 868.5 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="246" y1="890.5" x2="556" y2="890.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="250" y="913" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Номер гармоніки</text>
+<path d="M548 904.5 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="536" y="913" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">1</text>
+<text x="720" y="578" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Однаково в усіх варіантах</text>
+<circle cx="726" cy="614" r="2.6" fill="#2563EB"/>
+<text x="740" y="618.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Блакитні вставки в тексті — живі значення: коли мітку пересунути, вони оновлюються самі.</text>
+<circle cx="726" cy="640" r="2.6" fill="#2563EB"/>
+<text x="740" y="644.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Вставка потрапляє туди, де стоїть текстовий курсор; Backspace прибирає її цілком.</text>
+<circle cx="726" cy="666" r="2.6" fill="#2563EB"/>
+<text x="740" y="670.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Ж, К, П, розмір і колір діють на виділену частину тексту, а без виділення — на весь текст.</text>
+<circle cx="726" cy="692" r="2.6" fill="#2563EB"/>
+<text x="740" y="696.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Якщо інтервал між каналами різних величин (наприклад, струм і напруга),</text>
+<text x="740" y="722.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">різниця значень недоступна, лишаються час і значення кожного краю.</text>
+<circle cx="726" cy="744" r="2.6" fill="#2563EB"/>
+<text x="740" y="748.5" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Зміни одразу видно на осцилограмі; «Скасувати» повертає, як було.</text>
+<text x="720" y="800" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Права кнопка на мітці</text>
+<rect x="720.5" y="816.5" width="239" height="138" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="754" y="840" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Параметри…</text>
+<line x1="730" y1="853.5" x2="950" y2="853.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="754" y="876" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Закріпити мітку</text>
+<text x="754" y="903" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Приховати мітку</text>
+<line x1="730" y1="916.5" x2="950" y2="916.5" stroke="#D5DAE1" stroke-width="1"/>
+<text x="754" y="939" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Видалити мітку</text>
+<text x="990" y="834" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Закріплена мітка не рухається мишею (поруч з’являється галочка).</text>
+<text x="990" y="860" font-family="Inter" font-weight="400" font-size="13" fill="#1B1F24">Приховані мітки повертає меню каналу: «Показати приховані мітки».</text>
+</svg>

@@ -1,0 +1,860 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="2310" height="900" viewBox="0 0 2310 900">
+<title>The channels' window, chosen</title>
+<rect x="0" y="0" width="2310" height="900" fill="#F1F3F6"/>
+<text x="40" y="38" font-family="Inter" font-weight="600" font-size="15" fill="#1B1F24">Розділи користувача: картки, стрілки на підрозділах, роздільники</text>
+<g id="window_frame">
+<rect x="40" y="60" width="660" height="800" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="title_bar">
+<g id="program_icon">
+<path d="M54 88 L63 73 L72 88" fill="none" stroke="#1E3A8A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M53 82 Q63 75 73 82" fill="none" stroke="#16A34A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="84" y="85.5" font-family="Inter" font-weight="600" font-size="14" fill="#1B1F24">Канали</text>
+<g id="window_buttons">
+<line x1="584" y1="80" x2="596" y2="80" stroke="#1B1F24" stroke-width="1.4"/>
+<rect x="630" y="75" width="10" height="10" fill="none" stroke="#1B1F24" stroke-width="1.4"/>
+<path d="M673 75 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="40" y1="100" x2="700" y2="100" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<rect x="41" y="100" width="658" height="48" fill="#FFFFFF"/>
+<rect x="52.5" y="110.5" width="72.54" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="61" y1="124" x2="71" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="66" y1="119" x2="66" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="76" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Розділ</text>
+<rect x="134.04" y="110.5" width="92.19" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="142.54" y1="124" x2="152.54" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="147.54" y1="119" x2="147.54" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="157.54" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Підрозділ</text>
+<rect x="577.79" y="110.5" width="109.71" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="587.29" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Форматування</text>
+<rect x="541.79" y="110.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="554.29" y1="119" x2="564.29" y2="119" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="554.29" y1="124" x2="561.29" y2="124" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="554.29" y1="129" x2="558.29" y2="129" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M549.29 118 V130 m-3 -3.4 l3 3.4 l3 -3.4" fill="none" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="235.23" y="110.5" width="297.56" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="248.73" cy="123" r="4.6" fill="none" stroke="#5B6470" stroke-width="1.4"/>
+<line x1="252.23" y1="126.5" x2="255.73" y2="130" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round"/>
+<text x="262.73" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Пошук каналу</text>
+<line x1="40" y1="148" x2="700" y2="148" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="41" y="148" width="658" height="711" fill="#F1F3F6"/>
+<text x="64" y="169" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M508 164 q3.5 -9 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="543" y1="170" x2="543" y2="166" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="547" y1="170" x2="547" y2="159" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="551" y1="170" x2="551" y2="163" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="555" y1="170" x2="555" y2="161" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="577" y1="170" x2="586" y2="161" stroke="#2563EB" stroke-width="1.5"/>
+<polygon points="590,157 583.5,159.6 587.4,163.5" fill="#2563EB"/>
+<circle cx="617" cy="164" r="6.2" fill="none" stroke="#2563EB" stroke-width="1.5"/>
+<path d="M644 157 V170 H658" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M645 167 L650 165 L657 158" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="52.5" y="182.5" width="623" height="282" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M62 197 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="78" y="203.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Лінія Л<tspan font-family="Roboto Mono">-1</tspan></text>
+<text x="146.5" y="203.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">10</text>
+<rect x="508.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="511.5" y1="199" x2="518.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="542.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="579.5" y1="199" x2="586.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="610.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="613.5" y1="199" x2="620.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="644.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="53" y1="216" x2="675" y2="216" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M78 227 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="94" y="233.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Струми</text>
+<text x="150.18" y="233.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">4</text>
+<rect x="508.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 229 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="579.5" y1="229" x2="586.5" y2="229" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="610.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="78" y1="242" x2="663" y2="242" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M98 254 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="258.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IA Л-1</text>
+<rect x="508.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 254 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 254 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="98" y1="266" x2="663" y2="266" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M98 278 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="282.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IB Л-1</text>
+<rect x="508.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 278 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 278 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="98" y1="290" x2="663" y2="290" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M98 302 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="306.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IC Л-1</text>
+<rect x="508.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 302 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 302 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="98" y1="314" x2="663" y2="314" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M98 326 q3.5 -8 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="330.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">3I0 Л-1</text>
+<rect x="508.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 326 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="610.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="78" y1="338" x2="663" y2="338" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M78 349 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="94" y="355.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Напруги</text>
+<text x="154.46" y="355.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="508.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 351 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 351 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="78" y1="364" x2="663" y2="364" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M98 376 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="380.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UA СШ-1</text>
+<rect x="508.5" y="369.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 376 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="369.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="369.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 376 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="369.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="369.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="98" y1="388" x2="663" y2="388" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M98 400 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="404.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UB СШ-1</text>
+<rect x="508.5" y="393.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 400 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="393.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="393.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 400 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="393.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="393.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="98" y1="412" x2="663" y2="412" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M98 424 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="120" y="428.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UC СШ-1</text>
+<rect x="508.5" y="417.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 424 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="417.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="417.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M579.5 424 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="610.5" y="417.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="417.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="78" y1="436" x2="663" y2="436" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M80 445 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="94" y="453.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Опори</text>
+<text x="142.24" y="453.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="508.5" y="442.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="542.5" y="442.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="442.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="610.5" y="442.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M613.5 449 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="644.5" y="442.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="52.5" y="472.5" width="623" height="34" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M64 485 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="78" y="493.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Трансформатор Т<tspan font-family="Roboto Mono">-1</tspan></text>
+<text x="219.17" y="493.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">6</text>
+<rect x="508.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 489 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="610.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="52.5" y="514.5" width="623" height="108" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M62 529 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="78" y="535.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Захисти</text>
+<text x="139.06" y="535.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">3</text>
+<rect x="508.5" y="524.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 531 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="524.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="576.5" y="524.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="610.5" y="524.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="644.5" y="524.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="53" y1="548" x2="675" y2="548" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M78 564 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="564.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 1 ступінь</text>
+<rect x="508.5" y="553.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 560 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="553.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="576.5" y="553.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="610.5" y="553.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="644.5" y="553.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="78" y1="572" x2="663" y2="572" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M78 588 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="588.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 2 ступінь</text>
+<rect x="508.5" y="577.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 584 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="577.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="576.5" y="577.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="610.5" y="577.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="644.5" y="577.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="78" y1="596" x2="663" y2="596" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M78 612 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="612.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Диф. захист Т-1</text>
+<rect x="508.5" y="601.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 608 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="601.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="576.5" y="601.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="610.5" y="601.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="644.5" y="601.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="52.5" y="630.5" width="623" height="84" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M62 645 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="78" y="651.5" font-family="Inter" font-weight="600" font-size="13" fill="#5B6470">Без розділу</text>
+<text x="161.83" y="651.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">2</text>
+<rect x="508.5" y="640.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 647 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="640.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="640.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="610.5" y="640.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="640.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="53" y1="664" x2="675" y2="664" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M78 676 q3.5 -8 7 0 t7 0" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="680.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Uab</text>
+<rect x="508.5" y="669.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 676 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="669.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="576.5" y="669.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="610.5" y="669.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="644.5" y="669.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="78" y1="688" x2="663" y2="688" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M78 704 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="100" y="704.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Пуск реєстратора</text>
+<rect x="508.5" y="693.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M511.5 700 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="542.5" y="693.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="576.5" y="693.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="610.5" y="693.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="644.5" y="693.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="740" y="38" font-family="Inter" font-weight="600" font-size="15" fill="#1B1F24">Нова осцилограма без .set: розділи за типами сигналів</text>
+<g id="window_frame_2">
+<rect x="740" y="60" width="660" height="800" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="title_bar_2">
+<g id="program_icon_2">
+<path d="M754 88 L763 73 L772 88" fill="none" stroke="#1E3A8A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M753 82 Q763 75 773 82" fill="none" stroke="#16A34A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="784" y="85.5" font-family="Inter" font-weight="600" font-size="14" fill="#1B1F24">Канали</text>
+<g id="window_buttons_2">
+<line x1="1284" y1="80" x2="1296" y2="80" stroke="#1B1F24" stroke-width="1.4"/>
+<rect x="1330" y="75" width="10" height="10" fill="none" stroke="#1B1F24" stroke-width="1.4"/>
+<path d="M1373 75 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="740" y1="100" x2="1400" y2="100" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<rect x="741" y="100" width="658" height="48" fill="#FFFFFF"/>
+<rect x="752.5" y="110.5" width="72.54" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="761" y1="124" x2="771" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="766" y1="119" x2="766" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="776" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Розділ</text>
+<rect x="834.04" y="110.5" width="92.19" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="842.54" y1="124" x2="852.54" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="847.54" y1="119" x2="847.54" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="857.54" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Підрозділ</text>
+<rect x="1277.79" y="110.5" width="109.71" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1287.29" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Форматування</text>
+<rect x="1241.79" y="110.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="1254.29" y1="119" x2="1264.29" y2="119" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="1254.29" y1="124" x2="1261.29" y2="124" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="1254.29" y1="129" x2="1258.29" y2="129" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M1249.29 118 V130 m-3 -3.4 l3 3.4 l3 -3.4" fill="none" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="935.23" y="110.5" width="297.56" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="948.73" cy="123" r="4.6" fill="none" stroke="#5B6470" stroke-width="1.4"/>
+<line x1="952.23" y1="126.5" x2="955.73" y2="130" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round"/>
+<text x="962.73" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Пошук каналу</text>
+<line x1="740" y1="148" x2="1400" y2="148" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="741" y="148" width="658" height="711" fill="#F1F3F6"/>
+<text x="764" y="169" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M1208 164 q3.5 -9 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1243" y1="170" x2="1243" y2="166" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1247" y1="170" x2="1247" y2="159" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1251" y1="170" x2="1251" y2="163" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1255" y1="170" x2="1255" y2="161" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1277" y1="170" x2="1286" y2="161" stroke="#2563EB" stroke-width="1.5"/>
+<polygon points="1290,157 1283.5,159.6 1287.4,163.5" fill="#2563EB"/>
+<circle cx="1317" cy="164" r="6.2" fill="none" stroke="#2563EB" stroke-width="1.5"/>
+<path d="M1344 157 V170 H1358" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1345 167 L1350 165 L1357 158" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="752.5" y="182.5" width="623" height="132" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M762 197 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="778" y="203.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Струми</text>
+<text x="836.11" y="203.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">4</text>
+<rect x="1208.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 199 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="1279.5" y1="199" x2="1286.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="1310.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="753" y1="216" x2="1375" y2="216" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M778 228 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="232.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IA Л-1</text>
+<rect x="1208.5" y="221.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 228 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="221.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="221.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 228 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="221.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="221.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="240" x2="1363" y2="240" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 252 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="256.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IB Л-1</text>
+<rect x="1208.5" y="245.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 252 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="245.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="245.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 252 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="245.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="245.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="264" x2="1363" y2="264" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 276 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="280.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IC Л-1</text>
+<rect x="1208.5" y="269.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 276 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="269.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="269.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 276 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="269.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="269.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="288" x2="1363" y2="288" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 300 q3.5 -8 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="304.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">3I0 Л-1</text>
+<rect x="1208.5" y="293.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 300 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="293.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="293.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="293.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="293.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="752.5" y="322.5" width="623" height="108" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M762 337 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="778" y="343.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Напруги</text>
+<text x="840.56" y="343.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">3</text>
+<rect x="1208.5" y="332.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 339 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="332.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="332.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 339 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="332.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="332.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="753" y1="356" x2="1375" y2="356" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M778 368 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="372.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UA СШ-1</text>
+<rect x="1208.5" y="361.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 368 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="361.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="361.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 368 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="361.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="361.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="380" x2="1363" y2="380" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 392 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="396.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UB СШ-1</text>
+<rect x="1208.5" y="385.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 392 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="385.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="385.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 392 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="385.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="385.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="404" x2="1363" y2="404" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 416 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="420.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">UC СШ-1</text>
+<rect x="1208.5" y="409.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 416 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="409.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="409.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1279.5 416 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1310.5" y="409.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="409.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="752.5" y="438.5" width="623" height="108" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M762 453 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="778" y="459.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Опори</text>
+<text x="827.84" y="459.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">3</text>
+<rect x="1208.5" y="448.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1242.5" y="448.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="448.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="448.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1313.5 455 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1344.5" y="448.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="753" y1="472" x2="1375" y2="472" stroke="#B3B3B3" stroke-width="1"/>
+<text x="778" y="488.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#B7860B">ƒ</text>
+<text x="800" y="488.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZAB Л-1</text>
+<rect x="1208.5" y="477.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1242.5" y="477.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="477.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="477.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1313.5 484 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1344.5" y="477.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="496" x2="1363" y2="496" stroke="#E6E9ED" stroke-width="1"/>
+<text x="778" y="512.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#15803D">ƒ</text>
+<text x="800" y="512.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZBC Л-1</text>
+<rect x="1208.5" y="501.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1242.5" y="501.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="501.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="501.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1313.5 508 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1344.5" y="501.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="520" x2="1363" y2="520" stroke="#E6E9ED" stroke-width="1"/>
+<text x="778" y="536.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#DC2626">ƒ</text>
+<text x="800" y="536.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZCA Л-1</text>
+<rect x="1208.5" y="525.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1242.5" y="525.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="525.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="525.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1313.5 532 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1344.5" y="525.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="752.5" y="554.5" width="623" height="84" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M762 569 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="778" y="575.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Потужності</text>
+<text x="861.96" y="575.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">2</text>
+<rect x="1208.5" y="564.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 571 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="564.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="564.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="564.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="564.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="753" y1="588" x2="1375" y2="588" stroke="#B3B3B3" stroke-width="1"/>
+<text x="778" y="604.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#7C3AED">ƒ</text>
+<text x="800" y="604.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">P Л-1</text>
+<rect x="1208.5" y="593.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 600 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="593.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="593.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="593.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="593.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="778" y1="612" x2="1363" y2="612" stroke="#E6E9ED" stroke-width="1"/>
+<text x="778" y="628.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#0E7490">ƒ</text>
+<text x="800" y="628.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Q Л-1</text>
+<rect x="1208.5" y="617.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 624 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="617.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1276.5" y="617.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1310.5" y="617.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1344.5" y="617.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="752.5" y="646.5" width="623" height="132" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M762 661 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="778" y="667.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Дискретні</text>
+<text x="853.58" y="667.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">4</text>
+<rect x="1208.5" y="656.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 663 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="656.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1276.5" y="656.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1310.5" y="656.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1344.5" y="656.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="753" y1="680" x2="1375" y2="680" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M778 696 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="696.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 1 ступінь</text>
+<rect x="1208.5" y="685.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 692 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="685.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1276.5" y="685.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1310.5" y="685.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1344.5" y="685.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="778" y1="704" x2="1363" y2="704" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 720 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="720.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 2 ступінь</text>
+<rect x="1208.5" y="709.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 716 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="709.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1276.5" y="709.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1310.5" y="709.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1344.5" y="709.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="778" y1="728" x2="1363" y2="728" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 744 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="744.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Диф. захист Т-1</text>
+<rect x="1208.5" y="733.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 740 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="733.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1276.5" y="733.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1310.5" y="733.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1344.5" y="733.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="778" y1="752" x2="1363" y2="752" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M778 768 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="800" y="768.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Пуск реєстратора</text>
+<rect x="1208.5" y="757.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1211.5 764 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1242.5" y="757.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1276.5" y="757.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1310.5" y="757.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1344.5" y="757.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1440" y="38" font-family="Inter" font-weight="600" font-size="15" fill="#1B1F24">Із «Форматуванням»</text>
+<g id="window_frame_3">
+<rect x="1440" y="60" width="830" height="800" rx="8" ry="8" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<g id="title_bar_3">
+<g id="program_icon_3">
+<path d="M1454 88 L1463 73 L1472 88" fill="none" stroke="#1E3A8A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M1453 82 Q1463 75 1473 82" fill="none" stroke="#16A34A" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<text x="1484" y="85.5" font-family="Inter" font-weight="600" font-size="14" fill="#1B1F24">Канали</text>
+<g id="window_buttons_3">
+<line x1="2154" y1="80" x2="2166" y2="80" stroke="#1B1F24" stroke-width="1.4"/>
+<rect x="2200" y="75" width="10" height="10" fill="none" stroke="#1B1F24" stroke-width="1.4"/>
+<path d="M2243 75 l10 10 m0 -10 l-10 10" fill="none" stroke="#1B1F24" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+</g>
+<line x1="1440" y1="100" x2="2270" y2="100" stroke="#B3B3B3" stroke-width="1"/>
+</g>
+<rect x="1441" y="100" width="828" height="48" fill="#FFFFFF"/>
+<rect x="1452.5" y="110.5" width="72.54" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="1461" y1="124" x2="1471" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="1466" y1="119" x2="1466" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="1476" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Розділ</text>
+<rect x="1534.04" y="110.5" width="92.19" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="1542.54" y1="124" x2="1552.54" y2="124" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<line x1="1547.54" y1="119" x2="1547.54" y2="129" stroke="#2563EB" stroke-width="1.7" stroke-linecap="round"/>
+<text x="1557.54" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Підрозділ</text>
+<rect x="2147.79" y="110.5" width="109.71" height="27" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="2157.29" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">Форматування</text>
+<rect x="2111.79" y="110.5" width="27" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="2124.29" y1="119" x2="2134.29" y2="119" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="2124.29" y1="124" x2="2131.29" y2="124" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<line x1="2124.29" y1="129" x2="2128.29" y2="129" stroke="#3B4350" stroke-width="1.5" stroke-linecap="round"/>
+<path d="M2119.29 118 V130 m-3 -3.4 l3 3.4 l3 -3.4" fill="none" stroke="#3B4350" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1635.23" y="110.5" width="467.56" height="27" rx="6" ry="6" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<circle cx="1648.73" cy="123" r="4.6" fill="none" stroke="#5B6470" stroke-width="1.4"/>
+<line x1="1652.23" y1="126.5" x2="1655.73" y2="130" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round"/>
+<text x="1662.73" y="128.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">Пошук каналу</text>
+<line x1="1440" y1="148" x2="2270" y2="148" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1441" y="148" width="828" height="711" fill="#F1F3F6"/>
+<text x="1464" y="169" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Канали</text>
+<path d="M1916 164 q3.5 -9 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="1951" y1="170" x2="1951" y2="166" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1955" y1="170" x2="1955" y2="159" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1959" y1="170" x2="1959" y2="163" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1963" y1="170" x2="1963" y2="161" stroke="#2563EB" stroke-width="1.7"/>
+<line x1="1985" y1="170" x2="1994" y2="161" stroke="#2563EB" stroke-width="1.5"/>
+<polygon points="1998,157 1991.5,159.6 1995.4,163.5" fill="#2563EB"/>
+<circle cx="2025" cy="164" r="6.2" fill="none" stroke="#2563EB" stroke-width="1.5"/>
+<path d="M2052 157 V170 H2066" fill="none" stroke="#2563EB" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/>
+<path d="M2053 167 L2058 165 L2065 158" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="2096.29" y="169" font-family="Inter" font-weight="600" font-size="13" fill="#2563EB">Ж</text>
+<text x="2128.53" y="169" font-family="Inter" font-weight="500" font-size="13" fill="#2563EB">К</text>
+<text x="2158.16" y="169" font-family="Inter" font-weight="500" font-size="13" fill="#2563EB">П</text>
+<line x1="2157" y1="172" x2="2169" y2="172" stroke="#2563EB" stroke-width="1.3"/>
+<path d="M2186 161 q3.5 -7 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<line x1="2186" y1="170" x2="2200" y2="170" stroke="#2563EB" stroke-width="2"/>
+<text x="2218.27" y="167" font-family="Inter" font-weight="600" font-size="13" fill="#2563EB">A</text>
+<line x1="2216" y1="171" x2="2230" y2="171" stroke="#2563EB" stroke-width="2"/>
+<rect x="1452.5" y="182.5" width="793" height="282" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1462 197 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1478" y="203.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Лінія Л<tspan font-family="Roboto Mono">-1</tspan></text>
+<text x="1546.5" y="203.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">10</text>
+<rect x="1916.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="1919.5" y1="199" x2="1926.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="1950.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="1987.5" y1="199" x2="1994.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="2018.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="2021.5" y1="199" x2="2028.5" y2="199" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="2052.5" y="192.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1453" y1="216" x2="2245" y2="216" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M1478 227 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1494" y="233.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Струми</text>
+<text x="1550.18" y="233.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">4</text>
+<rect x="1916.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 229 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<line x1="1987.5" y1="229" x2="1994.5" y2="229" stroke="#2563EB" stroke-width="1.8" stroke-linecap="round"/>
+<rect x="2018.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="222.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1478" y1="242" x2="2233" y2="242" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1498 254 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="258.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IA Л-1</text>
+<rect x="1916.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 254 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1987.5 254 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2018.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="247.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="247" width="14" height="14" rx="3" ry="3" fill="#B7860B"/>
+<rect x="2216" y="247" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="266" x2="2233" y2="266" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1498 278 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="282.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IB Л-1</text>
+<rect x="1916.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 278 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1987.5 278 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2018.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="271.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="271" width="14" height="14" rx="3" ry="3" fill="#15803D"/>
+<rect x="2216" y="271" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="290" x2="2233" y2="290" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1498 302 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="306.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IC Л-1</text>
+<rect x="1916.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 302 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1987.5 302 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2018.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="295.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="295" width="14" height="14" rx="3" ry="3" fill="#DC2626"/>
+<rect x="2216" y="295" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="314" x2="2233" y2="314" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1498 326 q3.5 -8 7 0 t7 0" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="330.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">3I0 Л-1</text>
+<rect x="1916.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 326 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="319.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="319" width="14" height="14" rx="3" ry="3" fill="#2563EB"/>
+<rect x="2216" y="319" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1478" y1="338" x2="2233" y2="338" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1480 347 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1494" y="355.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Напруги</text>
+<text x="1554.46" y="355.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="1916.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 351 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1987.5 351 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2018.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="344.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1478" y1="364" x2="2233" y2="364" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1478 375 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1494" y="381.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">Опори</text>
+<text x="1542.23" y="381.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="1916.5" y="370.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1950.5" y="370.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="370.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="370.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M2021.5 377 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2052.5" y="370.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1478" y1="390" x2="2233" y2="390" stroke="#D5DAE1" stroke-width="1"/>
+<text x="1498" y="406.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#B7860B">ƒ</text>
+<text x="1520" y="406.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZAB Л-1</text>
+<rect x="1916.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1950.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M2021.5 402 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2052.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="395.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="395" width="14" height="14" rx="3" ry="3" fill="#B7860B"/>
+<rect x="2216" y="395" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="414" x2="2233" y2="414" stroke="#E6E9ED" stroke-width="1"/>
+<text x="1498" y="430.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#15803D">ƒ</text>
+<text x="1520" y="430.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZBC Л-1</text>
+<rect x="1916.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1950.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M2021.5 426 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2052.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="419.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="419" width="14" height="14" rx="3" ry="3" fill="#15803D"/>
+<rect x="2216" y="419" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="438" x2="2233" y2="438" stroke="#E6E9ED" stroke-width="1"/>
+<text x="1498" y="454.5" font-family="Inter" font-weight="600" font-size="13.5" fill="#DC2626">ƒ</text>
+<text x="1520" y="454.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ZCA Л-1</text>
+<rect x="1916.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1950.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M2021.5 450 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="2052.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="443.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="443" width="14" height="14" rx="3" ry="3" fill="#DC2626"/>
+<rect x="2216" y="443" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="1452.5" y="472.5" width="793" height="160" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1462 487 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1478" y="493.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Трансформатор Т<tspan font-family="Roboto Mono">-1</tspan></text>
+<text x="1619.17" y="493.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">6</text>
+<rect x="1916.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 489 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="482.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1453" y1="506" x2="2245" y2="506" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M1478 517 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1494" y="523.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">ВН</text>
+<text x="1519.56" y="523.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="1916.5" y="512.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 519 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="512.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="512.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="512.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="512.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1478" y1="532" x2="2233" y2="532" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1498 544 q3.5 -8 7 0 t7 0" fill="none" stroke="#B7860B" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="548.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IA ВН</text>
+<rect x="1916.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 544 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="537.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="537" width="14" height="14" rx="3" ry="3" fill="#B7860B"/>
+<rect x="2216" y="537" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="556" x2="2233" y2="556" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1498 568 q3.5 -8 7 0 t7 0" fill="none" stroke="#15803D" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="572.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IB ВН</text>
+<rect x="1916.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 568 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="561.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="561" width="14" height="14" rx="3" ry="3" fill="#15803D"/>
+<rect x="2216" y="561" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1498" y1="580" x2="2233" y2="580" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1498 592 q3.5 -8 7 0 t7 0" fill="none" stroke="#DC2626" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1520" y="596.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">IC ВН</text>
+<rect x="1916.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 592 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="585.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="585" width="14" height="14" rx="3" ry="3" fill="#DC2626"/>
+<rect x="2216" y="585" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1478" y1="604" x2="2233" y2="604" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1480 613 l4 4 l-4 4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1494" y="621.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24">НН</text>
+<text x="1520.64" y="621.5" font-family="Roboto Mono" font-weight="400" font-size="11" fill="#5B6470">3</text>
+<rect x="1916.5" y="610.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 617 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="610.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="610.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="610.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="610.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1452.5" y="640.5" width="793" height="108" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1462 655 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1478" y="661.5" font-family="Inter" font-weight="600" font-size="13" fill="#1B1F24">Захисти</text>
+<text x="1539.06" y="661.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">3</text>
+<rect x="1916.5" y="650.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 657 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="650.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1984.5" y="650.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2018.5" y="650.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2052.5" y="650.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<line x1="1453" y1="674" x2="2245" y2="674" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M1478 690 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1500" y="690.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 1 ступінь</text>
+<rect x="1916.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 686 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1984.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2018.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2052.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2096.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="679.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="679" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="2216" y="679" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1478" y1="698" x2="2233" y2="698" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1478 714 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1500" y="714.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">ДЗ 2 ступінь</text>
+<rect x="1916.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 710 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1984.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2018.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2052.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2096.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="703.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="703" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="2216" y="703" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1478" y1="722" x2="2233" y2="722" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1478 738 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1500" y="738.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Диф. захист Т-1</text>
+<rect x="1916.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 734 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1984.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2018.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2052.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2096.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="727.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="727" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="2216" y="727" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="1452.5" y="756.5" width="793" height="84" rx="8" ry="8" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1"/>
+<path d="M1462 771 l4 4 l4 -4" fill="none" stroke="#5B6470" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1478" y="777.5" font-family="Inter" font-weight="600" font-size="13" fill="#5B6470">Без розділу</text>
+<text x="1561.83" y="777.5" font-family="Roboto Mono" font-weight="400" font-size="11.5" fill="#5B6470">2</text>
+<rect x="1916.5" y="766.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 773 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="766.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="766.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="766.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="766.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<line x1="1453" y1="790" x2="2245" y2="790" stroke="#B3B3B3" stroke-width="1"/>
+<path d="M1478 802 q3.5 -8 7 0 t7 0" fill="none" stroke="#7C3AED" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1500" y="806.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Uab</text>
+<rect x="1916.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 802 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="1984.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2018.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2052.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2096.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="795.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="795" width="14" height="14" rx="3" ry="3" fill="#7C3AED"/>
+<rect x="2216" y="795" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<line x1="1478" y1="814" x2="2233" y2="814" stroke="#E6E9ED" stroke-width="1"/>
+<path d="M1478 830 h4 v-8 h6 v8 h4" fill="none" stroke="#1B1F24" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+<text x="1500" y="830.6" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24">Пуск реєстратора</text>
+<rect x="1916.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<path d="M1919.5 826 l2.6 2.8 l4.8 -5.6" fill="none" stroke="#2563EB" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="1950.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="1984.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2018.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2052.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#F1F3F6" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="2096.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2126.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2156.5" y="819.5" width="13" height="13" rx="3" ry="3" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<rect x="2186" y="819" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+<rect x="2216" y="819" width="14" height="14" rx="3" ry="3" fill="#1B1F24"/>
+</svg>

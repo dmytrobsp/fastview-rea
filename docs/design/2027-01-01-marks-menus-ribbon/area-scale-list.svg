@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="860" height="360" viewBox="0 0 860 360">
+<title>The scale list</title>
+<rect x="0" y="0" width="860" height="360" fill="#F1F3F6"/>
+<text x="40" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Вибрано готове значення</text>
+<rect x="40.5" y="54.5" width="79" height="29" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="52" y="74" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24"><tspan font-family="Roboto Mono">100</tspan>%</text>
+<path d="M100 66.5 l4.5 4.5 l4.5 -4.5" fill="none" stroke="#1B1F24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="43" y="94" width="80" height="221" rx="6" ry="6" fill="#00000014"/>
+<rect x="40.5" y="90.5" width="79" height="221" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="66.36" y="113.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">75</tspan>%</text>
+<rect x="46.5" y="124.5" width="67" height="25" rx="5" ry="5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="62.47" y="141.5" font-family="Inter" font-weight="600" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">100</tspan>%</text>
+<text x="62.61" y="169.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">125</tspan>%</text>
+<text x="62.61" y="197.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">150</tspan>%</text>
+<text x="62.61" y="225.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">175</tspan>%</text>
+<text x="62.61" y="253.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">200</tspan>%</text>
+<line x1="48" y1="267.5" x2="112" y2="267.5" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="46.5" y="273.5" width="67" height="26" rx="5" ry="5" fill="#FFFFFF" stroke="#D5DAE1" stroke-width="1.2"/>
+<text x="92" y="291" font-family="Roboto Mono" font-weight="400" font-size="12.5" fill="#5B6470" text-anchor="end"></text>
+<text x="96" y="291" font-family="Inter" font-weight="400" font-size="12.5" fill="#5B6470">%</text>
+<text x="330" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Вписано своє, Enter</text>
+<rect x="330.5" y="54.5" width="79" height="29" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="342" y="74" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24"><tspan font-family="Roboto Mono">110</tspan>%</text>
+<path d="M390 66.5 l4.5 4.5 l4.5 -4.5" fill="none" stroke="#1B1F24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="333" y="94" width="80" height="221" rx="6" ry="6" fill="#00000014"/>
+<rect x="330.5" y="90.5" width="79" height="221" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="356.36" y="113.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">75</tspan>%</text>
+<text x="352.61" y="141.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">100</tspan>%</text>
+<text x="352.61" y="169.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">125</tspan>%</text>
+<text x="352.61" y="197.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">150</tspan>%</text>
+<text x="352.61" y="225.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">175</tspan>%</text>
+<text x="352.61" y="253.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">200</tspan>%</text>
+<line x1="338" y1="267.5" x2="402" y2="267.5" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="336.5" y="273.5" width="67" height="26" rx="5" ry="5" fill="#FFFFFF" stroke="#2563EB" stroke-width="1.2"/>
+<text x="382" y="291" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">110</text>
+<line x1="384" y1="279" x2="384" y2="294" stroke="#1B1F24" stroke-width="1.2"/>
+<text x="386" y="291" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">%</text>
+<text x="600" y="36" font-family="Inter" font-weight="600" font-size="14.5" fill="#1B1F24">Число поза межами</text>
+<rect x="600.5" y="54.5" width="79" height="29" rx="6" ry="6" fill="#E3EBFC" stroke="#2563EB" stroke-width="1"/>
+<text x="612" y="74" font-family="Inter" font-weight="600" font-size="13.5" fill="#1B1F24"><tspan font-family="Roboto Mono">110</tspan>%</text>
+<path d="M660 66.5 l4.5 4.5 l4.5 -4.5" fill="none" stroke="#1B1F24" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"/>
+<rect x="603" y="94" width="80" height="221" rx="6" ry="6" fill="#00000014"/>
+<rect x="600.5" y="90.5" width="79" height="221" rx="6" ry="6" fill="#FFFFFF" stroke="#B3B3B3" stroke-width="1"/>
+<text x="626.36" y="113.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">75</tspan>%</text>
+<text x="622.61" y="141.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">100</tspan>%</text>
+<text x="622.61" y="169.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">125</tspan>%</text>
+<text x="622.61" y="197.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">150</tspan>%</text>
+<text x="622.61" y="225.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">175</tspan>%</text>
+<text x="622.61" y="253.5" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24"><tspan font-family="Roboto Mono">200</tspan>%</text>
+<line x1="608" y1="267.5" x2="672" y2="267.5" stroke="#D5DAE1" stroke-width="1"/>
+<rect x="606.5" y="273.5" width="67" height="26" rx="5" ry="5" fill="#FFFFFF" stroke="#DC2626" stroke-width="1.2"/>
+<text x="652" y="291" font-family="Roboto Mono" font-weight="500" font-size="12.5" fill="#1B1F24" text-anchor="end">900</text>
+<line x1="654" y1="279" x2="654" y2="294" stroke="#1B1F24" stroke-width="1.2"/>
+<text x="656" y="291" font-family="Inter" font-weight="400" font-size="12.5" fill="#1B1F24">%</text>
+<rect x="688.5" y="274.5" width="104" height="24" rx="5" ry="5" fill="#1B1F24"/>
+<text x="695.49" y="291" font-family="Inter" font-weight="400" font-size="11.5" fill="#FFFFFF">від <tspan font-family="Roboto Mono">50</tspan> до <tspan font-family="Roboto Mono">300</tspan> %</text>
+</svg>
