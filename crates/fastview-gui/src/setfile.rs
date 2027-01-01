@@ -1683,15 +1683,11 @@ impl App {
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
         let mut rec = d.osc.clone();
-        for i in 0..rec.analog.len() {
-            if let Some(n) = d.original_name(ChanKey::Analog(i)) {
-                rec.analog[i].id = n;
-            }
-        }
-        for k in 0..rec.digital.len() {
-            if let Some(n) = d.original_name(ChanKey::Digital(k)) {
-                rec.digital[k].id = n;
-            }
+        // The names as the file had them, byte for byte: the page shown may have no letter for one (#667).
+        let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+        for (i, name) in names.enumerate() {
+            let bytes = d.name_raw.get(i).filter(|r| r.alias || r.seen == *name).map_or_else(|| comtrade::encode_text(name, d.codepage), |r| r.bytes.clone());
+            *name = comtrade::decode_bytes(&bytes, d.read_enc);
         }
         // The copies are in the settings.
         let copies = d.copies();
@@ -1703,7 +1699,7 @@ impl App {
             }
         }
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
+        self.write_record(di, target, &t, Some((&rec, d.read_enc)), comment, false)?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);

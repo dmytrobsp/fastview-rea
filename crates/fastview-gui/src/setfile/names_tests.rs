@@ -453,3 +453,23 @@ fn a_copy_keeps_its_settings_over_a_load() {
     app.load_settings_from(0, &dir.path().join("kept.set"));
     assert_eq!((names_of(&app), app.docs[0].chans[2].invert), (names, true));
 }
+
+/// #667: a record gone from the disk is written again with its names byte for byte, so that its settings are found.
+#[test]
+fn a_record_written_again_has_its_names_bytes() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Sі", "Uі", "Ia", "D1"], Encoding::Cp1251);
+    let mut app = again(&rec);
+    rename(&mut app, ChanKey::Analog(1), "Струм");
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].set.modified = true;
+    let names = names_of(&app);
+    for f in ["rec.cfg", "rec.dat"] {
+        std::fs::remove_file(dir.path().join(f)).unwrap();
+    }
+    app.dispatch(Command::Save);
+    let text = std::fs::read(&rec).unwrap();
+    assert!(text.windows(3).any(|w| w == [b'U', 0xB3, b',']) && text.starts_with(&[b'S', 0xB3, b',']), "{:?}", comtrade::decode_bytes(&text, Encoding::Cp1251));
+    let back = again(&rec);
+    assert_eq!((names_of(&back), back.docs[0].chans[0].invert), (names, true));
+}
