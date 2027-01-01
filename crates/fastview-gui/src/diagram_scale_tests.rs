@@ -267,7 +267,9 @@ fn the_copied_picture_of_a_diagram_follows_the_screen() {
 /// painters, not the window's (0.11.0), so a change of a diagram's window leaves it as it is. Filled: three channels
 /// flagged, a pair of each kind, the readouts on, the first visor placed; the planes without their names (new in 0.11.0,
 /// #532). The empty circle changed there: ohms alone where watts stood beside them. The filled differential at 96 dpi changed
-/// by one grey level on 8 pixels of its texts: its page is painted moved to quadrant I from the first pass on. `FV_GOLDEN=1` prints the rows.
+/// by one grey level on 8 pixels of its texts: its page is painted moved to quadrant I from the first pass on. The filled
+/// frequency pictures changed in 0.12.0 (#622): «—» for the percentages of no fundamental, nothing else. `FV_GOLDEN=1` prints
+/// the rows.
 #[test]
 fn the_copied_pictures_are_unchanged() {
     const GOLDEN: &[(u32, usize, bool, u64)] = &[
@@ -278,7 +280,7 @@ fn the_copied_pictures_are_unchanged() {
         (96, 2, false, 11317224928657620196),
         (96, 2, true, 2647501126310485732),
         (96, 3, false, 14626065727903760117),
-        (96, 3, true, 9412575528316233584),
+        (96, 3, true, 5094110727439765103),
         (158, 0, false, 1125056549686310697),
         (158, 0, true, 12452875890135298125),
         (158, 1, false, 7416411915286340190),
@@ -286,7 +288,7 @@ fn the_copied_pictures_are_unchanged() {
         (158, 2, false, 8806022549479678957),
         (158, 2, true, 9385052263864564002),
         (158, 3, false, 14626065727903760117),
-        (158, 3, true, 18209134325371481448),
+        (158, 3, true, 15837258057136856432),
     ];
     let mut got = Vec::new();
     for dpi in [96, DPI_165] {

@@ -5,6 +5,10 @@
 //! nothing done to those channels later changes what the formulas give. At an open they are evaluated once and their
 //! complex values kept with the channels ([`Angle::Series`]); a channel they do not fit has no phasor
 //! ([`Angle::Unknown`]) rather than a wrong one.
+//!
+//! A curve has the values of the release that saved it. A group says which one that was ([`RELEASE`]), and its formulas are
+//! worked out as that release did, to the last bit: a file that 0.11.0 opened with its angles opens with them, and another
+//! formula's curve is still none of its own.
 
 use super::delete::{formula_refs, found};
 use super::is_formula;
@@ -30,6 +34,12 @@ const LIMIT: &str = "Limit";
 /// In a formula of a group: how far its values are from the channel's curve, for the channels it is over were rounded in this
 /// file ([`settle_angles`]).
 const ROUNDED: &str = "Rounded";
+/// In a group: the release whose values its curves are ([`VALUES`]); none in one of 0.11.0, which does not know it and leaves
+/// it where it is.
+const RELEASE: &str = "Release";
+/// The release since which the formulas give the values they give. The curves of another one are not told by these values but by
+/// its own ([`Oscillogram::as_0_11`]).
+const VALUES: &str = "0.12";
 /// In a channel of a group: `true`, the numbers of the file are primary ones, which a revision 1991 file does not say.
 const PRIMARY_FILE: &str = "PrimaryFile";
 
@@ -236,6 +246,7 @@ impl Doc {
         });
 
         let mut g = SetNode::default();
+        g.set_str(RELEASE, VALUES);
         g.set_int("Rate", self.osc.rate_r as i32);
         g.set_bool("Primary", self.primary_values());
         if let Some(p) = correction.and_then(file) {
@@ -307,13 +318,35 @@ impl Doc {
 /// that fit them.
 pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
     for g in groups_of(t) {
-        for w in evaluate(&g, osc, keys) {
-            let c = &osc.analog[w.at];
-            if c.angle == Angle::Unknown && fits(&osc.format, c, &w, g.get_bool(MERGED, false), w.rounded) {
-                osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
+        for as_0_11 in readings(&g) {
+            if !waits(&g, osc, keys) {
+                break;
+            }
+            for w in evaluate(&g, osc, keys, as_0_11) {
+                let c = &osc.analog[w.at];
+                if c.angle == Angle::Unknown && fits(&osc.format, c, &w, g.get_bool(MERGED, false), w.rounded) {
+                    osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
+                }
             }
         }
     }
+}
+
+/// How the curves of group `g` may have been worked out, as 0.11.0 did ([`Oscillogram::as_0_11`]) or as now: first as the release
+/// that wrote the group did it. The other way too: 0.11.0 notes its own distances ([`ROUNDED`]) in a group of this release
+/// when it saves the record anew. Once where the two are the same.
+fn readings(g: &SetNode) -> Vec<bool> {
+    let counts = |n: &SetNode| n.get_int("ShowFlags", 0) as u32 & (flag::ADC | flag::REMOVE_DC) == flag::ADC | flag::REMOVE_DC;
+    if g.child("Correction").is_none() && !numbered(g, "Channel").any(counts) {
+        return vec![false];
+    }
+    let older = g.get_str(RELEASE, "") != VALUES;
+    vec![older, !older]
+}
+
+/// Whether a channel of group `g` has no phasor yet.
+fn waits(g: &SetNode, osc: &Oscillogram, keys: &[String]) -> bool {
+    numbered(g, "Formula").filter_map(|f| place_of(f, keys)).any(|i| osc.analog.get(i).is_some_and(|c| c.angle == Angle::Unknown))
 }
 
 /// How far the values of a formula are from its channel's curve, in one file: all but a few within `near` ([`FAR_ONES`]), `off`
@@ -347,28 +380,45 @@ impl Distance {
 /// settings ([`ROUNDED`]), unless it is too far for the two to be told to belong together ([`APART`]).
 pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[String]) {
     for (nth, g) in groups_of(t).into_iter().enumerate() {
-        for w in evaluate(&g, osc, keys) {
-            let c = &osc.analog[w.at];
-            if c.angle != Angle::Unknown {
-                continue;
+        let merged = g.get_bool(MERGED, false);
+        // Those that fit, then, when a channel is left, those that are near.
+        let mut worked: Vec<Worked> = Vec::new();
+        for as_0_11 in readings(&g) {
+            if !waits(&g, osc, keys) {
+                break;
             }
-            let merged = g.get_bool(MERGED, false);
-            let mut rounded = None;
-            if !fits(&osc.format, c, &w, merged, None) {
-                rounded = distance(&osc.format, c, &w);
-                if rounded.is_none() {
+            for w in evaluate(&g, osc, keys, as_0_11) {
+                let c = &osc.analog[w.at];
+                if c.angle != Angle::Unknown {
                     continue;
                 }
-            }
-            osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
-            let node = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).and_then(|g| g.children.get_mut(&(nth + 1).to_string()));
-            let formulas = node.into_iter().flat_map(|g| g.children.iter_mut()).filter(|(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(w.at));
-            for (_, n) in formulas {
-                match rounded {
-                    Some(d) => n.set_str(ROUNDED, &d.text()),
-                    None => _ = n.attrs.remove(ROUNDED),
+                if fits(&osc.format, c, &w, merged, None) {
+                    settle(t, osc, keys, nth, w, None);
+                } else {
+                    worked.push(w);
                 }
             }
+        }
+        for w in worked {
+            let c = &osc.analog[w.at];
+            if c.angle == Angle::Unknown {
+                if let Some(d) = distance(&osc.format, c, &w) {
+                    settle(t, osc, keys, nth, w, Some(d));
+                }
+            }
+        }
+    }
+}
+
+/// The channel worked out as `w` by the group at `nth` has its complex values, and the settings its distance, if any.
+fn settle(t: &mut SetTree, osc: &mut Oscillogram, keys: &[String], nth: usize, w: Worked, rounded: Option<Distance>) {
+    osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
+    let node = t.sections.get_mut("Oscillogram").and_then(|o| o.children.get_mut(GROUPS)).and_then(|g| g.children.get_mut(&(nth + 1).to_string()));
+    let formulas = node.into_iter().flat_map(|g| g.children.iter_mut()).filter(|(name, n)| name.starts_with("Formula") && place_of(n, keys) == Some(w.at));
+    for (_, n) in formulas {
+        match rounded {
+            Some(d) => n.set_str(ROUNDED, &d.text()),
+            None => _ = n.attrs.remove(ROUNDED),
         }
     }
 }
@@ -458,6 +508,19 @@ pub(super) fn keep_groups(now: &mut SetTree, was: &SetTree) {
     }
 }
 
+/// Renames the channels in the groups of `node` (`Oscillogram`): each channel's node by `channel`, each formula by
+/// `formula`.
+pub(super) fn rename_group_names(node: &mut SetNode, channel: &dyn Fn(&mut SetNode), formula: &dyn Fn(&str) -> String) {
+    let Some(groups) = node.children.get_mut(GROUPS) else { return };
+    for (title, n) in groups.children.values_mut().flat_map(|g| g.children.iter_mut()) {
+        if title.starts_with("Channel") {
+            channel(n);
+        } else if let Some(f) = n.attrs.get("Formula").map(|f| formula(f)) {
+            n.set_str("Formula", &f);
+        }
+    }
+}
+
 /// The places in the groups of `node` (`Oscillogram`) follow the section keys that `new_of` knows.
 pub(super) fn rekey_groups(node: &mut SetNode, new_of: &dyn Fn(&str) -> Option<String>) {
     let Some(groups) = node.children.get_mut(GROUPS) else { return };
@@ -535,14 +598,14 @@ const APART: f64 = 0.05;
 const NEAR: f64 = 0.02;
 
 /// The channels of group `g` over the record `osc` with the section keys `keys`. What cannot be worked out is left out.
-fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String]) -> Vec<Worked> {
+fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool) -> Vec<Worked> {
     let mut out = Vec::new();
     // (What stops it is a damaged group.)
-    let _ = work_out(g, osc, keys, &mut out);
+    let _ = work_out(g, osc, keys, as_0_11, &mut out);
     out
 }
 
-fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], out: &mut Vec<Worked>) -> Option<()> {
+fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, out: &mut Vec<Worked>) -> Option<()> {
     let dead = dead_formulas(g, keys, &[]);
     if dead.iter().all(|d| *d) {
         return None;
@@ -555,6 +618,7 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], out: &mut Vec<Worke
         c
     };
     let mut rec = osc.header();
+    rec.as_0_11 = as_0_11;
     rec.time.clone_from(&osc.time);
     rec.freq_track.clone_from(&osc.freq_track);
     rec.rate_r = f64::from(g.get_int("Rate", osc.rate_r as i32));

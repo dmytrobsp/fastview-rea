@@ -116,6 +116,23 @@ pub struct SettingsDlg {
     pub language: String,
 }
 
+/// The bytes of a name that the guess of the code page counts: not a 0xA0 at an end, which may be a blank.
+pub(crate) fn guessed(name: &[u8]) -> &[u8] {
+    let from = name.iter().position(|&b| b != 0xA0).unwrap_or(name.len());
+    let to = name.iter().rposition(|&b| b != 0xA0).map_or(from, |p| p + 1);
+    &name[from..to]
+}
+
+/// The bytes of the `.hdr` file beside the record `record`.
+pub(crate) fn comment_file(record: &std::path::Path) -> Option<Vec<u8>> {
+    ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(record.with_extension(e)).ok())
+}
+
+/// `record` is a `.cff` with a `.cfg` of the same name beside it.
+fn cff_beside_cfg(record: &std::path::Path) -> bool {
+    record.extension().is_some_and(|e| e.eq_ignore_ascii_case("cff")) && ["cfg", "CFG", "Cfg"].iter().any(|e| record.with_extension(e).is_file())
+}
+
 /// The comment dialog in record mode: the `.hdr` text and its code page.
 #[derive(Debug, Clone)]
 pub struct HdrEdit {
@@ -212,7 +229,13 @@ pub fn codepage_items_for(read: Encoding, current: Encoding) -> Vec<(Encoding, &
 pub fn decode_name(bytes: &[u8], read: Encoding, cp: Encoding) -> String {
     let fit = |s: String| s.chars().map(comtrade::best_fit_1251).collect::<String>();
     if matches!(read, Encoding::Cp1251 | Encoding::Cp866) {
-        return fit(comtrade::decode_bytes(bytes, cp));
+        let name = fit(comtrade::decode_bytes(bytes, cp));
+        // In 1251 the byte 0xA0 at an end is a blank; in 866 it is «а» (#652).
+        let blank = |c: char| c == '\u{a0}' || c.is_ascii_whitespace();
+        if cp == Encoding::Cp1251 && (name.starts_with('\u{a0}') || name.ends_with('\u{a0}')) {
+            return name.trim_matches(blank).to_string();
+        }
+        return name;
     }
     let as_read = comtrade::decode_bytes(bytes, read);
     let ansi = || comtrade::recode(&fit(as_read.clone()), Encoding::Cp1251, Encoding::Cp1251);
@@ -329,13 +352,14 @@ impl Doc {
     }
 
     /// The raw bytes the code-page guess reads (station and recorder, then
-    /// every channel name appended).
+    /// every channel name appended), each without a byte 0xA0 at its ends: it
+    /// may be a blank ([`guessed`]).
     fn name_bytes(&self) -> Vec<u8> {
         let names = [self.osc.station.as_str(), self.osc.device.as_str()]
             .into_iter()
             .chain(self.osc.analog.iter().map(|c| c.id.as_str()))
             .chain(self.osc.digital.iter().map(|c| c.id.as_str()));
-        names.flat_map(|n| comtrade::encode_text(n, self.codepage)).collect()
+        names.flat_map(|n| guessed(&comtrade::encode_text(n, self.codepage)).to_vec()).collect()
     }
 
     /// After a file is read: the names are decoded with the program encoding
@@ -355,13 +379,15 @@ impl Doc {
         self.read_enc = enc;
         if matches!(enc, Encoding::Cp1251 | Encoding::Cp866) {
             let cp = comtrade::detect_codepage(&self.name_bytes());
-            self.set_codepage(cp);
+            // The bytes as read, kept from before anything is worked out of them.
+            let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id));
+            self.name_raw = names.map(|n| crate::app::RawName { bytes: comtrade::encode_text(n, enc), seen: n.clone(), alias: false }).collect();
+            self.show_names_in(cp);
         }
         let raw: Option<Vec<u8>> = match &self.cff.hdr {
             Some(t) => Some(comtrade::encode_text(t, enc)),
-            None => self.path.as_ref().and_then(|p| {
-                ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(p.with_extension(e)).ok())
-            }),
+            // A `.hdr` beside a `.cfg` of the same name is that record's, not a `.cff`'s (#541).
+            None => self.path.as_deref().filter(|p| !cff_beside_cfg(p)).and_then(comment_file),
         };
         if let Some(b) = raw {
             let guess = if matches!(program, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&b) } else { program };
@@ -389,11 +415,16 @@ impl Doc {
     /// names it after (formulas, quick-analysis picks, levels and areas,
     /// pairs); the names changed are returned (old, new).
     pub fn set_codepage(&mut self, cp: Encoding) -> Vec<(String, String)> {
-        use crate::app::ChanKey;
-        let from = self.codepage;
-        if from == cp {
+        if self.codepage == cp {
             return Vec::new();
         }
+        self.show_names_in(cp)
+    }
+
+    /// Works the names out of their bytes in the page `cp`; also at the open, when that is the page they were read in.
+    fn show_names_in(&mut self, cp: Encoding) -> Vec<(String, String)> {
+        use crate::app::ChanKey;
+        let from = self.codepage;
         let read = self.read_enc;
         let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
         // Every channel's name before (the formulas' resolver order: analog,
@@ -610,7 +641,11 @@ impl Doc {
 
     /// A `.hdr` file's bytes with the comment `t`; `None` when it is empty.
     pub fn comment_bytes(&self, t: String) -> Option<Vec<u8>> {
-        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
+        // An empty text, or one of few letters, may have been guessed as 866, which has no «і»: a text typed since goes
+        // in 1251 when that loses less.
+        let lost = |cp| crate::setfile::lost_in(&t, cp);
+        let cp = if self.hdr_cp == Encoding::Cp866 && lost(Encoding::Cp1251) < lost(Encoding::Cp866) { Encoding::Cp1251 } else { self.hdr_cp };
+        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), cp))
     }
 
     /// Recompute every derived series after a coefficient, primary/secondary
@@ -656,7 +691,7 @@ impl Doc {
         fvb_core::freqcorr::of(&self.osc).filter(|_| fvb_core::freqcorr::selected_extra(&self.osc) != Some(j)).map(|c| c.at_rate(self.computed.get(j).map_or(0.0, |c| c.own_rate)))
     }
 
-    /// Formula channel `j`'s window: its own rate ÷ 50 when it has one.
+    /// Formula channel `j`'s window: a period at its own rate when it has one.
     pub fn computed_period(&self, j: usize) -> usize {
         self.osc.period_of(self.computed.get(j).map_or(0.0, |c| c.own_rate)).max(2)
     }
@@ -1059,7 +1094,7 @@ impl App {
         d.osc.set_rate_r(rate);
         if fvb_core::signal::samples_per_period(rate, d.osc.line_freq) == Some(0) {
             // The exception's text with an empty detail: no file name.
-            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr).unwrap_or_default());
+            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr_with));
             return Err(false);
         }
         let failed = d.recompute_with_batch();

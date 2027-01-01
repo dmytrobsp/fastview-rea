@@ -97,9 +97,8 @@ fn views() -> Vec<View> {
         View { mode: ValueMode::FirstHarmonic, ..PLAIN },
     ];
     let mut all = one.to_vec();
-    // Not the DC part off ADC counts by a ratio (#580): a file channel takes the ratio times the counts' mean off (`flag_series`),
-    // a pasted lane the mean.
     all.push(View { invert: true, adc: true, primary: true, ..PLAIN });
+    all.push(View { no_dc: true, adc: true, primary: true, ..PLAIN });
     all.push(View { invert: true, no_dc: true, adc: true, ..PLAIN });
     all.push(View { invert: true, no_dc: true, primary: true, mode: ValueMode::Rms, ..PLAIN });
     all
@@ -132,6 +131,57 @@ fn same(was: &[f64], now: &[f64], what: &str) {
     let size = was.iter().fold(1.0f64, |m, v| m.max(v.abs()));
     for (k, (a, b)) in was.iter().zip(now).enumerate() {
         assert!((a - b).abs() <= 1e-9 * size, "{what}: sample {k}: {a} was, {b} is");
+    }
+}
+
+/// #580: in ADC counts without the DC part a channel stands round zero whatever its ratio and its offset `b`, its own lane as
+/// the pasted one: the curve, its readouts and range, a formula over it; limits set on the values stay where they were on
+/// the curve.
+#[test]
+fn without_dc_in_adc_counts_a_channel_stands_round_zero() {
+    for (ratio, b) in [((100.0, 1.0), 0.5), ((100.0, 1.0), 0.0), ((1.0, 100.0), -7.25), ((1.0, 1.0), 0.5)] {
+        for is_primary in [false, true] {
+            for primary in [false, true] {
+                for mode in [ValueMode::Instant, ValueMode::Rms, ValueMode::FirstHarmonic] {
+                    let what = format!("{ratio:?}, b {b}, stored in primary values {is_primary}, shown {primary}, {mode:?}");
+                    let mut osc = record(1000, 20 * N, 0.0);
+                    let a = &mut osc.analog[0];
+                    // (The counts are the file's, whatever the offset.)
+                    let counts: Vec<f64> = a.samples.iter().map(|v| a.adc_code(*v)).collect();
+                    (a.primary, a.secondary, a.is_primary, a.b) = (ratio.0, ratio.1, is_primary, b);
+                    a.samples = counts.iter().map(|x| a.value(*x)).collect();
+                    let view = View { no_dc: true, adc: true, primary, mode, ..PLAIN };
+                    let mut app = pasted(osc.clone(), osc, &view);
+                    app.append_computed(&[("F".into(), "Ux*1".into())]).unwrap();
+                    let d = app.active_doc().unwrap();
+                    let centred: Vec<f64> = counts.iter().map(|x| x - 500.0).collect();
+                    same(&centred, d.shown_samples(0), &format!("{what}: the counts"));
+                    let pasted = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
+                    same(&shown(d, ChanKey::Computed(pasted)), &shown(d, ChanKey::Analog(0)), &format!("{what}: the pasted lane"));
+                    same(&centred, &d.computed.iter().find(|c| c.name == "F").unwrap().samples, &format!("{what}: a formula"));
+                    let (.., max, min, rms, a1, _) = crate::lanes::lane_stats(d, &ChanKey::Analog(0), 200);
+                    let half = std::f64::consts::FRAC_1_SQRT_2 * 3000.0;
+                    assert!((rms - half).abs() < 0.5 && (a1 - half).abs() < 0.5, "{what}: RMS {rms}, H1 {a1}");
+                    let (lo, hi) = crate::lanes::chan_range(d, 0);
+                    if mode == ValueMode::Instant {
+                        assert!((max - 3000.0).abs() < 1e-6 && (min + 3000.0).abs() < 1e-6, "{what}: {min} to {max}");
+                        assert!((lo + hi).abs() < 1e-6 * hi, "{what}: the lane from {lo} to {hi}");
+                    }
+                    // Limits: set on the values, then the counts.
+                    let d = app.active_doc_mut().unwrap();
+                    d.chans[0].adc_counts = false;
+                    d.recompute_signals();
+                    let k = crate::app::display_k(&d.osc.analog[0], primary) * d.osc.analog[0].step();
+                    let size = |x: f64| if mode == ValueMode::Instant { x } else { x.abs() };
+                    let set = (size(-1000.0).min(0.0) * k, 2000.0 * k);
+                    assert!(d.set_shown_window(ChanKey::Analog(0), set.0, set.1), "{what}");
+                    d.chans[0].adc_counts = true;
+                    d.recompute_signals();
+                    let now = d.shown_window(ChanKey::Analog(0)).unwrap();
+                    assert!((now.0 - set.0 / k).abs() < 1e-6 && (now.1 - 2000.0).abs() < 1e-6, "{what}: limits {now:?}");
+                }
+            }
+        }
     }
 }
 

@@ -99,15 +99,20 @@ fn a_right_click_opens_nothing() {
     }
 }
 
-/// The values at the bars as the page's painter prints them, channel by channel.
-fn page_values(app: &mut App) -> Vec<Vec<String>> {
+/// What the page's painter draws.
+fn page_shapes(app: &mut App) -> Vec<egui::epaint::ClippedShape> {
     let ctx = egui::Context::default();
     ctx.set_fonts(crate::app_fonts());
     let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, vec2(3000.0, 600.0))), ..Default::default() };
     let out = ctx.run(raw, |ctx| {
         egui::CentralPanel::default().show(ctx, |ui| app.frequency_page(ui, P));
     });
-    let texts: Vec<String> = out.shapes.iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
+    out.shapes
+}
+
+/// The values at the bars as the page's painter prints them, channel by channel.
+fn page_values(app: &mut App) -> Vec<Vec<String>> {
+    let texts: Vec<String> = page_shapes(app).iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect();
     let r = app.freq_reading(P).unwrap();
     // The names and the frequencies come first.
     let n = r.k_max + 1;
@@ -168,7 +173,9 @@ fn the_windows_numbers_are_the_pages() {
                     assert_eq!(chart.2, (0..=harmonics).map(hz_of).collect::<Vec<_>>(), "{what}");
                 }
                 let by_name = |n: &str| charts.iter().find(|c| c.0.starts_with(n)).unwrap_or_else(|| panic!("{n}: {charts:?}")).1.clone();
-                assert_eq!(by_name("Empty"), vec!["0"; harmonics + 1], "{what}");
+                // A percentage of nothing is no number (#622).
+                let none = if values == FreqValues::Absolute { "0" } else { "—" };
+                assert_eq!(by_name("Empty"), vec![none; harmonics + 1], "{what}");
                 // The parts put in: bin `periods` is the fundamental, twice that the second harmonic.
                 let current = by_name("IA Л-1");
                 let second = (2 * periods <= harmonics).then(|| current[2 * periods].clone());
@@ -233,7 +240,140 @@ fn the_harmonics_of_the_chosen_channel() {
         let all = harmonic_numbers(3 * periods, periods);
         assert!(all.windows(2).all(|w| w[0] != w[1]), "{periods} periods: neighbours with one number: {:?}", &all[..8]);
     }
-    assert_eq!([0.04, 18.44, 999.94, 1000.4, 2.5e7, f64::NAN].map(percent_text), ["0.0 %", "18.4 %", "999.9 %", "1000 %", "2e7 %", "—"]);
+    assert_eq!([Some(0.04), Some(18.44), Some(999.94), Some(1000.4), Some(2.5e7), None].map(percent_text), ["0.0 %", "18.4 %", "999.9 %", "1000 %", "2e7 %", "—"]);
+}
+
+/// #622: where the norm is 0, exactly or but for the rounding of the others, a percentage has no meaning: no bar in the window
+/// and on the page, «—» for its value and in the table; the absolute values are drawn. A fundamental that is small but
+/// there is a norm.
+#[test]
+fn a_percentage_of_nothing_has_no_bar() {
+    let _g = crate::i18n::isolate();
+    let mut app = spectrum_app(&phasor_chans(1, 0), 50);
+    app.docs[0].chans[0].on_freq = false;
+    // An impedance that stands still, one that swings twice a period, one at 0, one with a fundamental of a millionth.
+    let wave = |level: f64, h: f64, size: f64| (0..1000).map(|k| level + size * (std::f64::consts::TAU * 0.05 * h * k as f64).sin()).collect::<Vec<f64>>();
+    let all = [("Stands", wave(12.3, 1.0, 0.0)), ("Twice", wave(0.0, 2.0, 7.0)), ("Nothing", vec![0.0; 1000]), ("Ripple", wave(12.3, 1.0, 12.3e-6))];
+    for (k, (name, samples)) in all.into_iter().enumerate() {
+        let mut c = crate::app::Computed::new(name.into(), "2".into(), samples, egui::Color32::from_rgb(200, 10, 20 + k as u8));
+        (c.unit, c.on_freq) = ("Ohm".into(), true);
+        app.docs[0].computed.push(c);
+    }
+    app.diag_cmd(P, DiagCmd::FreqHarmonics(4));
+    let mut r = rig(app, P, vec2(1500.0, 900.0), true);
+    let colors: Vec<egui::Color32> = r.app.docs[0].computed.iter().map(|c| c.color).collect();
+    // The bars of each channel: in its chart, and on the page (where they shade to white).
+    let in_charts = |r: &mut Rig| {
+        r.idle(1);
+        let diagram = r.app.geo.pane_canvas[0].1;
+        let tiles = Tiles::of(4, diagram, &Look::of(Arrangement::Window));
+        let bar = |k: usize, c: &egui::epaint::ClippedShape| matches!(&c.shape, egui::Shape::Rect(q) if q.fill == colors[k] && tiles.place(k, 0).unwrap().contains(q.rect.center()));
+        // (One of them is the swatch.)
+        (0..4).map(|k| r.shapes.iter().filter(|c| bar(k, c)).count() - 1).collect::<Vec<_>>()
+    };
+    let on_page = |r: &mut Rig| {
+        let shapes = page_shapes(&mut r.app);
+        colors.iter().map(|q| shapes.iter().filter(|c| matches!(&c.shape, egui::Shape::Mesh(m) if m.vertices.iter().any(|v| v.color == *q))).count()).collect::<Vec<_>>()
+    };
+    let none = vec!["—".to_string(); 5];
+    for values in [FreqValues::OfH1, FreqValues::OfRms, FreqValues::Absolute] {
+        r.app.diag_cmd(P, DiagCmd::FreqValues(values));
+        let (charts, page) = (chart_texts(&mut r), page_values(&mut r.app));
+        for (chart, page) in charts.iter().zip(&page) {
+            assert_eq!(&chart.1, page, "{values:?}: {}", chart.0);
+            let dashes = matches!((values, chart.0.as_str()), (FreqValues::OfH1, "Stands" | "Twice" | "Nothing") | (FreqValues::OfRms, "Nothing"));
+            assert_eq!(chart.1 == none, dashes, "{values:?}: {chart:?}");
+            assert!(dashes || !chart.1.contains(&none[0]), "{values:?}: {chart:?}");
+        }
+        // The one that stands still has its mean, the next its second harmonic: the other bins are too low to see. On the
+        // page every bin that is not exactly 0 has at least its foot.
+        let bars = match values {
+            FreqValues::OfH1 => [0, 0, 0, 1],
+            FreqValues::OfRms | FreqValues::Absolute => [1, 1, 0, 1],
+        };
+        assert_eq!(in_charts(&mut r), bars, "{values:?}: the window");
+        assert_eq!(on_page(&mut r).iter().map(|n| usize::from(*n > 0)).collect::<Vec<_>>(), bars, "{values:?}: the page");
+    }
+    // The table names the norm chosen last, whatever the bars show.
+    for (last, k, want) in [(FreqValues::OfH1, 0, "—"), (FreqValues::OfH1, 1, "—"), (FreqValues::OfH1, 2, "—"), (FreqValues::OfRms, 0, "0.0 %"), (FreqValues::OfRms, 2, "—")] {
+        for shown in [last, FreqValues::Absolute] {
+            r.app.diag_cmd(P, DiagCmd::FreqValues(last));
+            r.app.diag_cmd(P, DiagCmd::FreqValues(shown));
+            let reading = r.app.freq_reading(P).unwrap();
+            let t = harmonics_table(&reading, &reading.chans[k]);
+            assert_eq!(t.rows[1].cells[1], want, "{last:?}, {shown:?}, channel {k}");
+        }
+    }
+    r.app.diag_cmd(P, DiagCmd::FreqValues(FreqValues::OfH1));
+    let reading = r.app.freq_reading(P).unwrap();
+    let ripple = harmonics_table(&reading, &reading.chans[3]);
+    assert_eq!(ripple.rows[1].cells[1], "100.0 %");
+}
+
+/// The harmonics table's percents of channel `k`.
+fn percents(app: &App, k: usize) -> Vec<String> {
+    let r = app.freq_reading(P).unwrap();
+    harmonics_table(&r, &r.chans[k]).rows.into_iter().map(|r| r.cells[1].clone()).collect()
+}
+
+/// #656, #657: with a measured frequency between whole samples a constant has no fundamental, so no percentage of it, and its
+/// mean is all of its RMS, in the window, its table and on the page; a wave's mean stands beside its fundamental as it is.
+#[test]
+fn a_constant_under_the_correction_is_its_mean() {
+    let _g = crate::i18n::isolate();
+    for hz in [49.7, 50.0, 52.3] {
+        for periods in [1usize, 2] {
+            let mut app = spectrum_app(&phasor_chans(3, 0), 50);
+            let d = &mut app.docs[0];
+            let n = d.osc.sample_count();
+            d.osc.analog[0].samples = vec![12.3; n];
+            d.osc.analog[1].samples = (0..n).map(|k| 5.0 + 10.0 * std::f64::consts::SQRT_2 * (std::f64::consts::TAU * hz * k as f64 / 1000.0).sin()).collect();
+            d.osc.analog[2].phase = "system".into();
+            d.osc.analog[2].samples = vec![hz; n];
+            d.osc.freq_sel = 1;
+            d.chans[2].on_freq = false;
+            d.recompute(false);
+            assert!(fvb_core::freqcorr::of(&app.docs[0].osc).is_some());
+            app.diag_cmd(P, DiagCmd::FreqPeriods(periods));
+            app.diag_cmd(P, DiagCmd::FreqHarmonics(4));
+            let mut r = rig(app, P, vec2(1500.0, 900.0), true);
+            for (values, constant, mean) in [(FreqValues::OfH1, ["—"; 5], "50.0"), (FreqValues::OfRms, ["100", "0", "0", "0", "0"], "44.7"), (FreqValues::Absolute, ["12.3", "0", "0", "0", "0"], "5.0")] {
+                r.app.diag_cmd(P, DiagCmd::FreqValues(values));
+                let what = format!("{hz} Hz, {periods} periods, {values:?}");
+                let (mut charts, mut page) = (chart_texts(&mut r), page_values(&mut r.app));
+                // (The mean by an RMS that is one in the last place from it reads 100.0.)
+                for t in [&mut charts[0].1[0], &mut page[0][0]] {
+                    *t = t.replace("100.0", "100");
+                }
+                assert_eq!((&charts[0].1[..], &page[0][..]), (&constant.map(String::from)[..], &constant.map(String::from)[..]), "{what}");
+                assert_eq!((charts[1].1[0].as_str(), page[1][0].as_str()), (mean, mean), "{what}");
+                let table = percents(&r.app, 0);
+                match values {
+                    FreqValues::OfH1 => assert_eq!(table, ["—"; 5], "{what}"),
+                    _ => assert_eq!(table, ["100.0 %", "0.0 %", "0.0 %", "0.0 %", "0.0 %"], "{what}"),
+                }
+            }
+        }
+    }
+}
+
+/// A channel of no numbers (0 / 0) reads «—» in every kind of values, in the window, its table and on the page.
+#[test]
+fn a_channel_of_no_numbers_has_no_values() {
+    let _g = crate::i18n::isolate();
+    let mut app = spectrum_app(&phasor_chans(1, 0), 50);
+    app.docs[0].chans[0].on_freq = false;
+    app.append_computed(&[("None".into(), "0/0".into())]).unwrap();
+    let c = &mut app.docs[0].computed[0];
+    assert!(c.samples.iter().all(|v| v.is_nan()));
+    c.on_freq = true;
+    app.diag_cmd(P, DiagCmd::FreqHarmonics(4));
+    let mut r = rig(app, P, vec2(1500.0, 900.0), true);
+    for values in [FreqValues::OfH1, FreqValues::OfRms, FreqValues::Absolute] {
+        r.app.diag_cmd(P, DiagCmd::FreqValues(values));
+        assert_eq!((&chart_texts(&mut r)[0].1[..], &page_values(&mut r.app)[0][..]), (&["—"; 5].map(String::from)[..], &["—"; 5].map(String::from)[..]), "{values:?}");
+        assert_eq!(percents(&r.app, 0), ["—"; 5], "{values:?}");
+    }
 }
 
 /// The numbers of the harmonics are never cut for the columns beside them, with fractions and a slider too.

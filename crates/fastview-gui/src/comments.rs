@@ -351,7 +351,8 @@ impl App {
             Some(true) => {
                 if let Some(d) = self.active_doc_mut() {
                     if let Some(c) = d.comments.get_mut(ed.idx) {
-                        c.text = ed.text;
+                        // No CR, as the record comment's dialog: a deleted line break takes the LF alone (#546).
+                        c.text = ed.text.replace('\r', "");
                         d.set.modified = true;
                     }
                 }
@@ -366,6 +367,26 @@ impl App {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// #546: the text read from a settings file has CR LF; with the line break deleted in the dialog, which takes the LF
+    /// alone, no CR is left behind.
+    #[test]
+    fn a_review_elements_text_keeps_no_cr_of_a_deleted_line_break() {
+        let osc = fvb_core::comtrade::parse(include_str!("../../../assets/demo/demo_fault.uk.cfg"), include_bytes!("../../../assets/demo/demo_fault.uk.dat")).unwrap();
+        let mut app = App::new();
+        app.persist = false;
+        app.add_doc(crate::app::Doc::new(osc, "d".into()));
+        app.docs[0].comments.push(Comment::new(CommentKind::Moment { pos: 1 }));
+        app.slots.comment_edit = Some(CommentEdit { idx: 0, text: "one\rtwo\r\nthree".into() });
+        let ctx = egui::Context::default();
+        // Tab leaves the edit for OK, the default button.
+        for key in [None, None, Some(egui::Key::Tab), None, Some(egui::Key::Enter), None, None] {
+            let raw = key.map_or_else(egui::RawInput::default, crate::testkit::key_input);
+            let _ = ctx.run(raw, |ctx| app.comment_window(ctx));
+        }
+        assert!(app.slots.comment_edit.is_none(), "OK closed the dialog");
+        assert_eq!(app.docs[0].comments[0].text, "onetwo\nthree");
+    }
 
     fn geo_test<'a>(x_of: &'a dyn Fn(f64) -> f32, lane: &'a dyn Fn(ChanKey) -> Option<(f32, f32)>, vy: &'a dyn Fn(ChanKey, f64) -> Option<crate::oscgeom::LevelY>) -> Geo<'a> {
         fn us(k: usize) -> i64 {
