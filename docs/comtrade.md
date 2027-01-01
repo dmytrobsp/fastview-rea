@@ -209,12 +209,15 @@ standard, the data format and the kind of file chosen in its window ([below](#an
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
   where the step would pass 6 % of the smallest level, but 1.2 times the lasting one at least; a level that would make the
   step coarser than 10 % of the smallest one and 0.04 Ohm is given up. The magnitude of the complex value counts, for the
-  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0. Nothing is cut
+  curve and for both parts. What is beyond the limit is a missing sample, at 1991 the limit itself, never 0, in both parts
+  whatever the angle is, for one of them alone could pass for a load. Nothing is cut
   where the whole range has a step under 1 % of the smallest level, nor in a BINARY32 or a FLOAT32 file.
 - Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
 - A vector channel, one with a magnitude and an angle of its own (an impedance, a power), has no angle in a COMTRADE
   file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
-  the user chooses.
+  the user chooses. The window asks about channels whose angle is used: impedances, powers, other products and quotients
+  of channels, by way of another computed channel too, and what is on a vector or a circle diagram; also about one whose
+  formula is gone. A plain sum like `Ua+1` is one channel with its formula in the `.set` (#602).
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
   A new record says its comment itself, an empty one too ([below](#a-records-comment-is-its-own)).
 
@@ -238,7 +241,8 @@ the comma for it in the first line (else the revision would be read as the devic
   quite the curve: how far it is from it, with the number of the farther samples and the farthest one, is kept beside it in the
   `.set`, and another formula is told by that. Where that is over 5 % the channel has no angle, and
   the window says it before.
-- **ADC counts** are the numbers of the file: a channel with a scale made for it has others.
+- **ADC counts** are the numbers of the file: a channel with a scale made for it has others. A formula that was worked out over
+  counts keeps its angle: the `.set` has the scale they were counted on (`CountStep`, `CountOffset`, #664).
 - **The header.** To 1991: no revision in the first line, dates as month/day/year with two digits of the year (four for a
   year that is not one of 1970 to 2069), no ratios, no `timemult`. To 2013: the time codes are `x,x` (not known), the time quality is `F` (not
   reliable) and the leap second `3` (not known to the source), for an older record says nothing of its clock; both zones unknown

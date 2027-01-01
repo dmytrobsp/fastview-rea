@@ -106,6 +106,7 @@ impl NewRecord {
                 }
             }
         }
+        complex::note_scales(&mut self.tree, &self.set_keys, &d.osc.analog);
         if converted.is_some() && d.osc.file_type().rev < 1999 {
             complex::note_primary(&mut self.tree, &self.set_keys, &d.osc.analog);
         }
@@ -387,7 +388,7 @@ impl Doc {
     }
 
     /// The impedances that a file of the record's type cuts or lets stand for samples without a value
-    /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`], `converted`: the type the record has been of
+    /// ([`comtrade::ohm_curve`]), by name. `complex`: [`Doc::complex_formulas`] (those in ohms are all asked about), `converted`: the type the record has been of
     /// when that was another one.
     pub(super) fn ohm_limits(&self, complex: &[usize], how: ComplexAs, converted: Option<FileType>) -> Vec<(String, OhmLimit)> {
         let limit = |j: usize| if how == ComplexAs::Two && complex.contains(&j) { self.kept_parts(j).1 } else { self.kept_curve(j, complex.contains(&j)).1 };
@@ -404,15 +405,23 @@ impl Doc {
                     self.put_into_type(&mut osc, i, 0, from)
                 }
                 // One that has been pasted.
-                None => {
-                    let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
-                    let anew = self.chans[i].foreign && (is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c));
-                    anew.then(|| comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.period_of(i), None).1).flatten()
-                }
+                None => self.chans[i].foreign.then(|| self.foreign_limit(c)).flatten(),
             };
             Some((c.id.clone(), limit?))
         });
         computed.chain(orphans).chain(own).collect()
+    }
+
+    /// The limit that the record's file gives the impedance `c` of another record.
+    fn foreign_limit(&self, c: &AnalogChannel) -> Option<OhmLimit> {
+        let values: Vec<f64> = c.samples.iter().enumerate().map(|(k, v)| if c.is_missing(k) { f64::NAN } else { *v }).collect();
+        let anew = is_cut(c, &comtrade::as_written(&self.osc, c)) || is_coarse(&self.osc, c);
+        anew.then(|| comtrade::ohm_curve(&self.osc, &values, None, 1.0, self.osc.period_of(c.own_rate), None).1).flatten()
+    }
+
+    /// Whether the pasted channel `c` is an impedance that the record's file gives up values of.
+    pub(super) fn gives_up(&self, c: &AnalogChannel) -> bool {
+        is_ohm(c.file_unit()) && self.foreign_limit(c).is_some_and(|l| l.cut)
     }
 
     /// What the window of Save As says of the impedances `all` ([`Doc::ohm_limits`]), a line each: the limit and the channels
@@ -486,6 +495,7 @@ impl Doc {
         // Each channel made: its formula channel and its name; one with a complex value of its own.
         let mut names = Vec::new();
         let of_own = self.complex_formulas();
+        let parted = if as_complex == ComplexAs::Two { self.angle_used(&of_own) } else { Vec::new() };
         let without = self.formula_lost(&of_own);
         let mut place = |name: &str| {
             let all: Vec<String> = taken.iter().chain(&digital_ids).chain(&in_file).chain(&digital_files).cloned().collect();
@@ -501,7 +511,7 @@ impl Doc {
                 (v.visible, v.invert, v.stats) = (c.visible, c.invert, c.stats);
                 (v.height, v.order, v.name_color, v.name_style) = (c.height, c.order, c.name_color, c.name_style);
             };
-            if as_complex == ComplexAs::Two && of_own.contains(&j) {
+            if parted.contains(&j) {
                 let kept = self.kept_parts(j);
                 let z = kept.0.as_slice();
                 let mut two = [None, None];
@@ -993,6 +1003,14 @@ impl Doc {
 }
 
 impl App {
+    /// Notes in document `di` which of its channels the vector and the circle diagrams show that are not the record's own.
+    pub(super) fn note_vectors(&mut self, di: usize) {
+        let serial = self.docs[di].serial;
+        let others = self.insts.iter().filter(|(p, _)| matches!(p.kind, Pane::Vector | Pane::Circle));
+        let names = others.filter_map(|(_, i)| i.chans.get(&serial)).flat_map(|c| c.on.iter().filter(|(_, on)| **on).map(|(n, _)| n.clone())).collect();
+        self.docs[di].vectors_elsewhere = names;
+    }
+
     /// The sections of the diagrams that say nothing about document `di`: a diagram that is not open (its pane is nowhere:
     /// not behind another tab either, nor hidden at the edge), or that no channel and no pair of it is on.
     pub(super) fn idle_charts(&self, di: usize) -> Vec<&'static str> {

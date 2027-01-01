@@ -710,7 +710,7 @@ fn another_formula_is_refused_beside_a_short_fault() {
 
 /// Writes the settings `t` beside `path` with the formulas of its groups as `formula` has them, over other channels of the file
 /// (`names`, the old and the new one); how much is changed.
-fn rewrite(path: &Path, t: &fvb_core::recset::SetTree, formula: &dyn Fn(&str) -> String, names: &[(&str, &str)]) -> usize {
+pub(super) fn rewrite(path: &Path, t: &fvb_core::recset::SetTree, formula: &dyn Fn(&str) -> String, names: &[(&str, &str)]) -> usize {
     let mut t = t.clone();
     let mut changed = 0;
     let groups = t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap();

@@ -125,6 +125,13 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
     ch.samples.iter().enumerate().map(one).collect()
 }
 
+/// The value that a file of `osc` has for 0 in the channel `ch` when no number of its scale says it: that of the nearest one, which
+/// may be the type's first or last. NaN where one does.
+pub fn beyond_zero(osc: &Oscillogram, ch: &AnalogChannel) -> f64 {
+    let y = ch.value(coded(ch, 0.0, written_format(osc), Rules::of(osc.rev_year).missing));
+    if y == 0.0 { f64::NAN } else { y }
+}
+
 /// How a file of `osc` with the data's `kind` says its times: whether the rate sections do, and the multiplier its stamps are
 /// divided by (see [`write_rows`]).
 pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {

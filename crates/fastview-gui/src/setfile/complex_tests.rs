@@ -194,6 +194,8 @@ fn two_channels_have_the_parts() {
         {
             let d = &mut app.docs[0];
             (d.computed[1].on_circle, d.computed[1].invert) = (true, true);
+            // (Its angle is asked about only when it is used, #602.)
+            d.computed[4].on_vector = true;
             d.make_group(&[ChanKey::Computed(1), ChanKey::Analog(1)]);
             let level = |k| Comment::new(CommentKind::Level { chan: k, value: 3.0, from: 5, to: 9 });
             d.comments = vec![level(ChanKey::Computed(1)), level(ChanKey::Computed(0)), Comment::new(CommentKind::Area { chan_from: ChanKey::Computed(1), chan_to: ChanKey::Computed(1), from: 1, to: 9 })];
@@ -402,7 +404,7 @@ fn channels_without_a_formula_are_saved() {
         app.append_computed(&[("Zf".into(), "Mod:(K/Ia)[kOhm]".into()), ("Zz".into(), "Mod:(Zk/2)[Ohm]".into())]).unwrap();
         app.docs[0].computed[1].on_circle = true;
         assert!(app.docs[0].computed[0].kept && app.docs[0].computed[1].kept);
-        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas(), &app.docs[0].complex_formulas()), ["Zk, Zf, Zz", "Zk, Zz"].map(String::from));
         let raw: Vec<_> = app.docs[0].computed.iter().map(|c| c.raw.clone()).collect();
         let (zk, zf) = (app.docs[0].computed[1].raw_phasors.clone().unwrap(), app.docs[0].computed[2].raw_phasors.clone().unwrap());
         let to = saved(&mut app, dir.path(), complex);
@@ -450,7 +452,7 @@ fn an_angle_whose_source_was_deleted() {
         assert!(app.docs[0].orphans().is_empty());
         app.delete_channels(0, &[ChanKey::Analog(0)], false);
         same(&phasors(&app.docs[0], "Z"), &z, 1.0, "still in the tab");
-        assert_eq!(app.docs[0].complex_names(&app.docs[0].complex_formulas()), ["Z", "Z"].map(String::from));
+        assert_eq!(app.docs[0].complex_names(&[], &app.docs[0].complex_formulas()), ["Z", "Z"].map(String::from));
         let next = dir.path().join("next.cfg");
         app.save_doc_as(0, &next, complex).unwrap();
         for (app, tab) in [(&app, true), (&again(&next), false)] {

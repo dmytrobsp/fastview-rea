@@ -1040,6 +1040,9 @@ pub struct Doc {
     pub dif_pairs: Vec<crate::diagram::ChanPair>,
     /// (R, X) channel pairs of the circle diagram (its pair dialog).
     pub rx_pairs: Vec<crate::diagram::ChanPair>,
+    /// The channels that other diagrams than the record's own show as vectors, by name: for a Save As, which notes them
+    /// ([`App::note_vectors`]).
+    pub vectors_elsewhere: Vec<String>,
     /// The added time axes (`crate::timeaxis`), and the id the next one gets.
     pub axes: Vec<crate::timeaxis::TimeAxis>,
     pub next_axis: u32,
@@ -1263,6 +1266,7 @@ impl Doc {
             cff: Default::default(),
             dif_pairs: Vec::new(),
             rx_pairs: Vec::new(),
+            vectors_elsewhere: Vec::new(),
             axes: Vec::new(),
             next_axis: 1,
             visor_last: Default::default(),
@@ -2178,6 +2182,8 @@ impl DocSnapshot {
             next_group: _, next_axis: _,
             // Kept by the samples they were read from.
             sorts: _,
+            // Noted anew by the next save.
+            vectors_elsewhere: _,
             merge_offset,
             // What the open or the last save left on the disk, which an undo does not change.
             hdr_saved: _, before_paste: _,
@@ -5345,7 +5351,7 @@ mod tests {
         let mut app = App::new();
         assert!(crate::i18n::set_language("en"));
         app.load_comtrade_path(&osc);
-        for _ in 0..500 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.dlg.alert().is_some() {
                 break;
@@ -5995,7 +6001,7 @@ mod undo_gap_tests {
 
     fn open(app: &mut App, path: &Path) {
         app.load_comtrade_path(path);
-        for _ in 0..1000 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;

@@ -1611,6 +1611,7 @@ impl App {
         if di >= self.docs.len() {
             return Err(crate::i18n::tr("status-no-record-save"));
         }
+        self.note_vectors(di);
         if self.docs[di].pending.is_empty() {
             return self.save_new_record(di, target, how, false);
         }
@@ -2597,6 +2598,8 @@ mod times_1991_tests;
 #[cfg(test)]
 mod values_tests;
 #[cfg(test)]
+mod vectors_tests;
+#[cfg(test)]
 mod view_state_tests;
 
 #[cfg(test)]
@@ -3171,7 +3174,7 @@ mod tests {
 
     fn open(app: &mut App, path: &Path) -> usize {
         app.load_comtrade_path(path);
-        for _ in 0..1000 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;

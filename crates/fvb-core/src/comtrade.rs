@@ -26,7 +26,7 @@ pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encod
 pub use made::{field, made_channel};
 pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
-pub use write::{as_written, fmt_exact, write};
+pub use write::{as_written, beyond_zero, fmt_exact, write};
 use cfg::{parse_cfg, trim_names, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};

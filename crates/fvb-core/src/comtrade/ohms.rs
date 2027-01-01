@@ -107,8 +107,8 @@ fn unsaid(osc: &Oscillogram, none: impl Iterator<Item = bool>) -> Vec<usize> {
 
 /// The curve `values` of an impedance as a file of `osc`'s type and revision has it, and the limit ([`ohm_limit`]) if
 /// something is cut. The values are `k` times larger in ohms; `z` is its complex value, if it has one of its own. Beyond the
-/// limit there is no data: no number, or the limit where the revision has no missing samples. There the limit stands for a
-/// sample without a value too.
+/// limit there is no data: no number, or the limit where the revision has no missing samples, whatever part of the magnitude the
+/// value is. There the limit stands for a sample without a value too.
 ///
 /// `was`: the limit it has from a file before, where it has no values already.
 pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: f64, period: usize, was: Option<f64>) -> (Vec<f64>, Option<OhmLimit>) {
@@ -127,8 +127,12 @@ pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: 
         // (A value at the limit it has from before may be a step or a bit over it.)
         let over = if was.is_some() { l * (1.0 + 1e-6) } else { l };
         for (i, v) in out.iter_mut().enumerate().filter(|(_, v)| v.is_finite()) {
-            if marks && ((*v * k).abs() > over || levels.get(i).is_some_and(|z| *z > over)) {
+            let beyond = levels.get(i).is_some_and(|z| *z > over);
+            if marks && ((*v * k).abs() > over || beyond) {
                 *v = f64::NAN;
+            } else if beyond {
+                // (Of a pair the other part may be all of it.)
+                *v = (l / k).copysign(*v);
             } else if !marks {
                 *v = v.clamp(-l / k, l / k);
             }
@@ -139,7 +143,8 @@ pub fn ohm_curve(osc: &Oscillogram, values: &[f64], z: Option<&[Complex64]>, k: 
 }
 
 /// [`ohm_curve`] of an impedance written as its two parts: at a sample beyond the limit neither has data, or without missing
-/// samples the two are those of the limit at its angle; for a sample without a value both are at the limit.
+/// samples both are at the limit, with their signs: at its angle one of them could pass for a load (#634). For a sample
+/// without a value both are at the limit too.
 pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
     let mut out = z.to_vec();
     let levels: Vec<f64> = z.iter().map(|z| (z * k).norm()).collect();
@@ -153,8 +158,8 @@ pub fn ohm_parts(osc: &Oscillogram, z: &[Complex64], k: f64, period: usize) -> (
         limit = Some(l);
     }
     if let Some(OhmLimit { ohms: l, .. }) = limit {
-        for (z, level) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
-            *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { *z * (l / level) };
+        for (z, _) in out.iter_mut().zip(&levels).filter(|(_, level)| **level > l && level.is_finite()) {
+            *z = if marks { Complex64::new(f64::NAN, f64::NAN) } else { Complex64::new((l / k).copysign(z.re), (l / k).copysign(z.im)) };
         }
         none.into_iter().for_each(|i| out[i] = Complex64::new(l / k, l / k));
     }

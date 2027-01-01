@@ -67,7 +67,8 @@ pub(super) const ROOM: f64 = 0.9;
 
 /// The scale and the offset for values from `lo` to `hi` in a data file of `kind`.
 fn scale(lo: f64, hi: f64, kind: DataFormat) -> (f64, f64) {
-    if lo == hi {
+    // (One value but for the rounding of what it was worked out from: steps of that would be less than the numbers can tell.)
+    if lo == hi || hi - lo <= 1e-12 * lo.abs().max(hi.abs()) {
         return (1.0, lo);
     }
     let most = match kind {

@@ -144,7 +144,8 @@ rate raises the record's; undo starts anew after a Save As that made channels.
 
 Every «Зберегти як…» opens one window before the system's file dialog: «Стандарт» (1991, 1999, 2013), «Формат даних» (ASCII, BINARY,
 BINARY32, FLOAT32), «Файли» (.cfg + .dat or one .cff), «Векторні канали» (one channel or two; only when there are channels with a
-magnitude and an angle), and notes on what the present choice cannot keep. It takes the place of the question about one or two
+magnitude and an angle whose angle is used: an impedance, a power, another product or quotient of channels, one on a vector or a
+circle diagram; a plain sum like `Ua+1` is saved as one channel without a question, #602), and notes on what the present choice cannot keep. It takes the place of the question about one or two
 channels. What does not exist in a standard is off with a tip, and so is a type whose file could not say the times of the samples;
 another standard moves such a choice to BINARY and .cfg + .dat. It starts with the record's own type; when impedances do not fit
 into that, with 2013 and FLOAT32, and says why. A new name is proposed for a file of another type.
