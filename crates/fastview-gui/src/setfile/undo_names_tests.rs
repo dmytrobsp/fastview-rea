@@ -167,9 +167,7 @@ fn a_pasted_lane_is_hidden_and_comes_back() {
 fn the_hide_buttons_know_what_they_hid_over_an_undo() {
     for kind in [HideKind::Analog, HideKind::Unchanged] {
         let (mut app, _dir) = opened();
-        for s in &mut app.docs[0].osc.analog[0].samples {
-            *s = 1.0;
-        }
+        app.docs[0].osc.analog[0].samples.fill(1.0);
         app.recompute_doc(0);
         app.docs[0].set_lane_visible(Analog(2), false);
         let was = lanes(&app.docs[0]);
