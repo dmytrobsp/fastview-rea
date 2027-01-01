@@ -386,6 +386,17 @@ fn an_undo_reads_a_renamed_channels_own_name_again() {
     assert_eq!(named(&app).as_deref(), Some("‘ваг¬ 2"));
 }
 
+/// #609: an undo of a step from before a rename, which holds the colour of then, leaves the automatic one of the name of now.
+#[test]
+fn an_undo_leaves_the_automatic_colour_of_the_name_of_now() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(2), egui::Color32::from_rgb(200, 10, 20)));
+    rename(&mut app, ChanKey::Analog(2), "Ib 2");
+    app.undo();
+    assert_eq!(colour(&app, 2), (egui::Color32::from_rgb(0, 114, 41), false));
+}
+
 /// The bytes of the files `name`.cfg and .dat in `dir`.
 fn bytes_of(dir: &Path, name: &str) -> [Vec<u8>; 2] {
     ["cfg", "dat"].map(|e| std::fs::read(dir.join(name).with_extension(e)).unwrap())

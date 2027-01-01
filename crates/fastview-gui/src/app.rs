@@ -3996,6 +3996,8 @@ impl App {
         };
         let d = &mut self.docs[ai];
         d.follow_page_picks(picks);
+        // An automatic colour in the step is that of a name since changed (#609).
+        d.recolor();
         // A formula channel evaluated anew since may have got its limits back.
         d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }

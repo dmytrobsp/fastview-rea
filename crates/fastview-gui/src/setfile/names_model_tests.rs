@@ -56,6 +56,8 @@ enum Step {
     Record,
     /// The other side, and the definitions of this one: one made since is of neither and stays.
     Load(Model, BTreeSet<u32>),
+    /// A colour given: the channel, and what it had.
+    Colour(u32, Option<Color32>),
     /// The channels, and what went with them while they are not there.
     Gone(Vec<u32>, Option<Taken>),
 }
@@ -112,6 +114,10 @@ impl Model {
     fn step(&mut self, s: Step) -> Step {
         match s {
             Step::Record => Step::Record,
+            Step::Colour(id, was) => {
+                let now = self.by_id(id).map(|c| std::mem::replace(&mut c.given, was));
+                Step::Colour(id, now.flatten())
+            }
             Step::Load(mut side, of_here) => {
                 let has = |v: &[Def], id: u32| v.iter().any(|d| d.0 == id);
                 let came = side.defs.iter().map(|d| d.0).filter(|id| !has(&self.defs, *id)).collect();
@@ -338,6 +344,15 @@ fn chain(seed: u64, steps: usize) {
                 for s in undo.iter_mut().chain(&mut redo) {
                     let (old, page) = match s {
                         Step::Record => continue,
+                        Step::Colour(id, given) => {
+                            // (As below: one automatic by the place without the copies.)
+                            let analog = &was.chans[0];
+                            let Some(i) = analog.iter().position(|c| c.id == *id && c.copy_of.is_none()).filter(|_| analog.iter().any(|c| c.copy_of.is_some())) else { continue };
+                            let place = analog[..i].iter().filter(|c| c.copy_of.is_none()).count();
+                            let colour = |at| crate::app::channel_color(&analog[i].name(was.page), &app.docs[0].osc.analog[i].phase, at);
+                            *given = given.or(Some(colour(place)).filter(|shown| *shown != colour(i)));
+                            continue;
+                        }
                         Step::Load(r, _) => {
                             let page = r.page;
                             (r, page)
@@ -410,7 +425,9 @@ fn chain(seed: u64, steps: usize) {
             15 => {
                 if kind == 0 {
                     let red = Color32::from_rgb(200, count as u8, 20);
-                    app.docs[0].set_color_of(k, red);
+                    app.docs[0].lane_step(|d| d.set_color_of(k, red));
+                    undo.push(Step::Colour(c.id, c.given));
+                    redo.clear();
                     m.by_id(c.id).unwrap().given = Some(red);
                 } else {
                     app.docs[0].dig_mut(i).invert ^= true;
