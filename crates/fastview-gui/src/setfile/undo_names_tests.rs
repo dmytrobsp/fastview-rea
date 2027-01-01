@@ -595,7 +595,8 @@ fn the_selection_is_on_the_same_channels() {
     app.docs[0].store_settings(&mut t, false);
     std::fs::write(&set, t.to_file_bytes()).unwrap();
     paste(&mut app, "D2", "D1");
-    paste_more(&mut app, "Ub", "Ua");
+    app.merge_records();
+    paste(&mut app, "Ub", "Ua");
     app.merge_records();
     let over = |app: &mut App, want: &[&str]| {
         let steps = app.docs[0].undo.len();
@@ -625,17 +626,23 @@ fn the_selection_is_on_the_same_channels() {
     over(&mut app, &["D2", "New"]);
 }
 
-/// A second paste with the first lanes waiting, as the clipboard has another channel.
-fn paste_more(app: &mut App, from: &str, before: &str) {
-    if waiting(app) {
-        app.merge_records();
-        app.dlg.alerts.clear();
-    }
-    paste(app, from, before);
-}
-
-fn waiting(app: &App) -> bool {
-    !app.docs[0].pending.is_empty()
+/// What a settings load hides leaves the selection, at the load and at its redo.
+#[test]
+fn what_a_load_hides_is_not_selected() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    app.docs[0].set_lane_visible(Analog(3), false);
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    app.docs[0].set_lane_visible(Analog(3), true);
+    select(&mut app, &["Ia", "Ub"]);
+    app.load_settings_from(0, &set);
+    assert_eq!(selected(&app), ["Ub"]);
+    app.undo();
+    select(&mut app, &["Ia", "Ub"]);
+    app.redo();
+    assert_eq!(selected(&app), ["Ub"]);
 }
 
 // ---- the names in the file (#674, #675)

@@ -2617,6 +2617,8 @@ mod ui_tests {
         // Cell (row 0, visible) hides Ua.
         h.click(ch_cell(h.ch_origin(), Some(0), 1));
         assert!(!h.app.docs[0].chans[0].visible);
+        h.app.dispatch(Command::Undo);
+        assert!(h.app.docs[0].chans[0].visible && h.app.docs[0].undo.is_empty(), "one step, the flag's column none");
         // Name cell → in-place edit; a name Ub already has, Enter → [`MSG_NAME_TAKEN`].
         h.click(ch_cell(h.ch_origin(), Some(0), 0));
         assert!(h.app.dlg.channels.as_ref().unwrap().rename.is_some());
@@ -2680,6 +2682,10 @@ mod ui_tests {
         h.frame(vec![]);
         assert_eq!(h.app.docs[0].osc.analog[0].id, "Ua1");
         assert!(h.app.dlg.channels.is_some(), "Enter keeps the dialog");
+        for (cmd, name) in [(Command::Undo, "Ua"), (Command::Redo, "Ua1")] {
+            h.app.dispatch(cmd);
+            assert_eq!((h.app.docs[0].osc.analog[0].id.as_str(), h.app.docs[0].undo.len()), (name, usize::from(name == "Ua1")), "one step");
+        }
         h.click(ch_cell(h.ch_origin(), Some(0), 0));
         h.app.dlg.channels.as_mut().unwrap().rename.as_mut().unwrap().1 = "Ux".into();
         h.frame(vec![key(egui::Key::Escape)]);

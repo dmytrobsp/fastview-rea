@@ -1480,6 +1480,7 @@ impl Doc {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
         }
         d.settle_formula_limits(&[]);
+        d.deselect_hidden();
         d.set.print = d.settings_print();
         alerts
     }
