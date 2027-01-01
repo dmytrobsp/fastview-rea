@@ -1,6 +1,7 @@
 //! The faces of the program's flat buttons (design `2026-12-09-castor-layout` §4): the ribbon's, the diagram windows'
 //! toolbars'. The ribbon re-exports them.
 
+use crate::outline::Outline;
 use eframe::egui::{self, Color32};
 
 /// A button's face in each state (flat, design §4): at rest only the pale `border` outline; under the pointer the
@@ -8,7 +9,7 @@ use eframe::egui::{self, Color32};
 /// outline. `fade` is the disabled state's 40 %.
 pub(crate) fn button_face(painter: &egui::Painter, rect: egui::Rect, p: &crate::theme::Palette, state: FaceState, fade: bool) {
     let (fill, outline) = face_colors(p, state, fade);
-    painter.rect(rect.shrink(0.5), crate::theme::RADIUS, fill, egui::Stroke::new(1.0f32, outline));
+    painter.boxed(rect, crate::theme::RADIUS, fill, egui::Stroke::new(1.0f32, outline));
 }
 
 /// The fill and the outline of [`button_face`].

@@ -220,3 +220,8 @@ The revised design was approved («Затверджую, починай»).
   curve's colour, smaller than the ring it was: about three quarters of `zs(4)`, an even number of pixels wider than the
   pen, so that it is centred on it exactly: 3 at 100 and 125 %, 6 at 165, 175 and 200 %. At 150 % that would be 4 on a
   pen of 2, hardly seen: there it is 5, half a pixel off the pen's middle. The marks show from the same scale as before.
+- 2027-01-01, the maintainer (#663, after before / after pictures): the chrome's 1 px outlines are one whole pixel on
+  Windows too. A box's outline is its own outermost whole device pixels, at every scale, drawn by one helper
+  (`outline.rs`); never `rect_stroke` on a rectangle shrunk by half a point, which egui (it strokes outside the edges)
+  spreads over two pixels. A test forbids that form, and window tests keep every 1 px line of the window on whole
+  pixels.
