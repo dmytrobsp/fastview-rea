@@ -3619,11 +3619,10 @@ impl App {
         // record line for a record opened as C:/… shows it so).
         let full = if cfg!(windows) { std::path::absolute(path).unwrap_or_else(|_| path.to_path_buf()) } else { path.to_path_buf() };
         let path = full.as_path();
-        // A file already open just brings its document forward
-        // (`same_file`, case-insensitive on Windows), for the dialog, the
-        // MRU, a drop and the hand-over alike.
-        let same = |p: &std::path::Path| same_file(p, path);
-        if let Some(i) = self.docs.iter().position(|d| d.path.as_deref().is_some_and(same)) {
+        // A record already open just brings its document forward, opened by its `.cfg` or by its `.dat` (#688), for the dialog,
+        // the MRU, a drop and the hand-over alike.
+        let same = crate::setfile::one_record(path);
+        if let Some(i) = self.docs.iter().position(|d| d.record_file().is_some_and(&same)) {
             self.active = Some(i);
             return;
         }
