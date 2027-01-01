@@ -705,6 +705,8 @@ pub(crate) struct Locus {
     pub c2: [f64; 2],
     /// It has no value at cursor 1, as samples are missing there ([`Locus::c1`] is no number then).
     pub lacks: bool,
+    /// So it is somewhere on its path, which is broken there ([`on_one_pixel`]).
+    pub broken: bool,
     /// Gets the cursor "+" marks (not an R/X pair).
     pub markers: bool,
     /// A differential pair's units, (Iдиф, Iгальм): its table shows each
@@ -845,7 +847,7 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
                 // The table reads the raw values (a non-finite one empties
                 // the cells).
                 let raw = |k: usize| if lacks(k) { [f64::NAN; 2] } else if k < len { [tor(k), dif(k)] } else { [0.0, 0.0] };
-                out.push(Locus { name: p.legend_label(), label: p.menu_label(), unit: Default::default(), color: col, power: false, pts: range.clone().map(f).collect(), c1: raw(k1), c2: raw(k2), lacks: lacks(k1), markers: true, pair_units });
+                out.push(Locus { name: p.legend_label(), label: p.menu_label(), unit: Default::default(), color: col, power: false, pts: range.clone().map(f).collect(), c1: raw(k1), c2: raw(k2), lacks: lacks(k1), broken: range.clone().any(lacks), markers: true, pair_units });
             }
         }
         return out;
@@ -853,7 +855,8 @@ fn plane_loci(sh: Shown, diff: bool, between: bool) -> Vec<Locus> {
     let mut push = |(name, label): (String, String), unit: fvb_core::units::Shown, color: Color32, power: bool, markers: bool, lacks: &dyn Fn(usize) -> bool, f: &dyn Fn(usize) -> [f64; 2]| {
         // (Where there is no point the path is broken: at the origin it would be a fault.)
         let f = |k| if lacks(k) { [f64::NAN; 2] } else { f(k) };
-        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), lacks: lacks(k1), markers, pair_units: None });
+        let broken = range.clone().any(lacks);
+        out.push(Locus { name, label, unit, color, power, pts: range.clone().map(f).collect(), c1: f(k1), c2: f(k2), lacks: lacks(k1), broken, markers, pair_units: None });
     };
     for (i, ch) in d.osc.analog.iter().enumerate() {
         if sh.analog(i) && d.has_angle(ChanKey::Analog(i)) {
@@ -1213,6 +1216,12 @@ fn paint_plane_grid(p: &egui::Painter, f: &PlaneFrame) {
     }
 }
 
+/// Whether the part `run` of a broken path falls on one pixel of `ppp` a point: its line would not be seen, so it is a dot.
+pub(crate) fn on_one_pixel(run: &[Pos2], ppp: f32) -> bool {
+    let pixel = |q: &Pos2| ((q.x * ppp).round(), (q.y * ppp).round());
+    run.first().is_some_and(|a| run.iter().all(|q| pixel(q) == pixel(a)))
+}
+
 /// Paints a plane's loci over its plot (`p` clipped to it).
 fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: bool) {
     let to_px = |x: f64, y: f64, ppu: f64| [f.origin.x + (x * ppu) as f32, f.origin.y - (y * ppu) as f32];
@@ -1226,7 +1235,9 @@ fn paint_plane_loci(p: &egui::Painter, f: &PlaneFrame, loci: &[Locus], diff: boo
         let Some(ppu) = f.sc.ppu[usize::from(l.power && !diff)] else { continue };
         let mut run: Vec<Pos2> = Vec::new();
         let flush = |run: &mut Vec<Pos2>| {
-            if run.len() >= 2 {
+            if l.broken && on_one_pixel(run, p.ctx().pixels_per_point()) {
+                p.circle_filled(run[0], dline(1.5), l.color);
+            } else if run.len() >= 2 {
                 p.add(egui::Shape::line(std::mem::take(run), stroke(dline(1.0), l.color)));
             }
             run.clear();
@@ -2121,7 +2132,7 @@ impl App {
         let cy = painter.layout_no_wrap("Ay".to_string(), font(), VECTOR_INK).size().y;
         let h = (3.0 * cy * s / 2.0).floor() / s;
         let rect = (full.left(), full.top(), full.right(), full.bottom());
-        let off = vector_header_off(painter, full, [reading.u_scale, reading.i_scale]);
+        let off = vector_header_off(painter, full, [false, true].map(|i| reading.said_scale(i)));
         let lay = dg::vector_layout(rect, (m, ds(10.0)), cy, h, off, reading.phasors.len(), show_values);
         let placed = reading.placed;
         let diagram = VectorPaint { p: painter, full, r: reading, names, s, m, cy, h, sq: (4.0 * cy * s / 5.0).floor() / s, lay };
@@ -2562,6 +2573,18 @@ pub(crate) struct VectorReading {
 }
 
 impl VectorReading {
+    /// The channel that the angles are counted from; none when they are absolute, or when the record lacks it.
+    pub fn counted_from(&self) -> Option<&str> {
+        self.angle_ref.as_deref().filter(|_| self.reference.is_some() || self.no_angles)
+    }
+
+    /// The circle's outer radius for the currents or the voltages as it is said: no number while every channel of the group lacks
+    /// its value.
+    pub fn said_scale(&self, current: bool) -> f64 {
+        let mut group = self.phasors.iter().filter(|p| p.is_current() == current).peekable();
+        if group.peek().is_some() && group.all(|p| p.lacks) { f64::NAN } else if current { self.i_scale } else { self.u_scale }
+    }
+
     /// A phasor's angle, from the reference when there is one.
     pub fn angle(&self, c: &Phasor) -> f64 {
         if self.angle_ref.as_deref() == Some(c.name.as_str()) { 0.0 } else { fvb_core::views::vector_angle(c.z, self.reference) }
@@ -2582,6 +2605,20 @@ impl VectorReading {
         } else {
             round_half_up((f64::from(r) * c.z.norm() / scale) as f32)
         }
+    }
+}
+
+/// Says in the circle about `c` why it has no arrows, when the channel that the angles are counted from has no value. Not where
+/// the circle has no room for it.
+pub(crate) fn paint_no_angles(p: &egui::Painter, r: &VectorReading, c: Pos2, radius: f32, font: FontId, color: Color32) {
+    let Some(name) = r.counted_from().filter(|_| r.no_angles) else { return };
+    let mut job = egui::text::LayoutJob::simple(tr_args("diag-no-reference", &[("name", name.into())]), font, color, 1.7 * radius);
+    job.halign = egui::Align::Center;
+    let g = p.layout_job(job);
+    let at = c + Vec2::new(0.0, 0.4 * radius - g.size().y / 2.0);
+    if g.size().y <= 0.5 * radius && g.size().x <= 1.75 * radius {
+        p.rect_filled(g.rect.translate(at.to_vec2()).expand(2.0), 0.0, Color32::WHITE);
+        p.galley(at, g, color);
     }
 }
 
@@ -2685,12 +2722,13 @@ impl VectorPaint<'_> {
         } else {
             self.legend(avail);
         }
-        let header = vector_header(self.p, self.full, [self.r.u_scale, self.r.i_scale]);
+        let header = vector_header(self.p, self.full, [false, true].map(|i| self.r.said_scale(i)));
         if self.lay.r <= 0.0 {
             return;
         }
         let mut taken = self.circles();
         taken.push(header);
+        paint_no_angles(self.p, &self.r, Pos2::new(self.lay.cx, self.lay.cy), self.lay.r, font(), Color32::from_gray(100));
         self.arrows();
         if self.names {
             self.arrow_names(&taken);
@@ -3143,11 +3181,10 @@ impl FreqPaint<'_> {
     }
 }
 
+/// The scales of the voltages and the currents as the header has them, «—» for what is no number.
 fn header_texts([u, i]: [f64; 2]) -> (String, String) {
-    (
-        tr_args("diag-header-volts", &[("value", fvb_core::views::vector_header_value(u).into())]),
-        tr_args("diag-header-amps", &[("value", fvb_core::views::vector_header_value(i).into())]),
-    )
+    let text = |key: &str, v: f64| if v.is_nan() { NONE.into() } else { tr_args(key, &[("value", fvb_core::views::vector_header_value(v).into())]) };
+    (text("diag-header-volts", u), text("diag-header-amps", i))
 }
 
 /// The header box's x offset from the window's left:
