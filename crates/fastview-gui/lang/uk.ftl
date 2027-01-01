@@ -1325,6 +1325,9 @@ fileparams-correction = Частота для корекції розрахун�
 
 fileparams-no-correction = Не коригувати
 
+# Why the list above is off.
+fileparams-correction-rates = Запис має кілька частот дискретизації: для такого запису корекції немає.
+
 settings-title = Налаштування програми
 
 settings-dst-folder = Каталог зберігання файлів опису осцилограм (*.dst):

@@ -1039,12 +1039,19 @@ impl App {
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);
                 // «Не коригувати», then each frequency candidate by
-                // name; disabled when there is none.
+                // name; disabled when there is none, and, with a tip why, in a record of several rates, which has no correction
+                // whatever is stored ([`fvb_core::freqcorr::of`], #681): what is stored stays.
                 let items: Vec<String> = std::iter::once(tr("fileparams-no-correction"))
                     .chain(fvb_core::freqcorr::candidate_names(o))
                     .collect();
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_corr"), &items, st.correction, items.len() > 1) {
+                let (r, several) = (dlu(client, 119, 125, FILE_PARAMS_COMBO_W, 70), o.segments() > 1);
+                let shown = if several { 0 } else { st.correction };
+                if let Some(k) = crate::dialogs::win_combo_list(ui, r, egui::Id::new("fv_corr"), &items, shown, items.len() > 1 && !several) {
                     st.correction = k;
+                }
+                if several {
+                    let face = egui::Rect::from_min_size(r.min, egui::vec2(r.width(), crate::dialogs::combo_h()));
+                    ui.interact(face, egui::Id::new("fv_corr_why"), egui::Sense::hover()).on_hover_text(tr("fileparams-correction-rates"));
                 }
             });
         if let Some(cp) = cp_pick {

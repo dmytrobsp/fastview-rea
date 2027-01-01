@@ -74,3 +74,36 @@ fn the_time_quality_and_the_leap_second_are_said() {
     let all = texts(&mut w);
     assert_eq!((value(&all, "fileparams-time-quality").as_deref(), value(&all, "fileparams-leap-second").as_deref()), (Some("Clock not synchronised, error up to 10 µs"), Some("Deleted in this record")));
 }
+
+/// A record of several rates has no frequency correction: its list is off, says that none is made and why, and what is stored
+/// stays. With one rate all is as it was.
+#[test]
+fn the_correction_is_off_for_several_rates() {
+    for (lines, on) in [(vec![(1000, 100)], true), (vec![(1000, 100), (2000, 200)], false)] {
+        let mut w = opened(record("2013", &lines, "1\n0,0\n0,0\n"));
+        assert_eq!(w.app.docs[0].osc.freq_sel, 1, "chosen by the open, as in an older file");
+        let combo = w.ctx.read_response(egui::Id::new("fv_corr")).expect("the list").rect;
+        let shown = |w: &mut Win| texts(w).into_iter().filter(|t| combo.contains(t.0.center())).map(|t| t.1).collect::<Vec<_>>();
+        let none = i18n::tr("fileparams-no-correction");
+        assert_eq!(shown(&mut w), [if on { "F".to_string() } else { none.clone() }]);
+        let why = i18n::tr("fileparams-correction-rates");
+        let said = |w: &mut Win| texts(w).iter().any(|t| t.1 == why);
+        assert!(!said(&mut w));
+        w.run(vec![egui::Event::PointerMoved(combo.center())]);
+        w.idle(60);
+        assert_eq!(said(&mut w), !on, "{lines:?}: the tip");
+        // A click opens it, or nothing. (A lane is called F, too.)
+        let count = |w: &mut Win| { let all = texts(w); (all.iter().filter(|t| t.1 == none).count(), all.iter().filter(|t| t.1 == "F").count()) };
+        let closed = count(&mut w);
+        w.press(egui::PointerButton::Primary, combo.center(), combo.center());
+        assert_eq!(count(&mut w), if on { (closed.0 + 1, closed.1 + 1) } else { closed }, "{lines:?}");
+        w.key(egui::Key::Enter);
+        w.idle(2);
+        if on {
+            w.key(egui::Key::Enter);
+            w.idle(2);
+        }
+        assert!(!w.app.slots.show_file_params);
+        assert_eq!((w.app.docs[0].osc.freq_sel, w.app.docs[0].set.modified), (1, false), "{lines:?}: what is stored stays");
+    }
+}

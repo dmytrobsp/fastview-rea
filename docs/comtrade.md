@@ -180,7 +180,8 @@ of samples. It counts with the rate of the file itself, not with R, while none w
 ([#658](https://github.com/dmytrobsp/fastview-rea/issues/658)): else a steady wave would read differently by its phase, at
 1000 Hz and 60 Hz by 1 % and 4°. Without a rate in the `.cfg` that is the mean rate of even stamps; where these agree with R
 to their rounding it is R, and with uneven steps too. A pasted channel has the rate of its own file, a merged one that of the
-record it is in. A record with several rate sections has no such correction.
+record it is in. A record with several rate sections has no such correction: its list is off in «Параметри файлу», with a tip,
+and a choice that an older `.set` stored is kept ([#681](https://github.com/dmytrobsp/fastview-rea/issues/681)).
 
 ## Writing
 

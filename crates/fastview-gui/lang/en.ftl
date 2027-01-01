@@ -1327,6 +1327,9 @@ fileparams-correction = Frequency for correcting the calculated values:
 
 fileparams-no-correction = No correction
 
+# Why the list above is off.
+fileparams-correction-rates = The record has several sampling rates: there is no correction for such a record.
+
 settings-title = Program settings
 
 settings-dst-folder = Folder for the record description files (*.dst):
