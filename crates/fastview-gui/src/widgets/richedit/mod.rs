@@ -37,6 +37,7 @@ use super::dialog::{tab_stop, under_message, StopKind};
 use super::slimbar::{slim_bar, slim_w, wheel_first};
 use crate::dpi::s;
 use crate::oscgeom::{px_at, PixelLines};
+use crate::outline::Outline;
 use crate::theme;
 use eframe::egui::{self, pos2, vec2, Color32, Event, Key, Pos2, Rect, Sense, Stroke};
 use edit::Caret;
@@ -158,7 +159,7 @@ pub(crate) fn show<F: Clone + PartialEq + Send + Sync + 'static>(ui: &mut egui::
 
     let active = focused && !under_message(&ctx);
     let p = ui.painter();
-    p.rect(r.shrink(0.5), s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, if active { theme::ACCENT } else { theme::BORDER }));
+    p.boxed(r, s(theme::RADIUS), theme::WINDOW, Stroke::new(1.0f32, if active { theme::ACCENT } else { theme::BORDER }));
     let origin = origin(ui, view, ed.scroll);
     paint(&ui.painter_at(over), origin, &lines, &selected, active);
     let caret = caret.translate(origin.to_vec2());
@@ -378,7 +379,7 @@ fn paint(p: &egui::Painter, origin: Pos2, lines: &Lines, selected: &std::ops::Ra
             if let Some(unit) = run.field {
                 ink = FIELD_TEXT;
                 let (fill, line) = if selected.contains(&unit) { (ground, theme::ACCENT) } else { (theme::CHECKED, FIELD_LINE) };
-                p.rect(p.round_rect_to_pixels(Lines::frame(row, run).translate(by)).shrink(0.5), s(4.0), fill, Stroke::new(1.0f32, line));
+                p.boxed(Lines::frame(row, run).translate(by), s(4.0), fill, Stroke::new(1.0f32, line));
             }
             p.galley_with_override_text_color(at, run.galley.clone(), ink);
             if run.fmt.underline {
