@@ -759,6 +759,26 @@ impl Doc {
         if other && !hold(Encoding::Cp866) && hold(Encoding::Cp1251) { Encoding::Cp1251 } else { self.codepage }
     }
 
+    /// The record's files for the archive, each with its extension: the `.cfg` and the `.dat`, the names in the code page a
+    /// new record would have them in (#594). And a `.set` that says that page, when an open would guess another one from
+    /// the names (a lone «і» is no letter to the guess).
+    pub(crate) fn archive_files(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let osc = &self.osc;
+        let names = [&osc.station, &osc.device].into_iter().chain(osc.analog.iter().map(|c| &c.id)).chain(osc.digital.iter().map(|c| &c.id));
+        let page = self.names_page(names.clone().map(String::as_str));
+        let (cfg, dat) = comtrade::write(osc, page);
+        let mut files = vec![("cfg", cfg), ("dat", dat)];
+        if matches!(page, Encoding::Cp1251 | Encoding::Cp866) {
+            let raw: Vec<u8> = names.flat_map(|n| comtrade::encode_text(n, page)).collect();
+            if comtrade::detect_codepage(&raw) != page {
+                let mut t = SetTree::default();
+                t.section_mut("Oscillogram").set_int("Codepage", super::cp_code(page));
+                files.push(("set", t.to_file_bytes()));
+            }
+        }
+        files
+    }
+
     /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.
     pub(super) fn has_from_file(&mut self, i: usize, c: AnalogChannel) {
         for step in self.undo.iter_mut().chain(&mut self.redo) {

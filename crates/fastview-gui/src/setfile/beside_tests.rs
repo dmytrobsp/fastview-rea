@@ -1,7 +1,8 @@
 //! The files beside a record that are not its own (#595, #541),.
 
 use super::new_record_tests::{again, opened};
-use crate::app::{App, ChanKey};
+use crate::app::{App, ChanKey, Command};
+use eframe::egui;
 use std::path::Path;
 
 const FOREIGN: &[u8] = b"a note of another record";
@@ -82,4 +83,53 @@ fn a_records_own_cff_does_not_take_the_comment_of_a_cfg_beside_it() {
     save(&mut app, &dir.path().join("own.cfg"));
     assert!(hdr.exists(), "the paste's summary");
     assert_eq!(comment_of(&cff), "");
+}
+
+/// The entries of a `.zip` of stored files, written into `dir`.
+fn unpack(zip: &[u8], dir: &Path) -> Vec<String> {
+    let mut names = Vec::new();
+    let mut at = 0;
+    let word = |p: usize, n: usize| zip[p..p + n].iter().rev().fold(0usize, |v, &b| v << 8 | usize::from(b));
+    while word(at, 4) == 0x0403_4b50 {
+        let (size, name) = (word(at + 18, 4), word(at + 26, 2));
+        let from = at + 30 + name + word(at + 28, 2);
+        let name = String::from_utf8(zip[at + 30..at + 30 + name].to_vec()).unwrap();
+        std::fs::write(dir.join(&name), &zip[from..from + size]).unwrap();
+        names.push(name);
+        at = from + size;
+    }
+    names
+}
+
+fn archived(app: &mut App, to: &Path) -> Vec<u8> {
+    let (_guard, answer) = crate::sysdlg::testing::gate();
+    answer.send(Some((to.to_path_buf(), None))).unwrap();
+    app.dispatch(Command::Archive);
+    let ctx = egui::Context::default();
+    for _ in 0..2000 {
+        app.poll_sysdlg(&ctx);
+        if !app.sysdlg_busy() {
+            return std::fs::read(to).unwrap();
+        }
+        std::thread::sleep(std::time::Duration::from_millis(2));
+    }
+    panic!("the dialog did not answer");
+}
+
+/// #594: names with Ukrainian letters go into the archive whole, and what is unpacked opens with them: many such letters,
+/// and a single «і», which the guess of the code page does not count.
+#[test]
+fn the_archive_keeps_ukrainian_names() {
+    for renamed in ["Напруга фази і", "Uі"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), renamed).unwrap();
+        let zip = archived(&mut app, &dir.path().join("out.zip"));
+        let out = dir.path().join("unpacked");
+        std::fs::create_dir(&out).unwrap();
+        let names = unpack(&zip, &out);
+        let cfg = names.iter().find(|n| n.ends_with(".cfg")).unwrap();
+        let opened = again(&out.join(cfg));
+        assert_eq!(opened.docs[0].osc.analog[0].id, renamed, "{names:?}");
+    }
 }

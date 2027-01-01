@@ -158,3 +158,5 @@ HDR section, which Save does not rewrite, reads the `.hdr` only when no `.cfg` o
 (`.cfg` with `.hdr`, `.cff` with or without HDR) read as before, but for that last case with all three files of one name.
 The rules are in [comtrade.md](../comtrade.md#a-records-comment-is-its-own).
 
+The archive (`.zip`) keeps its form (point 9 above) but writes its names in the page a new record would (#594): 1251 when a
+name needs it. When an open would guess another page from those names, it holds a `.set` with the page alone.

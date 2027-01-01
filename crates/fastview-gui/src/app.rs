@@ -3647,13 +3647,9 @@ impl App {
             let Some((path, _)) = picked else { return };
             let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
             d.drop_bar_position();
-            let (cfg, dat) = fvb_core::comtrade::write(&d.osc, d.codepage);
             let csv = Self::csv_string(d);
-            let zip = crate::util::zip_store(&[
-                (format!("{}.cfg", d.name), cfg),
-                (format!("{}.dat", d.name), dat),
-                (format!("{}.csv", d.name), csv.into_bytes()),
-            ]);
+            let files = d.archive_files().into_iter().chain([("csv", csv.into_bytes())]);
+            let zip = crate::util::zip_store(&files.map(|(ext, b)| (format!("{}.{ext}", d.name), b)).collect::<Vec<_>>());
             match std::fs::write(&path, zip) {
                 Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
                 Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
