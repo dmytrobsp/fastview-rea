@@ -2282,6 +2282,7 @@ mod ui_tests {
     fn the_curve_colour_cell_recolours_its_own_channel_with_undo() {
         let mut h = Harness::new();
         h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        h.app.docs[0].computed[0].custom_color = true;
         h.app.dispatch(Command::ChannelsDialog);
         h.frame(vec![]);
         h.frame(vec![]);
