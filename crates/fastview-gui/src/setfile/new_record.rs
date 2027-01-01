@@ -207,13 +207,18 @@ fn is_made(c: &crate::app::Computed) -> bool {
 fn section_keys(texts: &[&str], names: Encoding, read: Encoding) -> Vec<String> {
     let read = if names == Encoding::Utf8 { names } else { read };
     let bytes: Vec<Vec<u8>> = texts.iter().map(|t| comtrade::encode_text(t, names)).collect();
-    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.concat()) } else { read };
-    let key = |b: &Vec<u8>| comtrade::decode_bytes(&crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess), Encoding::Cp1251);
+    let guess = if matches!(read, Encoding::Cp1251 | Encoding::Cp866) { comtrade::detect_codepage(&bytes.iter().flat_map(|b| crate::recdlg::guessed(b).to_vec()).collect::<Vec<_>>()) } else { read };
+    // (A name with a byte 0xA0 at an end keeps it in its key, [`Doc::init_set_keys`].)
+    let key = |b: &Vec<u8>| {
+        let named = || crate::recdlg::name_bytes_of(&crate::recdlg::decode_name(b, read, guess), read, guess);
+        let bytes = if crate::recdlg::guessed(b).len() < b.len() { b.clone() } else { named() };
+        comtrade::decode_bytes(&bytes, Encoding::Cp1251)
+    };
     bytes.iter().skip(2).map(key).collect()
 }
 
 /// The sections of `t` under the keys `keys` (the old one, the new one, whether it was a formula channel's), all at once.
-fn rekey(t: &mut SetTree, keys: &[(String, String, bool)]) {
+pub(super) fn rekey(t: &mut SetTree, keys: &[(String, String, bool)]) {
     let new: Vec<(String, SetNode)> = keys
         .iter()
         .filter_map(|(old, new, formula)| {
@@ -750,13 +755,41 @@ impl Doc {
         }
     }
 
-    /// The code page the texts `names` go into a file in: the record's, but 1251 when they would lose letters in 866 and
-    /// not in that one. Names without a letter outside of ASCII are taken for 866 ones at an open, so a record of such
-    /// names gets there with the first Ukrainian one («і» is not in 866).
+    /// The code page the texts `names` go into a file in: the record's, but 1251 when they would lose more in 866 than in
+    /// that one. Names without a letter outside of ASCII are taken for 866 ones at an open, so a record of such names gets
+    /// there with the first Ukrainian one («і» is not in 866). A name that begins or ends with «а» loses it in 866 too:
+    /// its byte there, 0xA0, is a blank to a reader that takes it in 1251.
     fn names_page<'a>(&self, names: impl Iterator<Item = &'a str> + Clone) -> Encoding {
-        let hold = |cp| names.clone().all(|n| comtrade::decode_bytes(&comtrade::encode_text(n, cp), cp) == n);
         let other = matches!(self.read_enc, Encoding::Cp1251 | Encoding::Cp866) && self.codepage == Encoding::Cp866;
-        if other && !hold(Encoding::Cp866) && hold(Encoding::Cp1251) { Encoding::Cp1251 } else { self.codepage }
+        let lost = |cp: Encoding| -> usize {
+            let cut = |n: &str| {
+                let bytes = comtrade::encode_text(n, cp);
+                usize::from(cp == Encoding::Cp866 && (bytes.first() == Some(&0xA0) || bytes.last() == Some(&0xA0)))
+            };
+            names.clone().map(|n| lost_in(n, cp) + cut(n)).sum()
+        };
+        if other && lost(Encoding::Cp1251) < lost(Encoding::Cp866) { Encoding::Cp1251 } else { self.codepage }
+    }
+
+    /// The record's files for the archive, each with its extension: the `.cfg` and the `.dat`, the names in the code page a
+    /// new record would have them in (#594). And a `.set` that says that page, when an open would take the names in another
+    /// one (a lone «і» is no letter to the guess; KOI8-R it never guesses).
+    pub(crate) fn archive_files(&self) -> Vec<(&'static str, Vec<u8>)> {
+        let osc = &self.osc;
+        let names = [&osc.station, &osc.device].into_iter().chain(osc.analog.iter().map(|c| &c.id)).chain(osc.digital.iter().map(|c| &c.id));
+        let page = self.names_page(names.clone().map(String::as_str));
+        let (cfg, dat) = comtrade::write(osc, page);
+        // The page an open takes by itself, the program reading in 1251.
+        let raw: Vec<u8> = names.clone().flat_map(|n| comtrade::encode_text(n, page)).collect();
+        let counted: Vec<u8> = names.clone().flat_map(|n| crate::recdlg::guessed(&comtrade::encode_text(n, page)).to_vec()).collect();
+        let opened = if comtrade::cfg_utf8(&cfg, false).is_some() { Encoding::Utf8 } else { comtrade::detect_codepage(&counted) };
+        let mut files = vec![("cfg", cfg), ("dat", dat)];
+        if opened != page && !raw.is_ascii() {
+            let mut t = SetTree::default();
+            super::write_codepage(t.section_mut("Oscillogram"), super::cp_code(page), page, Encoding::Cp1251);
+            files.push(("set", t.to_file_bytes()));
+        }
+        files
     }
 
     /// The record's channel `i` is `c`, as its file has it: in the document and in the steps of its history with that record.
@@ -821,6 +854,11 @@ impl Doc {
             }
         }
     }
+}
+
+/// How many characters of `text` the code page `cp` cannot hold.
+pub(crate) fn lost_in(text: &str, cp: Encoding) -> usize {
+    text.chars().map(String::from).filter(|c| comtrade::decode_bytes(&comtrade::encode_text(c, cp), cp) != *c).count()
 }
 
 /// The name in a file for a channel shown as `shown`: what the file's code page and a line of the `.cfg` can hold of it,
@@ -952,7 +990,7 @@ impl App {
     /// file, and is looked at as the document was. The error, when it cannot be read: the document stays then.
     pub(super) fn open_new_record(&mut self, di: usize, target: &std::path::Path, new: &NewRecord) -> Result<(), String> {
         let read = crate::app::open_file(target, self.docs[di].read_enc, None).map_err(|e| {
-            let why = e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string());
+            let why = e.text(&crate::i18n::tr_with);
             crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
         })?;
         let (was, mut d) = (&self.docs[di], *read);

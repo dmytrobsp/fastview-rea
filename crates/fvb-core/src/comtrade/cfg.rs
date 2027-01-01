@@ -1,5 +1,6 @@
 //! The `.cfg` reader: its lines into a record without samples, the data-file type, and the number fields.
 
+use super::encoding::Encoding;
 use super::{comtrade_rate, AnalogChannel, ComtradeError, DigitalChannel, Oscillogram, Rules, Stamps};
 
 /// The tokenizer's integer: blanks skipped, then decimal
@@ -63,6 +64,44 @@ pub(super) struct RateSection {
     pub(super) end_sample: usize,
 }
 
+/// A station, recorder or channel name: without the blanks around it, but for a lone U+00A0 at an end. That one is the
+/// byte 0xA0 read in 1251, which in 866 is the letter «а»; [`trim_names`] and the program, which settles the code page,
+/// say whether it is a blank too. Two or more in a row are blanks (#652).
+fn name_field(s: &str) -> String {
+    let chars: Vec<char> = s.chars().collect();
+    let blank = |c: char| c.is_whitespace() && c != '\u{a0}';
+    let (mut from, mut to) = (0, chars.len());
+    loop {
+        let run = chars[from..to].iter().take_while(|&&c| c == '\u{a0}').count();
+        match run {
+            0 if from < to && blank(chars[from]) => from += 1,
+            0 | 1 => break,
+            _ => from += run,
+        }
+    }
+    loop {
+        let run = chars[from..to].iter().rev().take_while(|&&c| c == '\u{a0}').count();
+        match run {
+            0 if from < to && blank(chars[to - 1]) => to -= 1,
+            0 | 1 => break,
+            _ => to -= run,
+        }
+    }
+    chars[from..to].iter().collect()
+}
+
+/// Takes the lone U+00A0 from the ends of the names too, as a blank of the record's code page; but not for a record read
+/// in 1251, where it may be «а» of 866: the program takes it away once the page is settled, when that is 1251.
+pub(super) fn trim_names(rec: &mut Oscillogram, read: Encoding) {
+    if matches!(read, Encoding::Cp1251 | Encoding::Auto) {
+        return;
+    }
+    let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+    for n in names {
+        *n = n.trim().to_string();
+    }
+}
+
 pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
     // A byte order mark that survived decoding (a caller that read the file as UTF-8 text) is no part of the station.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -73,7 +112,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
             *li += 1;
         }
         if *li >= lines.len() {
-            return Err(ComtradeError::Cfg(*li, "unexpected end of file".into()));
+            return Err(ComtradeError::Cfg(*li, super::CFG_ENDS.into()));
         }
         let l = lines[*li];
         *li += 1;
@@ -83,8 +122,8 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
     // Line 1: station, device, [rev_year]
     let l1 = next(&mut li)?;
     let f1: Vec<&str> = l1.split(',').collect();
-    let station = f1.first().unwrap_or(&"").trim().to_string();
-    let device = f1.get(1).unwrap_or(&"").trim().to_string();
+    let station = name_field(f1.first().unwrap_or(&""));
+    let device = name_field(f1.get(1).unwrap_or(&""));
     let rev_text = f1.get(2).map(|s| s.trim().to_string()).unwrap_or_default();
     let rev_year = rev_text.parse::<i32>().unwrap_or(1991);
 
@@ -118,7 +157,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         let norm = crate::units::normalize(&raw_unit);
         analog.push(AnalogChannel {
             index: g(0).parse().unwrap_or(0),
-            id: g(1).to_string(),
+            id: name_field(f.get(1).unwrap_or(&"")),
             phase: g(2).to_string(),
             ccbm: g(3).to_string(),
             unit: norm.unit,
@@ -154,7 +193,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         let normal = if f.len() >= 5 { g(4) } else { g(2) };
         digital.push(DigitalChannel {
             index: g(0).parse().unwrap_or(0),
-            id: g(1).to_string(),
+            id: name_field(f.get(1).unwrap_or(&"")),
             phase: if f.len() >= 5 { g(2).to_string() } else { String::new() },
             normal: crate::clipdata::wtoi(normal) as i32,
             samples: Vec::new(),

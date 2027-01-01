@@ -548,7 +548,15 @@ impl Doc {
     /// Remember the channels' file names (after the names were decoded).
     pub fn init_set_keys(&mut self) {
         self.set.keys.clear();
-        let keys: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        let n = self.osc.analog.len() + self.osc.digital.len();
+        let raw = |i: usize| self.name_raw.get(2 + i).filter(|r| !r.alias && self.name_raw.len() == 2 + n);
+        // A name with a byte 0xA0 at an end has it in its key in any page, whether it shows or not.
+        let keys: Vec<String> = (0..n)
+            .map(|i| match raw(i).filter(|r| crate::recdlg::guessed(&r.bytes).len() < r.bytes.len()) {
+                Some(r) => comtrade::decode_bytes(&r.bytes, Encoding::Cp1251),
+                None => self.file_key(i),
+            })
+            .collect();
         self.set.keys = keys;
         self.ensure_name_raw();
     }
@@ -997,16 +1005,8 @@ impl Doc {
         let o = t.section_mut("Oscillogram");
         // The stored value as loaded while «Кодування» was not used since
         // (written back as it is).
-        o.set_int("Codepage", self.cp_raw.unwrap_or_else(|| cp_code(self.codepage)));
-        // CASTOR's own key (#325): UTF-8 / KOI8-R, which 0 / 1 cannot say, in a key of their own beside the number (the
-        // number stays 1, ANSI, so a reader of the older layout still gets a valid value); dropped when the record
-        // needs none.
-        match enc_key(self.codepage).filter(|_| self.codepage != self.read_enc) {
-            Some(k) => o.set_str("CodepageEnc", k),
-            None => {
-                o.attrs.remove("CodepageEnc");
-            }
-        }
+        let number = self.cp_raw.unwrap_or_else(|| cp_code(self.codepage));
+        write_codepage(o, number, self.codepage, self.read_enc);
         // The record's sample rate, `%i`.
         o.set_int("DiscretisationFrequensy", self.osc.rate_r as i32);
         let pairs = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect() };
@@ -1073,6 +1073,85 @@ impl Doc {
     }
 }
 
+/// The code page `page` of a record's names in its settings, for one that a program reads in `read`: the number of
+/// 0 / 1 and CASTOR's own key (#325) for UTF-8 / KOI8-R, which the number cannot say (it stays 1, ANSI, so a reader of the
+/// older layout still gets a valid value); the key is dropped when there is no need of it.
+fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) {
+    o.set_int("Codepage", number);
+    match enc_key(page).filter(|_| page != read) {
+        Some(k) => o.set_str("CodepageEnc", k),
+        None => {
+            o.attrs.remove("CodepageEnc");
+        }
+    }
+}
+
+/// The sections of the settings that are no channel's.
+const RESERVED: [&str; 8] = ["CalculatedChannels", "Circle Chart", "Comments", "Diff Chart", "Frequency Chart", "Oscillogram", "Vector Chart", "View"];
+
+/// Renames what names a channel in `t` for the names (old, new) of `names` and the section keys `keys` (old, new, -):
+/// these attributes and no other, so that a text a person typed or a value stays.
+fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &[(String, String)]) {
+    let new_of = |v: &str| names.iter().find(|(was, _)| was == v).map(|(_, now)| now.clone());
+    let formula_of = |f: &str| {
+        let low = |r: &str| names.iter().find(|(was, _)| was.to_lowercase() == r).map(|(_, now)| now.clone());
+        fvb_core::expr::rename_channel_refs(f, &low)
+    };
+    let rename = |n: &mut SetNode, attrs: &[&str]| {
+        for a in attrs {
+            if let Some(new) = n.attrs.get(*a).and_then(|v| new_of(v)) {
+                n.set_str(a, &new);
+            }
+        }
+    };
+    for (title, section) in &mut t.sections {
+        match title.as_str() {
+            "CalculatedChannels" => {
+                let mut calc = recset::read_calculated(section);
+                calc.iter_mut().for_each(|(_, f)| *f = formula_of(f));
+                recset::write_calculated(section, &calc);
+            }
+            "Comments" => {
+                for list in ["Areas", "Levels"] {
+                    for e in section.children.get_mut(list).into_iter().flat_map(|l| l.children.values_mut()) {
+                        rename(e, &["channel", "channelFrom", "channelTo"]);
+                    }
+                }
+            }
+            "Diff Chart" | "Circle Chart" => {
+                for pair in section.children.get_mut("Channels").into_iter().flat_map(|c| c.children.values_mut()) {
+                    rename(pair, &[recset::DIFF_KEYS.0, recset::DIFF_KEYS.1, recset::CIRCLE_KEYS.0, recset::CIRCLE_KEYS.1]);
+                }
+            }
+            "Vector Chart" => rename(section, &["AngleChannelName"]),
+            "Oscillogram" => {
+                rename(section, &["FrequencyChannel"]);
+                complex::rename_group_names(section, &|n| rename(n, &["Name"]), &formula_of);
+            }
+            "View" => {
+                if let Some(v) = section.children.get_mut("Visors") {
+                    rename(v, &["Channel1", "Channel2"]);
+                }
+                // A copy says its original by its key.
+                for c in section.children.get_mut(copies::COPIES).into_iter().flat_map(|c| c.children.values_mut()) {
+                    if let Some((_, new, _)) = c.attrs.get("File").and_then(|f| keys.iter().find(|k| k.0 == *f)) {
+                        c.set_str("File", new);
+                    }
+                }
+            }
+            page if crate::quick_ui::PAGE_KEYS.contains(&page) => {
+                for (child, node) in &mut section.children {
+                    rename(node, &["channelName"]);
+                    if child.starts_with("Leg_") {
+                        rename(node, &["IA", "IB", "IC"]);
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 /// The display-mode bits 7–9.
 pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
@@ -1104,6 +1183,40 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
+    /// A channel's section is found under its key with or without the byte 0xA0 at an end (#652): a `.set` written
+    /// before «а» was kept cuts it, one written while the name showed without a blank has it not either. Such a section
+    /// moves to the channel's key, and what else names the channel there follows. Never another channel's section.
+    fn adopt_sections(&mut self) {
+        let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        // Sections of channels that are no channels of the file: formulas' and copies'.
+        let calculated = self.set.tree.section("CalculatedChannels").map(recset::read_calculated).unwrap_or_default();
+        let copied = self.set.tree.section("View").and_then(|v| v.child(copies::COPIES));
+        let taken: Vec<String> = file.iter().cloned().chain(calculated.into_iter().map(|c| c.0)).chain(copied.into_iter().flat_map(|c| c.children.values().map(|n| n.get_str("Name", "")))).collect();
+        let bare = |k: &str| k.trim().to_string();
+        let mut keys: Vec<(String, String, bool)> = Vec::new();
+        let mut names: Vec<(String, String)> = Vec::new();
+        for (i, key) in file.iter().enumerate() {
+            if self.set.tree.section(key).is_some() || file.iter().filter(|k| bare(k) == bare(key)).count() > 1 {
+                continue;
+            }
+            let mut found = self.set.tree.sections.keys().filter(|s| bare(s) == bare(key) && !taken.contains(s) && !RESERVED.contains(&s.as_str()) && !crate::quick_ui::PAGE_KEYS.contains(&s.as_str()));
+            let (Some(old), None) = (found.next().cloned(), found.next()) else { continue };
+            // (The name the settings call it by, and the one it shows now.)
+            if let Some(raw) = self.name_raw.get(2 + i) {
+                let was = crate::recdlg::decode_name(&comtrade::encode_text(&old, Encoding::Cp1251), self.read_enc, self.codepage);
+                if was != raw.seen {
+                    names.push((was, raw.seen.clone()));
+                }
+            }
+            keys.push((old, key.clone(), false));
+        }
+        if keys.is_empty() {
+            return;
+        }
+        new_record::rekey(&mut self.set.tree, &keys);
+        rename_channels_in(&mut self.set.tree, &keys, &names);
+    }
+
     /// The first half of the read of the settings tree into the document: everything up to the
     /// recompute. Document-only, so it can run on the loader's thread (#32).
     pub(crate) fn settings_read(&mut self, from_command: bool) -> SettingsPass {
@@ -1111,14 +1224,10 @@ impl Doc {
         // The review elements name their channels; the painters resolve
         // those names among the shown ones (aliases included) — bound here
         // once every channel is in place.
-        let mut comment_recs = None;
         if !from_command {
-            if let Some(c) = d.set.tree.section("Comments") {
-                comment_recs = Some(recset::read_comments(c));
-                // The record comment edited by `Command::HdrComment`.
-                if let Some(u) = c.attrs.get("UserData") {
-                    d.hdr = Some(u.clone());
-                }
+            // The record comment edited by `Command::HdrComment`.
+            if let Some(u) = d.set.tree.section("Comments").and_then(|c| c.attrs.get("UserData")) {
+                d.hdr = Some(u.clone());
             }
         }
         // Oscillogram: the rate, then the formula channels are dropped, then
@@ -1163,6 +1272,8 @@ impl Doc {
                 d.cp_raw = None;
             }
         }
+        d.adopt_sections();
+        let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         swept.extend(d.read_copies());
         // File channels.
@@ -1494,7 +1605,7 @@ impl App {
         let same = converted.is_none() && new.as_before() && d.copies().is_empty() && d.record_in_place(target);
         let record = (!same).then(|| new.record(d, converted));
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
-        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment())?;
+        self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
         if new.has_made() || put_in || converted.is_some() {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
@@ -1568,7 +1679,7 @@ impl App {
             }
         }
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
-        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment)?;
+        self.write_record(di, target, &t, Some((&rec, d.codepage)), comment, false)?;
         let d = &mut self.docs[di];
         d.set.tree = t;
         d.is_file_now(target);
@@ -1577,15 +1688,19 @@ impl App {
     }
 
     /// Writes `record` (when it is given, with the code page of its names) to `target` with the settings `t` and the
-    /// record's `comment`, all of them or none.
-    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>) -> Result<(), String> {
+    /// record's `comment`, all of them or none. `own`: the record says its comment itself, an empty one too, so that it
+    /// takes none from a `.hdr` of another record (#595, #541): a `.cff` has a comment section in any case, and a `.cfg`
+    /// without a comment empties a `.hdr` that is there (the question before the save names it).
+    fn write_record(&self, di: usize, target: &std::path::Path, t: &SetTree, record: Option<(&fvb_core::Oscillogram, Encoding)>, comment: Option<String>, own: bool) -> Result<(), String> {
         let d = &self.docs[di];
         let kind = save_kind(target).ok_or_else(|| crate::i18n::tr_args("error-unknown-format", &[("path", target.display().to_string().into())]))?;
         let mut files = Vec::new();
         let hdr = target.with_extension("hdr");
-        if let Some(b) = comment.clone().filter(|_| kind == ".cfg").and_then(|t| d.comment_bytes(t)) {
-            if !std::fs::read(&hdr).is_ok_and(|f| f == b) {
-                files.push((hdr, b));
+        if kind == ".cfg" {
+            match comment.clone().and_then(|t| d.comment_bytes(t)) {
+                Some(b) if !std::fs::read(&hdr).is_ok_and(|f| f == b) => files.push((hdr, b)),
+                None if own && record.is_some() && crate::recdlg::comment_file(target).is_some_and(|f| !f.is_empty()) => files.push((hdr, Vec::new())),
+                _ => {}
             }
         }
         files.push((recset::set_path(target), t.to_file_bytes()));
@@ -1595,6 +1710,7 @@ impl App {
                 if let Some(t) = comment {
                     sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
                 }
+                sections.hdr.get_or_insert_default();
                 files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
             } else {
                 let (cfg, dat) = comtrade::write(rec, names);
@@ -1759,7 +1875,7 @@ impl App {
                 _ => path,
             };
             // (No goes back to the dialog.)
-            let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path)).unwrap_or_default();
+            let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path, how)).unwrap_or_default();
             if replaced.is_empty() {
                 return app.save_picked(ctx, serial, &path, how, then);
             }
@@ -2217,8 +2333,8 @@ impl Doc {
             if dat.exists() {
                 out.push(dat);
             }
-            let kept = |b: Vec<u8>| std::fs::read(&hdr).is_ok_and(|f| f == b);
-            if hdr.exists() && self.new_comment_bytes().is_some_and(|b| !kept(b)) {
+            // Without a comment the save empties it.
+            if hdr.exists() && !std::fs::read(&hdr).is_ok_and(|f| f.is_empty() || f == self.new_comment_bytes().unwrap_or_default()) {
                 out.push(hdr);
             }
         }
@@ -2233,12 +2349,35 @@ impl Doc {
     /// The files that a save to `target` would replace and the file dialog has not asked about. It asks before an existing
     /// file is written over, but saw the name as typed, `asked`: without its extension, or with the other type's, it names
     /// no file there. Nor does it know of the files beside the record.
-    fn replaced_unasked(&self, asked: &std::path::Path, target: &std::path::Path) -> Vec<std::path::PathBuf> {
+    fn replaced_unasked(&self, asked: &std::path::Path, target: &std::path::Path, how: SaveHow) -> Vec<std::path::PathBuf> {
         if !target.exists() {
             return self.replaced_beside(target);
         }
         let file = (!crate::app::same_file(asked, target)).then(|| target.to_path_buf());
-        file.into_iter().chain(self.originals_set(target)).collect()
+        file.into_iter().chain(self.changed_comment_file(target, how)).chain(self.originals_set(target)).collect()
+    }
+
+    /// The `.hdr` beside `target`, a record file that is there, whose text a save as `how` would change, emptying it
+    /// included (#595), and which is not the comment the document came with.
+    fn changed_comment_file(&self, target: &std::path::Path, how: SaveHow) -> Option<std::path::PathBuf> {
+        if save_kind(target) != Some(".cfg") {
+            return None;
+        }
+        let hdr = target.with_extension("hdr");
+        let there = std::fs::read(&hdr).ok()?;
+        // (An empty one says nothing.)
+        if there.is_empty() || there == self.new_comment_bytes().unwrap_or_default() {
+            return None;
+        }
+        // (Its text as an open reads it, whatever its line ends.)
+        let text = self.comment_bytes(fvb_core::settree::one_cr(&comtrade::decode_bytes(&there, self.hdr_cp)));
+        let own = text.is_some() && text == self.hdr_saved;
+        (!own && self.rewrites(target, how)).then_some(hdr)
+    }
+
+    /// A save as `how` to `target` writes the record, not only the files beside it.
+    fn rewrites(&self, target: &std::path::Path, how: SaveHow) -> bool {
+        !self.pending.is_empty() || how.file != self.osc.file_type() || !self.new_record(how.complex).as_before() || !self.copies().is_empty() || !self.record_in_place(target)
     }
 
     /// The document's own `.set`, when a save to `target`, a file that is there, would put another record's settings in its
@@ -2313,6 +2452,7 @@ mod complex;
 mod copies;
 mod delete;
 mod new_record;
+pub(crate) use new_record::lost_in;
 mod own_set;
 mod save_window;
 mod view_state;
@@ -2325,6 +2465,8 @@ pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
 #[cfg(test)]
 mod as_shown;
+#[cfg(test)]
+mod beside_tests;
 #[cfg(test)]
 mod copies_tests;
 #[cfg(test)]

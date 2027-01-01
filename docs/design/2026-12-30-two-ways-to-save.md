@@ -146,3 +146,25 @@ into that, with 2013 and FLOAT32, and says why. A new name is proposed for a fil
 A channel keeps its scale and numbers while the new type can have them, else it gets a scale made for it. The document is the new
 record afterwards, opened from its file: its undo history ends with a save in another type, as with computed channels. The rules are in
 [comtrade.md](../comtrade.md#another-standard-or-data-format).
+
+## A record's comment is its own (#595, #541, 0.12.0)
+
+The `.hdr` goes by the file's name only, so a record could show the comment of another one: a new `.cfg` beside a `.hdr`
+left from a record that is gone (#595), and a `.cff` without a comment beside a `.cfg` saved later with the same name (#541).
+One rule for both: **a record that CASTOR writes says its own comment, an empty one too, and a `.hdr` beside a `.cfg` is that
+`.cfg`'s.** So a `.cff` always has an HDR section; a `.cfg` without a comment empties a `.hdr` that is there, after the
+question Save As asks before it replaces one (nothing is deleted, none is created where none was); and a `.cff` without an
+HDR section, which Save does not rewrite, reads the `.hdr` only when no `.cfg` of its name is there. Other programs' records
+(`.cfg` with `.hdr`, `.cff` with or without HDR) read as before, but for that last case with all three files of one name.
+
+There it hides a comment that may be the `.cff`'s own: another program's `rec.cff` without HDR keeps it in `rec.hdr`, and a
+`rec.cfg` saved beside it with the same comment or with none leaves that text in place, but the `.cff` no longer shows it.
+Nothing in the files tells whose the `.hdr` is (the comment as it was, or a paste's summary), so showing it would bring
+#541 back.
+
+Save As asks before it empties or replaces a `.hdr`, beside a record file that is there too: the system's own question
+names the record file only. It does not ask for the comment the record came with, nor when the record file is not written.
+The rules are in [comtrade.md](../comtrade.md#a-records-comment-is-its-own).
+
+The archive (`.zip`) keeps its form (point 9 above) but writes its names in the page a new record would (#594): 1251 when a
+name needs it. When an open would guess another page from those names, it holds a `.set` with the page alone.
