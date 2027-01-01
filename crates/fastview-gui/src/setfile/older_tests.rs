@@ -186,3 +186,44 @@ fn the_files_of_0_11_have_their_angles() {
         assert_eq!(names(&again(&path)), ["S", "Q"], "{tag}: another formula");
     }
 }
+
+/// The settings of a long record are worked out whole only where its beginning fits them: a group that fits neither as 0.11.0
+/// nor as now costs two beginnings. The beginning says no of no channel that has its angle, one over a channel without the DC
+/// part of the whole record too, and yes of none that is another one after it.
+#[test]
+fn a_group_that_does_not_fit_is_not_worked_out_whole() {
+    use super::complex::{give_angles, BEGINNING, WORKED_OUT};
+    const N: usize = 5 * BEGINNING;
+    for (case, counts) in [((50.0, 49.7, 1000.0), false), ((60.0, 59.95, 1000.0), true)] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = again(&long_record(dir.path(), case, 1, "FLOAT32", N));
+        let to = dir.path().join("new.cfg");
+        saved(&mut app, &to, counts);
+        let t = set(dir.path(), "new");
+        let read = |change: &dyn Fn(&mut SetNode), damage: Option<usize>| {
+            let mut t = t.clone();
+            change(t.sections.get_mut("Oscillogram").unwrap().children.get_mut("ComplexChannels").unwrap().children.get_mut("1").unwrap());
+            let file = again(&to);
+            let mut osc = file.docs[0].osc.clone();
+            for c in &mut osc.analog[3..] {
+                c.angle = fvb_core::comtrade::Angle::Unknown;
+                if let Some(k) = damage {
+                    c.samples[k] *= 1.5;
+                }
+            }
+            WORKED_OUT.with(|n| n.set(0));
+            give_angles(&t, &mut osc, &file.docs[0].file_keys());
+            let with = osc.analog.iter().filter(|c| c.known_phasors().is_some()).count();
+            (with, WORKED_OUT.with(|n| n.get()))
+        };
+        assert_eq!(read(&|_| {}, None), (4, BEGINNING + N), "counts {counts}: as it was saved");
+        let another = |g: &mut SetNode| {
+            for f in g.children.values_mut().filter(|n| n.attrs.contains_key("Formula")) {
+                let text = f.get_str("Formula", "").replace("Ua", "Ia");
+                f.set_str("Formula", &text);
+            }
+        };
+        assert_eq!(read(&another, None), (0, 2 * BEGINNING), "counts {counts}: other formulas");
+        assert_eq!(read(&|_| {}, Some(N - 50)).0, 0, "counts {counts}: another curve at the end");
+    }
+}

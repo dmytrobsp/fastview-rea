@@ -1426,6 +1426,21 @@ impl Doc {
         self.flag_digital(false);
     }
 
+    /// Keeps the first `n` samples of the record and of what [`Doc::flag_channels`] made of it, for the formulas to be worked out
+    /// over these alone.
+    pub(crate) fn keep_beginning(&mut self, n: usize) {
+        for osc in [&mut self.osc, &mut self.flagged] {
+            osc.time.truncate(n);
+            osc.freq_track.truncate(n);
+            for c in &mut osc.analog {
+                c.samples.truncate(n);
+                c.missing.truncate(n);
+            }
+            osc.digital.iter_mut().for_each(|c| c.samples.truncate(n));
+        }
+        self.shown.iter_mut().flatten().for_each(|s| s.truncate(n));
+    }
+
     /// Analog channel `i`'s window of statistics and phasors: a period at its own rate
     /// when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
