@@ -76,6 +76,18 @@ pub fn px_at(y: f32, w: f32) -> f32 {
     }
 }
 
+/// The y to draw the border of a lane ending at `end` by, a line `w` wide: its last rows. Off Windows at egui's
+/// fractional scale they are the `w` device pixels ending where the rule at `end` starts, so the last lane's border
+/// merges into the rule: `px_at` steps back in points, 1.25 or 1.75 pixels, and left an empty row between (#635).
+pub fn lane_border_y(end: f32, w: f32) -> f32 {
+    let d = crate::dpi::device();
+    if d == 1.0 {
+        px_at(end - w, w)
+    } else {
+        (end * d).round() / d - w / 2.0
+    }
+}
+
 /// The fit scale at the current work-area scale: start at 1.0 and halve while
 /// `width / (n·px_per_sample()) < f` — the largest power of two that shows the whole record (the zoom-out's limit).
 pub fn fit_scale(width: f32, n: usize) -> f64 {
@@ -1435,13 +1447,13 @@ impl PastedTimes<'_> {
     }
 
     /// The window of a pasted channel's own statistics:
-    /// round(own rate / 50) — 50 Hz fixed — or `rec_n` without
+    /// [`fvb_core::signal::own_period`] at the record's network frequency, or `rec_n` without
     /// an own rate.
-    pub fn own_period(&self, rec_n: usize) -> usize {
+    pub fn own_period(&self, rec_n: usize, line_freq: f64) -> usize {
         if self.own_rate == 0.0 {
             rec_n
         } else {
-            (self.own_rate / 50.0).round().max(1.0) as usize
+            fvb_core::signal::own_period(self.own_rate, line_freq).max(1)
         }
     }
 
@@ -1563,7 +1575,7 @@ mod draw_tests {
         let r = |m: usize| [10.0, 20.0, 30.0, 40.0, 50.0][m.min(4)];
         // k = 5: t = 1500 µs between own samples 1 and 2.
         assert_eq!(p.stat_at(5, 5, &r), 20.0 + (20.0 - 30.0) * 0.5);
-        assert_eq!(p.own_period(40), 20, "round(own rate / 50)");
+        assert_eq!([50.0, 60.0, 0.0].map(|f| p.own_period(40, f)), [20, 17, 20], "round(own rate / network frequency)");
         // Past the last own sample (5 ms): falls to 0 within one period.
         assert_eq!(at(10), 5.0);
         assert_eq!(at(11), 2.5);

@@ -12,6 +12,7 @@ mod axis_page;
 mod banned_words;
 mod chandlg;
 mod colordlg;
+mod crisp;
 mod chansel;
 mod comments;
 mod d2d;
@@ -1270,15 +1271,19 @@ impl eframe::App for App {
         [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0, 1.0]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The frame before this one, its painting included.
+        if let Some(seconds) = frame.info().cpu_usage {
+            self.frame_took(seconds.into());
+        }
         // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
         #[cfg(windows)]
         let _in_frame = printq::frame_guard();
         #[cfg(windows)]
         {
-            minsize::install_on(_frame);
+            minsize::install_on(frame);
             if self.chrome.own_caption {
-                winframe::install_on(_frame, ctx);
+                winframe::install_on(frame, ctx);
             }
             printq::set_app(self);
         }
@@ -1359,6 +1364,7 @@ impl App {
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
+        self.frame_began = ctx.input(|i| i.time);
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
@@ -1403,6 +1409,10 @@ impl App {
         self.geo.ppp = ctx.pixels_per_point();
         // Line widths round to whole device pixels: off Windows egui's points may be 1.25 or 1.5 device pixels (#383).
         dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.geo.ppp });
+        // The chrome's 1 pt lines too, off Windows (#474; in tests on Windows as well, where they run at other scales).
+        if !DEVICE_PIXELS || cfg!(test) {
+            crisp::install(ctx);
+        }
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab

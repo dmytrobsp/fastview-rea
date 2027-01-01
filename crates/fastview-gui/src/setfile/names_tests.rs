@@ -5,7 +5,6 @@ use super::beside_tests::{names_of, record_of, save};
 use super::new_record_tests::{again, answered, opened};
 use super::own_set_tests::set;
 use crate::app::{App, ChanKey, Command};
-use crate::comments::{Comment, CommentKind};
 use crate::quick_ui::PAGE_KEYS;
 use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
@@ -60,28 +59,29 @@ fn the_quick_analysis_follows_a_rename() {
     assert_eq!(picks(&app), ["Ia"; 2]);
 }
 
-/// #601: an undo and a redo over a rename, also when the record has another number of channels on their other side.
+/// #601: a rename is no step, so an undo and a redo leave it and the pick; what a step takes away and brings back with a name
+/// of another page or one that has been given since is picked by its name of then.
 #[test]
 fn the_quick_analysis_follows_an_undo_over_a_rename() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = opened(dir.path(), "BINARY", 1999);
     pick(&mut app, "Ia");
-    app.snapshot_undo();
-    rename(&mut app, ChanKey::Analog(1), "Струм");
-    app.undo();
-    assert_eq!(picks(&app), ["Ia"; 2], "undone");
-    app.redo();
-    assert_eq!(picks(&app), ["Струм"; 2], "redone");
-    // A paste, then a rename, then the undo of both.
     app.docs[0].selection = [ChanKey::Analog(0)].into();
     app.copy_channels_for_merge();
     app.paste_channels_for_merge();
     assert!(!app.docs[0].pending.is_empty());
-    rename(&mut app, ChanKey::Analog(1), "Струм фази");
-    assert_eq!(picks(&app), ["Струм фази"; 2]);
+    rename(&mut app, ChanKey::Analog(1), "Струм");
     app.undo();
     assert!(app.docs[0].pending.is_empty());
-    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), picks(&app)), ("Струм", ["Струм", "Струм"].map(String::from)));
+    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), picks(&app)), ("Струм", ["Струм", "Струм"].map(String::from)), "undone");
+    app.redo();
+    assert_eq!(picks(&app), ["Струм"; 2], "redone");
+    // The channel deleted, its name given to another one, and back: it has another name.
+    app.delete_channels(0, &[ChanKey::Analog(1)], false);
+    rename(&mut app, ChanKey::Analog(0), "Струм");
+    app.undo();
+    let names: Vec<String> = [0, 1].map(|i| app.docs[0].osc.analog[i].id.clone()).to_vec();
+    assert!(names[0] == "Струм" && names[1] != "Струм", "{names:?}");
 }
 
 /// #601: after a load of settings the pages name the channels as these are called then: by the file's names where the file
@@ -301,7 +301,7 @@ fn a_renamed_channel_has_one_colour_everywhere() {
     }
 }
 
-/// #609: so it is with a name that another code page gives the channel, at the open too, and with an undo.
+/// #609: so it is with a name that another code page gives the channel, at the open too.
 #[test]
 fn an_automatic_colour_follows_the_name_in_the_code_page() {
     let dir = tempfile::tempdir().unwrap();
@@ -315,12 +315,9 @@ fn an_automatic_colour_follows_the_name_in_the_code_page() {
     let green = egui::Color32::from_rgb(0, 114, 41);
     let mut app = again(&rec);
     assert_eq!((app.docs[0].osc.analog[2].id.as_str(), colour(&app, 2)), ("Iб", (green, false)), "opened");
-    app.snapshot_undo();
     app.apply_codepage(0, Encoding::Cp1251);
     let other = (crate::app::table_color(2), false);
     assert_eq!(colour(&app, 2), other);
-    app.undo();
-    assert_eq!(colour(&app, 2), other, "the undo leaves the page");
     app.apply_codepage(0, Encoding::Cp866);
     assert_eq!(colour(&app, 2), (green, false));
     let out = dir.path().join("out.cfg");
@@ -328,44 +325,65 @@ fn an_automatic_colour_follows_the_name_in_the_code_page() {
     assert_eq!(colour(&again(&out), 2), (green, false));
 }
 
-/// An undo or a redo of an older step leaves the code page as it is now, and so the names read in it, with what names them.
+/// The merge and the paste are a step each.
+fn twice(app: &mut App, go: fn(&mut App)) {
+    go(app);
+    go(app);
+}
+
+/// An undo or a redo leaves the code page as it is now, and so the names of the channels it brings back read in it, with what
+/// names them.
 #[test]
 fn an_undo_leaves_the_names_in_the_code_page_of_now() {
     let dir = tempfile::tempdir().unwrap();
     let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
     let mut app = again(&rec);
-    app.append_computed(&[("K".into(), "Струм*2".into())]).unwrap();
-    app.docs[0].loose_defs.push(("R".into(), "Струм*3".into()));
-    app.docs[0].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(1), value: 1.0, from: 1, to: 5 }));
-    pick(&mut app, "Струм");
-    app.snapshot_undo();
-    rename(&mut app, ChanKey::Analog(0), "Перша");
+    app.docs[0].selection = [ChanKey::Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    app.merge_records();
+    let na = app.docs[0].osc.analog.len();
+    assert_eq!(na, 4, "{:?}", app.dlg.alert());
+    let at = app.docs[0].osc.analog.iter().position(|a| a.id.starts_with("Струм") && a.id != "Струм").unwrap();
+    let merged = app.docs[0].osc.analog[at].id.clone();
+    app.append_computed(&[("K".into(), format!("\"{merged}\"*2"))]).unwrap();
+    twice(&mut app, App::undo);
+    assert_eq!(app.docs[0].osc.analog.len(), 3);
     app.apply_codepage(0, Encoding::Cp1251);
-    let names = names_of(&app);
-    for what in ["undone", "redone"] {
-        if what == "undone" { app.undo() } else { app.redo() }
-        let now = names_of(&app);
-        assert_eq!((&now[3], &now[5]), (&names[3], &names[5]), "{what}");
-        assert_eq!(app.docs[0].original_name(ChanKey::Analog(0)).is_some(), what == "redone", "{what}");
-        assert_eq!(picks(&app), [names[3].clone(), names[3].clone()], "{what}");
-        assert_eq!((app.docs[0].computed[0].formula.clone(), app.docs[0].loose_defs[0].1.clone()), (format!("\"{}\"*2", names[3]), format!("\"{}\"*3", names[3])), "{what}");
-        assert!(matches!(app.docs[0].comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(1), .. }), "{what}");
-    }
+    let own = names_of(&app);
+    twice(&mut app, App::redo);
+    let d = &app.docs[0];
+    let want = crate::recdlg::decode_name(&comtrade::encode_text(&merged, Encoding::Cp866), Encoding::Cp1251, Encoding::Cp1251);
+    assert_ne!(want, merged);
+    assert_eq!(d.osc.analog[at].id, want);
+    assert!(own.iter().all(|n| names_of(&app).contains(n)), "{own:?}");
+    let k = d.computed.iter().find(|c| c.name == "K").expect("the formula over it");
+    assert_eq!(k.formula, format!("\"{want}\"*2"));
+    twice(&mut app, App::undo);
+    assert_eq!(names_of(&app), own);
 }
 
-/// So it is with the file's name of a renamed channel when every other name reads alike in both pages.
+/// So it is with the file's name of a renamed channel that comes back when every other name reads alike in both pages.
 #[test]
 fn an_undo_reads_a_renamed_channels_own_name_again() {
     let dir = tempfile::tempdir().unwrap();
-    let rec = record_of(dir.path(), ["S", "Струм", "Ia", "D1"], Encoding::Cp866);
+    let rec = record_of(dir.path(), ["S", "Ua", "Струм", "D1"], Encoding::Cp866);
     let mut app = again(&rec);
-    rename(&mut app, ChanKey::Analog(0), "Ua 1");
-    app.snapshot_undo();
+    rename(&mut app, ChanKey::Analog(1), "Ia");
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    let d = &mut app.docs[0];
+    d.computed[0].name_raw = Some(crate::app::RawName { bytes: comtrade::encode_text("Струм 2", Encoding::Cp866), seen: "Струм 2".into(), alias: true });
+    app.merge_records();
+    let named = |app: &App| app.docs[0].osc.analog.iter().enumerate().filter_map(|(i, _)| app.docs[0].original_name(ChanKey::Analog(i))).find(|n| n.ends_with(" 2"));
+    assert_eq!(named(&app).as_deref(), Some("Струм 2"));
+    twice(&mut app, App::undo);
     app.apply_codepage(0, Encoding::Cp1251);
-    let file = app.docs[0].original_name(ChanKey::Analog(0));
-    assert_ne!(file.as_deref(), Some("Струм"));
-    app.undo();
-    assert_eq!((names_of(&app)[2].as_str(), app.docs[0].original_name(ChanKey::Analog(0))), ("Ua 1", file));
+    twice(&mut app, App::redo);
+    assert_eq!(named(&app).as_deref(), Some("‘ваг¬ 2"));
 }
 
 /// The bytes of the files `name`.cfg and .dat in `dir`.

@@ -30,8 +30,7 @@ const ASKED: usize = 400;
 /// the record's one period.
 pub fn periods(osc: &Oscillogram, own_rate: f64) -> Vec<(usize, usize)> {
     let len = osc.sample_count();
-    let f = if osc.line_freq > 0.0 { osc.line_freq } else { 50.0 };
-    let of = |rate: f64| (rate / f).round() as usize;
+    let of = |rate: f64| crate::signal::own_period(rate, osc.line_freq);
     if own_rate != 0.0 {
         return vec![(of(own_rate), len)];
     }

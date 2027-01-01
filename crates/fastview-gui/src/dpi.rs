@@ -96,8 +96,12 @@ pub fn with_device<R>(ppp: f32, f: impl FnOnce() -> R) -> R {
 
 /// `v` points to whole device pixels ([`device`]), at least one: a line width that covers whole pixels.
 fn whole_device_px(v: f32, f: f32) -> f32 {
-    let d = device();
-    (v * f * d).round().max(1.0) / d
+    whole_px_at(v * f, device())
+}
+
+/// `v` points to whole device pixels on a screen of `d` of them a point, at least one.
+pub fn whole_px_at(v: f32, d: f32) -> f32 {
+    (v * d).round().max(1.0) / d
 }
 
 /// A line width of the channel area given at 100 %: [`zs`] where a point is a device pixel; elsewhere (egui's

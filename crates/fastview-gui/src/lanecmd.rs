@@ -390,9 +390,9 @@ impl Doc {
         }
     }
 
-    /// Every colour the colour dialog can change, as shown, to tell whether an OK changed anything (one undo step if
-    /// it did): each channel's curve colour (a discrete one's bar too) and its name colour. An OK that gives a channel
-    /// the colour it already shows changes nothing seen and is no step.
+    /// Every colour the colour dialog can change, as shown: each channel's curve colour (a discrete one's bar too) and its
+    /// name colour.
+    #[cfg(test)]
     pub fn colour_state(&self) -> Vec<(Color32, Color32, Color32)> {
         crate::chandlg::rows(self).into_iter().map(|k| (self.color_of(k), self.bar_color_of(k), self.name_color_of(k))).collect()
     }
@@ -454,10 +454,9 @@ impl App {
     /// (a format change can be undone and redone; the `.set` change marks the record modified).
     pub fn toggle_name_part(&mut self, ai: usize, part: NamePart) {
         let Some(d) = self.docs.get_mut(ai) else { return };
-        let before = App::snapshot_of_doc(d);
-        if d.toggle_name_part_selected(part) {
-            App::push_undo(d, before);
-        }
+        d.lane_step(|d| {
+            d.toggle_name_part_selected(part);
+        });
     }
 }
 

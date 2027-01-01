@@ -717,7 +717,7 @@ fn shown_by_name(d: &Doc, name: &str) -> fvb_core::units::Shown {
 /// raised to N, then capped at the sample count itself — so the default
 /// range ends one past the samples, at a (0, 0) point.
 /// A channel's bins in the frequency diagram: its window is
-/// round(own rate / 50) with an own rate, else the record's, and
+/// a period of the network frequency at its own rate when it has one, else the record's, and
 /// the correction runs at that rate too.
 /// The scale the frequency diagram's noise threshold is taken against (#93): the window's largest |sample|.
 pub(crate) fn freq_magnitude(samples: &[f64], pos: usize, n: usize, periods: usize) -> f64 {
@@ -2912,15 +2912,22 @@ impl FreqReading {
         c.bins.get(self.periods).copied().unwrap_or(0.0)
     }
 
-    /// Bin `k` of channel `c` in percent of the chosen norm. The fundamental in percent of itself reads 100 (#60).
-    pub fn percent_of(&self, c: &Spectrum, k: usize) -> f64 {
+    /// Bin `k` of channel `c` in percent of the chosen norm; `None` where that is 0 (#622) or the bin is no number. The
+    /// fundamental in percent of itself reads 100 (#60).
+    pub fn percent_of(&self, c: &Spectrum, k: usize) -> Option<f64> {
         let norm = if self.use_rms { c.rms } else { self.h1(c) };
-        fvb_core::views::percent_bar_value(c.bins[k], norm, k == self.periods && !self.use_rms, c.magnitude)
+        fvb_core::views::percent_bar_value(c.bins[k], norm, k == self.periods && !self.use_rms, c.magnitude).filter(|_| c.bins[k].is_finite())
     }
 
-    /// The value at bar `k` of channel `c`.
+    /// The value at bar `k` of channel `c`, «—» for none.
     pub fn label(&self, c: &Spectrum, k: usize) -> String {
-        fvb_core::views::freq_label(if self.percent { self.percent_of(c, k) } else { c.bins[k] }).trim().to_string()
+        let v = if self.percent { self.percent_of(c, k) } else { Some(c.bins[k]).filter(|v| v.is_finite()) };
+        v.map_or_else(|| "—".into(), |v| fvb_core::views::freq_label(v).trim().to_string())
+    }
+
+    /// Whether bin `k` of channel `c` has a bar: not in percent of a norm that is 0 (#622).
+    pub fn has_bar(&self, c: &Spectrum, k: usize) -> bool {
+        c.bins[k] != 0.0 && (!self.percent || self.percent_of(c, k).is_some())
     }
 
     /// The largest bin shown of channel `c`, which its bars are scaled to; 1 when all are 0.
@@ -2995,7 +3002,7 @@ impl FreqPaint<'_> {
                 let t = tl.bar_offset(g, v, max);
                 let sl = g.left + tl.slot_left(g, c, k);
                 let bl = sl + tl.inset;
-                if v != 0.0 {
+                if self.r.has_bar(ch, k) {
                     self.bar(bl, row_top + g.px(12) + g.h + t, yb - g.px(18), ch.color);
                 }
                 self.bar_label(self.r.label(ch, k), (sl, bl), row_top, t);
@@ -4517,10 +4524,10 @@ mod tests {
         crate::dpi::set(96);
     }
 
-    /// #93 at the diagram's wiring: a constant channel's window gives a magnitude, and with it every «%» label
-    /// reads 0; a magnitude of 0 (the wiring dropped) would print the noise.
+    /// #93 at the diagram's wiring: a constant channel's window gives a magnitude, and with it no bin has a
+    /// percentage; a magnitude of 0 (the wiring dropped) would print the noise.
     #[test]
-    fn a_constant_channel_prints_zero_percent_labels() {
+    fn a_constant_channel_prints_no_percentages() {
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
         let n = d.osc.samples_per_cycle().max(2);
@@ -4533,9 +4540,9 @@ mod tests {
         let sp = freq_bins(d, samples, Some(ChanKey::Analog(0)), d.osc.analog[0].own_rate, pos, periods, k_max);
         let magnitude = freq_magnitude(samples, pos, n, periods);
         assert!(magnitude > 200.0, "the window's magnitude is the level");
-        let labels = |m: f64| -> Vec<String> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::freq_label(fvb_core::views::percent_bar_value(v, sp[periods], k == periods, m)).trim().to_string()).collect() };
-        assert_eq!(labels(magnitude), vec!["0"; k_max + 1]);
-        assert_ne!(labels(0.0), vec!["0"; k_max + 1], "without the magnitude the noise is printed");
+        let percents = |m: f64| -> Vec<Option<f64>> { sp.iter().enumerate().map(|(k, &v)| fvb_core::views::percent_bar_value(v, sp[periods], k == periods, m)).collect() };
+        assert_eq!(percents(magnitude), vec![None; k_max + 1]);
+        assert!(percents(0.0).iter().all(Option::is_some), "without the magnitude the noise is printed");
     }
     /// The thumb of a plane's scroll bar on its page (its rounded ends and its body): where it starts and ends.
     fn plane_thumb(track: Rect, pos: i32, page: i32, m: i32) -> (f32, f32) {
@@ -4881,7 +4888,9 @@ mod tests {
     ///
     /// The pages with every diagram filled (`GOLDEN_RICH`, see `page_hashes`) were made on the milestone tip d1703e4
     /// (the circle and differential pages at 192 to 600 dpi re-made in diff-pan: one grey level on a few dozen text
-    /// pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins).
+    /// pixels, as above; in 0.10.0, #370, the 158 dpi rows moved to 300 and 400 dpi sheets, with 96 dpi twins). In 0.12.0
+    /// (#622) the frequency pages, the first: the record is read at its first sample, before a whole period, where there is
+    /// no fundamental, and the percentages are «—» instead of 0; with 0 in their place the pages had the old hashes.
     fn check_part(rich: bool, part: Part) {
         assert_eq!(page_hashes(rich, Some(part)), part_rows(rich, part));
     }
@@ -4926,31 +4935,31 @@ mod tests {
     }
 
     const GOLDEN_RICH: &[(u32, u32, bool, usize, u64)] = &[
-    (96, 96, false, 1, 4468952163419122464),
+    (96, 96, false, 1, 15474969261920824503),
     (96, 96, false, 2, 3422094879517752064),
     (96, 96, false, 3, 13512807416014875298),
     (96, 96, false, 4, 14160892643171291953),
-    (96, 192, false, 1, 8832186698478733362),
+    (96, 192, false, 1, 15807813686775862560),
     (96, 192, false, 2, 14703064189859268549),
     (96, 192, false, 3, 11178490647370052034),
     (96, 192, false, 4, 1977017589514496226),
-    (96, 300, false, 1, 9952439852995747245),
+    (96, 300, false, 1, 3439454938971120103),
     (96, 300, false, 2, 3259681560426736126),
     (96, 300, false, 3, 16405474996926587483),
     (96, 300, false, 4, 9270370342290499635),
-    (96, 400, false, 1, 14915696534482854219),
+    (96, 400, false, 1, 1467519961799483319),
     (96, 400, false, 2, 4294652543260630893),
     (96, 400, false, 3, 4131672681872197395),
     (96, 400, false, 4, 5657440919747850154),
-    (96, 600, false, 1, 4183400853925918808),
+    (96, 600, false, 1, 6452466989277311),
     (96, 600, false, 2, 14996351523674776401),
     (96, 600, false, 3, 15181586421665311498),
     (96, 600, false, 4, 16334221566575265544),
-    (158, 300, false, 1, 9952439852995747245),
+    (158, 300, false, 1, 3439454938971120103),
     (158, 300, false, 2, 3259681560426736126),
     (158, 300, false, 3, 16405474996926587483),
     (158, 300, false, 4, 9270370342290499635),
-    (158, 400, false, 1, 14915696534482854219),
+    (158, 400, false, 1, 1467519961799483319),
     (158, 400, false, 2, 4294652543260630893),
     (158, 400, false, 3, 4131672681872197395),
     (158, 400, false, 4, 5657440919747850154),

@@ -77,41 +77,49 @@ fn phasors_use_the_runtime_sin_cos() {
     must_differ("phasors, the sums", dre + dim);
 }
 
+/// The corrected harmonic 1 over one period, with these sine and cosine: weights dt/2, dt, dt/2 + τ − τ²/2dt, τ²/2dt; the mean
+/// by them taken out; angle j·(((n/p)·2π)·f·dt).
+fn corrected(x: &[f64], idx: usize, fs: f64, f: f64, fns: Fns) -> Complex64 {
+    let (dt, p) = (1.0 / fs, 1.0);
+    let m = p * fs / f;
+    let k = m.floor() as usize;
+    let tau = p / f - k as f64 / fs;
+    let th = 2.0 * std::f64::consts::PI * 1.0 * f * dt;
+    let weight = |j: usize| {
+        let tail = tau * tau / (2.0 * dt);
+        if j == 0 {
+            dt / 2.0
+        } else if j < k {
+            dt
+        } else if j == k {
+            dt / 2.0 + tau - tail
+        } else {
+            tail
+        }
+    };
+    let (mut s, mut wave, mut sum) = (Complex64::default(), Complex64::default(), 0.0);
+    for j in 0..=k + 1 {
+        let v = weight(j) * x[idx - j];
+        let a = j as f64 * th;
+        let u = Complex64::new(-(fns.0)(a), (fns.1)(a));
+        s += u * v;
+        wave += u * weight(j);
+        sum += v;
+    }
+    s -= wave * (f / p * sum);
+    s * (2f64.sqrt() * f / p)
+}
+
 #[test]
 fn the_corrected_harmonic_uses_the_runtime_sin_cos() {
-    // Weights dt/2, dt, dt/2 + τ − τ²/2dt, τ²/2dt; angle j·(((n/p)·2π)·f·dt).
-    fn reference(x: &[f64], idx: usize, fs: f64, f: f64, fns: Fns) -> Complex64 {
-        let (dt, p) = (1.0 / fs, 1.0);
-        let m = p * fs / f;
-        let k = m.floor() as usize;
-        let tau = p / f - k as f64 / fs;
-        let th = 2.0 * std::f64::consts::PI * 1.0 * f * dt;
-        let mut s = Complex64::default();
-        for j in 0..=k + 1 {
-            let tail = tau * tau / (2.0 * dt);
-            let w = if j == 0 {
-                dt / 2.0
-            } else if j < k {
-                dt
-            } else if j == k {
-                dt / 2.0 + tau - tail
-            } else {
-                tail
-            };
-            let v = w * x[idx - j];
-            let a = j as f64 * th;
-            s += Complex64::new(-(fns.0)(a), (fns.1)(a)) * v;
-        }
-        s * (2f64.sqrt() * f / p)
-    }
     let (mut dre, mut dim) = (0, 0);
     let pairs = (0..120).map(|i| (900.0 + 31.0 * i as f64, 47.0 + 0.043 * i as f64));
     for (fs, f) in pairs {
         let x = samples(400, fs as u64);
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs };
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0, as_0_11: false };
         for idx in [150usize, 211, 399] {
-            let (a, b) = (reference(&x, idx, fs, f, TRIG), reference(&x, idx, fs, f, STD));
+            let (a, b) = (corrected(&x, idx, fs, f, TRIG), corrected(&x, idx, fs, f, STD));
             dre += usize::from(a.re != b.re);
             dim += usize::from(a.im != b.im);
             assert_eq!(c.harmonic(&x, idx, 1.0, false, 1.0), a, "fs={fs} f={f} idx={idx}");
@@ -291,28 +299,12 @@ fn the_polar_impedance_pair_uses_both_halves() {
     }
 }
 
-/// The corrected harmonic with the impulse at `x[idx − j]`: its term is `−sin(j·θ)`,
-/// `cos(j·θ)` times the weight of step j.
+/// The corrected harmonic with the impulse at `x[idx − j]`, whose angle is j·θ.
 #[test]
 fn the_corrected_harmonic_uses_both_halves() {
     let idx = 300usize;
-    let reference = |(fs, f, j): (f64, f64, usize), fns: Fns| {
-        let (dt, p) = (1.0 / fs, 1.0);
-        let k = (p * fs / f).floor() as usize;
-        let tau = p / f - k as f64 / fs;
-        let th = 2.0 * std::f64::consts::PI * 1.0 * f * dt;
-        let tail = tau * tau / (2.0 * dt);
-        let w = if j < k {
-            dt
-        } else if j == k {
-            dt / 2.0 + tau - tail
-        } else {
-            tail
-        };
-        let v = w * 1.3;
-        let a = j as f64 * th;
-        Complex64::new(-(fns.0)(a), (fns.1)(a)) * v * (2f64.sqrt() * f / p)
-    };
+    let x = |j: usize| impulse(400, idx - j, 1.3);
+    let reference = |(fs, f, j): (f64, f64, usize), fns: Fns| corrected(&x(j), idx, fs, f, fns);
     let cands = (0..120).flat_map(|a| {
         let (fs, f) = (900.0 + 31.0 * a as f64, 47.0 + 0.043 * a as f64);
         let k = (fs / f).floor() as usize;
@@ -320,8 +312,8 @@ fn the_corrected_harmonic_uses_both_halves() {
     });
     halves("harmonic", cands, reference, |(fs, f, j)| {
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs };
-        c.harmonic(&impulse(400, idx - j, 1.3), idx, 1.0, false, 1.0)
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0, as_0_11: false };
+        c.harmonic(&x(j), idx, 1.0, false, 1.0)
     });
 }
 

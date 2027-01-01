@@ -324,6 +324,11 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
+    /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
+    /// network frequency for a frequency channel that reads 0, the mean under the correction
+    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
+    pub as_0_11: bool,
 }
 
 /// A frequency candidate outside the file's channels: a formula channel
@@ -427,6 +432,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            as_0_11: self.as_0_11,
         }
     }
 
@@ -460,12 +466,12 @@ impl Oscillogram {
     }
 
     /// The window of a channel's statistics and phasors (every
-    /// signal function): round(own rate / 50) for a channel with an
-    /// own rate (a fixed 50), else the record's
+    /// signal function): [`crate::signal::own_period`] for a channel with an
+    /// own rate, else the record's
     /// [`Oscillogram::samples_per_cycle`].
     pub fn period_of(&self, own_rate: f64) -> usize {
         if own_rate != 0.0 {
-            (own_rate / 50.0).round() as usize
+            crate::signal::own_period(own_rate, self.line_freq)
         } else {
             self.samples_per_cycle()
         }

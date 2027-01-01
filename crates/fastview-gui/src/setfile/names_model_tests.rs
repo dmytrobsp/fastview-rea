@@ -13,6 +13,9 @@ use fvb_core::comtrade::{self, Encoding};
 use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 
+/// A definition: its number, its name and the channel it is over.
+type Def = (u32, String, u32);
+
 /// A channel of the record, known by its number whatever it is called.
 #[derive(Clone, Debug)]
 struct Chan {
@@ -33,8 +36,7 @@ struct Model {
     page: Encoding,
     /// The analog channels and the discrete ones.
     chans: [Vec<Chan>; 2],
-    /// A definition's name and the channel it is over.
-    defs: Vec<(String, u32)>,
+    defs: Vec<Def>,
     pick: Option<u32>,
     pairs: Vec<(u32, u32)>,
 }
@@ -43,14 +45,17 @@ struct Model {
 #[derive(Clone, Debug)]
 struct Taken {
     chans: Vec<(usize, usize, Chan)>,
-    defs: Vec<(String, u32)>,
+    defs: Vec<Def>,
     pairs: Vec<(u32, u32)>,
 }
 
 #[derive(Clone, Debug)]
 enum Step {
-    Record(Model),
-    Load(Model),
+    /// Of the record as a whole, which changed nothing that goes by names: renames, colours and formulas are no steps, and no
+    /// undo takes them back.
+    Record,
+    /// The other side, and the definitions of this one: one made since is of neither and stays.
+    Load(Model, BTreeSet<u32>),
     /// The channels, and what went with them while they are not there.
     Gone(Vec<u32>, Option<Taken>),
 }
@@ -89,7 +94,7 @@ impl Model {
             self.chans[kind].retain(|c| !dead.contains(&c.id));
         }
         let defs = std::mem::take(&mut self.defs);
-        (out.defs, self.defs) = defs.into_iter().partition(|d| dead.contains(&d.1));
+        (out.defs, self.defs) = defs.into_iter().partition(|d| dead.contains(&d.2));
         let pairs = std::mem::take(&mut self.pairs);
         (out.pairs, self.pairs) = pairs.into_iter().partition(|p| dead.contains(&p.0) || dead.contains(&p.1));
         out
@@ -106,11 +111,13 @@ impl Model {
     /// The step undone or redone; the one that goes the other way.
     fn step(&mut self, s: Step) -> Step {
         match s {
-            Step::Load(m) => Step::Load(std::mem::replace(self, m)),
-            Step::Record(m) => {
-                let was = self.clone();
-                (self.chans, self.defs) = (m.chans, m.defs);
-                Step::Record(was)
+            Step::Record => Step::Record,
+            Step::Load(mut side, of_here) => {
+                let has = |v: &[Def], id: u32| v.iter().any(|d| d.0 == id);
+                let came = side.defs.iter().map(|d| d.0).filter(|id| !has(&self.defs, *id)).collect();
+                let since: Vec<Def> = self.defs.iter().filter(|d| !of_here.contains(&d.0) && !has(&side.defs, d.0)).cloned().collect();
+                side.defs.extend(since);
+                Step::Load(std::mem::replace(self, side), came)
             }
             Step::Gone(ids, None) => {
                 let t = self.take(&ids);
@@ -162,7 +169,7 @@ fn check(app: &App, m: &Model, tag: &str) {
         .iter()
         .map(|(n, f)| (n.clone(), formula_refs(f).iter().map(|r| found(&names, r).map(|k| name_at(app, *k))).collect()))
         .collect();
-    let want: Vec<(String, Vec<Option<String>>)> = m.defs.iter().map(|(n, id)| (n.clone(), vec![m.name_of(*id)])).collect();
+    let want: Vec<(String, Vec<Option<String>>)> = m.defs.iter().map(|(_, n, id)| (n.clone(), vec![m.name_of(*id)])).collect();
     let sorted = |mut v: Vec<(String, Vec<Option<String>>)>| {
         v.sort();
         v
@@ -284,7 +291,13 @@ fn chain(seed: u64, steps: usize) {
                 for c in to.chans.iter_mut().flatten().filter(|c| c.copy_of.is_none()) {
                     c.given = c.given.or(m.all().find(|o| o.id == c.id).and_then(|o| o.given));
                 }
-                undo.push(Step::Load(std::mem::replace(&mut m, to)));
+                // (The formula channels are new ones.)
+                for d in &mut to.defs {
+                    count += 1;
+                    d.0 = count;
+                }
+                let of_file = to.defs.iter().map(|d| d.0).collect();
+                undo.push(Step::Load(std::mem::replace(&mut m, to), of_file));
                 redo.clear();
                 log.push("load the kept settings".into());
             }
@@ -304,7 +317,7 @@ fn chain(seed: u64, steps: usize) {
                         .map(|i| {
                             let (raw, name) = (&d.name_raw[2 + i + kind * na], name_at(&app, key_at(kind, i)));
                             let old = was.all().find(|c| c.name(was.page) == name);
-                            assert!(old.is_some() || was.defs.iter().any(|f| f.0 == name && !rows.contains(&name)), "{tag}: {name} is no channel");
+                            assert!(old.is_some() || was.defs.iter().any(|f| f.1 == name && !rows.contains(&name)), "{tag}: {name} is no channel");
                             let id = old.map_or(count * 100 + i as u32, |c| c.id);
                             let given = (kind == 0 && d.chans[i].custom_color).then(|| d.chans[i].color);
                             Chan { id, bytes: raw.bytes.clone(), alias: Some(name.clone()).filter(|n| *n != shown(&raw.bytes, d.codepage)), given, invert: old.is_some_and(|c| c.invert), copy_of: None }
@@ -318,16 +331,16 @@ fn chain(seed: u64, steps: usize) {
                 if was.all().all(|c| c.copy_of.is_none()) {
                     assert!(was.all().filter(|c| automatic(c)).all(|c| m.all().any(|n| n.id == c.id && automatic(n))), "{tag}: an automatic colour");
                 }
-                m.defs.retain(|f| rows.contains(&f.0));
+                m.defs.retain(|f| rows.contains(&f.1));
                 // The history: as much as the document has still, with the names of then.
                 undo.drain(..undo.len() - d.undo.len());
                 redo.drain(..redo.len() - d.redo.len());
                 for s in undo.iter_mut().chain(&mut redo) {
-                    let (old, page, load) = match s {
-                        Step::Record(r) => (r, was.page, false),
-                        Step::Load(r) => {
+                    let (old, page) = match s {
+                        Step::Record => continue,
+                        Step::Load(r, _) => {
                             let page = r.page;
-                            (r, page, true)
+                            (r, page)
                         }
                         Step::Gone(_, t) => {
                             for (_, _, c) in t.iter_mut().flat_map(|t| &mut t.chans) {
@@ -354,9 +367,7 @@ fn chain(seed: u64, steps: usize) {
                         c.bytes.clone_from(&now.bytes);
                         c.alias = Some(name).filter(|n| *n != shown(&c.bytes, m.page));
                     }
-                    if load {
-                        old.page = m.page;
-                    }
+                    old.page = m.page;
                 }
                 (rec, disk, kept) = (to, m.clone(), None);
                 check(&app, &m, &tag);
@@ -381,14 +392,19 @@ fn chain(seed: u64, steps: usize) {
                 if c.copy_of.is_some() {
                     continue;
                 }
+                // (A row made a channel between a load and its undo would share its name with the file's.)
+                let loads = undo.iter().chain(&redo).any(|s| matches!(s, Step::Load(..)));
+                if loads && !app.docs[0].loose_defs.is_empty() {
+                    continue;
+                }
                 let name = format!("K{count}");
                 let formula = (name.clone(), format!("\"{}\"*2", what.trim_end()));
-                if random(2) == 0 {
+                if loads || random(2) == 0 {
                     app.append_computed(&[formula]).unwrap_or_else(|| panic!("seed {seed}: {log:?}: {:?}", app.dlg.alert()));
                 } else {
                     app.docs[0].loose_defs.push(formula);
                 }
-                m.defs.push((name.clone(), c.id));
+                m.defs.push((count, name.clone(), c.id));
                 log.push(format!("{name} over {what}"));
             }
             15 => {
@@ -443,9 +459,8 @@ fn chain(seed: u64, steps: usize) {
                 log.push(format!("delete {what}"));
             }
             _ => {
-                // A step of the record with nothing in it but what is done until it is undone.
                 app.snapshot_undo();
-                undo.push(Step::Record(m.clone()));
+                undo.push(Step::Record);
                 redo.clear();
                 log.push("a step".into());
             }

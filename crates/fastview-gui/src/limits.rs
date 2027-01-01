@@ -113,24 +113,18 @@ impl Doc {
             ChanKey::Analog(i) => {
                 let (ch, v) = (self.osc.analog.get(i)?, self.chans.get(i)?);
                 let k = display_k(ch, v.primary);
-                let (mean, mean_code) = self.dc_mean.get(i).copied().unwrap_or_default();
+                let mean = self.dc_mean.get(i).map_or(0.0, |m| m.0);
                 let (mul, div, off) = if v.adc_counts {
                     let (d, b) = match ch.step() {
                         0.0 => (1.0, 0.0),
                         d => (d, ch.offset()),
                     };
-                    // With the DC removed from both the codes and the values the offset goes with it. The codes lose k
-                    // times their mean (`flag_series`), so a ratio leaves a part of it.
-                    let off = match v.remove_dc {
-                        false => -b,
-                        true if k == 1.0 => 0.0,
-                        true => mean - b - d * k * mean_code,
-                    };
-                    (1.0, d, off)
+                    // With the DC removed from both the codes and the values the offset goes with it.
+                    (1.0, d, if v.remove_dc { 0.0 } else { -b })
                 } else {
                     (k, 1.0, 0.0)
                 };
-                let extra = if v.mode == ValueMode::Rms { 2.0 * off * if v.remove_dc { 0.0 } else { mean } + off * off } else { 0.0 };
+                let extra = if v.mode == ValueMode::Rms { 2.0 * off * mean + off * off } else { 0.0 };
                 Some(Scale { mode: v.mode, mul, div, off, invert: v.invert, extra })
             }
             ChanKey::Computed(j) => {
@@ -303,7 +297,7 @@ impl Doc {
     /// one that does, is left out.
     fn stored_formula_values(&self, wanted: &[usize]) -> Vec<(usize, Vec<f64>)> {
         let chans = || self.osc.analog.iter().zip(&self.chans).zip(&self.dc_mean);
-        let series: Vec<Vec<f64>> = chans().map(|((c, v), &dc)| flag_series(c, v, dc, 1.0)).collect();
+        let series: Vec<Vec<f64>> = chans().map(|((c, v), &dc)| flag_series(c, v, dc)).collect();
         let series: Vec<&[f64]> = series.iter().map(Vec::as_slice).collect();
         let late: Vec<Option<Vec<f64>>> = chans().map(|((c, v), dc)| fvb_core::channels::late_series(c, c.is_primary, v.adc_counts, v.remove_dc, v.invert, dc.0, 1.0)).collect();
         let late = late.iter().any(Option::is_some).then_some(late);
@@ -403,11 +397,15 @@ mod tests {
             let what = format!("{mode:?}, inverted {invert}, DC removed {dc}");
             app.dispatch(Command::SetPrimaryValues(true));
             same(&was, &places(&app, 0), 1e-9, &format!("{what}, primary"));
+            // Counts with a ratio shown: they have none of it. An RMS value with the ADC's offset in it is no straight function of
+            // the one without: its ends match.
+            app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
+            let tol = if mode == ValueMode::Rms && !dc { 0.2 } else { 1e-6 };
+            same(&was, &places(&app, 0), tol, &format!("{what}, primary, ADC counts"));
+            app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
             app.dispatch(Command::SetPrimaryValues(false));
             assert_eq!((places(&app, 0), chan_range(app.active_doc().unwrap(), 0)), (was.clone(), range), "{what}: secondary again");
             app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
-            // An RMS value with the ADC's offset in it is no straight function of the one without: its ends match.
-            let tol = if mode == ValueMode::Rms && !dc { 0.2 } else { 1e-6 };
             same(&was, &places(&app, 0), tol, &format!("{what}, ADC counts"));
             app.dispatch(Command::ToggleFlag(ChanFlag::Adc));
             assert_eq!((places(&app, 0), chan_range(app.active_doc().unwrap(), 0)), (was, range), "{what}: values again");
@@ -726,10 +724,9 @@ mod tests {
         assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
     }
 
-    /// The same for one deleted and made again under its name in primary values: an older step on the limits, undone
-    /// since, means what it did.
+    /// One deleted and made again under its name is another channel: an older step on the limits of the first one leaves it.
     #[test]
-    fn a_formula_channel_made_again_takes_the_limits_of_an_older_step() {
+    fn a_formula_channel_made_again_is_none_of_an_older_steps() {
         let mut app = formula_app();
         let serial = app.active_doc().unwrap().serial;
         app.lane_step(serial, |d| {
@@ -740,10 +737,10 @@ mod tests {
         d.computed.clear();
         d.channels_changed();
         app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
-        app.dispatch(Command::Undo);
-        near(limits(&app), 1200.0, "undone in primary values");
-        app.dispatch(Command::SetPrimaryValues(false));
-        assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
+        for command in [Command::Undo, Command::Redo] {
+            app.dispatch(command);
+            assert_eq!(app.active_doc().unwrap().shown_window(ChanKey::Computed(0)), None);
+        }
     }
 
     /// An edit of the ratios carries a formula channel's limits as it carries a file channel's, whichever values the

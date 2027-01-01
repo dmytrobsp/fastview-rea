@@ -8,7 +8,7 @@
 //! selected channels, a comment's). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, CommentEdit, Doc, PressedRow, RectZoom, TimeUnit, ValueMode};
 use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
@@ -452,7 +452,7 @@ impl<'a> LanePaint<'a> {
         // The lane borders after the grid, so the black border lies over the grey grid lines where they cross (#454);
         // the divider, the borders' colour, is painted again after them ([`Self::paint_ruler_band`]). The zero lines, curves, headers and
         // visors come later, over the border, as before.
-        let border_y = |li: usize, r: &Row| g::px_at(tops[li] + r.h - lw, lw);
+        let border_y = |li: usize, r: &Row| g::lane_border_y(tops[li] + r.h, lw);
         // Where the lanes end right at the band's / ruler's top line, that line is the one rule under the last lane: its own
         // border is left out, so the rule is `lw` thick, not twice that.
         let rule_y = g::px_at(plot_bottom, lw);
@@ -557,7 +557,7 @@ impl<'a> LanePaint<'a> {
         let LaneFrame { doc, right: plot_right, ref rows, ref tops, .. } = *fr;
         let lw = g::line_w();
         if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
-            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p.y)) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p)) {
                 let y = crate::lanesize::insertion_y(rows, tops, slot);
                 self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
             }
@@ -1721,6 +1721,8 @@ enum Act {
     Hot(Option<usize>),
     Rename(usize),
     Select(ChanKey, SelClick),
+    /// A plain press on one of several selected rows; `None`: it is over.
+    PressRow(Option<(ChanKey, Pos2)>),
     /// A click on a lane's -DC / -1 / RMS toggle: the lane's channels.
     LaneMarker(Vec<ChanKey>, crate::laneheader::Marker),
     ClearSelection,
@@ -1782,12 +1784,14 @@ pub struct ChanDrag {
     /// channel numbers only, so a drop on another record's view or pane
     /// must not apply them there (#74).
     pub doc: u64,
+    /// The row pressed and where: a release there is no drop (#640).
+    pub from: Option<(ChanKey, Pos2)>,
 }
 
 impl ChanDrag {
     fn of(keys: Vec<ChanKey>, doc: u64) -> ChanDrag {
         let pick = |f: fn(&ChanKey) -> Option<usize>| keys.iter().filter_map(f).collect::<Vec<_>>();
-        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc }
+        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc, from: None }
     }
 
     /// Whether there are channels among them that a diagram may take.
@@ -1801,8 +1805,13 @@ impl ChanDrag {
         self.keys().into_iter().chain(others).collect()
     }
 
-    /// Where the drag would land at height `y` (`lanesize`).
-    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], y: f32) -> Option<crate::lanesize::DropZone> {
+    /// Where the drag would land at `p` (`lanesize`): nowhere on the row it began on, or within a click's slack of the press.
+    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], p: Pos2) -> Option<crate::lanesize::DropZone> {
+        let y = p.y;
+        let on = |k: ChanKey| rows.iter().zip(tops).any(|(r, &t)| y >= t && y < t + r.h && r.has(k));
+        if self.from.is_some_and(|(k, at)| on(k) || within_click(p, at)) {
+            return None;
+        }
         if self.has_channels() && self.digital.is_empty() {
             crate::lanesize::drop_zone(doc, rows, tops, y)
         } else {
@@ -1877,6 +1886,17 @@ fn drag_inset() -> f32 {
     crate::dpi::zs(DRAG_INSET)
 }
 const DRAG_SCROLL_S: f64 = 0.05;
+
+/// Whether the pointer at `p` is where it was pressed, `at`, but for the hand's slack.
+fn within_click(p: Pos2, at: Pos2) -> bool {
+    let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
+    (p.x - at.x).abs() <= slack && (p.y - at.y).abs() <= slack
+}
+
+/// Whether the row of `k` is one of several selected ones.
+fn several_selected(doc: &Doc, rows: &[Row], k: ChanKey) -> bool {
+    rows.iter().any(|r| r.key == k && r.selected(doc)) && rows.iter().filter(|r| r.selected(doc)).count() > 1
+}
 
 /// The refusal of «Combine channels» with channels of different units (the key of its text; show it through `tr`).
 pub const MSG_COMBINE_UNITS: &str = "msg-combine-units";
@@ -1992,6 +2012,10 @@ impl App {
         let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
         (self.drags.stats_drag_arm, self.drags.drag_doc) = (arm, drag_doc);
+        self.pressed_row_input(ui.ctx(), &inp, &mut actions);
+        if let Some(r) = self.drags.pressed_row.as_mut().filter(|r| r.doc == doc.serial) {
+            r.seen = ui.ctx().cumulative_pass_nr();
+        }
         let code = inp.drag_scroll_input(ui.ctx(), &mut self.drags.drag_scroll, &mut actions);
         if let Some(icon) = self.drop_input(ui.ctx(), &inp, code, &mut actions) {
             self.drag_cursor = Some(icon);
@@ -2238,6 +2262,11 @@ impl App {
                 d.selection = sel;
                 d.sel_anchor = anchor;
             }
+            Act::PressRow(k) => {
+                self.drags.pressed_row = k.map(|(row, at)| PressedRow { doc: d.serial, row, at, seen: ui.ctx().cumulative_pass_nr() });
+                // The release is looked for in the next frames.
+                ui.ctx().request_repaint();
+            }
             Act::LaneMarker(members, t) => self.lane_marker(&members, t),
             Act::MoveLanes(keys, slot) => {
                 let serial = d.serial;
@@ -2257,7 +2286,7 @@ impl App {
             // A drag (not a still click) is one undo step, every lane it resized together (#394).
             Act::LaneResizeEnd => {
                 if let Some(r) = self.drags.lane_resize.take().filter(|r| r.engaged) {
-                    let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
+                    let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(*r.before, d.lane_view_state()));
                     self.push_view_step(r.doc, step);
                 }
             }
@@ -2328,7 +2357,7 @@ impl App {
         let d = &mut self.docs[ai];
         d.selection.extend(chans.iter().chain([&target]).copied());
         if d.can_combine() {
-            if d.combine_selected() {
+            if d.combine_step() {
                 // The combine reaches the refresh-all.
                 self.refresh_blocks();
             } else {
@@ -2359,7 +2388,7 @@ impl App {
         if let Some((p, li)) = border_press {
             let r = &rows[li];
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: Box::new(doc.lane_view_state()) }));
         } else if let Some(p) = edge_press {
             actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
         }
@@ -2440,6 +2469,8 @@ impl App {
                         let toggle = (pressed_l && !pressed_r).then(|| inp.marker_hit(pos)).flatten();
                         match (row, toggle) {
                             (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
+                            // One of several selected rows may be the start of a drag of them all.
+                            (Some(k), None) if how == SelClick::Plain && inp.primary_down && several_selected(doc, rows, k) => actions.push(Act::PressRow(Some((k, pos)))),
                             (Some(k), None) => actions.push(Act::Select(k, how)),
                             (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
                             (None, _) => {}
@@ -2631,7 +2662,7 @@ impl App {
     ///
     /// `arm` and `drag_doc` are the app's `drags.stats_drag_arm` and `drags.drag_doc`, handed in apart because `inp`
     /// keeps the documents borrowed; the field `stats_drag_arm` is empty during the call.
-    fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, Vec<ChanKey>)>, drag_doc: &mut Option<u64>) {
+    fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, ChanDrag)>, drag_doc: &mut Option<u64>) {
         let LaneInput { lv, resp, menu_busy, ctrl, primary_down: l_down, latest: now, released, now_t: t, own, .. } = *inp;
         let LaneFrame { doc, left, .. } = lv.fr;
         let (ctx, serial) = (ui.ctx(), doc.serial);
@@ -2646,20 +2677,20 @@ impl App {
             // (a slow frame: the move that armed and the release in
             // consecutive frames) finds the loop's drag already started:
             // it drops.
-            if let Some((_, t0, chans)) = arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(ctx)) {
+            if let Some((_, t0, drag)) = arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(ctx)) {
                 if t - t0 > DRAG_DELAY {
-                    egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+                    egui::DragAndDrop::set_payload(ctx, drag);
                 }
             }
-        } else if let Some((a, t0, chans)) = arm.take() {
+        } else if let Some((a, t0, drag)) = arm.take() {
             let p = now.unwrap_or(a);
             let (dx, dy) = ((p.x - a.x).floor(), (p.y - a.y).floor());
             let slack = crate::dpi::zs(2.0);
             if !(-slack..slack).contains(&dx) || !(-slack..slack).contains(&dy) || t - t0 > DRAG_DELAY {
-                egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+                egui::DragAndDrop::set_payload(ctx, drag);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
-                *arm = Some((a, t0, chans));
+                *arm = Some((a, t0, drag));
             }
         } else if moved && !inp.pressed_l && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
             let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
@@ -2673,9 +2704,31 @@ impl App {
                     .chain(doc.selection.iter().copied().filter(|k| matches!(k, ChanKey::Digital(_) | ChanKey::Axis(_))))
                     .collect();
                 if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
-                    *arm = Some((p, t, sel));
+                    // (One begun in the plot has pressed no row.)
+                    let row = inp.lv.fr.rows.iter().zip(&inp.lv.fr.tops).filter(|_| o.x < left).find(|(r, &t)| o.y >= t && o.y < t + r.h).map(|(r, _)| r.key);
+                    *arm = Some((p, t, ChanDrag { from: row.map(|k| (k, o)), ..ChanDrag::of(sel, serial) }));
                     *drag_doc = Some(serial);
                 }
+            }
+        }
+    }
+
+    /// The end of a plain press on one of several selected rows ([`PressedRow`]): the pointer taken away from it, or another
+    /// button, leaves them selected; else that row is selected alone once the button is up, however long it was held.
+    fn pressed_row_input(&self, ctx: &egui::Context, inp: &LaneInput, actions: &mut Vec<Act>) {
+        let Some(PressedRow { doc: serial, row: k, at, seen }) = self.drags.pressed_row else { return };
+        let doc = inp.lv.fr.doc;
+        if serial != doc.serial && !self.doc_gone(serial) {
+            return;
+        }
+        // (A view that was away meanwhile, behind another tab, has not seen the release.)
+        let away = ctx.cumulative_pass_nr() > seen + 1;
+        if away || serial != doc.serial || inp.latest.is_some_and(|p| !within_click(p, at)) || ctx.input(|i| i.pointer.secondary_down()) {
+            actions.push(Act::PressRow(None));
+        } else if !inp.primary_down {
+            actions.push(Act::PressRow(None));
+            if inp.lv.fr.rows.iter().any(|r| r.key == k) {
+                actions.push(Act::Select(k, SelClick::Plain));
             }
         }
     }
@@ -2703,7 +2756,7 @@ impl App {
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
                         // On an analog lane's middle: combine; near a border: move there (`lanesize`).
-                        let zone = drag.zone(doc, rows, tops, p.y);
+                        let zone = drag.zone(doc, rows, tops, p);
                         let lane = match zone {
                             Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
                             _ => None,
@@ -3338,7 +3391,7 @@ impl App {
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
-                        if d.combine_selected() {
+                        if d.combine_step() {
                             if enabled {
                                 self.refresh_blocks();
                             }
@@ -3346,7 +3399,7 @@ impl App {
                             self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
                         }
                     }
-                    MenuCmd::Split => d.split_selected(),
+                    MenuCmd::Split => d.lane_step(Doc::split_selected),
                     MenuCmd::LockComment(i) => d.comments[i].locked = !d.comments[i].locked,
                     MenuCmd::DeleteComment(i) => {
                         // The selection goes with it.
@@ -3757,6 +3810,8 @@ fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
     let key = (i, doc.chans[i].mode);
     let cached = doc.minmax_cache.borrow().get(&key).filter(|c| c.0 == doc.series_gen).map(|c| c.1);
     cached.unwrap_or_else(|| {
+        #[cfg(test)]
+        crate::app::SCANS.set(crate::app::SCANS.get() + 1);
         let mut m = [f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN];
         for k in 0..doc.osc.sample_count() {
             let v = mode_raw(doc, i, k);
@@ -3770,6 +3825,22 @@ fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
         doc.minmax_cache.borrow_mut().insert(key, (doc.series_gen, m));
         m
     })
+}
+
+/// The ranges the lane view asks for of a record just read, worked out on the loader's thread and kept with the document: on
+/// the window's thread they stop the window at the first picture of a very large record (#665).
+pub(crate) fn scan_shown(doc: &crate::app::Doc) {
+    for k in doc.row_order().into_iter().filter(|&k| doc.lane_visible(k)) {
+        match k {
+            Lane::Analog(i) => {
+                scaled_minmax(doc, i);
+            }
+            Lane::Computed(j) => {
+                doc.computed.shown_range(j);
+            }
+            Lane::Digital(_) | Lane::Axis(_) => {}
+        }
+    }
 }
 
 fn mode_disp(doc: &crate::app::Doc, i: usize, k: usize) -> f64 {
@@ -3822,7 +3893,7 @@ pub(crate) fn lane_stats(
                 // Max / Min over every finite own sample.
                 let len = a.samples.len();
                 let (_, i_hi, _) = t.bracket(k_main, len);
-                let p = t.own_period(n);
+                let p = t.own_period(n, doc.osc.line_freq);
                 // NaN and samples past the values read 0; the
                 // flags applied (`Computed::pending_own`).
                 let mut x: Vec<f64> = c.pending_own.clone();
@@ -6563,10 +6634,9 @@ mod menu_tests {
         }
     }
 
-    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames carries what named the channels on
-    /// the diagrams back and forth — a copy's choice, every angle reference, №1's pairs —, a swap of two names (three
-    /// renames: Pqrs → Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, without merging them. Before, the undo put the old names back and
-    /// left the diagrams on the new ones.
+    /// Review of final-fixes-2, Important 1: an undo / redo across lane renames, a swap of two names (three renames: Pqrs →
+    /// Tuvw, Qrst → Pqrs, Tuvw → Qrst) included, leaves the names and what names the channels on the diagrams: a copy's choice, every
+    /// angle reference, №1's pairs. (Once an undo put the old names back and left the diagrams on the new ones.)
     #[test]
     fn an_undo_and_a_redo_across_lane_renames_carry_the_diagrams_references() {
         use crate::app::{Pane, PaneId};
@@ -6604,11 +6674,11 @@ mod menu_tests {
         rename(&mut h, 0, "Qz");
         check(&mut h, "Qz", &b, "renamed");
         h.app.dispatch(Command::Undo);
-        check(&mut h, &a, &b, "undone");
+        check(&mut h, "Qz", &b, "undone");
         h.app.dispatch(Command::Redo);
         check(&mut h, "Qz", &b, "redone");
         h.app.dispatch(Command::Undo);
-        check(&mut h, &a, &b, "undone again");
+        check(&mut h, "Qz", &b, "undone again");
         // A swap of two names (a file's name is never another channel's, so the swap is of two given names, long
         // enough for a click on the painted name to open its edit).
         rename(&mut h, 0, "Pqrs");
@@ -6620,9 +6690,9 @@ mod menu_tests {
         rename(&mut h, 0, "Qrst");
         check(&mut h, "Qrst", "Pqrs", "swapped");
         h.app.dispatch(Command::Undo);
-        check(&mut h, "Pqrs", "Qrst", "the swap undone");
+        check(&mut h, "Qrst", "Pqrs", "the step undone");
         h.app.dispatch(Command::Redo);
-        check(&mut h, "Qrst", "Pqrs", "the swap redone");
+        check(&mut h, "Qrst", "Pqrs", "the step redone");
     }
 
     /// End puts the caret after the name: the typed text is appended.
@@ -7050,33 +7120,40 @@ mod menu_tests {
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default());
     }
 
+    /// Channel 0 copied into the record by a merge, which two undos take back: the merged channel's name in a formula.
+    fn merged_copy(h: &mut Harness) -> String {
+        h.app.active_doc_mut().unwrap().selection = [ChanKey::Analog(0)].into();
+        h.app.copy_channels_for_merge();
+        h.app.active_doc_mut().unwrap().selection.clear();
+        h.app.paste_channels_for_merge();
+        h.app.merge_records();
+        assert!(h.app.dlg.alert().is_none() && h.doc().undo.len() == 2);
+        format!("\"{}\"", h.doc().osc.analog.last().unwrap().id)
+    }
+
     /// #405: undo and redo swap the channel lists: a visor on a formula channel that the undo removes goes back to
     /// "never placed" (was: the status bar indexed past the list, a panic every frame), and one on a channel that
     /// stays keeps it, also through redo.
     #[test]
     fn undo_and_redo_re_resolve_the_horizontal_visors() {
         let mut h = Harness::new();
-        h.app.snapshot_undo();
         h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("Z".into(), "Ua*4".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("Z".into(), format!("{merged}*4"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         d.hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(2)), value: 1.0 };
         d.hviz[1] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
+        h.app.undo();
         h.app.undo();
         h.frame(vec![]);
         assert_eq!(h.doc().hviz[0], crate::app::HVizir::default(), "Z is gone");
         assert_eq!(h.doc().hviz[1].chan, Some(ChanKey::Computed(1)), "Y stays");
         assert!(h.app.cursor_status().is_some());
-        h.app.undo();
-        h.frame(vec![]);
-        assert_eq!(h.doc().hviz[1], crate::app::HVizir::default(), "Y is gone too");
-        assert!(h.app.cursor_status().is_some());
-        h.app.redo();
         h.app.active_doc_mut().unwrap().hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(1)), value: 1.0 };
         h.app.redo();
+        h.app.redo();
         h.frame(vec![]);
-        assert_eq!(h.doc().hviz[0].chan, Some(ChanKey::Computed(1)));
+        assert_eq!((h.doc().hviz[0].chan, h.doc().computed.len()), (Some(ChanKey::Computed(1)), 3));
         h.app.undo();
         h.app.undo();
         h.frame(vec![]);
@@ -7090,13 +7167,14 @@ mod menu_tests {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
         d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(0), chan_to: ChanKey::Computed(1), from: 3, to: 4 }));
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(0), value: 0.5, from: 5, to: 6 }));
         d.comments.push(Comment::new(CommentKind::Moment { pos: 7 }));
+        h.app.undo();
         h.app.undo();
         h.frame(vec![]);
         let d = h.app.active_doc_mut().unwrap();
@@ -7115,23 +7193,23 @@ mod menu_tests {
     }
 
     /// #405: undo and redo put a level / area comment back on its channel by name when the channel lists shift (a
-    /// formula before it deleted and undone), and leave a record channel's comment on its own key where two record
+    /// formula before it goes with the merged channel it is computed from), and leave a record channel's comment on its own key where two record
     /// channels share a name.
     #[test]
     fn undo_and_redo_re_resolve_the_level_comments() {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
-        h.app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ua*3".into())]).unwrap();
+        h.app.active_doc_mut().unwrap().init_set_keys();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2")), ("Y".into(), "Ua*3".into())]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         let id = d.osc.analog[0].id.clone();
         d.osc.analog[2].id = id;
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 }));
-        h.app.snapshot_undo();
+        h.app.undo();
+        h.app.undo();
         let d = h.app.active_doc_mut().unwrap();
-        d.removing_channels(|d| {
-            d.computed.remove(0);
-        });
-        // Put after the deletion: the sweep itself rebinds by name alone.
+        assert_eq!(d.computed.len(), 1);
         d.comments.push(Comment::new(CommentKind::Area { chan_from: ChanKey::Analog(2), chan_to: ChanKey::Computed(0), from: 3, to: 4 }));
         let level = |h: &Harness| match h.doc().comments[0].kind {
             CommentKind::Level { chan, .. } => chan,
@@ -7141,12 +7219,14 @@ mod menu_tests {
             CommentKind::Area { chan_from, chan_to, .. } => (chan_from, chan_to),
             _ => unreachable!(),
         };
-        assert_eq!(level(&h), ChanKey::Computed(0), "the sweep moved it with Y");
-        h.app.undo();
+        assert_eq!(level(&h), ChanKey::Computed(0), "it moved with Y");
+        h.app.redo();
+        h.app.redo();
         h.frame(vec![]);
         assert_eq!(h.doc().computed.len(), 2);
         assert_eq!((level(&h), area(&h)), (ChanKey::Computed(1), (ChanKey::Analog(2), ChanKey::Computed(1))), "back on Y");
-        h.app.redo();
+        h.app.undo();
+        h.app.undo();
         h.frame(vec![]);
         assert_eq!((level(&h), area(&h)), (ChanKey::Computed(0), (ChanKey::Analog(2), ChanKey::Computed(0))), "on Y again");
         assert!(!h.doc().settings_print().is_empty());
@@ -7159,8 +7239,8 @@ mod menu_tests {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.append_computed(&[("Y".into(), "Ua*3".into())]).unwrap();
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        let merged = merged_copy(&mut h);
+        h.app.append_computed(&[("X".into(), format!("{merged}*2"))]).unwrap();
         let d = h.app.active_doc_mut().unwrap();
         let mut level = Comment::new(CommentKind::Level { chan: ChanKey::Computed(1), value: 0.5, from: 1, to: 2 });
         level.text = "on X".into();
@@ -7171,8 +7251,10 @@ mod menu_tests {
         let all = d.comments.clone();
         for round in 0..2 {
             h.app.undo();
+            h.app.undo();
             h.frame(vec![]);
             assert!(matches!(h.doc().comments[..], [Comment { kind: CommentKind::Level { chan: ChanKey::Computed(0), .. }, .. }, Comment { kind: CommentKind::Moment { .. }, .. }]), "round {round}: {:?}", h.doc().comments);
+            h.app.redo();
             h.app.redo();
             h.frame(vec![]);
             assert_eq!(h.doc().comments, all, "round {round}: back as they were");
@@ -8115,6 +8197,12 @@ ASCII
         let d = app.active_doc().unwrap();
         assert!(d.group_of(ChanKey::Analog(0)).is_some(), "combined");
         assert!(crate::app::stale_flags::swept(&app));
+        // So do its undo and its redo.
+        for command in [Command::Undo, Command::Redo] {
+            crate::app::stale_flags::make(&mut app);
+            app.dispatch(command);
+            assert!(crate::app::stale_flags::swept(&app));
+        }
         // Refused for different rates: nothing changes, no refresh.
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
@@ -8295,7 +8383,7 @@ ASCII
             format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
         };
         let drag_state = |h: &mut Harness| {
-            h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: Box::new(h.doc().lane_view_state()) });
             h.app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
             h.app.drags.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
             h.app.drags.vizir_drag = Some(VizDrag::V(0));
@@ -8984,6 +9072,55 @@ ASCII
         }
     }
 
+    /// #635: off Windows at egui's fractional scale there is one line under the last row, the rule, a pen of whole device
+    /// pixels, at every number of rows, with and without the difference band, the lanes filling the view or not.
+    #[test]
+    fn one_line_under_the_last_row_at_a_fractional_scale() {
+        crate::dpi::set(96);
+        for ppp in [1.25f32, 1.5, 1.75] {
+            crate::dpi::with_device(ppp, || {
+                let mut h = Harness::new();
+                h.ctx.set_pixels_per_point(ppp);
+                h.frame(vec![]);
+                let (analog, digital) = (h.doc().chans.len(), h.doc().osc.digital.len());
+                for rows in 1..=analog + digital {
+                    for band in [false, true] {
+                        let d = h.app.active_doc_mut().unwrap();
+                        d.diff_band = band;
+                        (0..analog).for_each(|i| d.set_lane_visible(ChanKey::Analog(i), i < rows));
+                        (0..digital).for_each(|i| d.set_lane_visible(ChanKey::Digital(i), analog + i < rows));
+                        // Scrolled to the end where the lanes overflow.
+                        d.vscroll = -1.0e6;
+                        h.frame(vec![]);
+                        h.frame(vec![]);
+                        let client = h.app.geo.view_rects.unwrap().1;
+                        let doc = h.doc();
+                        let below = g::ruler_h() + if band { g::diff_band_h() } else { 0.0 };
+                        let content: f32 = lane_layout(doc).iter().map(|r| r.h).sum();
+                        let vmin = -(content + below - 2.0 - client.height()).max(0.0);
+                        let end = (client.top() + doc.vscroll.clamp(vmin, 0.0) + content + below).min(client.bottom()) - below;
+                        // The device pixel rows the black and the discrete lines cover next to the lanes' end.
+                        let lines = [crate::theme::LANE_BORDER, crate::theme::DISCRETE_LINE].map(eframe::epaint::ColorMode::Solid);
+                        let mut covered = std::collections::BTreeSet::new();
+                        for s in &h.shapes {
+                            if let Shape::LineSegment { points, stroke } = &s.shape {
+                                if lines.contains(&stroke.color) && points[0].y == points[1].y && (points[1].x - points[0].x).abs() > 100.0 && (points[0].y - end).abs() < 4.0 {
+                                    let top = ((points[0].y - stroke.width / 2.0) * ppp).round() as i64;
+                                    let bottom = ((points[0].y + stroke.width / 2.0) * ppp).round() as i64;
+                                    let clip = (s.clip_rect.top() * ppp).round() as i64..(s.clip_rect.bottom() * ppp).round() as i64;
+                                    covered.extend((top..bottom).filter(|y| clip.contains(y)));
+                                }
+                            }
+                        }
+                        let px: Vec<i64> = covered.into_iter().collect();
+                        let pen = ppp.round() as usize;
+                        assert!(px.len() == pen && px.windows(2).all(|w| w[1] == w[0] + 1), "ppp {ppp}, {rows} rows, band {band}: rows {px:?} inked at the lanes' end {}", end * ppp);
+                    }
+                }
+            });
+        }
+    }
+
     // ---- the curves, the marks and the discrete bars at the display and channel-area scale (design §2, unit D) ----
 
     /// The scales the drawing tests run at: display 100 / 125 / 150 / 165 / 175 / 200 % and the item-35 scale.
@@ -9664,7 +9801,7 @@ ASCII
         let serial = h.doc().serial;
         h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
         let one = h.doc().chans[1].height;
-        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: h.doc().lane_view_state() };
+        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: Box::new(h.doc().lane_view_state()) };
         let panel = |doc| crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: None };
         let grips = [(Some(lane(serial + 1)), None), (None, Some(panel(serial + 1)))];
         for (lane_resize, panel_resize) in grips {
@@ -9677,7 +9814,7 @@ ASCII
     }
 
     /// #405 (review): a horizontal visor on a channel renamed after the last record step stays on that channel through
-    /// the undo that takes the name back and the redo that gives it again (was: "never placed").
+    /// the undo and the redo, which leave the name (was: "never placed").
     #[test]
     fn a_horizontal_visor_follows_its_channel_across_a_rename_and_an_undo() {
         let mut h = Harness::new();
@@ -9689,21 +9826,20 @@ ASCII
         d.hviz[0] = visor;
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().hviz[0], visor, "the undo took the name back, the visor stays on channel 2");
+        assert_eq!(h.doc().hviz[0], visor, "the visor stays on channel 2");
         h.app.redo();
         h.frame(vec![]);
         assert_eq!((h.doc().osc.analog[2].id.as_str(), h.doc().hviz[0]), ("Renamed", visor));
     }
 
     /// #414 (review): a level comment on a channel renamed after the last record step stays on that channel through the
-    /// undo that takes the name back and the redo that gives it again (was: dropped, its name found no channel).
+    /// undo and the redo, which leave the name (was: dropped, its name found no channel).
     #[test]
     fn a_comment_follows_its_channel_across_a_rename_and_an_undo() {
         use crate::comments::{Comment, CommentKind};
         let mut h = Harness::new();
         h.app.snapshot_undo();
         h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
-        let old = h.doc().osc.analog[2].id.clone();
         let d = h.app.active_doc_mut().unwrap();
         d.osc.analog[2].id = "Renamed".into();
         d.comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(2), value: 0.5, from: 1, to: 2 }));
@@ -9711,7 +9847,7 @@ ASCII
         let all = d.comments.clone();
         h.app.undo();
         h.frame(vec![]);
-        assert_eq!(h.doc().osc.analog[2].id, old, "the undo took the name back");
+        assert_eq!(h.doc().osc.analog[2].id, "Renamed", "a rename is no step");
         assert_eq!(h.doc().comments, all, "both comments stay on channel 2");
         h.app.redo();
         h.frame(vec![]);
@@ -9730,17 +9866,16 @@ ASCII
         release(&mut h, from + Vec2::new(0.0, 30.0));
         let dragged = h.doc().chans[0].height;
         assert!(dragged.is_some());
-        h.app.snapshot_undo();
-        h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+        h.app.apply_file_rate(0, "1250").unwrap();
         h.app.active_doc_mut().unwrap().chans[2].height = Some(1.5);
         h.app.undo();
-        assert!(h.doc().computed.is_empty(), "the record step is undone");
+        assert_ne!(h.doc().osc.rate_r, 1250.0, "the record step is undone");
         assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (dragged, Some(1.5)), "the lanes keep their heights");
         h.app.undo();
         assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height), (None, Some(1.5)), "the drag is undone, the other lane stays");
         h.app.redo();
         h.app.redo();
-        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().computed.len()), (dragged, Some(1.5), 1));
+        assert_eq!((h.doc().chans[0].height, h.doc().chans[2].height, h.doc().osc.rate_r), (dragged, Some(1.5), 1250.0));
     }
 
     /// Press on stats row `from` (selecting its lane), move to `to` and release there.
@@ -10246,6 +10381,243 @@ ASCII
         h.held = egui::Modifiers::SHIFT;
         h.button(Pos2::new(900.0, y), egui::PointerButton::Primary);
         assert!(h.doc().hviz.iter().all(|v| !v.shown && v.chan.is_none()));
+    }
+
+    /// Rows `picked` selected by clicks with Ctrl, which is then let go.
+    fn pick_rows(h: &mut Harness, picked: &[usize]) -> std::collections::BTreeSet<ChanKey> {
+        h.app.active_doc_mut().unwrap().selection.clear();
+        for &li in picked {
+            let at = h.row(li);
+            h.arrive_and_click(at, egui::PointerButton::Primary, egui::Modifiers::COMMAND);
+            h.idle(8);
+        }
+        let keys = picked.iter().map(|&li| lane_layout(h.doc())[li].key).collect();
+        assert_eq!(h.doc().selection, keys);
+        keys
+    }
+
+    /// #640: a plain press on one of several selected rows keeps them all until the button goes up: a drag moves them together,
+    /// rows of every kind, and leaves them selected; without a drag the row is selected alone at the release.
+    #[test]
+    fn a_plain_press_on_a_selected_row_drags_them_all() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false);
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        let discrete = rows.iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let axis = rows.iter().position(|r| matches!(r.key, ChanKey::Axis(_))).unwrap();
+        for (picked, pressed) in [(vec![0, 2], 2), (vec![0, 2], 0), (vec![1, discrete], discrete), (vec![1, axis], 1)] {
+            let keys = pick_rows(&mut h, &picked);
+            let own: Vec<ChanKey> = lane_layout(h.doc()).iter().map(|r| r.key).collect();
+            let (a, steps) = (h.row(pressed), h.doc().undo.len());
+            // The top border of the fourth lane.
+            let to = Pos2::new(a.x, border_y(&h, 2) + 1.0);
+            h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
+            h.frame(vec![]);
+            assert_eq!(h.doc().selection, keys, "{picked:?}: the press keeps them");
+            for k in 1..=8 {
+                h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / 8.0))]);
+            }
+            h.frame(vec![event::primary(to, false)]);
+            h.idle(8);
+            let mut want: Vec<ChanKey> = own.iter().copied().filter(|k| !keys.contains(k)).collect();
+            let at = own[..3].iter().filter(|k| !keys.contains(k)).count();
+            want.splice(at..at, own.iter().copied().filter(|k| keys.contains(k)));
+            assert_eq!(lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), want, "{picked:?} by {pressed}");
+            assert_eq!((&h.doc().selection, h.doc().undo.len()), (&keys, steps + 1), "{picked:?}: still selected, one step");
+            h.app.undo();
+            h.idle(2);
+            // A press and a release in their places: that row alone.
+            h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
+            h.idle(4);
+            assert_eq!(h.doc().selection, keys, "{picked:?}: held");
+            h.frame(vec![event::primary(a, false)]);
+            h.idle(8);
+            assert_eq!((&h.doc().selection, h.doc().sel_anchor), (&[own[pressed]].into(), Some(own[pressed])), "{picked:?}: a click");
+            assert_eq!(h.doc().undo.len(), steps);
+        }
+    }
+
+    /// #640: what stays as it was: the keys at the press, the right button, a press on a row that is not selected or is the
+    /// only one, a double click on a name; a drag given up by Esc leaves the rows selected.
+    #[test]
+    fn the_other_presses_on_selected_rows_act_at_once() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let key = |h: &Harness, li: usize| lane_layout(h.doc())[li].key;
+        let (k0, k1, k2, k3) = (key(&h, 0), key(&h, 1), key(&h, 2), key(&h, 3));
+        let left = egui::PointerButton::Primary;
+        let none = egui::Modifiers::NONE;
+        for (li, button, keys, want) in [
+            (2, left, egui::Modifiers::COMMAND, vec![k0, k3]),
+            (3, left, egui::Modifiers::SHIFT, vec![k3]),
+            (2, egui::PointerButton::Secondary, none, vec![k0, k2, k3]),
+            (1, left, none, vec![k1]),
+        ] {
+            pick_rows(&mut h, &[0, 2, 3]);
+            let at = h.row(li);
+            h.frame(vec![egui::Event::PointerMoved(at)]);
+            h.frame_mod(vec![event::button_mod(at, button, true, keys)], keys);
+            h.frame_mod(vec![], keys);
+            assert_eq!(h.doc().selection, want.iter().copied().collect(), "row {li}, {button:?}, {keys:?}: at the press");
+            h.frame_mod(vec![event::button_mod(at, button, false, keys)], keys);
+            h.idle(8);
+            assert_eq!(h.doc().selection, want.into_iter().collect(), "row {li}, {button:?}, {keys:?}: after the release");
+            h.app.lane_menu = None;
+            h.idle(2);
+        }
+        // The channels of one combined lane are one row.
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [k0, k1].into();
+        assert!(d.combine_selected());
+        h.idle(2);
+        let at = h.row(0);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![]);
+        assert_eq!(h.doc().selection, [k0].into());
+        h.frame(vec![event::primary(at, false)]);
+        h.app.active_doc_mut().unwrap().split_selected();
+        h.idle(8);
+        // A drag given up.
+        let keys = pick_rows(&mut h, &[0, 2]);
+        let at = h.row(2);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 12.0))]);
+        assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx));
+        h.frame(vec![event::key(egui::Key::Escape)]);
+        h.frame(vec![event::primary(at, false)]);
+        h.idle(8);
+        assert_eq!(h.doc().selection, keys);
+        // A view that was behind another tab when the button went up.
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: h.doc().serial, row: k2, seen: 0, at });
+        h.idle(2);
+        assert!(h.doc().selection == keys && h.app.drags.pressed_row.is_none());
+        // The name of one of several selected rows.
+        pick_rows(&mut h, &[0, 2]);
+        open_rename(&mut h, 2);
+        h.idle(2);
+        assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| ChanKey::Analog(r.0) == k2));
+        assert_eq!(h.doc().selection, [k2].into());
+    }
+
+    /// #640: a slow click on one of several selected rows is no drag: pressed for longer than a drag's delay with the hand not quite
+    /// still, or taken out and back, and let go on the row pressed, it moves nothing. Within the slack it is a click,
+    /// which selects that row alone.
+    #[test]
+    fn a_slow_click_on_a_selected_row_moves_nothing() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let rows = lane_layout(h.doc());
+        let discrete = rows.iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let key = |li: usize| rows[li].key;
+        let (top, bottom) = (border_y(&h, 1) + 4.0, border_y(&h, 2) - 6.0);
+        let middle = h.row(2);
+        let places = [(discrete, h.row(discrete)), (2, Pos2::new(middle.x, top)), (2, Pos2::new(middle.x, bottom)), (2, middle)];
+        for (li, at) in places {
+            for (how, out) in [("still", 1.0), ("out and back", 60.0)] {
+                let keys = pick_rows(&mut h, &[0, li]);
+                let back = at + Vec2::new(0.0, -1.0);
+                h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+                h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, -out))]);
+                h.idle(8);
+                assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx), "{how}: the drag has begun");
+                h.frame(vec![egui::Event::PointerMoved(back)]);
+                h.frame(vec![event::primary(back, false)]);
+                h.idle(8);
+                assert!(h.doc().undo.is_empty(), "{how}, row {li} at {at:?}: moved");
+                assert_eq!(lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), rows.iter().map(|r| r.key).collect::<Vec<_>>());
+                let want = if how == "still" { [key(li)].into() } else { keys };
+                assert_eq!(h.doc().selection, want, "{how}, row {li} at {at:?}");
+                assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
+            }
+        }
+    }
+
+    /// The same with the hand going over a row's edge by a pixel.
+    #[test]
+    fn a_slow_click_at_a_rows_edge_moves_nothing() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let discrete = lane_layout(h.doc()).iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let keys: Vec<ChanKey> = lane_layout(h.doc()).iter().map(|r| r.key).collect();
+        pick_rows(&mut h, &[0, discrete]);
+        let edge = Pos2::new(40.0, border_y(&h, discrete) - 0.5);
+        h.frame(vec![egui::Event::PointerMoved(edge), event::primary(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(0.0, 1.0))]);
+        h.idle(8);
+        assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx));
+        h.frame(vec![event::primary(edge + Vec2::new(0.0, 1.0), false)]);
+        h.idle(2);
+        assert_eq!((lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), h.doc().undo.len()), (keys.clone(), 0));
+        assert_eq!(h.doc().selection, [keys[discrete]].into());
+    }
+
+    /// #640: the right button pressed while the left one is held on a selected row ends the press: the rows stay selected. A
+    /// press in one tab group's view is no matter of another document's.
+    #[test]
+    fn a_press_on_a_selected_row_ended_otherwise() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let keys = pick_rows(&mut h, &[0, 2]);
+        let at = h.row(2);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![event::button(at, egui::PointerButton::Secondary, true)]);
+        h.frame(vec![event::button(at, egui::PointerButton::Secondary, false)]);
+        h.frame(vec![event::primary(at, false)]);
+        h.idle(2);
+        assert_eq!(h.doc().selection, keys);
+        h.app.lane_menu = None;
+        h.idle(8);
+        // Another document's press, which is open: this view neither ends it nor selects anything.
+        let other = crate::app::Doc::new(h.doc().osc.clone(), "other".into());
+        h.app.add_doc(other);
+        h.app.active = Some(0);
+        h.idle(2);
+        let (serial, pass) = (h.app.docs[1].serial, h.ctx.cumulative_pass_nr());
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: keys.iter().copied().next().unwrap(), seen: pass, at });
+        h.frame(vec![]);
+        assert!(h.app.drags.pressed_row.is_some() && h.doc().selection == keys);
+        // A row that is not there any more.
+        let serial = h.doc().serial;
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: ChanKey::Axis(99), seen: h.ctx.cumulative_pass_nr(), at });
+        h.frame(vec![]);
+        assert!(h.app.drags.pressed_row.is_none() && h.doc().selection == keys);
+        // The scale of the channel area changed meanwhile.
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: lane_layout(h.doc())[2].key, seen: h.ctx.cumulative_pass_nr(), at });
+        h.app.change_area_scale(125);
+        h.frame(vec![]);
+        assert_eq!(h.doc().selection, keys);
+        h.app.change_area_scale(100);
+    }
+
+    /// #556: a drop that combines lanes is one undo step with the limits it takes away, as the menu's command is; a refused one
+    /// is none.
+    #[test]
+    fn a_drop_that_combines_is_one_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (ChanKey::Analog(0), ChanKey::Analog(1));
+        let serial = h.doc().serial;
+        h.app.lane_step(serial, |d| assert!(d.set_shown_window(a, -1.0, 1.0)));
+        h.app.active_doc_mut().unwrap().undo.clear();
+        h.idle(2);
+        let print = h.doc().settings_print();
+        drag_rows(&mut h, 0, 1);
+        assert!(h.doc().group_of(a).is_some() && h.doc().group_of(a) == h.doc().group_of(b) && h.doc().shown_window(a).is_none());
+        assert_eq!(h.doc().undo.len(), 1);
+        let combined = h.doc().settings_print();
+        h.app.undo();
+        h.idle(2);
+        assert_eq!((h.doc().group_of(a), h.doc().shown_window(a), h.doc().settings_print()), (None, Some((-1.0, 1.0)), print));
+        h.app.redo();
+        h.idle(2);
+        assert_eq!((h.doc().settings_print(), h.doc().undo.len()), (combined, 1));
+        // A lane of another unit.
+        let other = (1..h.rows()).find(|&li| !matches!(lane_layout(h.doc())[li].key, ChanKey::Analog(i) if h.doc().osc.analog[i].unit == h.doc().osc.analog[0].unit)).unwrap();
+        drag_rows(&mut h, 0, other);
+        assert!(h.app.dlg.alert().is_some() && h.doc().undo.len() == 1);
     }
 
     #[test]

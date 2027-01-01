@@ -140,7 +140,9 @@ pub struct ViewDrags {
     /// A stats-panel drag waiting to start (on a move past the slack, or once
     /// the button is held past the drag delay): where the pointer was, when,
     /// and the channels.
-    pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
+    pub stats_drag_arm: Option<(egui::Pos2, f64, crate::lanes::ChanDrag)>,
+    /// A plain press on one of several selected rows, the button still down (#640).
+    pub pressed_row: Option<PressedRow>,
     /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
     /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
     /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
@@ -166,6 +168,18 @@ pub struct ViewDrags {
     pub level_seen: u64,
 }
 
+/// A plain press on one of several selected rows, which is selected alone when the button goes up without a drag.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct PressedRow {
+    /// The document (`Doc::serial`).
+    pub doc: u64,
+    pub row: ChanKey,
+    /// Where the press was.
+    pub at: egui::Pos2,
+    /// The egui frame in which the document's view was last drawn.
+    pub seen: u64,
+}
+
 impl ViewDrags {
     /// Is a pointer drag begun in a record's view under way (a grip, a visor, a comment, the zoom rectangle, a
     /// pasted lane in time, the channel drag's arming)? Every field is named, so that a new one is decided on here.
@@ -178,7 +192,8 @@ impl ViewDrags {
             panel_resize,
             merge_drag,
             stats_drag_arm,
-            // What goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            // A press, which the drag's arming follows; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            pressed_row: _,
             drag_doc: _,
             drag_scroll: _,
             last_grip: _,

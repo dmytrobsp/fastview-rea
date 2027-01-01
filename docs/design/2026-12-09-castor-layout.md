@@ -458,6 +458,15 @@ vertical separators between the ribbon's groups, as drawn (§1).
 - 2026-12-31, the maintainer (#627): discrete rows are moved as the lanes are and mixed with them: every row goes to any
   border. They are combined with nothing: a drag with a discrete channel in it, or a lane dropped on a discrete row, goes to
   the nearest border. Until a discrete row stands elsewhere they are below the lanes in the record's order.
+- 2026-12-31, the maintainer (#556): combining and separating channels, by the menu or by a drop, are each one undo step, as
+  a whole: with the display limits, the value modes and the smaller combined lanes that combining takes away.
+- 2027-01-01 (#640): a plain press on one of several selected rows keeps them selected, and a drag moves them all; without
+  a drag the row is selected alone when the button goes up. Ctrl, Shift and the right button act at the press, as does a
+  press on a row that is not selected. Let go on the row pressed a drag moves nothing, however long the button was held.
+- 2027-01-01 (#638): an undo leaves alone what its step did not change: the computed channels made, changed or deleted since,
+  renames, how the channels are shown. A channel computed from one the undo takes away goes with it, and comes back with the redo.
+  A channel that comes back and finds its name given to another one is called otherwise («Ub_2»), and every formula goes on
+  reading the channel it was made over. A value mode chosen since channels were combined stays when that is undone.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.

@@ -27,6 +27,22 @@ pub fn samples_per_period(sample_rate: f64, line_freq: f64) -> Option<usize> {
     (f >= 1.0).then(|| (rate / f as u64) as usize)
 }
 
+/// The frequency a nominal period is taken from: the record's network frequency, 50 Hz in a record that names none (0: a DC
+/// or a simulated one).
+pub fn nominal_freq(line_freq: f64) -> f64 {
+    if line_freq > 0.0 {
+        line_freq
+    } else {
+        50.0
+    }
+}
+
+/// Samples in a nominal period of a channel with a sampling rate of its own (a pasted channel, one merged at another
+/// rate), rounded: its rate by the record's network frequency (#566).
+pub fn own_period(own_rate: f64, line_freq: f64) -> usize {
+    (own_rate / nominal_freq(line_freq)).round() as usize
+}
+
 /// The 120° rotation operator `a` of the symmetric-component transform: the pair (−0.5, √3 · 0.5), the root taken by the runtime's correctly rounded
 /// `sqrt` (on 3.0) — no sin / cos and no angle (#107). The polar
 /// form `1∠120°` differs from it in the last bits.
