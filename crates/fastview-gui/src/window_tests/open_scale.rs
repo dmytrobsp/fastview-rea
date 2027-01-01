@@ -215,6 +215,34 @@ fn a_frame_is_asked_for_until_the_scale_is_settled() {
     assert_eq!(w.app.active_doc().unwrap().open_fit, None);
 }
 
+/// #665: while each frame takes longer than a width has to stand, the edge of the window on the move (no button is held for
+/// the program then) goes on being followed: a width has stood from the end of the frame that took it.
+#[test]
+fn slow_frames_do_not_settle_a_width_on_the_move() {
+    let wide = {
+        let mut w = empty(1900.0);
+        open(&mut w);
+        scale(&w)
+    };
+    let mut w = narrow();
+    let slow = |w: &mut Win| {
+        w.idle(1);
+        w.app.frame_took(0.7);
+        w.t += 0.7;
+    };
+    for x in [800.0, 1000.0, 1300.0, 1900.0] {
+        w.size.x = x;
+        slow(&mut w);
+        assert!(w.app.active_doc().unwrap().open_fit.is_some(), "settled by the frame after the one {x} wide");
+    }
+    assert_eq!(scale(&w), wide);
+    // At rest: the frame at once after it has stood no time yet, the one after that the whole of this slow frame.
+    slow(&mut w);
+    assert!(w.app.active_doc().unwrap().open_fit.is_some(), "no time has passed since the frame's end");
+    slow(&mut w);
+    assert_eq!((scale(&w), w.app.active_doc().unwrap().open_fit), (wide, None));
+}
+
 /// The settings file of the demo record at the scale `x`.
 fn settings_of_scale(name: &str, x: f64) -> std::path::PathBuf {
     let dir = std::env::temp_dir().join(format!("castor-open-scale-{name}-{}", std::process::id()));

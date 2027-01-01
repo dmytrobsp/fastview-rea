@@ -140,6 +140,7 @@ impl Soft {
     /// picture.
     fn frame(&mut self, event_loop: &ActiveEventLoop) {
         let (Some(window), Some(state)) = (self.window.as_ref(), self.state.as_mut()) else { return };
+        let began = Instant::now();
         egui_winit::update_viewport_info(&mut self.info, &self.ctx, window, false);
         let mut raw = state.take_egui_input(window);
         crate::winkeys::filter(&self.ctx, &mut raw);
@@ -176,6 +177,7 @@ impl Soft {
         let prims = self.ctx.tessellate(out.shapes, out.pixels_per_point);
         let canvas = self.painter.paint(&prims, &textures, size.width as usize, size.height as usize, out.pixels_per_point);
         blit(window, &canvas);
+        self.app.frame_took(began.elapsed().as_secs_f64());
         trace(&format!("frame {}×{} in {:?}; dragged {:?}, down {}, top {:?}", size.width, size.height, t0.elapsed(), self.ctx.dragged_id(), self.ctx.input(|i| i.pointer.any_down()), self.ctx.pointer_latest_pos().and_then(|p| self.ctx.layer_id_at(p))));
     }
 }

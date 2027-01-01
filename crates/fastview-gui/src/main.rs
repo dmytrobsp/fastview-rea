@@ -1273,15 +1273,19 @@ impl eframe::App for App {
         [f32::from(c.r()) / 255.0, f32::from(c.g()) / 255.0, f32::from(c.b()) / 255.0, 1.0]
     }
 
-    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        // The frame before this one, its painting included.
+        if let Some(seconds) = frame.info().cpu_usage {
+            self.frame_took(seconds.into());
+        }
         // Inside the frame: the print queue and the dialogs wait (`printq`, #263).
         #[cfg(windows)]
         let _in_frame = printq::frame_guard();
         #[cfg(windows)]
         {
-            minsize::install_on(_frame);
+            minsize::install_on(frame);
             if self.chrome.own_caption {
-                winframe::install_on(_frame, ctx);
+                winframe::install_on(frame, ctx);
             }
             printq::set_app(self);
         }
@@ -1362,6 +1366,7 @@ impl App {
     }
 
     fn frame_ui_inner(&mut self, ctx: &egui::Context) {
+        self.frame_began = ctx.input(|i| i.time);
         dialogs::track_input(ctx);
         dialogs::route_combo_keys(ctx);
         self.device_pixels(ctx);
