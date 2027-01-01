@@ -328,10 +328,9 @@ pub struct LaneViewState {
     ids: Vec<String>,
     /// Each file channel's; `None`: the state does not touch the channel.
     chans: Vec<Option<LaneView>>,
-    /// The formula channels' (by name and `Computed::seq`). Formula channels are added and deleted outside the history, so
-    /// a place in the list may name another formula by the time a step is undone; a name never does. One renamed between a
-    /// lane step and its undo is known by its number.
-    computed: Vec<(String, u64, LaneView)>,
+    /// The formula channels', by `Computed::seq`. Formula channels are added, deleted and renamed outside the history, so
+    /// a place in the list, or a name, may be another formula's by the time a step is undone; a number never is.
+    computed: Vec<(u64, LaneView)>,
     /// The added time axes' places, by id.
     axes: Vec<(u32, AxisPlace)>,
     /// The axes themselves: in a step only when it changed more of them than their places, and put in only by one.
@@ -348,7 +347,7 @@ pub struct LaneViewState {
 
 impl LaneViewState {
     fn each(&mut self, f: impl Fn(LaneView) -> LaneView) {
-        for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.2)) {
+        for v in self.chans.iter_mut().chain(&mut self.digs).flatten().chain(self.computed.iter_mut().map(|c| &mut c.1)) {
             *v = f(*v);
         }
     }
@@ -363,27 +362,32 @@ impl LaneViewState {
     /// Without the formula channels that are not among `these` ([`Computed::seq`]).
     pub(crate) fn forget_formulas(&mut self, d: &Doc, these: &std::collections::BTreeSet<u64>) {
         let formula = |seq: u64| d.computed.iter().any(|c| c.seq == seq && crate::setfile::is_formula(c));
-        self.computed.retain(|c| these.contains(&c.1) || !formula(c.1));
+        self.computed.retain(|c| these.contains(&c.0) || !formula(c.0));
     }
 
-    /// Whether it changes what the values of a channel are shown as, or which are combined: the diagrams follow.
-    fn of_values(&self) -> bool {
-        self.chans.iter().chain(&self.digs).flatten().chain(self.computed.iter().map(|c| &c.2)).any(|v| v.group.is_some() || v.mode.is_some())
+    /// The view of `k`, a channel the state knows by this key.
+    fn view_mut(&mut self, k: ChanKey) -> Option<&mut LaneView> {
+        match k {
+            ChanKey::Analog(i) => self.chans.get_mut(i)?.as_mut(),
+            ChanKey::Digital(i) => self.digs.get_mut(i)?.as_mut(),
+            ChanKey::Computed(j) => self.computed.get_mut(j).map(|c| &mut c.1),
+            ChanKey::Axis(_) => None,
+        }
     }
 
     fn of_computed(&self, c: &crate::app::Computed) -> Option<&LaneView> {
-        self.computed.iter().find(|v| v.0 == c.name).or_else(|| self.computed.iter().find(|v| v.1 == c.seq)).map(|v| &v.2)
+        self.computed.iter().find(|v| v.0 == c.seq).map(|v| &v.1)
     }
 
     /// Whether it has places to give.
     fn has_places(&self) -> bool {
-        !self.axes.is_empty() || self.chans.iter().chain(&self.digs).flatten().chain(self.computed.iter().map(|c| &c.2)).any(|v| v.order.is_some())
+        !self.axes.is_empty() || self.chans.iter().chain(&self.digs).flatten().chain(self.computed.iter().map(|c| &c.1)).any(|v| v.order.is_some())
     }
 
     /// Whether any row has another place in `other`, a state of the same channels; an added or a deleted axis makes it so.
     fn placed_unlike(&self, other: &LaneViewState) -> bool {
         let orders = |s: &LaneViewState| -> Vec<_> { s.chans.iter().chain(&s.digs).map(|v| v.and_then(|v| v.order)).collect() };
-        let computed = |s: &LaneViewState| -> Vec<_> { s.computed.iter().map(|c| (c.1, c.2.order)).collect() };
+        let computed = |s: &LaneViewState| -> Vec<_> { s.computed.iter().map(|c| (c.0, c.1.order)).collect() };
         orders(self) != orders(other) || computed(self) != computed(other) || self.axes != other.axes
     }
 }
@@ -416,7 +420,7 @@ impl ViewStep {
             return None;
         }
         let placed = before.placed_unlike(&after);
-        let unlike = |c: &LaneView, o: &LaneView| match c.unlike(o) {
+        let unlike = |c: &LaneView, o: &LaneView| match c.unlike(o).map(|v| LaneView { mode: if v.group.is_some() { c.mode } else { v.mode }, ..v }) {
             v if !placed => v,
             v => Some(LaneView { order: c.order, ..v.unwrap_or_default() }),
         };
@@ -427,7 +431,7 @@ impl ViewStep {
         let cut = |s: &LaneViewState, other: &LaneViewState| LaneViewState {
             ids: s.ids.clone(),
             chans: all(&s.chans, &other.chans),
-            computed: s.computed.iter().filter_map(|(n, seq, c)| Some((n.clone(), *seq, unlike(c, &other.computed.iter().find(|o| o.0 == *n)?.2)?))).collect(),
+            computed: s.computed.iter().filter_map(|(seq, c)| Some((*seq, unlike(c, &other.computed.iter().find(|o| o.0 == *seq)?.1)?))).collect(),
             axes: s.axes.iter().filter(|_| placed).copied().collect(),
             list: s.list.clone().filter(|_| listed),
             hviz: Default::default(),
@@ -454,7 +458,7 @@ impl ViewStep {
     pub(crate) fn of_lanes_only(&self) -> bool {
         let ViewStep::Lanes { after: s, .. } = self else { return true };
         let more = |v: &LaneView| v.group.is_some() || v.mode.is_some() || v.look.is_some();
-        s.list.is_none() && s.levels == [None; 2] && !s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.2)).any(more)
+        s.list.is_none() && s.levels == [None; 2] && !s.chans.iter().chain(&s.digs).flatten().chain(s.computed.iter().map(|c| &c.1)).any(more)
     }
 
     /// The panel step, `None` when the width did not change.
@@ -466,6 +470,16 @@ impl ViewStep {
     pub(crate) fn height(before: f32, after: f32) -> Option<ViewStep> {
         (before != after).then_some(ViewStep::Height { before, after })
     }
+}
+
+/// For each channel of `now` its number in `was`; `None` when that cannot be told.
+fn places(now: &[String], was: &[String]) -> Option<Vec<Option<usize>>> {
+    if now.len() == was.len() {
+        return Some((0..now.len()).map(Some).collect());
+    }
+    let at = |v: &[String]| -> std::collections::HashMap<String, usize> { v.iter().enumerate().map(|(k, id)| (id.clone(), k)).collect() };
+    let (of_was, of_now) = (at(was), at(now));
+    (of_was.len() == was.len() && of_now.len() == now.len()).then(|| now.iter().map(|id| of_was.get(id).copied()).collect())
 }
 
 impl Doc {
@@ -766,21 +780,31 @@ impl Doc {
         }
     }
 
-    /// One side of a lane step goes in, or the places from before a deletion ([`Doc::put_lane_view_state`]). A computed
+    /// The side `s` of a lane step goes in ([`Doc::put_lane_view_state`]), and `left`, the other one, is left. A computed
     /// channel made since does not know the count of its places: it comes where a new one does. Returns whether the
     /// diagrams have to follow.
-    pub(crate) fn put_lane_step(&mut self, s: &LaneViewState) -> bool {
+    pub(crate) fn put_lane_step(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) -> bool {
+        // A computed channel made since stands where it is when the way goes back to the side left.
+        if left.has_places() {
+            for c in self.computed.iter().filter(|c| c.formula != crate::merge_ui::PENDING) {
+                if left.of_computed(c).is_none() {
+                    left.computed.push((c.seq, LaneView { order: Some(c.order), ..LaneView::default() }));
+                }
+            }
+        }
         if let Some(list) = &s.list {
             self.axes.clone_from(list);
             let gone: Vec<ChanKey> = self.selection.iter().copied().chain(self.sel_anchor).filter(|k| matches!(k, ChanKey::Axis(id) if self.axis(*id).is_none_or(|a| !a.visible))).collect();
             gone.into_iter().for_each(|k| self.deselect(k));
         }
-        self.put_lane_view_state(s);
+        let mut others = s.clone();
+        others.each(|v| LaneView { mode: None, ..v });
+        self.put_lane_view_state(&others);
+        let combined = others.chans.iter().flatten().chain(others.computed.iter().map(|c| &c.1)).any(|v| v.group.is_some());
+        let modes = self.put_modes(s, left);
         for (n, level) in s.levels.iter().enumerate() {
             let key = |k: ChanKey, seq: Option<u64>| match (k, seq) {
                 (_, Some(seq)) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
-                // (A merge since has moved it.)
-                (ChanKey::Analog(i), _) if s.ids.len() != self.osc.analog.len() => self.osc.analog.iter().position(|a| Some(&a.id) == s.ids.get(i)).map(ChanKey::Analog),
                 _ => Some(k),
             };
             match *level {
@@ -793,14 +817,89 @@ impl Doc {
                 _ => {}
             }
         }
-        // (The values of a computed channel are kept as it shows them.)
-        for j in 0..self.computed.len() {
-            if s.of_computed(&self.computed[j]).is_some_and(|v| v.mode.is_some()) {
-                self.reflag_computed(j);
+        self.put_places_of_new(s);
+        combined || modes
+    }
+
+    /// The places from before a deletion go back in.
+    pub(crate) fn put_places(&mut self, s: &LaneViewState) {
+        self.put_lane_view_state(s);
+        self.put_places_of_new(s);
+    }
+
+    /// The value modes of the side `s` go in, a lane's together: where its channels have the modes of `left` still. One
+    /// chosen since, which is no step, stays, unless channels of two modes would be in one combined lane. Both sides then say what
+    /// is left and what is there, so that the way back gives the same again. Returns whether any mode changed.
+    fn put_modes(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) -> bool {
+        // (A step that holds modes is undone in the record it was made in: a merge after it keeps that one.)
+        if (s.chans.len(), s.digs.len()) != (self.chans.len(), self.osc.digital.len()) {
+            return false;
+        }
+        // The channels the step holds a mode of, each by its key in `s`, in `left` and now, by the combined lane of either side.
+        let mut lanes: std::collections::BTreeMap<(Option<u32>, usize), Vec<[ChanKey; 3]>> = Default::default();
+        let held = (0..s.chans.len()).map(ChanKey::Analog).chain((0..s.digs.len()).map(ChanKey::Digital)).chain((0..s.computed.len()).map(ChanKey::Computed));
+        for (n, k) in held.enumerate() {
+            let there = match k {
+                ChanKey::Analog(_) | ChanKey::Digital(_) => Some((k, k)),
+                ChanKey::Computed(j) => {
+                    let seq = s.computed[j].0;
+                    let at = |p: Option<usize>| p.map(ChanKey::Computed);
+                    at(left.computed.iter().position(|c| c.0 == seq)).zip(at(self.computed.iter().position(|c| c.seq == seq)))
+                }
+                ChanKey::Axis(_) => None,
+            };
+            let Some((other, now)) = there else { continue };
+            let (Some(a), Some(b)) = (s.view_mut(k).copied(), left.view_mut(other).copied()) else { continue };
+            if a.mode.is_some() {
+                let lane = a.group.flatten().max(b.group.flatten());
+                lanes.entry((lane, if lane.is_some() { 0 } else { n })).or_default().push([k, other, now]);
             }
         }
-        self.put_places_of_new(s);
-        s.of_values()
+        let mut changed = false;
+        for lane in lanes.into_values() {
+            let was: Vec<(Option<u32>, ValueMode)> = lane.iter().map(|&[_, _, now]| (self.group_of(now), self.mode_of(now))).collect();
+            let untouched = lane.iter().zip(&was).all(|(&[_, other, _], w)| left.view_mut(other).and_then(|v| v.mode) == Some(w.1));
+            let mixed = was.iter().any(|a| a.0.is_some() && was.iter().any(|b| b.0 == a.0 && b.1 != a.1));
+            for ([k, other, now], (_, m)) in lane.into_iter().zip(was) {
+                let Some(v) = s.view_mut(k) else { continue };
+                let new = v.mode.filter(|_| untouched || mixed).unwrap_or(m);
+                v.mode = Some(new);
+                if let Some(v) = left.view_mut(other) {
+                    v.mode = Some(m);
+                }
+                if new != m {
+                    self.set_mode_of(now, new);
+                    changed = true;
+                }
+            }
+        }
+        changed
+    }
+
+    fn mode_of(&self, k: ChanKey) -> ValueMode {
+        match k {
+            ChanKey::Analog(i) => self.chans[i].mode,
+            ChanKey::Computed(j) => self.computed[j].mode,
+            ChanKey::Digital(i) => self.dig(i).mode,
+            ChanKey::Axis(_) => ValueMode::default(),
+        }
+    }
+
+    fn set_mode_of(&mut self, k: ChanKey, m: ValueMode) {
+        match k {
+            ChanKey::Analog(i) => self.chans[i].mode = m,
+            ChanKey::Computed(j) => {
+                self.computed[j].mode = m;
+                // (The values are kept as the channel shows them.)
+                self.reflag_computed(j);
+            }
+            ChanKey::Digital(i) => self.dig_mut(i).mode = m,
+            ChanKey::Axis(_) => {}
+        }
+    }
+
+    fn analog_ids(&self) -> Vec<String> {
+        self.osc.analog.iter().map(|a| a.id.clone()).collect()
     }
 
     fn put_places_of_new(&mut self, s: &LaneViewState) {
@@ -822,13 +921,13 @@ impl Doc {
     }
 
     /// Every lane's height, place and display limits, and the rest a [`LaneViewState`] holds. An undo of a record step must not take them back (they
-    /// change by lane steps, or outside the history), so they are read before the snapshot is put in and given again after it (computed channels by name); a
+    /// change by lane steps, or outside the history), so they are read before the snapshot is put in and given again after it; a
     /// lane step keeps this state, cut down, from before and after its change ([`ViewStep::lanes`]).
     pub(crate) fn lane_view_state(&self) -> LaneViewState {
         LaneViewState {
-            ids: self.osc.analog.iter().map(|a| a.id.clone()).collect(),
+            ids: self.analog_ids(),
             chans: self.chans.iter().map(|c| Some(LaneView::of_chan(c))).collect(),
-            computed: self.computed.iter().map(|c| (c.name.clone(), c.seq, LaneView::of_computed(c))).collect(),
+            computed: self.computed.iter().map(|c| (c.seq, LaneView::of_computed(c))).collect(),
             axes: self.axes.iter().map(|a| (a.id, a.place)).collect(),
             list: Some(self.axes.clone()),
             hviz: self.hviz.map(|h| (h, if let Some(ChanKey::Computed(j)) = h.chan { self.computed.get(j).map(|c| c.seq) } else { None })),
@@ -847,17 +946,10 @@ impl Doc {
     /// The numbers of a mixed view count all its rows: when the channels of either kind cannot be told, no row takes one.
     /// Nor does a channel go into a combined lane, whose other channels cannot be told; a combined lane one of whose channels is
     /// gone is not made again.
+    ///
+    /// It says how the channels are shown, not what is shown: the values have to be calculated after it.
     pub(crate) fn put_lane_view_state(&mut self, s: &LaneViewState) {
-        // For each channel of `now` its number in `was`; `None` when that cannot be told.
-        fn places(now: &[String], was: &[String]) -> Option<Vec<Option<usize>>> {
-            if now.len() == was.len() {
-                return Some((0..now.len()).map(Some).collect());
-            }
-            let at = |v: &[String]| -> std::collections::HashMap<String, usize> { v.iter().enumerate().map(|(k, id)| (id.clone(), k)).collect() };
-            let (of_was, of_now) = (at(was), at(now));
-            (of_was.len() == was.len() && of_now.len() == now.len()).then(|| now.iter().map(|id| of_was.get(id).copied()).collect())
-        }
-        let analog = places(&self.osc.analog.iter().map(|a| a.id.clone()).collect::<Vec<_>>(), &s.ids);
+        let analog = places(&self.analog_ids(), &s.ids);
         let digital = places(&self.digital_keys(), &s.digital);
         let mixed = self.mixed() || s.digs.iter().flatten().any(|v| matches!(v.order, Some(Some(_))));
         let numbers = !mixed || (analog.is_some() && digital.is_some());
@@ -885,9 +977,9 @@ impl Doc {
                 *self.dig_mut(i) = flags;
             }
         }
-        if told && s.chans.iter().flatten().chain(s.computed.iter().map(|c| &c.2)).any(|v| v.group.is_some()) {
-            let here = |c: &(String, u64, LaneView)| self.computed.iter().any(|x| x.seq == c.1 || x.name == c.0);
-            let broken = s.computed.iter().filter(|c| !here(c)).filter_map(|c| c.2.group.flatten()).collect();
+        if told && s.chans.iter().flatten().chain(s.computed.iter().map(|c| &c.1)).any(|v| v.group.is_some()) {
+            let here = |c: &(u64, LaneView)| self.computed.iter().any(|x| x.seq == c.0);
+            let broken = s.computed.iter().filter(|c| !here(c)).filter_map(|c| c.1.group.flatten()).collect();
             self.settle_groups(&broken);
         }
         // The axes' places. A step across a merge has them in this document's numbers (`a.place`, as the record's side of the

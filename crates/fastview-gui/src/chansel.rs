@@ -577,14 +577,6 @@ impl Doc {
         }
     }
 
-    /// The combined lane `g` is there again with the channels `members`, unless one of them is in another by now.
-    pub(crate) fn regroup(&mut self, g: u32, members: &[ChanKey]) {
-        if members.len() > 1 && members.iter().all(|&k| self.group_of(k).is_none()) {
-            members.iter().for_each(|&k| self.set_group(k, Some(g)));
-            self.settle_groups(&BTreeSet::new());
-        }
-    }
-
     /// The enable rule of «Роз’єднати канали»: some selected visible channel is in a group.
     pub fn can_split(&self) -> bool {
         self.selected_visible_kind0().iter().any(|&k| self.group_of(k).is_some())

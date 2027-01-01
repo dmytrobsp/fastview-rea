@@ -762,3 +762,580 @@ fn random_merge_run(run: u64) -> Result<(), String> {
     }
     Ok(())
 }
+
+// ---- what an undo leaves must be whole (round 2) ----
+
+/// What is drawn and computed is what a fresh calculation gives: every channel by its flags, every formula from its channels;
+/// and no two channels have one name.
+#[track_caller]
+pub(super) fn fresh(app: &mut App, what: &str) {
+    let seen = |app: &App| {
+        let d = &app.docs[0];
+        let bits = |v: &[f64]| v.iter().map(|x| x.to_bits()).collect::<Vec<_>>();
+        let analog = (0..d.osc.analog.len()).map(|i| (d.osc.analog[i].id.clone(), d.chans[i].mode, bits(&d.flagged.analog[i].samples)));
+        let computed = d.computed.iter().map(|c| (format!("{}={}", c.name, c.formula), c.mode, bits(c.shown_series())));
+        analog.chain(computed).collect::<Vec<_>>()
+    };
+    let was = seen(app);
+    app.recompute_doc(0);
+    let now = seen(app);
+    let bad: Vec<_> = was.iter().zip(&now).filter(|(a, b)| a != b).map(|(a, _)| (&a.0, a.1, a.2.len())).collect();
+    assert!(bad.is_empty() && was.len() == now.len(), "{what}: not as a fresh calculation gives: {bad:?}");
+    let d = &app.docs[0];
+    let mut names: Vec<String> = super::delete_tests::names(d);
+    names.sort();
+    assert!(names.windows(2).all(|w| w[0] != w[1]), "{what}: one name twice: {names:?}");
+}
+
+fn rename(app: &mut App, n: &str, to: &str) {
+    let k = at(&app.docs[0], n);
+    if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, to).unwrap() {
+        app.rename_channel(0, &old, &new);
+    }
+}
+
+/// The value at sample 37 of the computed channel `n`, and of a channel of the record.
+fn value(app: &App, n: &str) -> f64 {
+    let d = &app.docs[0];
+    d.computed.iter().find(|c| c.name == n).map(|c| c.raw[37]).or_else(|| d.osc.analog.iter().find(|a| a.id == n).map(|a| a.samples[37])).unwrap_or_else(|| panic!("no {n}"))
+}
+
+/// Channels inverted and shown as RMS before a settings load, others after it: each side of the load comes back with the
+/// values of its flags.
+#[test]
+fn a_settings_load_undone_shows_the_values_of_its_flags() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    app.docs[0].chans[2].invert = true;
+    app.docs[0].chans[2].mode = ValueMode::Rms;
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    app.docs[0].chans[2].invert = false;
+    app.docs[0].chans[0].invert = true;
+    make(&mut app, "X", "Ua*2+Uc");
+    app.docs[0].computed[0].mode = ValueMode::Rms;
+    app.docs[0].computed[0].invert = true;
+    app.recompute_doc(0);
+    let own = value(&app, "X");
+    app.load_settings_from(0, &set);
+    make(&mut app, "New", "Uc*3");
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(app.docs[0].flagged.analog[0].samples[37], -app.docs[0].osc.analog[0].samples[37]);
+        assert_eq!(value(&app, "X"), own);
+        fresh(&mut app, "undone");
+        app.redo();
+        fresh(&mut app, "redone");
+    }
+}
+
+/// The merged channel's name has been given to another one while the merge was undone: the channel that comes back is called
+/// otherwise, and each formula reads the one it was made over.
+#[test]
+fn a_merged_channel_back_has_a_name_of_its_own() {
+    for how in ["computed", "computed, in small letters", "renamed"] {
+        let (mut app, _dir) = opened();
+        paste(&mut app, "Ub", "Uc");
+        app.merge_records();
+        let merged = app.docs[0].osc.analog[2].id.clone();
+        make(&mut app, "Over", &format!("\"{merged}\"*3"));
+        let level = crate::comments::CommentKind::Level { chan: Analog(2), value: 1.0, from: 1, to: 9 };
+        app.docs[0].comments.push(crate::comments::Comment::new(level));
+        app.undo();
+        app.undo();
+        assert!(app.docs[0].comments.is_empty());
+        let taken = if how.ends_with("letters") { merged.to_lowercase() } else { merged.clone() };
+        let source = if how == "renamed" { rename(&mut app, "Ia", &taken); "Ia" } else { make(&mut app, &taken, "Ua*7"); "Ua" };
+        let own = value(&app, &taken);
+        make(&mut app, "Z", &format!("\"{taken}\"*2"));
+        for _ in 0..2 {
+            for _ in 0..2 {
+                app.redo();
+                fresh(&mut app, how);
+                assert_eq!((value(&app, &taken), value(&app, "Z")), (own, own * 2.0), "{how}, over {source}");
+            }
+            let back = app.docs[0].osc.analog[2].id.clone();
+            assert_ne!(back.to_lowercase(), merged.to_lowercase(), "{how}");
+            assert_eq!(value(&app, "Over"), 3.0 * value(&app, "Ub"), "{how}");
+            assert!(matches!(app.docs[0].comments[..], [crate::comments::Comment { kind: crate::comments::CommentKind::Level { chan: Analog(2), .. }, .. }]), "{how}: {:?}", app.docs[0].comments);
+            assert_eq!(app.docs[0].original_name(Analog(2)).as_deref(), Some(merged.as_str()), "{how}: its name in the file");
+            app.undo();
+            app.undo();
+            fresh(&mut app, how);
+            assert_eq!(value(&app, "Z"), own * 2.0, "{how}");
+        }
+    }
+}
+
+/// The same for a deleted channel, of the record or pasted, with the formula deleted with it.
+#[test]
+fn a_deleted_channel_back_has_a_name_of_its_own() {
+    for what in ["Ub", "D1"] {
+        let (mut app, _dir) = opened();
+        let k = at(&app.docs[0], what);
+        make(&mut app, "Over", &format!("{what}*3"));
+        let over = value(&app, "Over");
+        app.delete_channels(0, &[k], true);
+        make(&mut app, what, "Ua*7");
+        make(&mut app, "Z", &format!("{what}*2"));
+        let z = value(&app, "Z");
+        for _ in 0..2 {
+            app.undo();
+            fresh(&mut app, what);
+            assert_eq!((app.docs[0].original_name(k).as_deref(), value(&app, "Z"), value(&app, "Over")), (Some(what), z, over), "{what}: {:?}", computed(&app));
+            app.redo();
+            fresh(&mut app, what);
+            assert_eq!(value(&app, "Z"), z);
+            assert!(app.docs[0].computed.iter().all(|c| c.name != "Over"));
+        }
+    }
+    // A pasted lane.
+    let (mut app, _dir) = opened();
+    paste(&mut app, "Ub", "");
+    let n = app.docs[0].computed[0].name.clone();
+    app.delete_channels(0, &[ChanKey::Computed(0)], true);
+    make(&mut app, &n, "Ua*7");
+    app.undo();
+    fresh(&mut app, "pasted");
+    app.undo();
+    app.redo();
+    fresh(&mut app, "pasted again");
+}
+
+/// A channel deleted in the formula editor and another one made under its name: a step of the first one is none of the second.
+#[test]
+fn another_channel_of_the_name_is_another_channel() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "X", "Ub*2");
+    app.docs[0].computed[0].unit = "V".into();
+    menu(&mut app, &["Ua", "X"], MenuCmd::Combine);
+    menu(&mut app, &["X"], MenuCmd::Split);
+    menu(&mut app, &["X"], MenuCmd::NameFormat(NamePart::Bold));
+    app.docs[0].removing_channels(|d| d.computed.clear());
+    make(&mut app, "X", "Ia*3");
+    app.docs[0].computed[0].unit = "A".into();
+    for _ in 0..3 {
+        app.undo();
+        assert!(groups(&app.docs[0]).is_empty(), "{:?}", groups(&app.docs[0]));
+    }
+    app.redo();
+    app.redo();
+    app.redo();
+    assert!(groups(&app.docs[0]).is_empty() && app.docs[0].computed[0].name_style == Default::default());
+}
+
+/// A value mode chosen since a combining stays when it is undone, for the whole lane; one combined lane never has two; and
+/// what the undo and the redo find unchanged they put back.
+#[test]
+fn a_mode_chosen_since_a_combining_stays() {
+    use ValueMode::{FirstHarmonic as H1, Instant, Rms};
+    let set = |app: &mut App, keys: &[usize], m: ValueMode| {
+        app.docs[0].selection = keys.iter().map(|&i| Analog(i)).collect();
+        app.docs[0].set_mode_selected(m);
+    };
+    let modes = |app: &App| [app.docs[0].chans[0].mode, app.docs[0].chans[1].mode];
+    let start = || {
+        let (mut app, dir) = opened();
+        set(&mut app, &[0], Rms);
+        menu(&mut app, &["Ua", "Ub"], MenuCmd::Combine);
+        (app, dir)
+    };
+    // Nothing chosen: as before.
+    let (mut app, _dir) = start();
+    app.undo();
+    assert_eq!(modes(&app), [Rms, Instant]);
+    app.redo();
+    assert_eq!(modes(&app), [Instant; 2]);
+    // Chosen while combined; also the very mode one of them had before.
+    for m in [H1, Rms] {
+        let (mut app, _dir) = start();
+        set(&mut app, &[0], m);
+        for _ in 0..2 {
+            app.undo();
+            assert_eq!(modes(&app), [m; 2], "undone");
+            app.redo();
+            assert_eq!(modes(&app), [m; 2], "redone");
+        }
+    }
+    // Chosen while undone, for one of them: the lane they are in again has one mode.
+    let (mut app, _dir) = start();
+    app.undo();
+    set(&mut app, &[1], H1);
+    app.redo();
+    assert_eq!(modes(&app)[0], modes(&app)[1]);
+    app.undo();
+    assert_eq!(modes(&app), [Rms, H1]);
+    // The same for a separating undone.
+    let (mut app, _dir) = start();
+    menu(&mut app, &["Ua"], MenuCmd::Split);
+    set(&mut app, &[1], H1);
+    app.undo();
+    assert_eq!(modes(&app)[0], modes(&app)[1]);
+    app.redo();
+    assert_eq!(modes(&app), [Instant, H1]);
+}
+
+/// What was computed from a kept channel after the deletion is computed from it after the redo too; what is computed from the
+/// deleted one itself by then keeps its values.
+#[test]
+fn a_deletion_redone_keeps_the_channels_it_kept() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "X", "Ub*2");
+    delete(&mut app, &["Ub"], false);
+    make(&mut app, "Y", "X*3");
+    let state = |app: &App| app.docs[0].computed.iter().map(|c| (c.name.clone(), c.kept)).collect::<Vec<_>>();
+    let was = state(&app);
+    assert_eq!(was, [("X".to_string(), true), ("Y".to_string(), false)]);
+    app.undo();
+    assert!(state(&app).iter().all(|c| !c.1));
+    make(&mut app, "W", "Ub*5");
+    app.redo();
+    assert_eq!(state(&app), [&was[..], &[("W".to_string(), true)]].concat());
+    fresh(&mut app, "redone");
+    app.undo();
+    assert!(state(&app).iter().all(|c| !c.1));
+    fresh(&mut app, "undone");
+}
+
+/// Ratios, names with the bytes they were read from, and what a pasted lane has been given: none is a step, and each stays
+/// through the undo and the redo of a rate, a paste and a merge.
+#[test]
+fn ratios_names_and_pasted_lanes_stay() {
+    let (mut app, _dir) = opened();
+    paste(&mut app, "Ub", "Uc");
+    app.apply_file_rate(0, "2000").unwrap();
+    let lane = app.docs[0].computed[0].name.clone();
+    rename(&mut app, &lane, "Lane");
+    app.docs[0].computed[0].invert = true;
+    rename(&mut app, "Ua", "Bus");
+    rename(&mut app, "D1", "Breaker");
+    app.docs[0].osc.analog[3].primary = 500.0;
+    let seen = |app: &App| {
+        let d = &app.docs[0];
+        let (bus, breaker) = (at(d, "Bus"), at(d, "Breaker"));
+        let raw = [2, 2 + d.osc.analog.len() + 1].map(|i| (d.name_raw[i].bytes.clone(), d.name_raw[i].alias));
+        (d.original_name(bus), d.original_name(breaker), raw, d.osc.analog.iter().find(|a| a.id == "Ia").unwrap().primary)
+    };
+    let was = seen(&app);
+    assert_eq!((was.0.as_deref(), was.1.as_deref(), was.3), (Some("Ua"), Some("D1"), 500.0));
+    assert!(was.2[0].1 && was.2[1].1);
+    let pasted = |app: &App| app.docs[0].computed.iter().map(|c| (c.name.clone(), c.invert, app.docs[0].pending[0].name().to_string())).collect::<Vec<_>>();
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![("Lane".into(), true, "Lane".into())]), "the rate undone");
+        fresh(&mut app, "the rate undone");
+        app.undo();
+        assert_eq!(seen(&app), was, "the paste undone");
+        app.redo();
+        app.redo();
+        assert_eq!((seen(&app), pasted(&app)), (was.clone(), vec![("Lane".into(), true, "Lane".into())]), "redone");
+    }
+    app.merge_records();
+    assert!(app.dlg.alert().is_none());
+    for _ in 0..2 {
+        let steps = app.docs[0].undo.len();
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            assert_eq!(seen(&app), was, "a merge undone");
+        }
+        while app.docs[0].undo.len() < steps {
+            app.redo();
+            assert_eq!(seen(&app), was, "a merge redone");
+        }
+    }
+}
+
+/// The record comes back with the lane a merged channel was: a formula over the channel reads the lane, and one made over
+/// the lane meanwhile reads the channel again.
+#[test]
+fn a_formula_follows_a_pasted_lane_and_its_channel() {
+    let (mut app, _dir) = opened();
+    paste(&mut app, "Ub", "Uc");
+    let n = app.docs[0].computed[0].name.clone();
+    // (A step between keeps the record from before the merge.)
+    menu(&mut app, &["Ua"], MenuCmd::NameFormat(NamePart::Bold));
+    app.merge_records();
+    make(&mut app, "Over", &format!("\"{n}\"*3"));
+    app.undo();
+    app.undo();
+    assert!(!app.docs[0].pending.is_empty());
+    assert!(computed(&app).contains(&format!("Over=\"{n}\"*3")), "{:?}", computed(&app));
+    make(&mut app, "Lane", &format!("\"{n}\"*4"));
+    app.redo();
+    app.redo();
+    assert!(app.docs[0].pending.is_empty());
+    fresh(&mut app, "redone");
+    assert_eq!((value(&app, "Over"), value(&app, "Lane")), (3.0 * value(&app, "Ub"), 4.0 * value(&app, "Ub")));
+}
+
+/// A row of the formula editor that the merge made a channel of is a row again once the merged channel has gone.
+#[test]
+fn a_row_the_merge_made_a_channel_is_a_row_again() {
+    let (mut app, _dir) = opened();
+    let row = ("Z".to_string(), "\"Ub (вст.)\"*2".to_string());
+    app.docs[0].loose_defs.push(row.clone());
+    paste(&mut app, "Ub", "Uc");
+    app.merge_records();
+    assert_eq!(value(&app, "Z"), 2.0 * value(&app, "Ub"));
+    for _ in 0..2 {
+        app.undo();
+        app.undo();
+        assert!(app.docs[0].computed.is_empty());
+        assert_eq!(app.docs[0].definition_pairs(), std::slice::from_ref(&row));
+        app.redo();
+        app.redo();
+        assert_eq!((app.docs[0].definition_pairs(), app.docs[0].computed.len()), (vec![row.clone()], 1));
+        assert_eq!(value(&app, "Z"), 2.0 * value(&app, "Ub"));
+    }
+}
+
+/// What names a computed channel by its place finds it after the list has changed: the selection the paste's undo gives back,
+/// the lane that waits before one.
+#[test]
+fn what_goes_by_a_place_in_the_list_follows() {
+    let (mut app, _dir) = opened();
+    for n in ["A", "B", "C"] {
+        make(&mut app, n, "Ua*2");
+    }
+    app.docs[0].selection = [Analog(1)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection = [at(&app.docs[0], "B"), at(&app.docs[0], "C")].into();
+    app.paste_channels_for_merge();
+    let selected = |app: &App| app.docs[0].selection.iter().map(|&k| name(&app.docs[0], k)).collect::<BTreeSet<_>>();
+    let gone = |app: &mut App, n: &str| {
+        let j = app.docs[0].computed.iter().position(|c| c.name == n).unwrap();
+        app.docs[0].removing_channels(|d| {
+            d.computed.remove(j);
+        });
+        app.docs[0].channels_changed();
+    };
+    gone(&mut app, "C");
+    let lane = app.docs[0].computed.iter().position(|c| c.formula == crate::merge_ui::PENDING).unwrap();
+    app.docs[0].selection = [ChanKey::Computed(lane)].into();
+    app.undo();
+    assert_eq!(selected(&app), ["B".to_string()].into());
+    gone(&mut app, "A");
+    app.redo();
+    let d = &app.docs[0];
+    let lane = d.computed.iter().find(|c| c.formula == crate::merge_ui::PENDING).unwrap();
+    assert_eq!(lane.before, Some(at(d, "B")));
+    assert_eq!(selected(&app), [lane.name.clone()].into());
+}
+
+/// The channel the values are corrected by: a choice made since a step that is none of it stays, a step that brought the
+/// channel takes the choice with it, and a computed channel keeps being it when its place changes.
+#[test]
+fn the_choice_of_the_correction() {
+    let choice = |app: &App| (app.docs[0].osc.freq_sel > 0).then(|| app.docs[0].correction_name()).flatten();
+    // «Не коригувати» since a rate.
+    let (mut app, _dir) = opened();
+    app.apply_file_rate(0, "2000").unwrap();
+    app.docs[0].osc.freq_sel = 0;
+    make(&mut app, "X", "Ua*2");
+    app.docs[0].osc.freq_sel = 0;
+    app.undo();
+    assert_eq!(choice(&app), None);
+    app.redo();
+    assert_eq!(choice(&app), None);
+    // A paste turns it on; its undo gives the choice from before it back.
+    let (mut app, _dir) = opened();
+    app.docs[0].osc.freq_sel = 0;
+    paste(&mut app, "F", "");
+    assert_ne!(choice(&app), None);
+    app.undo();
+    assert_eq!(choice(&app), None);
+    // A computed channel in Hz, the one before it deleted since.
+    let (mut app, _dir) = opened();
+    make(&mut app, "A", "Ua*2");
+    make(&mut app, "Hz", "F*1");
+    app.docs[0].computed[1].unit = "Hz".into();
+    app.docs[0].channels_changed();
+    let n = app.docs[0].corrections().len() as i32;
+    app.docs[0].osc.freq_sel = n;
+    assert_eq!(choice(&app).as_deref(), Some("Hz"));
+    paste(&mut app, "F", "");
+    app.docs[0].removing_channels(|d| {
+        d.computed.remove(0);
+    });
+    app.docs[0].channels_changed();
+    app.undo();
+    assert_eq!(choice(&app).as_deref(), Some("Hz"));
+    // The channel itself deleted: it is the one again, unless another choice was made since.
+    for since in [false, true] {
+        let (mut app, _dir) = opened();
+        make(&mut app, "Hz", "Ua*1");
+        app.docs[0].computed[0].unit = "Hz".into();
+        app.docs[0].channels_changed();
+        assert_eq!(choice(&app).as_deref(), Some("F"));
+        delete(&mut app, &["F"], true);
+        assert_eq!(choice(&app).as_deref(), Some("Hz"));
+        if since {
+            app.docs[0].osc.freq_sel = 0;
+        }
+        app.undo();
+        assert_eq!(choice(&app).as_deref(), if since { None } else { Some("F") });
+    }
+}
+
+/// A formula that cannot be evaluated ends the evaluation: a channel after it, inverted and shown as RMS since, has the values
+/// of its flags all the same.
+#[test]
+fn flags_changed_since_are_in_the_values_without_an_evaluation() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "Bad", "Ua*2");
+    make(&mut app, "X", "Ua*2");
+    app.apply_file_rate(0, "2000").unwrap();
+    app.docs[0].computed[0].formula = "Nothing*2".into();
+    let c = &mut app.docs[0].computed[1];
+    (c.invert, c.mode) = (true, ValueMode::Rms);
+    app.docs[0].reflag_computed(1);
+    app.undo();
+    let c = &app.docs[0].computed[1];
+    assert_eq!((c.samples[37], c.shown_series().len()), (-c.raw[37], app.docs[0].osc.sample_count()));
+}
+
+/// The colours that go by the places follow the channels a merge's undo takes out.
+#[test]
+fn automatic_colours_follow_the_places() {
+    let (mut app, _dir) = opened();
+    let colour = |app: &App| app.docs[0].chans.last().unwrap().color;
+    let was = colour(&app);
+    paste(&mut app, "Ub", "Uc");
+    app.merge_records();
+    let merged = colour(&app);
+    assert_ne!(was, merged);
+    app.undo();
+    app.undo();
+    assert_eq!(colour(&app), was);
+    app.redo();
+    app.redo();
+    assert_eq!(colour(&app), merged);
+}
+
+/// An undone axis is selected no more; one that is still there stays so.
+#[test]
+fn a_gone_axis_is_not_selected() {
+    let (mut app, _dir) = opened();
+    axis(&mut app, "t", "Ub");
+    app.docs[0].undo.clear();
+    app.axis_step(0, |d| {
+        d.add_axis("u", TimeUnit::Milli, AxisZero::Start, false);
+    });
+    let (t, u) = (key(&app.docs[0], "t"), key(&app.docs[0], "u"));
+    (app.docs[0].selection, app.docs[0].sel_anchor) = ([t, u, Analog(0)].into(), Some(u));
+    app.undo();
+    assert_eq!((&app.docs[0].selection, app.docs[0].sel_anchor), (&[t, Analog(0)].into(), None));
+}
+
+/// Across a merge of channels that have one name nobody can tell which is which: no channel goes into a combined lane by its
+/// place alone.
+#[test]
+fn channels_of_one_name_are_not_combined_by_guess() {
+    let (mut app, _dir) = opened();
+    menu(&mut app, &["Ua", "Uc"], MenuCmd::Combine);
+    app.docs[0].osc.analog[1].id = "Ia".into();
+    paste(&mut app, "Ua", "Ua");
+    app.merge_records();
+    let of = |app: &App| {
+        let d = &app.docs[0];
+        (0..d.chans.len()).filter(|&i| d.chans[i].group.is_some()).map(|i| d.osc.analog[i].id.clone()).collect::<Vec<_>>()
+    };
+    assert_eq!(of(&app), ["Ua", "Uc"]);
+    for _ in 0..2 {
+        app.undo();
+        app.undo();
+        assert_eq!(of(&app), ["Ua", "Uc"]);
+        app.redo();
+        app.redo();
+        assert_eq!(of(&app), ["Ua", "Uc"]);
+    }
+}
+
+/// A channel made after a settings load, and how it is shown, is of neither side; given the name a channel of the record had
+/// before the load, it has another one once that name is back, and its marks stay on it.
+#[test]
+fn a_channel_made_after_a_load_keeps_what_it_has() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    rename(&mut app, "Ia", "Loaded");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    rename(&mut app, "Loaded", "Current");
+    app.load_settings_from(0, &set);
+    assert_eq!(app.docs[0].osc.analog[3].id, "Loaded");
+    make(&mut app, "Current", "Ua*4");
+    make(&mut app, "Z", "Current*2");
+    let level = crate::comments::CommentKind::Level { chan: ChanKey::Computed(0), value: 1.0, from: 1, to: 9 };
+    app.docs[0].comments.push(crate::comments::Comment::new(level));
+    app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(ChanKey::Computed(0)), value: 3.0 };
+    app.undo();
+    fresh(&mut app, "undone");
+    let c = at(&app.docs[0], "Current_2");
+    assert_eq!((app.docs[0].osc.analog[3].id.as_str(), value(&app, "Z")), ("Current", 8.0 * value(&app, "Ua")));
+    assert!(matches!(app.docs[0].comments[0].kind, crate::comments::CommentKind::Level { chan, .. } if chan == c));
+    assert_eq!(app.docs[0].hviz[0].chan, Some(c));
+    let ChanKey::Computed(j) = c else { panic!() };
+    (app.docs[0].computed[j].mode, app.docs[0].computed[j].height) = (ValueMode::Rms, Some(1.5));
+    app.redo();
+    fresh(&mut app, "redone");
+    let c = &app.docs[0].computed[app.docs[0].computed.iter().position(|c| c.name == "Current_2").unwrap()];
+    assert_eq!((c.mode, c.height), (ValueMode::Rms, Some(1.5)));
+}
+
+/// An element without a channel made after a load is not dropped by its redo; one the load dropped is.
+#[test]
+fn a_mark_without_a_channel_stays_through_a_loads_redo() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    make(&mut app, "X", "Ua*2");
+    // (A rename leaves an element on the old name without a channel.)
+    let mark = |app: &mut App, n: &str, to: &str| {
+        let chan = at(&app.docs[0], n);
+        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan, value: 1.0, from: 1, to: 9 }));
+        rename(app, n, to);
+        assert!(matches!(app.docs[0].comments.last().unwrap().kind, crate::comments::CommentKind::Kept(_)));
+    };
+    mark(&mut app, "D3", "Before");
+    app.load_settings_from(0, &set);
+    assert!(app.docs[0].comments.is_empty());
+    mark(&mut app, "D2", "Since");
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(app.docs[0].comments.len(), 2);
+        app.redo();
+        assert_eq!(app.docs[0].comments.len(), 1);
+    }
+}
+
+/// The phases are the channels they were chosen for, whatever these are called on the other side of a load.
+#[test]
+fn the_phases_stay_over_a_load_and_a_rename() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    app.load_settings_from(0, &set);
+    let was = [app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc];
+    assert_eq!(was[0], [Some(0), Some(1), Some(2)]);
+    rename(&mut app, "Ua", "x");
+    rename(&mut app, "Ub", "y");
+    app.docs[0].osc.analog[3].id = "Ub".into();
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!([app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc], was, "undone");
+        app.redo();
+        assert_eq!([app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc], was, "redone");
+    }
+    // And over a merge, whose channels move them.
+    paste(&mut app, "F", "x");
+    app.merge_records();
+    app.undo();
+    app.undo();
+    assert_eq!([app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc], was);
+}

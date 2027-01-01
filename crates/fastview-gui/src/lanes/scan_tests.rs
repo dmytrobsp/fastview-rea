@@ -303,6 +303,13 @@ fn a_formula_lanes_range_follows_every_change_of_its_series() {
         a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic));
         calculate(a, &[("X", "Ua*3+50"), ("Y", "Ia+4")]);
     });
+    // Undo and redo of a step of the record, the mode changed after it.
+    assert_eq!(app.apply_file_rate(0, "1250"), Ok(()));
+    step(&mut app, "RMS after the rate", |a| a.dispatch(Command::SetValueMode(ValueMode::Rms)));
+    step(&mut app, "the rate undone", |a| a.dispatch(Command::Undo));
+    step(&mut app, "the rate redone", |a| a.dispatch(Command::Redo));
+    step(&mut app, "the rate undone again", |a| a.dispatch(Command::Undo));
+    step(&mut app, "the first harmonic again", |a| a.dispatch(Command::SetValueMode(ValueMode::FirstHarmonic)));
     // What the formula reads: a channel's flags, its ratio, primary values.
     select(&mut app, &[ChanKey::Analog(0)]);
     step(&mut app, "the source channel inverted", |a| a.dispatch(Command::ToggleFlag(ChanFlag::Invert)));

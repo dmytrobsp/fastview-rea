@@ -1164,7 +1164,15 @@ impl Doc {
             }
         }
         // The copies are channels of the record like the others.
-        swept.extend(d.read_copies());
+        // (These are counted among the elements the first sweep left.)
+        let mut copies = Vec::new();
+        for mut c in d.read_copies() {
+            let mut gone: Vec<usize> = swept.iter().map(|s| s.at).collect();
+            gone.sort_unstable();
+            c.at = gone.into_iter().fold(c.at, |at, g| if g <= at { at + 1 } else { at });
+            copies.push(c);
+        }
+        swept.append(&mut copies);
         // File channels.
         let na = d.osc.analog.len();
         for i in 0..na + d.osc.digital.len() {
@@ -2272,15 +2280,12 @@ impl App {
     /// ([`App::restore_with`], whose dropped review elements are returned for the step left); then the lanes, the tree
     /// and the view's values as they were. A formula channel made since the side was left is of neither and stays. The
     /// diagrams re-read the document, which is marked modified.
-    pub(crate) fn put_settings(&mut self, di: usize, mut s: SettingsSnapshot, redo: bool) -> crate::app::Left {
+    pub(crate) fn put_settings(&mut self, di: usize, s: SettingsSnapshot, redo: bool) -> crate::app::Left {
         let d = &mut self.docs[di];
         let names = d.names_without_copies();
         d.codepage = s.codepage;
         d.cp_raw = s.cp_raw;
-        let own = s.record.own.clone();
-        let left = App::restore_with(d, s.record, Some(redo));
-        s.lanes.forget_formulas(d, &own);
-        d.put_lane_view_state(&s.lanes);
+        let left = App::restore_with(d, s.record, Some(redo), s.lanes);
         let after = d.names_without_copies();
         // What names a file channel on the diagrams follows its name, as after a record step (a formula channel of the
         // other side is another channel); the pairs are the side's own.
@@ -2308,6 +2313,32 @@ pub struct DroppedComment {
     at: usize,
     comment: Comment,
     names: [Option<String>; 2],
+}
+
+impl DroppedComment {
+    /// Its number when it is one kept without a channel.
+    pub(crate) fn kept_unbound(&self) -> Option<crate::comments::MarkId> {
+        matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
+    }
+
+    /// Its channels are called as in `renamed` now, by their places when it was dropped.
+    pub(crate) fn renamed(&mut self, renamed: &[(ChanKey, String)]) {
+        follow_names(&self.comment.kind, &mut self.names, renamed);
+    }
+}
+
+/// The names of a review element's channels ([`Doc::comment_names`]) once the channels `renamed` are called otherwise.
+pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], renamed: &[(ChanKey, String)]) {
+    let on = match *kind {
+        CommentKind::Level { chan, .. } => [Some(chan), None],
+        CommentKind::Area { chan_from, chan_to, .. } => [Some(chan_from), Some(chan_to)],
+        CommentKind::Moment { .. } | CommentKind::Kept(_) => [None, None],
+    };
+    for (k, name) in on.into_iter().zip(names) {
+        if let Some((_, new)) = renamed.iter().find(|r| Some(r.0) == k) {
+            *name = Some(new.clone());
+        }
+    }
 }
 
 mod complex;
@@ -2344,6 +2375,8 @@ mod new_record_tests;
 mod ohms_tests;
 #[cfg(test)]
 mod history_tests;
+#[cfg(test)]
+mod history_model_tests;
 #[cfg(test)]
 mod order_tests;
 #[cfg(test)]

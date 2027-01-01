@@ -13,7 +13,7 @@
 use super::{ChanKey, Computed, Doc, DocSnapshot, RawName};
 use crate::merge_ui::{ClipChan, PENDING};
 use crate::setfile::{found, formula_refs, is_formula};
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeSet, HashMap};
 
 /// A channel told apart while the record and the list of the computed channels change.
 #[derive(Debug, Clone, PartialEq, Eq, Hash)]
@@ -32,7 +32,6 @@ pub(super) struct Live {
     by_place: bool,
     /// The choice of the channel the values are corrected by, when the side has the same channels to choose from.
     correction: Option<Choice>,
-    groups: BTreeMap<u32, Vec<Vec<u8>>>,
     computed: Vec<Computed>,
     pending: Vec<ClipChan>,
     /// What its formulas call the channels.
@@ -57,12 +56,26 @@ pub(crate) type Choice = (i32, Option<Ident>);
 /// The formula channels that changed sides, by [`Computed::seq`].
 #[derive(Debug, Clone, Default)]
 pub(crate) struct Moved {
-    /// The combined lanes of this side that one of those that came was in.
-    pub groups: Vec<(u32, Vec<ChanKey>)>,
     /// Those the document has no more, or not as they were: they are of the side left.
     pub went: BTreeSet<u64>,
     /// Those that came with the side put in.
     pub came: BTreeSet<u64>,
+    /// The channels of that side, by their places in it, that are called otherwise now: another one has the name.
+    pub renamed: Vec<(ChanKey, String)>,
+    /// The same for channels that stayed, by the places they had.
+    pub renamed_here: Vec<(ChanKey, String)>,
+    /// Those that have their values from that side and are shown otherwise than they were there.
+    pub shown_otherwise: Vec<u64>,
+}
+
+/// The name for the channel `id` that an undo or a redo brings in as `name`: another one when a channel has that name which
+/// was not called so beside it. `others`: the channels there are by name, `was`: those there were then. Formulas do not tell
+/// capital letters from small ones.
+pub(crate) fn free_name<T: PartialEq>(name: &str, id: &T, others: &[(String, T)], was: &[(String, T)]) -> Option<String> {
+    let low = |n: &str| n.trim_end_matches(' ').to_lowercase();
+    let same = |a: &str, b: &str| low(a) == low(b);
+    let given = others.iter().any(|(n, o)| o != id && same(n, name) && !was.iter().any(|(w, i)| i == o && same(w, n)));
+    given.then(|| fvb_core::quick::unique_name(name, &others.iter().map(|o| o.0.trim_end_matches(' ').to_string()).collect::<Vec<_>>()))
 }
 
 impl DocSnapshot {
@@ -79,7 +92,7 @@ impl DocSnapshot {
 
 impl Doc {
     /// The record's channels told apart: by their names in its file, or (`by_place`) by their places alone.
-    fn record_idents(&self, by_place: bool) -> Vec<(ChanKey, Ident)> {
+    pub(super) fn record_idents(&self, by_place: bool) -> Vec<(ChanKey, Ident)> {
         let na = self.osc.analog.len();
         let mut had: HashMap<(bool, String), usize> = HashMap::new();
         let all = (0..na).map(ChanKey::Analog).chain((0..self.osc.digital.len()).map(ChanKey::Digital));
@@ -93,7 +106,7 @@ impl Doc {
             .collect()
     }
 
-    fn record_places(&self, by_place: bool) -> Places {
+    pub(super) fn record_places(&self, by_place: bool) -> Places {
         self.record_idents(by_place).into_iter().map(|(k, id)| (id, k)).collect()
     }
 
@@ -127,6 +140,26 @@ impl Doc {
         self.osc.freq_sel = at.map_or(i32::from(!list.is_empty()), |i| i as i32 + 1);
     }
 
+    /// Channel `k` is shown as `name`, which is not its name in the file.
+    pub(crate) fn call(&mut self, k: ChanKey, name: &str) {
+        self.ensure_name_raw();
+        self.mark_alias(k, true);
+        match k {
+            ChanKey::Analog(i) => self.osc.analog[i].id = name.into(),
+            ChanKey::Digital(i) => self.osc.digital[i].id = name.into(),
+            ChanKey::Computed(j) => {
+                self.computed[j].name = name.into();
+                if let Some(p) = self.pending_of_mut(j) {
+                    match &mut p.pasted.channel {
+                        Ok(a) => a.id = name.into(),
+                        Err(c) => c.id = name.into(),
+                    }
+                }
+            }
+            ChanKey::Axis(_) => {}
+        }
+    }
+
     /// What [`Doc::rejoin`] needs of the document before the side `s` of a step goes in; `load`: of a settings load, which
     /// says itself what the record's channels are called.
     pub(super) fn live(&self, s: &DocSnapshot, load: bool) -> Live {
@@ -145,7 +178,7 @@ impl Doc {
             })
             .collect();
         let correction = (same && lanes(&s.pending) == lanes(&self.pending)).then(|| self.correction_choice(by_place));
-        Live { by_place, record, correction, groups: self.group_names.clone(), computed: self.computed.to_vec(), pending: self.pending.clone(), names: self.idents(by_place), rows: self.loose_defs.clone(), order: self.def_order.clone() }
+        Live { by_place, record, correction, computed: self.computed.to_vec(), pending: self.pending.clone(), names: self.idents(by_place), rows: self.loose_defs.clone(), order: self.def_order.clone() }
     }
 
     /// The formula `f`, whose channels are called as in `names`, with the names they have now; `None` when one of them is
@@ -196,12 +229,26 @@ impl Doc {
             }
         }
         let record = self.record_places(by_place);
-        // (A number is given to one combined lane only.)
-        self.group_names.extend(live.groups);
-        let was = |seq: u64| side.iter().find(|c| c.seq == seq);
         let now = |seq: u64| live.computed.iter().find(|c| c.seq == seq);
         let stays = |c: &&Computed| c.formula != PENDING && !(load && other.contains(&c.seq));
         let mut moved = Moved::default();
+        // The channels of the record that come in have names of their own. (A load says what they are called: those of the
+        // computed channels that stay give way to them.)
+        let mut names: Vec<(String, Ident)> = live.names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if now(*seq).is_some_and(|c| stays(&c)))).cloned().collect();
+        let of_record: Vec<(String, Ident)> = self.record_idents(by_place).into_iter().map(|(k, id)| (self.key_name(k), id)).collect();
+        names.extend(of_record.iter().cloned());
+        names.extend(side_names.iter().filter(|(_, id)| matches!(id, Ident::Computed(seq) if own.contains(seq) || now(*seq).is_none())).cloned());
+        if !load {
+            for (k, id) in self.record_idents(by_place).into_iter().filter(|(_, id)| !live.record.contains_key(id)) {
+                if let Some(free) = free_name(&self.key_name(k), &id, &names, &side_names) {
+                    self.call(k, &free);
+                    names.retain(|n| n.1 != id);
+                    names.push((free.clone(), id));
+                    moved.renamed.push((k, free));
+                }
+            }
+        }
+        let was = |seq: u64| side.iter().find(|c| c.seq == seq);
         // In the order of the side; then what was made since.
         let mut list: Vec<Computed> = Vec::new();
         for c in &side {
@@ -210,24 +257,53 @@ impl Doc {
                 list.push(here.filter(|_| !load).unwrap_or(c).clone());
             } else if own.contains(&c.seq) {
                 moved.came.insert(c.seq);
-                list.push(c.clone());
+                // (Called as it is now, when there is another version of it.)
+                list.push(here.map_or_else(|| c.clone(), |l| Computed { name: l.name.clone(), key: l.key.clone(), ..c.clone() }));
             } else if let Some(l) = here.filter(stays) {
+                if (l.mode, l.invert, l.remove_dc) != (c.mode, c.invert, c.remove_dc) {
+                    moved.shown_otherwise.push(l.seq);
+                }
                 list.push(Computed { group: c.group, ..with_values_of(l, c) });
             }
         }
         list.extend(live.computed.iter().filter(stays).filter(|c| was(c.seq).is_none()).map(|c| Computed { group: None, ..c.clone() }));
         moved.went.extend(live.computed.iter().filter(|c| is_formula(c) && (!stays(c) || moved.came.contains(&c.seq))).map(|c| c.seq));
-        // A name given to another one since.
-        for i in 0..list.len() {
-            if moved.came.contains(&list[i].seq) {
-                let others = list.iter().enumerate().filter(|(n, _)| *n != i).flat_map(|(_, c)| [c.name.as_str(), c.def_name()]);
-                let taken: Vec<String> = fvb_core::quick::taken_names(&self.osc, others);
-                let free = |n: &String| if taken.contains(n) { fvb_core::quick::unique_name(n, &taken) } else { n.clone() };
-                let (name, key) = (free(&list[i].name), list[i].key.as_ref().map(free));
-                (list[i].name, list[i].key) = (name, key);
+        *self.computed = list;
+        if !load {
+            // (The lanes that were there have been changed since like the other channels.)
+            for p in &mut self.pending {
+                if let Some(l) = live.pending.iter().find(|l| l.lane == p.lane) {
+                    p.clone_from(l);
+                }
             }
         }
-        *self.computed = list;
+        // So have the computed ones that come in, and at a load those that stay have other names than the record's channels.
+        for load_stays in [true, false] {
+            for j in 0..self.computed.len() {
+                let (c, id) = (&self.computed[j], Ident::Computed(self.computed[j].seq));
+                let comes = moved.came.contains(&c.seq) || (c.formula == PENDING && now(c.seq).is_none());
+                if comes == load_stays || (load_stays && (!load || !stays(&c))) {
+                    continue;
+                }
+                let (others, was) = if load_stays { (&of_record, &live.names) } else { (&names, &side_names) };
+                let free = [Some(&c.name), c.key.as_ref()].map(|n| free_name(n?, &id, others, was));
+                let [name, key] = free;
+                if name.is_none() && key.is_none() {
+                    continue;
+                }
+                if let Some(name) = name {
+                    let (from, to) = if load_stays { (&live.computed, &mut moved.renamed_here) } else { (&side, &mut moved.renamed) };
+                    to.extend(from.iter().position(|s| Ident::Computed(s.seq) == id).map(|at| (ChanKey::Computed(at), name.clone())));
+                    self.call(ChanKey::Computed(j), &name);
+                }
+                if key.is_some() {
+                    self.computed[j].key = key;
+                }
+                names.retain(|n| n.1 != id);
+                let c = &self.computed[j];
+                names.extend([Some(&c.name), c.key.as_ref()].into_iter().flatten().map(|n| (n.clone(), id.clone())));
+            }
+        }
         // What is computed from a channel that is not there is as it was on this side, or goes.
         loop {
             let names = self.channel_names();
@@ -236,7 +312,8 @@ impl Doc {
             let c = &self.computed[j];
             moved.went.insert(c.seq);
             match was(c.seq) {
-                Some(c) => self.computed[j] = c.clone(),
+                // (Called as it is now.)
+                Some(was) => self.computed[j] = Computed { name: c.name.clone(), key: c.key.clone(), ..was.clone() },
                 None => {
                     let name = c.def_name().to_string();
                     self.computed.remove(j);
@@ -252,11 +329,6 @@ impl Doc {
             self.loose_defs = live.rows;
             self.loose_defs.extend(back);
             self.def_order = live.order;
-            for p in &mut self.pending {
-                if let Some(l) = live.pending.iter().find(|l| l.lane == p.lane) {
-                    p.clone_from(l);
-                }
-            }
         }
         let names = self.channel_names();
         for j in 0..self.computed.len() {
@@ -299,13 +371,6 @@ impl Doc {
             self.channels_changed();
         }
         self.correct_by(choice, by_place);
-        for g in side.iter().filter(|c| moved.came.contains(&c.seq)).filter_map(|c| c.group).collect::<BTreeSet<u32>>() {
-            let members = (0..self.chans.len()).filter(|&i| self.chans[i].group == Some(g)).map(ChanKey::Analog);
-            let computed = side.iter().filter(|c| c.group == Some(g)).map(|c| self.key_of_ident(&Ident::Computed(c.seq), &record));
-            if let Some(members) = members.map(Some).chain(computed).collect() {
-                moved.groups.push((g, members));
-            }
-        }
         moved
     }
 }
@@ -318,7 +383,7 @@ fn with_values_of(c: &Computed, of: &Computed) -> Computed {
         raw_k: of.raw_k,
         samples: of.samples.clone(),
         phasors: of.phasors.clone(),
-        display: if c.mode == of.mode { of.display.clone() } else { Vec::new() },
+        display: of.display.clone(),
         own_rate: of.own_rate,
         ..c.clone()
     }

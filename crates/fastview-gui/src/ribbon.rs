@@ -1132,7 +1132,7 @@ mod tests {
             app.drags.rect_zoom = crate::app::RectZoom::Dragging { chan: 0, x: 1.0, y0: 1.0, y1: 2.0 };
             app.drags.comment_drag = Some((0, 1));
             app.drags.vizir_drag = Some(crate::lanes::VizDrag::V(0));
-            app.drags.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, Vec::new()));
+            app.drags.stats_drag_arm = Some((egui::Pos2::ZERO, 0.0, crate::lanes::ChanDrag { chans: vec![], computed: vec![], axes: vec![], digital: vec![], doc: 0, from: None }));
             app.drags.drag_scroll = Some((1, 0.0));
             app.drags.merge_drag = Some((0.0, 0.0));
             app.active_doc_mut().unwrap().vbar_pos = Some((1.0, 2.0));

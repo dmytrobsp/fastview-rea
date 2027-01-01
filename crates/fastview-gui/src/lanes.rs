@@ -8,7 +8,7 @@
 //! selected channels, a comment's). Lanes have a minimum
 //! height and the view scrolls vertically when there are many channels.
 
-use crate::app::{App, ChanKey, Command, CommentEdit, Doc, RectZoom, TimeUnit, ValueMode};
+use crate::app::{App, ChanKey, Command, CommentEdit, Doc, PressedRow, RectZoom, TimeUnit, ValueMode};
 use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
@@ -557,7 +557,7 @@ impl<'a> LanePaint<'a> {
         let LaneFrame { doc, right: plot_right, ref rows, ref tops, .. } = *fr;
         let lw = g::line_w();
         if let (Some(p), Some(drag)) = (ui.input(|i| i.pointer.latest_pos()).filter(|p| client.contains(*p) && p.x < plot_right), egui::DragAndDrop::payload::<ChanDrag>(ui.ctx())) {
-            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p.y)) {
+            if let (true, Some(crate::lanesize::DropZone::Between(slot))) = (drag.doc == doc.serial, drag.zone(doc, rows, tops, p)) {
                 let y = crate::lanesize::insertion_y(rows, tops, slot);
                 self.painter.px_hline(client.left()..=plot_right, g::px_at(y - lw, 2.0 * lw), Stroke::new(2.0 * lw, crate::theme::ACCENT));
             }
@@ -1722,7 +1722,7 @@ enum Act {
     Rename(usize),
     Select(ChanKey, SelClick),
     /// A plain press on one of several selected rows; `None`: it is over.
-    PressRow(Option<ChanKey>),
+    PressRow(Option<(ChanKey, Pos2)>),
     /// A click on a lane's -DC / -1 / RMS toggle: the lane's channels.
     LaneMarker(Vec<ChanKey>, crate::laneheader::Marker),
     ClearSelection,
@@ -1784,12 +1784,14 @@ pub struct ChanDrag {
     /// channel numbers only, so a drop on another record's view or pane
     /// must not apply them there (#74).
     pub doc: u64,
+    /// The row pressed and where: a release there is no drop (#640).
+    pub from: Option<(ChanKey, Pos2)>,
 }
 
 impl ChanDrag {
     fn of(keys: Vec<ChanKey>, doc: u64) -> ChanDrag {
         let pick = |f: fn(&ChanKey) -> Option<usize>| keys.iter().filter_map(f).collect::<Vec<_>>();
-        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc }
+        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc, from: None }
     }
 
     /// Whether there are channels among them that a diagram may take.
@@ -1803,8 +1805,13 @@ impl ChanDrag {
         self.keys().into_iter().chain(others).collect()
     }
 
-    /// Where the drag would land at height `y` (`lanesize`).
-    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], y: f32) -> Option<crate::lanesize::DropZone> {
+    /// Where the drag would land at `p` (`lanesize`): nowhere on the row it began on, or within a click's slack of the press.
+    fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], p: Pos2) -> Option<crate::lanesize::DropZone> {
+        let y = p.y;
+        let on = |k: ChanKey| rows.iter().zip(tops).any(|(r, &t)| y >= t && y < t + r.h && r.has(k));
+        if self.from.is_some_and(|(k, at)| on(k) || within_click(p, at)) {
+            return None;
+        }
         if self.has_channels() && self.digital.is_empty() {
             crate::lanesize::drop_zone(doc, rows, tops, y)
         } else {
@@ -1879,6 +1886,12 @@ fn drag_inset() -> f32 {
     crate::dpi::zs(DRAG_INSET)
 }
 const DRAG_SCROLL_S: f64 = 0.05;
+
+/// Whether the pointer at `p` is where it was pressed, `at`, but for the hand's slack.
+fn within_click(p: Pos2, at: Pos2) -> bool {
+    let slack = crate::dpi::zs(crate::lanesize::GRIP_SLACK);
+    (p.x - at.x).abs() <= slack && (p.y - at.y).abs() <= slack
+}
 
 /// Whether the row of `k` is one of several selected ones.
 fn several_selected(doc: &Doc, rows: &[Row], k: ChanKey) -> bool {
@@ -2009,8 +2022,8 @@ impl App {
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
         (self.drags.stats_drag_arm, self.drags.drag_doc) = (arm, drag_doc);
         self.pressed_row_input(ui.ctx(), &inp, &mut actions);
-        if let Some(r) = self.drags.pressed_row.as_mut().filter(|r| r.0 == doc.serial) {
-            r.2 = ui.ctx().cumulative_pass_nr();
+        if let Some(r) = self.drags.pressed_row.as_mut().filter(|r| r.doc == doc.serial) {
+            r.seen = ui.ctx().cumulative_pass_nr();
         }
         let code = inp.drag_scroll_input(ui.ctx(), &mut self.drags.drag_scroll, &mut actions);
         if let Some(icon) = self.drop_input(ui.ctx(), &inp, code, &mut actions) {
@@ -2206,7 +2219,7 @@ impl App {
                 d.sel_anchor = anchor;
             }
             Act::PressRow(k) => {
-                self.drags.pressed_row = k.map(|k| (d.serial, k, ui.ctx().cumulative_pass_nr()));
+                self.drags.pressed_row = k.map(|(row, at)| PressedRow { doc: d.serial, row, at, seen: ui.ctx().cumulative_pass_nr() });
                 // The release is looked for in the next frames.
                 ui.ctx().request_repaint();
             }
@@ -2413,7 +2426,7 @@ impl App {
                         match (row, toggle) {
                             (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
                             // One of several selected rows may be the start of a drag of them all.
-                            (Some(k), None) if how == SelClick::Plain && inp.primary_down && several_selected(doc, rows, k) => actions.push(Act::PressRow(Some(k))),
+                            (Some(k), None) if how == SelClick::Plain && inp.primary_down && several_selected(doc, rows, k) => actions.push(Act::PressRow(Some((k, pos)))),
                             (Some(k), None) => actions.push(Act::Select(k, how)),
                             (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
                             (None, _) => {}
@@ -2605,7 +2618,7 @@ impl App {
     ///
     /// `arm` and `drag_doc` are the app's `drags.stats_drag_arm` and `drags.drag_doc`, handed in apart because `inp`
     /// keeps the documents borrowed; the field `stats_drag_arm` is empty during the call.
-    fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, Vec<ChanKey>)>, drag_doc: &mut Option<u64>) {
+    fn stats_drag_input(&self, ui: &egui::Ui, inp: &LaneInput, grip_pressed: bool, arm: &mut Option<(Pos2, f64, ChanDrag)>, drag_doc: &mut Option<u64>) {
         let LaneInput { lv, resp, menu_busy, ctrl, primary_down: l_down, latest: now, released, now_t: t, own, .. } = *inp;
         let LaneFrame { doc, left, .. } = lv.fr;
         let (ctx, serial) = (ui.ctx(), doc.serial);
@@ -2620,20 +2633,20 @@ impl App {
             // (a slow frame: the move that armed and the release in
             // consecutive frames) finds the loop's drag already started:
             // it drops.
-            if let Some((_, t0, chans)) = arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(ctx)) {
+            if let Some((_, t0, drag)) = arm.take().filter(|_| released && !r_down && !esc && !egui::DragAndDrop::has_any_payload(ctx)) {
                 if t - t0 > DRAG_DELAY {
-                    egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+                    egui::DragAndDrop::set_payload(ctx, drag);
                 }
             }
-        } else if let Some((a, t0, chans)) = arm.take() {
+        } else if let Some((a, t0, drag)) = arm.take() {
             let p = now.unwrap_or(a);
             let (dx, dy) = ((p.x - a.x).floor(), (p.y - a.y).floor());
             let slack = crate::dpi::zs(2.0);
             if !(-slack..slack).contains(&dx) || !(-slack..slack).contains(&dy) || t - t0 > DRAG_DELAY {
-                egui::DragAndDrop::set_payload(ctx, ChanDrag::of(chans, serial));
+                egui::DragAndDrop::set_payload(ctx, drag);
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
-                *arm = Some((a, t0, chans));
+                *arm = Some((a, t0, drag));
             }
         } else if moved && !inp.pressed_l && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
             let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
@@ -2647,24 +2660,26 @@ impl App {
                     .chain(doc.selection.iter().copied().filter(|k| matches!(k, ChanKey::Digital(_) | ChanKey::Axis(_))))
                     .collect();
                 if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
-                    *arm = Some((p, t, sel));
+                    // (One begun in the plot has pressed no row.)
+                    let row = inp.lv.fr.rows.iter().zip(&inp.lv.fr.tops).filter(|_| o.x < left).find(|(r, &t)| o.y >= t && o.y < t + r.h).map(|(r, _)| r.key);
+                    *arm = Some((p, t, ChanDrag { from: row.map(|k| (k, o)), ..ChanDrag::of(sel, serial) }));
                     *drag_doc = Some(serial);
                 }
             }
         }
     }
 
-    /// The end of a plain press on one of several selected rows ([`crate::app::groups::ViewDrags::pressed_row`]): a drag begun from it, or another
-    /// button, leaves them selected; else that row is selected alone once the button is up.
+    /// The end of a plain press on one of several selected rows ([`PressedRow`]): the pointer taken away from it, or another
+    /// button, leaves them selected; else that row is selected alone once the button is up, however long it was held.
     fn pressed_row_input(&self, ctx: &egui::Context, inp: &LaneInput, actions: &mut Vec<Act>) {
-        let Some((serial, k, seen)) = self.drags.pressed_row else { return };
+        let Some(PressedRow { doc: serial, row: k, at, seen }) = self.drags.pressed_row else { return };
         let doc = inp.lv.fr.doc;
         if serial != doc.serial && !self.doc_gone(serial) {
             return;
         }
         // (A view that was away meanwhile, behind another tab, has not seen the release.)
         let away = ctx.cumulative_pass_nr() > seen + 1;
-        if away || serial != doc.serial || egui::DragAndDrop::has_any_payload(ctx) || ctx.input(|i| i.pointer.secondary_down()) {
+        if away || serial != doc.serial || inp.latest.is_some_and(|p| !within_click(p, at)) || ctx.input(|i| i.pointer.secondary_down()) {
             actions.push(Act::PressRow(None));
         } else if !inp.primary_down {
             actions.push(Act::PressRow(None));
@@ -2697,7 +2712,7 @@ impl App {
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
                         // On an analog lane's middle: combine; near a border: move there (`lanesize`).
-                        let zone = drag.zone(doc, rows, tops, p.y);
+                        let zone = drag.zone(doc, rows, tops, p);
                         let lane = match zone {
                             Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
                             _ => None,
@@ -8133,6 +8148,12 @@ ASCII
         let d = app.active_doc().unwrap();
         assert!(d.group_of(ChanKey::Analog(0)).is_some(), "combined");
         assert!(crate::app::stale_flags::swept(&app));
+        // So do its undo and its redo; a step that is no matter of the diagrams does not.
+        for command in [Command::Undo, Command::Redo] {
+            crate::app::stale_flags::make(&mut app);
+            app.dispatch(command);
+            assert!(crate::app::stale_flags::swept(&app));
+        }
         // Refused for different rates: nothing changes, no refresh.
         let mut app = demo_app();
         let d = app.active_doc_mut().unwrap();
@@ -10372,7 +10393,7 @@ ASCII
         h.idle(8);
         assert_eq!(h.doc().selection, keys);
         // A view that was behind another tab when the button went up.
-        h.app.drags.pressed_row = Some((h.doc().serial, k2, 0));
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: h.doc().serial, row: k2, seen: 0, at });
         h.idle(2);
         assert!(h.doc().selection == keys && h.app.drags.pressed_row.is_none());
         // The name of one of several selected rows.
@@ -10381,6 +10402,77 @@ ASCII
         h.idle(2);
         assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| ChanKey::Analog(r.0) == k2));
         assert_eq!(h.doc().selection, [k2].into());
+    }
+
+    /// #640: a slow click on one of several selected rows is no drag: pressed for longer than a drag's delay with the hand not quite
+    /// still, or taken out and back, and let go on the row pressed, it moves nothing. Within the slack it is a click,
+    /// which selects that row alone.
+    #[test]
+    fn a_slow_click_on_a_selected_row_moves_nothing() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let rows = lane_layout(h.doc());
+        let discrete = rows.iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let key = |li: usize| rows[li].key;
+        let (top, bottom) = (border_y(&h, 1) + 4.0, border_y(&h, 2) - 6.0);
+        let middle = h.row(2);
+        let places = [(discrete, h.row(discrete)), (2, Pos2::new(middle.x, top)), (2, Pos2::new(middle.x, bottom)), (2, middle)];
+        for (li, at) in places {
+            for (how, out) in [("still", 1.0), ("out and back", 60.0)] {
+                let keys = pick_rows(&mut h, &[0, li]);
+                let back = at + Vec2::new(0.0, -1.0);
+                h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+                h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, -out))]);
+                h.idle(8);
+                assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx), "{how}: the drag has begun");
+                h.frame(vec![egui::Event::PointerMoved(back)]);
+                h.frame(vec![event::primary(back, false)]);
+                h.idle(8);
+                assert!(h.doc().undo.is_empty(), "{how}, row {li} at {at:?}: moved");
+                assert_eq!(lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), rows.iter().map(|r| r.key).collect::<Vec<_>>());
+                let want = if how == "still" { [key(li)].into() } else { keys };
+                assert_eq!(h.doc().selection, want, "{how}, row {li} at {at:?}");
+                assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
+            }
+        }
+    }
+
+    /// #640: the right button pressed while the left one is held on a selected row ends the press: the rows stay selected. A
+    /// press in one tab group's view is no matter of another document's.
+    #[test]
+    fn a_press_on_a_selected_row_ended_otherwise() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let keys = pick_rows(&mut h, &[0, 2]);
+        let at = h.row(2);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![event::button(at, egui::PointerButton::Secondary, true)]);
+        h.frame(vec![event::button(at, egui::PointerButton::Secondary, false)]);
+        h.frame(vec![event::primary(at, false)]);
+        h.idle(2);
+        assert_eq!(h.doc().selection, keys);
+        h.app.lane_menu = None;
+        h.idle(8);
+        // Another document's press, which is open: this view neither ends it nor selects anything.
+        let other = crate::app::Doc::new(h.doc().osc.clone(), "other".into());
+        h.app.add_doc(other);
+        h.app.active = Some(0);
+        h.idle(2);
+        let (serial, pass) = (h.app.docs[1].serial, h.ctx.cumulative_pass_nr());
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: keys.iter().copied().next().unwrap(), seen: pass, at });
+        h.frame(vec![]);
+        assert!(h.app.drags.pressed_row.is_some() && h.doc().selection == keys);
+        // A row that is not there any more.
+        let serial = h.doc().serial;
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: ChanKey::Axis(99), seen: h.ctx.cumulative_pass_nr(), at });
+        h.frame(vec![]);
+        assert!(h.app.drags.pressed_row.is_none() && h.doc().selection == keys);
+        // The scale of the channel area changed meanwhile.
+        h.app.drags.pressed_row = Some(crate::app::PressedRow { doc: serial, row: lane_layout(h.doc())[2].key, seen: h.ctx.cumulative_pass_nr(), at });
+        h.app.change_area_scale(125);
+        h.frame(vec![]);
+        assert_eq!(h.doc().selection, keys);
+        h.app.change_area_scale(100);
     }
 
     /// #556: a drop that combines lanes is one undo step with the limits it takes away, as the menu's command is; a refused one

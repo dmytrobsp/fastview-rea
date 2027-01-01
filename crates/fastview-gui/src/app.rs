@@ -16,7 +16,9 @@ pub(crate) use crate::oscgeom::TimeUnit;
 mod computed;
 mod groups;
 mod history;
+pub(crate) use history::free_name;
 pub use computed::ComputedChans;
+pub use groups::PressedRow;
 use groups::{Chrome, DialogSlots, DockUi, FrameGeo, MdiUi, ViewDrags};
 
 /// The bundled library in each shipped language (design 6.4): the same blocks and characteristics, the names
@@ -2031,6 +2033,8 @@ pub(crate) struct Left {
     /// The places carried over to other times.
     pub carried: Option<Box<crate::places::Carried>>,
     pub moved: history::Moved,
+    /// [`DocSnapshot::marks`] for the side left.
+    pub marks: Vec<crate::comments::MarkId>,
 }
 
 impl UndoStep {
@@ -2098,6 +2102,8 @@ pub struct DocSnapshot {
     /// those that leave with the other one: those that are of neither stay as they are.
     pub own: BTreeSet<u64>,
     pub other: BTreeSet<u64>,
+    /// The review elements without a channel that came back when the document left this side, and go when it returns.
+    pub marks: Vec<crate::comments::MarkId>,
 }
 
 impl DocSnapshot {
@@ -2171,6 +2177,7 @@ impl DocSnapshot {
             axes: axes.clone(),
             own: BTreeSet::new(),
             other: BTreeSet::new(),
+            marks: Vec::new(),
         }
     }
 
@@ -2179,7 +2186,7 @@ impl DocSnapshot {
     pub(crate) fn put(self, d: &mut Doc) {
         let DocSnapshot {
             osc, rec_diff, own_grid, gone, front, carried: _, chans, computed, pending, offset, selection, digital_visible, dig_flags, name_raw, loose_defs, def_order,
-            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, own: _, other: _,
+            keys, group_names, hdr, hdr_cp, hdr_pasted, hdr_code, dropped: _, axes, own: _, other: _, marks: _,
         } = self;
         d.axes = axes;
         d.osc = osc;
@@ -3706,80 +3713,78 @@ impl App {
     /// record. Returns the level / area comments the restore dropped with their channels, for the step it leaves (the
     /// ones the snapshot kept come back), and the places it carried over to other times.
     fn restore(d: &mut Doc, s: DocSnapshot) -> Left {
-        Self::restore_carrying(d, s, None)
+        Self::restore_carrying(d, s, None, None)
     }
 
     /// [`App::restore`] of a settings load's side, whose record has the same times.
-    pub(crate) fn restore_with(d: &mut Doc, s: DocSnapshot, sweep: Option<bool>) -> Left {
-        Self::restore_carrying(d, s, sweep)
+    /// `lanes`: how that side shows its channels.
+    pub(crate) fn restore_with(d: &mut Doc, s: DocSnapshot, sweep: Option<bool>, lanes: crate::lanesize::LaneViewState) -> Left {
+        Self::restore_carrying(d, s, sweep, Some(lanes))
     }
 
     /// [`App::restore`]; with `sweep` (the undo or redo of a settings load, #478) the formula channels of the two
     /// sides are other channels, as the load deletes every formula channel and makes its own: a review element on a
     /// formula channel being left is dropped (kept in the step, as one the restore drops), and no name of one is taken
-    /// for a rename; `Some(true)` (a redo, which is the load again) drops, as the load does, the elements kept unbound
-    /// too when there was any formula channel. One made since the load is of neither side and stays.
-    fn restore_carrying(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>) -> Left {
+    /// for a rename. The elements kept unbound that the load dropped and its undo gave back go again with the redo
+    /// ([`DocSnapshot::marks`]). One made since the load is of neither side and stays.
+    fn restore_carrying(d: &mut Doc, mut s: DocSnapshot, sweep: Option<bool>, lanes: Option<crate::lanesize::LaneViewState>) -> Left {
         let formulas: BTreeSet<ChanKey> = match sweep {
             Some(_) => (0..d.computed.len()).filter(|&j| s.other.contains(&d.computed[j].seq)).map(ChanKey::Computed).collect(),
             None => BTreeSet::new(),
         };
-        let kept_go = sweep == Some(true) && !formulas.is_empty();
+        let marks = std::mem::take(&mut s.marks);
         // The lanes' heights, places and limits change by lane steps only, how the channels are shown by no step: a record step
         // does not take them back. Nor does it the computed channels made, changed and deleted since.
-        let back = std::mem::take(&mut s.dropped);
+        let mut back = std::mem::take(&mut s.dropped);
         let view = d.lane_view_state();
         let live = d.live(&s, sweep.is_some());
         let (own, other) = (std::mem::take(&mut s.own), std::mem::take(&mut s.other));
         let same_channels = (s.osc.analog.len(), s.osc.digital.len()) == (d.osc.analog.len(), d.osc.digital.len());
-        // The channels taken for the phases, each by its name and how many before it have the same: another list may have
-        // other channels before them.
-        let count = d.osc.analog.len();
-        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| {
-            p.map(|i| {
-                let name = d.osc.analog.get(i?)?.id.clone();
-                Some((d.osc.analog[..i?].iter().filter(|a| a.id == name).count(), name))
-            })
-        });
-        let hviz_names = d.hviz_names();
-        let comment_names = d.comment_names();
+        // The channels taken for the phases: in a list as long they have their places, in another one they are found by
+        // what tells them apart.
+        let record = d.record_idents(false);
+        let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
+        let mut hviz_names = d.hviz_names();
+        let mut comment_names = d.comment_names();
         let keys_before = d.comment_keys();
-        let called: Vec<(u64, String)> = d.computed.iter().map(|c| (c.seq, c.name.clone())).collect();
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
         let time = std::mem::take(&mut d.osc.time);
         s.put(d);
         let moved = d.rejoin(live, &own, &other, sweep.is_some());
-        let now = |i: Option<usize>, was: Option<(usize, String)>| {
-            let (i, (nth, name)) = (i?, was?);
-            let same = d.osc.analog.len() == count;
-            let mut called = (0..d.osc.analog.len()).filter(|&i| d.osc.analog[i].id == name);
-            if same && d.osc.analog[i].id == name {
-                return Some(i);
+        for (k, new) in &moved.renamed_here {
+            for (_, name) in d.hviz.iter().zip(&mut hviz_names).filter(|(h, _)| h.chan == Some(*k)) {
+                *name = Some(new.clone());
             }
-            // (With as many channels as before a name that is not there has been changed.)
-            called.clone().nth(nth).or(called.next()).or(same.then_some(i))
-        };
-        let [u, i] = phases;
-        let (u, i) = (std::array::from_fn(|n| now(d.analysis.u_abc[n], u[n].clone())), std::array::from_fn(|n| now(d.analysis.i_abc[n], i[n].clone())));
-        (d.analysis.u_abc, d.analysis.i_abc) = (u, i);
+        }
+        for (c, names) in d.comments.iter().zip(&mut comment_names) {
+            crate::setfile::follow_names(&c.kind, names, &moved.renamed_here);
+        }
+        if !same_channels {
+            let places = d.record_places(false);
+            let [u, i] = phases.map(|p| p.map(|id| if let ChanKey::Analog(i) = *places.get(&id?)? { Some(i) } else { None }));
+            (d.analysis.u_abc, d.analysis.i_abc) = (u, i);
+        }
         d.put_lane_view_state(&view);
-        moved.groups.iter().for_each(|(g, members)| d.regroup(*g, members));
         if !same_channels {
             d.recolor();
+        }
+        // All of this before the values are calculated below.
+        if let Some(mut lanes) = lanes {
+            lanes.forget_formulas(d, &own);
+            d.put_lane_view_state(&lanes);
         }
         // The channel lists were swapped: a horizontal visor goes back to its channel by name, else to the channel at
         // its old place when the restore only renamed that one (a rename is no undo step), or is "never placed"; a
         // level / area comment the same way, or is dropped.
-        // (A computed channel is known by its number, whatever its place.)
+        // (A computed channel that stayed has its name, but for those a load's names have put aside.)
         let mut renamed = d.renamed_since(&keys_before);
         renamed.retain(|(_, k)| !matches!(k, ChanKey::Computed(_)));
-        renamed.extend(called.into_iter().filter_map(|(seq, old)| d.computed.iter().position(|c| c.seq == seq && c.name != old).map(|j| (old, ChanKey::Computed(j)))));
         d.rebind_hviz(hviz_names, false, &renamed);
         let gone = |c: &crate::comments::Comment| match &c.kind {
             crate::comments::CommentKind::Level { chan, .. } => formulas.contains(chan),
             crate::comments::CommentKind::Area { chan_from, chan_to, .. } => formulas.contains(chan_from) || formulas.contains(chan_to),
-            crate::comments::CommentKind::Kept(_) => kept_go,
+            crate::comments::CommentKind::Kept(_) => marks.iter().any(|m| m.same(c.id)),
             crate::comments::CommentKind::Moment { .. } => false,
         };
         let dropped = d.rebind_comments(comment_names, &renamed, gone);
@@ -3791,6 +3796,8 @@ impl App {
             d.osc.time = to;
             Box::new(carried)
         });
+        back.iter_mut().for_each(|c| c.renamed(&moved.renamed));
+        let marks = back.iter().filter_map(|c| c.kept_unbound()).collect();
         d.put_back_comments(back);
         d.sel_anchor = None;
         let last = d.osc.time.len().saturating_sub(1);
@@ -3798,8 +3805,12 @@ impl App {
             *k = (*k).min(last);
         }
         d.recompute_signals();
+        // (Their values are of this side whether the formulas could be evaluated or not.)
+        for j in (0..d.computed.len()).filter(|&j| moved.shown_otherwise.contains(&d.computed[j].seq)).collect::<Vec<_>>() {
+            d.reflag_computed(j);
+        }
         d.refresh_pending();
-        Left { dropped, carried, moved }
+        Left { dropped, carried, moved, marks }
     }
 
     /// Push the document's record, clearing its redo history.
@@ -3865,23 +3876,18 @@ impl App {
         let other = match step {
             UndoStep::Record(snap) => {
                 let mut cur = Self::snapshot_of_doc(d);
-                let called = |d: &Doc| -> Vec<(u64, String)> { d.computed.iter().map(|c| (c.seq, c.name.clone())).collect() };
-                let (before, computed) = (d.chan_names().0, called(d));
                 d.set.modified |= d.rec_diff != snap.rec_diff;
                 let left = Self::restore(d, *snap);
                 (cur.dropped, cur.carried, cur.own) = (left.dropped, left.carried, left.moved.went);
-                let (after, now) = (d.chan_names().0, called(d));
-                let both: (Vec<String>, Vec<String>) = computed.into_iter().filter_map(|(seq, old)| Some((old, now.iter().find(|n| n.0 == seq)?.1.clone()))).unzip();
-                self.carry_restored_names(ai, (before, both.0), (after, both.1));
-                let d = &mut self.docs[ai];
                 d.set.modified |= d.hdr_file_bytes() != d.hdr_saved || !d.pending.is_empty();
                 d.forget_undone_paste();
                 UndoStep::Record(Box::new(cur))
             }
-            UndoStep::View(v) => {
-                match &v {
+            UndoStep::View(mut v) => {
+                match &mut v {
                     crate::lanesize::ViewStep::Lanes { before, after } => {
-                        if d.put_lane_step(if back { before } else { after }) {
+                        let (side, left) = if back { (before, after) } else { (after, before) };
+                        if d.put_lane_step(side, left) {
                             self.refresh_blocks();
                         }
                     }
@@ -3893,13 +3899,13 @@ impl App {
             UndoStep::Settings(s) => {
                 let mut cur = d.settings_snapshot();
                 let left = self.put_settings(ai, *s, !back);
-                (cur.record.dropped, cur.record.own, cur.record.other) = (left.dropped, left.moved.went, left.moved.came);
+                (cur.record.dropped, cur.record.own, cur.record.other, cur.record.marks) = (left.dropped, left.moved.went, left.moved.came, left.marks);
                 UndoStep::Settings(Box::new(cur))
             }
             UndoStep::Delete(s) => UndoStep::Delete(self.step_deletion(ai, s)),
         };
         let d = &mut self.docs[ai];
-        // A formula channel made anew since may have got its limits back.
+        // A formula channel evaluated anew since may have got its limits back.
         d.settle_formula_limits(&[]);
         if back { d.redo.push(other) } else { d.undo.push(other) }
     }
