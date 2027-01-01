@@ -709,7 +709,7 @@ pub enum RectZoom {
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
-type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
+pub(crate) type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
 /// The empty block the library loader puts first in each diagram's block list. Its name is its identity
 /// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
@@ -2456,6 +2456,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// What the status line keeps of these opens ([`crate::opening`]).
+    pub opening: crate::opening::Opening,
     /// Very large records waiting for the user's word ([`crate::large_ui`]).
     pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
@@ -2667,6 +2669,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            opening: Default::default(),
             large: Default::default(),
             mru: Vec::new(),
             merge: None,
@@ -3540,8 +3543,12 @@ impl App {
         if !path.to_string_lossy().to_lowercase().ends_with(".sto") {
             self.dst_file = None;
         }
-        // The status line says what is being opened, then «Готово»: not a message from before the open.
-        self.status.clear();
+        // The status line says what is being opened, then «Готово»: not a message from before the open. One that came
+        // while another record is being opened stays.
+        if self.loading.is_empty() {
+            self.status.clear();
+            self.opening = Default::default();
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
@@ -3570,31 +3577,27 @@ impl App {
         tx
     }
 
-    /// The message at the right end of the status bar: what is being opened, with the percentage of all of it once the
-    /// reader knows how much there is (#621); else the last message, else «Готово».
-    pub fn status_message(&self) -> String {
-        if self.loading.is_empty() {
-            return if self.status.is_empty() { tr("status-ready") } else { self.status.clone() };
-        }
-        let names: Vec<String> = self.loading.iter().map(|l| l.path.file_name().unwrap_or(l.path.as_os_str()).to_string_lossy().into_owned()).collect();
-        let names = names.join(", ");
-        match fvb_core::comtrade::percent_of_all(self.loading.iter().map(|l| &*l.progress)) {
-            Some(percent) => tr_args("status-opening-percent", &[("names", names.into()), ("percent", percent.to_string().into())]),
-            None => tr_args("status-opening", &[("names", names.into())]),
-        }
-    }
-
     /// Collect finished loads (called every frame).
     pub fn poll_loading(&mut self) {
         let mut done = Vec::new();
-        self.loading.retain(|l| match l.rx.try_recv() {
-            Ok(r) => {
-                done.push((l.path.clone(), r));
-                false
+        let opening = &mut self.opening;
+        self.loading.retain(|l| {
+            let over = match l.rx.try_recv() {
+                Ok(r) => {
+                    done.push((l.path.clone(), r));
+                    true
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            };
+            if over {
+                opening.ended(&l.progress);
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            !over
         });
+        if self.loading.is_empty() {
+            self.opening = Default::default();
+        }
         for (path, r) in done {
             self.finish_load(&path, r);
         }

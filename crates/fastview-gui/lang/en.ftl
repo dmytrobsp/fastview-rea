@@ -521,6 +521,10 @@ status-ready = Ready
 # The same place while records are being opened: the files' names, then with the part done in whole percent.
 status-opening = Opening: { $names }…
 status-opening-percent = Opening: { $names }… { $percent }%
+# For long names: in place of $names the first of several files ($name, perhaps cut) and how many others there are.
+status-opening-more = { $name } and { $count } more
+# Where there is no room for a name.
+status-opening-short = { $percent }%
 
 # The tooltip of the close button on the active record tab.
 tab-close = Close

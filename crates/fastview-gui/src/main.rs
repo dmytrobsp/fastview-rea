@@ -52,6 +52,7 @@ mod minsize;
 mod modernprint;
 #[cfg(windows)]
 mod pagesetup_win;
+mod opening;
 mod oscgeom;
 mod paneid;
 mod pdfout;
@@ -140,6 +141,9 @@ fn min_visible_at(dpi: u32) -> [f32; 2] {
 /// The frame's minimum tracking size as a window rect (see [`MIN_VISIBLE`]).
 const MIN_TRACK_W: f32 = 866.0;
 const MIN_TRACK_H: f32 = 500.0;
+
+/// How long a new message of the status bar is shown as a toast, in seconds.
+const TOAST_S: f64 = 4.0;
 
 /// What a normal (not maximised) window reserves at the status bar's right end for the size grip, at 100 % in px.
 const STATUS_GRIP: f32 = 16.0;
@@ -1073,14 +1077,16 @@ impl App {
         }
         // «Готово» or the last message at the right end, in what the fields leave of the bar; the full text in a
         // tooltip when it is cut.
-        let message = self.status_message();
         let free = room - dpi::s(STATUS_INSET) * 0.5 - (end + dpi::s(STATUS_GAP));
+        let new = self.status_is_new(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let (message, whole) = self.status_message(new, &|t| !i18n::fit(&ctx, t, i18n::Face::Regular, size, free).cut);
         if free >= dpi::s(40.0) {
             let f = i18n::fit(ui.ctx(), &message, i18n::Face::Regular, size, free);
             let rect = painter.text(egui::pos2(room - dpi::s(STATUS_INSET) * 0.5, cy), egui::Align2::RIGHT_CENTER, &f.text, egui::FontId::proportional(f.size), p.text);
-            if f.cut {
+            if f.cut || message != whole {
                 let resp = ui.interact(rect, egui::Id::new("fv_status_message"), egui::Sense::hover());
-                crate::tips::pointer_tip(ui, &resp, "", &message, false);
+                crate::tips::pointer_tip(ui, &resp, "", &whole, false);
             }
         }
         let painter = ui.painter();
@@ -1188,18 +1194,22 @@ impl App {
         }
     }
 
-    /// The status bar has no free-text pane; CASTOR's own
-    /// messages appear as a short-lived toast above the bottom-right corner.
-    fn status_toast(&mut self, ctx: &egui::Context) {
-        const SHOW_S: f64 = 4.0;
+    /// The status bar's message is in its first seconds, in which the toast shows it.
+    fn status_is_new(&mut self, ctx: &egui::Context) -> bool {
         let now = ctx.input(|i| i.time);
         if self.chrome.toast.0 != self.status {
             self.chrome.toast = (self.status.clone(), now);
         }
-        let age = now - self.chrome.toast.1;
-        if self.chrome.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
+        !self.status.is_empty() && (0.0..TOAST_S).contains(&(now - self.chrome.toast.1))
+    }
+
+    /// The status bar has no free-text pane; CASTOR's own
+    /// messages appear as a short-lived toast above the bottom-right corner.
+    fn status_toast(&mut self, ctx: &egui::Context) {
+        if !self.status_is_new(ctx) {
             return;
         }
+        let age = ctx.input(|i| i.time) - self.chrome.toast.1;
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("fv_status_toast"))
             .order(egui::Order::Tooltip)
@@ -1211,7 +1221,7 @@ impl App {
                     ui.label(egui::RichText::new(&self.chrome.toast.0).small());
                 });
             });
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(SHOW_S - age));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(TOAST_S - age));
     }
 }
 
