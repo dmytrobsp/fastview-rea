@@ -156,7 +156,7 @@ fn a_file_of_0_11_over_missing_samples_keeps_its_angles() {
             let mut app = again(&record(dir.path(), N));
             let d = &mut app.docs[0];
             d.osc.as_0_11 = older;
-            (d.chans[0].remove_dc, d.osc.freq_sel) = (dc, i32::from(corrected));
+            (d.chans[0].remove_dc, d.osc.freq_sel) = (dc, if corrected { 1 } else { -1 });
             d.recompute_signals();
             with_formulas(&mut app);
             app.docs[0].computed[5].remove_dc = dc;
