@@ -171,7 +171,9 @@ fn check(app: &App, b: &App, merged: Option<f64>, tag: &str) {
         // (A formula over a channel without its DC part has small values of large ones.)
         let whole = d.osc.analog.iter().zip(&d.chans).filter(|(_, v)| formula && v.remove_dc).map(|(c, _)| peak(&c.samples)).fold(0.0, f64::max);
         let off = merged.unwrap_or(0.0) * peak(values).max(whole) + step / 2.0;
-        let values: Vec<f64> = values.iter().zip(&other).map(|(x, o)| if formula && *o { f64::NAN } else { *x }).collect();
+        // (And where such a channel has other values in time that is added, another DC part is taken off all of it.)
+        let all = whole > 0.0 && other.contains(&true);
+        let values: Vec<f64> = values.iter().zip(&other).map(|(x, o)| if formula && (*o || all) { f64::NAN } else { *x }).collect();
         same_values(&values, v, off, &or).unwrap_or_else(|e| panic!("{tag}: {name}: {e}"));
     }
     let lanes = |d: &Doc| crate::lanes::lane_layout(d).iter().filter(|r| r.key.is_channel()).map(|r| d.key_name(r.key)).collect::<Vec<_>>();
