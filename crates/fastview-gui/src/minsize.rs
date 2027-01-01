@@ -53,20 +53,25 @@ pub fn install_on(handle: &impl winit::raw_window_handle::HasWindowHandle) {
 /// The smallest window size: [`crate::MIN_VISIBLE`] (physical pixels) as
 /// the client, plus what the window's frame adds to it now.
 fn min_window(hwnd: HWND) -> (i32, i32) {
+    let (fx, fy) = frame_of(hwnd);
+    let min = crate::min_visible_at(crate::dpi::dpi());
+    (min[0] as i32 + fx, min[1] as i32 + fy)
+}
+
+/// What the frame of our window adds to its client now ([`frame_adds`]).
+pub(crate) fn frame_of(hwnd: HWND) -> (i32, i32) {
     let (mut w, mut c) = (RECT { left: 0, top: 0, right: 0, bottom: 0 }, RECT { left: 0, top: 0, right: 0, bottom: 0 });
     // SAFETY: plain queries into local RECTs.
     let ok = unsafe { GetWindowRect(hwnd, &mut w) != 0 && GetClientRect(hwnd, &mut c) != 0 };
     let size = if ok { (w.right - w.left, w.bottom - w.top) } else { (0, 0) };
-    let (fx, fy) = frame_adds(crate::winframe::undecorated(), size, (c.right, c.bottom));
-    let min = crate::min_visible_at(crate::dpi::dpi());
-    (min[0] as i32 + fx, min[1] as i32 + fy)
+    frame_adds(crate::winframe::undecorated(), size, (c.right, c.bottom))
 }
 
 /// What the frame of a window of size `window` with the client `client` adds to the client when it is restored. The
 /// undecorated window's client is the whole window: its frame adds nothing. That is not read from the sizes: while a
 /// maximised window is being restored they are still the maximised ones, whose client is the work area and whose window
 /// reaches over its edges, so a window near the minimum came back 16 px wider than it was (#619).
-fn frame_adds(undecorated: bool, window: (i32, i32), client: (i32, i32)) -> (i32, i32) {
+pub(crate) fn frame_adds(undecorated: bool, window: (i32, i32), client: (i32, i32)) -> (i32, i32) {
     if undecorated {
         return (0, 0);
     }

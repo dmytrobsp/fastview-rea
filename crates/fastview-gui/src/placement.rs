@@ -37,7 +37,8 @@ mod win {
     use windows_sys::Win32::System::Threading::{GetStartupInfoW, STARTF_USESHOWWINDOW, STARTUPINFOW};
     use windows_sys::Win32::UI::WindowsAndMessaging::{SetWindowPos, ShowWindow, SWP_NOACTIVATE, SWP_NOSIZE, SWP_NOZORDER, SW_FORCEMINIMIZE, SW_HIDE, SW_MAXIMIZE, SW_MINIMIZE, SW_SHOWMINIMIZED, SW_SHOWMINNOACTIVE};
 
-    /// Maximises the hidden window behind `handle`, which restored is `normal` (screen pixels), and leaves it hidden: the
+    /// Maximises the hidden window behind `handle`, which restored is `normal` (screen pixels: the window's corner and its
+    /// client's size, as it is saved), and leaves it hidden: the
     /// runner shows it once its first picture is in it.
     ///
     /// The runner (eframe's OpenGL one) makes the window maximised when told to, then, with its OpenGL display made, sets
@@ -58,7 +59,9 @@ mod win {
         // window by Windows' suggestion.
         unsafe {
             SetWindowPos(hwnd, std::ptr::null_mut(), x, y, 0, 0, SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE);
-            SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w, ht, SWP_NOZORDER | SWP_NOACTIVATE);
+            // The system's frame, where the window has one (`FV_SYSTEM_TITLEBAR`), at this monitor's scale.
+            let frame = crate::minsize::frame_of(hwnd);
+            SetWindowPos(hwnd, std::ptr::null_mut(), x, y, w + frame.0, ht + frame.1, SWP_NOZORDER | SWP_NOACTIVATE);
             ShowWindow(hwnd, SW_MAXIMIZE);
             ShowWindow(hwnd, SW_HIDE);
         }
