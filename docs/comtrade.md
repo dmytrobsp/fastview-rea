@@ -295,15 +295,16 @@ A `.cff` is one file with sections in this order:
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`: in the window of «Зберегти як…» it can be
   chosen with that standard. CASTOR writes CFG, then the INF section
   that came with the record, the HDR section (empty when there is no comment), then its own SET section (the record's settings), then the DAT section in
-  the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
+  the record's type. A section's text that does not end its line gets a line end, as the next header has a line of its own (#685);
+  that of the HDR section is no part of the comment, neither when it is read nor when it is written. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 - **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, but not when a
   `.cfg` of the same name is there: that `.hdr` is the `.cfg`'s. A save onto the `.cff` the record was opened from, when
   it is still that record, does not rewrite it and leaves such a `.hdr` alone.
 
 ### A record's comment is its own
 
-A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the `.set`, which a `.cfg` and a
-`.cff` of one name share, is not part of this):
+A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the settings of two records of one name
+are [below](#the-settings-of-two-records-of-one-name)):
 
 - a `.cff` has an HDR section in any case, empty when there is no comment, so it reads no `.hdr`;
 - a `.cfg` written without a comment beside a `.hdr` that has text empties that file. «Зберегти як…» asks before it
@@ -311,6 +312,43 @@ A record CASTOR writes never shows the text of another record's `.hdr` (#595, #5
   with, nor when the record file is not written. No `.hdr` is made where there was none;
 - a `.cff` that is not rewritten (another program's, with no HDR section) takes no `.hdr` that stands beside a `.cfg` of its
   name (above).
+
+### The settings of two records of one name
+
+`rec.cfg` and `rec.cff` in one folder have their settings each (#650): the comment typed and the code page with them.
+
+- A `.set` says in `Oscillogram`, `SavedFor`, which of the two it was saved for, `rec.cfg` or `rec.cff`. The other one neither
+  reads nor writes it: its own is `rec.cfg.set` or `rec.cff.set`, made when it is saved. A record reads and writes that file
+  whenever it is there, else `rec.set`.
+- A `rec.set` that does not say, an older version's, is read by both, and so is one that names a record of another name
+  (letter case aside): an older version carries the note into the `.set` of a new record, and a record may have been renamed
+  with its files. While the other record is there and has no file of its
+  own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
+- The archive search deletes with a record its own settings only, and all of them when both records are chosen.
+- CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
+- A record copied or renamed by hand needs its `rec.cfg.set` or `rec.cff.set` with it, when it has one. The archive has all
+  that a record needs in one `rec.set`.
+- A record called `a.cfg.cfg` has its settings in `a.cfg.set`, the name of a file of `a.cfg`'s own: these two in one folder
+  are not told apart.
+
+### The archive («Архів осцилограми (.zip)»)
+
+The archive has the record as it is shown, saved or not (#649), under the record's own name: the `.cfg` and the `.dat` or the
+`.cff`, the `.hdr`, a `.set`, and a `.csv` of the values. Nothing else on the disk is written and the document stays as it
+is, modified too.
+
+- A record that is the one in its file goes in with the file's own bytes, whatever program wrote it; the `.set` is what
+  «Зберегти» would write then (a renamed channel has its new name there). The comment as it is now is in the `.hdr`, or in the
+  HDR section of the `.cff`, the one thing that differs there. A record gone from the disk, or whose file holds another one
+  since it was opened, is written from the tab.
+- With channels pasted, merged or deleted the archive has what «Зберегти як…» would write in the record's own standard, data
+  format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
+  channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
+  over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+- An archive of 4 GB or more is refused, for the `.zip` format counts no further (#686). One that is there stays until the
+  new one is written whole.
+- The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the
+  program that opens it elsewhere would have to guess them.
 
 ## Text
 

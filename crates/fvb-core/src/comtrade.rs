@@ -19,7 +19,7 @@ mod size;
 mod startback;
 mod write;
 
-pub use cff::{parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
+pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
@@ -628,21 +628,33 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
         return parse_cff_progress(&bytes, enc, prog).map(|(rec, _)| rec);
     }
     let (cfg_path, dat_path) = sibling_paths(path)?;
-    let cfg_bytes = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
-    let (cfg_text, utf8) = match cfg_utf8(&cfg_bytes, false) {
-        Some(t) => (t, true),
-        None => (decode_text_enc(&cfg_bytes, enc), false),
-    };
-    let (mut rec, fmt) = parse_cfg(&cfg_text)?;
-    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
-    drop(cfg_text);
-    if utf8 {
-        rec.text_enc = Some(Encoding::Utf8);
-        rec.text_bom = cfg_bytes.starts_with(UTF8_BOM);
-    }
+    let cfg = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
+    let (mut rec, fmt) = parse_cfg_bytes(&cfg, enc)?;
     let dat = std::fs::read(&dat_path).map_err(|e| read_error(&dat_path, e))?;
     parse_dat(&mut rec, fmt, &dat, prog)?;
     check_samples(&rec, || crate::recset::record_base(path))?;
+    Ok(rec)
+}
+
+/// The record of a `.cfg`'s bytes, without samples, and the type of its data.
+fn parse_cfg_bytes(cfg: &[u8], enc: Encoding) -> Result<(Oscillogram, DataFormat), ComtradeError> {
+    let (text, utf8) = match cfg_utf8(cfg, false) {
+        Some(t) => (t, true),
+        None => (decode_text_enc(cfg, enc), false),
+    };
+    let (mut rec, fmt) = parse_cfg(&text)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
+    if utf8 {
+        rec.text_enc = Some(Encoding::Utf8);
+        rec.text_bom = cfg.starts_with(UTF8_BOM);
+    }
+    Ok((rec, fmt))
+}
+
+/// The record that [`load_with`] reads from a `.cfg` and a `.dat` with these bytes.
+pub fn parse_files(cfg: &[u8], dat: &[u8], enc: Encoding) -> Result<Oscillogram, ComtradeError> {
+    let (mut rec, fmt) = parse_cfg_bytes(cfg, enc)?;
+    parse_dat(&mut rec, fmt, dat, None)?;
     Ok(rec)
 }
 
