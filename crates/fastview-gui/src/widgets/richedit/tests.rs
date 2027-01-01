@@ -167,7 +167,7 @@ impl Rig {
 
     /// What is written in the field's frames, and the frames.
     fn frames(&self) -> Vec<Rect> {
-        self.shapes.iter().filter_map(|c| if let egui::Shape::Rect(r) = &c.shape { [FIELD_LINE, theme::ACCENT].contains(&r.stroke.color).then_some(r.rect).filter(|x| x.height() < 60.0) } else { None }).collect()
+        self.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| [FIELD_LINE, theme::ACCENT].contains(&b.2) && b.0.height() < 60.0).map(|b| b.0).collect()
     }
 
     fn caret_line(&self) -> Option<f32> {
