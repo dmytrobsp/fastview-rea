@@ -17,6 +17,7 @@ The workflow around it: [Running a milestone](../agents/workflow.md#running-a-mi
 - [0.10.1](0.10.1.md) — code order: refactoring with no behaviour change, and faster gates (released 2026-12-28).
 - [0.11.0](0.11.0.md) — the diagram windows redesigned, two ways to save in any standard and format, deleting, duplicating and moving
   channels, display limits, an added time axis (released 2027-01-01).
+- [0.12.0](0.12.0.md) — the bugs left after 0.11.0, then marks, snapping visors, harmonics, sections of channels, a round time scale, a small ribbon (open).
 
 Older ledgers are archived. The `IMPROVEMENTS.md` and `ACCEPTED-DIFFERENCES.md` that older ledgers name were retired in
 0.10.0; live limits are in [KNOWN-LIMITS.md](../KNOWN-LIMITS.md).
@@ -47,4 +48,3 @@ stays in the controller's scratch folder, uncommitted.
 - **At the end**: the final review's outcome, the checks, the milestone pull request, a short retro.
 
 Nothing private: no user data, no machine or account names, no emails. Public wording, as in commits and issues.
-- [0.12.0](0.12.0.md) — the bugs left after 0.11.0, then marks, snapping visors, harmonics, sections of channels, a round time scale, a small ribbon (open).
