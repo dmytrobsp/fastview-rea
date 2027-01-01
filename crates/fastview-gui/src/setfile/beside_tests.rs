@@ -1,7 +1,11 @@
-//! The files beside a record that are not its own (#595, #541),.
+//! The files beside a record that are not its own (#595, #541),
 
 use super::new_record_tests::{again, opened};
+use super::SaveHow;
 use crate::app::{App, ChanKey, Command};
+use crate::comments::{Comment, CommentKind};
+use crate::diagram::ChanPair;
+use fvb_core::comtrade::{self, Encoding};
 use eframe::egui;
 use std::path::Path;
 
@@ -24,6 +28,12 @@ fn save(app: &mut App, path: &Path) {
     app.save_doc_to(0, path).unwrap();
 }
 
+/// The files the question before a Save As to `target` names, `typed` being the name given in the dialog.
+fn asked(app: &App, typed: &Path, target: &Path) -> Vec<String> {
+    let how = SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+    app.docs[0].replaced_unasked(typed, target, how).iter().map(|p| p.file_name().unwrap().to_string_lossy().into_owned()).collect()
+}
+
 /// #595: a `.hdr` left without its `.cfg` is asked about before a record without a comment takes its place, and the new
 /// record does not show it.
 #[test]
@@ -32,7 +42,7 @@ fn a_new_cfg_does_not_show_a_leftover_comment() {
     let mut app = opened(dir.path(), "BINARY", 1999);
     let (out, hdr) = (dir.path().join("out.cfg"), dir.path().join("out.hdr"));
     std::fs::write(&hdr, FOREIGN).unwrap();
-    assert!(app.docs[0].replaced_unasked(&out, &out).contains(&hdr), "the question names it");
+    assert_eq!(asked(&app, &out, &out), ["out.hdr"], "the question names it");
     save(&mut app, &out);
     assert_eq!(comment_of(&out), "");
     assert_eq!(std::fs::read(&hdr).unwrap(), b"", "emptied after the question");
@@ -44,7 +54,7 @@ fn no_comment_file_is_made_where_none_was() {
     let dir = tempfile::tempdir().unwrap();
     let mut app = opened(dir.path(), "BINARY", 1999);
     let out = dir.path().join("out.cfg");
-    assert!(app.docs[0].replaced_unasked(&out, &out).is_empty());
+    assert!(asked(&app, &out, &out).is_empty());
     save(&mut app, &out);
     assert!(!out.with_extension("hdr").exists());
 }
@@ -132,4 +142,177 @@ fn the_archive_keeps_ukrainian_names() {
         let opened = again(&out.join(cfg));
         assert_eq!(opened.docs[0].osc.analog[0].id, renamed, "{names:?}");
     }
+}
+
+/// #595: a save onto a record that is there asks about its `.hdr` too, when it empties or replaces it: the system's
+/// dialog names only the record file.
+#[test]
+fn an_existing_records_comment_file_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let out = dir.path().join("out.cfg");
+    for e in ["cfg", "dat"] {
+        std::fs::copy(dir.path().join("rec").with_extension(e), out.with_extension(e)).unwrap();
+    }
+    std::fs::write(dir.path().join("out.hdr"), "a person's note").unwrap();
+    assert_eq!(asked(&app, &out, &out), ["out.hdr"], "emptied");
+    assert_eq!(asked(&app, &dir.path().join("out"), &out), ["out.cfg", "out.hdr"], "a name typed without its extension");
+    app.docs[0].type_record_comment("typed");
+    assert_eq!(asked(&app, &out, &out), ["out.hdr"], "replaced");
+}
+
+/// A note written beside the open record by another program is asked about before a save onto the record empties it.
+#[test]
+fn a_note_written_while_the_record_is_open_is_asked_about() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let rec = dir.path().join("rec.cfg");
+    std::fs::write(dir.path().join("rec.hdr"), "a note").unwrap();
+    assert!(asked(&app, &rec, &rec).is_empty(), "the record is not rewritten");
+    app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+    assert_eq!(asked(&app, &rec, &rec), ["rec.hdr"]);
+}
+
+/// The record's own `.hdr`, which stays as it is, is no question: with its comment as it came, whatever its line ends.
+#[test]
+fn the_records_own_comment_file_is_not_asked_about() {
+    for text in ["own comment\r\n", "own\ncomment"] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(opened(dir.path(), "BINARY", 1999));
+        std::fs::write(dir.path().join("rec.hdr"), text).unwrap();
+        let rec = dir.path().join("rec.cfg");
+        let mut app = again(&rec);
+        app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        assert!(asked(&app, &rec, &rec).is_empty(), "{text:?}");
+    }
+}
+
+/// A comment typed after an empty one keeps its Ukrainian letters: an empty text says nothing of its code page.
+#[test]
+fn a_comment_typed_after_an_empty_one_keeps_its_letters() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "FLOAT32", 2013);
+    let cff = dir.path().join("out.cff");
+    save(&mut app, &cff);
+    let mut app = again(&cff);
+    let text = "Аварія на лінії і ґанок";
+    app.docs[0].type_record_comment(text);
+    save(&mut app, &dir.path().join("two.cfg"));
+    std::fs::remove_file(dir.path().join("two.set")).unwrap();
+    assert_eq!(comment_of(&dir.path().join("two.cfg")), text);
+}
+
+/// A save that writes a record gone from the disk again leaves a `.hdr` that is there alone, whoever wrote it.
+#[test]
+fn a_restored_record_leaves_a_comment_file_alone() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    for e in ["cfg", "dat"] {
+        std::fs::remove_file(dir.path().join("rec").with_extension(e)).unwrap();
+    }
+    std::fs::write(dir.path().join("rec.hdr"), FOREIGN).unwrap();
+    app.docs[0].set.modified = true;
+    app.dispatch(Command::Save);
+    assert!(dir.path().join("rec.cfg").exists(), "{:?}", app.dlg.alert());
+    assert_eq!(std::fs::read(dir.path().join("rec.hdr")).unwrap(), FOREIGN);
+}
+
+/// The names of the station, the device and the channels.
+fn names_of(app: &App) -> Vec<String> {
+    let o = &app.docs[0].osc;
+    [&o.station, &o.device].into_iter().chain(o.analog.iter().map(|c| &c.id)).chain(o.digital.iter().map(|c| &c.id)).cloned().collect()
+}
+
+/// The names the archive of `app` opens with.
+fn unpacked_names(app: &mut App, dir: &Path) -> Vec<String> {
+    let zip = archived(app, &dir.join("names.zip"));
+    let out = dir.join("unpacked");
+    std::fs::create_dir(&out).unwrap();
+    let names = unpack(&zip, &out);
+    names_of(&again(&out.join(names.iter().find(|n| n.ends_with(".cfg")).unwrap())))
+}
+
+/// Names picked by hand in UTF-8 or KOI8-R open from the archive as they are shown.
+#[test]
+fn the_archive_keeps_names_read_by_hand() {
+    for (page, name) in [(Encoding::Utf8, "Напруга і"), (Encoding::Koi8r, "Напруга")] {
+        let dir = tempfile::tempdir().unwrap();
+        drop(opened(dir.path(), "BINARY", 1999));
+        let rec = dir.path().join("rec.cfg");
+        let text = std::fs::read_to_string(&rec).unwrap();
+        let (head, tail) = text.split_once("Ua").unwrap();
+        std::fs::write(&rec, [head.as_bytes(), &comtrade::encode_text(name, page), tail.as_bytes()].concat()).unwrap();
+        let mut app = again(&rec);
+        app.docs[0].set_codepage(page);
+        assert_eq!(app.docs[0].osc.analog[0].id, name);
+        assert_eq!(unpacked_names(&mut app, dir.path()), names_of(&app), "{page:?}");
+    }
+}
+
+/// A record in `dir` with the names `names` in place of the station, `Ua`, `Ia` and `D1`, in code page 866.
+fn record_866(dir: &Path, names: [&str; 4]) -> std::path::PathBuf {
+    drop(opened(dir, "BINARY", 1999));
+    let rec = dir.join("rec.cfg");
+    let mut bytes = std::fs::read(&rec).unwrap();
+    for (old, new) in ["S,", "Ua,", "Ia,", "D1,"].iter().zip(names) {
+        let at = bytes.windows(old.len()).position(|w| w == old.as_bytes()).unwrap();
+        bytes.splice(at..at + old.len() - 1, comtrade::encode_text(new, Encoding::Cp866));
+    }
+    std::fs::write(&rec, bytes).unwrap();
+    rec
+}
+
+/// #652: names of a record in 866 that end or begin with «а» are read, archived and saved whole.
+#[test]
+fn a_name_ending_in_a_is_kept() {
+    let names = ["Фаза", "Uа", "а Напруга", "Да"];
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = again(&record_866(dir.path(), names));
+    let want = names_of(&app);
+    assert_eq!([&want[0], &want[2], &want[3], &want[5]], names);
+    assert_eq!(unpacked_names(&mut app, dir.path()), want, "archived");
+    let out = dir.path().join("out.cfg");
+    app.docs[0].chans[0].invert = true;
+    app.append_computed(&[("K".into(), "Uа*2".into())]).unwrap();
+    save(&mut app, &out);
+    // No name in the new record starts or ends with the byte 0xA0, which another reader takes for a blank.
+    for file in [&out, &dir.path().join("unpacked").join("rec.cfg")] {
+        let bytes = std::fs::read(file).unwrap();
+        assert!(!bytes.windows(2).any(|w| w == [0xA0, b','] || w == [b',', 0xA0]), "{}", file.display());
+    }
+    assert_eq!(names_of(&again(&out))[..2], want[..2]);
+    assert_eq!(again(&out).docs[0].osc.analog[0].id, "Uа");
+}
+
+/// A `.set` of an older version names such a channel without the letter: its settings, formulas, pairs and comments
+/// find it.
+#[test]
+fn an_older_set_file_finds_a_name_that_was_cut() {
+    let old_dir = tempfile::tempdir().unwrap();
+    let mut old = again(&record_866(old_dir.path(), ["S", "Фаз", "U", "Д"]));
+    old.docs[0].chans[0].invert = true;
+    old.append_computed(&[("K".into(), "Фаз*2".into())]).unwrap();
+    old.docs[0].rx_pairs = vec![ChanPair { a: "Фаз".into(), b: "U".into(), on: true }];
+    old.docs[0].comments.push(Comment::new(CommentKind::Level { chan: ChanKey::Analog(0), value: 1.0, from: 1, to: 5 }));
+    old.docs[0].set.modified = true;
+    old.dispatch(Command::Save);
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_866(dir.path(), ["S", "Фаза", "Uа", "Да"]);
+    std::fs::copy(old_dir.path().join("rec.set"), dir.path().join("rec.set")).unwrap();
+    let app = again(&rec);
+    let d = &app.docs[0];
+    assert!(d.open_alerts.is_empty(), "{:?}", d.open_alerts);
+    assert!(d.chans[0].invert, "the channel's own settings");
+    assert_eq!(d.computed.iter().map(|c| c.formula.replace('"', "")).collect::<Vec<_>>(), ["Фаза*2"]);
+    assert_eq!(d.rx_pairs, [ChanPair { a: "Фаза".into(), b: "Uа".into(), on: true }]);
+    assert!(matches!(d.comments[0].kind, CommentKind::Level { chan: ChanKey::Analog(0), .. }), "{:?}", d.comments[0].kind);
+}
+
+/// With names that no code page holds whole, the one that loses less is taken.
+#[test]
+fn the_archive_takes_the_page_that_loses_less() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    crate::chandlg::rename(&mut app.docs[0], ChanKey::Analog(0), "日 Напруга і").unwrap();
+    assert_eq!(unpacked_names(&mut app, dir.path())[2], "? Напруга і");
 }

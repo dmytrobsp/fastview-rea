@@ -619,7 +619,11 @@ impl Doc {
 
     /// A `.hdr` file's bytes with the comment `t`; `None` when it is empty.
     pub fn comment_bytes(&self, t: String) -> Option<Vec<u8>> {
-        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), self.hdr_cp))
+        // An empty text, or one of few letters, may have been guessed as 866, which has no «і»: a text typed since goes
+        // in 1251 when that loses less.
+        let lost = |cp| crate::setfile::lost_in(&t, cp);
+        let cp = if self.hdr_cp == Encoding::Cp866 && lost(Encoding::Cp1251) < lost(Encoding::Cp866) { Encoding::Cp1251 } else { self.hdr_cp };
+        (!t.is_empty()).then(|| comtrade::encode_text(&t.replace("\r\n", "\n").replace('\n', "\r\n"), cp))
     }
 
     /// Recompute every derived series after a coefficient, primary/secondary

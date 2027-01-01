@@ -156,6 +156,14 @@ One rule for both: **a record that CASTOR writes says its own comment, an empty 
 question Save As asks before it replaces one (nothing is deleted, none is created where none was); and a `.cff` without an
 HDR section, which Save does not rewrite, reads the `.hdr` only when no `.cfg` of its name is there. Other programs' records
 (`.cfg` with `.hdr`, `.cff` with or without HDR) read as before, but for that last case with all three files of one name.
+
+There it hides a comment that may be the `.cff`'s own: another program's `rec.cff` without HDR keeps it in `rec.hdr`, and a
+`rec.cfg` saved beside it with the same comment or with none leaves that text in place, but the `.cff` no longer shows it.
+Nothing in the files tells whose the `.hdr` is (the comment as it was, or a paste's summary), so showing it would bring
+#541 back.
+
+Save As asks before it empties or replaces a `.hdr`, beside a record file that is there too: the system's own question
+names the record file only. It does not ask for the comment the record came with, nor when the record file is not written.
 The rules are in [comtrade.md](../comtrade.md#a-records-comment-is-its-own).
 
 The archive (`.zip`) keeps its form (point 9 above) but writes its names in the page a new record would (#594): 1251 when a

@@ -243,11 +243,13 @@ A `.cff` is one file with sections in this order:
 
 ### A record's comment is its own
 
-A record CASTOR writes never shows a comment of another record (#595, #541):
+A record CASTOR writes never shows the text of another record's `.hdr` (#595, #541; the `.set`, which a `.cfg` and a
+`.cff` of one name share, is not part of this):
 
 - a `.cff` has an HDR section in any case, empty when there is no comment, so it reads no `.hdr`;
-- a `.cfg` written without a comment beside a `.hdr` that has text empties that file; «Зберегти як…» asks first, as it
-  does before it replaces a `.hdr` by another comment. No `.hdr` is made where there was none;
+- a `.cfg` written without a comment beside a `.hdr` that has text empties that file. «Зберегти як…» asks before it
+  empties or replaces a `.hdr`, also beside a record file that is there already, but not for the comment the record came
+  with, nor when the record file is not written. No `.hdr` is made where there was none;
 - a `.cff` that is not rewritten (another program's, with no HDR section) takes no `.hdr` that stands beside a `.cfg` of its
   name (above).
 
@@ -259,6 +261,11 @@ revision prescribes UTF-8. Otherwise — an older revision, or bytes that are no
 program's encoding setting decides (Windows-1251 by default, or 866, KOI8-R, UTF-8). A short 866 word can happen to
 be valid UTF-8, and at 2013 then reads as UTF-8. A record read as UTF-8 is written back all in UTF-8, with the BOM
 it came with.
+
+Blanks around a station, recorder or channel name go. U+00A0 is one too, but for a record read in 1251 whose names are
+866 ones by the guess of an open: its byte 0xA0 is «а» there, and stays (#652). A `.set` written before that names such a
+channel without the letter; what it says of that name goes to the channel. A new record that would have a name beginning
+or ending with that byte is written in 1251 when that holds the names.
 
 ## What is not supported
 

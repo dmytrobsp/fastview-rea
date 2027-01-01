@@ -27,14 +27,15 @@ pub use made::{field, made_channel};
 pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{as_written, fmt_exact, write};
-use cfg::{parse_cfg, RateSection};
+use cfg::{parse_cfg, trim_names, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ComtradeError {
-    #[error("io: {0}")]
-    Io(String),
+    /// A file of a record that cannot be read, with the system's reason.
+    #[error("io: {}: {1}", .0.display())]
+    Io(std::path::PathBuf, String),
     /// A file of the record that is not there: the one it should be.
     #[error("file not found: {}", .0.display())]
     Missing(std::path::PathBuf),
@@ -64,7 +65,7 @@ impl ComtradeError {
         match self {
             ComtradeError::Format | ComtradeError::FormatAt(_) => tr("error-bad-file-format", &[]),
             ComtradeError::Missing(file) => tr("error-missing-file", &[("path", file.display().to_string().as_str().into())]),
-            ComtradeError::Io(e) => tr("error-file-read", &[("error", e.as_str().into())]),
+            ComtradeError::Io(file, e) => tr("error-file-read", &[("path", file.display().to_string().as_str().into()), ("error", e.as_str().into())]),
             ComtradeError::Cfg(line, what) => {
                 let key = if what == CFG_ENDS { "error-cfg-ends" } else { "error-cfg-analog-count" };
                 tr(key, &[("line", line.to_string().as_str().into())])
@@ -83,7 +84,7 @@ pub fn read_error(file: &Path, e: std::io::Error) -> ComtradeError {
     if e.kind() == std::io::ErrorKind::NotFound {
         ComtradeError::Missing(file.to_path_buf())
     } else {
-        ComtradeError::Io(e.to_string())
+        ComtradeError::Io(file.to_path_buf(), e.to_string())
     }
 }
 
@@ -592,6 +593,7 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
         None => (decode_text_enc(&cfg_bytes, enc), false),
     };
     let (mut rec, fmt) = parse_cfg(&cfg_text)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
     drop(cfg_text);
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
@@ -610,6 +612,7 @@ pub fn parse(cfg_text: &str, dat: &[u8]) -> Result<Oscillogram, ComtradeError> {
 
 fn parse_progress(cfg_text: &str, dat: &[u8], prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
     let (mut rec, fmt) = parse_cfg(cfg_text)?;
+    trim_names(&mut rec, Encoding::Utf8);
     parse_dat(&mut rec, fmt, dat, prog)?;
     Ok(rec)
 }
@@ -736,7 +739,7 @@ fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
 pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
     let stem = path
         .file_stem()
-        .ok_or_else(|| ComtradeError::Io("no file stem".into()))?;
+        .ok_or_else(|| ComtradeError::Io(path.to_path_buf(), "no file stem".into()))?;
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     // Try common extension cases.
     let find = |exts: &[&str]| -> Option<std::path::PathBuf> {

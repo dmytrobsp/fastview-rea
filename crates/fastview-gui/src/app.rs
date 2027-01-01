@@ -3575,7 +3575,7 @@ impl App {
                 use fvb_core::comtrade::ComtradeError as E;
                 let text = e.text(&crate::i18n::tr_with);
                 self.dlg.push_alert(match &e {
-                    E::Plain(_) | E::Missing(_) => text,
+                    E::Plain(_) | E::Missing(_) | E::Io(..) => text,
                     E::FormatAt(d) => format!("{text} - {d}"),
                     _ => format!("{text} - {}", path.display()),
                 });
@@ -5136,6 +5136,33 @@ mod tests {
             let mut app = App::new();
             app.finish_load(&at(open), open_file(&at(open), Encoding::Cp1251, None));
             assert_eq!(app.dlg.alert(), Some(want.as_str()), "{open}");
+        }
+    }
+
+    /// A data file that is there and cannot be read is the one named, and a `.cfg` without its channel count is said in
+    /// both languages.
+    #[test]
+    fn a_file_that_cannot_be_read_is_named_in_both_languages() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::write(at("r.cfg"), DEMO_CFG).unwrap();
+        std::fs::create_dir(at("r.dat")).unwrap();
+        std::fs::write(at("c.cfg"), "S,1,1999\nhello\n").unwrap();
+        std::fs::write(at("c.dat"), "1,0\n").unwrap();
+        let _g = crate::i18n::isolate();
+        for (lang, unread, count) in [
+            ("uk", "Не вдалося прочитати файл {}: ", "У файлі .cfg не читається кількість аналогових каналів (рядок 2)"),
+            ("en", "The file {} cannot be read: ", "The number of analog channels in the .cfg file cannot be read (line 2)"),
+        ] {
+            assert!(crate::i18n::set_language(lang));
+            let alert = |n: &str| {
+                let mut app = App::new();
+                app.finish_load(&at(n), open_file(&at(n), Encoding::Cp1251, None));
+                app.dlg.alert().unwrap_or_default().to_string()
+            };
+            let got = alert("r.cfg");
+            assert!(got.starts_with(&unread.replace("{}", &at("r.dat").display().to_string())) && !got.contains("r.cfg"), "{got}");
+            assert_eq!(alert("c.cfg"), format!("{count} - {}", at("c.cfg").display()));
         }
     }
 

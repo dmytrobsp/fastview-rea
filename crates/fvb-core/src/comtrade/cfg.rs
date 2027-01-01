@@ -1,5 +1,6 @@
 //! The `.cfg` reader: its lines into a record without samples, the data-file type, and the number fields.
 
+use super::encoding::{detect_codepage, encode_text, Encoding};
 use super::{comtrade_rate, AnalogChannel, ComtradeError, DigitalChannel, Oscillogram, Rules, Stamps};
 
 /// The tokenizer's integer: blanks skipped, then decimal
@@ -63,6 +64,28 @@ pub(super) struct RateSection {
     pub(super) end_sample: usize,
 }
 
+/// A station, recorder or channel name: without the blanks around it, but for U+00A0. That one is the byte 0xA0 read in
+/// 1251, which in 866 is the letter «а»; [`trim_names`] says whether it is a blank too.
+fn name_field(s: &str) -> String {
+    s.trim_matches(|c: char| c.is_whitespace() && c != '\u{a0}').to_string()
+}
+
+/// Takes U+00A0 from the ends of the names too, as a blank of the record's code page; but for a record read in 1251 whose
+/// names are 866 ones by the guess an open makes ([`detect_codepage`]): there it is the byte of «а», and stays (#652).
+pub(super) fn trim_names(rec: &mut Oscillogram, read: Encoding) {
+    let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+    let mut names: Vec<&mut String> = names.collect();
+    if matches!(read, Encoding::Cp1251 | Encoding::Auto) {
+        let guess: Vec<u8> = names.iter().flat_map(|n| encode_text(n.trim(), Encoding::Cp1251)).collect();
+        if detect_codepage(&guess) == Encoding::Cp866 {
+            return;
+        }
+    }
+    for n in &mut names {
+        **n = n.trim().to_string();
+    }
+}
+
 pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), ComtradeError> {
     // A byte order mark that survived decoding (a caller that read the file as UTF-8 text) is no part of the station.
     let text = text.strip_prefix('\u{feff}').unwrap_or(text);
@@ -83,8 +106,8 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
     // Line 1: station, device, [rev_year]
     let l1 = next(&mut li)?;
     let f1: Vec<&str> = l1.split(',').collect();
-    let station = f1.first().unwrap_or(&"").trim().to_string();
-    let device = f1.get(1).unwrap_or(&"").trim().to_string();
+    let station = name_field(f1.first().unwrap_or(&""));
+    let device = name_field(f1.get(1).unwrap_or(&""));
     let rev_text = f1.get(2).map(|s| s.trim().to_string()).unwrap_or_default();
     let rev_year = rev_text.parse::<i32>().unwrap_or(1991);
 
@@ -118,7 +141,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         let norm = crate::units::normalize(&raw_unit);
         analog.push(AnalogChannel {
             index: g(0).parse().unwrap_or(0),
-            id: g(1).to_string(),
+            id: name_field(f.get(1).unwrap_or(&"")),
             phase: g(2).to_string(),
             ccbm: g(3).to_string(),
             unit: norm.unit,
@@ -154,7 +177,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         let normal = if f.len() >= 5 { g(4) } else { g(2) };
         digital.push(DigitalChannel {
             index: g(0).parse().unwrap_or(0),
-            id: g(1).to_string(),
+            id: name_field(f.get(1).unwrap_or(&"")),
             phase: if f.len() >= 5 { g(2).to_string() } else { String::new() },
             normal: crate::clipdata::wtoi(normal) as i32,
             samples: Vec::new(),

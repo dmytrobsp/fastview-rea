@@ -1,6 +1,6 @@
 //! The single-file container of revision 2013 (`.cff`): its sections, read and written.
 
-use super::cfg::{format_name, parse_cfg, DataFormat};
+use super::cfg::{format_name, parse_cfg, trim_names, DataFormat};
 use super::dat::parse_dat;
 use super::encoding::{cfg_utf8, decode_text_enc, to_cp1251, Encoding, UTF8_BOM};
 use super::write::{needs_bom, utf8_file, write_rows, written_format};
@@ -100,6 +100,7 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     };
     let (dat, word) = cff_dat(bytes).ok_or(ComtradeError::Format)?;
     let (mut rec, mut fmt) = parse_cfg(&cfg)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
     if fmt == DataFormat::Ascii && word.eq_ignore_ascii_case("BINARY") {
         fmt = DataFormat::Int32;
     }

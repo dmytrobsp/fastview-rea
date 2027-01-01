@@ -997,16 +997,8 @@ impl Doc {
         let o = t.section_mut("Oscillogram");
         // The stored value as loaded while «Кодування» was not used since
         // (written back as it is).
-        o.set_int("Codepage", self.cp_raw.unwrap_or_else(|| cp_code(self.codepage)));
-        // CASTOR's own key (#325): UTF-8 / KOI8-R, which 0 / 1 cannot say, in a key of their own beside the number (the
-        // number stays 1, ANSI, so a reader of the older layout still gets a valid value); dropped when the record
-        // needs none.
-        match enc_key(self.codepage).filter(|_| self.codepage != self.read_enc) {
-            Some(k) => o.set_str("CodepageEnc", k),
-            None => {
-                o.attrs.remove("CodepageEnc");
-            }
-        }
+        let number = self.cp_raw.unwrap_or_else(|| cp_code(self.codepage));
+        write_codepage(o, number, self.codepage, self.read_enc);
         // The record's sample rate, `%i`.
         o.set_int("DiscretisationFrequensy", self.osc.rate_r as i32);
         let pairs = |v: &[crate::diagram::ChanPair]| -> Vec<PairRec> { v.iter().map(|p| PairRec { a: p.a.clone(), b: p.b.clone(), visible: p.on }).collect() };
@@ -1073,6 +1065,19 @@ impl Doc {
     }
 }
 
+/// The code page `page` of a record's names in its settings, for one that a program reads in `read`: the number of
+/// 0 / 1 and CASTOR's own key (#325) for UTF-8 / KOI8-R, which the number cannot say (it stays 1, ANSI, so a reader of the
+/// older layout still gets a valid value); the key is dropped when there is no need of it.
+fn write_codepage(o: &mut SetNode, number: i32, page: Encoding, read: Encoding) {
+    o.set_int("Codepage", number);
+    match enc_key(page).filter(|_| page != read) {
+        Some(k) => o.set_str("CodepageEnc", k),
+        None => {
+            o.attrs.remove("CodepageEnc");
+        }
+    }
+}
+
 /// The display-mode bits 7–9.
 pub(crate) fn mode_bits(m: ValueMode) -> u32 {
     match m {
@@ -1104,6 +1109,51 @@ pub(crate) struct SettingsPass {
 }
 
 impl Doc {
+    /// A `.set` written before the names of a record in 866 kept an «а» at their ends (#652) names such a channel
+    /// without it: what it says of that name goes to the channel.
+    fn find_cut_names(&mut self) {
+        let file: Vec<String> = (0..self.osc.analog.len() + self.osc.digital.len()).map(|i| self.file_key(i)).collect();
+        let (mut keys, mut names): (Vec<(String, String, bool)>, Vec<(String, String)>) = Default::default();
+        for (i, key) in file.iter().enumerate() {
+            // (The letter is U+00A0 in a key, which is 1251 text.)
+            let cut = key.trim().to_string();
+            let claimed = file.contains(&cut) || keys.iter().any(|k| k.0 == cut);
+            if cut == *key || claimed || self.set.tree.section(key).is_some() || self.set.tree.section(&cut).is_none() {
+                continue;
+            }
+            if let Some(raw) = self.name_raw.get(2 + i) {
+                let blank = |b: &u8| b.is_ascii_whitespace() || *b == 0xA0;
+                let from = raw.bytes.iter().position(|b| !blank(b)).unwrap_or(0);
+                let to = raw.bytes.iter().rposition(|b| !blank(b)).map_or(0, |p| p + 1);
+                let was = crate::recdlg::decode_name(&raw.bytes[from..to.max(from)], self.read_enc, self.codepage);
+                names.push((was, raw.seen.clone()));
+            }
+            keys.push((cut, key.clone(), false));
+        }
+        if keys.is_empty() {
+            return;
+        }
+        new_record::rekey(&mut self.set.tree, &keys);
+        let new_of = |v: &str| names.iter().find(|(was, _)| was == v).map(|(_, now)| now.clone());
+        for (title, section) in &mut self.set.tree.sections {
+            if title == "CalculatedChannels" {
+                let mut calc = recset::read_calculated(section);
+                for (_, formula) in &mut calc {
+                    let low = |r: &str| names.iter().find(|(was, _)| was.to_lowercase() == r).map(|(_, now)| now.clone());
+                    *formula = fvb_core::expr::rename_channel_refs(formula, &low);
+                }
+                recset::write_calculated(section, &calc);
+                continue;
+            }
+            // (The record comment is a text, no name.)
+            let typed = section.attrs.remove("UserData");
+            new_record::rename_values(section, &new_of);
+            if let Some(t) = typed {
+                section.set_str("UserData", &t);
+            }
+        }
+    }
+
     /// The first half of the read of the settings tree into the document: everything up to the
     /// recompute. Document-only, so it can run on the loader's thread (#32).
     pub(crate) fn settings_read(&mut self, from_command: bool) -> SettingsPass {
@@ -1111,14 +1161,10 @@ impl Doc {
         // The review elements name their channels; the painters resolve
         // those names among the shown ones (aliases included) — bound here
         // once every channel is in place.
-        let mut comment_recs = None;
         if !from_command {
-            if let Some(c) = d.set.tree.section("Comments") {
-                comment_recs = Some(recset::read_comments(c));
-                // The record comment edited by `Command::HdrComment`.
-                if let Some(u) = c.attrs.get("UserData") {
-                    d.hdr = Some(u.clone());
-                }
+            // The record comment edited by `Command::HdrComment`.
+            if let Some(u) = d.set.tree.section("Comments").and_then(|c| c.attrs.get("UserData")) {
+                d.hdr = Some(u.clone());
             }
         }
         // Oscillogram: the rate, then the formula channels are dropped, then
@@ -1163,6 +1209,8 @@ impl Doc {
                 d.cp_raw = None;
             }
         }
+        d.find_cut_names();
+        let comment_recs = d.set.tree.section("Comments").filter(|_| !from_command).map(recset::read_comments);
         // The copies are channels of the record like the others.
         swept.extend(d.read_copies());
         // File channels.
@@ -1763,7 +1811,7 @@ impl App {
                 _ => path,
             };
             // (No goes back to the dialog.)
-            let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path)).unwrap_or_default();
+            let replaced = app.doc_by_serial(serial).map(|ai| app.docs[ai].replaced_unasked(&asked, &path, how)).unwrap_or_default();
             if replaced.is_empty() {
                 return app.save_picked(ctx, serial, &path, how, then);
             }
@@ -2234,12 +2282,34 @@ impl Doc {
     /// The files that a save to `target` would replace and the file dialog has not asked about. It asks before an existing
     /// file is written over, but saw the name as typed, `asked`: without its extension, or with the other type's, it names
     /// no file there. Nor does it know of the files beside the record.
-    fn replaced_unasked(&self, asked: &std::path::Path, target: &std::path::Path) -> Vec<std::path::PathBuf> {
+    fn replaced_unasked(&self, asked: &std::path::Path, target: &std::path::Path, how: SaveHow) -> Vec<std::path::PathBuf> {
         if !target.exists() {
             return self.replaced_beside(target);
         }
         let file = (!crate::app::same_file(asked, target)).then(|| target.to_path_buf());
-        file.into_iter().chain(self.originals_set(target)).collect()
+        file.into_iter().chain(self.changed_comment_file(target, how)).chain(self.originals_set(target)).collect()
+    }
+
+    /// The `.hdr` beside `target`, a record file that is there, whose text a save as `how` would change, emptying it
+    /// included (#595), and which is not the comment the document came with.
+    fn changed_comment_file(&self, target: &std::path::Path, how: SaveHow) -> Option<std::path::PathBuf> {
+        if save_kind(target) != Some(".cfg") {
+            return None;
+        }
+        let hdr = target.with_extension("hdr");
+        let there = std::fs::read(&hdr).ok()?;
+        if there == self.new_comment_bytes().unwrap_or_default() {
+            return None;
+        }
+        // (Its text as an open reads it, whatever its line ends.)
+        let text = self.comment_bytes(fvb_core::settree::one_cr(&comtrade::decode_bytes(&there, self.hdr_cp)));
+        let own = text.is_some() && text == self.hdr_saved;
+        (!own && self.rewrites(target, how)).then_some(hdr)
+    }
+
+    /// A save as `how` to `target` writes the record, not only the files beside it.
+    fn rewrites(&self, target: &std::path::Path, how: SaveHow) -> bool {
+        !self.pending.is_empty() || how.file != self.osc.file_type() || !self.new_record(how.complex).as_before() || !self.copies().is_empty() || !self.record_in_place(target)
     }
 
     /// The document's own `.set`, when a save to `target`, a file that is there, would put another record's settings in its
@@ -2309,6 +2379,7 @@ mod complex;
 mod copies;
 mod delete;
 mod new_record;
+pub(crate) use new_record::lost_in;
 mod own_set;
 mod save_window;
 mod view_state;
