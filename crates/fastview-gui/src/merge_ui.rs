@@ -701,8 +701,10 @@ impl Doc {
         let MergePlan { pend_a, pend_d, nb, nd, at_a, at_d, old_rate, drawn } = plan;
         let d = self;
         // The undo of a deletion puts channels back into the record they were taken from: when it would be the first one to
-        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else).
-        let deleted = matches!(d.undo.iter().rev().find(|s| !matches!(s, UndoStep::View(_))), Some(UndoStep::Delete(_)));
+        // change the record after the merge's, a step before it brings that record back (the paste's undo does it else). The
+        // steps of the axes, of combined lanes and of the channels' looks are undone in the record they were made in too.
+        let moves = |s: &&UndoStep| matches!(s, UndoStep::View(v) if v.of_lanes_only());
+        let deleted = matches!(d.undo.iter().rev().find(|s| !moves(s)), Some(UndoStep::Delete(_) | UndoStep::View(_)));
         let unmerged = deleted.then(|| App::snapshot_of_doc(d));
         let own_rate = merged.own_rate;
         d.take_series(&mut merged.osc, nb);
@@ -1041,7 +1043,7 @@ impl App {
                 let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0).collect();
                 // Samples per period and the cursor in the pasted channel:
                 // a pasted channel by its own
-                // rate ÷ 50, the record's by R div trunc(f), R the record's
+                // rate, the record's by R div trunc(f), R the record's
                 // integer rate.
                 let rate = d.osc.int_rate_hz();
                 let n1 = merge::period_samples(0.0, rate, d.osc.line_freq);
@@ -1268,6 +1270,8 @@ impl App {
 mod values_tests;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod own_rate_tests;
 
 #[cfg(test)]
 mod tests {

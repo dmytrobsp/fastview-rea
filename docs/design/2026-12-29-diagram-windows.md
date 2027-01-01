@@ -101,6 +101,7 @@ rules reach them as well: the names (when on) and the circle's scale by channels
 - A click on a chart chooses its channel (an `accent` outline); the first one is chosen at the start.
 - The panel (window): «Канали» with H1 and RMS of each, and «Гармоніки» of the chosen one: number, frequency, percent,
   value. The percent is of the norm chosen in «Значення», of H1 while absolute is chosen. Docked: only «Канали».
+  Where that norm is 0, or only the rounding of the others, there is no percentage: «—», and no bar (#622).
 
 ## 4. Circle and differential (#532)
 

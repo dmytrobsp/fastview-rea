@@ -271,17 +271,15 @@ impl App {
                 let target = self.slots.color_target;
                 if let Some(d) = self.active_doc_mut() {
                     // One undo step when the OK changes a colour, none when it changes nothing.
-                    let before = App::snapshot_of_doc(d);
-                    let was = d.colour_state();
+                    let before = d.lane_view_state();
                     match target {
                         crate::app::ColorTarget::Curve => d.set_color_selected(st.new),
                         crate::app::ColorTarget::Name => d.set_name_color_selected(st.new),
                         crate::app::ColorTarget::CurveOf(k) => d.set_color_of(k, st.new),
                         crate::app::ColorTarget::NameOf(k) => d.set_name_color_of(k, st.new),
                     }
-                    if d.colour_state() != was {
-                        App::push_undo(d, before);
-                    }
+                    let step = crate::lanesize::ViewStep::looks(before, d.lane_view_state());
+                    d.push_view_step(step);
                 }
                 // The dialog ends in the refresh-all, whatever it returned.
                 self.refresh_blocks();
