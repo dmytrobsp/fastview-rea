@@ -188,6 +188,16 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
+/// The narrowest plot a record's opening scale is made for, in px at 100 %: in a narrower one it follows the pane (#620).
+pub const USABLE_PLOT: f32 = 300.0;
+
+/// The width a record's opening scale is worked out for: `creation` ([`view_width_at_creation`]), but the `plot` it is
+/// drawn in where that measure says next to nothing (a narrow, high area leaves it a pixel): the record then fills the
+/// plot instead of a stroke at its left (#620).
+pub fn opening_width(creation: f32, plot: f32) -> f32 {
+    if creation < plot / 2.0 { plot } else { creation }
+}
+
 /// Initial scale of a new view: the stored `View/XScale`, by default twice the fit scale at 25 px a sample
 /// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {

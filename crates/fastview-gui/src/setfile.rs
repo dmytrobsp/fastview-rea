@@ -1232,7 +1232,8 @@ impl Doc {
         d.rx_pairs = pairs(d.set.tree.section("Circle Chart"), recset::CIRCLE_KEYS);
         let view = recset::read_view(d.set.tree.section("View"));
         if let Some(x) = view.xscale.filter(|f| *f > 0.0 && *f <= 1.0) {
-            d.xscale = Some(x);
+            // The file's own, also when it is the one a narrow pane gave: it follows nothing.
+            (d.xscale, d.open_fit) = (Some(x), None);
         }
         d.y_analog = view.y_analog as f32;
         let late = d.read_view_state(!from_command);
@@ -1285,7 +1286,7 @@ impl Doc {
         let step = prog.map_or(0, |p| p.step_per_sample(&d.osc));
         for j in 0..d.computed.len() {
             if let Some(p) = prog.filter(|_| is_formula(&d.computed[j])) {
-                p.advance(step.wrapping_mul(d.computed[j].samples.len() as u32));
+                p.advance(step * d.computed[j].samples.len() as u64);
                 #[cfg(test)]
                 d.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
             }
@@ -1955,6 +1956,14 @@ impl App {
         }) {
             self.chrome.frame_normal = Some(r);
         }
+        // The inner size at the outer position (egui's `with_position`); a minimised window has neither.
+        let placement = ctx.input(|i| {
+            let v = i.viewport();
+            let inner = v.inner_rect.filter(|_| v.minimized != Some(true))?;
+            let at = v.outer_rect.map_or(inner.min, |o| o.min);
+            Some((egui::Rect::from_min_size(at, inner.size()), v.maximized.unwrap_or(false)))
+        });
+        self.chrome.frame_last = placement.or(self.chrome.frame_last);
         if !ctx.input(|i| i.viewport().close_requested()) {
             return;
         }
@@ -1964,14 +1973,7 @@ impl App {
         let queue: Vec<usize> = if self.setfile.exit_ok { Vec::new() } else { (0..self.docs.len()).filter(|&i| needs_save_prompt(&self.docs[i])).collect() };
         if queue.is_empty() {
             // The frame closes: the workspace is saved.
-            // The inner size at the outer position (egui's `with_position`).
-            let placement = ctx.input(|i| {
-                let v = i.viewport();
-                let inner = v.inner_rect?;
-                let at = v.outer_rect.map_or(inner.min, |o| o.min);
-                Some((egui::Rect::from_min_size(at, inner.size()), v.maximized.unwrap_or(false)))
-            });
-            self.save_workspace(placement);
+            self.save_workspace(self.chrome.frame_last);
             return;
         }
         ctx.send_viewport_cmd(egui::ViewportCommand::CancelClose);
@@ -2084,6 +2086,7 @@ pub struct SettingsSnapshot {
     time_unit: TimeUnit,
     show_grid: bool,
     xscale: Option<f64>,
+    open_fit: Option<crate::app::OpenFit>,
     dif_pairs: Vec<crate::diagram::ChanPair>,
     rx_pairs: Vec<crate::diagram::ChanPair>,
     codepage: Encoding,
@@ -2103,6 +2106,7 @@ impl Doc {
             time_unit: self.time_unit,
             show_grid: self.show_grid,
             xscale: self.xscale,
+            open_fit: self.open_fit,
             dif_pairs: self.dif_pairs.clone(),
             rx_pairs: self.rx_pairs.clone(),
             codepage: self.codepage,
@@ -2278,6 +2282,11 @@ impl App {
         let d = &mut self.docs[di];
         d.set.tree = s.tree;
         (d.panel_w, d.y_analog, d.time_unit, d.show_grid, d.xscale) = (s.panel_w, s.y_analog, s.time_unit, s.show_grid, s.xscale);
+        // A scale that was still following its narrow pane goes on, from the record's beginning as it was then (#620).
+        d.open_fit = s.open_fit;
+        if d.open_fit.is_some() {
+            d.first = 0;
+        }
         (d.dif_pairs, d.rx_pairs) = (s.dif_pairs, s.rx_pairs);
         d.put_visor_places(s.visors);
         d.drop_bar_position();
@@ -2964,8 +2973,11 @@ mod tests {
         assert!(t.iter().any(|&v| v > first && v < last), "a value strictly between the parse's and the end: {t:?}");
         assert_eq!(last, p.pos.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(p.percent(), 100);
-        let steps: u64 = p.recompute_steps(&doc.osc).iter().map(|&s| u64::from(s)).sum();
-        assert_eq!(u64::from(last - first), steps, "exactly the recompute's steps");
+        // #621: no step of the build is a large part of it (two channels here: the shown values, then each channel's
+        // phasors and RMS).
+        assert!(t.windows(2).all(|w| w[1] - w[0] <= (last - first) / 4 + 1), "{t:?}");
+        let steps: u64 = p.recompute_steps(&doc.osc).iter().sum();
+        assert_eq!(last - first, steps, "exactly the recompute's steps");
     }
 
     /// #289 / #32: an open builds the derived arrays once, counted, whatever the `.set` holds — none, one that
@@ -3061,7 +3073,7 @@ mod tests {
         assert!(doc.rms.iter().all(|r| r.is_empty()), "stopped at the first channel");
         assert!(doc.computed.is_empty(), "no formula channel for a cancelled open");
         assert!(doc.open_alerts.is_empty());
-        assert!(p.percent() < 100 && p.pos.load(std::sync::atomic::Ordering::Relaxed) < before.saturating_add(p.recompute_steps(&doc.osc).iter().sum::<u32>()));
+        assert!(p.percent() < 100 && p.pos.load(std::sync::atomic::Ordering::Relaxed) < before + p.recompute_steps(&doc.osc).iter().sum::<u64>());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

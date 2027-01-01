@@ -555,14 +555,11 @@ pub fn work_in_points(monitors: &[(Rect, Rect)], origin: Pos2, ppp: f32, at: Pos
     work_at(&mons, at)
 }
 
-/// The work area of the monitor at the client point `at` of window `hwnd` (ours), in its client
-/// points at `ppp`.
+/// The monitors there are: each one's rectangle and its work area, in screen pixels.
 #[cfg(windows)]
-fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
-    use windows_sys::Win32::Foundation::{HWND, LPARAM, POINT, RECT};
-    use windows_sys::Win32::Graphics::Gdi::{ClientToScreen, EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
-    let hwnd = hwnd as HWND;
-    let mut origin = POINT { x: 0, y: 0 };
+pub fn monitors() -> Vec<(Rect, Rect)> {
+    use windows_sys::Win32::Foundation::{LPARAM, RECT};
+    use windows_sys::Win32::Graphics::Gdi::{EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFO};
     unsafe extern "system" fn each(m: HMONITOR, _: HDC, _: *mut RECT, data: LPARAM) -> i32 {
         // SAFETY: `data` is the Vec below, alive for the enumeration.
         let out = &mut *(data as *mut Vec<(RECT, RECT)>);
@@ -574,16 +571,26 @@ fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
         1
     }
     let mut found: Vec<(RECT, RECT)> = Vec::new();
-    // SAFETY: plain queries about our own frame into local values; the callback only fills `found`.
+    // SAFETY: a plain query; the callback only fills `found`.
     unsafe {
-        if ClientToScreen(hwnd, &mut origin) == 0 {
-            return None;
-        }
         EnumDisplayMonitors(std::ptr::null_mut(), std::ptr::null(), Some(each), &mut found as *mut _ as LPARAM);
     }
     let rect = |r: &RECT| Rect::from_min_max(Pos2::new(r.left as f32, r.top as f32), Pos2::new(r.right as f32, r.bottom as f32));
-    let mons: Vec<(Rect, Rect)> = found.iter().map(|(m, w)| (rect(m), rect(w))).collect();
-    work_in_points(&mons, Pos2::new(origin.x as f32, origin.y as f32), ppp, at)
+    found.iter().map(|(m, w)| (rect(m), rect(w))).collect()
+}
+
+/// The work area of the monitor at the client point `at` of window `hwnd` (ours), in its client
+/// points at `ppp`.
+#[cfg(windows)]
+fn work_in_client(hwnd: isize, ppp: f32, at: Pos2) -> Option<Rect> {
+    use windows_sys::Win32::Foundation::{HWND, POINT};
+    use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
+    let mut origin = POINT { x: 0, y: 0 };
+    // SAFETY: a plain query about our own frame into a local value.
+    if unsafe { ClientToScreen(hwnd as HWND, &mut origin) } == 0 {
+        return None;
+    }
+    work_in_points(&monitors(), Pos2::new(origin.x as f32, origin.y as f32), ppp, at)
 }
 
 /// [`menu_origin`] for the area `id`, whose height is last pass's (an area's first pass is a hidden

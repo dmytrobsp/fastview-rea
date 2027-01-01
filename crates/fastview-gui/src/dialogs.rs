@@ -110,7 +110,13 @@ impl App {
     /// «Завантаження осцилограми»: an indeterminate progress bar per large file
     /// being read, and «Скасувати», which abandons that open.
     fn loading_window(&mut self, ctx: &egui::Context) {
+        let before = self.loading.len();
         self.poll_loading();
+        // The record, or what went wrong with it, came after this frame's panes were drawn: without an input nothing
+        // else would show it (#621).
+        if self.loading.len() != before {
+            ctx.request_repaint();
+        }
         if self.loading.is_empty() {
             return;
         }
