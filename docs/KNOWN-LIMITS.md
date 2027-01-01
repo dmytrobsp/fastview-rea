@@ -46,9 +46,14 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
 - **Discrete rows among the analog ones in older versions.** CASTOR 0.10.1 and older show the discrete rows below the others
   and, when they save the settings, leave the places of the discrete rows out: opened again in a newer version, the discrete
   rows are below the others too ([#627](https://github.com/dmytrobsp/fastview-rea/issues/627)).
-- **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
-  ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
-  other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
+- **Very long records and other readers.** A reader that keeps time stamps in 32 bits may not read an ASCII record past 71
+  minutes (4.3 s in nanoseconds): CASTOR raises `timemult` only past the standard's 10 characters. Revision 1991 has no
+  `timemult`, and a BINARY record has the low 32 bits of each stamp: without a whole rate CASTOR counts them on, but cannot
+  tell a pause of 35 minutes or more, and such a record longer than 35 minutes is not offered in Save As unless it came so.
+- **Counting 1991 stamps on past 32 bits** is not always right where pauses of about 10 to 35 minutes come beside the
+  run-over, where the run-over is within the first three rows, or where a damaged stamp is beside it or two are side by
+  side: the times after it are then off by 4295 s. A file of several recordings one after another, each from a negative
+  start, is taken as run over where its stamps fall back by more than 35 minutes.
 - **A save cut short can leave a file beside the record.** A record's files are replaced all or none, but if the program
   or the computer stops between the two replacements, the previous samples stay as `<name>.dat.castor-old-XXXXXX`. With no
   new `.cfg` in place, renaming that file back to `<name>.dat` restores the record
