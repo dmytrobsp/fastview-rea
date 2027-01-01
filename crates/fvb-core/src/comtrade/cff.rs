@@ -113,6 +113,11 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     Ok((rec, sections))
 }
 
+/// The text of a section with a line end after it, as the next header has a line of its own (#685).
+fn ended(text: &str) -> std::borrow::Cow<'_, str> {
+    if text.is_empty() || text.ends_with('\n') { text.into() } else { format!("{text}\r\n").into() }
+}
+
 /// The `.cff` file `bytes` with the text `comment` in its HDR section, and everything else as it is: the section is put
 /// before the data when there is none. The text is in the file's own encoding, 1251 but for a file that fixes itself as
 /// UTF-8 ([`cfg_utf8`]), as [`write_cff`] has it. `None` for a file without a DAT section, and for a text that
@@ -127,12 +132,9 @@ pub fn cff_with_comment(bytes: &[u8], comment: &str) -> Option<Vec<u8>> {
     let dat = find("--- file type: dat", 0)?;
     let nul = bytes.iter().position(|b| *b == 0).unwrap_or(bytes.len());
     let utf8 = cfg_utf8(&bytes[..nul], true).is_some();
-    let mut text = comment.replace("\r\n", "\n").replace('\n', "\r\n");
-    // (The next header has a line of its own.)
-    if !text.is_empty() && !text.ends_with('\n') {
-        text += "\r\n";
-    }
-    let text = if utf8 { text.into_bytes() } else { to_cp1251(&text) };
+    let text = comment.replace("\r\n", "\n").replace('\n', "\r\n");
+    let text = ended(&text);
+    let text = if utf8 { text.as_bytes().to_vec() } else { to_cp1251(&text) };
     let (from, to, head) = match find("--- file type: hdr", 0).filter(|p| *p < dat) {
         Some(p) => {
             let from = low[p..].iter().position(|b| *b == b'\n')? + p + 1;
@@ -163,7 +165,7 @@ impl CffRevisionError {
 
 /// Write a single-file COMTRADE: only records of revision ≥ 2013;
 /// `--- file type: CFG ---` + the cfg (CRLF lines), then the INF, HDR, SET
-/// sections that came with the record, then the data section in the record's
+/// sections that came with the record, each text with a line end after it, then the data section in the record's
 /// type: `--- file type: DAT ASCII ---` and the rows, or `--- file type: DAT
 /// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in CP1251 (all UTF-8, BOM as read, for a
 /// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
@@ -181,7 +183,7 @@ pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> 
     out.extend(cfg);
     for (section, body) in [("INF", &sections.inf), ("HDR", &sections.hdr), ("SET", &sections.set)] {
         if let Some(b) = body {
-            out.extend(text(&format!("--- file type: {section} ---\r\n{b}")));
+            out.extend(text(&format!("--- file type: {section} ---\r\n{}", ended(b))));
         }
     }
     out.extend(text(&match kind {

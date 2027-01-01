@@ -6600,14 +6600,14 @@ mod undo_gap_tests {
     fn a_damaged_cff_comment_section_heals() {
         let dir = tempfile::tempdir().unwrap();
         let mut app = opened_cff(dir.path(), Some("one\r\r\r\ntwo\r\n"), None);
-        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo\r\n"));
+        assert_eq!(doc(&app).hdr.as_deref(), Some("one\r\ntwo"));
         assert!(!close_asks(&mut app), "not modified");
         save_as(&mut app, dir.path(), "copy.cff");
         let bytes = std::fs::read(dir.path().join("copy.cff")).unwrap();
         assert_eq!(fvb_core::comtrade::parse_cff(&bytes, Encoding::Cp1251).unwrap().1.hdr.as_deref(), Some("one\r\ntwo\r\n"));
-        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo\r\n", "opened again");
+        assert_eq!(comment_of_file(dir.path(), "copy.cff"), "one\r\ntwo", "opened again");
         save_as(&mut app, dir.path(), "copy.cfg");
-        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo\r\n");
+        assert_eq!(std::fs::read(dir.path().join("copy.hdr")).unwrap(), b"one\r\ntwo");
     }
 
     /// The document 0 saved as `name` in `dir`.

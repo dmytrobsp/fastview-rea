@@ -110,10 +110,10 @@ impl Doc {
         let plain = |t: &str| t.replace('\r', "");
         let now = self.new_comment().unwrap_or_default();
         let now = now.trim_start_matches('\u{FEFF}');
-        if plain(now) == plain(self.cff.hdr.as_deref().unwrap_or_default()) {
+        if plain(now) == plain(crate::recdlg::comment_of_section(self.cff.hdr.as_deref().unwrap_or_default())) {
             return bytes;
         }
-        comtrade::cff_with_comment(&bytes, now).unwrap_or(bytes)
+        comtrade::cff_with_comment(&bytes, &crate::recdlg::section_of_comment(now)).unwrap_or(bytes)
     }
 
     /// The bytes of the document's record file, or of its two ones, when they are there and hold its record still.

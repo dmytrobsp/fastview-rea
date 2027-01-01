@@ -610,7 +610,7 @@ fn a_merged_record_is_in_the_tab_as_in_its_file() {
 /// of its files are written or none.
 #[test]
 fn the_new_record_has_its_comment() {
-    for (typed, ext, want) in [(None, "cfg", Some("came with it")), (Some("typed, two\nlines"), "cfg", Some("typed, two\r\nlines")), (Some("typed"), "cff", Some("typed")), (Some(""), "cfg", None)] {
+    for (typed, ext, want) in [(None, "cfg", Some("came with it")), (Some("typed, two\nlines"), "cfg", Some("typed, two\r\nlines")), (Some("typed"), "cff", Some("typed\r\n")), (Some(""), "cfg", None)] {
         for formula in [false, true] {
             let dir = tempfile::tempdir().unwrap();
             let path = record(dir.path(), "BINARY", 2013);

@@ -2213,7 +2213,7 @@ impl Doc {
     fn cff_file(&self, rec: &fvb_core::Oscillogram, comment: Option<String>, names: Encoding) -> Result<Vec<u8>, String> {
         let mut sections = self.cff_sections();
         if let Some(t) = comment {
-            sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
+            sections.hdr = Some(crate::recdlg::section_of_comment(t.trim_start_matches('\u{FEFF}')));
         }
         sections.hdr.get_or_insert_default();
         comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)

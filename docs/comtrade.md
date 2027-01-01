@@ -272,7 +272,8 @@ A `.cff` is one file with sections in this order:
 - **Writing.** Only records of revision 2013 or later can be written as `.cff`: in the window of «Зберегти як…» it can be
   chosen with that standard. CASTOR writes CFG, then the INF section
   that came with the record, the HDR section (empty when there is no comment), then its own SET section (the record's settings), then the DAT section in
-  the record's type. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
+  the record's type. A section's text that does not end its line gets a line end, as the next header has a line of its own (#685);
+  that of the HDR section is no part of the comment, neither when it is read nor when it is written. An ASCII DAT section is written without a byte count (`--- file type: DAT ASCII ---`).
 - **The comment.** A `.cff` without an HDR section takes its comment from the `.hdr` file beside it, but not when a
   `.cfg` of the same name is there: that `.hdr` is the `.cfg`'s. A save onto the `.cff` the record was opened from, when
   it is still that record, does not rewrite it and leaves such a `.hdr` alone.
