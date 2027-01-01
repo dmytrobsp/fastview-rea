@@ -97,14 +97,16 @@ fn corrected(x: &[f64], idx: usize, fs: f64, f: f64, fns: Fns) -> Complex64 {
             tail
         }
     };
-    let sum: f64 = (0..=k + 1).map(|j| weight(j) * x[idx - j]).sum();
-    let mean = f / p * sum;
-    let mut s = Complex64::default();
+    let (mut s, mut wave, mut sum) = (Complex64::default(), Complex64::default(), 0.0);
     for j in 0..=k + 1 {
-        let v = weight(j) * (x[idx - j] - mean);
+        let v = weight(j) * x[idx - j];
         let a = j as f64 * th;
-        s += Complex64::new(-(fns.0)(a), (fns.1)(a)) * v;
+        let u = Complex64::new(-(fns.0)(a), (fns.1)(a));
+        s += u * v;
+        wave += u * weight(j);
+        sum += v;
     }
+    s -= wave * (f / p * sum);
     s * (2f64.sqrt() * f / p)
 }
 
@@ -115,7 +117,7 @@ fn the_corrected_harmonic_uses_the_runtime_sin_cos() {
     for (fs, f) in pairs {
         let x = samples(400, fs as u64);
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0 };
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0, as_0_11: false };
         for idx in [150usize, 211, 399] {
             let (a, b) = (corrected(&x, idx, fs, f, TRIG), corrected(&x, idx, fs, f, STD));
             dre += usize::from(a.re != b.re);
@@ -310,7 +312,7 @@ fn the_corrected_harmonic_uses_both_halves() {
     });
     halves("harmonic", cands, reference, |(fs, f, j)| {
         let freq = vec![f; 400];
-        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0 };
+        let c = FreqCorr { chan: usize::MAX, freq: &freq, fs, nominal: 50.0, as_0_11: false };
         c.harmonic(&x(j), idx, 1.0, false, 1.0)
     });
 }

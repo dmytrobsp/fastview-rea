@@ -13,8 +13,8 @@
 //! of `x[idx − j]` is `dt/2` (j = 0), `dt` (0 < j < K),
 //! `dt/2 + τ − τ²/(2dt)` (j = K) and `τ²/(2dt)` (j = K + 1).
 //!
-//! The interpolated part is exact for a constant, not for a constant times a sine: a harmonic is summed over the samples
-//! without their mean, which would leave a remainder in every harmonic when the window is no whole number of samples (#656).
+//! The interpolated part is exact for a constant, not for a constant times a sine: a harmonic is that of the samples
+//! less their mean, which would leave a remainder in every harmonic when the window is no whole number of samples (#656).
 
 use crate::comtrade::Oscillogram;
 use num_complex::Complex64;
@@ -31,6 +31,8 @@ pub struct FreqCorr<'a> {
     /// The frequency used where the channel has none (it reads 0, or has ended): the record's network frequency
     /// ([`crate::signal::nominal_freq`]), so that a 60 Hz record is not read over periods of 50 Hz (#566).
     pub nominal: f64,
+    /// The harmonics as the release 0.11.0 had them, with the mean in the sums ([`Oscillogram::as_0_11`]).
+    pub as_0_11: bool,
 }
 
 /// The frequency units of the candidate test (exact compares).
@@ -122,11 +124,13 @@ pub fn of(osc: &Oscillogram) -> Option<FreqCorr<'_>> {
         return None;
     }
     // P = the record's integer rate.
-    let (fs, nominal) = (osc.int_rate_hz().trunc(), crate::signal::nominal_freq(osc.line_freq));
+    let fs = osc.int_rate_hz().trunc();
+    let as_0_11 = osc.as_0_11;
+    let nominal = crate::signal::nominal_freq(if as_0_11 { 0.0 } else { osc.line_freq });
     match *ordered(osc).get(osc.freq_sel as usize - 1)? {
-        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, nominal }),
+        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, nominal, as_0_11 }),
         // Not a file channel: no file channel is the frequency channel.
-        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, nominal }),
+        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, nominal, as_0_11 }),
     }
 }
 
@@ -189,18 +193,25 @@ impl<'a> FreqCorr<'a> {
         if idx <= k || idx >= x.len() {
             return Complex64::default();
         }
-        let mean = self.a0(x, idx, p);
-        if n == 0.0 {
-            return Complex64::new(0.0, mean);
+        if n == 0.0 && !self.as_0_11 {
+            return Complex64::new(0.0, self.a0(x, idx, p));
         }
-        // (An infinite sample gives infinite harmonics, as ever, not none.)
-        let mean = if mean.is_finite() { mean } else { 0.0 };
         let th = 2.0 * std::f64::consts::PI * if by_p { n / p } else { n } * f * dt;
-        let mut s = Complex64::default();
+        // The sums of the samples times the wave, of the wave and of the samples, weighted.
+        let (mut s, mut wave, mut sum) = (Complex64::default(), Complex64::default(), 0.0);
         for j in 0..=k + 1 {
-            let v = Self::weight(j, k, tau, dt) * (x[idx - j] - mean);
+            let w = Self::weight(j, k, tau, dt);
+            let v = w * x[idx - j];
             let a = j as f64 * th;
-            s += Complex64::new(-crate::trig::sin(a), crate::trig::cos(a)) * v;
+            let u = Complex64::new(-crate::trig::sin(a), crate::trig::cos(a));
+            s += u * v;
+            wave += u * w;
+            sum += v;
+        }
+        let mean = f / p * sum;
+        // (An infinite sample gives infinite harmonics, not none.)
+        if mean.is_finite() && !self.as_0_11 {
+            s -= wave * mean;
         }
         s * (2f64.sqrt() * f / p)
     }

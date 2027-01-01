@@ -30,12 +30,20 @@ pub struct OscChannels {
     freq: Vec<f64>,
     /// The record's harmonic-1 gain (1 for every record we open, #59).
     gain1: f64,
-    /// The frequency correction: the frequency channel, its stored samples,
-    /// the rate and the nominal frequency.
-    corr: Option<(usize, Vec<f64>, f64, f64)>,
+    /// The frequency correction, its samples kept here.
+    corr: Option<KeptCorr>,
     /// Per analog channel, its values as the late accessor returns them where they differ from the instantaneous accessor's
     /// (primary-stored data): what a channel reference after an analysis function reads (#30).
     late: Vec<Option<Vec<f64>>>,
+}
+
+/// [`FreqCorr`] with samples of its own.
+struct KeptCorr {
+    chan: usize,
+    freq: Vec<f64>,
+    fs: f64,
+    nominal: f64,
+    as_0_11: bool,
 }
 
 impl OscChannels {
@@ -123,7 +131,7 @@ impl OscChannels {
             rates,
             freq: osc.freq_track.clone(),
             gain1: osc.harmonic1_gain,
-            corr: corr.map(|c| (c.chan, c.freq.to_vec(), c.fs, c.nominal)),
+            corr: corr.map(|c| KeptCorr { chan: c.chan, freq: c.freq.to_vec(), fs: c.fs, nominal: c.nominal, as_0_11: c.as_0_11 }),
             late: Vec::new(),
         }
     }
@@ -136,7 +144,7 @@ impl OscChannels {
 
     /// The correction for channel `ch`, if any.
     fn fc(&self, ch: usize) -> Option<FreqCorr<'_>> {
-        self.corr.as_ref().and_then(|(chan, freq, fs, nominal)| FreqCorr { chan: *chan, freq, fs: *fs, nominal: *nominal }.at_rate(self.rates[ch]).for_chan(ch))
+        self.corr.as_ref().and_then(|c| FreqCorr { chan: c.chan, freq: &c.freq, fs: c.fs, nominal: c.nominal, as_0_11: c.as_0_11 }.at_rate(self.rates[ch]).for_chan(ch))
     }
 
     /// Channel `ch`'s window (used by the signal functions).

@@ -1377,6 +1377,12 @@ impl Doc {
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        if self.osc.as_0_11 {
+            // (There the ratio times the counts' mean was taken off the counts, #580.)
+            for ((m, c), v) in self.dc_mean.iter_mut().zip(&self.osc.analog).zip(&self.chans) {
+                m.1 *= display_k(c, v.primary);
+            }
+        }
         self.rms.resize(self.osc.analog.len(), Vec::new());
         self.shown.resize(self.osc.analog.len(), None);
         for i in 0..self.osc.analog.len() {

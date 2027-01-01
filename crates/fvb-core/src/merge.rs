@@ -1292,7 +1292,7 @@ mod tests {
         let t: Vec<f64> = (0..n).map(|k| k as f64 * 0.001).collect();
         let (x1, x2) = (sine(n, per, 0.0, None), sine(n, per, -std::f64::consts::PI / 10.0, None));
         let freq = vec![50.0; n];
-        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, fs: 1000.0, nominal: 50.0 };
+        let fc = crate::freqcorr::FreqCorr { chan: crate::freqcorr::OTHER, freq: &freq, fs: 1000.0, nominal: 50.0, as_0_11: false };
         let c1 = SyncChan { times: &t, x: &x1, n: per, corr: Some(fc) };
         let c2 = SyncChan { times: &t, x: &x2, n: per, corr: Some(fc) };
         let (off, msg) = sync_by_prefault(&c1, &c2, 100, 100, 50.0).unwrap();

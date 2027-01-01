@@ -301,6 +301,11 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
+    /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
+    /// network frequency for a frequency channel that reads 0, the mean under the correction
+    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
+    pub as_0_11: bool,
 }
 
 /// A frequency candidate outside the file's channels: a formula channel
@@ -404,6 +409,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            as_0_11: self.as_0_11,
         }
     }
 

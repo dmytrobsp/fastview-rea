@@ -1,0 +1,33 @@
+<?xml version="1.0" encoding="utf-16"?>
+<settings>
+	<category name="CalculatedChannels"/>
+	<category name="Comments">
+		<category name="Areas"/>
+		<category name="Levels"/>
+		<category name="Moments"/>
+	</category>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="F"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="5.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Ia"/>
+	<category Codepage="0" DiscretisationFrequensy="1000" FrequencyChannel="F" name="Oscillogram">
+		<category name="ComplexChannels">
+			<category Primary="0" Rate="1000" Release="0.12" name="1">
+				<category File="Ua" Name="Ua" PrimaryMul="100.0" PrimaryValues="0" SecondaryMul="1.0" ShowFlags="0" name="Channel1"/>
+				<category File="Ia" Name="Ia" PrimaryMul="5.0" PrimaryValues="0" SecondaryMul="1.0" ShowFlags="0" name="Channel2"/>
+				<category File="F" name="Correction"/>
+				<category File="Z" Formula="Mod:(Ua/Ia)[Ohm]" Name="Z" Rounded="2.72418942793919e-5 0 2.7098300697893353e-5" ShowFlags="0" name="Formula1"/>
+				<category File="S" Formula="Mod:(Pf: (Ia, Ua))[kVA]" Name="S" Rounded="7.868347755439108e-5 0 7.836138506097133e-5" ShowFlags="0" name="Formula2"/>
+				<category File="Q" Formula="Ua*Ia" Name="Q" Rounded="7.767486307340166e-8 5 9.094155265774811e-8" ShowFlags="0" name="Formula3"/>
+				<category File="T" Formula="Z/3" Name="T" Rounded="2.724255964562351e-5 0 2.709903122530877e-5" ShowFlags="0" name="Formula4"/>
+			</category>
+		</category>
+	</category>
+	<category AliasName="" Angle="none" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Q"/>
+	<category AliasName="" Angle="none" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="S"/>
+	<category AliasName="" Angle="none" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="T"/>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="100.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Ua"/>
+	<category LaneGroups="0" name="View">
+		<category Band="1" Placed="0" Sample1="0" Sample2="0" Sample3="0" Shown1="0" Shown2="0" Shown3="0" name="Visors"/>
+	</category>
+	<category AliasName="" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="W"/>
+	<category AliasName="" Angle="none" CustomColorSet="0" PrimaryMul="1.000000" PrimaryValues="0" SecondaryMul="1.000000" ShowFlags="225" colorCustom="0" name="Z"/>
+</settings>

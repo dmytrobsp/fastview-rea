@@ -18,7 +18,7 @@ fn with_unit(unit: &str) -> Oscillogram {
 }
 
 fn corr(freq: &[f64], fs: f64) -> FreqCorr<'_> {
-    FreqCorr { chan: 99, freq, fs, nominal: 50.0 }
+    FreqCorr { chan: 99, freq, fs, nominal: 50.0, as_0_11: false }
 }
 
 /// The weights add up to exactly `P/f`: a constant's mean is the constant.
@@ -58,10 +58,10 @@ fn a_constant_has_no_harmonics() {
     }
 }
 
-/// The harmonic as it was before #656: the interpolated sum over the samples with their mean in them.
+/// The harmonic as it was in 0.11.0, before #656: the interpolated sum over the samples with their mean in them.
 fn with_the_mean_in(x: &[f64], idx: usize, fs: f64, f: f64, n: f64) -> Complex64 {
     let (dt, k) = (1.0 / fs, (fs / f).floor() as usize);
-    let tau = 1.0 / f - k as f64 * dt;
+    let tau = 1.0 / f - k as f64 / fs;
     let tail = tau * tau / (2.0 * dt);
     let mut s = Complex64::default();
     for j in 0..=k + 1 {
@@ -71,8 +71,8 @@ fn with_the_mean_in(x: &[f64], idx: usize, fs: f64, f: f64, n: f64) -> Complex64
             j if j == k => dt / 2.0 + tau - tail,
             _ => tail,
         };
-        let a = j as f64 * 2.0 * PI * n * f * dt;
-        s += Complex64::new(-a.sin(), a.cos()) * (w * x[idx - j]);
+        let a = j as f64 * (2.0 * PI * n * f * dt);
+        s += Complex64::new(-fvb_core::trig::sin(a), fvb_core::trig::cos(a)) * (w * x[idx - j]);
     }
     s * (2f64.sqrt() * f)
 }
@@ -119,6 +119,41 @@ fn a_mean_adds_nothing_to_the_harmonics() {
             assert!(all[0][3] < 1e-3 * h1, "{fs} Hz, {low}: {}", all[0][3]);
         }
     }
+}
+
+/// What 0.11.0 worked out is worked out still, to the last bit, for the curves it saved ([`Oscillogram::as_0_11`]): the mean in
+/// the sums, harmonic 0 with the root of 2, 50 Hz where the frequency channel reads 0 in any record.
+#[test]
+fn the_values_of_0_11_are_there_still() {
+    let mut rec = with_unit("Hz");
+    let len = rec.time.len();
+    (rec.line_freq, rec.as_0_11) = (60.0, true);
+    let fs = rec.int_rate_hz();
+    for f in [49.7, 59.95, 0.0] {
+        rec.analog[1].samples = vec![f; len];
+        let (x, c) = (&rec.analog[3].samples, freqcorr::of(&rec).unwrap());
+        for idx in [200, 250, 399] {
+            for n in [0.0, 1.0, 2.0, 5.0] {
+                assert_eq!(c.harmonic(x, idx, n, false, 1.0), with_the_mean_in(x, idx, fs, if f == 0.0 { 50.0 } else { f }, n), "{f} Hz, harmonic {n} at {idx}");
+            }
+        }
+    }
+}
+
+/// One infinite sample in the window makes the harmonics infinite, as it does the mean and the RMS, not no number at all.
+#[test]
+fn an_infinite_sample_gives_infinite_harmonics() {
+    let mut x: Vec<f64> = (0..200).map(|k| (k as f64 * 0.3).sin()).collect();
+    let freq = vec![49.7; 200];
+    x[143] = f64::INFINITY;
+    let c = corr(&freq, 1000.0);
+    for n in 0..5 {
+        let z = c.harmonic(&x, 150, f64::from(n), false, 1.0);
+        assert!(z.im.is_infinite() && (n == 0 || z.re.is_infinite()), "harmonic {n}: {z}");
+    }
+    assert_eq!((c.a0(&x, 150, 1.0), c.rms(&x, 150, 1.0)), (f64::INFINITY, f64::INFINITY));
+    // Out of the window again.
+    assert!(c.phasor(&x, 170).norm().is_finite());
 }
 
 /// `fourie:` of harmonic 0 and `a0:` agree with the correction as without it (#657).
