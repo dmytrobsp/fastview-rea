@@ -9,6 +9,7 @@
 //! period it is a value; an empty channel counts as a wave.
 
 use crate::comtrade::Oscillogram;
+use crate::gaps::Gaps;
 
 /// What [`of_samples`] tells a channel to be.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -45,9 +46,15 @@ pub fn periods(osc: &Oscillogram, own_rate: f64) -> Vec<(usize, usize)> {
     vec![(osc.samples_per_cycle(), len)]
 }
 
-/// The sort of the channel with the samples `x`, its periods as [`periods`] gives them. A missing value (not a
-/// number) is taken as the one before it. Linear in the samples.
+/// The sort of the channel with the samples `x`, its periods as [`periods`] gives them. A value that is not a
+/// number is taken as the one before it. Linear in the samples.
 pub fn of_samples(x: &[f64], periods: &[(usize, usize)]) -> Sort {
+    of_channel(x, periods, Gaps::NONE)
+}
+
+/// [`of_samples`] of a channel that lacks the samples `gaps`: a period with one of them says nothing of it, while there are
+/// others.
+pub fn of_channel(x: &[f64], periods: &[(usize, usize)], gaps: &Gaps) -> Sort {
     let held;
     let x = if x.iter().all(|v| v.is_finite()) {
         x
@@ -86,6 +93,12 @@ pub fn of_samples(x: &[f64], periods: &[(usize, usize)]) -> Sort {
     }
     if !fine {
         return Sort::Value;
+    }
+    if !gaps.is_empty() {
+        let whole = |w: &(f64, usize, usize)| !gaps.within((w.1, w.1 + w.2 - 1));
+        if windows.iter().any(whole) {
+            windows.retain(whole);
+        }
     }
     let top = windows.iter().fold(0.0, |top: f64, w| top.max(w.0));
     if top == 0.0 {

@@ -1,6 +1,7 @@
 //! A document's computed channels (formula and pasted ones) and the ranges of their series, each scanned once (#496).
 
 use super::Computed;
+use fvb_core::gaps::Gaps;
 use std::cell::RefCell;
 use std::collections::HashMap;
 
@@ -20,17 +21,23 @@ thread_local! {
 }
 
 impl SeriesRange {
-    pub fn of(series: &[f64]) -> SeriesRange {
+    /// Of the samples of `series` but for `gaps`, where it has no value.
+    pub fn of(series: &[f64], gaps: &Gaps) -> SeriesRange {
         #[cfg(test)]
         SCANS.set(SCANS.get() + 1);
         let none = (f64::INFINITY, f64::NEG_INFINITY);
         let (mut finite, mut all) = (none, none);
-        for &v in series {
+        let mut take = |v: f64| {
             if v.is_finite() {
                 finite = (finite.0.min(v), finite.1.max(v));
             }
             // A NaN operand leaves the other one.
             all = (all.0.min(v), all.1.max(v));
+        };
+        if gaps.is_empty() {
+            series.iter().for_each(|&v| take(v));
+        } else {
+            series.iter().enumerate().filter(|(k, _)| !gaps.at(*k)).for_each(|(_, &v)| take(v));
         }
         SeriesRange { finite, all }
     }
@@ -62,7 +69,7 @@ impl ComputedChans {
     fn range(&self, j: usize, own: bool) -> SeriesRange {
         *self.ranges.borrow_mut().entry((j, own)).or_insert_with(|| {
             let c = &self.list[j];
-            SeriesRange::of(if own { c.own_series() } else { c.shown_series() })
+            if own { SeriesRange::of(c.own_series(), c.own_shown_gaps()) } else { SeriesRange::of(c.shown_series(), c.shown_gaps()) }
         })
     }
 

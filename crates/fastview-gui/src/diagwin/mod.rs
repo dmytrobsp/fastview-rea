@@ -29,6 +29,8 @@ pub(crate) mod icons;
 pub(crate) mod namelist;
 pub(crate) mod names;
 #[cfg(test)]
+mod gap_tests;
+#[cfg(test)]
 mod rig;
 pub(crate) mod table;
 pub(crate) mod toolbar;

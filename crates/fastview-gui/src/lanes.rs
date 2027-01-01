@@ -13,6 +13,7 @@ use crate::i18n::{tr, tr_args};
 use crate::oscgeom::{self as g, PixelLines};
 use crate::chansel::{select_click, ChanFlag, ItemState, SelClick};
 use eframe::egui::{self, Align2, Color32, FontId, Pos2, Rect, Sense, Shape, Stroke, Vec2};
+use fvb_core::gaps::Gaps;
 pub(crate) use crate::widgets::input::{press_pos, wheel_deltas};
 pub(crate) use crate::widgets::text::{bold_font, bold_text, gradient};
 pub(crate) use crate::widgets::scrollbar::scrollbar;
@@ -872,7 +873,7 @@ impl OscView<'_> {
                             // A lane of nothing but NaN (a 0 / 0 ratio) shows nothing, not even sample marks.
                             if !doc.shown_samples(i).iter().all(|v| v.is_nan()) {
                                 let finite = doc.shown_samples(i).iter().any(|v| v.is_finite());
-                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite);
+                                draw_series(series_painter, (first, last), &|k| mode_disp(doc, i, k), &x_of, top, h, (lo, hi), c, f, finite, (doc.shown_gaps(m), n));
                             }
                         }
                         // A pasted lane's curve goes through the same painter as a file lane's (it has no limits, so
@@ -882,7 +883,7 @@ impl OscView<'_> {
                         Lane::Computed(j) => {
                             // The display cache.
                             let c = &doc.computed[j];
-                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true);
+                            draw_series(series_painter, (first, last.min(c.samples.len().saturating_sub(1))), &|k| c.shown(k), &x_of, top, h, (lo, hi), c.color, f, true, (c.shown_gaps(), n));
                         }
                         Lane::Digital(_) | Lane::Axis(_) => {}
                     }
@@ -915,11 +916,18 @@ impl OscView<'_> {
         let c = &self.doc.computed[j];
         let vm = g::ValueMargins::now();
         let pts: Vec<Pos2> = xs.iter().zip(k..end).map(|(&x, i)| Pos2::new(self.left + x, g::value_y_m(c.own_shown(i), top, h, range.0, range.1, vm))).collect();
-        pp.add(Shape::line(pts.clone(), Stroke::new(g::line_w(), color)));
+        // A line for each run of samples with values; a dot for one on a single pixel ([`draw_series`]).
+        let gaps = c.own_shown_gaps();
+        let runs = gaps.between(k, end - 1);
+        for &(a, b) in &runs {
+            pp.add(Shape::line(pts[a - k..=b - k].to_vec(), Stroke::new(g::line_w(), color)));
+        }
         if sample_marks_shown(self.f) {
-            for q in &pts {
+            for q in runs.iter().flat_map(|&(a, b)| &pts[a - k..=b - k]) {
                 sample_mark(pp, *q, color);
             }
+        } else {
+            small_runs(pp, (k, end - 1), gaps, n, &|i| pts[i - k], color);
         }
     }
 
@@ -1225,11 +1233,12 @@ pub fn paint_hvizirs(painter: &egui::Painter, (x0, left, right): (f32, f32, f32)
 }
 
 /// The window a horizontal visor's value is read from: the lane's range, except for a
-/// lane none of whose samples is finite (a zero ratio field): the min / max loop never moved off its start, DBL_MAX
+/// lane none of whose samples is finite (a zero ratio field, or all missing): the min / max loop never moved off its start, DBL_MAX
 /// and -DBL_MAX, so a value read off such a lane is minus infinity (the span overflows, #244).
 fn visor_window(doc: &crate::app::Doc, r: &Row, range: (f64, f64)) -> (f64, f64) {
     let finite = |k: &ChanKey| match k {
-        Lane::Analog(i) => doc.shown_samples(*i).iter().any(|v| v.is_finite()),
+        // (What stands for a missing sample is none.)
+        Lane::Analog(i) => doc.shown_samples(*i).iter().enumerate().any(|(s, v)| v.is_finite() && !doc.gaps_of(*k).at(s)),
         Lane::Computed(j) if doc.pending_of(*j).is_none() => {
             let (lo, hi) = doc.computed.shown_range(*j).finite;
             lo <= hi
@@ -1555,7 +1564,9 @@ fn thin_run(run: &[Pos2], column: f32) -> Vec<Pos2> {
 }
 
 /// A waveform: every sample of `first..=last` as a polyline (a pen of `zs(1)` whole pixels), with
-/// dots at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide.
+/// dots at the samples above `zs(4)` px per sample (`f > 0.16` at 100 %); the line is `zs(1)` pixels wide. Where the series,
+/// of `n` samples, has no value (`gaps`) there is neither, and values between two gaps that fall on one pixel, or one alone, are a dot at any
+/// scale.
 #[allow(clippy::too_many_arguments)]
 fn draw_series(
     p: &egui::Painter,
@@ -1568,6 +1579,7 @@ fn draw_series(
     color: Color32,
     f: f64,
     through_nonfinite: bool,
+    (gaps, n): (&Gaps, usize),
 ) {
     if last < first {
         return;
@@ -1580,18 +1592,22 @@ fn draw_series(
     // The marks' places, kept only when they show: few samples are in view then.
     let marks = sample_marks_shown(f);
     let mut pts: Vec<Pos2> = Vec::new();
+    // The runs of samples that have values.
+    let there = gaps.between(first, last);
     // Aliased, as GDI's Polyline; the marks come after the line.
     if crate::scene::vector() {
-        let samples: Vec<(Pos2, bool)> = (first..=last).map(point).collect();
-        if marks {
-            pts = samples.iter().map(|s| s.0).collect();
-        }
         // A vector page (#263): one path per run, thinned to what a device column can show.
         let column = 1.0 / p.ctx().pixels_per_point();
-        for line in polyline_runs(&samples, through_nonfinite) {
-            let line = thin_run(&line, column);
-            if line.len() >= 2 {
-                p.add(Shape::line(line, Stroke::new(g::line_w(), color)));
+        for (from, to) in there {
+            let samples: Vec<(Pos2, bool)> = (from..=to).map(point).collect();
+            if marks {
+                pts.extend(samples.iter().map(|s| s.0));
+            }
+            for line in polyline_runs(&samples, through_nonfinite) {
+                let line = thin_run(&line, column);
+                if line.len() >= 2 {
+                    p.add(Shape::line(line, Stroke::new(g::line_w(), color)));
+                }
             }
         }
     } else {
@@ -1600,21 +1616,56 @@ fn draw_series(
         let mut mesh = egui::Mesh::default();
         let mut pen = g::RunPen::new(g::line_w(), crate::dpi::device());
         let mut run = |r: Rect| mesh.add_colored_rect(r, color);
-        for (q, finite) in (first..=last).map(point) {
-            if finite || through_nonfinite {
-                pen.line_to(q, &mut run);
-            } else {
-                pen.lift(&mut run);
+        for (from, to) in there {
+            for (q, finite) in (from..=to).map(point) {
+                if finite || through_nonfinite {
+                    pen.line_to(q, &mut run);
+                } else {
+                    pen.lift(&mut run);
+                }
+                if marks {
+                    pts.push(q);
+                }
             }
-            if marks {
-                pts.push(q);
-            }
+            pen.lift(&mut run);
         }
-        pen.lift(&mut run);
         p.add(Shape::mesh(mesh));
     }
     for q in &pts {
         sample_mark(p, *q, color);
+    }
+    if !marks {
+        small_runs(p, (first, last), gaps, n, &|k| point(k).0, color);
+    }
+}
+
+/// The dots of the runs of samples with values among `first..=last` that fall on one pixel between two gaps: no line of theirs
+/// would be seen. Of the runs on the same pixel one is drawn; a run that goes on outside the view is not one of them.
+fn small_runs(p: &egui::Painter, (first, last): (usize, usize), gaps: &Gaps, n: usize, at: &dyn Fn(usize) -> Pos2, color: Color32) {
+    if gaps.is_empty() {
+        return;
+    }
+    let ppp = if crate::scene::vector() { p.ctx().pixels_per_point() } else { crate::dpi::device() };
+    let pixel = |k: usize| {
+        let q = at(k);
+        ((q.x * ppp).round() as i64, (q.y * ppp).round() as i64)
+    };
+    let (mut column, mut rows) = (i64::MIN, std::collections::HashSet::new());
+    for (a, b) in gaps.between(first, last) {
+        if a == first && a > 0 && !gaps.at(a - 1) || b == last && b + 1 < n && !gaps.at(b + 1) {
+            continue;
+        }
+        let (x, y) = pixel(a);
+        // (The last one first: most runs are longer than a pixel.)
+        if (a < b && pixel(b) != (x, y)) || (a + 1..b).any(|k| pixel(k) != (x, y)) {
+            continue;
+        }
+        if x != column {
+            (column, rows) = (x, Default::default());
+        }
+        if rows.insert(y) {
+            sample_mark(p, at(a), color);
+        }
     }
 }
 
@@ -3826,7 +3877,13 @@ fn scaled_minmax(doc: &crate::app::Doc, i: usize) -> [f64; 4] {
         #[cfg(test)]
         crate::app::SCANS.set(crate::app::SCANS.get() + 1);
         let mut m = [f64::INFINITY, f64::NEG_INFINITY, f64::MAX, f64::MIN];
+        let gaps = doc.shown_gaps(Lane::Analog(i));
+        let lacks = !gaps.is_empty();
         for k in 0..doc.osc.sample_count() {
+            // (What stands for a missing value is none.)
+            if lacks && gaps.at(k) {
+                continue;
+            }
             let v = mode_raw(doc, i, k);
             if v.is_finite() {
                 m[0] = m[0].min(v);
@@ -3936,6 +3993,34 @@ pub(crate) fn lane_stats(
         }
         Lane::Axis(id) => (doc.axis(*id).map_or_else(String::new, |a| a.name.clone()), Default::default(), crate::app::NAME_COLOR, 1.0, 0.0, 0.0, 0.0, 0.0),
     }
+}
+
+/// Which of what [`lane_stats`] gives are no values, as the channel lacks samples they are worked out from: the RMS, the
+/// fundamental, the value at the visor; and the highest and the lowest of a series that has none at all.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub(crate) struct NoStats {
+    pub window: bool,
+    pub value: bool,
+    pub range: bool,
+}
+
+pub(crate) fn lane_lacks(doc: &crate::app::Doc, lane: &Lane, k_main: usize) -> NoStats {
+    if doc.gaps_of(*lane).is_empty() && !matches!(lane, Lane::Computed(j) if !doc.computed[*j].gaps.own.is_empty()) {
+        return NoStats::default();
+    }
+    if let Lane::Computed(j) = lane {
+        if let Some((t, Ok(a))) = doc.pasted_times(*j).map(|(t, p)| (t, &p.pasted.channel)) {
+            // A pasted channel's own samples on both sides of the visor's moment, by their part in the value.
+            let (c, len) = (&doc.computed[*j], a.samples.len());
+            let (before, after, part) = t.bracket(k_main, len);
+            let n = t.own_period(doc.osc.samples_per_cycle().max(2), doc.osc.line_freq);
+            let windows = fvb_core::gaps::Windows { n, ..doc.pending_windows(*j, 1) };
+            let (window, value) = (|k| k < len && windows.at(k), |k| c.own_shown_gaps().at(k));
+            return NoStats { window: window(before) || part != 0.0 && window(after), value: part != 1.0 && value(before) || part != 0.0 && value(after), range: c.own_shown_gaps().runs() == [(0, len)] };
+        }
+    }
+    let shown = doc.shown_gaps(*lane);
+    NoStats { window: doc.windows_of(*lane, 1).at(k_main), value: shown.at(k_main), range: shown.runs() == [(0, doc.osc.sample_count())] }
 }
 
 /// The edit `id` closed: its keys no longer wait for a release.
@@ -8518,7 +8603,7 @@ ASCII
 
     fn series(p: &egui::Painter, step: f64, through_nonfinite: bool, f: f64) {
         let x_of = move |k: f64| (k * step) as f32;
-        draw_series(p, (0, 2399), &lane_value, &x_of, 10.0, 100.0, (-4.5, 4.5), Color32::from_rgb(200, 30, 60), f, through_nonfinite);
+        draw_series(p, (0, 2399), &lane_value, &x_of, 10.0, 100.0, (-4.5, 4.5), Color32::from_rgb(200, 30, 60), f, through_nonfinite, (Gaps::NONE, 2400));
     }
 
     fn paths(shapes: &[egui::epaint::ClippedShape]) -> Vec<&egui::epaint::PathShape> {
@@ -8670,7 +8755,7 @@ ASCII
         let w = |i: usize| 4.0 * (std::f64::consts::TAU * i as f64 * step * k as f64 / period_px).sin();
         let draw = |ctx: &egui::Context| {
             let p = ctx.layer_painter(egui::LayerId::background());
-            draw_series(&p, (0, 2399), &w, &|x| (x * step) as f32, 15.0, 100.0, (-4.5, 4.5), Color32::BLACK, 0.0, false);
+            draw_series(&p, (0, 2399), &w, &|x| (x * step) as f32, 15.0, 100.0, (-4.5, 4.5), Color32::BLACK, 0.0, false, (Gaps::NONE, 2400));
         };
         let fonts = egui::FontDefinitions::default();
         let (cw, ch) = ((size.x * k).round() as usize, (size.y * k).round() as usize);
@@ -9157,7 +9242,7 @@ ASCII
                 let paint = |value: &dyn Fn(usize) -> f64, step: f64| {
                     crisp_canvas(size, |ctx| {
                         let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
-                        draw_series(&p, (0, 249), value, &move |k| (10.0 + k * step) as f32, 10.0, 100.0, (-4.5, 4.5), colour, 0.0, true);
+                        draw_series(&p, (0, 249), value, &move |k| (10.0 + k * step) as f32, 10.0, 100.0, (-4.5, 4.5), colour, 0.0, true, (Gaps::NONE, 250));
                     })
                 };
                 let ink = |c: &crate::raster::Canvas, x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
@@ -9234,7 +9319,7 @@ ASCII
             let w = crate::dpi::zs(1.0) as usize;
             let c = crisp_canvas(size, |ctx| {
                 let p = egui::Painter::new(ctx.clone(), egui::LayerId::background(), Rect::from_min_size(Pos2::ZERO, size));
-                draw_series(&p, (0, 3), &|_| 1.0, &|k| (10.0 + k * 25.0) as f32, 10.0, 60.0, (-4.5, 4.5), colour, 1.0, true);
+                draw_series(&p, (0, 3), &|_| 1.0, &|k| (10.0 + k * 25.0) as f32, 10.0, 60.0, (-4.5, 4.5), colour, 1.0, true, (Gaps::NONE, 4));
             });
             let ink = |x: usize, y: usize| c.px[y * c.w + x] != [255, 255, 255];
             let rows = |x: usize| -> (usize, usize) {
@@ -11341,3 +11426,6 @@ pub(crate) mod band_tests {
 
 #[cfg(test)]
 mod scan_tests;
+
+#[cfg(test)]
+mod gap_tests;
