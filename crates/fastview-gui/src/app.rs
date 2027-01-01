@@ -1560,6 +1560,7 @@ impl Doc {
                         let mut cc = Computed::new(c.name.clone(), c.formula, Vec::new(), color);
                         cc.unit = c.unit;
                         cc.set_values(c.samples, c.phasors);
+                        cc.order = self.new_lane_number();
                         self.computed.push(cc);
                         created.push(c.name);
                         let j = self.computed.len() - 1;
@@ -2003,6 +2004,9 @@ pub struct DigFlags {
     pub foreign: bool,
     /// As [`ChanView::copying`].
     pub copying: Copying,
+    /// The channel's place among all the rows once the discrete ones are mixed with the others ([`Doc::row_order`]); none
+    /// while they stand after them in the record's order.
+    pub order: Option<i32>,
 }
 
 /// One entry of a document's undo / redo history.
@@ -2077,8 +2081,8 @@ pub struct DocSnapshot {
     pub dropped: Vec<crate::setfile::DroppedComment>,
     /// The added time axes; their places are the lane steps' (put in with the lanes').
     pub axes: Vec<crate::timeaxis::TimeAxis>,
-    /// The step gave the lanes place numbers itself (a time axis added below an analog lane): its undo and redo put them
-    /// back too, which are the lane steps' otherwise.
+    /// The step gave the lanes place numbers itself (a time axis added below an analog lane), or took an axis away: its undo
+    /// and redo put the numbers back too, which are the lane steps' otherwise.
     pub places: bool,
 }
 
@@ -2512,6 +2516,7 @@ impl Doc {
                     let mut cc = Computed::new(c.name, c.formula, Vec::new(), color);
                     cc.unit = c.unit;
                     cc.set_values(c.samples, c.phasors);
+                    cc.order = d.new_lane_number();
                     d.computed.push(cc);
                 }
                 d.channels_changed();
@@ -3851,7 +3856,7 @@ impl App {
             }
             UndoStep::View(v) => {
                 match &v {
-                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_view_state(if back { before } else { after }),
+                    crate::lanesize::ViewStep::Lanes { before, after } => d.put_lane_step(if back { before } else { after }),
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),
                 }

@@ -2182,7 +2182,7 @@ mod ui_tests {
             d.hide_selected();
         };
         let mut failed = Vec::new();
-        for (how, hide, hidden, anchor) in [("cell", cell, a0, a0), ("cell", cell, a1, a2), ("cell", cell, f, f), ("cell", cell, g, g), ("column", column, a0, f), ("menu", menu, a0, a0), ("menu", menu, a1, a2)] {
+        for (how, hide, hidden, anchor) in [("cell", cell, a0, a0), ("cell", cell, a1, a2), ("cell", cell, f, f), ("cell", cell, g, g), ("column", column, a0, f), ("menu", menu, a0, a0), ("menu", menu, a1, a2), ("menu", menu, f, f), ("menu", menu, g, g)] {
             // Another row's anchor stays, unless every row is hidden.
             for (at, want) in [(anchor, None), (ChanKey::Analog(3), (how != "column").then_some(ChanKey::Analog(3)))] {
                 let mut app = doc();

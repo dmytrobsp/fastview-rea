@@ -76,7 +76,7 @@ impl Doc {
     }
 
     /// The channels dialog's visibility flag of a lane; a hidden lane leaves the selection.
-    fn set_lane_visible(&mut self, k: ChanKey, on: bool) {
+    pub(crate) fn set_lane_visible(&mut self, k: ChanKey, on: bool) {
         match k {
             ChanKey::Analog(i) => {
                 if let Some(c) = self.chans.get_mut(i) {

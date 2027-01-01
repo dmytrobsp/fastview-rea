@@ -6,6 +6,7 @@ use crate::app::{App, ChanKey, ChanView, Computed, Def, DigFlags, Doc, HVizir, R
 use crate::comments::CommentKind;
 use crate::diaginst::ChosenChart;
 use crate::diagram::ChanPair;
+use crate::lanesize::LaneViewState;
 use crate::merge_ui::{ClipChan, PENDING};
 use crate::timeaxis::AxisPlace;
 use eframe::egui;
@@ -73,6 +74,8 @@ struct Removed {
     diagrams: Vec<DiagramLoss>,
     /// The merge bar's first channel, when it was one of them.
     synced: Option<Chan>,
+    /// The places of all the rows before it: what comes in between may count them anew.
+    places: Option<Box<LaneViewState>>,
 }
 
 /// What a diagram, known by its [`crate::diaginst::DiagramInst::uid`], had of the deleted channels.
@@ -578,6 +581,7 @@ impl Doc {
             offset,
             diagrams: Vec::new(),
             synced: None,
+            places: None,
         }
     }
 
@@ -884,7 +888,9 @@ impl App {
             dead.append(&mut over.chans);
         }
         let lane = self.synced_lane(ai);
+        let places = self.docs[ai].lane_view_state().only_places();
         let mut removed = self.docs[ai].take_channels(&dead, &over.chans, &over.rows);
+        removed.places = Some(Box::new(places));
         (removed.diagrams, removed.synced) = self.take_from_diagrams(ai, &dead, &removed.computed);
         self.sync_with(ai, lane);
         self.rebuilt(ai);
@@ -896,7 +902,11 @@ impl App {
         let (diagrams, synced, names) = (std::mem::take(&mut r.diagrams), r.synced, r.names.clone());
         let shift: Vec<usize> = r.analog.iter().map(|t| t.at).collect();
         let lane = self.synced_lane(ai);
+        let places = r.places.take();
         let formulas = self.docs[ai].put_channels_back(r);
+        if let Some(p) = places {
+            self.docs[ai].put_lane_step(&p);
+        }
         self.sync_with(ai, lane);
         self.give_to_diagrams(ai, (diagrams, synced), &names, &shift, &formulas);
         self.rebuilt(ai);

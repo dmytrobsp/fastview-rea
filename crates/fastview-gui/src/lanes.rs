@@ -145,10 +145,9 @@ pub(crate) fn view_bars(full: Rect, content_h: f32, band: f32, n: usize, left_w:
     (hbar_on, content_h + band + 2.0 > client_h && client_h >= g::vbar_floor())
 }
 
-/// Lane order and heights: visible analog channels
-/// (a group's members pulled together at its first member), computed
-/// channels, then digital channels; pending pasted lanes sit at their
-/// insertion point (`Computed::before`), added time axes where they were put (`timeaxis::AxisPlace`). Analog lanes the document's `YAnalogSize` high (a
+/// The visible rows in their order ([`crate::app::Doc::row_order`]: until rows are moved the analog channels, the computed
+/// ones, then the digital ones; pending pasted lanes at their insertion point, added time axes where they were put), a
+/// group's members pulled together at its first member, and their heights. Analog lanes the document's `YAnalogSize` high (a
 /// group at least its members' header rows), discrete rows `lanecmd::digital_row_h`. No stretch.
 pub fn lane_layout(doc: &crate::app::Doc) -> Vec<Row> {
     lane_layout_with(doc, true)
@@ -172,33 +171,14 @@ pub fn lane_layout_with(doc: &crate::app::Doc, factors: bool) -> Vec<Row> {
         }
         rows.push(Row { key, members: vec![key], h });
     };
-    let pending_at = |key: Option<ChanKey>, rows: &mut Vec<Row>, groups: &mut std::collections::HashMap<u32, usize>| {
-        for j in (0..doc.computed.len()).filter(|&j| doc.computed[j].visible && doc.computed[j].before == key) {
-            push(Lane::Computed(j), crate::lanecmd::digital_row_h(), rows, groups);
-        }
-    };
-    // An added time axis' row (`timeaxis`), when it shows.
-    let axis_row = |id: u32| doc.axis(id).filter(|a| a.visible).map(|a| Row { key: Lane::Axis(a.id), members: Vec::new(), h: crate::timeaxis::axis_row_h() });
-    for k in doc.analog_part() {
-        let visible = match k {
-            Lane::Analog(i) => doc.chans[i].visible,
-            Lane::Computed(j) => doc.computed[j].visible,
-            Lane::Digital(_) => false,
-            Lane::Axis(id) => {
-                rows.extend(axis_row(id));
-                false
-            }
-        };
-        if visible {
+    for k in doc.row_order().into_iter().filter(|&k| doc.lane_visible(k)) {
+        match k {
+            Lane::Digital(_) => rows.push(Row { key: k, members: Vec::new(), h: crate::lanecmd::digital_row_h() }),
+            // An added time axis' row (`timeaxis`).
+            Lane::Axis(_) => rows.push(Row { key: k, members: Vec::new(), h: crate::timeaxis::axis_row_h() }),
+            Lane::Computed(j) if doc.pending_digital(j) => push(k, crate::lanecmd::digital_row_h(), &mut rows, &mut groups),
             // Stored heights are in 100 % units (`.set`, settings, the factors); the layout scales once.
-            push(k, crate::dpi::zs(if factors { doc.lane_base_h(k) } else { y_analog }), &mut rows, &mut groups);
-        }
-    }
-    for i in 0..=doc.osc.digital.len() {
-        rows.extend(doc.axes_before(i).into_iter().filter_map(axis_row));
-        pending_at(Some(Lane::Digital(i)), &mut rows, &mut groups);
-        if i < doc.osc.digital.len() && doc.digital_visible.get(i).copied().unwrap_or(true) {
-            rows.push(Row { key: Lane::Digital(i), members: Vec::new(), h: crate::lanecmd::digital_row_h() });
+            Lane::Analog(_) | Lane::Computed(_) => push(k, crate::dpi::zs(if factors { doc.lane_base_h(k) } else { y_analog }), &mut rows, &mut groups),
         }
     }
     // need = 8 + 20 × the text rows + the toggle row (design §3.1, scaled): a group lane stacks its members' lines.
@@ -1696,6 +1676,16 @@ fn hviz_at(doc: &crate::app::Doc, y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -
     ok.then(|| (r.key, g::y_value(y, geo.tops[li], r.h, lo, hi)))
 }
 
+/// [`hviz_at`] for a visor moved by a key a pixel `down` or up to `y`: over the rows it cannot sit on, to the next lane it
+/// can, whose edge it takes; up only to an edge below the view's top `view_top`.
+fn hviz_step(doc: &crate::app::Doc, y: f32, down: bool, view_top: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(ChanKey, f64)> {
+    let on = |y: f32| hviz_at(doc, y, geo, ranges);
+    on(y).or_else(|| {
+        let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
+        if down { geo.tops[li + 1..].iter().find_map(|&t| on(t)) } else { (0..li).rev().map(|l| geo.tops[l] + geo.rows[l].h - 1.0).filter(|&y| y >= view_top).find_map(on) }
+    })
+}
+
 /// The analog lane under `y` and the value there on its scale.
 fn analog_at(y: f32, geo: &RowGeo, ranges: &[(f64, f64)]) -> Option<(usize, f64)> {
     let li = geo.tops.iter().zip(geo.rows).position(|(&t, r)| y >= t && y < t + r.h)?;
@@ -1775,10 +1765,9 @@ impl ActFrame {
     }
 }
 
-/// The drag payload of the stats panel: every selected
-/// analog-kind channel of the active document (the collector walks the
-/// file analog, formula and pasted analog records only) — pasted lanes included, digital ones never
-/// (#102).
+/// The drag payload of the stats panel: every selected row of the active document but the pasted digital ones, which wait
+/// where they will be merged. A diagram pane and the combining of lanes take the analog-kind channels among them only,
+/// pasted lanes included (#102).
 #[derive(Debug, Clone, PartialEq)]
 pub struct ChanDrag {
     pub chans: Vec<usize>,
@@ -1787,6 +1776,8 @@ pub struct ChanDrag {
     pub computed: Vec<usize>,
     /// The added time axes among the dragged rows: they are moved, no diagram takes them and nothing is combined with them.
     pub axes: Vec<u32>,
+    /// The discrete channels among them: they are moved, as the axes.
+    pub digital: Vec<usize>,
     /// The record the drag started in (its serial): the payload carries
     /// channel numbers only, so a drop on another record's view or pane
     /// must not apply them there (#74).
@@ -1796,24 +1787,30 @@ pub struct ChanDrag {
 impl ChanDrag {
     fn of(keys: Vec<ChanKey>, doc: u64) -> ChanDrag {
         let pick = |f: fn(&ChanKey) -> Option<usize>| keys.iter().filter_map(f).collect::<Vec<_>>();
-        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), doc }
+        ChanDrag { chans: pick(|k| if let ChanKey::Analog(i) = k { Some(*i) } else { None }), computed: pick(|k| if let ChanKey::Computed(j) = k { Some(*j) } else { None }), axes: keys.iter().filter_map(|k| if let ChanKey::Axis(id) = k { Some(*id) } else { None }).collect(), digital: pick(|k| if let ChanKey::Digital(i) = k { Some(*i) } else { None }), doc }
     }
 
+    /// Whether there are channels among them that a diagram may take.
     pub fn has_channels(&self) -> bool {
         !self.chans.is_empty() || !self.computed.is_empty()
     }
 
-    /// The dragged rows as keys, the axes too: what a drop between lanes moves.
+    /// The dragged rows as keys, the discrete ones and the axes too: what a drop between lanes moves.
     fn row_keys(&self) -> Vec<ChanKey> {
-        self.keys().into_iter().chain(self.axes.iter().map(|&id| ChanKey::Axis(id))).collect()
+        let others = self.digital.iter().map(|&i| ChanKey::Digital(i)).chain(self.axes.iter().map(|&id| ChanKey::Axis(id)));
+        self.keys().into_iter().chain(others).collect()
     }
 
     /// Where the drag would land at height `y` (`lanesize`).
     fn zone(&self, doc: &Doc, rows: &[Row], tops: &[f32], y: f32) -> Option<crate::lanesize::DropZone> {
-        if self.has_channels() { crate::lanesize::drop_zone(doc, rows, tops, y) } else { crate::lanesize::axis_drop_zone(rows, tops, y) }
+        if self.has_channels() && self.digital.is_empty() {
+            crate::lanesize::drop_zone(doc, rows, tops, y)
+        } else {
+            crate::lanesize::nearest_border(rows, tops, y).map(crate::lanesize::DropZone::Between)
+        }
     }
 
-    /// The dragged channels as keys.
+    /// The dragged analog-kind channels as keys.
     pub fn keys(&self) -> Vec<ChanKey> {
         let a = self.chans.iter().map(|&i| ChanKey::Analog(i));
         a.chain(self.computed.iter().map(|&j| ChanKey::Computed(j))).collect()
@@ -2581,11 +2578,12 @@ impl App {
     }
 
     /// Stats-panel drag: a pointer move over the panel with
-    /// LMB held, no Ctrl / RMB, no drag mode and selected file analog
-    /// channels arms a drag, which starts once the pointer
+    /// LMB held, no Ctrl / RMB, no drag mode and selected rows
+    /// arms a drag, which starts once the pointer
     /// leaves the 2 px rectangle around where it was, or after 200 ms with
     /// the button held; a release, another press or Esc cancels it (a
-    /// later move arms it again). The payload is taken at the move.
+    /// later move arms it again). The payload is taken at the move; one in the
+    /// frame of the press would take what was selected before it.
     ///
     /// `arm` and `drag_doc` are the app's `drags.stats_drag_arm` and `drags.drag_doc`, handed in apart because `inp`
     /// keeps the documents borrowed; the field `stats_drag_arm` is empty during the call.
@@ -2619,16 +2617,16 @@ impl App {
                 ctx.request_repaint_after(std::time::Duration::from_secs_f64(DRAG_DELAY - (t - t0) + 0.001));
                 *arm = Some((a, t0, chans));
             }
-        } else if moved && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
+        } else if moved && !inp.pressed_l && !ctrl && !menu_busy && self.drags.rename_edit.is_none() && resp.is_pointer_button_down_on() && self.drags.lane_resize.is_none() && self.drags.panel_resize.is_none() && !grip_pressed {
             let mode0 = self.drags.vizir_drag.is_none() && self.drags.comment_drag.is_none() && self.drags.merge_drag.is_none() && !matches!(self.drags.rect_zoom, RectZoom::Dragging { .. });
             if let (Some(o), Some(p)) = (origin, now) {
-                // Every selected analog-kind record goes, pasted analog lanes too, and the added time axes; digital ones never.
+                // Every selected row goes, pasted analog lanes too; a pasted digital one never.
                 let sel: Vec<ChanKey> = doc
                     .selected_analog()
                     .into_iter()
                     .map(ChanKey::Analog)
                     .chain(doc.selected_computed().into_iter().filter(|&j| !doc.pending_digital(j)).map(ChanKey::Computed))
-                    .chain(doc.selection.iter().copied().filter(|k| !k.is_channel()))
+                    .chain(doc.selection.iter().copied().filter(|k| matches!(k, ChanKey::Digital(_) | ChanKey::Axis(_))))
                     .collect();
                 if mode0 && inp.in_view(o) && p.x < left && !sel.is_empty() && inp.marker_hit(o).is_none() {
                     *arm = Some((p, t, sel));
@@ -2638,9 +2636,8 @@ impl App {
         }
     }
 
-    /// Drop on a lane (kind 1): x is ignored; the analog-kind
-    /// lane under y (a digital lane is
-    /// no target and nothing happens), unless it is one of the dragged
+    /// Drop on the lanes: x is ignored; near a border the dragged rows move there (`lanesize`; with a discrete channel or
+    /// of axes alone anywhere, and on a discrete row); else the analog-kind lane under y, unless it is one of the dragged
     /// channels, joins them; a pasted one is refused by the combine's enable
     /// check: `msg-combine-units`.
     /// The window under the pointer takes the drop, not the lane under
@@ -2661,7 +2658,7 @@ impl App {
             if let Some(p) = now.filter(|p| inp.in_view(*p) && p.y < ruler_bottom && !over_float(*p)) {
                 if egui::DragAndDrop::has_payload_of_type::<ChanDrag>(ctx) {
                     if let Some(drag) = egui::DragAndDrop::take_payload::<ChanDrag>(ctx) {
-                        // On an analog lane's middle: combine; near a border of the analog lanes: move there (`lanesize`).
+                        // On an analog lane's middle: combine; near a border: move there (`lanesize`).
                         let zone = drag.zone(doc, rows, tops, p.y);
                         let lane = match zone {
                             Some(crate::lanesize::DropZone::Lane(li)) if p.y < plot_bottom => Some(rows[li].key),
@@ -2725,7 +2722,8 @@ impl App {
             // last whole column / the first drawn one (the sample on `first` itself is not drawn, the painter's quirk).
             let mut first_k = first;
             let mut y = hrows;
-            let mut moved_h = [false; 2];
+            // The way the last key moved it (down: `true`).
+            let mut moved_h = [None::<bool>; 2];
             for (k, km) in keys {
                 let vk = usize::from(km.ctrl);
                 match k {
@@ -2757,7 +2755,7 @@ impl App {
                             Some(hy) => (hy - 1.0).max(client.top()),
                             None => client.top(),
                         });
-                        moved_h[vk] = true;
+                        moved_h[vk] = Some(k == ArrowDown);
                     }
                 }
             }
@@ -2768,8 +2766,8 @@ impl App {
                 if let Some(c) = cur[vk] {
                     actions.push(Act::MoveV(vk, c as usize));
                 }
-                if let Some(y) = y[vk].filter(|_| moved_h[vk]) {
-                    if let Some((ch, v)) = hviz_at(doc, y, &geo, vranges) {
+                if let (Some(y), Some(down)) = (y[vk], moved_h[vk]) {
+                    if let Some((ch, v)) = hviz_step(doc, y, down, client.top(), &geo, vranges) {
                         actions.push(Act::SetH(vk, ch, v));
                     }
                 }
@@ -3412,6 +3410,9 @@ fn menu_radio(ui: &mut egui::Ui, label: &str, st: ItemState) -> bool {
 /// selected channels. Diagram flags are radio-styled (SetRadio), the rest
 /// check-styled (SetCheck), as Win32 menus mark them.
 fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags: &[Vec<DiagRow>; 3], pick: &mut dyn FnMut(MenuCmd)) {
+    // An item that would do nothing to what is selected is off (#628), as the ribbon's buttons are.
+    let curves = doc.curve_selected();
+    let curve_state = |st: ItemState| ItemState { enabled: st.enabled && curves, ..st };
     for (i, (label, f)) in [
         (tr("cmenu-on-freq"), ChanFlag::OnFreq),
         (tr("cmenu-on-vector"), ChanFlag::OnVector),
@@ -3423,16 +3424,17 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         // With several diagrams of the type the item is a submenu listing each (#426).
         if diags[i].len() > 1 {
             let rows: Vec<(String, ItemState)> = diags[i].iter().map(|r| (r.name.clone(), r.st)).collect();
-            submenu(ui, &label, i, doc.flag_state(f).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
+            submenu(ui, &label, i, curve_state(doc.flag_state(f)).enabled, &rows, &mut |row| pick(match diags[i][row].pane {
                 p if p.n == 0 => MenuCmd::Flag(f),
                 p => MenuCmd::CopyFlag(p),
             }));
-        } else if menu_radio(ui, &label, doc.flag_state(f)) {
+        } else if menu_radio(ui, &label, curve_state(doc.flag_state(f))) {
             pick(MenuCmd::Flag(f));
         }
     }
     crate::popmenu::separator(ui);
-    if menu_check(ui, &tr("cmenu-adc"), doc.flag_state(ChanFlag::Adc)) {
+    let adc = doc.flag_state(ChanFlag::Adc);
+    if menu_check(ui, &tr("cmenu-adc"), ItemState { enabled: adc.enabled && doc.adc_selected(), ..adc }) {
         pick(MenuCmd::Flag(ChanFlag::Adc));
     }
     crate::popmenu::separator(ui);
@@ -3447,7 +3449,7 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
         (tr("cmenu-rms"), ValueMode::Rms, Mini::RmsMode),
         (tr("cmenu-h1"), ValueMode::FirstHarmonic, Mini::Harm1),
     ] {
-        if menu_check_icon(ui, &label, doc.mode_state(m), &mini_icon(g)) {
+        if menu_check_icon(ui, &label, curve_state(doc.mode_state(m)), &mini_icon(g)) {
             pick(MenuCmd::Mode(m));
         }
     }
@@ -3455,10 +3457,10 @@ fn channel_menu(ui: &mut egui::Ui, doc: &crate::app::Doc, can_paste: bool, diags
     if menu_check_icon(ui, &tr("cmenu-invert"), doc.flag_state(ChanFlag::Invert), &big_icon(Icon::Invert)) {
         pick(MenuCmd::Flag(ChanFlag::Invert));
     }
-    if menu_check_icon(ui, &tr("cmenu-remove-dc"), doc.flag_state(ChanFlag::RemoveDc), &big_icon(Icon::RemoveDc)) {
+    if menu_check_icon(ui, &tr("cmenu-remove-dc"), curve_state(doc.flag_state(ChanFlag::RemoveDc)), &big_icon(Icon::RemoveDc)) {
         pick(MenuCmd::Flag(ChanFlag::RemoveDc));
     }
-    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, true, None, Some(&mini_icon(Mini::Reset))) {
+    if menu_row_icon(ui, &tr("cmenu-reset-zoom"), None, curves, None, Some(&mini_icon(Mini::Reset))) {
         pick(MenuCmd::ResetZoom);
     }
     if menu_item(ui, &tr("cmenu-rect-zoom"), true) {
@@ -4223,11 +4225,9 @@ mod menu_tests {
 
     /// A pasted analog lane takes part in a lane drag and a drop on one: the
     /// drop selects the dragged lanes with the target and the combine's enable check
-    ///  refuses them with `msg-combine-units`. Digital lanes (file and
-    /// pasted) are left out of the drag collector and the
-    /// drop's loops: a digital-only selection starts no drag, a drop on a
-    /// digital lane does nothing, and with a digital lane also selected the
-    /// enable check (it walks the whole list) refuses (#102).
+    ///  refuses them with `msg-combine-units`. A digital lane is
+    /// combined with nothing (#102): dragged, alone or with others, it goes to a border, as does a lane dropped on it
+    /// (#627). A pasted digital lane starts no drag.
     #[test]
     fn pasted_and_digital_lanes_take_part_in_a_drag_and_the_drop_is_refused() {
         let mut h = Harness::new();
@@ -4251,21 +4251,32 @@ mod menu_tests {
         drag_rows(&mut h, file, pend);
         assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "a drop on a pasted lane: msg-combine-units");
         h.app.dlg.alerts.clear();
-        // A digital lane dragged: no drag starts, nothing happens.
+        // A digital lane dragged onto the middle of a file one: moved to its border, nothing combined.
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).expect("a digital lane");
         let dk = rows[dig].key;
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let own = keys(&h);
+        let moved = |h: &mut Harness, what: &[ChanKey], selected: &[ChanKey], how: &str| {
+            assert!(h.app.dlg.alert().is_none(), "{how}: no message");
+            assert_eq!(h.doc().selection, selected.iter().copied().collect(), "{how}: the selection is unchanged");
+            assert!(h.doc().chans.iter().all(|c| c.group.is_none()), "{how}: nothing combined");
+            let now = keys(h);
+            assert_ne!(now, own, "{how}: moved");
+            let but = |v: &[ChanKey]| v.iter().copied().filter(|k| !what.contains(k)).collect::<Vec<_>>();
+            assert_eq!(but(&now), but(&own), "{how}: the others stay");
+            h.app.undo();
+            h.idle(2);
+            assert_eq!(keys(h), own, "{how}: undone");
+        };
         h.app.active_doc_mut().unwrap().selection = [dk].into_iter().collect();
         drag_rows(&mut h, dig, file);
-        assert!(h.app.dlg.alert().is_none(), "a digital-only selection starts no drag");
-        assert_eq!(h.doc().selection, [dk].into_iter().collect(), "the selection is unchanged");
-        // A drop on a digital lane: no target, nothing happens.
+        moved(&mut h, &[dk], &[dk], "a digital lane on an analog one");
+        // A drop on a digital lane.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, dig);
-        assert!(h.app.dlg.alert().is_none(), "a digital lane is no target");
-        assert_eq!(h.doc().selection, [fk].into_iter().collect(), "the selection is unchanged");
-        // An analog and a digital lane selected, dropped on another analog
-        // lane: the enable check walks the whole list and refuses.
-        let other = (file + 1..rows.len()).find(|&i| matches!(rows[i].key, Lane::Analog(_))).expect("another analog lane");
+        moved(&mut h, &[fk], &[fk], "an analog lane on a digital one");
+        // An analog and a digital lane selected, dropped on another analog lane.
+        let other = (file + 1..rows.len()).rev().find(|&i| matches!(rows[i].key, Lane::Analog(_))).expect("another analog lane");
         let (pa, pb) = (h.row(file), h.row(other));
         let ev = |pos, pressed| event::primary(pos, pressed);
         h.frame(vec![egui::Event::PointerMoved(pa), ev(pa, true)]);
@@ -4276,9 +4287,8 @@ mod menu_tests {
         }
         h.frame(vec![ev(pb, false)]);
         h.frame(vec![]);
-        assert_eq!(h.app.dlg.alert(), Some(tr(MSG_COMBINE_UNITS).as_str()), "msg-combine-units through the enable check");
-        h.app.dlg.alerts.clear();
-        // A pasted digital lane: the same, and it never reaches a pane.
+        moved(&mut h, &[fk, dk], &[fk, dk], "both on an analog one");
+        // A pasted digital lane waits by the one it will be merged before, and never reaches a pane.
         let mut h = Harness::new();
         h.app.active_doc_mut().unwrap().selection = [ChanKey::Digital(0)].into_iter().collect();
         h.app.copy_channels_for_merge();
@@ -4305,12 +4315,12 @@ mod menu_tests {
         h.frame(vec![event::primary(h.row(pd), false)]);
         let dig = rows.iter().position(|r| matches!(r.key, Lane::Digital(_))).unwrap();
         h.app.active_doc_mut().unwrap().selection = [rows[dig].key].into_iter().collect();
-        assert!(!hold(&mut h, dig), "a file digital lane alone starts no drag");
+        assert!(hold(&mut h, dig), "a file digital lane alone is dragged");
         h.frame(vec![event::primary(h.row(dig), false)]);
-        // A drop on the pasted digital lane does nothing.
+        // A drop on the pasted digital lane combines nothing.
         h.app.active_doc_mut().unwrap().selection = [fk].into_iter().collect();
         drag_rows(&mut h, file, pd);
-        assert!(h.app.dlg.alert().is_none(), "a pasted digital lane is no target");
+        assert!(h.app.dlg.alert().is_none() && h.doc().chans.iter().all(|c| c.group.is_none()), "a pasted digital lane is no target");
         assert_eq!(h.doc().selection, [fk].into_iter().collect(), "the selection is unchanged");
         // In a pane drop it is skipped.
         let j = match pdk { Lane::Computed(j) => j, _ => unreachable!() };
@@ -7920,6 +7930,93 @@ ASCII
         assert!((rect.height() - reference.height()).abs() < 1.0, "{rect:?} vs fresh {reference:?}");
     }
 
+    /// #628: «Приховати» hides every selected channel, whatever its kind, with the combined lane it is in, and takes it out
+    /// of the selection; as before it is no undo step. A selected time axis has a command of its own.
+    #[test]
+    fn the_menus_hide_takes_every_selected_channel_of_any_kind() {
+        let (a0, a1, a2, x, y, d0) = (ChanKey::Analog(0), ChanKey::Analog(1), ChanKey::Analog(2), ChanKey::Computed(0), ChanKey::Computed(1), ChanKey::Digital(0));
+        let (pa, pd) = (ChanKey::Computed(2), ChanKey::Computed(3));
+        let mut failed = Vec::new();
+        for (selected, gone) in [
+            (vec![d0], vec![d0]),
+            (vec![x], vec![x]),
+            (vec![a0], vec![a0]),
+            // Combined: a1 and y.
+            (vec![y], vec![a1, y]),
+            (vec![a1], vec![a1, y]),
+            (vec![pa], vec![pa]),
+            (vec![pd], vec![pd]),
+            (vec![a2, x, d0, pd], vec![a2, x, d0, pd]),
+        ] {
+            let mut app = demo_app();
+            app.append_computed(&[("X".into(), "Ua*2".into()), ("Y".into(), "Ub*2".into())]).unwrap();
+            app.active_doc_mut().unwrap().selection = [a0, d0].into();
+            app.copy_channels_for_merge();
+            app.paste_channels_for_merge();
+            let d = app.active_doc_mut().unwrap();
+            assert!(!d.pending_digital(2) && d.pending_digital(3));
+            let g = d.osc.analog[1].unit.clone();
+            d.computed[1].unit = g;
+            d.selection = [a1, y].into();
+            assert!(d.combine_selected());
+            let axis = ChanKey::Axis(d.add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false));
+            let all = |d: &Doc| -> Vec<ChanKey> { lane_layout(d).iter().flat_map(|r| if r.members.is_empty() { vec![r.key] } else { r.members.clone() }).collect() };
+            let (before, steps) = (all(d), d.undo.len());
+            d.selection = selected.iter().copied().chain([axis]).collect();
+            app.run_menu_cmd(0, MenuCmd::Hide);
+            let d = app.active_doc().unwrap();
+            let want: Vec<ChanKey> = before.iter().copied().filter(|k| !gone.contains(k)).collect();
+            if all(d) != want || d.selection != [axis].into() || d.undo.len() != steps {
+                failed.push((selected, all(d), d.selection.clone()));
+            }
+        }
+        assert!(failed.is_empty(), "(selected, still there, still selected): {failed:#?}");
+    }
+
+    /// #628: an item of the channel menu that does nothing to what is selected is off. (By the keyboard's list of the
+    /// menu's rows.)
+    #[test]
+    fn the_channel_menus_items_are_off_where_they_do_nothing() {
+        let on = |h: &Harness, first: &str, n: usize| -> Vec<bool> {
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            let of = ["cmenu-on-freq", "cmenu-on-vector", "cmenu-on-circle", "cmenu-adc", "cmenu-hide", "cmenu-instant", "cmenu-rms", "cmenu-h1", "cmenu-invert", "cmenu-remove-dc", "cmenu-reset-zoom"];
+            let at = of.iter().position(|&r| r == first).unwrap();
+            k.enabled[at..at + n].to_vec()
+        };
+        let open_with = |kind: &str, copies: usize| {
+            let mut h = Harness::new();
+            (0..copies).for_each(|_| h.app.dispatch(Command::AddCopy(crate::app::Pane::Vector)));
+            h.app.append_computed(&[("X".into(), "Ua*2".into())]).unwrap();
+            h.idle(2);
+            let li = lane_layout(h.doc()).iter().position(|r| match r.key {
+                ChanKey::Analog(_) => kind == "analog",
+                ChanKey::Computed(_) => kind == "computed",
+                _ => kind == "discrete",
+            });
+            let at = Pos2::new(60.0, border_y(&h, li.unwrap()) - 20.0);
+            h.button(at, egui::PointerButton::Secondary);
+            h.idle(2);
+            assert_eq!(h.app.lane_menu.map(|m| m.kind), Some(LaneMenuKind::Channels), "{kind}");
+            h
+        };
+        let open = |kind: &str| open_with(kind, 0);
+        for (kind, curves, adc) in [("analog", true, true), ("computed", true, false), ("discrete", false, false)] {
+            let h = open(kind);
+            assert_eq!(on(&h, "cmenu-on-freq", 1), [curves], "{kind}: on the frequency diagram");
+            assert_eq!(on(&h, "cmenu-adc", 1), [adc], "{kind}: ADC counts");
+            assert_eq!(on(&h, "cmenu-hide", 1), [true], "{kind}: hide");
+            assert_eq!(on(&h, "cmenu-instant", 3), [curves; 3], "{kind}: the value modes");
+            assert_eq!(on(&h, "cmenu-invert", 3), [true, curves, curves], "{kind}: invert, remove the DC, the first size");
+            if !curves {
+                assert_eq!(on(&h, "cmenu-on-vector", 2), [false; 2], "{kind}: on the other diagrams");
+            }
+            // The list of several diagrams of a type.
+            let h = open_with(kind, 1);
+            let k: MenuKeys = h.ctx.data(|d| d.get_temp(menu_keys_id())).unwrap_or_default();
+            assert_eq!(k.subs.iter().find(|s| s.1 == 1).map(|s| s.2), Some(curves), "{kind}: the vector diagrams");
+        }
+    }
+
     #[test]
     fn right_click_on_the_plot_places_vizir_2_without_a_menu() {
         let mut h = Harness::new();
@@ -9756,6 +9853,238 @@ ASCII
         h.frame(vec![]);
         assert_eq!(keys(&h), before);
         assert!(h.app.dlg.alerts.is_empty() && h.doc().chans.iter().all(|c| c.group.is_none()));
+    }
+
+    /// #627: discrete rows dragged by their names, one and several, up among the analog lanes and above the first, and an
+    /// analog lane down among them and below the last: the insertion line stands at the border the drop goes to, the lanes
+    /// are drawn there, each drag is one step.
+    #[test]
+    fn discrete_rows_are_dragged_among_the_analog_lanes() {
+        let (mut h, x) = with_axis();
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        let (own, a, d) = (keys(&h), ChanKey::Analog, ChanKey::Digital);
+        // Dragged; more selected with it; the row dropped on, how far down it; the rows below those dragged.
+        type Case = (ChanKey, &'static [ChanKey], ChanKey, f32, Option<ChanKey>);
+        let cases: [Case; 7] = [
+            (d(1), &[], a(1), 0.3, Some(a(1))),
+            (d(1), &[], a(1), 0.6, Some(a(2))),
+            (d(0), &[ChanKey::Digital(2)], a(0), 0.05, Some(a(0))),
+            (a(0), &[], d(1), 0.4, Some(d(1))),
+            (a(0), &[], d(2), 0.9, None),
+            (a(2), &[ChanKey::Digital(1)], x, 0.2, Some(x)),
+            (x, &[], d(0), 0.7, Some(d(1))),
+        ];
+        for (n, (k, more, on, part, below)) in cases.into_iter().enumerate() {
+            let at = |h: &Harness, k: ChanKey| keys(h).iter().position(|&r| r == k).unwrap();
+            let from = h.row(at(&h, k));
+            let (li, rows) = (at(&h, on), lane_layout(h.doc()));
+            let y = border_y(&h, li) - rows[li].h * (1.0 - part);
+            h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+            let mut what = more.to_vec();
+            what.push(k);
+            h.app.active_doc_mut().unwrap().selection = what.iter().copied().collect();
+            let to = Pos2::new(60.0, y);
+            for s in 1..=60 {
+                h.frame(vec![egui::Event::PointerMoved(from + (to - from) * (s as f32 / 60.0))]);
+            }
+            h.frame(vec![]);
+            let line = h.shapes.iter().find_map(|c| match &c.shape {
+                egui::Shape::LineSegment { points, stroke } if stroke.color == eframe::epaint::ColorMode::Solid(crate::theme::ACCENT) && points[0].y == points[1].y => Some(points[0].y),
+                _ => None,
+            });
+            let slot = below.map_or(rows.len(), |k| at(&h, k));
+            let want_y = border_y(&h, slot.max(1) - 1) - if slot == 0 { rows[0].h } else { 0.0 };
+            assert!(line.is_some_and(|l| (l - want_y).abs() <= 2.0), "case {n}: the line at {line:?}, the border at {want_y}");
+            h.frame(vec![event::primary(to, false)]);
+            h.frame(vec![]);
+            let mut want: Vec<ChanKey> = own.iter().copied().filter(|r| !what.contains(r)).collect();
+            let i = below.map_or(want.len(), |k| want.iter().position(|&r| r == k).unwrap());
+            want.splice(i..i, own.iter().copied().filter(|r| what.contains(r)));
+            assert_eq!(keys(&h), want, "case {n}");
+            assert!(h.app.dlg.alerts.is_empty() && h.doc().chans.iter().all(|c| c.group.is_none()), "case {n}: nothing combined");
+            // The name is drawn in its new row.
+            let name = crate::chandlg::row_name(h.doc(), k);
+            let row = h.row(at(&h, k));
+            let half = lane_layout(h.doc())[at(&h, k)].h / 2.0;
+            let drawn = h.shapes.iter().any(|c| matches!(&c.shape, egui::Shape::Text(t) if t.galley.text() == name && t.pos.x < 200.0 && (t.pos.y - row.y).abs() <= half));
+            assert!(drawn, "case {n}: «{name}» in its row");
+            assert_eq!(h.doc().undo.len(), 1, "case {n}: one step");
+            h.app.undo();
+            h.app.active_doc_mut().unwrap().redo.clear();
+            h.idle(8);
+            assert_eq!(keys(&h), own, "case {n}: undone");
+        }
+    }
+
+    /// #627: the arrow keys take a horizontal visor over a discrete row and an axis to the next lane it can stand on, down
+    /// and up again; a drag over such a row leaves it on the last lane.
+    #[test]
+    fn a_horizontal_visor_steps_over_discrete_rows() {
+        let (mut h, x) = with_axis();
+        let d = h.app.active_doc_mut().unwrap();
+        // The first lane, a discrete row, the axis, the second lane.
+        assert!(d.move_lanes(&[ChanKey::Digital(1)], 1));
+        h.app.chrome.copy_focus = crate::app::CopyFocus::View;
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert_eq!(rows[..4].iter().map(|r| r.key).collect::<Vec<_>>(), [ChanKey::Analog(0), ChanKey::Digital(1), x, ChanKey::Analog(1)]);
+        // Near the bottom of the first lane.
+        h.held = egui::Modifiers::SHIFT;
+        h.button(Pos2::new(700.0, border_y(&h, 0) - 4.0), egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        let on = |h: &Harness| h.doc().hviz[0].chan;
+        assert_eq!(on(&h), Some(ChanKey::Analog(0)));
+        for (key, to) in [(egui::Key::ArrowDown, ChanKey::Analog(1)), (egui::Key::ArrowUp, ChanKey::Analog(0))] {
+            let mut n = 0;
+            while on(&h) != Some(to) {
+                h.frame(vec![event::key(key)]);
+                h.frame(vec![]);
+                n += 1;
+                assert!(n < 12, "{key:?}: still on {:?}", on(&h));
+            }
+        }
+        // Up to the lane above when that has been scrolled out: it stays.
+        let tall = |h: &mut Harness, y: f32| {
+            h.app.active_doc_mut().unwrap().set_y_analog(y);
+            h.idle(2);
+        };
+        let y_analog = h.doc().y_analog;
+        tall(&mut h, 400.0);
+        let scroll = lane_layout(h.doc())[0].h + 10.0;
+        h.app.active_doc_mut().unwrap().vscroll = -scroll;
+        h.idle(2);
+        assert_eq!(h.doc().vscroll, -scroll, "the lanes are taller than the view");
+        h.held = egui::Modifiers::SHIFT;
+        let at = Pos2::new(640.0, border_y(&h, 2) - scroll + 5.0);
+        h.button(at, egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)));
+        for _ in 0..12 {
+            h.frame(vec![event::key(egui::Key::ArrowUp)]);
+            h.frame(vec![]);
+        }
+        assert_eq!(on(&h), Some(ChanKey::Analog(1)), "no lane out of the view");
+        h.app.active_doc_mut().unwrap().vscroll = 0.0;
+        tall(&mut h, y_analog);
+        // Dragged down over the discrete row: it stays on the lane above.
+        let hv = |h: &Harness| h.doc().hviz[0].value;
+        let (from, before) = (Pos2::new(700.0, border_y(&h, 0) - 20.0), hv(&h));
+        h.held = egui::Modifiers::SHIFT;
+        h.button(from, egui::PointerButton::Primary);
+        h.held = egui::Modifiers::NONE;
+        assert_ne!(hv(&h), before);
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        for dy in [10.0, 25.0, 40.0] {
+            h.frame(vec![egui::Event::PointerMoved(from + Vec2::new(0.0, dy))]);
+            h.frame(vec![]);
+            assert_eq!(on(&h), Some(ChanKey::Analog(0)), "{dy} px down");
+        }
+        h.frame(vec![event::primary(from + Vec2::new(0.0, 40.0), false)]);
+    }
+
+    /// #627: with discrete rows among the lanes an area is drawn over all the rows it spans, and spans them still when others
+    /// come between; the rectangle zoom and a level line work on a lane below a discrete row and not on that; one height
+    /// for the selected lanes leaves the discrete rows theirs; the row pressed is the row under the pointer.
+    #[test]
+    fn the_tools_work_on_the_rows_of_a_mixed_view() {
+        let (mut h, _) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.path = None;
+        doc.axes.clear();
+        // A0 D1 A1 D0 A2 ...
+        assert!(doc.move_lanes(&[d(1)], 1) && doc.move_lanes(&[d(0)], 3));
+        h.idle(2);
+        let keys = |h: &Harness| lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>();
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(1), d(0), a(2)]);
+        for (li, k) in keys(&h).into_iter().enumerate().take(6) {
+            let at = h.row(li);
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().selection, [k].into(), "row {li}");
+        }
+        h.app.active_doc_mut().unwrap().selection.clear();
+        // An area from the first discrete row to the second.
+        h.app.active_doc_mut().unwrap().comment_mode = 3;
+        let y = |h: &Harness, li: usize| h.row(li).y;
+        let (from, to) = (Pos2::new(700.0, y(&h, 1)), Pos2::new(800.0, y(&h, 3)));
+        h.frame(vec![egui::Event::PointerMoved(from), event::primary(from, true)]);
+        h.frame(vec![egui::Event::PointerMoved(to)]);
+        h.frame(vec![event::primary(to, false)]);
+        h.idle(2);
+        let area = |h: &Harness| h.doc().comments.iter().find_map(|c| if let crate::comments::CommentKind::Area { chan_from, chan_to, .. } = c.kind { Some((chan_from, chan_to)) } else { None });
+        assert_eq!(area(&h), Some((d(1), d(0))));
+        let rect = |h: &Harness| h.shapes.iter().find_map(|c| match &c.shape { egui::Shape::Rect(r) if r.fill == crate::theme::alpha(255, 0, 0, 64) => Some((r.rect.top(), r.rect.bottom())), _ => None }).expect("the area");
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 3)));
+        assert!(h.app.active_doc_mut().unwrap().move_lanes(&[a(4)], 2));
+        h.idle(2);
+        assert_eq!(keys(&h)[..5], [a(0), d(1), a(4), a(1), d(0)]);
+        assert_eq!(rect(&h), (border_y(&h, 0), border_y(&h, 4)), "with a row more between");
+        h.app.active_doc_mut().unwrap().comments.clear();
+        // A level line: on the lane, not on the discrete row.
+        for (li, n) in [(1, 0), (3, 1)] {
+            h.app.active_doc_mut().unwrap().comment_mode = 2;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.button(at, egui::PointerButton::Primary);
+            assert_eq!(h.doc().comments.len(), n, "row {li}");
+        }
+        let d2 = h.app.active_doc_mut().unwrap();
+        d2.comments.clear();
+        d2.comment_mode = 0;
+        // The rectangle zoom, the same.
+        for (li, on) in [(1, false), (3, true)] {
+            h.app.drags.rect_zoom = RectZoom::Armed;
+            let at = Pos2::new(700.0, y(&h, li));
+            h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+            assert_eq!(matches!(h.app.drags.rect_zoom, RectZoom::Dragging { chan: 1, .. }), on, "row {li}");
+            h.frame(vec![event::primary(at, false)]);
+            h.idle(2);
+        }
+        // One height for the selected.
+        let heights = |h: &Harness| lane_layout(h.doc()).iter().map(|r| (r.key, r.h)).collect::<Vec<_>>();
+        let was = heights(&h);
+        let doc = h.app.active_doc_mut().unwrap();
+        doc.selection = [a(0), d(1), a(1)].into();
+        doc.set_lane_heights(&doc.resize_targets(&[a(1)]), 200.0);
+        for ((k, now), (_, h0)) in heights(&h).into_iter().zip(was) {
+            assert_eq!(now, if [a(0), a(1)].contains(&k) { 200.0 } else { h0 }, "{k:?}");
+        }
+    }
+
+    /// #627, #630: the line under a row of a mixed view is grey between two discrete neighbours only, wherever they stand.
+    #[test]
+    fn the_grey_line_of_a_mixed_view_is_between_two_discrete_rows_only() {
+        let (mut h, x) = with_axis();
+        let (a, d) = (ChanKey::Analog, ChanKey::Digital);
+        let doc = h.app.active_doc_mut().unwrap();
+        // Two discrete rows below the first lane, one between an axis and a lane below them.
+        assert!(doc.move_lanes(&[d(0), d(2)], 1) && doc.move_lanes(&[d(1)], 4));
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        assert_eq!(rows[..6].iter().map(|r| r.key).collect::<Vec<_>>(), [a(0), d(0), d(2), x, d(1), a(1)]);
+        let grey: Vec<usize> = (0..rows.len() - 1)
+            .filter(|&li| {
+                let y = border_y(&h, li) - 0.5;
+                let line = h.shapes.iter().rev().find_map(|c| match &c.shape {
+                    egui::Shape::LineSegment { points, stroke } if points[0].y == points[1].y && (points[0].y - y).abs() < 0.6 && points[1].x - points[0].x > 1000.0 => Some(stroke.color.clone()),
+                    _ => None,
+                });
+                let line = line.unwrap_or_else(|| panic!("no line under row {li}"));
+                assert!([crate::theme::DISCRETE_LINE, crate::theme::LANE_BORDER].map(eframe::epaint::ColorMode::Solid).contains(&line), "row {li}");
+                line == eframe::epaint::ColorMode::Solid(crate::theme::DISCRETE_LINE)
+            })
+            .collect();
+        assert_eq!(grey, [1], "under the first of the two neighbours only");
+    }
+
+    /// #627: a discrete channel dragged with an analog one onto a diagram: the diagram takes the analog one; of discrete
+    /// ones alone it takes none.
+    #[test]
+    fn a_diagram_takes_the_analog_channels_of_a_mixed_drag() {
+        let drag = ChanDrag::of(vec![ChanKey::Digital(0), ChanKey::Analog(1), ChanKey::Axis(3)], 7);
+        assert!(drag.has_channels() && drag.keys() == [ChanKey::Analog(1)]);
+        assert_eq!(drag.row_keys(), [ChanKey::Analog(1), ChanKey::Digital(0), ChanKey::Axis(3)]);
+        let drag = ChanDrag::of(vec![ChanKey::Digital(0)], 7);
+        assert!(!drag.has_channels() && drag.keys().is_empty());
     }
 
     /// A right click on an added time axis, in the panel or in the plot, selects it and opens its menu; no visor moves.

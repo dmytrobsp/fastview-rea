@@ -189,8 +189,9 @@ fn from_colorref(v: u32) -> egui::Color32 {
 const KEY_LANE_HEIGHT: &str = "LaneHeight";
 const KEY_NAME_COLOR: &str = "NameColor";
 const KEY_NAME_FORMAT: &str = "NameFormat";
-/// A lane's place in the order the mouse gave the analog-kind lanes (`LaneOrder`, a whole number; the lanes sort by it,
-/// the ones without it after the ones that have it).
+/// A lane's place in the order the mouse gave (`LaneOrder`, a whole number; the lanes sort by it, the ones without it after
+/// the ones that have it): among the analog-kind lanes, or once a discrete channel has the key among all the rows
+/// ([`Doc::row_order`]). A version that does not read it for discrete channels shows these after the others.
 const KEY_LANE_ORDER: &str = "LaneOrder";
 
 /// Set for a formula channel made as a copy of the one before it (#591).
@@ -248,7 +249,7 @@ fn read_limits(sec: &SetNode) -> Option<Window> {
 /// The added time axes (#357), a child of `View` ([`crate::timeaxis`]): one node each, named by its place in the list,
 /// with `Name`, `Units` (as `RulerState`), `Zero` (`AxisZero::code`), `Sample` (where the visor of a visor's zero was
 /// last), `Visible`, and its place: `Before`, the discrete channel it stands before (their number: after the last one),
-/// with `Order` among the axes there, or for an axis among the analog-kind lanes `LaneOrder` as a channel has it. The node
+/// with `Order` among the axes there, or for an axis among the lanes that have places `LaneOrder` as these have it. The node
 /// is there only while there are axes; a version that does not know it leaves it as it is.
 const KEY_AXES: &str = "TimeAxes";
 
@@ -962,7 +963,7 @@ impl Doc {
                 custom_color: self.dig(k).color.map(colorref),
             };
             recset::write_channel(t.section_mut(&key), &rec);
-            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, None);
+            write_view_extras(t.section_mut(&key), None, self.dig(k).name_color, self.dig(k).name_style, self.dig(k).order);
         }
         for (j, c) in self.computed.iter().enumerate() {
             // A pasted channel is in no settings: a save puts it into the record (#574).
@@ -1168,7 +1169,15 @@ impl Doc {
         let na = d.osc.analog.len();
         for i in 0..na + d.osc.digital.len() {
             let key = d.file_key(i);
-            let Some(sec) = d.set.tree.section(&key).cloned() else { continue };
+            let Some(sec) = d.set.tree.section(&key).cloned() else {
+                // (A number from before the read counts in another order.)
+                if i < na {
+                    d.chans[i].order = None;
+                } else if d.dig(i - na).order.is_some() {
+                    d.dig_mut(i - na).order = None;
+                }
+                continue;
+            };
             if i < na {
                 let a = &d.osc.analog[i];
                 let cur = ChannelRec {
@@ -1205,7 +1214,8 @@ impl Doc {
                 };
                 let r = recset::read_channel(&sec, &cur);
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
-                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color: read_view_extras(&sec).1, name_style: read_view_extras(&sec).2, ..d.dig(k) };
+                let (_, name_color, name_style, order) = read_view_extras(&sec);
+                *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color, name_style, order, ..d.dig(k) };
                 if !r.alias.is_empty() {
                     d.osc.digital[k].id = r.alias;
                     d.mark_alias(ChanKey::Digital(k), true);
@@ -2322,6 +2332,8 @@ mod complex_tests;
 mod new_record_tests;
 #[cfg(test)]
 mod ohms_tests;
+#[cfg(test)]
+mod order_tests;
 #[cfg(test)]
 mod own_set_tests;
 #[cfg(test)]

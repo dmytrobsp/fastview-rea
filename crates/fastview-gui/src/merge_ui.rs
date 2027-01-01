@@ -839,7 +839,11 @@ impl Doc {
         d.computed.retain(|c| c.formula != PENDING);
         d.pending.clear();
         if let Some(drawn) = drawn {
-            let now = |k: ChanKey| if let ChanKey::Analog(i) = k { Some(ChanKey::Analog(if i >= at_a { i + ka } else { i })) } else { follow(k) };
+            let now = |k: ChanKey| match k {
+                ChanKey::Analog(i) => Some(ChanKey::Analog(if i >= at_a { i + ka } else { i })),
+                ChanKey::Digital(i) => Some(ChanKey::Digital(if i >= at_d { i + kd } else { i })),
+                k => follow(k),
+            };
             d.keep_lane_order(&drawn.into_iter().filter_map(now).collect::<Vec<_>>());
         }
         d.recolor();

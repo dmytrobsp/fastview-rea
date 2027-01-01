@@ -3164,6 +3164,51 @@ mod dump {
         }
     }
 
+    /// #627: the pages have the rows of a mixed view in its order, each whole on one page: the page breaks fall between a
+    /// lane and a discrete row either way round.
+    #[test]
+    fn a_mixed_view_is_printed_in_its_order() {
+        use crate::app::ChanKey::{Analog, Digital};
+        let mut app = drawn(96, 1.0, Vec2::new(1200.0, 900.0));
+        let d = app.active_doc_mut().unwrap();
+        while d.osc.digital.len() < 3 {
+            let mut c = d.osc.digital[0].clone();
+            c.id = format!("D{}", d.osc.digital.len() + 1);
+            d.osc.digital.push(c);
+            d.digital_visible.push(true);
+        }
+        assert!(d.move_lanes(&[Digital(2), Digital(0)], 1) && d.move_lanes(&[Analog(1)], 9) && d.move_lanes(&[Digital(1)], 5));
+        let names: Vec<String> = lanes::lane_layout(d).iter().map(|r| crate::chandlg::row_name(d, r.key)).collect();
+        let kinds: Vec<bool> = lanes::lane_layout(d).iter().map(|r| matches!(r.key, Digital(_))).collect();
+        assert_eq!(kinds, [false, true, true, false, false, true, false, false, false]);
+        let ctx = egui::Context::default();
+        ctx.set_fonts(crate::app_fonts());
+        let base = app.print_job(0, Device::sheet(&PageSetup::default(), 96.0), PageSetup::default()).plan;
+        let rows = lanes::lane_layout_with(&app.docs[0], base.lane_factors);
+        let band = lanes::band_h(&app.docs[0]);
+        // Pages that end below each row but the last.
+        for last in 0..rows.len() - 1 {
+            let page_h = rows[..=last].iter().map(|r| r.h).sum::<f32>() + band + 1.0;
+            if rows.iter().any(|r| r.h > page_h - band - 1.0) {
+                continue;
+            }
+            let heights: Vec<f32> = rows.iter().map(|r| r.h).collect();
+            let plan = OscPlan { page_h, pages: osc_page_count(&heights, band, page_h), ..base };
+            assert!(plan.pages > 1);
+            let mut printed: Vec<(usize, f32, String)> = Vec::new();
+            for slice in 0..plan.pages {
+                let out = ctx.run(egui::RawInput::default(), |ctx| app.paint_osc_slice(ctx, 0, &plan, slice, 0.0));
+                printed.extend(out.shapes.iter().filter_map(|s| match &s.shape {
+                    egui::Shape::Text(t) if names.iter().any(|n| n == t.galley.text()) && (0.0..page_h).contains(&t.pos.y) => Some((slice, t.pos.y, t.galley.text().to_string())),
+                    _ => None,
+                }));
+            }
+            printed.sort_by(|a, b| (a.0, a.1).partial_cmp(&(b.0, b.1)).unwrap());
+            assert_eq!(printed.iter().map(|p| p.2.clone()).collect::<Vec<_>>(), names, "a page ends below row {last}");
+            assert_eq!(printed.iter().filter(|p| p.0 == 0).count(), last + 1, "a page ends below row {last}");
+        }
+    }
+
     /// #509: with the difference band shown, a printed horizontal visor ends at the band's top, as on screen: the line
     /// of a value that would fall into the band is left out and its label stands on the band's top. Without the band
     /// that edge is where the vertical visors end too.

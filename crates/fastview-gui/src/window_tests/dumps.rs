@@ -532,6 +532,30 @@ fn window_dump() {
             _ => {}
         }
     }
+    // `rows`: the oscillogram alone with analog lanes, a formula one, an added time axis and three discrete rows, to drag
+    // them by their names (`FV_WINDOW_DRAG`).
+    if std::env::var("FV_WINDOW_STATE").is_ok_and(|s| s == "rows") {
+        let _ = app.append_computed(&[("Uab".into(), "Ua-Ub".into())]);
+        if let Some(d) = app.active_doc_mut() {
+            while d.osc.digital.len() < 3 {
+                let n = d.osc.digital.len();
+                let mut c = d.osc.digital[0].clone();
+                c.samples.rotate_right(n * 23);
+                c.id = format!("Дискретний {}", n + 1);
+                d.osc.digital.push(c);
+                d.digital_visible.push(true);
+            }
+            (2..d.chans.len()).filter(|&i| i != 3).for_each(|i| d.chans[i].visible = false);
+            d.selection = [app::ChanKey::Digital(0)].into();
+            d.add_axis(&i18n::tr("axis-default-name"), app::TimeUnit::Milli, crate::timeaxis::AxisZero::Start, true);
+            d.selection.clear();
+        }
+        for p in [app::Pane::Circle, app::Pane::Differential, app::Pane::Vector, app::Pane::Frequency] {
+            if app.pane_checked(p) {
+                app.dispatch(C::TogglePane(p));
+            }
+        }
+    }
     // `readme`: the picture of README.md (docs/screenshot.png), made with `FV_WINDOW_STATE=readme FV_WINDOW_LANG=en
     // FV_WINDOW_CLICK=1100,6` and packed with `magick a.png -strip b.png`: the demo record with two visors and an added time
     // axis from its trigger; docked beside it the vector diagram and the circle one, with the impedance of the faulted
@@ -571,6 +595,16 @@ fn window_dump() {
     let button = if std::env::var("FV_WINDOW_BUTTON").is_ok_and(|b| b == "right") { egui::PointerButton::Secondary } else { egui::PointerButton::Primary };
     let ev = |pressed| event::button(at, button, pressed);
     let mut passes = vec![vec![], vec![], vec![egui::Event::PointerMoved(at), ev(true)], vec![ev(false)], vec![egui::Event::PointerMoved(hover)], vec![], vec![], vec![]];
+    // `FV_WINDOW_DRAG=x,y`: the button pressed at `FV_WINDOW_CLICK` is held and the pointer moved there; with
+    // `FV_WINDOW_DROP=1` it is let go there.
+    if let Some(to) = pos("FV_WINDOW_DRAG") {
+        passes.truncate(3);
+        passes.extend((1..=10).map(|k| vec![egui::Event::PointerMoved(at + (to - at) * (k as f32 / 10.0))]));
+        passes.extend([vec![], vec![]]);
+        if std::env::var_os("FV_WINDOW_DROP").is_some() {
+            passes.extend([vec![event::button(to, button, false)], vec![], vec![]]);
+        }
+    }
     let key = |key| vec![event::key(key)];
     if kt_state == "keytips" || kt_state == "keytipsmenu" {
         passes.push(key(egui::Key::F10));
