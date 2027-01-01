@@ -369,7 +369,7 @@ fn save_kind(p: &std::path::Path) -> Option<&'static str> {
 }
 
 /// The box of a save to `path` that failed with `e`: "<reason> - <file>", then the further lines of `e`.
-fn failed_save_text(e: &str, path: &std::path::Path) -> String {
+pub(crate) fn failed_save_text(e: &str, path: &std::path::Path) -> String {
     let (reason, rest) = e.find('\n').map_or((e, ""), |i| e.split_at(i));
     format!("{reason} - {}{rest}", path.display())
 }
@@ -384,7 +384,7 @@ fn new_stem(dir: Option<&std::path::Path>, stem: &str) -> String {
         _ => stem,
     };
     let base = base.strip_suffix(END).unwrap_or(base);
-    let taken = |s: &str| ["cfg", "cff", "dat", "hdr", "inf", "set"].iter().any(|e| dir.unwrap_or(std::path::Path::new("")).join(format!("{s}.{e}")).exists());
+    let taken = |s: &str| ["cfg", "cff", "dat", "hdr", "inf", "set", "cfg.set", "cff.set"].iter().any(|e| dir.unwrap_or(std::path::Path::new("")).join(format!("{s}.{e}")).exists());
     let mut name = format!("{base}{END}");
     let mut n = 2;
     while taken(&name) {
@@ -399,6 +399,13 @@ fn same_grid(a: &Option<std::sync::Arc<OwnGrid>>, b: &Option<std::sync::Arc<OwnG
         (Some(a), Some(b)) => std::sync::Arc::ptr_eq(a, b),
         _ => a.is_none() && b.is_none(),
     }
+}
+
+/// The file of the settings `t` of the record file `record`, and its bytes, which say whose they are (#650).
+fn set_file(record: &std::path::Path, t: &SetTree) -> (std::path::PathBuf, Vec<u8>) {
+    let mut t = t.clone();
+    recset::note_record(&mut t, record);
+    (recset::SetFiles::of(record).to_write(), t.to_file_bytes())
 }
 
 /// Whether nothing of the record `p` is on the disk any more: neither file of a `.cfg` one.
@@ -1495,7 +1502,8 @@ impl Doc {
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.init_set_keys();
-        self.set.tree.load_path(&recset::set_path(&own));
+        let set = recset::SetFiles::of(&own).to_read();
+        self.set.tree.load_path(&set);
         let pass = self.settings_read(false);
         self.hdr_saved = self.hdr_file_bytes();
         // The one build, with the `.set`'s flags, modes, ratios and rate in place, counted (#32, #289).
@@ -1507,7 +1515,7 @@ impl Doc {
         let mut alerts: Vec<String> = self.batch_error.take().into_iter().collect();
         alerts.extend(self.settings_formulas(pass, prog));
         if std::mem::take(&mut self.set.cut) {
-            alerts.push(crate::i18n::tr_args("error-read-file", &[("path", recset::set_path(&own).display().to_string().into())]));
+            alerts.push(crate::i18n::tr_args("error-read-file", &[("path", set.display().to_string().into())]));
         }
         self.set.modified = false;
         if !self.osc.analog.is_empty() {
@@ -1696,22 +1704,7 @@ impl App {
         let d = &self.docs[di];
         let mut t = d.set.tree.clone();
         d.store_settings(&mut t, false);
-        let mut rec = d.osc.clone();
-        // The names as the file had them, byte for byte: the page shown may have no letter for one (#667).
-        let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
-        for (i, name) in names.enumerate() {
-            let bytes = d.name_raw.get(i).filter(|r| r.alias || r.seen == *name).map_or_else(|| comtrade::encode_text(name, d.codepage), |r| r.bytes.clone());
-            *name = comtrade::decode_bytes(&bytes, d.read_enc);
-        }
-        // The copies are in the settings.
-        let copies = d.copies();
-        for &k in copies.iter().rev() {
-            match k {
-                ChanKey::Analog(i) => drop(rec.analog.remove(i)),
-                ChanKey::Digital(i) => drop(rec.digital.remove(i)),
-                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
-            }
-        }
+        let rec = d.record_as_in_file();
         let comment = d.hdr.clone().filter(|_| !target.with_extension("hdr").exists());
         self.write_record(di, target, &t, Some((&rec, d.read_enc)), comment, false)?;
         let d = &mut self.docs[di];
@@ -1737,15 +1730,10 @@ impl App {
                 _ => {}
             }
         }
-        files.push((recset::set_path(target), t.to_file_bytes()));
+        files.push(set_file(target, t));
         if let Some((rec, names)) = record {
             if kind == ".cff" {
-                let mut sections = d.cff_sections();
-                if let Some(t) = comment {
-                    sections.hdr = Some(t.trim_start_matches('\u{FEFF}').to_string());
-                }
-                sections.hdr.get_or_insert_default();
-                files.push((target.to_path_buf(), comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)?));
+                files.push((target.to_path_buf(), d.cff_file(rec, comment, names)?));
             } else {
                 let (cfg, dat) = comtrade::write(rec, names);
                 files.extend([(target.with_extension("dat"), dat), (target.to_path_buf(), cfg)]);
@@ -1774,7 +1762,7 @@ impl App {
         } else {
             d.own_settings()
         };
-        crate::recfiles::write_all(&[(recset::set_path(&file), t.to_file_bytes())]).map_err(|e| e.to_string())?;
+        crate::recfiles::write_all(&[set_file(&file, &t)]).map_err(|e| e.to_string())?;
         if whole {
             let d = &mut self.docs[di];
             d.set.tree = t;
@@ -1826,7 +1814,7 @@ impl App {
     fn report_settings_save(&mut self, ai: usize) -> bool {
         // The views' refresh follows the save (#232).
         self.docs[ai].drop_bar_position();
-        let set = self.save_path_of(ai).map(|p| recset::set_path(&p)).unwrap_or_default();
+        let set = self.save_path_of(ai).map(|p| recset::SetFiles::of(&p).to_write()).unwrap_or_default();
         let done = self.save_settings(ai);
         self.reported(done, &set)
     }
@@ -2270,6 +2258,35 @@ pub struct SettingsSnapshot {
 }
 
 impl Doc {
+    /// The bytes of a `.cff` of `rec` with the sections that came with the document's record and its `comment`.
+    fn cff_file(&self, rec: &fvb_core::Oscillogram, comment: Option<String>, names: Encoding) -> Result<Vec<u8>, String> {
+        let mut sections = self.cff_sections();
+        if let Some(t) = comment {
+            sections.hdr = Some(crate::recdlg::section_of_comment(t.trim_start_matches('\u{FEFF}')));
+        }
+        sections.hdr.get_or_insert_default();
+        comtrade::write_cff(rec, &sections, names).map_err(cff_refusal)
+    }
+
+    /// The record as its file has it: the channels under their names there, without the copies, which are in the settings. The
+    /// names are their bytes read in [`Doc::read_enc`], to be written in it: the page shown may have no letter for one (#667).
+    fn record_as_in_file(&self) -> fvb_core::Oscillogram {
+        let mut rec = self.osc.clone();
+        let names = [&mut rec.station, &mut rec.device].into_iter().chain(rec.analog.iter_mut().map(|c| &mut c.id)).chain(rec.digital.iter_mut().map(|c| &mut c.id));
+        for (i, name) in names.enumerate() {
+            let bytes = self.name_raw.get(i).filter(|r| r.alias || r.seen == *name).map_or_else(|| comtrade::encode_text(name, self.codepage), |r| r.bytes.clone());
+            *name = comtrade::decode_bytes(&bytes, self.read_enc);
+        }
+        for &k in self.copies().iter().rev() {
+            match k {
+                ChanKey::Analog(i) => drop(rec.analog.remove(i)),
+                ChanKey::Digital(i) => drop(rec.digital.remove(i)),
+                ChanKey::Computed(_) | ChanKey::Axis(_) => {}
+            }
+        }
+        rec
+    }
+
     /// The formula channels' numbers ([`crate::app::Computed::seq`]).
     fn formula_seqs(&self) -> std::collections::BTreeSet<u64> {
         self.computed.iter().filter(|c| is_formula(c)).map(|c| c.seq).collect()
@@ -2402,8 +2419,8 @@ impl Doc {
                 out.push(hdr);
             }
         }
-        let set = recset::set_path(target);
-        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::set_path(p), &set));
+        let set = recset::SetFiles::of(target).to_write();
+        let own = [&self.path, &self.rec_path].into_iter().flatten().any(|p| crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set));
         if set.exists() && (!own || self.is_new_record()) {
             out.push(set);
         }
@@ -2445,10 +2462,11 @@ impl Doc {
     }
 
     /// The document's own `.set`, when a save to `target`, a file that is there, would put another record's settings in its
-    /// place: the document's file is another one of that name, of the other type, and is left with them.
+    /// place: the document's file is another one of that name, of the other type, which is gone from the disk (one that is
+    /// there keeps them, [`recset::SetFiles`]).
     fn originals_set(&self, target: &std::path::Path) -> Option<std::path::PathBuf> {
-        let set = recset::set_path(target);
-        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && crate::app::same_file(&recset::set_path(p), &set);
+        let set = recset::SetFiles::of(target).to_write();
+        let beside = |p: &std::path::PathBuf| !crate::app::same_file(p, target) && crate::app::same_file(&recset::SetFiles::of(p).to_read(), &set);
         (set.exists() && self.is_new_record() && self.rec_path.as_ref().is_some_and(beside)).then_some(set)
     }
 
@@ -2538,6 +2556,7 @@ pub(crate) fn follow_names(kind: &CommentKind, names: &mut [Option<String>; 2], 
     }
 }
 
+mod archive;
 mod complex;
 mod copies;
 mod delete;
@@ -2554,6 +2573,8 @@ pub(crate) use delete::{formula_refs, found, RecordComment};
 pub use delete::{DeleteBox, DeleteStep};
 pub use own_set::{GoneChannel, OwnGrid, RecDiff};
 
+#[cfg(test)]
+mod archive_tests;
 #[cfg(test)]
 mod as_shown;
 #[cfg(test)]
@@ -2590,6 +2611,8 @@ mod order_tests;
 mod own_set_tests;
 #[cfg(test)]
 mod pasted_tests;
+#[cfg(test)]
+mod same_name_tests;
 #[cfg(test)]
 mod times_1991_tests;
 #[cfg(test)]

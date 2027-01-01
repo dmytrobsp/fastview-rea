@@ -128,6 +128,17 @@ pub(crate) fn comment_file(record: &std::path::Path) -> Option<Vec<u8>> {
     ["hdr", "HDR", "Hdr"].iter().find_map(|e| std::fs::read(record.with_extension(e)).ok())
 }
 
+/// The text of the HDR section of a `.cff` with the comment `t`: CR LF lines, and a line end after them, which is the
+/// section's own and no part of the comment (#685).
+pub(crate) fn section_of_comment(t: &str) -> String {
+    if t.is_empty() { String::new() } else { t.replace("\r\n", "\n").replace('\n', "\r\n") + "\r\n" }
+}
+
+/// The comment in the HDR section `t` of a `.cff` ([`section_of_comment`]).
+pub(crate) fn comment_of_section(t: &str) -> &str {
+    t.strip_suffix('\n').map_or(t, |t| t.trim_end_matches('\r'))
+}
+
 /// `record` is a `.cff` with a `.cfg` of the same name beside it.
 fn cff_beside_cfg(record: &std::path::Path) -> bool {
     record.extension().is_some_and(|e| e.eq_ignore_ascii_case("cff")) && ["cfg", "CFG", "Cfg"].iter().any(|e| record.with_extension(e).is_file())
@@ -385,7 +396,7 @@ impl Doc {
             self.show_names_in(cp);
         }
         let raw: Option<Vec<u8>> = match &self.cff.hdr {
-            Some(t) => Some(comtrade::encode_text(t, enc)),
+            Some(t) => Some(comtrade::encode_text(comment_of_section(t), enc)),
             // A `.hdr` beside a `.cfg` of the same name is that record's, not a `.cff`'s (#541).
             None => self.path.as_deref().filter(|p| !cff_beside_cfg(p)).and_then(comment_file),
         };
@@ -631,7 +642,7 @@ impl Doc {
         let mut s = self.cff.clone();
         if self.hdr.is_some() {
             // Without a `.hdr`'s BOM: it is not part of the section's text.
-            s.hdr = Some(self.hdr_text());
+            s.hdr = Some(section_of_comment(&self.hdr_text()));
         }
         s
     }
