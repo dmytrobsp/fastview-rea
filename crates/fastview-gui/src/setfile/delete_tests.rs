@@ -39,11 +39,14 @@ pub(super) fn record(dir: &Path, stem: &str) -> PathBuf {
 pub(super) fn open(app: &mut App, path: &Path) {
     let n = app.docs.len() + 1;
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.docs.len() == n {
             app.track_settings();
             return;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

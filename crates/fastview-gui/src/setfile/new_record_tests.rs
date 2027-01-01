@@ -66,7 +66,7 @@ pub(super) fn again(path: &Path) -> App {
 /// Runs the system dialogs' answers until `done`, however long the threads that bring them take.
 pub(super) fn answered(app: &mut App, what: &str, done: impl Fn(&App) -> bool) {
     let ctx = egui::Context::default();
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(&ctx);
         if done(app) {
             return;

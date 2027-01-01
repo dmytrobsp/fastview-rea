@@ -2031,7 +2031,7 @@ mod tests {
         std::fs::write(dir.join("bad.dat"), "").unwrap();
         let mut app = App::new();
         app.load_comtrade_path(&path);
-        for _ in 0..200 {
+        for _ in crate::testkit::patience() {
             app.poll_loading();
             if app.loading.is_empty() {
                 break;

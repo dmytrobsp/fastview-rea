@@ -117,7 +117,7 @@ fn archived(app: &mut App, to: &Path) -> Vec<u8> {
     answer.send(Some((to.to_path_buf(), None))).unwrap();
     app.dispatch(Command::Archive);
     let ctx = egui::Context::default();
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(&ctx);
         if !app.sysdlg_busy() {
             return std::fs::read(to).unwrap();

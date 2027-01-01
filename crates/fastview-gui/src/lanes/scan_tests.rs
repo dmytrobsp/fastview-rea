@@ -247,7 +247,7 @@ fn rows(v: &[(&str, &str)]) -> Vec<(String, String)> {
 /// Opens a record on the loader's thread and waits for it.
 fn open(app: &mut App, path: &std::path::Path) {
     app.load_comtrade_path(path);
-    for _ in 0..5000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if app.loading.is_empty() {
             break;

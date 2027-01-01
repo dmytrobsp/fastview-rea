@@ -199,10 +199,13 @@ fn lanes(d: &Doc) -> Vec<ChanKey> {
 pub(super) fn open(path: &Path) -> App {
     let mut app = App::new();
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if !app.docs.is_empty() {
             return app;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

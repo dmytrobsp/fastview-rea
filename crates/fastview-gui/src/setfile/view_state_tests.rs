@@ -17,11 +17,14 @@ fn open(path: &Path) -> App {
     let mut app = App::new();
     app.persist = false;
     app.load_comtrade_path(path);
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_loading();
         if !app.docs.is_empty() {
             app.track_settings();
             return app;
+        }
+        if app.loading.is_empty() {
+            break;
         }
         std::thread::sleep(std::time::Duration::from_millis(2));
     }

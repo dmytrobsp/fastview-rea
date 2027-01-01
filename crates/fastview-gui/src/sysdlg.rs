@@ -357,7 +357,7 @@ mod tests {
     use crate::testkit::demo_app;
 
     fn poll_until(app: &mut App, ctx: &egui::Context, what: &str, done: impl Fn(&App) -> bool) {
-        for _ in 0..400 {
+        for _ in crate::testkit::patience() {
             app.poll_sysdlg(ctx);
             app.poll_loading();
             if done(app) {

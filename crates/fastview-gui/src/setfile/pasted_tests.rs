@@ -25,7 +25,7 @@ fn pasted_at(dir: &Path, rate: u32, earlier: f64) -> App {
 }
 
 fn settle(app: &mut App, ctx: &egui::Context) {
-    for _ in 0..2000 {
+    for _ in crate::testkit::patience() {
         app.poll_sysdlg(ctx);
         if !app.sysdlg_busy() {
             return;
