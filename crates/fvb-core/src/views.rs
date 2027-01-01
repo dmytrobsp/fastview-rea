@@ -493,6 +493,12 @@ mod tests {
             assert!(sp[periods] > 0.0, "the DFT of {level} leaves noise, not an exact 0 (else the case proves nothing)");
             assert_eq!(labels(&flat), vec!["—"; k_max + 1], "{level}");
         }
+        // How small a fundamental still is one: 1e-8 of the third harmonic beside it, not 1e-10.
+        for (part, there) in [(1e-8, true), (1e-10, false)] {
+            let at = |h: f64, j: usize| (std::f64::consts::TAU * h * j as f64 / n as f64).sin();
+            let l = labels(&(0..200).map(|j| 100.0 * (part * at(1.0, j) + at(1.5, j))).collect::<Vec<_>>());
+            assert_eq!((l[periods] == "100", l.iter().any(|t| t == "—")), (there, !there), "{part}: {l:?}");
+        }
         // Real signals: a ripple of 1e-5 of a large level, and a plain sine.
         let ripple: Vec<f64> = (0..200).map(|j| 220.5 + 2.205e-3 * (std::f64::consts::TAU * j as f64 / n as f64).sin()).collect();
         let l = labels(&ripple);

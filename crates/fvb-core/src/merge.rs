@@ -1043,8 +1043,10 @@ fn emptied(a: &AnalogChannel) -> AnalogChannel {
 
 /// The own rate the channels of a record get by a merge that leaves its samples: the one they have from a merge before,
 /// else the record's, so that a rate typed in «Параметри файлу» later does not change what they read (#71). 0 where a
-/// channel with it would read other values than now: with several rate sections, or with no whole number of samples in a
-/// period, which the record's own channels round down ([`Oscillogram::samples_per_cycle`]).
+/// channel with it would read other values than now: with several rate sections, or where a period has no whole number of
+/// samples, which the record's own channels round down ([`Oscillogram::samples_per_cycle`]) and an own rate to the nearest.
+/// The rate of a record as loaded is a multiple of the network frequency ([`crate::comtrade::int_rate`]: 1000 Hz at 60 Hz
+/// is 1020), so there the two agree and it is kept; one typed in «Параметри файлу» need not be.
 fn kept_own_rate(base: &Oscillogram) -> f64 {
     let own = base.analog.iter().map(|c| c.own_rate).chain(base.digital.iter().map(|c| c.own_rate)).fold(0.0, f64::max);
     let rec = base.int_rate_hz();
