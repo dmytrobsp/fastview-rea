@@ -358,23 +358,29 @@ impl Doc {
 
     /// The values of the computed channel `j` as they go into the file, and the limit in ohms of an impedance that has larger
     /// ones ([`comtrade::ohm_curve`]). `complex`: it has a complex value of its own.
+    ///
+    /// Where it has no value, as samples are missing, neither has the file. One that cannot mark it has what the formula gives
+    /// over the samples of that file, where a missing one is the value before it.
     pub(super) fn kept_curve(&self, j: usize, complex: bool) -> (Vec<f64>, Option<OhmLimit>) {
         let c = &self.computed[j];
         if !is_ohm(&c.unit) {
-            return (c.raw.clone(), None);
+            return (if self.osc.file_type().rev >= 1999 { c.known_raw() } else { c.raw.clone() }, None);
         }
         let k = fvb_core::units::normalize(c.unit.trim()).mult;
-        comtrade::ohm_curve(&self.osc, &c.raw, c.raw_phasors.as_deref().filter(|_| complex), k, self.computed_period(j), None)
+        comtrade::ohm_curve(&self.osc, &c.known_raw(), c.known_phasors().as_deref().filter(|_| complex), k, self.computed_period(j), None)
     }
 
     /// [`Doc::kept_curve`] of its complex value, for the two parts.
     pub(super) fn kept_parts(&self, j: usize) -> (Vec<Complex64>, Option<OhmLimit>) {
         let c = &self.computed[j];
-        let z = c.raw_phasors.as_deref().unwrap_or_default();
-        if !is_ohm(&c.unit) {
-            return (z.to_vec(), None);
+        if !is_ohm(&c.unit) && self.osc.file_type().rev < 1999 {
+            return (c.raw_phasors.clone().unwrap_or_default(), None);
         }
-        comtrade::ohm_parts(&self.osc, z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
+        let z = c.known_phasors().unwrap_or_default();
+        if !is_ohm(&c.unit) {
+            return (z, None);
+        }
+        comtrade::ohm_parts(&self.osc, &z, fvb_core::units::normalize(c.unit.trim()).mult, self.computed_period(j))
     }
 
     /// The complex value of the record's channel `i`, for the parts it gets when its formula is gone.

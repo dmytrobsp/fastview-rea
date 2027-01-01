@@ -91,14 +91,13 @@ builds wrote 1999 `BINARY32` records so).
 
 ### Missing data (from 1999)
 
-A missing analog sample holds the channel's previous value, and a missing first sample the value of 0, `b`. Holding the
-value keeps the plot, the cursors and every signal function (RMS, phasors, harmonics, the formula language) working
-with ordinary numbers; a held run reads as a constant. Each channel also keeps which samples were missing, and a
-save writes the revision's marker back for them, so a record saved and read again has the same missing samples
-(an ASCII one as `99999`, the marker the 1999 and 2013 revisions give ASCII data; an empty field reads as missing
-too). A merge («Об’єднати») keeps these marks. The time a merged record has before or after a channel's own record
-is no missing data: the channel is 0 there, in the file too, as a held value would read as a steady signal. A
-formula channel has no marks (its values are computed from the held ones). The markers are:
+Each channel keeps which of its samples are missing, and a save writes the revision's marker back for them, so a record
+saved and read again has the same missing samples (an ASCII one as `99999`, the marker the 1999 and 2013 revisions give
+ASCII data; an empty field reads as missing too). In memory a missing sample holds the channel's previous value, and a
+missing first sample the value of 0, `b`, so that every sum goes on over ordinary numbers; what is shown says that there
+is none ([below](#what-is-shown-of-missing-data)). A merge («Об’єднати») keeps the marks, and a copied channel takes them
+along. The time a merged record has before or after a channel's own record is no missing data: the channel is 0 there, in
+the file too. The markers are:
 
 | Type | Missing sample |
 |---|---|
@@ -110,6 +109,28 @@ formula channel has no marks (its values are computed from the held ones). The m
 | ASCII time stamp | an empty field; the same |
 
 Revision 1991 has no markers: there −32768 is an ordinary value.
+
+### What is shown of missing data
+
+Up to 0.11 a missing sample was shown, and counted with, as the value it holds: a long stretch without data looked like a
+steady signal. Now there is no value ([#587](https://github.com/dmytrobsp/fastview-rea/issues/587)):
+
+- **The curve** has a gap over missing samples, on paper too; one sample alone between two gaps is a dot at any scale. Min,
+  Max, the lane's range and the range that the limits' window begins with are those of the samples there are.
+- **What is worked out over a window** (RMS, a harmonic, the mean, a phasor) has no value while the window holds a missing
+  sample, one is enough: a period, several in the frequency diagram, three for `Fault:`; under the frequency correction the
+  samples that count in the integral, up to two more than a whole period has. Before the first whole window it is 0, as in
+  any channel.
+- **A formula** has no value where one of its channels has none, each part by what it reads: `Ua+Ub` at the missing sample,
+  `Mod: (Ua)` for a period. Its channel has a gap there, and so has what is worked out from that channel.
+- «—» stands for no value in the lane headers and in the diagrams' tables. The vector diagram has no arrow (none at all when
+  the channel that angles are read from has no value: they are not known), a path is broken, the frequency diagram has no
+  bars. In a CSV the field is empty.
+- **«Видалити постійну складову»** takes off the mean of the whole periods in which no sample is missing; where there is none, of
+  the samples there are.
+- **The frequency channel** of the correction may lack samples too. The network frequency counts there, as where the channel
+  reads 0: the values are those of whole nominal periods, and none of them is lost for it.
+- **The merge bar** does not synchronise by a place where either channel lacks samples, and says so.
 
 ### The time axis
 
@@ -203,7 +224,9 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Computed channels follow the analog ones, with a ratio 1 / 1 and their unit without its prefix. Their scale uses 90 % of
   the range of the data-file type (±99998 for ASCII, ±32767, ±(2³¹ − 1); `a` = 1 for FLOAT32), so that the larger values
   of a later merge at a higher rate fit too, with zero on a whole step; a constant channel has `a` = 1 and `b` = its
-  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit).
+  value. What is no number is a missing sample, at 1991 a 0 (of an impedance its limit). So is what would be worked out from a
+  missing sample; at 1991, where that one is the value before it, it is what the formula gives over that (of an impedance the
+  limit).
 - An impedance (a computed channel in ohms) goes into a BINARY or an ASCII file up to a limit, for over a dead line it runs
   up to hundreds of thousands of ohms, and a step for these is larger than a fault. The limit is 3 times the largest level
   that lasts (three periods within 20 %) or 300 times the smallest one (a period), whichever is more, with two digits; less
@@ -214,7 +237,7 @@ standard, the data format and the kind of file chosen in its window ([below](#an
 - Pasted channels go in as «Об’єднати» puts them; an impedance among them on a scale too coarse for the file as above.
 - A vector channel, one with a magnitude and an angle of its own (an impedance, a power), has no angle in a COMTRADE
   file: its formula goes into the `.set`, or the record gets its two parts as channels (R and X, P and Q, Re and Im), as
-  the user chooses.
+  the user chooses. Files of 0.11.0 have a curve worked out over the values held, and keep its angle there.
 - The `.hdr` (the HDR section) has the comment the user typed, else the record's, after a paste the summary of the two.
   A new record says its comment itself, an empty one too ([below](#a-records-comment-is-its-own)).
 

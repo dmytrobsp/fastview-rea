@@ -659,6 +659,16 @@ impl Computed {
         (self.gaps.values, self.gaps.phasors) = (new.gaps, new.phasor_gaps);
     }
 
+    /// The values as a file has them: no number where there is none.
+    pub fn known_raw(&self) -> Vec<f64> {
+        self.gaps.values.blank(&self.raw)
+    }
+
+    /// [`Computed::known_raw`] of the complex series.
+    pub fn known_phasors(&self) -> Option<Vec<Complex64>> {
+        self.raw_phasors.as_deref().map(|z| self.gaps.phasors.blanked(z, Complex64::new(f64::NAN, f64::NAN)))
+    }
+
     /// Where the displayed series ([`Computed::shown_series`]) has no value.
     pub fn shown_gaps(&self) -> &Gaps {
         if self.mode == ValueMode::Instant { &self.gaps.values } else { &self.gaps.window }

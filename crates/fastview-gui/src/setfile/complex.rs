@@ -323,7 +323,7 @@ impl Doc {
 /// that fit them.
 pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
     for g in groups_of(t) {
-        for as_0_11 in readings(&g) {
+        for as_0_11 in readings(&g, lacks_samples(osc)) {
             if !waits(&g, osc, keys) {
                 break;
             }
@@ -355,12 +355,18 @@ fn may_fit(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool) -> bo
     })
 }
 
+fn lacks_samples(osc: &Oscillogram) -> bool {
+    osc.analog.iter().any(|c| c.missing.contains(&true))
+}
+
 /// How the curves of group `g` may have been worked out, as 0.11.0 did ([`Oscillogram::as_0_11`]) or as now: first as the release
 /// that wrote the group did it. The other way too: 0.11.0 notes its own distances ([`ROUNDED`]) in a group of this release
-/// when it saves the record anew. Once where the two are the same.
-fn readings(g: &SetNode) -> Vec<bool> {
-    let counts = |n: &SetNode| n.get_int("ShowFlags", 0) as u32 & (flag::ADC | flag::REMOVE_DC) == flag::ADC | flag::REMOVE_DC;
-    if g.child("Correction").is_none() && !numbered(g, "Channel").any(counts) {
+/// when it saves the record anew. Once where the two are the same: without a correction, and where no DC part is taken off
+/// ADC counts, nor off a channel of a record that lacks samples (`gaps`), whose mean they are out of now.
+fn readings(g: &SetNode, gaps: bool) -> Vec<bool> {
+    let flags = |n: &SetNode| n.get_int("ShowFlags", 0) as u32;
+    let counts = |n: &SetNode| flags(n) & flag::REMOVE_DC != 0 && (gaps || flags(n) & flag::ADC != 0);
+    if g.child("Correction").is_none() && !numbered(g, "Channel").any(counts) && !(gaps && numbered(g, "Formula").any(counts)) {
         return vec![false];
     }
     let older = g.get_str(RELEASE, "") != VALUES;
@@ -406,7 +412,7 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
         let merged = g.get_bool(MERGED, false);
         // Those that fit, then, when a channel is left, those that are near.
         let mut worked: Vec<Worked> = Vec::new();
-        for as_0_11 in readings(&g) {
+        for as_0_11 in readings(&g, lacks_samples(osc)) {
             if !waits(&g, osc, keys) {
                 break;
             }
@@ -717,8 +723,13 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begi
             let k = units::normalize(new.unit.trim()).mult;
             // Beyond the limit the channel has no value.
             let limit = n.attrs.get(LIMIT).and_then(|l| l.parse().ok()).filter(|l| *l > 0.0).unwrap_or(f64::INFINITY);
-            let within = |z: Complex64| if z.norm() > limit { Complex64::new(f64::NAN, f64::NAN) } else { z };
-            let complex = new.phasors.as_ref()?.iter().map(|z| within(z * k)).collect();
+            let none = Complex64::new(f64::NAN, f64::NAN);
+            let within = |z: Complex64| if z.norm() > limit { none } else { z };
+            let mut complex: Vec<Complex64> = new.phasors.as_ref()?.iter().map(|z| within(z * k)).collect();
+            // Nor where it would be worked out from missing samples; 0.11.0 gave the curve a value there, and the angle with it.
+            if g.get_str(RELEASE, "") == VALUES {
+                complex = new.phasor_gaps.blanked(&complex, none);
+            }
             let rounded = n.attrs.get(ROUNDED).and_then(|d| Distance::read(d)).filter(|d| d.near <= APART);
             out.push(Worked { at, rounded, limit, values: new.samples.iter().map(|v| (v * k).clamp(-limit, limit)).collect(), complex });
         }
