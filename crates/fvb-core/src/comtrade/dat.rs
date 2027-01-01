@@ -64,7 +64,8 @@ pub(super) fn unwrap_stamps(stamps: &mut [Option<f64>]) {
             let goes_on = |k: usize, u: f64| (0.0..=4.0 * (k + 1) as f64 * step).contains(&(u + over - now));
             // After a run-over they stay low, however far apart; after a damaged one they are back.
             let stays_low = |u: f64| now < last && last - (u + over) > HALF;
-            let on = after.iter().enumerate().filter(|&(k, &u)| goes_on(k, u) || stays_low(u)).count();
+            // (Going on from a fall is below the level before it: a stamp back at that level has come back.)
+            let on = after.iter().enumerate().filter(|&(k, &u)| goes_on(k, u) && (now > last || u + over < last) || stays_low(u)).count();
             if !after.is_empty() && 2 * on <= after.len() {
                 *t = now;
                 continue;

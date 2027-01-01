@@ -145,8 +145,23 @@ fn full_numbers_that_fall_back_are_no_run_over() {
 #[test]
 fn stamps_are_counted_on_at_1991_only() {
     // From 1999 a stamp that falls back is as it says.
-    let rec = record(1999, "ASCII", "0\r\n0,4\r\n", "1", &rows(&["3000000000", "0", "1000", "2000"]));
-    assert_eq!(rec.time, [3000.0, 0.0, 0.001, 0.002]);
+    let rec = record(1999, "ASCII", "0\r\n0,6\r\n", "1", &rows(&["2998000000", "2999000000", "3000000000", "0", "1000000", "2000000"]));
+    assert_eq!(rec.time, [2998.0, 2999.0, 3000.0, 0.0, 1.0, 2.0]);
+}
+
+#[test]
+fn a_damaged_stamp_between_rows_far_apart_moves_no_other() {
+    // Full numbers, ten minutes a row: the stamps back at the old level do not go on from the damaged one.
+    let us = [1000, 1600, 2200, 0, 3400, 4000, 4600].map(|t: i64| t * 1_000_000);
+    assert_eq!(read_stamps("ASCII", &us), seconds(&us));
+}
+
+#[test]
+fn a_damaged_stamp_after_a_run_over_is_past_it_too() {
+    let us = [4_294_000_000, 4_294_500_000, 500_000, 1_500_000, 3_000_000_000, 3_500_000, 4_500_000];
+    let time = read_stamps("ASCII", &us);
+    let over = 1i64 << 32;
+    assert_eq!(time, seconds(&[us[0], us[1], us[2] + over, us[3] + over, us[4] + over, us[5] + over, us[6] + over]));
 }
 
 #[test]
