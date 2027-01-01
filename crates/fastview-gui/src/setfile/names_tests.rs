@@ -581,3 +581,69 @@ fn no_to_replacing_opens_the_dialog_with_what_was_typed() {
     let (folder, name, _) = testing::PROPOSED.take().unwrap();
     assert_eq!((folder.as_deref(), name.as_str()), (there.path().to_str(), "Its"));
 }
+
+/// #573: a record being opened at the moment is as one open in a tab.
+#[test]
+fn a_file_being_opened_is_not_saved_onto() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    save(&mut app, &dir.path().join("mine.cfg"));
+    let mine = app.docs[0].serial;
+    let rec = dir.path().join("rec.cfg");
+    assert_eq!(app.open_in_another_tab(mine, &rec), None);
+    app.load_comtrade_path(&rec.with_extension("dat"));
+    assert!(app.docs.len() == 1 && app.loading.len() == 1);
+    assert_eq!(app.open_in_another_tab(mine, &rec).as_deref(), Some("rec.dat"));
+    assert_eq!(app.open_in_another_tab(mine, &dir.path().join("mine.cfg")), None);
+}
+
+/// After a Save As that makes copies channels, an undo of a settings load and one of a lane step show the automatic colours that
+/// were shown, as the tab and the file have them, and no later change moves them.
+#[test]
+fn an_undo_after_a_save_of_copies_keeps_the_colours_shown() {
+    for what in ["a load", "a colour"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        app.duplicate_channels(0, &[ChanKey::Analog(0)]);
+        app.docs[0].set.modified = true;
+        app.dispatch(Command::Save);
+        let shown = colour(&app, 3);
+        assert_eq!(shown, (crate::app::table_color(2), false), "F, the third without the copy");
+        if what == "a load" {
+            app.load_settings_from(0, &dir.path().join("rec.set"));
+        }
+        app.docs[0].lane_step(|d| d.set_color_of(ChanKey::Analog(3), egui::Color32::from_rgb(200, 10, 20)));
+        save(&mut app, &dir.path().join("out.cfg"));
+        app.undo();
+        assert_eq!(colour(&app, 3), (shown.0, true), "{what}: the colour's undo");
+        if what == "a load" {
+            app.undo();
+            assert_eq!(colour(&app, 3), (shown.0, true), "the load's undo");
+        }
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 3).0, shown.0, "{what}: later");
+    }
+}
+
+/// A pasted lane that a redo brings back after a Save As in another code page has its name, though the page had been another
+/// one still when the paste was undone.
+#[test]
+fn a_paste_done_again_after_a_save_in_another_page_has_its_name() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Струм", "Ia", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.docs[0].selection.clear();
+    app.paste_channels_for_merge();
+    let name = app.docs[0].computed[0].name.clone();
+    assert_eq!(name, "Струм (вст.)");
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.undo();
+    app.apply_codepage(0, Encoding::Cp866);
+    rename(&mut app, ChanKey::Analog(1), "Iііі");
+    save(&mut app, &dir.path().join("out.cfg"));
+    assert_eq!(app.docs[0].codepage, Encoding::Cp1251, "the file's page");
+    app.redo();
+    assert_eq!(app.docs[0].computed[0].name, name);
+}
