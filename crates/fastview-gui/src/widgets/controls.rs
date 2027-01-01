@@ -1,7 +1,8 @@
 //! The dialog controls in the flat look, on the templates' dialog-unit grid: push buttons, labels, group boxes, radio
 //! buttons, edits, check boxes, the progress bar, combo boxes, the message box.
 
-use super::dialog::{arrow_only_stop, cues, cur_dlg, dlg_font, focused_arrows, group_break, group_item, off_ink, other_button_focused, outline, radius, tab_stop, tab_stop_if, under_message, GroupKind, StopKind};
+use crate::outline::Outline;
+use super::dialog::{arrow_only_stop, cues, cur_dlg, dlg_font, focused_arrows, group_break, group_item, off_ink, other_button_focused, radius, tab_stop, tab_stop_if, under_message, GroupKind, StopKind};
 use crate::theme::{ACCENT, BORDER, LINE, MUTED, PRESSED, SUNKEN, TEXT, WINDOW};
 use crate::i18n::tr;
 use eframe::egui::{self, Color32, Pos2, Rect, Stroke, Vec2};
@@ -35,8 +36,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
     let face = r.shrink(1.0);
     if !enabled {
         let p = ui.painter();
-        p.rect_filled(face, radius(), WINDOW);
-        outline(p, face, radius(), BORDER.gamma_multiply(0.6));
+        p.boxed(face, radius(), WINDOW, Stroke::new(1.0f32, BORDER.gamma_multiply(0.6)));
         let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
         ui.painter().text(face.center(), egui::Align2::CENTER_CENTER, shown, font, off_ink());
         return resp;
@@ -51,8 +51,7 @@ pub fn win_button_en(ui: &mut egui::Ui, r: Rect, text: &str, default: bool, enab
     };
     let (shown, font) = fit_dlg(ui, text, face.width() - crate::dpi::dlg_x(8.0));
     let p = ui.painter();
-    p.rect_filled(face, radius(), fill);
-    outline(p, face, radius(), edge);
+    p.boxed(face, radius(), fill, Stroke::new(1.0f32, edge));
     // Its text shrunk, then cut with an ellipsis, at the face (and clipped there as a last resort).
     p.with_clip_rect(face.intersect(ui.clip_rect())).text(face.center(), egui::Align2::CENTER_CENTER, shown, font, TEXT);
     // The focus cue, inside the face: the default button keeps its `accent` outline while the focus is elsewhere.
@@ -260,7 +259,7 @@ fn edit_line(ui: &mut egui::Ui, (r, inner): (Rect, Rect), id: egui::Id, text: &m
         out.state.store(ui.ctx(), out.response.id);
     }
     let focused = (out.response.has_focus() || focus) && !inactive;
-    painter.set(frame, edit_frame(r, focused));
+    painter.set(frame, edit_frame(painter.ctx().pixels_per_point(), r, focused));
     out.response
 }
 
@@ -272,15 +271,14 @@ pub fn win_edit_en(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, 
     }
     tab_stop_if(ui, id, StopKind::Edit, false);
     let p = ui.painter();
-    p.rect_filled(r, crate::dpi::s(4.0), SUNKEN);
-    outline(p, r, crate::dpi::s(4.0), BORDER);
+    p.boxed(r, crate::dpi::s(4.0), SUNKEN, Stroke::new(1.0f32, BORDER));
     p.with_clip_rect(r.shrink(1.0)).text(Pos2::new(r.left() + 6.0, r.center().y), egui::Align2::LEFT_CENTER, text.as_str(), dlg_font(), off_ink());
 }
 
 /// The frame of an edit field: white, a 1 pt outline (`border`, `accent` with the focus), radius 4.
-fn edit_frame(r: Rect, focused: bool) -> egui::Shape {
+fn edit_frame(ppp: f32, r: Rect, focused: bool) -> egui::Shape {
     let rd = crate::dpi::s(4.0);
-    egui::Shape::Vec(vec![egui::Shape::rect_filled(r, rd, WINDOW), egui::Shape::rect_stroke(r.shrink(0.5), rd, Stroke::new(1.0f32, if focused { ACCENT } else { BORDER }))])
+    crate::outline::shape(ppp, r, rd, WINDOW, Stroke::new(1.0f32, if focused { ACCENT } else { BORDER }))
 }
 
 /// A multi-line edit at its template rectangle: the single-line edit's frame. `focus` gives it the focus.
@@ -313,7 +311,7 @@ pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut S
         });
     let resp = out.inner;
     let focused = resp.has_focus() && !under_message(ui.ctx());
-    painter.set(frame, edit_frame(r, focused));
+    painter.set(frame, edit_frame(painter.ctx().pixels_per_point(), r, focused));
     resp
 }
 
@@ -355,8 +353,7 @@ pub fn win_check_ex(ui: &mut egui::Ui, r: Rect, text: &str, checked: bool, enabl
         let k = side / 13.0;
         p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5) * k, o + Vec2::new(5.5, 9.0) * k, o + Vec2::new(10.0, 4.0) * k], Stroke::new(1.5f32, Color32::WHITE)));
     } else {
-        p.rect_filled(b, 3.0, if resp.hovered() && enabled { SUNKEN } else { WINDOW });
-        outline(p, b, 3.0, if enabled { LINE } else { BORDER });
+        p.boxed(b, 3.0, if resp.hovered() && enabled { SUNKEN } else { WINDOW }, Stroke::new(1.0f32, if enabled { LINE } else { BORDER }));
     }
     let ink = if enabled { TEXT } else { off_ink() };
     let (shown, font) = fit_dlg(ui, text, r.width() - crate::dpi::dlg_x(19.0));
@@ -381,8 +378,7 @@ pub fn win_progress(ui: &egui::Ui, r: Rect, fraction: f32) {
     arrow_only_stop(ui, place_id(ui, "fv_progress", "", r), r, true);
     let p = ui.painter();
     let rd = (r.height() / 2.0).min(crate::dpi::s(4.0));
-    p.rect_filled(r, rd, SUNKEN);
-    outline(p, r, rd, BORDER);
+    p.boxed(r, rd, SUNKEN, Stroke::new(1.0f32, BORDER));
     let inner = r.shrink(1.0);
     let w = (inner.width() * fraction.clamp(0.0, 1.0)).round();
     if w > 0.0 {
@@ -411,8 +407,7 @@ fn combo_face(ui: &egui::Ui, r: Rect, edit: bool, enabled: bool, open: bool, hov
     } else {
         (if hover { SUNKEN } else { WINDOW }, BORDER)
     };
-    p.rect_filled(r, rd, fill);
-    outline(p, r, rd, edge);
+    p.boxed(r, rd, fill, Stroke::new(1.0f32, edge));
     let ink = if enabled { MUTED } else { off_ink() };
     let (x, y) = (r.right(), r.center().y);
     let k = crate::dpi::k();
@@ -458,8 +453,7 @@ pub fn combo_popup_in(ui: &egui::Ui, r: Rect, id: egui::Id, items: &[String], cu
         let p = ui.painter();
         // The list: white, a 1 pt `line` border, a pale shadow under it.
         p.rect_filled(list.translate(Vec2::new(0.0, 2.0)).expand(1.0), radius(), Color32::from_black_alpha(14));
-        p.rect_filled(list, radius(), WINDOW);
-        outline(p, list, radius(), LINE);
+        p.boxed(list, radius(), WINDOW, Stroke::new(1.0f32, LINE));
         let hover = ui.input(|i| i.pointer.interact_pos()).filter(|q| list.contains(*q)).and_then(|q| {
             let k = ((q.y - list.top() - 1.0) / ih).floor();
             (k >= 0.0 && (k as usize) < items.len()).then_some(k as usize)
@@ -695,7 +689,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
 
 /// The focus rectangle: a 1 pt `accent` outline, corners rounded 2 pt.
 pub fn focus_rect(p: &egui::Painter, r: Rect) {
-    p.rect_stroke(r.shrink(0.5), 2.0, Stroke::new(1.0f32, ACCENT));
+    p.outline(r, 2.0, Stroke::new(1.0f32, ACCENT));
 }
 
 /// Our drawing of a message icon in its 32 pt cell, flat: the error a `visor`-red disc with a white ✕; the question

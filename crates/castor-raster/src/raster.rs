@@ -390,11 +390,17 @@ fn draw_prims(prims: &[epaint::ClippedPrimitive], parts: &RasterParts, acc: &mut
     }
 }
 
+/// The pixels `[x0, y0, x1, y1]` of a `w` × `h` target that `clip` (px) lets through: its edges rounded to the
+/// nearest pixel, as the screen renderer's scissor rectangle is (#668).
+fn scissor(clip: Rect, w: usize, h: usize) -> [i64; 4] {
+    let at = |v: f32, end: usize| (v.round().max(0.0) as i64).min(end as i64);
+    [at(clip.min.x, w), at(clip.min.y, h), at(clip.max.x, w), at(clip.max.y, h)]
+}
+
 /// A [`Poly`] filled onto `acc`: the pixels whose centres lie inside (the scanline code of GDI regions), blended
 /// over what is there in the colour's own alpha.
 fn draw_poly(acc: &mut [[f32; 3]], w: usize, h: usize, poly: &Poly, clip: Rect, (ppp, shift): (f32, Vec2)) {
-    let (cx0, cy0) = (clip.min.x.max(0.0).floor() as i64, clip.min.y.max(0.0).floor() as i64);
-    let (cx1, cy1) = ((clip.max.x.ceil() as i64).min(w as i64), (clip.max.y.ceil() as i64).min(h as i64));
+    let [cx0, cy0, cx1, cy1] = scissor(clip, w, h);
     if cx1 <= cx0 || cy1 <= cy0 {
         return;
     }
@@ -665,10 +671,7 @@ impl Painter {
 
 /// Draw `m` onto `acc` (`w` × `h`): vertices at `pos × ppp + shift` px, clipped to `clip` (px, in the same space).
 fn draw_mesh(acc: &mut [[f32; 3]], w: usize, h: usize, m: &epaint::Mesh, clip: Rect, (ppp, shift): (f32, Vec2), tex: Option<&Tex>) {
-    let cx0 = clip.min.x.max(0.0).floor() as i64;
-    let cy0 = clip.min.y.max(0.0).floor() as i64;
-    let cx1 = (clip.max.x.ceil() as i64).min(w as i64);
-    let cy1 = (clip.max.y.ceil() as i64).min(h as i64);
+    let [cx0, cy0, cx1, cy1] = scissor(clip, w, h);
     for t in m.indices.as_chunks::<3>().0 {
         let v = [m.vertices[t[0] as usize], m.vertices[t[1] as usize], m.vertices[t[2] as usize]];
         let p = v.map(|v| v.pos.to_vec2() * ppp + shift);
@@ -860,6 +863,24 @@ mod tests {
         assert!(!on(&CRISP));
         smooth(|| assert!(on(&SMOOTH)));
         assert!(!on(&SMOOTH));
+    }
+
+    /// #668: the clip rectangle is rounded to the nearest pixel, as the screen's scissor is, for meshes and for polygons:
+    /// a pixel the clip covers only in part is painted where the screen paints it.
+    #[test]
+    fn a_clip_is_rounded_to_the_nearest_pixel_as_on_the_screen() {
+        let clip = Rect::from_min_max(Pos2::new(16.5, 16.5), Pos2::new(31.65, 31.65));
+        let all = Rect::from_min_max(Pos2::ZERO, Pos2::new(40.0, 40.0));
+        let poly = Poly { rings: vec![vec![all.left_top(), all.right_top(), all.right_bottom(), all.left_bottom()]], even_odd: false, fill: Color32::BLACK };
+        for (what, shape) in [("a mesh", egui::Shape::rect_filled(all, 0.0, Color32::BLACK)), ("a polygon", poly.shape())] {
+            let canvas = render(Vec2::splat(40.0), 1.0, None, |ctx| {
+                ctx.layer_painter(egui::LayerId::background()).with_clip_rect(clip).add(shape.clone());
+            });
+            // `round()` of 16.5 and 31.65: the pixels 17 to 31.
+            let row: Vec<usize> = (0..canvas.w).filter(|&x| canvas.get(x, 24) == [0; 3]).collect();
+            let col: Vec<usize> = (0..canvas.h).filter(|&y| canvas.get(24, y) == [0; 3]).collect();
+            assert_eq!((row, col), ((17..32).collect(), (17..32).collect()), "{what}");
+        }
     }
 
     #[test]

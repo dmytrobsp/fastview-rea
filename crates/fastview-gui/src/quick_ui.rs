@@ -1,6 +1,7 @@
 //! The quick-analysis property sheet: one form per tab whose
 //! OK button generates computed channels (`fvb_core::quick`).
 
+use crate::outline::Outline;
 use crate::app::{AnalysisTab, App};
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
@@ -425,12 +426,10 @@ impl App {
                         if open && ui.rect_contains_pointer(item) {
                             // The hot face under the pointer: 5 px round the image, `checked` with an `accent` outline.
                             let b = icon.expand(5.0);
-                            p.rect_filled(b, crate::dpi::s(crate::theme::RADIUS), crate::theme::CHECKED);
-                            p.rect_stroke(b.shrink(0.5), crate::dpi::s(crate::theme::RADIUS), egui::Stroke::new(1.0f32, crate::theme::ACCENT));
+                            p.boxed(b, crate::dpi::s(crate::theme::RADIUS), crate::theme::CHECKED, egui::Stroke::new(1.0f32, crate::theme::ACCENT));
                         }
                         let selected = self.analysis_tab == tab;
-                        p.rect_filled(icon, 4.0, crate::theme::WINDOW);
-                        p.rect_stroke(icon.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
+                        p.boxed(icon, 4.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, if selected { crate::theme::ACCENT } else { crate::theme::LINE }));
                         let mark = if selected { crate::theme::ACCENT } else { ink };
                         if tab == AnalysisTab::TimeAxis {
                             crate::axis_page::paint_glyph(&p, icon.center(), mark);

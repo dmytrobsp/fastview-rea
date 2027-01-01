@@ -8,6 +8,7 @@
 //! On Windows «Друк» is the system's print window (`modernprint`, #263) and page setup the system's
 //! (`pagesetup_win`); our egui print dialog and page setup are Linux's and macOS's.
 
+use crate::outline::Outline;
 use crate::app::{App, Command};
 use crate::i18n::{tr, tr_args};
 use crate::printout::{Device, Job, PageSetup, PREVIEW_DPI};
@@ -777,7 +778,7 @@ impl App {
             p.rect_filled(egui::Rect::from_min_max(r.min + Vec2::splat(1.0), r.max - Vec2::splat(1.0)), 0.0, Color32::WHITE);
             let (sw, sh) = if dlg.portrait { dlg.paper.mm } else { (dlg.paper.mm.1, dlg.paper.mm.0) };
             let m = egui::Rect::from_min_max(r.min + Vec2::new(dlg.mm[0] / sw * w, dlg.mm[1] / sh * h), r.max - Vec2::new(dlg.mm[2] / sw * w, dlg.mm[3] / sh * h));
-            p.rect_stroke(m, 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(160)));
+            p.outline(m.expand(1.0), 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(160)));
             win_group(ui, at(12.0, 156.0, 336.0, 91.0), &tr("pagesetup-group-paper"));
             win_label_fit(ui, at(24.0, 182.0, 70.0, 14.0), &tr("pagesetup-size"), false, false);
             win_combo_list(ui, at(96.0, 179.0, 240.0, 21.0), egui::Id::new("fv_ps_size"), std::slice::from_ref(&dlg.paper.name), 0, false);
@@ -967,7 +968,7 @@ impl App {
                             let p = ui.painter();
                             p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.right() + 1.0, r.top() + 3.0), egui::pos2(r.right() + 4.0, r.bottom() + 4.0)), 0.0, Color32::from_gray(160));
                             p.rect_filled(egui::Rect::from_min_max(egui::pos2(r.left() + 3.0, r.bottom() + 1.0), egui::pos2(r.right() + 4.0, r.bottom() + 4.0)), 0.0, Color32::from_gray(160));
-                            p.rect_stroke(r.expand(0.5), 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(100)));
+                            p.outline(r.expand(1.0), 0.0, egui::Stroke::new(1.0f32, Color32::from_gray(100)));
                         }
                     }
                 });

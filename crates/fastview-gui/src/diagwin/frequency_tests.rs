@@ -404,7 +404,7 @@ fn a_click_chooses_a_chart() {
         let y = texts.iter().find(|(t, _)| t == "Гармоніки").expect("the table").1.center().y;
         let name = texts.iter().find(|(t, q)| (q.center().y - y).abs() < 4.0 && q.left() > 740.0 && t != "Гармоніки").unwrap().0.clone();
         // One chart has the accent's outline, the chosen one.
-        let outlined: Vec<Rect> = r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.stroke.color == theme::ACCENT).then_some(q.rect) } else { None }).collect();
+        let outlined: Vec<Rect> = r.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|b| b.2 == theme::ACCENT).map(|b| b.0).collect();
         assert_eq!(outlined.len(), 1);
         assert!(texts.iter().any(|(t, q)| *t == name && outlined[0].contains(q.center())), "{name}");
         name
