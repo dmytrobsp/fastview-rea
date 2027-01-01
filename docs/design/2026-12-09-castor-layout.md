@@ -464,9 +464,17 @@ vertical separators between the ribbon's groups, as drawn (§1).
   a drag the row is selected alone when the button goes up. Ctrl, Shift and the right button act at the press, as does a
   press on a row that is not selected. Let go on the row pressed a drag moves nothing, however long the button was held.
 - 2027-01-01 (#638): an undo leaves alone what its step did not change: the computed channels made, changed or deleted since,
-  renames, how the channels are shown. A channel computed from one the undo takes away goes with it, and comes back with the redo.
+  the ratios, how the channels are shown, the selection. A channel computed from one the undo takes away goes with it, and comes back with the redo.
   A channel that comes back and finds its name given to another one is called otherwise («Ub_2»), and every formula goes on
   reading the channel it was made over. A value mode chosen since channels were combined stays when that is undone.
+- 2027-01-01, the maintainer (#655): hiding channels, showing them again and renaming one are undo steps, each as a whole,
+  wherever they are done; inverting and the ratio are none. The undo of a hiding gives back the combined lane it took apart.
+  All that followed the rename follows its undo and redo, what was made since too; a mark that the rename left without a channel is on
+  it again. Between the two «Кодування» may have been changed, which is no step: a name of the file comes back as it reads now.
+  A name typed by hand that a computed channel has been given since stays that one's, and the channel is called «Bus_2».
+- 2027-01-01 (#674, #675): no computed channel gets a name that a channel of the record has in the file, renamed or deleted
+  ones too (the settings keep both under it): the formula editor refuses it, everything else takes the next free one. When an undo or a redo brings such a
+  channel back, the computed one gives way. The status line says which channels an undo or a redo called otherwise.
 - 2026-12-11, the maintainer: printing follows the user's on-screen choices (item 35, the time scale, the dragged lane
   heights and panel width; not the Windows display scale), with a «Print at 100 %» checkbox in the print settings; the
   details are in the display-scaling design's last deviation line.
