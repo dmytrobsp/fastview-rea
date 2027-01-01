@@ -12,6 +12,9 @@
 //! the linearly interpolated part interval at the old end, i.e. the weight
 //! of `x[idx − j]` is `dt/2` (j = 0), `dt` (0 < j < K),
 //! `dt/2 + τ − τ²/(2dt)` (j = K) and `τ²/(2dt)` (j = K + 1).
+//!
+//! The interpolated part is exact for a constant, not for a constant times a sine: a harmonic is summed over the samples
+//! without their mean, which would leave a remainder in every harmonic when the window is no whole number of samples (#656).
 
 use crate::comtrade::Oscillogram;
 use num_complex::Complex64;
@@ -177,18 +180,25 @@ impl<'a> FreqCorr<'a> {
     /// Harmonic `n` over `p` measured periods (`by_p`: `n` is a
     /// bin of the `p`-period window, so the angle per sample is
     /// `2π·(n/p)·f·dt`), RMS-scaled, sine-referenced at the newest sample:
-    /// `(√2·f/p)·Σ w_j·x[idx−j]·(−sin jθ + i·cos jθ)`. Past the frequency
-    /// channel's end `f` is the nominal one.
+    /// `(√2·f/p)·Σ w_j·(x[idx−j] − m)·(−sin jθ + i·cos jθ)`, `m` the window's
+    /// mean [`FreqCorr::a0`]. Harmonic 0 is that mean itself, without the √2 (#657), on the imaginary axis. Past the
+    /// frequency channel's end `f` is the nominal one.
     pub fn harmonic(&self, x: &[f64], idx: usize, n: f64, by_p: bool, p: f64) -> Complex64 {
         let f = self.f_at(idx).unwrap_or(self.nominal);
         let Some((k, tau, dt)) = self.window(f, p) else { return Complex64::default() };
         if idx <= k || idx >= x.len() {
             return Complex64::default();
         }
+        let mean = self.a0(x, idx, p);
+        if n == 0.0 {
+            return Complex64::new(0.0, mean);
+        }
+        // (An infinite sample gives infinite harmonics, as ever, not none.)
+        let mean = if mean.is_finite() { mean } else { 0.0 };
         let th = 2.0 * std::f64::consts::PI * if by_p { n / p } else { n } * f * dt;
         let mut s = Complex64::default();
         for j in 0..=k + 1 {
-            let v = Self::weight(j, k, tau, dt) * x[idx - j];
+            let v = Self::weight(j, k, tau, dt) * (x[idx - j] - mean);
             let a = j as f64 * th;
             s += Complex64::new(-crate::trig::sin(a), crate::trig::cos(a)) * v;
         }

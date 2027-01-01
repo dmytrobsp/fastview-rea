@@ -5,6 +5,7 @@
 use fvb_core::analysis::Analysis;
 use fvb_core::comtrade::{self, Oscillogram};
 use fvb_core::freqcorr::{self, FreqCorr};
+use num_complex::Complex64;
 use std::f64::consts::PI;
 
 const CFG: &str = include_str!("../../../assets/demo/demo_fault.uk.cfg");
@@ -31,9 +32,110 @@ fn a_constant_integrates_exactly() {
             assert!((c.a0(&x, 399, p) - 3.25).abs() < 1e-12, "a0 f={f} p={p}");
             assert!((c.rms(&x, 399, p) - 3.25).abs() < 1e-12, "rms f={f} p={p}");
         }
-        // Harmonic 0 is √2 times the mean, on the imaginary axis.
-        let h0 = c.harmonic(&x, 399, 0.0, false, 1.0);
-        assert!(h0.re.abs() < 1e-12 && (h0.im - 2f64.sqrt() * 3.25).abs() < 1e-12);
+        // Harmonic 0 is the mean, as it is without the correction (#657), on the imaginary axis.
+        for (by_p, p) in [(false, 1.0), (true, 1.0), (true, 2.0)] {
+            let h0 = c.harmonic(&x, 399, 0.0, by_p, p);
+            assert!(h0.re.abs() < 1e-12 && (h0.im - 3.25).abs() < 1e-12, "{h0}");
+        }
+    }
+}
+
+/// #656: a constant has no harmonics, however the measured period falls between the samples.
+#[test]
+fn a_constant_has_no_harmonics() {
+    for level in [12.3, -220.5, 1e6] {
+        let x = vec![level; 400];
+        for (fs, f) in [(1000.0, 49.7), (1000.0, 47.07), (1200.0, 61.3), (2400.0, 50.0), (2400.0, 52.9)] {
+            let freq = vec![f; 400];
+            let c = corr(&freq, fs);
+            for periods in [1, 2, 3] {
+                let bins = freqcorr::spectrum(Some(c), &x, 399, 0, periods, 10, 1.0);
+                assert!((bins[0] - level.abs()).abs() < 1e-12 * level.abs(), "{level}, {fs}, {f}: the mean {}", bins[0]);
+                assert!(bins[1..].iter().all(|v| *v < 1e-12 * level.abs()), "{level}, {fs} Hz, {f} Hz, {periods} periods: {bins:?}");
+            }
+            assert!(c.phasor(&x, 399).norm() < 1e-12 * level.abs() && c.fault(&x, 399).abs() < 1e-12 * level.abs());
+        }
+    }
+}
+
+/// The harmonic as it was before #656: the interpolated sum over the samples with their mean in them.
+fn with_the_mean_in(x: &[f64], idx: usize, fs: f64, f: f64, n: f64) -> Complex64 {
+    let (dt, k) = (1.0 / fs, (fs / f).floor() as usize);
+    let tau = 1.0 / f - k as f64 * dt;
+    let tail = tau * tau / (2.0 * dt);
+    let mut s = Complex64::default();
+    for j in 0..=k + 1 {
+        let w = match j {
+            0 => dt / 2.0,
+            j if j < k => dt,
+            j if j == k => dt / 2.0 + tau - tail,
+            _ => tail,
+        };
+        let a = j as f64 * 2.0 * PI * n * f * dt;
+        s += Complex64::new(-a.sin(), a.cos()) * (w * x[idx - j]);
+    }
+    s * (2f64.sqrt() * f)
+}
+
+/// Known signals of a mean, a fundamental and a third harmonic against their exact phasors, 47 to 53 and 57 to 63 Hz, at any
+/// phase: what the mean added to the error is gone, and no more than rounding is left of it; the error is what the same
+/// wave without a mean has.
+#[test]
+fn a_mean_adds_nothing_to_the_harmonics() {
+    let (h1, h3, idx) = (10.0, 2.0, 150usize);
+    for (mean, least) in [(3.0, 1.0), (100.0, 2.0)] {
+        for (fs, low) in [(1000.0, 47.0), (1000.0, 57.0), (1200.0, 47.0), (1200.0, 57.0), (2400.0, 47.0), (2400.0, 57.0)] {
+            // Per harmonic 1, 2, 3, 7: the sum of the squared errors before and now, the largest of each.
+            let mut all = [[0.0f64; 4]; 4];
+            let mut cases = 0.0;
+            for a in 0..25 {
+                for b in 0..24 {
+                    let (f, psi, third) = (low + 0.25 * a as f64, 2.0 * PI * b as f64 / 24.0, 1.7 * b as f64);
+                    let at = |n: f64, i: usize| 2.0 * PI * n * f * i as f64 / fs;
+                    let wave = |mean: f64| (0..200).map(|i| mean + 2f64.sqrt() * (h1 * (at(1.0, i) + psi).sin() + h3 * (at(3.0, i) + third).sin())).collect::<Vec<f64>>();
+                    let (x, alone, freq) = (wave(mean), wave(0.0), vec![f; 200]);
+                    let c = corr(&freq, fs);
+                    for (m, n) in [1.0, 2.0, 3.0, 7.0].into_iter().enumerate() {
+                        let exact = match m {
+                            0 => Complex64::from_polar(h1, at(1.0, idx) + psi),
+                            2 => Complex64::from_polar(h3, at(3.0, idx) + third),
+                            _ => Complex64::default(),
+                        };
+                        let now = c.harmonic(&x, idx, n, false, 1.0);
+                        assert!((now - c.harmonic(&alone, idx, n, false, 1.0)).norm() < 1e-10, "{mean}, {fs}, {f}: harmonic {n}");
+                        let (old, new) = ((with_the_mean_in(&x, idx, fs, f, n) - exact).norm(), (now - exact).norm());
+                        let e = &mut all[m];
+                        *e = [e[0] + old * old, e[1] + new * new, e[2].max(old), e[3].max(new)];
+                    }
+                    cases += 1.0;
+                }
+            }
+            for (n, [old, new, old_most, new_most]) in [1, 2, 3, 7].into_iter().zip(all) {
+                let (old, new) = ((old / cases).sqrt(), (new / cases).sqrt());
+                eprintln!("mean {mean}, {fs} Hz, {low} Hz and up, H{n}: {old:.2e} -> {new:.2e}, at most {old_most:.2e} -> {new_most:.2e}");
+                assert!(new * least <= old * 1.001, "mean {mean}, {fs} Hz, {low} Hz and up, harmonic {n}: {old} was, {new} is");
+            }
+            // The fundamental: within a thousandth.
+            assert!(all[0][3] < 1e-3 * h1, "{fs} Hz, {low}: {}", all[0][3]);
+        }
+    }
+}
+
+/// `fourie:` of harmonic 0 and `a0:` agree with the correction as without it (#657).
+#[test]
+fn the_formulas_mean_is_the_mean() {
+    use fvb_core::expr::Channels;
+    let mut rec = with_unit("Hz");
+    let len = rec.time.len();
+    rec.analog[1].samples = vec![49.7; len];
+    rec.analog[0].samples = vec![-12.5; len];
+    assert!(freqcorr::of(&rec).is_some());
+    for sel in [1, 0] {
+        rec.freq_sel = sel;
+        let c = fvb_core::channels::OscChannels::new(&rec, &[], false);
+        assert!((c.fourie(0, 0, 300) - 12.5).abs() < 1e-9, "selected {sel}: {}", c.fourie(0, 0, 300));
+        assert!((c.a0(0, 300) + 12.5).abs() < 1e-9 && (c.rms(0, 300) - 12.5).abs() < 1e-9, "selected {sel}");
+        assert!(c.fourie(0, 1, 300) < 1e-9 && c.phasor(0, 300).norm() < 1e-9, "selected {sel}: {}", c.fourie(0, 1, 300));
     }
 }
 

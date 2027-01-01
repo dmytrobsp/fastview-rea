@@ -208,8 +208,7 @@ impl Channels for OscChannels {
         if ch >= self.digital_from {
             return 0.0;
         }
-        // Corrected: the gate comes before the n = 0 case and there is no
-        // harmonic-1 gain.
+        // Corrected: there is no harmonic-1 gain.
         if let Some(c) = self.fc(ch) {
             return c.harmonic(&self.samples[ch], idx, f64::from(n), false, 1.0).norm();
         }
