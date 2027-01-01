@@ -10,6 +10,7 @@ use crate::diagram::DiagCmd;
 use crate::diagram_ui::{fit_num, Phasor, VectorReading};
 use crate::dpi::{font, s};
 use crate::i18n::tr;
+use crate::laneheader::NONE;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::text::{cut_in, font_w, mono_bold, mono_italic};
@@ -171,10 +172,16 @@ fn table_of(r: &VectorReading, current: bool) -> Table {
             sample: sample(p.color, current),
             name: p.name.clone(),
             // The cells stay empty until the first visor has been placed.
-            cells: if r.placed { vec![table::value_text(p.z.norm(), p.z.norm(), &p.shown), angle_text(r.angle(p), r.radians)] } else { Vec::new() },
+            cells: if r.placed { cells(r, p) } else { Vec::new() },
         })
         .collect();
     Table { key, title: tr(title), of: None, scale: scale_text(current, scale_of(r, current)), cols, rows, numbered: false }
+}
+
+/// The magnitude and the angle of `p`, «—» for what is not known.
+fn cells(r: &VectorReading, p: &Phasor) -> Vec<String> {
+    let value = if p.lacks { NONE.into() } else { table::value_text(p.z.norm(), p.z.norm(), &p.shown) };
+    vec![value, if r.has_arrow(p) { angle_text(r.angle(p), r.radians) } else { NONE.into() }]
 }
 
 /// A channel's sample: an arrow, dashed for a current.
@@ -243,7 +250,7 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
     // The arrows, then the names over all of them.
     let bold = mono_bold(ctx, look.name);
     let mut named = Vec::new();
-    for v in &r.phasors {
+    for v in r.phasors.iter().filter(|v| r.has_arrow(v)) {
         let len = r.length(v, radius);
         let a = -r.angle(v) as f32;
         let dir = vec2(a.sin(), -a.cos());

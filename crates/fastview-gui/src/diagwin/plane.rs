@@ -14,6 +14,7 @@ use crate::diagram_ui::{fit_num, locus_name, locus_names, locus_point, names_rad
 use crate::docking::{CHARS_LEAST, CHARS_W, PLANE_LEAST_W};
 use crate::dpi::{font, line, s};
 use crate::i18n::{tr, tr_args};
+use crate::laneheader::NONE;
 use crate::oscgeom::PixelLines;
 use crate::theme;
 use crate::widgets::face::{button_face, FaceState};
@@ -403,6 +404,9 @@ const PAIR_DIGITS: usize = 6;
 /// What the values' table shows of a locus: 1 its parts, 2 its magnitude and angle, as `DiagOpts::circle_readout`; a pair of the differential diagram its two currents. None for a value that is no number.
 fn cells(l: &Locus, readout: u8) -> Vec<String> {
     let [re, im] = l.c1;
+    if l.lacks {
+        return vec![NONE.into(); if readout == 2 || l.pair_units.is_some() { 2 } else { 1 }];
+    }
     if !(re.is_finite() && im.is_finite()) {
         return Vec::new();
     }

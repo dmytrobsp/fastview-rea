@@ -232,3 +232,17 @@ fn periods_follow_the_record() {
     osc.line_freq = 60.0;
     assert_eq!(periods(&osc, 0.0), [(17, 400), (3, 1000)]);
 }
+
+/// A long stretch without data, held at one value, does not make a value of a wave (#587).
+#[test]
+fn missing_samples_do_not_count() {
+    let n = 20;
+    let sine = |k: usize| 10.0 * (TAU * k as f64 / n as f64).sin();
+    let x: Vec<f64> = (0..800).map(|k| sine(if (205..700).contains(&k) { 205 } else { k })).collect();
+    let gaps = Gaps::of(x.len(), |k| (205..700).contains(&k));
+    assert_eq!(one(n, &x), Sort::Value, "the values held are more than half of it");
+    assert_eq!(of_channel(&x, &[(n, x.len())], &gaps), Sort::Wave);
+    // With a gap in every period they all count.
+    let all = Gaps::of(x.len(), |k| k % 7 == 0);
+    assert_eq!(of_channel(&x, &[(n, x.len())], &all), one(n, &x));
+}

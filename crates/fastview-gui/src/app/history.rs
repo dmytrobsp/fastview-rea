@@ -379,6 +379,7 @@ impl Doc {
 fn with_values_of(c: &Computed, of: &Computed) -> Computed {
     Computed {
         raw: of.raw.clone(),
+        gaps: of.gaps.clone(),
         raw_phasors: of.raw_phasors.clone(),
         raw_k: of.raw_k,
         samples: of.samples.clone(),
