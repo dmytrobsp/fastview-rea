@@ -691,6 +691,8 @@ impl Computed {
             samples: self.samples.clone(),
             phasors: self.phasors.clone(),
             own_rate: self.own_rate,
+            gaps: Default::default(),
+            phasor_gaps: Default::default(),
         }
     }
 }

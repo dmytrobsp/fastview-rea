@@ -1771,6 +1771,7 @@ sync-cursor-before-1-5-periods = The red visor must be more than 1.5 periods fro
 sync-cursor-outside = The visor is outside the record
 sync-no-transition = Place the visor on the section where the normal state turns into the fault
 sync-unstable = A non-stationary section. Place the red visor on a section of the normal state
+sync-missing-samples = Samples are missing in the channels round the visor. Place the red visor on a section without gaps
 
 # Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
 # "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.

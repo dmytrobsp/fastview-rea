@@ -1060,13 +1060,13 @@ impl App {
                     // «Канал 1» lists channels only (`base_channels`).
                     ChanKey::Axis(_) => return,
                 };
-                let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1 };
+                let s1 = SyncChan { times: &t1, x: x1, n: n1, corr: corr1, gaps: fvb_core::gaps::Gaps::NONE };
                 let corr2 = corr.map(|c| fvb_core::freqcorr::FreqCorr { chan: fvb_core::freqcorr::OTHER, ..c }.sampled_at(p.pasted.sampled_at().max(0.0)));
                 // The pasted channel through the value accessor (no
                 // bit-14 branch: its own samples, DC and invert applied —
                 // the lane's `pending_own`), not the clip's raw values.
                 let own = d.computed.iter().find(|c| c.formula == PENDING && c.seq == p.lane).map(|c| &c.pending_own).filter(|v| !v.is_empty());
-                let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2 };
+                let s2 = SyncChan { times: &p.pasted.times, x: own.unwrap_or(&a2.samples), n: n2, corr: corr2, gaps: fvb_core::gaps::Gaps::NONE };
                 let k1 = d.main_cursor;
                 let k2 = merge::cursor_in(k1, rate, p.pasted.rate, d.merge_offset);
                 if m == 1 {
