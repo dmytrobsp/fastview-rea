@@ -15,8 +15,8 @@ views fault records (COMTRADE), computes and analyses channels, and plots protec
 sample drawn, value modes per channel (instantaneous, RMS, first harmonic), invert / remove DC / ADC counts, channel
 groups, display limits (the range a channel is drawn in, set for all the selected ones at once), five visors with
 their readouts in the status bar, comments (a moment, a level line, an area), rectangle zoom, and added time axes that
-count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order, the
-discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
+count from the record's start, the trigger or a visor. Channels and axes are dragged by their names into any order,
+several selected ones together, the discrete ones among the analog ones too. Ctrl+A selects the channels of a kind (analog or discrete),
 Ctrl+Shift+A those of the selected quantity. Channels can be deleted, with the ones computed from them or with these left
 as they are, and duplicated, each copy shown in a way of its own; the record's own file is not changed by either. Records
 load on a worker thread, so the window never waits.
@@ -130,6 +130,7 @@ crates/
   fastview-gui/  egui/eframe app (the executable `castor`)
     app.rs         documents, commands, state     main.rs   frame, bars
     app/groups.rs  the state's groups: last frame, drags, docking, tabs, window chrome, open dialogs
+    app/history.rs what an undo leaves alone: the channels made and changed since its step
     ribbon.rs      title bar, ribbon, app menu     theme.rs icons.rs
     i18n/ langs.rs   language files (lang/*.ftl), user languages
     lanes.rs oscgeom.rs chansel.rs comments.rs   oscillogram view

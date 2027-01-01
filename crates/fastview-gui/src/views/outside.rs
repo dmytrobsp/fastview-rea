@@ -3866,7 +3866,7 @@ mod tests {
         let serial = w.app.active_doc().unwrap().serial;
         let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
         assert_eq!(flags(&w), (false, false));
-        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial });
+        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial, from: None });
         w.frame(vec![egui::Event::PointerMoved(p)]);
         w.frame(vec![]);
         assert_eq!(crate::lanes::drop_picture(&w.ctx), crate::dragcursor::Drop::Move, "the move-drop cursor over the outside diagram");
@@ -3897,7 +3897,7 @@ mod tests {
         assert!(w.app.over_outside(&w.ctx, p));
         w.app.active_doc_mut().unwrap().set.modified = false;
         let (serial, selection) = (w.app.active_doc().unwrap().serial, w.app.active_doc().unwrap().selection.clone());
-        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![1], computed: vec![], axes: vec![], digital: vec![], doc: serial });
+        egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![1], computed: vec![], axes: vec![], digital: vec![], doc: serial, from: None });
         w.frame(vec![egui::Event::PointerMoved(p)]);
         w.frame(vec![event::primary(p, false)]);
         w.idle(1);
@@ -3933,7 +3933,7 @@ mod tests {
         let serial = w.app.active_doc().unwrap().serial;
         let flags = |w: &W| (w.app.active_doc().unwrap().chans[0].on_vector, w.app.active_doc().unwrap().chans[0].on_freq);
         let drop = |w: &mut W| {
-            egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial });
+            egui::DragAndDrop::set_payload(&w.ctx, crate::lanes::ChanDrag { chans: vec![0], computed: vec![], axes: vec![], digital: vec![], doc: serial, from: None });
             w.frame(vec![egui::Event::PointerMoved(p)]);
             w.frame(vec![event::primary(p, false)]);
             w.idle(1);

@@ -724,10 +724,9 @@ mod tests {
         assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
     }
 
-    /// The same for one deleted and made again under its name in primary values: an older step on the limits, undone
-    /// since, means what it did.
+    /// One deleted and made again under its name is another channel: an older step on the limits of the first one leaves it.
     #[test]
-    fn a_formula_channel_made_again_takes_the_limits_of_an_older_step() {
+    fn a_formula_channel_made_again_is_none_of_an_older_steps() {
         let mut app = formula_app();
         let serial = app.active_doc().unwrap().serial;
         app.lane_step(serial, |d| {
@@ -738,10 +737,10 @@ mod tests {
         d.computed.clear();
         d.channels_changed();
         app.append_computed(&[("X".into(), "Ua*3".into())]).unwrap();
-        app.dispatch(Command::Undo);
-        near(limits(&app), 1200.0, "undone in primary values");
-        app.dispatch(Command::SetPrimaryValues(false));
-        assert_eq!(limits(&app), (-10.0, 30.0), "secondary again");
+        for command in [Command::Undo, Command::Redo] {
+            app.dispatch(command);
+            assert_eq!(app.active_doc().unwrap().shown_window(ChanKey::Computed(0)), None);
+        }
     }
 
     /// An edit of the ratios carries a formula channel's limits as it carries a file channel's, whichever values the
