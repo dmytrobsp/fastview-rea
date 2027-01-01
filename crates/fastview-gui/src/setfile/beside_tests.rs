@@ -25,7 +25,7 @@ fn paste(app: &mut App) {
     assert!(!app.docs[0].pending.is_empty());
 }
 
-fn save(app: &mut App, path: &Path) {
+pub(super) fn save(app: &mut App, path: &Path) {
     app.save_doc_to(0, path).unwrap();
 }
 
@@ -219,7 +219,7 @@ fn a_restored_record_leaves_a_comment_file_alone() {
 }
 
 /// The names of the station, the device and the channels.
-fn names_of(app: &App) -> Vec<String> {
+pub(super) fn names_of(app: &App) -> Vec<String> {
     let o = &app.docs[0].osc;
     [&o.station, &o.device].into_iter().chain(o.analog.iter().map(|c| &c.id)).chain(o.digital.iter().map(|c| &c.id)).cloned().collect()
 }
@@ -319,7 +319,7 @@ fn the_archive_takes_the_page_that_loses_less() {
 }
 
 /// A record in `dir` of revision 1999 with `names` (station, `Ua`, `Ia`, `D1`) as the bytes of `page`.
-fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf {
+pub(super) fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf {
     drop(opened(dir, "BINARY", 1999));
     let rec = dir.join("rec.cfg");
     let mut bytes = std::fs::read(&rec).unwrap();
@@ -332,7 +332,7 @@ fn record_of(dir: &Path, names: [&str; 4], page: Encoding) -> std::path::PathBuf
 }
 
 /// A `.set` beside `rec` that says the code page, and nothing else.
-fn set_page(rec: &Path, number: i32, named: Option<&str>) {
+pub(super) fn set_page(rec: &Path, number: i32, named: Option<&str>) {
     let mut t = fvb_core::recset::SetTree::default();
     t.section_mut("Oscillogram").set_int("Codepage", number);
     if let Some(n) = named {

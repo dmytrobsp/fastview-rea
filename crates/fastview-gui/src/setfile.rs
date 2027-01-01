@@ -596,6 +596,24 @@ impl Doc {
         }
     }
 
+    /// Channel `k` of the record gets the name the settings give it: the alias they have, no alias when that is the name in
+    /// its file, which older settings say of a channel whose key had lost a letter (#667). Without one it has its file's
+    /// name, when they say so (`said`): a channel renamed since these settings were saved is called so in all of them.
+    fn take_alias(&mut self, k: ChanKey, alias: String, said: bool) {
+        let name = match alias.is_empty() {
+            false => alias,
+            true if said => self.original_name(k).unwrap_or_else(|| self.key_name(k)),
+            true => return,
+        };
+        match k {
+            ChanKey::Analog(i) => self.osc.analog[i].id = name,
+            ChanKey::Digital(i) => self.osc.digital[i].id = name,
+            ChanKey::Computed(_) | ChanKey::Axis(_) => return,
+        }
+        let on = self.original_name(k).is_some();
+        self.mark_alias(k, on);
+    }
+
     /// File channel `i`'s name as read, in the record's code page (as
     /// `Doc::set_codepage` decodes the names).
     fn file_name(&self, i: usize) -> String {
@@ -1141,10 +1159,7 @@ fn rename_channels_in(t: &mut SetTree, keys: &[(String, String, bool)], names: &
             }
             page if crate::quick_ui::PAGE_KEYS.contains(&page) => {
                 for (child, node) in &mut section.children {
-                    rename(node, &["channelName"]);
-                    if child.starts_with("Leg_") {
-                        rename(node, &["IA", "IB", "IC"]);
-                    }
+                    rename(node, page_picks::pick_attrs(child));
                 }
             }
             _ => {}
@@ -1305,10 +1320,7 @@ impl Doc {
                 a.own_freq_gen = fvb_core::comtrade::next_freq_gen();
                 a.primary = r.primary_mul;
                 a.secondary = r.secondary_mul;
-                if !r.alias.is_empty() {
-                    a.id = r.alias;
-                    d.mark_alias(ChanKey::Analog(i), true);
-                }
+                d.take_alias(ChanKey::Analog(i), r.alias, sec.attrs.contains_key("AliasName"));
                 if let Some(c) = r.custom_color {
                     (d.chans[i].color, d.chans[i].custom_color) = (from_colorref(c), true);
                 }
@@ -1327,10 +1339,7 @@ impl Doc {
                 d.digital_visible[k] = r.show_flags & flag::VISIBLE != 0;
                 let (_, name_color, name_style, order) = read_view_extras(&sec);
                 *d.dig_mut(k) = crate::app::DigFlags { invert: r.show_flags & flag::INVERT != 0, remove_dc: r.show_flags & flag::REMOVE_DC != 0, mode: mode_of(r.show_flags), color: r.custom_color.map(from_colorref), name_color, name_style, order, ..d.dig(k) };
-                if !r.alias.is_empty() {
-                    d.osc.digital[k].id = r.alias;
-                    d.mark_alias(ChanKey::Digital(k), true);
-                }
+                d.take_alias(ChanKey::Digital(k), r.alias, sec.attrs.contains_key("AliasName"));
             }
         }
         // The formula channels, then the new channels' own sections.
@@ -1541,6 +1550,10 @@ impl App {
         complex::keep_groups(&mut tree, &d.set.tree);
         let mut before = d.settings_snapshot();
         let names = d.names_without_copies();
+        // The quick analysis's picks that the file does not say itself stay on their channels.
+        let mut own = SetTree::default();
+        own.load_path(path);
+        let picks = d.page_picks(Some(&own));
         d.set.tree = tree;
         before.record.dropped = self.apply_record_settings(di, true);
         // The renames carried as an undo / redo of the load carries them: file channels only, the pairs the file's own.
@@ -1549,6 +1562,7 @@ impl App {
         self.carry_restored_names(di, (names, Vec::new()), (after, Vec::new()));
         let d = &mut self.docs[di];
         (d.dif_pairs, d.rx_pairs) = pairs;
+        d.follow_page_picks(picks);
         d.undo.push(crate::app::UndoStep::Settings(Box::new(before)));
         d.redo.clear();
         d.set.modified = true;
@@ -2454,6 +2468,7 @@ mod delete;
 mod new_record;
 pub(crate) use new_record::lost_in;
 mod own_set;
+mod page_picks;
 mod save_window;
 mod view_state;
 
@@ -2479,6 +2494,8 @@ mod formats_tests;
 mod merged_tests;
 #[cfg(test)]
 mod complex_tests;
+#[cfg(test)]
+mod names_tests;
 #[cfg(test)]
 mod new_record_tests;
 #[cfg(test)]

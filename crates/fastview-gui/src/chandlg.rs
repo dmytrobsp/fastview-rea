@@ -486,7 +486,9 @@ pub fn rename_noted(doc: &mut Doc, key: ChanKey, name: &str) -> Result<Option<(S
 }
 
 /// Commit an in-place rename: unchanged text does nothing; a
-/// name another channel already has is refused with [`MSG_NAME_TAKEN`].
+/// name another channel already has is refused with [`MSG_NAME_TAKEN`]. The one place where a channel of a document gets a
+/// name by hand, in «Канали» and in its lane: what names it in the document follows here (the formulas and the pages of the
+/// quick analysis), what names it on the diagrams by [`App::rename_channel`].
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
     can_rename(doc, key)?;
     if name == row_name(doc, key) {
@@ -508,6 +510,7 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     // naming the new name now resolves (the painters look the names up
     // among the shown ones each time).
     let recs: Vec<_> = doc.comments.iter().map(|c| doc.comment_rec(c)).collect();
+    let picks = doc.page_picks(None);
     doc.formulas_follow(key, name);
     match key {
         ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
@@ -526,6 +529,7 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
         }
     }
     doc.mark_alias(key, alias);
+    doc.follow_page_picks(picks);
     doc.comments = recs.iter().map(|r| doc.comment_of(r)).collect();
     doc.set.modified = true;
     Ok(())

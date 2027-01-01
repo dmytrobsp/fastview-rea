@@ -427,6 +427,7 @@ impl Doc {
         let from = self.codepage;
         let read = self.read_enc;
         let recs: Vec<_> = self.comments.iter().map(|c| self.comment_rec(c)).collect();
+        let picks = self.page_picks(None);
         // Every channel's name before (the formulas' resolver order: analog,
         // computed, then digital, `OscChannels`; then every row for the rest).
         let formula_names = |d: &Doc| -> Vec<String> {
@@ -579,19 +580,7 @@ impl Doc {
                 }
             }
         }
-        // The pages' channel picks only: a combo's `channelName` (the first
-        // four pages) and an arm's `IA` / `IB` / `IC` (the differential page's `Leg_%d`).
-        for k in &crate::quick_ui::PAGE_KEYS[..5] {
-            let Some(sec) = self.set.tree.sections.get_mut(*k) else { continue };
-            for (name, node) in &mut sec.children {
-                let keys: &[&str] = if name.starts_with("Leg_") { &["IA", "IB", "IC"] } else { &["channelName"] };
-                for key in keys {
-                    if let Some(new) = node.attrs.get(*key).and_then(|v| by_row(v)) {
-                        node.attrs.insert((*key).to_string(), new);
-                    }
-                }
-            }
-        }
+        self.follow_page_picks(picks);
         // A level or area stays bound to its channel; one kept unbound
         // (from a `.set`, or a rename) is tried again with the new names.
         let comments = std::mem::take(&mut self.comments);
