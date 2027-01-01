@@ -205,8 +205,8 @@ fn paint_slider(painter: &egui::Painter, ctx: &egui::Context, rect: egui::Rect, 
     for d in [1.0f32, 0.6, 0.3] {
         painter.rect_filled(knob.translate(egui::vec2(0.0, s(d))), s(5.0), Color32::from_black_alpha((26.0 * d * k) as u8));
     }
-    // (The outline lies round the knob, on whole pixels.)
-    painter.boxed(knob.expand(1.0), s(5.0) + 1.0, p.window, egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
+    // (The outline lies round the knob: on whole pixels, its halves too.)
+    painter.rect(painter.round_rect_to_pixels(knob), s(5.0), p.window, egui::Stroke::new(1.0f32, p.border.gamma_multiply(k)));
     let (on_key, off_key) = if up { ("ribbon-primary", "ribbon-secondary") } else { ("ribbon-secondary", "ribbon-primary") };
     for (key, r, ink) in [(on_key, knob, p.text), (off_key, other, p.muted)] {
         if let Some((lines, font, _)) = slot_lines(ctx, key, "slider") {
