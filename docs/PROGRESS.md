@@ -53,7 +53,7 @@ In the maintainer's order: bugs, then improvements of existing functions, then n
   - a round step of the time scale, an own value of the channel area's scale;
   - the ribbon made small into the title bar, the records' tabs in a new look.
 - **0.13, merging and synchronisation**: #355, #554, #583, #588, #592, #597, #604, #608, #610, #637.
-- **0.13, printing**: a complete rework (#538), and the copied view as a vector picture (with #581).
+- **0.13, printing**: a complete rework (#538), and the copied view as a picture: vector and bitmap together (#581, #641).
 - **Later:**
   - speed and memory: formulas (#562), a very long record in view (#525), undo (#480, needs a design);
   - the code: `popmenu` (#501), the quick-analysis fields (#516), two source checks (#502), the publish guard (#503);
