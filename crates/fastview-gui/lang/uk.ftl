@@ -1774,6 +1774,7 @@ sync-cursor-before-1-5-periods = Червоний візор має бути н�
 sync-cursor-outside = Візор вийшов за межі осцилограми
 sync-no-transition = Встановіть візор на ділянку переходу від нормального режиму до аварійного
 sync-unstable = Нестаціонарна ділянка. Встановіть червоний візор на ділянку нормального режиму
+sync-missing-samples = Біля візора в каналах пропущено відліки. Встановіть червоний візор на ділянку без пропусків
 
 # Formula errors (the message box of a formula that cannot be evaluated). { $formula } is the formula's text; in the
 # "not defined" message { $owner } is the definition's name and { $ident } the name its formula may not use.
