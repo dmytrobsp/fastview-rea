@@ -69,6 +69,8 @@ pub struct FrameGeo {
     pub mdi_strips: Vec<egui::Rect>,
     /// The document tabs this frame, in strip order.
     pub doc_tab_rects: Vec<egui::Rect>,
+    /// The records (`Doc::serial`) whose tabs this frame show the dot of unsaved changes.
+    pub dotted: Vec<u64>,
     /// Each document group's ▾ button as last drawn.
     pub list_buttons: Vec<egui::Rect>,
 
@@ -112,6 +114,7 @@ impl Default for FrameGeo {
             mdi_rects: Vec::new(),
             mdi_strips: Vec::new(),
             doc_tab_rects: Vec::new(),
+            dotted: Vec::new(),
             list_buttons: Vec::new(),
             kt_rects: Vec::new(),
             focus_other: Vec::new(),

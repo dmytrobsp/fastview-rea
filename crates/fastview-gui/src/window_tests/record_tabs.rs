@@ -208,6 +208,114 @@ fn record_tabs_fit_left_of_the_list_button() {
     dpi::set(96);
 }
 
+/// The accent dots drawn inside `r`: their middles and radii.
+fn dots(w: &mut Win, r: Rect) -> Vec<(Pos2, f32)> {
+    shapes_in(w, r).iter().filter_map(|s| if let egui::Shape::Circle(c) = s { (c.fill == theme::ACCENT).then_some((c.center, c.radius)) } else { None }).collect()
+}
+
+/// The texts on the screen with the pointer resting at `at`.
+fn texts_over(w: &mut Win, at: Pos2) -> Vec<String> {
+    w.run(vec![egui::Event::PointerMoved(at)]);
+    w.idle(14);
+    w.shapes().iter().filter_map(|c| if let egui::Shape::Text(t) = &c.shape { Some(t.galley.text().to_string()) } else { None }).collect()
+}
+
+/// A record with unsaved changes, active or not, in its group or another one, has a dot before its name, 9 in and 6 wide (#647):
+/// its name moves by 3 for it and its tab stays as wide. A record that closes without a question has none.
+#[test]
+fn a_dot_marks_a_record_with_unsaved_changes() {
+    for split in [false, true] {
+        for active in [0, 1] {
+            let mut w = named(&NAMES, active);
+            if split {
+                w.app.new_group_after(1, 0, true);
+                w.app.dispatch(app::Command::ActivateDoc(active));
+                w.idle(3);
+            }
+            let tab = |w: &Win| w.app.geo.doc_tab_rects[0];
+            let r = tab(&w);
+            let x = drawn_name(&mut w, r).pos.x;
+            assert_eq!((dots(&mut w, r), x - r.left()), (vec![], 14.0), "split {split}, {active} active: saved");
+            w.app.docs[0].set.modified = true;
+            w.idle(1);
+            assert_eq!(tab(&w), r, "as wide as before");
+            assert_eq!(dots(&mut w, r), [(r.left_top() + Vec2::new(9.0, 14.0), 3.0)], "split {split}, {active} active: unsaved");
+            assert_eq!(drawn_name(&mut w, r).pos.x - r.left(), 17.0);
+            let others = w.app.geo.doc_tab_rects[1..].to_vec();
+            assert!(others.into_iter().all(|o| dots(&mut w, o).is_empty()), "the others have none");
+            w.app.docs[0].path = Some(std::path::PathBuf::from("demo.STO"));
+            w.idle(1);
+            let r = tab(&w);
+            assert_eq!(dots(&mut w, r), [], "it closes without a question");
+        }
+    }
+}
+
+/// The dot has its tooltip: the name with a dot before it and what the dot means, in both languages; a saved record with its
+/// whole name on the tab has none.
+#[test]
+fn the_dot_is_explained_in_the_tooltip() {
+    let _l = i18n::isolate();
+    for (lang, says) in [("uk", "Є незбережені зміни."), ("en", "There are unsaved changes.")] {
+        i18n::set_language(lang);
+        let mut w = named(&NAMES, 1);
+        let tab = w.app.geo.doc_tab_rects[0];
+        let at = drawn_name(&mut w, tab).pos + Vec2::new(5.0, 5.0);
+        assert!(!texts_over(&mut w, at).iter().any(|t| t.contains('●') || t == says), "{lang}: saved");
+        w.app.docs[0].set.modified = true;
+        w.run(vec![egui::Event::PointerMoved(Pos2::new(5.0, 5.0))]);
+        let texts = texts_over(&mut w, at);
+        assert!(texts.iter().any(|t| t == "● demo_fault.cfg") && texts.iter().any(|t| t == says), "{lang}: {texts:?}");
+    }
+}
+
+/// The ▾ list has the dot before the names of the same records.
+#[test]
+fn the_list_of_records_has_the_dots() {
+    let mut w = named(&["a.cfg", "b.cfg", "c.cfg"], 0);
+    w.app.docs[1].set.modified = true;
+    let btn = w.app.geo.list_buttons[0].center();
+    w.press(egui::PointerButton::Primary, btn, btn);
+    assert!(w.app.mdi.doc_list_open);
+    let strip = w.app.geo.mdi_strips[0];
+    let under = Rect::from_min_max(Pos2::new(0.0, strip.bottom()), Pos2::new(1320.0, 860.0));
+    let rows: Vec<Rect> = ["a.cfg", "b.cfg"].iter().map(|n| shapes_in(&mut w, under).iter().find_map(|s| if let egui::Shape::Text(t) = s { (t.galley.text() == *n).then(|| t.visual_bounding_rect()) } else { None }).expect("its row")).collect();
+    let found = dots(&mut w, under);
+    assert_eq!(found.len(), 1, "{found:?}");
+    let (at, r) = found[0];
+    assert!((at.y - rows[1].center().y).abs() < 2.0 && at.x + r < rows[1].left() && at.x > rows[1].left() - 12.0, "{at:?} before {:?}", rows[1]);
+    assert_eq!(rows[0].left(), rows[1].left(), "the names stay in line");
+}
+
+/// What a change marks as the frame ends is on the tab without waiting for an input, and the frames after it do not ask the
+/// record about its state again.
+#[test]
+fn the_dot_comes_by_itself() {
+    let mut w = named(&NAMES, 0);
+    let tab = w.app.geo.doc_tab_rects[0];
+    w.idle(5);
+    let again = |w: &mut Win| {
+        let raw = next_input(&w.ctx, Vec2::new(1320.0, 860.0), vec![]);
+        w.ctx.run(raw, |ctx| w.app.frame_ui(ctx)).viewport_output[&egui::ViewportId::ROOT].repaint_delay.is_zero()
+    };
+    assert!(!again(&mut w), "at rest");
+    w.app.active_doc_mut().unwrap().osc.analog[1].primary = 1234.0;
+    assert!(!w.app.docs[0].set.modified, "the frame finds the change");
+    let asked = again(&mut w);
+    assert!(w.app.docs[0].set.modified);
+    assert!(asked, "one more frame is asked for");
+    assert_eq!(dots(&mut w, tab).len(), 1);
+    let prints = w.app.setfile.prints;
+    w.idle(5);
+    assert_eq!(w.app.setfile.prints, prints);
+    assert!(!again(&mut w), "and no more");
+    while !w.app.docs.is_empty() {
+        w.app.close_doc_now(0);
+    }
+    w.idle(5);
+    assert!(!again(&mut w), "nor with no record");
+}
+
 /// Tabs that do not fit at their names' widths: every one is there while there are 80 for it, the front one with its ✕; the
 /// others give the room of theirs to the name, and a press at their right end brings them to the front.
 #[test]

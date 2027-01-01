@@ -526,8 +526,11 @@ status-opening-more = { $name } and { $count } more
 # Where there is no room for a name.
 status-opening-short = { $percent }%
 
-# The tooltip of the close button on the active record tab.
+# The tooltip of the close button on a record tab.
 tab-close = Close
+
+# The tooltip of a record tab with a dot, under the record's name.
+tab-unsaved = There are unsaved changes.
 
 # --- The language choice, user languages and bundled data (layout work, unit k) ---
 

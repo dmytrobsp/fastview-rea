@@ -19,6 +19,7 @@ impl App {
     /// (#407).
     fn view_oscillogram(&mut self, ctx: &egui::Context) {
         let pal = crate::theme::palette();
+        self.geo.dotted.clear();
         // With no document the MDI client shows its own colour, nothing else.
         if self.docs.is_empty() {
             self.lane_menu = None;

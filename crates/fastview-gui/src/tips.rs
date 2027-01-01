@@ -160,6 +160,8 @@ fn paint(ctx: &egui::Context, at: Pos2, title: &str, desc: &str, bold_title: boo
     let text_x = s(10.0);
     let title_font = if bold_title { &bold_font } else { &font };
     let screen = ctx.screen_rect();
+    // A title is one line too (a file's name may be long): cut in the middle where the screen is too narrow for it.
+    let title = &plain_layout(ctx, title, title_font, text_x, screen.width(), inset).text;
     let plain_tip = plain.then(|| plain_layout(ctx, desc, &font, text_x, screen.width(), inset));
     let text_w = lines.iter().map(|l| width(l, &font)).chain(std::iter::once(width(title, title_font))).fold(0.0, f32::max);
     let size = match &plain_tip {

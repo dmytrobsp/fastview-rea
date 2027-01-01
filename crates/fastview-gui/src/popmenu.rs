@@ -299,7 +299,17 @@ pub fn mark_item_keys(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enable
 pub fn mark_item_icon(ui: &mut egui::Ui, label: &str, keys: Option<&str>, enabled: bool, mark: Option<&str>, hot: bool, icon: Option<RowIcon>) -> egui::Response {
     // The check / image column: the label 31 px in from the menu's edge;
     // the column, the row and the image grow at > 100 %.
-    item_row(ui, col_w() + 5.0, label, keys, enabled, mark, hot, icon)
+    item_row(ui, label_x(), label, keys, enabled, mark, hot, icon)
+}
+
+/// How far in from its row's left end the label of [`mark_item_icon`] stands.
+fn label_x() -> f32 {
+    col_w() + 5.0
+}
+
+/// Where the label of a [`mark_item_icon`] begins, its row drawn in `row`.
+pub fn label_left(row: Rect) -> f32 {
+    row.left() + label_x()
 }
 
 /// The room after a menu's longest label, and before the labels of a menu that has no marks and images.

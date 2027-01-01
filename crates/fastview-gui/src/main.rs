@@ -1229,6 +1229,7 @@ impl App {
         // The record settings follow the active document; leaving asks
         // about modified documents.
         self.track_settings();
+        self.redraw_dots(ctx);
         self.handle_exit_request(ctx);
 
         // Image export: request a screenshot while pending, save it when

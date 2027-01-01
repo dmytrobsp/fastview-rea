@@ -3,6 +3,7 @@
 use crate::app::{self, App};
 use crate::oscgeom::PixelLines as _;
 use crate::outline::Outline as _;
+use crate::setfile::needs_save_prompt;
 use crate::widgets::text;
 use crate::{dpi, i18n, theme};
 use eframe::egui;
@@ -11,6 +12,10 @@ use eframe::egui;
 pub(crate) const TAB_H: f32 = 28.0;
 /// What a tab has beside its name: [`NAME_LEFT`] before it, the ✕ and its room after it.
 const TAB_PAD: f32 = 50.0;
+/// The dot of a record with unsaved changes: its middle and radius, and where the name starts after it.
+const DOT_MID: f32 = 9.0;
+const DOT_R: f32 = 3.0;
+const NAME_AFTER_DOT: f32 = 17.0;
 /// The name starts this far into the tab; the middle of the ✕ is this far from its right end, its box this large.
 const NAME_LEFT: f32 = 14.0;
 const CROSS_RIGHT: f32 = 18.5;
@@ -101,6 +106,8 @@ struct Tab {
     name: std::sync::Arc<egui::Galley>,
     /// The front tab of its group.
     front: bool,
+    /// The record has unsaved changes.
+    unsaved: bool,
     hot: bool,
     /// The ✕, where the tab has one: its box, and whether the pointer is on it.
     cross: Option<(egui::Rect, bool)>,
@@ -120,6 +127,9 @@ impl App {
         if let Some(s) = self.geo.mdi_strips.get_mut(g) {
             *s = strip;
         }
+        for d in self.docs.iter().filter(|d| d.mdi_group == g && needs_save_prompt(d)) {
+            self.geo.dotted.push(d.serial);
+        }
         let pal = theme::palette();
         let ctx = ui.ctx().clone();
         let members: Vec<usize> = (0..self.docs.len()).filter(|&i| self.docs[i].mdi_group == g).collect();
@@ -135,13 +145,14 @@ impl App {
         let (first, widths) = tab_row(&natural, act_pos, avail, dpi::s(TAB_MIN_W));
         let mut tabs: Vec<Tab> = Vec::new();
         for ((&i, title), (w, &own_w)) in members.iter().zip(&titles).skip(first).zip(widths.into_iter().zip(&natural[first..])) {
-            let front = front(i);
+            let (front, unsaved) = (front(i), needs_save_prompt(&self.docs[i]));
             let rect = egui::Rect::from_min_size(egui::pos2(at, strip.top()), egui::vec2(w, strip.height()));
             at = rect.right();
             // An id per document: the drag follows the tab when it moves.
             let resp = ui.interact(rect, egui::Id::new(("fv_doc_tab", self.docs[i].serial)), egui::Sense::click_and_drag());
             let crossed = front || w >= own_w.min(dpi::s(CROSS_FROM_W));
-            // The name in the tab's room, cut with "…", the full name in the tooltip.
+            // The name in the tab's room (3 further in after a dot, 3 nearer to the ✕), cut with "…", the full name in
+            // the tooltip.
             let room = (w - if crossed { dpi::s(TAB_PAD) } else { dpi::s(NAME_LEFT) + dpi::s(NAME_RIGHT) }).max(0.0);
             let fitted = i18n::fit_with(|t, s| text::level_words(&ctx, t, s, front, pal.text).size().x, title, size, room);
             let name = text::level_words(&ctx, &fitted.text, fitted.size, front, if front { pal.text } else { pal.icon });
@@ -159,7 +170,9 @@ impl App {
             });
             let on_cross = cross.is_some_and(|c| c.1);
             // The name's tooltip is not asked for while the pointer is on the ✕ (it has its own).
-            if fitted.cut && !on_cross {
+            if unsaved && !on_cross {
+                crate::tips::pointer_tip(ui, &resp, &format!("● {title}"), &i18n::tr("tab-unsaved"), false);
+            } else if fitted.cut && !on_cross {
                 crate::tips::pointer_tip(ui, &resp, "", title, false);
             }
             // A press (or a drag) brings the tab to the front; so does a
@@ -176,7 +189,7 @@ impl App {
             if resp.drag_stopped() {
                 released = Some(i);
             }
-            tabs.push(Tab { doc: i, rect, name, front, hot: resp.hovered() || on_cross, cross });
+            tabs.push(Tab { doc: i, rect, name, front, unsaved, hot: resp.hovered() || on_cross, cross });
         }
         paint_strip(ui.painter(), strip, &tabs, group_active);
         for t in &tabs {
@@ -188,8 +201,7 @@ impl App {
         // pale outline at rest, `sunken` on hover, `pressed` while pressed or open, the ribbon's chevron.
         let side = dpi::s(TAB_LIST_W);
         let hit = egui::Rect::from_min_size(egui::pos2(strip.right() - 1.0 - dpi::s(4.0) - side, strip.top() + dpi::s(4.0)), egui::Vec2::splat(side));
-        // The documents sorted by title, each with a small window
-        // image, none marked; no "Windows..." item (it belongs in a
+        // The documents sorted by title, the dot before a name as on the tabs, none marked; no "Windows..." item (it belongs in a
         // «Window» menu, which this ribbon has not). A popup
         // at the button's left under it.
         let list_id = ui.id().with("fv_doc_list");
@@ -222,11 +234,6 @@ impl App {
         if let Some(serial) = open {
             let mut order = members.clone();
             order.sort_by_key(|&i| self.docs[i].title().to_lowercase());
-            let window = |p: &egui::Painter, r: egui::Rect, _c: egui::Color32| {
-                let w = egui::Rect::from_center_size(r.center(), egui::vec2(12.0, 10.0));
-                p.rect_stroke(w, 0.0, egui::Stroke::new(1.0f32, pal.muted));
-                p.rect_filled(egui::Rect::from_min_max(w.left_top(), egui::pos2(w.left() + 3.0, w.bottom())), 0.0, pal.accent);
-            };
             let n = order.len();
             if n > 0 && (list_keys.0 || list_keys.1) {
                 hot = Some(match (hot, list_keys.1) {
@@ -246,7 +253,12 @@ impl App {
                 crate::popmenu::menu_frame(ui, |ui| {
                     crate::popmenu::cut_to_screen(ui, list_id.with(serial), hit.left_bottom(), Some(hit.top()), |ui| {
                         for (k, i) in order.iter().copied().enumerate() {
-                            if crate::popmenu::mark_item_icon(ui, &self.docs[i].title(), None, true, None, hot == Some(k), Some(&window)).clicked() {
+                            let row = crate::popmenu::mark_item_keys(ui, &self.docs[i].title(), None, true, None, hot == Some(k));
+                            if needs_save_prompt(&self.docs[i]) {
+                                let at = egui::pos2(crate::popmenu::label_left(row.rect) - dpi::s(NAME_AFTER_DOT - DOT_MID), row.rect.center().y);
+                                ui.painter().circle_filled(at, DOT_R * dpi::k(), pal.accent);
+                            }
+                            if row.clicked() {
                                 activate = Some(i);
                             }
                         }
@@ -318,7 +330,11 @@ fn paint_strip(p: &egui::Painter, strip: egui::Rect, tabs: &[Tab], group_active:
         }
         let ink = if t.front { pal.text } else { pal.icon };
         let y = strip.top() + dpi::s(TAB_MID) - t.name.size().y / 2.0;
-        p.galley(egui::pos2(t.rect.left() + dpi::s(NAME_LEFT), y), t.name.clone(), ink);
+        if t.unsaved {
+            p.circle_filled(egui::pos2(t.rect.left() + dpi::s(DOT_MID), strip.top() + dpi::s(TAB_MID)), DOT_R * dpi::k(), pal.accent);
+        }
+        let left = dpi::s(if t.unsaved { NAME_AFTER_DOT } else { NAME_LEFT });
+        p.galley(egui::pos2(t.rect.left() + left, y), t.name.clone(), ink);
         let Some((cross, hot)) = t.cross else { continue };
         if hot {
             p.rect_filled(cross, dpi::s(3.0), pal.border);
@@ -327,6 +343,17 @@ fn paint_strip(p: &egui::Painter, strip: egui::Rect, tabs: &[Tab], group_active:
         let (c, d) = (cross.center(), 3.5 * dpi::k());
         p.line_segment([c + egui::vec2(-d, -d), c + egui::vec2(d, d)], st);
         p.line_segment([c + egui::vec2(d, -d), c + egui::vec2(-d, d)], st);
+    }
+}
+
+impl App {
+    /// A change is marked as the frame ends, after the strips: one more frame when the dots they show are not the right ones.
+    pub(crate) fn redraw_dots(&self, ctx: &egui::Context) {
+        let unsaved = self.docs.iter().filter(|d| needs_save_prompt(d));
+        let right = unsaved.clone().count() == self.geo.dotted.len() && unsaved.into_iter().all(|d| self.geo.dotted.contains(&d.serial));
+        if !right {
+            ctx.request_repaint();
+        }
     }
 }
 

@@ -350,10 +350,11 @@ pub fn marks_modified(cmd: &Command) -> bool {
 }
 
 /// Whether closing asks to save: a `.sto` record closes without a question;
-/// any other document asks when it is modified.
+/// any other document asks when it is modified. Its tab has the dot then: asked in every frame, so a look at the kept
+/// flag and the name's end only, whatever the record's size.
 pub fn needs_save_prompt(d: &Doc) -> bool {
-    let sto = d.path.as_ref().is_some_and(|p| p.to_string_lossy().to_lowercase().ends_with(".sto"));
-    d.set.modified && !sto
+    let sto = |p: &std::path::Path| p.as_os_str().as_encoded_bytes().last_chunk::<4>().is_some_and(|end| end.eq_ignore_ascii_case(b".sto"));
+    d.set.modified && !d.path.as_deref().is_some_and(sto)
 }
 
 /// The refusal to write a pre-2013 record as `.cff`, in the interface language.
