@@ -303,11 +303,11 @@ are [below](#the-settings-of-two-records-of-one-name)):
   own, a save leaves it to that one and writes the record's own file; else it writes `rec.set`.
 - The archive search deletes with a record its own settings only, and all of them when both records are chosen.
 - CASTOR 0.11 and older read `rec.set` for either record, the note does not hinder them, and do not know the other file.
-
 - A record copied or renamed by hand needs its `rec.cfg.set` or `rec.cff.set` with it, when it has one. The archive has all
   that a record needs in one `rec.set`.
 - A record called `a.cfg.cfg` has its settings in `a.cfg.set`, the name of a file of `a.cfg`'s own: these two in one folder
   are not told apart.
+
 ### The archive («Архів осцилограми (.zip)»)
 
 The archive has the record as it is shown, saved or not (#649), under the record's own name: the `.cfg` and the `.dat` or the
@@ -322,6 +322,8 @@ is, modified too.
   format and kind of file, but for the computed channels: they stay formulas in the `.set`. One whose formula is gone, as a
   channel it was over has been deleted, is a channel of the record. Nothing is asked; what the files cannot keep (an impedance
   over the type's limit, the angle of a channel without a formula) is said in one box after the archive is written.
+- An archive of 4 GB or more is refused, for the `.zip` format counts no further (#686). One that is there stays until the
+  new one is written whole.
 - The `.set` has the comment too when it is not plain ASCII, and the code page of a record that is read in KOI8-R, as the
   program that opens it elsewhere would have to guess them.
 

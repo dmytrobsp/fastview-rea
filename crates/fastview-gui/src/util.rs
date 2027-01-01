@@ -65,10 +65,31 @@ pub fn png_rgba(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
     out
 }
 
+#[cfg(test)]
+thread_local! {
+    /// In the place of the most bytes a `.zip` can have, on this thread.
+    pub static MOST_ZIP: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+}
+
+/// Whether a `.zip` of `files` files and `size` bytes can be written: its counts are of 32 and 16 bits, the largest of each
+/// of which says that the count is elsewhere (#686).
+fn zip_holds(files: usize, size: u64) -> bool {
+    let most = u64::from(u32::MAX) - 1;
+    #[cfg(test)]
+    let most = MOST_ZIP.get().unwrap_or(most);
+    files < usize::from(u16::MAX) && size <= most
+}
+
 /// Build a ZIP archive with the given `(name, bytes)` entries, stored (no
-/// compression). Good enough to bundle a COMTRADE record for sending.
-pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
-    let mut out = Vec::new();
+/// compression). Good enough to bundle a COMTRADE record for sending. The error: how many bytes it would have, when that is
+/// more than such a file can.
+pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Result<Vec<u8>, u64> {
+    // A file's two headers are 30 and 46 bytes and its name each, the end of the archive is 22.
+    let size = entries.iter().map(|(name, data)| 76 + 2 * name.len() as u64 + data.len() as u64).sum::<u64>() + 22;
+    if !zip_holds(entries.len(), size) {
+        return Err(size);
+    }
+    let mut out = Vec::with_capacity(size as usize);
     let mut central = Vec::new();
     let mut offsets: Vec<u32> = Vec::new();
     // (Bit 11: the name is in UTF-8.)
@@ -126,7 +147,7 @@ pub fn zip_store(entries: &[(String, Vec<u8>)]) -> Vec<u8> {
     out.extend_from_slice(&cd_len.to_le_bytes());
     out.extend_from_slice(&cd_start.to_le_bytes());
     out.extend_from_slice(&0u16.to_le_bytes());
-    out
+    Ok(out)
 }
 
 #[cfg(test)]
@@ -146,7 +167,9 @@ mod tests {
 
     #[test]
     fn zip_has_signatures() {
-        let z = zip_store(&[("a.txt".into(), b"hello".to_vec())]);
+        let z = zip_store(&[("a.txt".into(), b"hello".to_vec())]).unwrap();
+        assert_eq!(z.len(), 76 + 2 * 5 + 5 + 22);
+        assert!(zip_holds(65_534, u64::from(u32::MAX) - 1) && !zip_holds(65_535, 0) && !zip_holds(1, u64::from(u32::MAX)));
         assert_eq!(&z[0..4], &0x0403_4b50u32.to_le_bytes());
         assert!(z.windows(4).any(|w| w == 0x0605_4b50u32.to_le_bytes()));
     }

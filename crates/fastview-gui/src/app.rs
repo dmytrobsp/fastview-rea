@@ -3764,21 +3764,26 @@ impl App {
             app.docs[ai].drop_bar_position();
             let packed = match app.pack_record(ai, Self::csv_string) {
                 Ok(p) => p,
-                Err(e) => {
-                    app.status = tr_args("status-archive-error", &[("error", e.as_str().into())]);
-                    return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error);
-                }
+                Err(e) => return app.dlg.push_alert_icon(e, crate::dialogs::MsgIcon::Error),
             };
             let name = &app.docs[ai].name;
             let zip = crate::util::zip_store(&packed.files.into_iter().map(|(ext, b)| (format!("{name}.{ext}"), b)).collect::<Vec<_>>());
-            match std::fs::write(&path, zip) {
+            let zip = match zip {
+                Ok(z) => z,
+                Err(size) => {
+                    let size = format!("{:.1}", size as f64 / f64::from(1u32 << 30));
+                    return app.dlg.push_alert_icon(tr_args("archive-too-large", &[("size", size.into())]), crate::dialogs::MsgIcon::Error);
+                }
+            };
+            // (An archive that is there stays when the new one cannot be written.)
+            match crate::recfiles::write_all(&[(path.clone(), zip)]) {
                 Ok(()) => {
                     app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]);
                     if !packed.notes.is_empty() {
                         app.dlg.push_alert(tr_args("archive-notes", &[("notes", packed.notes.join("\n").into())]));
                     }
                 }
-                Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
+                Err(e) => app.dlg.push_alert(crate::setfile::failed_save_text(&e.to_string(), &path)),
             }
         });
     }
@@ -6595,7 +6600,8 @@ mod undo_gap_tests {
         }
     }
 
-    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`.
+    /// #540: a `.cff` whose comment section has gained CRs is saved with one line end, as `.cff` and as `.cfg`. (The last one
+    /// is the section's own, #685.)
     #[test]
     fn a_damaged_cff_comment_section_heals() {
         let dir = tempfile::tempdir().unwrap();

@@ -645,7 +645,8 @@ status-no-record-archive = No record to archive.
 
 status-archived = Archive saved: { $path }
 
-status-archive-error = Archive error: { $error }
+# $size: the gigabytes the archive would have.
+archive-too-large = The archive is not saved: it would have { $size } GB, and a .zip file holds less than 4 GB. Send the files of the oscillogram without an archive.
 
 # After the archive is written. $notes: what its files do not keep, a line each.
 archive-notes =

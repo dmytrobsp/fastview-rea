@@ -398,6 +398,86 @@ fn a_comma_in_a_pasted_name_ends_no_field() {
     assert_eq!(app.docs[0].osc.analog.iter().filter(|c| c.id.contains("Струм, фаза і") && c.unit == "A").count(), 2);
 }
 
+/// Blanks at the ends of a pasted name, as a rename may give them, are not read back from a `.cfg`: the settings have them.
+#[test]
+fn blanks_around_a_pasted_name_stay() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    app.docs[0].osc.analog[0].id = " Uab".into();
+    app.docs[0].mark_alias(ChanKey::Analog(0), true);
+    app.docs[0].selection = [ChanKey::Analog(0)].into();
+    app.copy_channels_for_merge();
+    app.paste_channels_for_merge();
+    let pasted = app.docs[0].pending[0].name().to_string();
+    assert!(pasted.starts_with(' '), "{pasted:?}");
+    app.docs[0].chans[0].invert = true;
+    app.docs[0].recompute_signals();
+    let (b, _out, _) = through(&mut app, dir.path());
+    let to = dir.path().join("out.cfg");
+    app.save_doc_to(0, &to).unwrap();
+    check(&app, &b, Some(0.0), "archived");
+    check(&app, &again(&to), None, "saved as");
+    assert!(app.docs[0].osc.analog.iter().any(|c| c.id == pasted));
+}
+
+/// The archive that is there stays when the new one cannot be written, and a box says so.
+#[test]
+fn a_failed_archive_leaves_the_old_one() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let out = tempfile::tempdir().unwrap();
+    let zip = out.path().join("the.zip");
+    std::fs::write(&zip, "the old one").unwrap();
+    crate::recfiles::FULL_AFTER.set(Some(1000));
+    let there = archived(&mut app, &zip);
+    crate::recfiles::FULL_AFTER.set(None);
+    assert_eq!(there, b"the old one");
+    assert!(app.dlg.alert().is_some_and(|t| t.contains("the.zip")), "{:?}", app.dlg.alert());
+    assert_eq!(listing(out.path()).len(), 1, "nothing beside it");
+    app.dlg.alerts.clear();
+    assert!(archived(&mut app, &zip).starts_with(b"PK") && app.dlg.alert().is_none());
+}
+
+/// An archive of more bytes than a `.zip` can count is refused before anything is written.
+#[test]
+fn an_archive_too_large_is_refused() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let out = tempfile::tempdir().unwrap();
+    let zip = out.path().join("the.zip");
+    let whole = archived(&mut app, &zip).len() as u64;
+    for (most, refused) in [(whole, false), (whole - 1, true)] {
+        std::fs::write(&zip, "the old one").unwrap();
+        crate::util::MOST_ZIP.set(Some(most));
+        let there = archived(&mut app, &zip);
+        crate::util::MOST_ZIP.set(None);
+        assert_eq!(there == b"the old one", refused, "{most} of {whole}");
+        assert_eq!(app.dlg.alerts.len(), usize::from(refused));
+    }
+}
+
+/// The comment of a written `.cff` has its line to itself in every section, and is read back as typed without the settings.
+#[test]
+fn a_comment_in_a_cff_ends_its_line() {
+    for typed in ["a note", "one\ntwo", "Нотатка і", "a line\n"] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "FLOAT32", 2013);
+        app.docs[0].type_record_comment(typed);
+        app.append_computed(&[("K".into(), "Ua*2".into())]).unwrap();
+        let out = dir.path().join("out.cff");
+        app.save_doc_to(0, &out).unwrap();
+        // (And once more, as it was read.)
+        again(&out).save_doc_to(0, &dir.path().join("two.cff")).unwrap();
+        for file in ["out", "two"] {
+            let bytes = std::fs::read(dir.path().join(file).with_extension("cff")).unwrap();
+            let want = [b"--- file type: HDR ---\r\n".to_vec(), comtrade::encode_text(&typed.replace('\n', "\r\n"), Encoding::Cp1251), b"\r\n--- file type: DAT".to_vec()].concat();
+            assert!(bytes.windows(want.len()).any(|w| w == want), "{typed:?}: {file}");
+            std::fs::remove_file(dir.path().join(file).with_extension("set")).unwrap();
+            assert_eq!(comment(&again(&dir.path().join(file).with_extension("cff")).docs[0]), typed, "{file}");
+        }
+    }
+}
+
 /// What the archive cannot hold is said after it is written, in one box: the angle of a channel without its formula.
 #[test]
 fn what_the_archive_loses_is_said_after_it() {

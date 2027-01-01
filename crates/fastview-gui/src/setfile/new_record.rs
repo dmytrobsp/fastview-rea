@@ -482,8 +482,8 @@ impl Doc {
         for (i, id) in taken.iter().enumerate() {
             let k = if i < na { ChanKey::Analog(i) } else { ChanKey::Digital(i - na) };
             // (An own name goes as it came, one that another channel has as well. A pasted one may have come from a rename,
-            // with what ends a field of the `.cfg`.)
-            let own = self.original_name(k).is_none() && !id.contains([',', '\r', '\n']);
+            // with what a field of the `.cfg` cannot hold.)
+            let own = self.original_name(k).is_none() && comtrade::field(id) == *id;
             in_file.push(if own { id.clone() } else { String::new() });
         }
         for i in 0..in_file.len() {

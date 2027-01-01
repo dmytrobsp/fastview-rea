@@ -647,7 +647,8 @@ status-no-record-archive = Немає осцилограми для архіву
 
 status-archived = Архів збережено: { $path }
 
-status-archive-error = Помилка архівування: { $error }
+# $size: the gigabytes the archive would have.
+archive-too-large = Архів не збережено: він мав би { $size } ГБ, а файл .zip вміщує менше ніж 4 ГБ. Передайте файли осцилограми без архіву.
 
 # After the archive is written. $notes: what its files do not keep, a line each.
 archive-notes =
