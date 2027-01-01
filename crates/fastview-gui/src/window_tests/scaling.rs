@@ -366,3 +366,43 @@ fn make_app_passes_the_system_dpi_to_the_chrome() {
     let src = include_str!("../main.rs");
     assert!(src.contains(concat!("start_scaling(DEVICE_PIXELS, ctx, scale, ", "system_dpi_scale());")));
 }
+
+/// #474: off Windows at egui's fractional scale no line of the window's chrome is left 1.25 or 1.75 pixels wide: the
+/// view frames, the docking frames, the ribbon's and bars' rules and the «Канали» window's frames and grid are whole
+/// device pixels on whole device pixels.
+#[test]
+fn the_windows_one_point_lines_are_whole_device_pixels_at_a_fractional_scale() {
+    fn walk(s: &egui::Shape, ppp: f32, seen: &mut usize) {
+        let on_grid = |v: f32| (v * ppp - (v * ppp).round()).abs() < 1e-3;
+        let pen = (ppp).round() / ppp;
+        match s {
+            egui::Shape::Vec(v) => v.iter().for_each(|s| walk(s, ppp, seen)),
+            egui::Shape::LineSegment { points: [a, b], stroke } if a.x == b.x || a.y == b.y => {
+                assert!(stroke.width != 1.0, "ppp {ppp}: a 1 pt line {a:?} - {b:?}");
+                if stroke.width == pen {
+                    let at = if a.y == b.y { a.y } else { a.x };
+                    assert!(on_grid(at - pen / 2.0), "ppp {ppp}: a line at {a:?} - {b:?}");
+                    *seen += 1;
+                }
+            }
+            egui::Shape::Rect(r) => assert!(r.stroke.width != 1.0, "ppp {ppp}: a 1 pt outline {:?}", r.rect),
+            _ => {}
+        }
+    }
+    dpi::set(96);
+    for ppp in [1.25f32, 1.5, 1.75] {
+        let mut app = demo(&[app::Command::ChannelsDialog]);
+        let ctx = egui::Context::default();
+        theme::apply(&ctx);
+        ctx.set_pixels_per_point(ppp);
+        let mut shapes = Vec::new();
+        for _ in 0..4 {
+            let raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(1100.0, 700.0))), ..Default::default() };
+            shapes = ctx.run(raw, |ctx| app.frame_ui(ctx)).shapes;
+        }
+        assert_eq!(ctx.pixels_per_point(), ppp);
+        let mut seen = 0;
+        shapes.iter().for_each(|s| walk(&s.shape, ppp, &mut seen));
+        assert!(seen > 20, "ppp {ppp}: {seen} hairlines");
+    }
+}

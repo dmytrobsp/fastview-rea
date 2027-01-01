@@ -12,6 +12,7 @@ mod axis_page;
 mod banned_words;
 mod chandlg;
 mod colordlg;
+mod crisp;
 mod chansel;
 mod comments;
 mod d2d;
@@ -1367,6 +1368,10 @@ impl App {
         self.geo.ppp = ctx.pixels_per_point();
         // Line widths round to whole device pixels: off Windows egui's points may be 1.25 or 1.5 device pixels (#383).
         dpi::set_device(if DEVICE_PIXELS { 1.0 } else { self.geo.ppp });
+        // The chrome's 1 pt lines too, off Windows (#474; in tests on Windows as well, where they run at other scales).
+        if !DEVICE_PIXELS || cfg!(test) {
+            crisp::install(ctx);
+        }
         // Every dialog is modal: while one is up, a backdrop between the
         // panels and the windows takes the pointer, and no shortcuts run.
         // A frame control holding the keyboard focus (the merge bar's combo box and buttons, the tab
