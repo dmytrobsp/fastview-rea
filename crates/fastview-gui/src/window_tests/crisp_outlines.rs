@@ -130,6 +130,14 @@ const SCENES: &[Scene] = &[
         let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
         a.add_doc(app::Doc::new(osc, "second".into()));
     }),
+    ("four records in two tab groups", |a| {
+        for n in ["ПС-1 02.03.cfg", "ДЗ Л-3 пуск.cff", "Т-1 диф.cfg"] {
+            let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
+            a.add_doc(app::Doc::new(osc, n.into()));
+        }
+        a.docs[2].mdi_group = 1;
+        a.docs[3].mdi_group = 1;
+    }),
     ("circle diagram with characteristics", |a| {
         a.dispatch(C::ActivatePane(PaneId::CIRCLE));
         a.plane_mut(PaneId::CIRCLE).block_idx = 1;

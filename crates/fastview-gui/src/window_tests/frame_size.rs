@@ -213,11 +213,11 @@ fn the_first_run_frame_keeps_the_minimum_tracking_size() {
 /// #147, #155: on a first run's frame, the MDI area at every display scale. This pins the CASTOR layout: the docks'
 /// create sizes (500 / 200) and the dividers grow with the display, the area keeps 200 pt where the frame is wide
 /// enough (the blocks' floor is 100 pt); the widths 230, 253, 303, 354, 404 at 100 / 125 / 150 / 175 / 200 %. The
-/// heights, 179 / 152 / 126, are set by the 18 pt status bar and the 23 pt tab strip (the parameters bar is gone
+/// heights, 179 / 152 / 126, are set by the 18 pt status bar and the 28 pt tab strip (the parameters bar is gone
 /// since 0.7.3, #319).
 #[test]
 fn a_first_runs_mdi_area_follows_the_display_at_every_scale() {
-    // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts 6 px under it)
+    // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area starts right under it)
     for (dpi, work, want) in [(96u32, [1280.0, 752.0], 230.0), (120, [1280.0, 740.0], 253.0), (144, [1280.0, 728.0], 303.0), (168, [1280.0, 716.0], 354.0), (192, [1280.0, 704.0], 404.0)] {
         dpi::set(dpi);
         let ctx = egui::Context::default();
@@ -226,7 +226,7 @@ fn a_first_runs_mdi_area_follows_the_display_at_every_scale() {
         let [w, h] = first_run_client(work, dpi);
         frames(&mut app, &ctx, Vec2::new(w, h), vec![vec![]; 4]);
         assert_eq!(app.geo.mdi_area.width(), want, "dpi {dpi}: {:?}", app.geo.mdi_area);
-        assert_eq!(app.geo.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.geo.mdi_area);
+        assert_eq!(app.geo.mdi_area.top(), ribbon::total_h(), "dpi {dpi}: {:?}", app.geo.mdi_area);
     }
     dpi::set(96);
 }
@@ -256,8 +256,8 @@ fn a_clamped_first_runs_mdi_area_keeps_its_room_at_175_and_200() {
 /// 125 / 150 / 175 / 200 %, the heights the work area's less the ribbon and the status bar.
 #[test]
 fn a_maximised_frames_mdi_area_follows_the_display_at_every_scale() {
-    // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from 6 px
-    // under it to the status bar)
+    // (the heights were pinned under the old ribbon; the CASTOR ribbon's height replaces it: the area runs from it
+    // to the status bar)
     for (dpi, work, want) in [(96u32, [1280.0, 752.0], 566.0), (120, [1280.0, 740.0], 591.0), (144, [1280.0, 728.0], 645.0), (168, [1280.0, 716.0], 698.0), (192, [1280.0, 704.0], 750.0)] {
         dpi::set(dpi);
         let ctx = egui::Context::default();
@@ -271,7 +271,7 @@ fn a_maximised_frames_mdi_area_follows_the_display_at_every_scale() {
             let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
         }
         assert_eq!(app.geo.mdi_area.width(), want, "dpi {dpi}: {:?}", app.geo.mdi_area);
-        assert_eq!(app.geo.mdi_area.top(), ribbon::total_h() + dpi::s(6.0), "dpi {dpi}: {:?}", app.geo.mdi_area);
+        assert_eq!(app.geo.mdi_area.top(), ribbon::total_h(), "dpi {dpi}: {:?}", app.geo.mdi_area);
     }
     dpi::set(96);
 }
@@ -293,7 +293,7 @@ fn the_mdi_area_keeps_its_room_at_1280_by_720() {
 }
 
 /// #319: no «Параметри осцилограми» button and no parameters bar: no panel of that name, the lanes' area
-/// starts under the ribbon's strip, and the saved key is gone.
+/// starts right under the ribbon, and the saved key is gone.
 #[test]
 fn there_is_no_parameters_bar() {
     use egui::containers::panel::PanelState;
@@ -307,9 +307,9 @@ fn there_is_no_parameters_bar() {
     app.store.view.insert("Workspace/ParamBar/IsVisible".into(), "1".into());
     app.save_workspace(None);
     assert!(!app.store.view.contains_key("Workspace/ParamBar/IsVisible"), "an old file's key is dropped");
-    // The first thing under the ribbon's strip is the MDI area (the merge bar is off).
-    let top = PanelState::load(&ctx, egui::Id::new("fv_under_ribbon")).expect("the strip").rect.bottom();
-    assert!((app.geo.mdi_area.top() - top).abs() < 12.0, "MDI area {:?} under the strip at {top}", app.geo.mdi_area);
+    // The first thing under the ribbon is the MDI area (the merge bar is off).
+    let top = PanelState::load(&ctx, egui::Id::new("top")).expect("the ribbon").rect.bottom();
+    assert_eq!(app.geo.mdi_area.top(), top);
 }
 
 /// The document tabs sit in the MDI area: under the ribbon and

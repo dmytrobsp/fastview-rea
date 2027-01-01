@@ -1,7 +1,7 @@
 //! The groups [`App`](super::App)'s fields are kept in, each with the values the program starts with (its `Default`).
 //! What fits no group (the documents, the library, the settings, a dialog family's own state) is a field of `App`.
 
-use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom, TabAuto};
+use super::{ChanKey, ColorTarget, CommentEdit, CopyFocus, PaneId, PaneMap, RectZoom};
 use eframe::egui;
 
 /// What the last frame drew and where, in points: hit tests, the copy pictures, the printing and the tests read it.
@@ -261,8 +261,6 @@ pub struct MdiUi {
     pub drop: Option<(u64, egui::Pos2)>,
     /// The counter behind `Doc::front_stamp`.
     pub front_counter: u64,
-    /// The tabs' auto-colour state, one for the whole program.
-    pub tab_auto: TabAuto,
     /// A document group's ▾ list was open at the last frame.
     pub doc_list_open: bool,
     /// The view being drawn belongs to the active tab group (a group's view takes the keys only then; every other
@@ -278,7 +276,6 @@ impl Default for MdiUi {
             vertical: true,
             drop: None,
             front_counter: 0,
-            tab_auto: TabAuto::default(),
             doc_list_open: false,
             view_in_front: true,
         }

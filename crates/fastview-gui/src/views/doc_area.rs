@@ -88,25 +88,19 @@ impl App {
     /// as the active one: the tab strip, the view (or the preview, in the active group), the border.
     fn doc_group_ui(&mut self, ui: &mut egui::Ui, g: usize, front_is_active: bool) {
         let pal = crate::theme::palette();
-        let edge = egui::Stroke::new(1.0f32, pal.line);
-        egui::Frame::none().fill(pal.window).stroke(edge).inner_margin(egui::Margin::same(1.0)).show(ui, |ui| {
+        egui::Frame::none().fill(pal.window).show(ui, |ui| {
             ui.set_min_size(ui.available_size());
             ui.spacing_mut().item_spacing = egui::Vec2::ZERO;
-        // 23 pt (design 1): a 3 pt gap, the 19 pt tabs, the strip's 1 pt line.
+        // The tabs' strip right at the group's top, over its whole width (#647).
         egui::TopBottomPanel::top(if g == 0 { egui::Id::new("fv_doc_tabs") } else { egui::Id::new(("fv_doc_tabs", g)) })
-            .exact_height(crate::dpi::s(23.0))
+            .exact_height(crate::dpi::s(crate::doctabs::TAB_H))
             .show_separator_line(false)
             .frame(egui::Frame::none())
-            .show_inside(ui, |ui| {
-                let r = ui.max_rect();
-                ui.painter().rect_filled(r, 0.0, pal.sunken);
-                ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
-                self.doc_tabs(ui, g, front_is_active);
-            });
+            .show_inside(ui, |ui| self.doc_tabs(ui, g, front_is_active));
         egui::CentralPanel::default()
             // No frame in the tab's colour (#407), no margin round the view: its client edge is one 1 px rule at the
-            // left, right and bottom; the strip's own line is the rule at the top.
-            .frame(egui::Frame::none())
+            // left, right and bottom, 1 px in from the group's; the strip's own line is the rule at the top.
+            .frame(egui::Frame::none().inner_margin(egui::Margin { top: 0.0, ..egui::Margin::same(1.0) }))
             .show_inside(ui, |ui| {
                 let edge = ui.available_rect_before_wrap();
                 egui::Frame::none().fill(ui.visuals().panel_fill).inner_margin(egui::Margin::same(crate::dpi::s(2.0))).show(ui, |ui| {

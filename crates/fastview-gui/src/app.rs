@@ -137,57 +137,6 @@ pub fn about_lines() -> [String; 3] {
     [tr("about-line-1"), "COMTRADE Analysis & Synthesis Tool".into(), "for Oscillogram Records".into()]
 }
 
-/// The colours document tabs take automatically (a screen of more than 256
-/// colours), in order.
-pub const TAB_COLORS: [(u8, u8, u8); 16] = [
-    (197, 212, 242),
-    (255, 220, 120),
-    (190, 206, 161),
-    (240, 160, 161),
-    (188, 168, 225),
-    (156, 193, 182),
-    (247, 184, 134),
-    (217, 173, 194),
-    (165, 194, 215),
-    (179, 166, 190),
-    (234, 214, 163),
-    (246, 250, 125),
-    (181, 233, 157),
-    (95, 195, 207),
-    (193, 131, 131),
-    (202, 202, 213),
-];
-
-/// The two counters behind the tab colours (the last index given and a
-/// counter; both start at 0 and are shared by every tab control of the
-/// process).
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct TabAuto {
-    pub last: usize,
-    pub counter: usize,
-}
-
-impl TabAuto {
-    /// The colour of a tab without one at position `pos`, whose left
-    /// neighbour has colour `prev`: `pos` mod 16, unless that
-    /// is the last index given or the neighbour's colour — then the next
-    /// counter value mod 16, each time.
-    pub fn assign(&mut self, pos: usize, prev: Option<usize>) -> usize {
-        let n = TAB_COLORS.len();
-        let mut idx = pos % n;
-        if idx == self.last {
-            self.counter += 1;
-            idx = self.counter % n;
-        }
-        if prev.is_some_and(|p| TAB_COLORS[p] == TAB_COLORS[idx]) {
-            self.counter += 1;
-            idx = self.counter % n;
-        }
-        self.last = idx;
-        idx
-    }
-}
-
 /// The keyboard focus as copy's picture sees it.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub enum CopyFocus {
@@ -1050,9 +999,6 @@ pub struct Doc {
     /// The element under the pointer, drawn selected: set by
     /// a pointer move over the plot, kept when the pointer leaves it.
     pub comment_hot: Option<usize>,
-    /// Its tab's colour, an index into [`TAB_COLORS`], given when the tab
-    /// is first laid out.
-    pub tab_color: Option<usize>,
     /// A number of its own (its MDI child window), kept while others close.
     pub serial: u64,
     /// Its MDI tab group, 0 the first (`crate::mdi`).
@@ -1268,7 +1214,6 @@ impl Doc {
             visor_last: Default::default(),
             comments: Vec::new(),
             comment_hot: None,
-            tab_color: None,
             serial: 0,
             mdi_group: 0,
             front_stamp: 0,
@@ -2168,7 +2113,7 @@ impl DocSnapshot {
             hdr_saved: _, before_paste: _,
             // The document's identity: its file as opened or saved, its tab.
             name: _, path: _, rec_path: _, opened_from: _, cff: _, read_enc: _,
-            serial: _, mdi_group: _, front_stamp: _, tab_color: _,
+            serial: _, mdi_group: _, front_stamp: _,
             // How the record is looked at and printed: which visors show, the tool in hand, the scrolling, the band,
             // what the hide buttons hid, the print ticks.
             v_shown: _, visor_last: _, v1_placed: _, comment_mode: _, hscroll_pos: _, vscroll: _, vbar_pos: _, diff_band: _,
@@ -4283,25 +4228,6 @@ mod tests {
         d.computed.clear();
         d.channels_changed();
         assert!(fvb_core::freqcorr::of(&d.osc).is_none());
-    }
-
-    /// The tab auto colours with both counters at 0: the first tab is the
-    /// yellow (index 1), the next ones step on; a tab
-    /// opened after a close takes its position's colour unless the last
-    /// one given or its neighbour has it.
-    #[test]
-    fn tab_auto_colours_step_on_and_fill_freed_positions() {
-        let mut t = TabAuto::default();
-        assert_eq!([t.assign(0, None), t.assign(1, Some(1)), t.assign(2, Some(2))], [1, 2, 3]);
-        assert_eq!(TAB_COLORS[1], (255, 220, 120));
-        // Tabs [1, 3] after closing the middle one: position 2 is free.
-        assert_eq!(t.assign(2, Some(3)), 2);
-        // Tabs [1] alone: position 1 clashes with its neighbour → counter.
-        let mut t = TabAuto { last: 2, counter: 3 };
-        assert_eq!(t.assign(1, Some(1)), 4);
-        // Wraps after sixteen.
-        let mut t = TabAuto { last: 0, counter: 15 };
-        assert_eq!(t.assign(16, None), 0);
     }
 
     #[test]

@@ -42,7 +42,7 @@ use std::sync::{Arc, LazyLock, RwLock};
 use unic_langid::LanguageIdentifier;
 
 #[allow(unused_imports)]
-pub use fit::{fit, slot_fit, Face, Fitted};
+pub use fit::{fit, fit_with, slot_fit, Face, Fitted};
 #[allow(unused_imports)]
 pub use user::{load_user_languages, write_template, LangIssue, UserLanguages};
 

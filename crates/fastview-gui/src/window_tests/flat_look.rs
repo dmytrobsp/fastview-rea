@@ -45,9 +45,9 @@ fn strip_pixels(app: &mut App, at: Pos2) -> raster::Canvas {
     raster::crisp(|| raster::render_input(Vec2::new(1280.0, 720.0), 1.0, None, vec![vec![], vec![], vec![egui::Event::PointerMoved(at)], vec![]], |ctx| app.frame_ui(ctx)))
 }
 
-/// #406 / #407: neither the record tab strip nor the channel-area window draws a gradient or a frame in the
-/// record's colour, in any state of the list button (rest, hover, pressed), with one tab group and
-/// with two; and the button's face really takes the state's fill.
+/// #406 / #407 / #647: neither the record tab strip nor the channel-area window draws a gradient, and the strip has the
+/// palette's colours alone (no record has a colour of its own), in any state of the list button (rest, hover, pressed), with
+/// one tab group and with two; and the button's face really takes the state's fill.
 #[test]
 fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
     let pal = theme::palette();
@@ -67,7 +67,7 @@ fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
         let strips = w.app.geo.mdi_strips.clone();
         let btn = w.app.geo.list_buttons[0];
         let all = w.app.geo.mdi_rects.iter().fold(Rect::NOTHING, |a, r| a.union(*r));
-        let tab_colors: Vec<egui::Color32> = app::TAB_COLORS.iter().map(|&(r, g, b)| egui::Color32::from_rgb(r, g, b)).collect();
+        let own = [pal.text, pal.icon, pal.line, pal.border, pal.sunken, pal.pressed, pal.window, pal.accent, pal.checked, theme::TAB_STRIP, theme::TAB_HOVER, theme::TAB_CROSS, egui::Color32::TRANSPARENT];
         for (name, at, down, face) in [("rest", Pos2::new(5.0, 5.0), false, pal.window), ("hover", btn.center(), false, pal.sunken), ("pressed", btn.center(), true, pal.pressed)] {
             let shapes = strip_shapes(&mut w.app, &ctx, at, down);
             // No gradient in a strip, of any width (the old list button's face was 15 pt wide); in the view
@@ -78,12 +78,8 @@ fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
             assert!(!has_gradient(&shapes, all, 40.0), "{groups} groups, {name}: a gradient over the MDI area");
             let mut flat = Vec::new();
             flat_shapes(&shapes, &mut flat);
-            // No shape in a record's colour but the 3 pt marker of a tab: nothing round the view.
-            for s in &flat {
-                let Some(c) = shape_colors(s).into_iter().find(|c| tab_colors.contains(c)) else { continue };
-                let in_strip = |r: Rect| strips.iter().any(|st| st.contains_rect(r));
-                let ok = matches!(s, egui::Shape::Rect(r) if r.fill == c && r.stroke.is_empty() && r.rect.width() < dpi::s(4.0) && in_strip(r.rect));
-                assert!(ok || !all.intersects(shape_bounds(s)), "{groups} groups, {name}: a shape in a record's colour {c:?} that is no tab marker: {s:?}");
+            for s in flat.iter().filter(|s| strips.iter().any(|st| st.expand(1.0).contains_rect(shape_bounds(s)))) {
+                assert!(shape_colors(s).iter().all(|c| own.contains(c)), "{groups} groups, {name}: a colour of its own: {s:?}");
             }
             // The button's face is the state's fill (the state was reached).
             let on_btn = flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.fill == face && btn.expand(1.0).contains_rect(r.rect) && r.rect.width() > btn.width() - 3.0));
@@ -93,7 +89,7 @@ fn the_tab_strip_and_the_channel_area_draw_no_gradient_or_coloured_frame() {
 }
 
 /// Two tab groups: the front tab of the group that holds the active record is `checked` with an `accent`
-/// outline; the other group's front tab is a plain `window` tab with a `line` outline and its name in semibold.
+/// outline; the other group's front tab is a `window` tab with a `line` outline; both names are in semibold (#647).
 /// The active group on the left, and on the right.
 #[test]
 fn the_active_groups_front_tab_shows_and_the_others_is_plain() {
@@ -120,18 +116,11 @@ fn the_active_groups_front_tab_shows_and_the_others_is_plain() {
         for (g, f) in [(0usize, f0), (1, f1)] {
             let tab = w.app.geo.doc_tab_rects[f];
             assert!(tab.width() > 10.0, "group {g}: its front tab is drawn");
-            let rect_with = |pred: &dyn Fn(&egui::epaint::RectShape) -> bool| flat.iter().any(|s| matches!(s, egui::Shape::Rect(r) if r.rect == tab && pred(r)));
             let semibold = flat.iter().any(|s| matches!(s, egui::Shape::Text(t) if tab.contains_rect(t.visual_bounding_rect().intersect(tab)) && tab.contains(t.pos) && t.galley.job.sections.iter().any(|sec| sec.format.font_id.family == egui::FontFamily::Name("bold".into()))));
-            if g == active_group {
-                assert!(rect_with(&|r| r.fill == pal.checked), "active group {active_group}, group {g}: the front tab is checked");
-                assert!(rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: an accent outline");
-                assert!(!semibold, "active group {active_group}, group {g}: the name is regular");
-            } else {
-                assert!(rect_with(&|r| r.fill == pal.window), "active group {active_group}, group {g}: a plain window tab");
-                assert!(!rect_with(&|r| r.stroke.color == pal.accent && r.stroke.width > 0.0), "active group {active_group}, group {g}: no accent outline");
-                assert!(rect_with(&|r| r.stroke.color == pal.line && r.stroke.width > 0.0), "active group {active_group}, group {g}: an ordinary outline");
-                assert!(semibold, "active group {active_group}, group {g}: the name is semibold");
-            }
+            let want = if g == active_group { (pal.checked, pal.accent) } else { (pal.window, pal.line) };
+            let boxes: Vec<_> = shapes.iter().filter_map(outline::read).filter(|b| b.0 == tab).map(|b| (b.1, b.2)).collect();
+            assert_eq!(boxes, [want], "active group {active_group}, group {g}: the front tab's box");
+            assert!(semibold, "active group {active_group}, group {g}: the name is semibold");
         }
     }
 }
@@ -160,8 +149,7 @@ fn shape_bounds(s: &egui::Shape) -> Rect {
 }
 
 /// Where the view meets the group's frame and the strip's line there is one rule, not a white channel between
-/// two (#407's leftover margin), and nothing in a record's colour in it: the pixels at the group's left, right and
-/// bottom edges and under the strip.
+/// two (#407's leftover margin): the pixels at the group's left, right and bottom edges and under the strip.
 #[test]
 fn the_view_meets_the_frame_and_the_strip_with_one_rule() {
     let pal = theme::palette();
@@ -174,7 +162,6 @@ fn the_view_meets_the_frame_and_the_strip_with_one_rule() {
             w.idle(3);
         }
         let canvas = strip_pixels(&mut w.app, Pos2::new(5.0, 5.0));
-        let tab_colors: Vec<[u8; 3]> = app::TAB_COLORS.iter().map(|&(r, g, b)| [r, g, b]).collect();
         let line = [pal.line.r(), pal.line.g(), pal.line.b()];
         for g in 0..groups {
             let (win, strip) = (w.app.geo.mdi_rects[g], w.app.geo.mdi_strips[g]);
@@ -195,18 +182,28 @@ fn the_view_meets_the_frame_and_the_strip_with_one_rule() {
             let sy = (strip.bottom() - 1.0) as usize;
             let t = rules((sy..sy + 5).map(|y| canvas.get(qx, y)).collect());
             assert_eq!(t, 1, "{groups} groups, group {g}: under the strip there are {t} rules");
-            // No record colour in the first 4 pixels of the frame's sides and bottom, nor in 4 rows under the strip.
-            for y in (top..bottom).step_by(3) {
-                for x in (left..left + 4).chain((win.right() as usize - 4)..win.right() as usize) {
-                    assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
-                }
-            }
-            for x in (win.left() as usize..win.right() as usize).step_by(7) {
-                for y in (sy + 1..sy + 5).chain(bottom - 3..bottom) {
-                    assert!(!tab_colors.contains(&canvas.get(x, y)), "{groups} groups, group {g}: a record's colour at {x},{y}");
-                }
-            }
         }
+    }
+}
+
+/// The diagrams' captions stand right under the ribbon as the record tabs do (#647): its line is their top edge, one pixel
+/// of it, not two. Under the merge bar, which has a gap below it, a caption has its own.
+#[test]
+fn a_caption_under_the_ribbon_has_one_line_over_it() {
+    let line = theme::rgb(theme::LINE);
+    for merging in [false, true] {
+        let mut w = Win::new();
+        if merging {
+            w.app.active_doc_mut().unwrap().selection.insert(app::ChanKey::Analog(0));
+            w.app.copy_channels_for_merge();
+            w.app.paste_channels_for_merge();
+            w.idle(3);
+        }
+        let canvas = strip_pixels(&mut w.app, Pos2::new(5.0, 5.0));
+        let (client, x) = (w.app.geo.dock_client, 1000);
+        let top = client.top() as usize;
+        let rows: Vec<bool> = (top - 2..top + 3).map(|y| canvas.get(x, y) == line).collect();
+        assert_eq!(rows, if merging { [false, false, true, false, false] } else { [false, true, false, false, false] }, "merging {merging}");
     }
 }
 

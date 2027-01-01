@@ -121,6 +121,33 @@ pub(crate) fn label(ctx: &egui::Context, pieces: &[Piece], size: f32, color: Col
     ctx.fonts(|f| f.layout_job(job))
 }
 
+/// Words with their numbers, as [`label`] has them (`strong`: the semibold faces), all on one baseline: a label centres
+/// the faces' rows, and their baselines may then lie a pixel apart.
+pub(crate) fn level_words(ctx: &egui::Context, t: &str, size: f32, strong: bool, color: Color32) -> std::sync::Arc<egui::Galley> {
+    let (words, numbers) = if strong { (bold_id(ctx, size), mono_bold(ctx, size)) } else { (FontId::proportional(size), FontId::monospace(size)) };
+    let px = ctx.pixels_per_point();
+    // A face's ascent, how far under it its baseline is (the foot of its "1") and its row's height.
+    let face = |font: &FontId| {
+        let g = ctx.fonts(|f| f.layout_no_wrap("1".into(), font.clone(), color));
+        let one = &g.rows[0].glyphs[0];
+        (one.font_impl_ascent, one.uv_rect.offset.y + one.uv_rect.size.y, g.size().y)
+    };
+    let (w, n) = (face(&words), face(&numbers));
+    // The row, some room in it for a face moved down; the words in its middle, the numbers on their baseline.
+    let height = (w.2.max(n.2) * px + 2.0).ceil() / px;
+    let words_at = ((w.0 + 0.5 * (height - w.2)) * px).round() / px;
+    let numbers_at = words_at + w.1 - n.1;
+    let mut job = egui::text::LayoutJob { first_row_min_height: height, ..Default::default() };
+    for (number, run) in number_runs(t) {
+        let (font, ascent, at) = if number { (&numbers, n.0, numbers_at) } else { (&words, w.0, words_at) };
+        // (egui places a glyph by its face's ascent and, at the bottom, by what its line's height leaves of the row.)
+        let line_height = Some(ascent + height - at);
+        job.append(run, 0.0, egui::TextFormat { line_height, valign: egui::Align::Max, ..egui::TextFormat::simple(font.clone(), color) });
+    }
+    job.wrap.max_width = f32::INFINITY;
+    ctx.fonts(|f| f.layout_job(job))
+}
+
 /// `t` in runs of numbers (true) and of what is not one: the digits, with a point, a comma or a minus inside or before
 /// them.
 fn number_runs(t: &str) -> Vec<(bool, &str)> {
@@ -153,6 +180,28 @@ mod tests {
         assert_eq!(number_runs("I макс -12.5 А."), [(false, "I макс "), (true, "-12.5"), (false, " А.")]);
         assert_eq!(number_runs("Канали"), [(false, "Канали")]);
         assert!(number_runs("").is_empty());
+    }
+
+    /// The feet of the letters and of the digits lie on one line, at every display scale and off Windows' whole pixels.
+    #[test]
+    fn words_and_numbers_stand_on_one_baseline() {
+        for ppp in [1.0f32, 1.25, 1.5, 1.75, 2.0] {
+            let ctx = egui::Context::default();
+            ctx.set_fonts(crate::app_fonts());
+            ctx.set_pixels_per_point(ppp);
+            let _ = ctx.run(Default::default(), |_| {});
+            let _ = ctx.run(Default::default(), |ctx| {
+                for size in [10.5f32, 12.5, 13.0, 16.0, 19.0, 25.0] {
+                    for strong in [false, true] {
+                        let g = level_words(ctx, "x1x-2", size, strong, Color32::BLACK);
+                        assert!(g.job.sections.len() == 4 && g.rows.len() == 1, "{:?}", g.job.sections);
+                        let feet: Vec<f32> = g.rows[0].glyphs.iter().filter(|c| c.chr != '-').map(|c| (c.pos.y + c.uv_rect.offset.y + c.uv_rect.size.y) * ppp).collect();
+                        assert!(feet.iter().all(|f| (f - feet[0]).abs() < 0.01), "ppp {ppp}, {size}, strong {strong}: {feet:?}");
+                        assert!(g.rows[0].glyphs.iter().all(|c| c.pos.y >= 0.0), "inside the row");
+                    }
+                }
+            });
+        }
     }
 
     #[test]

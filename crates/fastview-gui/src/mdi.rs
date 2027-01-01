@@ -5,8 +5,7 @@
 //! after it, vertical unless the groups already run horizontally. Over the
 //! last 40 px of a group's right (bottom) edge the drag offers that half
 //! as a new group. An emptied group's room goes to the one
-//! before it (the next, if it was first). A tab that changes
-//! group is a new tab there and takes a new colour (the next auto colour).
+//! before it (the next, if it was first).
 
 use crate::app::App;
 use eframe::egui::{Pos2, Rect};
@@ -79,7 +78,6 @@ impl App {
     pub fn move_to_group(&mut self, i: usize, g: usize) {
         let mut d = self.docs.remove(i);
         d.mdi_group = g;
-        d.tab_color = None;
         self.docs.push(d);
         self.active = Some(self.docs.len() - 1);
         // Indices shift (as a close does).
@@ -325,7 +323,6 @@ mod tests {
         app.drop_doc_tab(at(&app, 3), pos2(700.0, 700.0));
         assert_eq!(groups(&app), [(1, 0), (2, 0), (3, 1)]);
         assert_eq!(app.active, Some(at(&app, 3)));
-        assert_eq!(app.docs[at(&app, 3)].tab_color, None, "a new tab, a new colour");
         app.layout_groups(area);
         assert_eq!(app.mdi.widths, [791.0, 761.0]);
         assert_eq!((app.geo.mdi_wins[0].right(), app.geo.mdi_wins[1].left()), (791.0, 791.0), "the first group's edge inside its window");

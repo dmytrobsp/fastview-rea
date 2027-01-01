@@ -1194,12 +1194,11 @@ impl App {
                 ui.painter().hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, pal.line));
             });
         self.geo.keep_focus_rects.push(ribbon.response.rect);
-        // The frame's client area shows the splitter brush between its bars.
-        let strip = theme::SPLITTER;
-        egui::TopBottomPanel::top("fv_under_ribbon").exact_height(dpi::s(6.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
-        // The merge bar, shown after a paste — docked under the
-        // ribbon, 62 px with its lines, then 8 px of the brush.
+        // The record tabs are right under the ribbon (#647). The merge bar, shown after a paste, is docked between them:
+        // 6 px of the splitter brush, 62 px with its lines, then 8 px of the brush.
         if self.merge.is_some() {
+            let strip = theme::SPLITTER;
+            egui::TopBottomPanel::top("fv_under_ribbon").exact_height(dpi::s(6.0)).show_separator_line(false).frame(egui::Frame::none().fill(strip)).show(ctx, |_| {});
             egui::TopBottomPanel::top("mergebar")
                 .exact_height(dpi::s(62.0))
                 .show_separator_line(false)

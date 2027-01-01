@@ -391,7 +391,7 @@ impl App {
                 let font = egui::FontId::proportional(crate::dpi::font(12.0));
                 let pad = crate::dpi::s(12.0);
                 let natural: Vec<f32> = members.iter().map(|&p| ui.painter().layout_no_wrap(pane_name(p), font.clone(), crate::theme::TEXT).size().x + pad).collect();
-                // The tabs at their names' widths while they fit; else as the record tab strip does (`tab_layout`):
+                // The tabs at their names' widths while they fit; else (`tab_layout`):
                 // one width, shrinking evenly down to a minimum, then a window of tabs that holds the front one.
                 let avail = ui.available_width();
                 // A floating window is sized by its content, so a row that shrinks with it would chase its own size:
@@ -518,8 +518,10 @@ impl App {
     fn pane_body(&mut self, ui: &mut egui::Ui, v: &DockView, p: PaneId, outer: egui::Rect) {
         use crate::docking::Place;
         let place = self.dock.docks[v.unit].place;
+        // (A caption right under the ribbon; the merge bar has a gap under it.)
+        let under_ribbon = !place.floats() && self.merge.is_none() && ui.max_rect().top() <= self.geo.dock_client.top();
         // An outside window has the system's title bar only (#156).
-        let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_name(p), (!place.floats()).then_some(place == Place::AutoHide)) };
+        let act = if self.outside.drawing.is_some() { CaptionAct::default() } else { pane_caption(ui, &crate::theme::palette(), &pane_name(p), (!place.floats()).then_some(place == Place::AutoHide), under_ribbon) };
         // A press on the caption gives the pane the focus (a left press:
         // SetFocus on the pane or its one child window; a right press: on
         // the pane).
@@ -1755,13 +1757,13 @@ pub(crate) fn pane_name(p: PaneId) -> String {
 /// Diagram `p`'s name in `room` points, for a fitted row: shrunk, then cut with «…». A copy's number is kept and the
 /// type's words are cut («Векторна діагр… 2»), so the copies of one type stay apart.
 pub(crate) fn fit_pane_name(ctx: &egui::Context, p: PaneId, size: f32, room: f32) -> crate::i18n::Fitted {
-    let whole = crate::doctabs::tab_name_fit(ctx, &pane_name(p), size, room, false);
+    let whole = crate::doctabs::tab_name_fit(ctx, &pane_name(p), size, room);
     if !whole.cut || p.n == 0 {
         return whole;
     }
     let suffix = format!(" {}", p.n + 1);
     let suffix_w = ctx.fonts(|f| f.layout_no_wrap(suffix.clone(), egui::FontId::proportional(size), egui::Color32::BLACK).size().x);
-    let mut title = crate::doctabs::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w, false);
+    let mut title = crate::doctabs::tab_name_fit(ctx, &pane_title(p.kind), size, room - suffix_w);
     title.text.push_str(&suffix);
     title.cut = true;
     title
@@ -1916,8 +1918,8 @@ struct CaptionAct {
 /// pane; the caption itself takes double-clicks and drags. Drawn (Office
 /// 2007 blue): 20 px with a 1 px light top edge on a flat band,
 /// the title 4 px in in the 9 pt UI font, the close and pin glyphs flat
-/// 1 px drawings 11 / 26 px from the right edge.
-fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pinned: Option<bool>) -> CaptionAct {
+/// 1 px drawings 11 / 26 px from the right edge. Right `under_ribbon` the ribbon's line is its top edge.
+fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pinned: Option<bool>, under_ribbon: bool) -> CaptionAct {
     use crate::dpi::s;
     // 29 / 33 px at 125 % / 150 % (the caption grows with the system
     // font), its font, inset and buttons grown with it.
@@ -1945,7 +1947,9 @@ fn pane_caption(ui: &mut egui::Ui, pal: &crate::theme::Palette, title: &str, pin
     }
     let p = ui.painter();
     p.rect_filled(rect, 0.0, pal.sunken);
-    p.px_hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0f32, pal.line));
+    if !under_ribbon {
+        p.px_hline(rect.x_range(), rect.top(), egui::Stroke::new(1.0f32, pal.line));
+    }
     let ink = pal.text;
     let font = egui::FontId::proportional(crate::dpi::font(12.0));
     p.with_clip_rect(rect.shrink2(egui::vec2(0.0, 0.0)).with_max_x(rect.right() - s(34.0)))
