@@ -57,12 +57,19 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
     let pen = whole_px_at(HAIRLINE, ppp);
     let edge = |v: f32| (v * ppp).round() / ppp;
     // The clip's edges, on the pixels the renderer cuts at.
-    let clip = Rect::from_min_max(pos2(edge(clip.min.x), edge(clip.min.y)), pos2(edge(clip.max.x), edge(clip.max.y)));
-    // How far to move a band of the pen, `lo .. lo + pen`, that lies across the clip's edge `min` or `max`, to be inside
-    // it. A band wholly outside stays.
-    let inward = |lo: f32, min: f32, max: f32| {
+    let cut = Rect::from_min_max(pos2(edge(clip.min.x), edge(clip.min.y)), pos2(edge(clip.max.x), edge(clip.max.y)));
+    // How far to move a band of the pen, `lo .. lo + pen`, snapped from a line centred on `mid`, on the axis where the
+    // clip runs from `from` to `to` (cut at the pixels `min` and `max`). A line centred inside the clip (its edges
+    // included) that lies across an edge is moved inside it; one centred outside stays outside: what the snapping
+    // brought in is moved out again.
+    let place = |lo: f32, mid: f32, (min, max): (f32, f32), (from, to): (f32, f32)| {
         let (hi, eps) = (lo + pen, 0.5 / ppp);
-        if lo < min - eps && hi > min + eps {
+        let shows = hi > min + eps && lo < max - eps;
+        if mid < from - 1e-3 {
+            if shows { min - hi } else { 0.0 }
+        } else if mid > to + 1e-3 {
+            if shows { max - lo } else { 0.0 }
+        } else if lo < min - eps && hi > min + eps {
             min - lo
         } else if lo < max - eps && hi > max + eps {
             max - hi
@@ -70,16 +77,18 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
             0.0
         }
     };
+    let across = |lo: f32, mid: f32| place(lo, mid, (cut.min.x, cut.max.x), (clip.min.x, clip.max.x));
+    let down = |lo: f32, mid: f32| place(lo, mid, (cut.min.y, cut.max.y), (clip.min.y, clip.max.y));
     match shape {
         Shape::Vec(shapes) => shapes.iter_mut().for_each(|s| snap(s, clip, ppp)),
         Shape::LineSegment { points: [a, b], stroke } if stroke.width == HAIRLINE => {
             if a.y == b.y {
                 let mut y = px_snap(ppp, a.y, pen);
-                y += inward(y - pen / 2.0, clip.min.y, clip.max.y);
+                y += down(y - pen / 2.0, a.y);
                 (*a, *b) = (pos2(edge(a.x), y), pos2(edge(b.x), y));
             } else if a.x == b.x {
                 let mut x = px_snap(ppp, a.x, pen);
-                x += inward(x - pen / 2.0, clip.min.x, clip.max.x);
+                x += across(x - pen / 2.0, a.x);
                 (*a, *b) = (pos2(x, edge(a.y)), pos2(x, edge(b.y)));
             } else {
                 return;
@@ -89,10 +98,12 @@ fn snap(shape: &mut Shape, clip: Rect, ppp: f32) {
         // epaint strokes a rectangle outside its edges: the edges go to the pixel grid.
         Shape::Rect(r) if r.stroke.width == HAIRLINE => {
             let mut o = Rect::from_min_max(pos2(edge(r.rect.min.x), edge(r.rect.min.y)), pos2(edge(r.rect.max.x), edge(r.rect.max.y)));
-            o.min.x += inward(o.min.x - pen, clip.min.x, clip.max.x);
-            o.min.y += inward(o.min.y - pen, clip.min.y, clip.max.y);
-            o.max.x += inward(o.max.x, clip.min.x, clip.max.x);
-            o.max.y += inward(o.max.y, clip.min.y, clip.max.y);
+            // (Each side's own line is half a point outside the edge.)
+            let half = HAIRLINE / 2.0;
+            o.min.x += across(o.min.x - pen, r.rect.min.x - half);
+            o.min.y += down(o.min.y - pen, r.rect.min.y - half);
+            o.max.x += across(o.max.x, r.rect.max.x + half);
+            o.max.y += down(o.max.y, r.rect.max.y + half);
             r.rect = o;
             r.stroke.width = pen;
         }
@@ -259,6 +270,47 @@ mod tests {
                 let want = vec![pen.round() as usize; 2];
                 assert_eq!(runs(&|i| canvas.px[i * canvas.w + x], canvas.h), want, "ppp {ppp}, outline {outlined}: down");
                 assert_eq!(runs(&|i| canvas.px[y * canvas.w + i], canvas.w), want, "ppp {ppp}, outline {outlined}: across");
+            }
+        }
+    }
+
+    /// A line wholly outside its clip rectangle is not pulled into it by the snapping (a false edge): an outline or a
+    /// line that ends exactly at a clip edge draws nothing, wherever the edge falls within a device pixel.
+    #[test]
+    fn a_line_that_ends_at_the_clips_edge_stays_outside() {
+        for ppp in [1.25f32, 1.5, 1.75, 2.0] {
+            // Eight places a point apart: every fraction of a pixel the four edges can fall on, the halves too.
+            for at in 0..8 {
+                let o = at as f32;
+                let clip = Rect::from_min_max(pos2(30.0 + o, 30.0 + o), pos2(70.0 + o, 70.0 + o));
+                let (l, t, r, b) = (clip.left(), clip.top(), clip.right(), clip.bottom());
+                let side = |x0: f32, y0: f32, x1: f32, y1: f32| Rect::from_min_max(pos2(x0, y0), pos2(x1, y1));
+                // Each outline's near side, and each line, ends exactly at an edge of the clip from outside.
+                let outlines = [("top", side(l + 5.0, t - 15.0, r - 5.0, t - 1.0)), ("bottom", side(l + 5.0, b + 1.0, r - 5.0, b + 15.0)), ("left", side(l - 15.0, t + 5.0, l - 1.0, b - 5.0)), ("right", side(r + 1.0, t + 5.0, r + 15.0, b - 5.0))];
+                let lines = [("top", [pos2(l, t - 0.5), pos2(r, t - 0.5)]), ("bottom", [pos2(l, b + 0.5), pos2(r, b + 0.5)]), ("left", [pos2(l - 0.5, t), pos2(l - 0.5, b)]), ("right", [pos2(r + 0.5, t), pos2(r + 0.5, b)])];
+                let dark = |paint: &dyn Fn(&egui::Painter, Stroke)| {
+                    let canvas = crate::raster::render(egui::vec2(100.0, 100.0), ppp, None, |ctx| {
+                        install(ctx);
+                        paint(&ctx.layer_painter(LayerId::background()).with_clip_rect(clip), Stroke::new(1.0f32, Color32::BLACK));
+                    });
+                    // Only the pixels the screen's renderer would draw: its scissor is the clip rounded to pixels (the
+                    // test's rasteriser takes in a pixel the clip covers in part).
+                    let px = |v: f32| (v * ppp).round() as usize;
+                    let (xs, ys) = (px(clip.left())..px(clip.right()), px(clip.top())..px(clip.bottom()));
+                    canvas.px.iter().enumerate().filter(|(i, p)| p[0] < 250 && xs.contains(&(i % canvas.w)) && ys.contains(&(i / canvas.w))).count()
+                };
+                for (edge, rect) in outlines {
+                    let n = dark(&|p, pen| {
+                        p.rect_stroke(rect, 0.0, pen);
+                    });
+                    assert_eq!(n, 0, "ppp {ppp}, clip {clip:?}: an outline outside the {edge} edge shows");
+                }
+                for (edge, ends) in lines {
+                    let n = dark(&|p, pen| {
+                        p.line_segment(ends, pen);
+                    });
+                    assert_eq!(n, 0, "ppp {ppp}, clip {clip:?}: a line outside the {edge} edge shows");
+                }
             }
         }
     }
