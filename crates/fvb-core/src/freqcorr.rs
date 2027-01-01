@@ -26,8 +26,11 @@ pub struct FreqCorr<'a> {
     pub chan: usize,
     /// Its stored samples (Hz).
     pub freq: &'a [f64],
-    /// The record's sample rate.
+    /// The record's sampling rate: that of its file, or the one typed in «Параметри файлу».
     pub fs: f64,
+    /// The record's integer rate as it was read and the rate of the file, which it was rounded from: what a channel with that
+    /// own rate ([`crate::merge::Merged::own_rate`]) was sampled at. None where the file says no one rate.
+    pub file: Option<(f64, f64)>,
     /// The frequency used where the channel has none (it reads 0, or has ended): the record's network frequency
     /// ([`crate::signal::nominal_freq`]), so that a 60 Hz record is not read over periods of 50 Hz (#566).
     pub nominal: f64,
@@ -123,14 +126,16 @@ pub fn of(osc: &Oscillogram) -> Option<FreqCorr<'_>> {
     if osc.segments() != 1 || osc.freq_sel <= 0 {
         return None;
     }
-    // P = the record's integer rate.
-    let fs = osc.int_rate_hz().trunc();
     let as_0_11 = osc.as_0_11;
+    // The integer rate is rounded to a multiple of the network frequency, 1000 Hz at 60 Hz to 1020: a window counted with it
+    // is no period, and a steady wave reads differently by its phase (#658).
+    let fs = osc.rate_of_file().filter(|_| !as_0_11).unwrap_or_else(|| osc.int_rate_hz().trunc());
+    let file = (osc.file_rate > 0.0 && !as_0_11).then_some((osc.read_rate, osc.file_rate));
     let nominal = crate::signal::nominal_freq(if as_0_11 { 0.0 } else { osc.line_freq });
     match *ordered(osc).get(osc.freq_sel as usize - 1)? {
-        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, nominal, as_0_11 }),
+        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, file, nominal, as_0_11 }),
         // Not a file channel: no file channel is the frequency channel.
-        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, nominal, as_0_11 }),
+        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, file, nominal, as_0_11 }),
     }
 }
 
@@ -141,10 +146,19 @@ impl<'a> FreqCorr<'a> {
         (ch != self.chan).then_some(self)
     }
 
-    /// The correction at a channel's own rate when it has one.
+    /// The correction at a channel's own rate when it has one. The record's integer rate stands for the file's there too: a
+    /// merge that leaves the samples gives it to the channels.
     pub fn at_rate(self, own_rate: f64) -> FreqCorr<'a> {
-        if own_rate != 0.0 {
-            FreqCorr { fs: own_rate, ..self }
+        match self.file {
+            Some((whole, rate)) if own_rate != 0.0 && whole == own_rate => self.sampled_at(rate),
+            _ => self.sampled_at(own_rate),
+        }
+    }
+
+    /// The correction for samples taken at `rate`; 0: the record's.
+    pub fn sampled_at(self, rate: f64) -> FreqCorr<'a> {
+        if rate != 0.0 {
+            FreqCorr { fs: rate, ..self }
         } else {
             self
         }

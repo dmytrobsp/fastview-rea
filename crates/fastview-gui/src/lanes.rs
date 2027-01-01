@@ -3899,7 +3899,7 @@ pub(crate) fn lane_stats(
             let corr = doc.computed_corr(*i);
             // The uncorrected A1 carries the record's harmonic-1 gain.
             let gain = if corr.is_some() { 1.0 } else { doc.osc.harmonic1_gain };
-            if let Some((t, Ok(a))) = doc.pasted_times(*i).map(|(t, p)| (t, &p.pasted.channel)) {
+            if let Some((t, sampled_at, Ok(a))) = doc.pasted_times(*i).map(|(t, p)| (t, p.pasted.sampled_at(), &p.pasted.channel)) {
                 // A pasted analog channel (bit 14): its own
                 // samples — the value interpolated at T(В1) − offset, RMS /
                 // A1 over its own window at the bracketing own indices,
@@ -3911,7 +3911,7 @@ pub(crate) fn lane_stats(
                 // flags applied (`Computed::pending_own`).
                 let mut x: Vec<f64> = c.pending_own.clone();
                 x.resize(x.len().max(i_hi + 1).max(len), 0.0);
-                let own_corr = corr.map(|c| fvb_core::freqcorr::FreqCorr { fs: if t.own_rate == 0.0 { c.fs } else { t.own_rate }, ..c });
+                let own_corr = corr.map(|c| c.sampled_at(sampled_at));
                 let rms = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::rms_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p, 1));
                 let a1 = t.stat_at(k_main, len, &|m| fvb_core::freqcorr::fundamental_at(own_corr, fvb_core::freqcorr::OTHER, &x, m, p) * gain);
                 let val = t.value_at(k_main, len, &|m| c.own_shown(m));
