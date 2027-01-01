@@ -39,7 +39,7 @@ fn main_right_w() -> f32 {
 
 /// The panel's ground from its corner `o` down to `bottom`: a white rounded panel with a 1 pt `line` border, the right
 /// column on `sunken`, the columns divided by a `line`.
-fn panel_ground(o: egui::Pos2, bottom: f32) -> egui::Shape {
+fn panel_ground(ppp: f32, o: egui::Pos2, bottom: f32) -> egui::Shape {
     let p = crate::theme::palette();
     let whole = egui::Rect::from_min_max(o, egui::pos2(o.x + main_w(), bottom));
     let div = o.x + s(7.0) + main_left_w() + s(1.0);
@@ -49,7 +49,7 @@ fn panel_ground(o: egui::Pos2, bottom: f32) -> egui::Shape {
         egui::Shape::rect_filled(whole, r, p.window),
         egui::Shape::rect_filled(right, egui::Rounding { nw: 0.0, ne: r - 1.0, se: r - 1.0, sw: 0.0 }, p.sunken),
         egui::Shape::line_segment([egui::pos2(div, whole.top() + 1.0), egui::pos2(div, whole.bottom() - 1.0)], egui::Stroke::new(1.0f32, p.line)),
-        egui::Shape::rect_stroke(whole.shrink(0.5), r, egui::Stroke::new(1.0f32, p.line)),
+        crate::outline::shape(ppp, whole, r, egui::Color32::TRANSPARENT, egui::Stroke::new(1.0f32, p.line)),
     ])
 }
 
@@ -312,7 +312,7 @@ impl App {
                     ui.add_space(s(9.0));
                 });
                 let bottom = ui.min_rect().bottom() + s(6.0);
-                ui.painter().set(ground, panel_ground(o, bottom));
+                ui.painter().set(ground, panel_ground(ui.ctx().pixels_per_point(), o, bottom));
                 ui.data_mut(|d| d.insert_temp(sub_id, (sub, frame)));
             });
             ui.ctx().set_style(saved_style);

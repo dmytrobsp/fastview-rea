@@ -1,6 +1,7 @@
 //! The dialog controls in the flat look, on the templates' dialog-unit grid: push buttons, labels, group boxes, radio
 //! buttons, edits, check boxes, the progress bar, combo boxes, the message box.
 
+use crate::outline::Outline;
 use super::dialog::{arrow_only_stop, cues, cur_dlg, dlg_font, focused_arrows, group_break, group_item, off_ink, other_button_focused, outline, radius, tab_stop, tab_stop_if, under_message, GroupKind, StopKind};
 use crate::theme::{ACCENT, BORDER, LINE, MUTED, PRESSED, SUNKEN, TEXT, WINDOW};
 use crate::i18n::tr;
@@ -260,7 +261,7 @@ fn edit_line(ui: &mut egui::Ui, (r, inner): (Rect, Rect), id: egui::Id, text: &m
         out.state.store(ui.ctx(), out.response.id);
     }
     let focused = (out.response.has_focus() || focus) && !inactive;
-    painter.set(frame, edit_frame(r, focused));
+    painter.set(frame, edit_frame(painter.ctx().pixels_per_point(), r, focused));
     out.response
 }
 
@@ -278,9 +279,9 @@ pub fn win_edit_en(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut String, 
 }
 
 /// The frame of an edit field: white, a 1 pt outline (`border`, `accent` with the focus), radius 4.
-fn edit_frame(r: Rect, focused: bool) -> egui::Shape {
+fn edit_frame(ppp: f32, r: Rect, focused: bool) -> egui::Shape {
     let rd = crate::dpi::s(4.0);
-    egui::Shape::Vec(vec![egui::Shape::rect_filled(r, rd, WINDOW), egui::Shape::rect_stroke(r.shrink(0.5), rd, Stroke::new(1.0f32, if focused { ACCENT } else { BORDER }))])
+    crate::outline::shape(ppp, r, rd, WINDOW, Stroke::new(1.0f32, if focused { ACCENT } else { BORDER }))
 }
 
 /// A multi-line edit at its template rectangle: the single-line edit's frame. `focus` gives it the focus.
@@ -313,7 +314,7 @@ pub fn win_edit_multiline(ui: &mut egui::Ui, r: Rect, id: egui::Id, text: &mut S
         });
     let resp = out.inner;
     let focused = resp.has_focus() && !under_message(ui.ctx());
-    painter.set(frame, edit_frame(r, focused));
+    painter.set(frame, edit_frame(painter.ctx().pixels_per_point(), r, focused));
     resp
 }
 
@@ -695,7 +696,7 @@ pub fn message_box(ui: &mut egui::Ui, icon: MsgIcon, text: &str, buttons: &[&str
 
 /// The focus rectangle: a 1 pt `accent` outline, corners rounded 2 pt.
 pub fn focus_rect(p: &egui::Painter, r: Rect) {
-    p.rect_stroke(r.shrink(0.5), 2.0, Stroke::new(1.0f32, ACCENT));
+    p.outline(r, 2.0, Stroke::new(1.0f32, ACCENT));
 }
 
 /// Our drawing of a message icon in its 32 pt cell, flat: the error a `visor`-red disc with a white ✕; the question

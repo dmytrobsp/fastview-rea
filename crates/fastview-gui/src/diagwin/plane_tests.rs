@@ -1036,7 +1036,7 @@ fn frames(r: &mut Rig) -> (Vec<Rect>, Vec<Rect>) {
     r.idle(1);
     let d = r.diagram();
     let grid = r.app.insts[r.own.pane].geom.and_then(|g| g.map).expect("painted").frame;
-    let all = r.shapes.iter().filter_map(|c| if let egui::Shape::Rect(q) = &c.shape { (q.fill == theme::WINDOW && q.stroke.color == theme::BORDER && d.contains_rect(q.rect) && q.rect.width() > 40.0).then_some(q.rect) } else { None });
+    let all = r.shapes.iter().filter_map(|c| crate::outline::read(&c.shape)).filter(|&(q, fill, line)| fill == theme::WINDOW && line == theme::BORDER && d.contains_rect(q) && q.width() > 40.0).map(|b| b.0);
     all.partition(|q| grid.contains_rect(*q))
 }
 

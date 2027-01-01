@@ -2720,7 +2720,7 @@ impl VectorPaint<'_> {
 
     fn swatch(&self, r: Rect, color: Color32) {
         self.p.rect_filled(r, 0.0, color);
-        self.p.px_rect_stroke(r, 0.0, dev_pen(self.s, Color32::BLACK));
+        self.p.px_rect_stroke(r, dev_pen(self.s, Color32::BLACK));
     }
 
     /// The legend: one centred row (from x = m when it does not fit).
@@ -2973,7 +2973,7 @@ impl FreqPaint<'_> {
             let x0 = tl.swatch_x(g, c, self.width(&name));
             let sw = Rect::from_min_max(self.pt(x0, yb + g.dev(3)), self.pt(x0 + g.px(10), yb + g.dev(3) + g.px(10)));
             p.rect_filled(sw, 0.0, ch.color);
-            p.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), Color32::BLACK));
+            p.px_rect_stroke(sw.shrink(dline(1.0) / 2.0), Stroke::new(dline(1.0), Color32::BLACK));
             p.text(self.pt(x0 + g.px(16), yb), egui::Align2::LEFT_TOP, name, font(), FREQ_INK);
             if tl.rows > 1 {
                 continue;
@@ -3037,7 +3037,7 @@ impl FreqPaint<'_> {
         mesh.add_triangle(0, 1, 2);
         mesh.add_triangle(0, 2, 3);
         self.p.add(egui::Shape::mesh(mesh));
-        self.p.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), 0.0, Stroke::new(dline(1.0), color));
+        self.p.px_rect_stroke(bar.shrink(dline(1.0) / 2.0), Stroke::new(dline(1.0), color));
     }
 
     /// A bar's value above it, centred in its slot (from `sl`), or turned along the bar (from `bl`) when the slot is
@@ -3146,7 +3146,7 @@ fn vector_header(painter: &egui::Painter, full: Rect, [u, i]: [f64; 2]) -> Rect 
     };
     let rect = Rect::from_min_max(Pos2::new(x0, top), Pos2::new(x0 + l + w + m, top + 2.0 * h));
     painter.rect_filled(rect, 0.0, Color32::from_rgb(254, 250, 220));
-    painter.px_rect_stroke(rect, 0.0, pen);
+    painter.px_rect_stroke(rect, pen);
     painter.px_vline(x0 + l, top..=top + 2.0 * h, pen);
     painter.px_hline(rect.x_range(), top + h, pen);
     for (row, (label, value)) in [(tr("diag-header-umax"), ut), (tr("diag-header-imax"), it)].into_iter().enumerate() {

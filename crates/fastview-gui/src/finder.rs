@@ -3,6 +3,8 @@
 //! files (`.osc` is not read, #59), lists them with station, block and start time,
 //! filters them live and opens or deletes the selected ones.
 
+use crate::oscgeom::PixelLines;
+use crate::outline::Outline;
 use crate::app::App;
 use crate::i18n::{tr, tr_args};
 use eframe::egui;
@@ -104,7 +106,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         use egui::{Pos2, Rect, Vec2};
         let p = ui.painter();
         p.rect_filled(at, 4.0, crate::theme::WINDOW);
-        p.rect_stroke(at.shrink(0.5), 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
+        p.outline(at, 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
         // With the focus its day field is selected (e.g. Tab onto «З:»).
@@ -120,9 +122,9 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
         }
         let cal = Rect::from_min_size(Pos2::new(at.right() - crate::dpi::s(27.0), at.center().y - 6.0), Vec2::new(11.0, 12.0));
         p.rect_filled(cal, 2.0, crate::theme::WINDOW);
-        p.rect_stroke(cal.shrink(0.5), 2.0, egui::Stroke::new(1.0f32, crate::theme::MUTED));
+        p.outline(cal, 2.0, egui::Stroke::new(1.0f32, crate::theme::MUTED));
         for k in 0..3 {
-            p.hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
+            p.px_hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
         }
         let c = Pos2::new(at.right() - crate::dpi::s(9.0), at.center().y);
         p.add(egui::Shape::convex_polygon(vec![c + Vec2::new(-3.0, -1.5), c + Vec2::new(3.0, -1.5), c + Vec2::new(0.0, 1.5)], crate::theme::MUTED, egui::Stroke::NONE));

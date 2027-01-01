@@ -1,5 +1,6 @@
 //! Modal-ish dialog windows: About, channel properties, and the comment editor.
 
+use crate::oscgeom::PixelLines;
 use crate::app::App;
 use crate::i18n::{tr, tr_args};
 use eframe::egui::{self, Rect, Vec2};
@@ -242,7 +243,7 @@ impl App {
                     let g = p.text(line(k), egui::Align2::LEFT_TOP, label, font.clone(), egui::Color32::WHITE);
                     let at = egui::pos2(g.right() + 4.0, g.top());
                     let r = p.text(at, egui::Align2::LEFT_TOP, text, font.clone(), LINK);
-                    p.hline(r.x_range(), r.bottom(), egui::Stroke::new(1.0f32, LINK));
+                    p.px_hline(r.x_range(), r.bottom() - 0.5, egui::Stroke::new(1.0f32, LINK));
                     let resp = ui.interact(r, ui.id().with(url), egui::Sense::click());
                     if resp.hovered() {
                         ui.ctx().set_cursor_icon(egui::CursorIcon::PointingHand);

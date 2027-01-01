@@ -16,6 +16,7 @@
 //! through `dpi::zs` / `dpi::zfont` (the display scale times the channel-area scale of ribbon item 35). The screen and the printout paint through the same
 //! functions; on paper the markers are plain labels, printed only while on, and nothing is hovered.
 
+use crate::outline::Outline;
 use crate::app::{ChanKey, Command, Doc, NameStyle, ValueMode};
 use crate::chansel::ChanFlag;
 use crate::i18n::tr;
@@ -603,7 +604,7 @@ pub fn chips(doc: &Doc, members: &[ChanKey]) -> Vec<String> {
 fn face(p: &egui::Painter, rect: Rect, hot: bool) {
     let fill = if hot { theme::SUNKEN } else { Color32::TRANSPARENT };
     let w = crate::oscgeom::line_w();
-    p.rect(rect.shrink(w / 2.0), crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
+    p.boxed(rect, crate::dpi::zs(theme::RADIUS), fill, Stroke::new(w, theme::TEXT));
 }
 
 /// A name's text placed at `at` by `align`, underlined when asked: a drawn line, as long as the text's advance, at the
