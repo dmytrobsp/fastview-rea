@@ -1,10 +1,10 @@
 //! A record as one of another revision and data-file type (#624): its header, its channels' numbers, and whether the revision
 //! can say its times.
 
-use super::cfg::{data_format, format_name, DataFormat, RateSection};
+use super::cfg::{data_format, format_name, DataFormat};
 use super::dat::unwrap_stamps;
 use super::write::{time_lines, written_format};
-use super::{comtrade_rate, encode_text, rate_times, round_fv, stamp_date, stamp_date_text, year_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
+use super::{encode_text, rate_times, rate_times_1991, round_fv, stamp_date, stamp_date_text, year_text, AnalogChannel, Encoding, Oscillogram, Rules, Stamps};
 
 /// A standard's revision and a data-file type.
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -155,12 +155,6 @@ impl Oscillogram {
         }
     }
 
-    /// The integer rate a reader of the record's `.cfg` has.
-    fn whole_rate(&self) -> f64 {
-        let rates: Vec<RateSection> = self.rate_segs.iter().map(|&(rate, end_sample)| RateSection { rate, end_sample }).collect();
-        comtrade_rate(&rates, self.line_freq)
-    }
-
     /// The times of the samples as they are read back from the record's file.
     pub fn written_times(&self) -> Vec<f64> {
         let (kind, rules) = (written_format(self), Rules::of(self.rev_year));
@@ -168,12 +162,10 @@ impl Oscillogram {
         if rules.time && by_sections {
             return rate_times(&self.rate_segs, self.time.len());
         }
-        let per_s = self.stamp_per_second();
-        let r = self.whole_rate();
-        let by_rate = !rules.time && kind != DataFormat::Ascii && r != 0.0;
-        if by_rate {
-            return (0..self.time.len()).map(|k| round_fv(k as f64 * 1e6 / r * mult) / 1e6).collect();
+        if self.binary_1991_by_rates() {
+            return rate_times_1991(&self.rate_segs, self.time.len(), mult);
         }
+        let per_s = self.stamp_per_second();
         let one = |&t: &f64| {
             let stamp = round_fv(round_fv(t * per_s) / mult);
             Some(match (rules.time, kind) {
@@ -191,10 +183,10 @@ impl Oscillogram {
     }
 
     /// Whether the record's file says its times: each sample within a µs, or a hundredth of a step in a long record, of where it
-    /// is, and never nearer to another one. Other programs read a binary stamp of 1991 with its sign, so a record without a whole
+    /// is, and never nearer to another one. Other programs read a binary stamp of 1991 with its sign, so a record without a
     /// rate is not said to be kept where its stamps pass that (35 minutes).
     pub fn times_kept(&self) -> bool {
-        let signed = !Rules::of(self.rev_year).time && written_format(self) == DataFormat::Int16 && self.whole_rate() == 0.0;
+        let signed = !Rules::of(self.rev_year).time && written_format(self) == DataFormat::Int16 && !self.binary_1991_by_rates();
         if signed && self.time.iter().any(|&t| round_fv(t * self.stamp_per_second()) > f64::from(i32::MAX)) {
             return false;
         }

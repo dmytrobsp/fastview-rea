@@ -90,7 +90,12 @@ struct Worked {
 thread_local! {
     /// How many times a channel's phasors were compared with those of its samples on this thread.
     pub(super) static COMPARED: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+    /// Over how many samples the groups of settings have been worked out on this thread.
+    pub(super) static WORKED_OUT: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
 }
+
+/// The samples at a record's beginning that tell most curves apart from what a formula gives.
+pub(super) const BEGINNING: usize = 4096;
 
 impl Doc {
     /// The computed channels whose complex value is not the phasor of their samples, but for the rounding.
@@ -101,7 +106,7 @@ impl Doc {
             #[cfg(test)]
             COMPARED.with(|n| n.set(n.get() + 1));
             // The beginning tells most of them: what is apart there by more than all of it allows is apart.
-            let begin = c.raw.len().min(4096);
+            let begin = c.raw.len().min(BEGINNING);
             let size = |z: &[Complex64]| z.iter().map(|z| z.norm()).filter(|x| x.is_finite()).fold(0.0, f64::max);
             let most = size(z).max(2.0 * c.raw.iter().map(|v| v.abs()).filter(|x| x.is_finite()).fold(0.0, f64::max));
             let first = freqcorr::sliding_phasors(self.computed_corr(j), freqcorr::OTHER, &c.raw[..begin], self.computed_period(j));
@@ -322,7 +327,10 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
             if !waits(&g, osc, keys) {
                 break;
             }
-            for w in evaluate(&g, osc, keys, as_0_11) {
+            if !may_fit(&g, osc, keys, as_0_11) {
+                continue;
+            }
+            for w in evaluate(&g, osc, keys, as_0_11, None) {
                 let c = &osc.analog[w.at];
                 if c.angle == Angle::Unknown && fits(&osc.format, c, &w, g.get_bool(MERGED, false), w.rounded) {
                     osc.analog[w.at].angle = Angle::Series(Arc::new(w.complex));
@@ -330,6 +338,21 @@ pub(super) fn give_angles(t: &SetTree, osc: &mut Oscillogram, keys: &[String]) {
             }
         }
     }
+}
+
+/// Whether a channel of group `g` without a phasor may have a curve that the formulas give, worked out `as_0_11` or not, by the
+/// record's beginning: a long record is not worked out whole for a group that cannot fit it. Yes where the beginning does not
+/// tell: samples may be off in a merged or a rounded group, and the DC part taken off a formula is that of the whole record.
+fn may_fit(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool) -> bool {
+    let whole = |f: &SetNode| f.attrs.contains_key(ROUNDED) || f.get_int("ShowFlags", 0) as u32 & flag::REMOVE_DC != 0;
+    if osc.sample_count() <= 2 * BEGINNING || g.get_bool(MERGED, false) || numbered(g, "Formula").any(whole) {
+        return true;
+    }
+    evaluate(g, osc, keys, as_0_11, Some(BEGINNING)).iter().any(|w| {
+        let c = &osc.analog[w.at];
+        let step = file_step(&osc.format, c);
+        c.angle == Angle::Unknown && w.values.iter().zip(&c.samples).enumerate().all(|(k, (&v, &x))| same(c, w, step, 0.0, (k, x, v)))
+    })
 }
 
 /// How the curves of group `g` may have been worked out, as 0.11.0 did ([`Oscillogram::as_0_11`]) or as now: first as the release
@@ -387,7 +410,7 @@ pub(super) fn settle_angles(t: &mut SetTree, osc: &mut Oscillogram, keys: &[Stri
             if !waits(&g, osc, keys) {
                 break;
             }
-            for w in evaluate(&g, osc, keys, as_0_11) {
+            for w in evaluate(&g, osc, keys, as_0_11, None) {
                 let c = &osc.analog[w.at];
                 if c.angle != Angle::Unknown {
                     continue;
@@ -549,9 +572,13 @@ fn fits(format: &str, c: &comtrade::AnalogChannel, w: &Worked, merged: bool, rou
     }
     let step = file_step(format, c);
     let near = if merged { NEAR * c.samples.iter().fold(0.0f64, |m, v| m.max(v.abs())) } else { 0.0 };
-    let same = |(k, (&x, &v)): (usize, (&f64, &f64))| stands(c, w, step, k) || (x - v).abs() <= step + 1e-6 * x.abs() + near;
-    let off = c.samples.iter().zip(&w.values).enumerate().filter(|s| !same(*s)).count();
+    let off = c.samples.iter().zip(&w.values).enumerate().filter(|(k, (&x, &v))| !same(c, w, step, near, (*k, x, v))).count();
     off <= if merged { n / 4 } else { 0 }
+}
+
+/// Whether sample `k` of `c`, which is `x`, is the value `v` that `w` has there, but for a `step` of the file and `near`.
+fn same(c: &comtrade::AnalogChannel, w: &Worked, step: f64, near: f64, (k, x, v): (usize, f64, f64)) -> bool {
+    stands(c, w, step, k) || (x - v).abs() <= step + 1e-6 * x.abs() + near
 }
 
 /// Whether sample `k` of `c` says nothing of the formula of `w`: one is missing, or stands for a missing one, the limit or 0.
@@ -597,15 +624,16 @@ const APART: f64 = 0.05;
 /// How far from a merged curve a formula's value may be, of the largest one.
 const NEAR: f64 = 0.02;
 
-/// The channels of group `g` over the record `osc` with the section keys `keys`. What cannot be worked out is left out.
-fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool) -> Vec<Worked> {
+/// The channels of group `g` over the record `osc` with the section keys `keys`, over its first samples only where `begin` says
+/// how many. What cannot be worked out is left out.
+fn evaluate(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begin: Option<usize>) -> Vec<Worked> {
     let mut out = Vec::new();
     // (What stops it is a damaged group.)
-    let _ = work_out(g, osc, keys, as_0_11, &mut out);
+    let _ = work_out(g, osc, keys, as_0_11, begin, &mut out);
     out
 }
 
-fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, out: &mut Vec<Worked>) -> Option<()> {
+fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, begin: Option<usize>, out: &mut Vec<Worked>) -> Option<()> {
     let dead = dead_formulas(g, keys, &[]);
     if dead.iter().all(|d| *d) {
         return None;
@@ -673,6 +701,12 @@ fn work_out(g: &SetNode, osc: &Oscillogram, keys: &[String], as_0_11: bool, out:
         d.dig_mut(i).invert = inv;
     }
     d.flag_channels();
+    if let Some(n) = begin {
+        // (The DC part of a channel is the whole record's, which the flags have taken off by now.)
+        d.keep_beginning(n);
+    }
+    #[cfg(test)]
+    WORKED_OUT.with(|n| n.set(n.get() + d.osc.sample_count()));
     let period = d.osc.samples_per_cycle().max(2);
     let mut done: Vec<ComputedChannel> = Vec::new();
     for (n, _) in numbered(g, "Formula").zip(dead).filter(|(_, dead)| !dead) {

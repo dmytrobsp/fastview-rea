@@ -268,6 +268,8 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
         stamps,
         rate_segs: rates.iter().map(|r| (r.rate, r.end_sample)).collect(),
         rate_r: comtrade_rate(&rates, line_freq),
+        read_rate: 0.0,
+        file_rate: 0.0,
         time_mult: timemult,
         freq_track: Vec::new(),
         trigger_sample: 0,

@@ -2,7 +2,7 @@
 
 use super::cfg::{c_atof, data_format, DataFormat};
 use super::encoding::{cfg_utf8, encode_text, Encoding, UTF8_BOM};
-use super::{rate_times, round_fv, AnalogChannel, Oscillogram, Rules};
+use super::{have_rates, rate_times, round_fv, AnalogChannel, Oscillogram, Rules};
 
 /// The `.cfg` / `.dat` bytes the save writes: a
 /// narrow text stream with default formatting (doubles as `%g`), CR LF line
@@ -129,8 +129,7 @@ pub fn as_written(osc: &Oscillogram, ch: &AnalogChannel) -> Vec<f64> {
 pub(super) fn time_lines(osc: &Oscillogram, kind: DataFormat) -> (bool, f64) {
     let (rules, rev, n) = (Rules::of(osc.rev_year), !osc.rev_text.is_empty(), osc.sample_count());
     let by_sections = !rules.time
-        || (!osc.rate_segs.is_empty()
-            && osc.rate_segs.iter().all(|&(rate, _)| rate > 0.0)
+        || (have_rates(&osc.rate_segs)
             && rate_times(&osc.rate_segs, n).iter().zip(&osc.time).all(|(a, b)| (a - b).abs() <= 1.000_001e-6));
     let per_s = osc.stamp_per_second();
     let mut mult = if rev && osc.time_mult != 0.0 { osc.time_mult } else { 1.0 };

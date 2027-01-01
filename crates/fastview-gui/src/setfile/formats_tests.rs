@@ -140,7 +140,7 @@ fn every_target(data: DataFormat) {
                     }
                     let tag = format!("{from:?} cff {from_cff} utf8 {utf8} to {to:?} cff {cff}");
                     match std::panic::catch_unwind(|| one_pair((from, from_cff, utf8), (to, cff), &tag)) {
-                        Ok(saved) => done += usize::from(saved),
+                        Ok(()) => done += 1,
                         Err(e) => failed.push(format!("{tag}: {}", e.downcast_ref::<String>().cloned().or(e.downcast_ref::<&str>().map(|s| s.to_string())).unwrap_or_default())),
                     }
                 }
@@ -171,19 +171,13 @@ fn float32_is_saved_as_every_type() {
     every_target(DataFormat::Float32);
 }
 
-fn one_pair((from, from_cff, utf8): (FileType, bool, bool), (to, cff): (FileType, bool), tag: &str) -> bool {
+fn one_pair((from, from_cff, utf8): (FileType, bool, bool), (to, cff): (FileType, bool), tag: &str) {
     let dir = tempfile::tempdir().unwrap();
     let path = source(dir.path(), from, from_cff, utf8);
     let mut app = new_app();
     open(&mut app, &path);
     let window = SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default());
-    // A 1991 binary file has one rate for all of its samples.
-    let one_rate = |t: FileType| t.rev == 1991 && t.data != DataFormat::Ascii;
-    let said = to == from || !one_rate(to) || one_rate(from);
-    assert_eq!(window.offers(to), said, "{tag}");
-    if !said {
-        return false;
-    }
+    assert!(window.offers(to), "{tag}");
     app.append_computed(&[("Сума".into(), "Ua+Ia*3".into()), ("Z".into(), "Mod:(Ua/Ia)[Ohm]".into())]).unwrap();
     let own = files(dir.path(), "rec");
     let phasors = app.docs[0].computed[1].raw_phasors.clone().unwrap();
@@ -219,7 +213,6 @@ fn one_pair((from, from_cff, utf8): (FileType, bool, bool), (to, cff): (FileType
     file.append_computed(&[("More".into(), "Ua*2".into())]).unwrap();
     file.save_doc_to(0, &dir.path().join(if cff { "third.cff" } else { "third.cfg" })).unwrap();
     assert_eq!(file.docs[0].osc.file_type(), to, "{tag}");
-    true
 }
 
 fn save_as(app: &mut App, to: FileType, path: &Path) {
@@ -289,8 +282,7 @@ fn a_record_of_the_last_century() {
     assert!((into.docs[0].pending[0].start.unwrap() - own - 0.1).abs() < 1e-5, "by their start times");
 }
 
-/// A file that cannot say when the samples are is not offered: 1991 has one rate for a binary record and counts 35 minutes in one
-/// without a rate, and no revision has half a microsecond in its stamps but 2013 with nine digits.
+/// A file that cannot say when the samples are is not offered: 1991 counts 35 minutes in a binary record without a rate, and no revision has half a microsecond in its stamps but 2013 with nine digits.
 #[test]
 fn a_type_that_loses_the_times_is_off() {
     let offers = |app: &mut App| {
@@ -299,12 +291,8 @@ fn a_type_that_loses_the_times_is_off() {
     };
     let dir = tempfile::tempdir().unwrap();
     let mut app = changed(dir.path(), file(1999, DataFormat::Ascii), &[]);
-    let (all, _) = offers(&mut app);
-    assert!(!all.contains(&file(1991, DataFormat::Int16)) && all.len() == 7, "{all:?}");
-    // One rate: every type there is.
-    app.docs[0].osc.rate_segs = vec![(1000.0, N)];
-    app.docs[0].osc.time = (0..N).map(|k| k as f64 / 1000.0).collect();
-    assert_eq!(offers(&mut app).0.len(), 8);
+    // Two rates: every type there is.
+    assert_eq!((app.docs[0].osc.segments(), offers(&mut app).0.len()), (2, 8));
     // Forty minutes, by its stamps.
     app.docs[0].osc.rate_segs = vec![(0.0, N)];
     app.docs[0].osc.time = (0..N).map(|k| k as f64 * 8.0).collect();
@@ -354,7 +342,8 @@ fn the_window_moves_a_choice_that_is_not_there() {
     w.choose_rev(2013);
     assert_eq!((w.how.file, w.cff), (file(2013, DataFormat::Int16), false), "it stays there");
     w.choose_rev(1991);
-    assert_eq!(w.how.file, file(1991, DataFormat::Ascii), "two rates: no BINARY of 1991");
+    assert_eq!(w.how.file, file(1991, DataFormat::Int16), "there too");
+    w.how.file = file(1991, DataFormat::Ascii);
     // What is lost there: two channels keep no numbers, the marks, the ratios, the zone.
     app.note_save_choice();
     let tr = |key: &str| crate::i18n::tr(key);
@@ -651,8 +640,8 @@ fn a_record_without_a_station_is_read_back() {
     }
 }
 
-/// With a paste that waits the choices are judged by the times after the merge: one that gives the record a second rate, or
-/// takes it past what a file can count.
+/// With a paste that waits the choices are judged by the times after the merge: one that takes the
+/// record past what a file can count.
 #[test]
 fn a_waiting_paste_counts_in_the_choices() {
     let offers = |app: &mut App| types().filter(|t| SaveWindow::of(&mut app.docs[0], Encoding::Cp1251, Then::default()).offers(*t)).collect::<Vec<_>>();
@@ -660,7 +649,7 @@ fn a_waiting_paste_counts_in_the_choices() {
     let mut app = changed(dir.path(), file(1991, DataFormat::Ascii), &[]);
     // Stamps 20 s apart from the start on: less than 35 minutes, then the paste takes it past them.
     let d = &mut app.docs[0];
-    d.osc.rate_segs = vec![(0.05, 100)];
+    d.osc.rate_segs = vec![(0.0, 100)];
     d.osc.time.truncate(100);
     d.osc.time.iter_mut().enumerate().for_each(|(k, t)| *t = k as f64 * 20.0);
     d.osc.analog.iter_mut().for_each(|c| c.samples.truncate(100));
