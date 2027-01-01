@@ -2527,6 +2527,13 @@ impl DroppedComment {
         matches!(self.comment.kind, CommentKind::Kept(_)).then_some(self.comment.id)
     }
 
+    /// It has the names it has in `all`, the ones of every element of the list it was in ([`Doc::comment_names`]).
+    pub(crate) fn called_as_in(&mut self, all: &[[Option<String>; 2]]) {
+        if let Some(names) = all.get(self.at) {
+            self.names.clone_from(names);
+        }
+    }
+
     /// Its channels are called as in `renamed` now, by their places when it was dropped.
     pub(crate) fn renamed(&mut self, renamed: &[(ChanKey, String)]) {
         follow_names(&self.comment.kind, &mut self.names, renamed);

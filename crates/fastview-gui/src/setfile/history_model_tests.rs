@@ -72,25 +72,27 @@ fn groups(d: &Doc) -> Vec<Vec<String>> {
 thread_local! {
     /// What the status line has said of this run's undos and redos: who was called otherwise, and how.
     static TOLD: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
-    /// A formula was left without its channel, and has the values from before: a name given later makes it one over a channel
-    /// again, with that one's values from the next evaluation on.
+    /// A formula was left without its channel, and has the values from before: a name given later, or back, makes it one over a
+    /// channel again, with that one's values from the next evaluation on, and it goes with that channel. Only what is not the
+    /// formulas' is compared then.
     static UNREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
-fn note_unread(d: &Doc) {
+/// A formula over a channel that is not there.
+fn without_channel(d: &Doc) -> Option<String> {
     let names = d.channel_names();
     let unread = |f: &str| super::formula_refs(f).iter().any(|r| super::found(&names, r).is_none());
-    if d.computed.iter().any(|c| super::is_formula(c) && unread(&c.formula)) { UNREAD.set(true) }
+    d.definition_pairs().into_iter().find(|(_, f)| unread(f)).map(|d| d.0)
 }
 
 /// A computed channel that gave way to one of the record keeps its new name.
 fn by_old_names(v: &[String]) -> Vec<String> {
     let told = TOLD.with_borrow(|t| t.clone());
-    let values = |w: &str| UNREAD.get() && w.len() > 8 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    let of_formulas = |l: &String| UNREAD.get() && ["C ", "rows", "drawn", "groups", "set"].iter().any(|s| l.starts_with(s));
     v.iter()
+        .filter(|l| !of_formulas(l))
         .map(|l| {
-            let l = if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) };
-            if UNREAD.get() && (l.starts_with("C ") || l.starts_with("c ")) { l.split(' ').filter(|w| !values(w)).collect::<Vec<_>>().join(" ") } else { l }
+            if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) }
         })
         .collect()
 }
@@ -99,7 +101,7 @@ fn by_old_names(v: &[String]) -> Vec<String> {
 fn diff(now: &[String], was: &[String], soft: bool) -> Vec<String> {
     let (now, was) = (&by_old_names(now)[..], &by_old_names(was)[..]);
     let cut = |v: &[String]| -> Vec<String> {
-        v.iter().filter(|l| !soft || !(l.starts_with("rows") || l.starts_with("drawn"))).map(|l| if l.starts_with("set") { l.split(' ').filter(|w| !w.starts_with("LaneOrder=") && !w.starts_with("Order=") && !w.starts_with("Before=")).collect::<Vec<_>>().join(" ") } else { l.clone() }).collect()
+        v.iter().filter(|l| !soft || !(l.starts_with("rows") || l.starts_with("drawn"))).map(|l| if l.starts_with("set") { l.split(' ').filter(|w| !["laneorder=", "order=", "before="].iter().any(|a| w.to_lowercase().starts_with(a))).collect::<Vec<_>>().join(" ") } else { l.clone() }).collect()
     };
     let (mut n, mut w) = (cut(now), cut(was));
     // A visor whose channel went with a step is put away; the way back does not place it again.
@@ -159,6 +161,10 @@ fn step(app: &mut App, back: bool) -> Result<(), String> {
     if now.iter().any(|n| !selected.contains(n) || drawn.contains(n) && !shown(n)) || selected.iter().any(|w| !now.contains(w) && shown(w)) {
         return Err(format!("SELECTION, {k} back {back}: was {selected:?} now {now:?}"));
     }
+    TOLD.with_borrow_mut(|t| {
+        let all = app.status.split_once(": ").map_or("", |s| s.1).split("», «").map(|p| p.trim_matches(['«', '»']).split_once("» → «"));
+        t.extend(all.flatten().map(|(a, b)| (a.to_string(), b.to_string())));
+    });
     if k == "Settings" { return Ok(()) }
     let (now, names_now) = (loose(d), called(d));
     for (key, v) in &was {
@@ -170,10 +176,6 @@ fn step(app: &mut App, back: bool) -> Result<(), String> {
     }
     let other: Vec<_> = names.iter().filter(|(key, n)| names_now.get(*key).is_some_and(|m| m != *n)).collect();
     let told = other.iter().filter(|(key, n)| app.status.contains(&format!("«{n}» → «{}»", names_now[*key]))).count();
-    TOLD.with_borrow_mut(|t| {
-        let all = app.status.split_once(": ").map_or("", |s| s.1).split("», «").map(|p| p.trim_matches(['«', '»']).split_once("» → «"));
-        t.extend(all.flatten().map(|(a, b)| (a.to_string(), b.to_string())));
-    });
     if other.len() - told > usize::from(rename) { return Err(format!("CALLED OTHERWISE, {k} back {back}: {other:?}, told «{}»", app.status)); }
     Ok(())
 }
@@ -433,7 +435,11 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 nonstep = true;
                 let i = r.n(6);
                 let mut who = String::new();
-                let x = editor(&mut app, |rows| if i < rows.len() { who = rows.remove(i).0; });
+                let mut x = editor(&mut app, |rows| if i < rows.len() { who = rows.remove(i).0; });
+                // (As often as not what is computed from it goes with it; else the evaluation stops at that.)
+                if r.n(2) == 0 {
+                    while let Some(over) = without_channel(&app.docs[di]) { x = editor(&mut app, |rows| rows.retain(|r| r.0 != over)); }
+                }
                 format!("editor deletes {who} {x}")
             }
             32 => {
@@ -496,7 +502,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             _ => continue,
         };
         app.dlg.alerts.clear();
-        note_unread(&app.docs[di]);
+        if without_channel(&app.docs[di]).is_some() { UNREAD.set(true) }
         log.push(what.clone());
         app.track_settings();
         if let Err(e) = sane(&mut app, di) { fail!("after the command: {e}") }

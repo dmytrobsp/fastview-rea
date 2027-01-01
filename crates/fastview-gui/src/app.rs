@@ -3876,6 +3876,8 @@ impl App {
         let here = record.iter().filter_map(|(k, id)| Some((*k, *places.get(id)?)));
         let here = here.chain(seqs.iter().enumerate().filter_map(|(j, seq)| Some((ChanKey::Computed(j), ChanKey::Computed(d.computed.iter().position(|c| c.seq == *seq)?)))));
         let here: Vec<(ChanKey, String)> = here.map(|(was, now)| (was, d.key_name(now))).collect();
+        // (One that is dropped has the names of the side left.)
+        let left_names = comment_names.clone();
         for (h, name) in d.hviz.iter().zip(&mut hviz_names) {
             if let Some((_, now)) = here.iter().find(|x| Some(x.0) == h.chan) {
                 *name = Some(now.clone());
@@ -3912,7 +3914,8 @@ impl App {
             crate::comments::CommentKind::Kept(_) => marks.iter().any(|m| m.same(c.id)),
             crate::comments::CommentKind::Moment { .. } => false,
         };
-        let dropped = d.rebind_comments(comment_names, &renamed, gone);
+        let mut dropped = d.rebind_comments(comment_names, &renamed, gone);
+        dropped.iter_mut().for_each(|c| c.called_as_in(&left_names));
         // Over a merge: the dropped comments keep the places of the record left, the ones put back have those of this one.
         let carried = (front != d.front || time != d.osc.time).then(|| {
             let to = std::mem::take(&mut d.osc.time);

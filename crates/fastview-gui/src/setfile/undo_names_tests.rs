@@ -401,6 +401,8 @@ fn a_mark_stays_over_a_load_that_takes_a_copy() {
             app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(on), value: 3.0 };
         }
         app.load_settings_from(0, &set);
+        // (One made since, with a channel that only this side has.)
+        make(&mut app, "X", "Ua*2");
         for (back, name) in [(None, "Bus"), (Some(true), mark), (Some(false), "Bus"), (Some(true), mark)] {
             match back {
                 Some(true) => app.undo(),
@@ -411,6 +413,28 @@ fn a_mark_stays_over_a_load_that_takes_a_copy() {
             assert!(d.comments.len() == 1 && d.comments[0].kind.is_on(at(d, name)), "{mark}, {back:?}: {:?}", d.comments);
             assert!(mark != "Uc" || d.hviz[0].chan == Some(at(d, name)), "{back:?}");
         }
+    }
+}
+
+/// A mark over a channel of a load and one that the load calls otherwise goes with the load's undo and comes back with its redo.
+#[test]
+fn a_mark_on_a_loads_channel_comes_back() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    rename(&mut app, "Uc", "Bus", false);
+    make(&mut app, "L", "Ua*2");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    app.undo();
+    app.load_settings_from(0, &set);
+    let on = [at(&app.docs[0], "L"), at(&app.docs[0], "Bus")];
+    app.docs[0].comments = vec![Comment::new(CommentKind::Area { chan_from: on[0], chan_to: on[1], from: 1, to: 9 })];
+    for _ in 0..2 {
+        app.undo();
+        assert!(app.docs[0].comments.is_empty() && app.docs[0].osc.analog[2].id == "Uc");
+        app.redo();
+        assert_eq!(app.docs[0].comments.iter().map(|c| c.kind.clone()).collect::<Vec<_>>(), [CommentKind::Area { chan_from: on[0], chan_to: on[1], from: 1, to: 9 }]);
     }
 }
 

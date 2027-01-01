@@ -317,8 +317,8 @@ impl Doc {
             let (of, to) = if back { (2, 1) } else { (1, 2) };
             let mut new = Vec::new();
             for ((now, (who, was)), unread) in self.formulas_mut().zip(left).zip(unread) {
-                // (A row may have become a channel since.)
-                let typed = s.formulas.iter().find(|f| f[0] == who && f[of] == was).or_else(|| s.formulas.iter().find(|f| f[of] == was));
+                // (Another one of that text is over the channel, unless this one is of those that were not.)
+                let typed = s.formulas.iter().find(|f| f[0] == who && f[of] == was).or_else(|| s.formulas.iter().find(|f| f[of] == was && f[to] != was));
                 match typed {
                     Some(t) => now.clone_from(&t[to]),
                     None if unread || *now != was => new.push(if back { [who, now.clone(), was] } else { [who, was, now.clone()] }),
