@@ -6,7 +6,7 @@
 //! follows is [`Rules`]: one switch per rule.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod cff;
 mod cfg;
@@ -27,14 +27,18 @@ pub use made::{field, made_channel};
 pub use ohms::{ohm_curve, ohm_limit, ohm_parts, too_coarse, OhmLimit};
 pub use size::{cff_record_size, large_record, record_size, ReadAt, RecordSize, LARGE_RECORD_ANALOG_VALUES};
 pub use write::{as_written, fmt_exact, write};
-use cfg::{parse_cfg, RateSection};
+use cfg::{parse_cfg, trim_names, RateSection};
 use dat::parse_dat;
 use encoding::{decode_text_enc, UTF8_BOM};
 
 #[derive(Debug, thiserror::Error)]
 pub enum ComtradeError {
-    #[error("io: {0}")]
-    Io(String),
+    /// A file of a record that cannot be read, with the system's reason.
+    #[error("io: {}: {1}", .0.display())]
+    Io(std::path::PathBuf, String),
+    /// A file of the record that is not there: the one it should be.
+    #[error("file not found: {}", .0.display())]
+    Missing(std::path::PathBuf),
     #[error("malformed .cfg at line {0}: {1}")]
     Cfg(usize, String),
     #[error("malformed .dat: {0}")]
@@ -55,13 +59,32 @@ pub enum ComtradeError {
 }
 
 impl ComtradeError {
-    /// The text for the screen in the interface language, where the error has one of its own (`error-bad-file-format`
-    /// for [`ComtradeError::Format`] and [`ComtradeError::FormatAt`]); `None` for the technical ones (`Io`, `Cfg`, `Dat`, `Plain`, whose text is shown as it is).
-    pub fn text(&self, tr: crate::Tr) -> Option<String> {
+    /// The text for the screen in the interface language. The system's own words for a file that cannot be read are kept
+    /// inside it; [`ComtradeError::Plain`] is shown as it is.
+    pub fn text(&self, tr: crate::TrArgs) -> String {
         match self {
-            ComtradeError::Format | ComtradeError::FormatAt(_) => Some(tr("error-bad-file-format")),
-            _ => None,
+            ComtradeError::Format | ComtradeError::FormatAt(_) => tr("error-bad-file-format", &[]),
+            ComtradeError::Missing(file) => tr("error-missing-file", &[("path", file.display().to_string().as_str().into())]),
+            ComtradeError::Io(file, e) => tr("error-file-read", &[("path", file.display().to_string().as_str().into()), ("error", e.as_str().into())]),
+            ComtradeError::Cfg(line, what) => {
+                let key = if what == CFG_ENDS { "error-cfg-ends" } else { "error-cfg-analog-count" };
+                tr(key, &[("line", line.to_string().as_str().into())])
+            }
+            ComtradeError::Dat(_) => tr("error-bad-dat", &[]),
+            ComtradeError::Plain(m) => m.clone(),
         }
+    }
+}
+
+/// What [`ComtradeError::Cfg`] says of a `.cfg` that stops before its last line.
+const CFG_ENDS: &str = "unexpected end of file";
+
+/// The error of a file of a record that cannot be read: not there, or the system's reason.
+pub fn read_error(file: &Path, e: std::io::Error) -> ComtradeError {
+    if e.kind() == std::io::ErrorKind::NotFound {
+        ComtradeError::Missing(file.to_path_buf())
+    } else {
+        ComtradeError::Io(file.to_path_buf(), e.to_string())
     }
 }
 
@@ -301,6 +324,11 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
+    /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
+    /// network frequency for a frequency channel that reads 0, the mean under the correction
+    /// ([`crate::freqcorr::FreqCorr`]), the DC part of ADC counts.
+    pub as_0_11: bool,
 }
 
 /// A frequency candidate outside the file's channels: a formula channel
@@ -404,6 +432,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            as_0_11: self.as_0_11,
         }
     }
 
@@ -437,12 +466,12 @@ impl Oscillogram {
     }
 
     /// The window of a channel's statistics and phasors (every
-    /// signal function): round(own rate / 50) for a channel with an
-    /// own rate (a fixed 50), else the record's
+    /// signal function): [`crate::signal::own_period`] for a channel with an
+    /// own rate, else the record's
     /// [`Oscillogram::samples_per_cycle`].
     pub fn period_of(&self, own_rate: f64) -> usize {
         if own_rate != 0.0 {
-            (own_rate / 50.0).round() as usize
+            crate::signal::own_period(own_rate, self.line_freq)
         } else {
             self.samples_per_cycle()
         }
@@ -481,26 +510,26 @@ impl Oscillogram {
     }
 }
 
-/// Loading progress shared with the loading dialog: the
-/// document's position, total and cancel flag,
-/// plain 32-bit counters.
+/// How far an open is, shared by the loader's thread with the loading dialog and the status line, and the flag that
+/// cancels it. The whole is five times the data's bytes: a fifth is the reading, the rest what is built from the values.
 #[derive(Debug, Default)]
 pub struct Progress {
-    pub pos: AtomicU32,
-    pub total: AtomicU32,
+    pub pos: AtomicU64,
+    pub total: AtomicU64,
     pub cancel: AtomicBool,
 }
 
 impl Progress {
-    /// What the dialog's 500 ms timer shows:
-    /// `((pos·100) mod 2³²) / total`, 0 with no total, clamped to 100 by the
-    /// progress control.
-    pub fn percent(&self) -> u32 {
+    /// The part done in whole percent, at most 100; `None` until the reader knows the data's size (the file is still
+    /// being read from the disk).
+    pub fn known_percent(&self) -> Option<u32> {
         let t = self.total.load(Ordering::Relaxed);
-        if t == 0 {
-            return 0;
-        }
-        (self.pos.load(Ordering::Relaxed).wrapping_mul(100) / t).min(100)
+        (t > 0).then(|| (u128::from(self.pos.load(Ordering::Relaxed)) * 100 / u128::from(t)).min(100) as u32)
+    }
+
+    /// [`Progress::known_percent`], 0 while it is not known (the dialog's bar).
+    pub fn percent(&self) -> u32 {
+        self.known_percent().unwrap_or(0)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -508,36 +537,49 @@ impl Progress {
     }
 
     fn set_total(&self, bytes: usize) {
-        self.total.store((bytes as u64 * 5) as u32, Ordering::Relaxed);
+        self.total.store(bytes as u64 * 5, Ordering::Relaxed);
     }
 
-    /// `T − remaining` (BINARY / binary32 records).
-    fn set_remaining(&self, remaining: usize) {
-        self.pos.store(self.total.load(Ordering::Relaxed).wrapping_sub(remaining as u32), Ordering::Relaxed);
+    /// The readers' position: the data's bytes read so far.
+    fn set_read(&self, bytes: usize) {
+        self.pos.store(bytes as u64, Ordering::Relaxed);
     }
 
     /// The recompute phase's counter: `step` is added per sample of every analog
     /// channel while its values are rebuilt. This is that `step` = ⌊T / (N·C)⌋, N the first channel's
     /// samples, C all analog + digital channels; 0 when N·C is 0.
-    pub fn step_per_sample(&self, rec: &Oscillogram) -> u32 {
+    pub fn step_per_sample(&self, rec: &Oscillogram) -> u64 {
         let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
         let c = rec.analog.len() + rec.digital.len();
-        let nc = (n as u64 * c as u64) as u32;
-        self.total.load(Ordering::Relaxed).checked_div(nc).unwrap_or(0)
+        self.total.load(Ordering::Relaxed).checked_div(n as u64 * c as u64).unwrap_or(0)
     }
 
     /// Per analog channel, what the recompute adds ([`Progress::step_per_sample`] × its samples); the caller adds
     /// each with [`Progress::advance`] as it builds that channel's derived values (#32), so the bar reaches its last
     /// value when the build does, not at the end of the parse.
-    pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u32> {
+    pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u64> {
         let step = self.step_per_sample(rec);
-        rec.analog.iter().map(|ch| step.wrapping_mul(ch.samples.len() as u32)).collect()
+        rec.analog.iter().map(|ch| step * ch.samples.len() as u64).collect()
     }
 
-    /// Add `by` to the position (wrapping, as a 32-bit counter does).
-    pub fn advance(&self, by: u32) {
+    /// Add `by` to the position.
+    pub fn advance(&self, by: u64) {
         self.pos.fetch_add(by, Ordering::Relaxed);
     }
+}
+
+/// [`Progress::known_percent`] of several opens together, each weighed by its data; `None` until all of them are known.
+pub fn percent_of_all<'a>(all: impl Iterator<Item = &'a Progress>) -> Option<u32> {
+    let whole = Progress::default();
+    for p in all {
+        let t = p.total.load(Ordering::Relaxed);
+        if t == 0 {
+            return None;
+        }
+        whole.advance(p.pos.load(Ordering::Relaxed).min(t));
+        whole.total.fetch_add(t, Ordering::Relaxed);
+    }
+    whole.known_percent()
 }
 
 /// Load a COMTRADE record given the path to either the `.cfg` or `.dat` file
@@ -560,22 +602,23 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
     let name = path.to_string_lossy();
     let ext: String = name.chars().rev().take(4).collect::<Vec<_>>().into_iter().rev().collect::<String>().to_lowercase();
     if ext == ".cff" {
-        let bytes = std::fs::read(path).map_err(|e| ComtradeError::Io(e.to_string()))?;
+        let bytes = std::fs::read(path).map_err(|e| read_error(path, e))?;
         return parse_cff_progress(&bytes, enc, prog).map(|(rec, _)| rec);
     }
     let (cfg_path, dat_path) = sibling_paths(path)?;
-    let cfg_bytes = std::fs::read(&cfg_path).map_err(|e| ComtradeError::Io(e.to_string()))?;
+    let cfg_bytes = std::fs::read(&cfg_path).map_err(|e| read_error(&cfg_path, e))?;
     let (cfg_text, utf8) = match cfg_utf8(&cfg_bytes, false) {
         Some(t) => (t, true),
         None => (decode_text_enc(&cfg_bytes, enc), false),
     };
     let (mut rec, fmt) = parse_cfg(&cfg_text)?;
+    trim_names(&mut rec, if utf8 { Encoding::Utf8 } else { enc });
     drop(cfg_text);
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg_bytes.starts_with(UTF8_BOM);
     }
-    let dat = std::fs::read(&dat_path).map_err(|e| ComtradeError::Io(e.to_string()))?;
+    let dat = std::fs::read(&dat_path).map_err(|e| read_error(&dat_path, e))?;
     parse_dat(&mut rec, fmt, &dat, prog)?;
     check_samples(&rec, || crate::recset::record_base(path))?;
     Ok(rec)
@@ -588,6 +631,7 @@ pub fn parse(cfg_text: &str, dat: &[u8]) -> Result<Oscillogram, ComtradeError> {
 
 fn parse_progress(cfg_text: &str, dat: &[u8], prog: Option<&Progress>) -> Result<Oscillogram, ComtradeError> {
     let (mut rec, fmt) = parse_cfg(cfg_text)?;
+    trim_names(&mut rec, Encoding::Utf8);
     parse_dat(&mut rec, fmt, dat, prog)?;
     Ok(rec)
 }
@@ -714,7 +758,7 @@ fn comtrade_rate(rates: &[RateSection], f: f64) -> f64 {
 pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::PathBuf), ComtradeError> {
     let stem = path
         .file_stem()
-        .ok_or_else(|| ComtradeError::Io("no file stem".into()))?;
+        .ok_or_else(|| ComtradeError::Io(path.to_path_buf(), "no file stem".into()))?;
     let dir = path.parent().unwrap_or_else(|| Path::new("."));
     // Try common extension cases.
     let find = |exts: &[&str]| -> Option<std::path::PathBuf> {
@@ -727,9 +771,9 @@ pub fn sibling_paths(path: &Path) -> Result<(std::path::PathBuf, std::path::Path
         None
     };
     let cfg = find(&["cfg", "CFG", "Cfg"])
-        .ok_or_else(|| ComtradeError::Io("no .cfg sibling found".into()))?;
+        .ok_or_else(|| ComtradeError::Missing(dir.join(format!("{}.cfg", stem.to_string_lossy()))))?;
     let dat = find(&["dat", "DAT", "Dat"])
-        .ok_or_else(|| ComtradeError::Io("no .dat sibling found".into()))?;
+        .ok_or_else(|| ComtradeError::Missing(dir.join(format!("{}.dat", stem.to_string_lossy()))))?;
     Ok((cfg, dat))
 }
 

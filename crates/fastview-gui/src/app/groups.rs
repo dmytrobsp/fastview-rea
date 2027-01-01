@@ -339,6 +339,11 @@ pub struct Chrome {
     /// as the normal placement when the frame closes maximised (GDI's
     /// `rcNormalPosition`).
     pub frame_normal: Option<egui::Rect>,
+    /// The frame's place while it was last not minimised, and whether it was maximised: what is saved when it is closed
+    /// minimised (#619).
+    pub frame_last: Option<(egui::Rect, bool)>,
+    /// The program was started minimised: the first frame sends it (`device_pixels`).
+    pub minimise: bool,
 }
 
 impl Default for Chrome {
@@ -362,6 +367,8 @@ impl Default for Chrome {
             min_size_ppp: 0.0,
             placement_px: None,
             frame_normal: None,
+            frame_last: None,
+            minimise: false,
         }
     }
 }

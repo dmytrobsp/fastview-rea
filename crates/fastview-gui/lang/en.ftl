@@ -518,6 +518,14 @@ status-unit-s = s
 # The message at the right end of the status bar when nothing else is said.
 status-ready = Ready
 
+# The same place while records are being opened: the files' names, then with the part done in whole percent.
+status-opening = Opening: { $names }…
+status-opening-percent = Opening: { $names }… { $percent }%
+# For long names: in place of $names the first of several files ($name, perhaps cut) and how many others there are.
+status-opening-more = { $name } and { $count } more
+# Where there is no room for a name.
+status-opening-short = { $percent }%
+
 # The tooltip of the close button on the active record tab.
 tab-close = Close
 
@@ -1779,6 +1787,11 @@ record-local-time = Local time
 # File errors.
 error-bad-file-format = Invalid file format
 error-cff-revision = The .cff format can only store records of the COMTRADE 2013 standard and newer
+error-missing-file = File not found: { $path }
+error-file-read = The file { $path } cannot be read: { $error }
+error-cfg-ends = The .cfg file ends too early (line { $line })
+error-cfg-analog-count = The number of analog channels in the .cfg file cannot be read (line { $line })
+error-bad-dat = The data of the .dat file cannot be read
 # Save As: $error is the reason in a few words. The program adds the file to the line.
 error-new-record-unread = The files of the new record were written, but it could not be read ({ $error }). The tab still has the record from before.
 # A failed save. The first line is $error, the system's reason, and the program adds the file to that line; then: the file $name could not be given its old contents back, which are in the file $kept beside it.

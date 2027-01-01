@@ -104,6 +104,10 @@ impl Doc {
             Some(b) if b.to.xscale == self.xscale => b.from.xscale,
             _ => self.xscale.map(|x| (x * longer).min(1.0)),
         };
+        // A scale that still follows its narrow pane is the same one in the new samples, not one the user chose (#620).
+        if let Some(o) = self.open_fit.as_mut().filter(|o| from.xscale == Some(o.scale)) {
+            o.scale = self.xscale.unwrap_or(o.scale);
+        }
         let (scale, view) = (self.xscale, self.set.tree.sections.get_mut("View"));
         if let (Some(x), Some(v)) = (scale.filter(|_| scale != from.xscale), view.filter(|v| v.attrs.contains_key("XScale"))) {
             v.set_dbl("XScale", x);

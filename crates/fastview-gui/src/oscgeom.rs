@@ -176,6 +176,16 @@ pub fn view_width_at_creation(area_w: f32, area_h: f32, lanes_h: f32, band: f32,
     (area_w - step * k - 2.0 * m.border() - 4.0 - if vbar { m.scroll } else { 0.0 }).max(1.0)
 }
 
+/// The narrowest plot a record's opening scale is made for, in px at 100 %: in a narrower one it follows the pane (#620).
+pub const USABLE_PLOT: f32 = 300.0;
+
+/// The width a record's opening scale is worked out for: `creation` ([`view_width_at_creation`]), but the `plot` it is
+/// drawn in where that measure says next to nothing (a narrow, high area leaves it a pixel): the record then fills the
+/// plot instead of a stroke at its left (#620).
+pub fn opening_width(creation: f32, plot: f32) -> f32 {
+    if creation < plot / 2.0 { plot } else { creation }
+}
+
 /// Initial scale of a new view: the stored `View/XScale`, by default twice the fit scale at 25 px a sample
 /// (the 100 % fit, whatever the work-area scale: a fresh view's scale does not depend on it; the printed page follows the scale the view has).
 pub fn initial_scale(stored: Option<f64>, width: f32, n: usize) -> f64 {
@@ -1425,13 +1435,13 @@ impl PastedTimes<'_> {
     }
 
     /// The window of a pasted channel's own statistics:
-    /// round(own rate / 50) — 50 Hz fixed — or `rec_n` without
+    /// [`fvb_core::signal::own_period`] at the record's network frequency, or `rec_n` without
     /// an own rate.
-    pub fn own_period(&self, rec_n: usize) -> usize {
+    pub fn own_period(&self, rec_n: usize, line_freq: f64) -> usize {
         if self.own_rate == 0.0 {
             rec_n
         } else {
-            (self.own_rate / 50.0).round().max(1.0) as usize
+            fvb_core::signal::own_period(self.own_rate, line_freq).max(1)
         }
     }
 
@@ -1553,7 +1563,7 @@ mod draw_tests {
         let r = |m: usize| [10.0, 20.0, 30.0, 40.0, 50.0][m.min(4)];
         // k = 5: t = 1500 µs between own samples 1 and 2.
         assert_eq!(p.stat_at(5, 5, &r), 20.0 + (20.0 - 30.0) * 0.5);
-        assert_eq!(p.own_period(40), 20, "round(own rate / 50)");
+        assert_eq!([50.0, 60.0, 0.0].map(|f| p.own_period(40, f)), [20, 17, 20], "round(own rate / network frequency)");
         // Past the last own sample (5 ms): falls to 0 within one period.
         assert_eq!(at(10), 5.0);
         assert_eq!(at(11), 2.5);

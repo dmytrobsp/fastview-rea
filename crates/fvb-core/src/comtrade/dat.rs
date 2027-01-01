@@ -1,6 +1,5 @@
 //! The data-file readers: ASCII, BINARY, BINARY32 and FLOAT32 rows into the record's samples and its time axis.
 
-use std::sync::atomic::Ordering;
 
 use super::cfg::{c_atof, DataFormat};
 use super::{int_rate, rate_times, round_fv, AnalogChannel, ComtradeError, Oscillogram, Progress, Rules};
@@ -134,17 +133,12 @@ impl<'a> AsciiScan<'a> {
     }
 }
 
-/// The data file. Progress: ASCII
-/// total 5·S, position = the cursor's offset after each row; BINARY and
-/// FLOAT32 total 5·S, position `T − remaining` after each record; BINARY32
-/// never sets the total (the bar stays at 0). Cancel is polled before each
+/// The data file. Progress: the total is 5 · the data's bytes, the position the bytes read after each row or record. Cancel is polled before each
 /// line / record. What the revision follows is [`Rules`].
 pub(super) fn parse_dat(rec: &mut Oscillogram, fmt: DataFormat, dat: &[u8], prog: Option<&Progress>) -> Result<(), ComtradeError> {
     let rules = Rules::of(rec.rev_year);
     if let Some(p) = prog {
-        if fmt != DataFormat::Int32 {
-            p.set_total(dat.len());
-        }
+        p.set_total(dat.len());
     }
     let na = rec.analog.len();
     let nd = rec.digital.len();
@@ -263,7 +257,7 @@ fn read_ascii_rows(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Option
             ch.samples.push(int_field(trim_blanks(get(2 + na + j))) != 0);
         }
         if let Some(p) = prog {
-            p.pos.store(at as u32, Ordering::Relaxed);
+            p.set_read(at);
         }
     }
     Ok(())
@@ -299,7 +293,7 @@ fn read_ascii_fields(rec: &mut Oscillogram, rules: Rules, dat: &[u8], prog: Opti
             ch.samples.push(sc.int() != 0);
         }
         if let Some(p) = prog {
-            p.pos.store(sc.at as u32, Ordering::Relaxed);
+            p.set_read(sc.at);
         }
     }
 }
@@ -450,7 +444,7 @@ fn read_binary(rec: &mut Oscillogram, fmt: DataFormat, rules: Rules, dat: &[u8],
             rec.digital[di].samples.push(byte >> (di % 8) & 1 == 1);
         }
         if let Some(p) = prog {
-            p.set_remaining(dat.len() - (base + rec_len));
+            p.set_read(base + rec_len);
         }
     }
     Ok(())

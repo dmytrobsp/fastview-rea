@@ -712,7 +712,7 @@ pub enum RectZoom {
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
-type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
+pub(crate) type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
 /// The empty block the library loader puts first in each diagram's block list. Its name is its identity
 /// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
@@ -766,6 +766,16 @@ pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     full(a) == full(b)
 }
 
+/// A scale worked out for a pane too narrow to show a record ([`Doc::open_fit`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenFit {
+    /// The scale given: another one is the user's.
+    pub scale: f64,
+    /// The plot's width it was worked out for, and when the plot took that width.
+    pub plot: f32,
+    pub since: f64,
+}
+
 /// A record being parsed on a worker thread.
 pub struct Loading {
     pub path: std::path::PathBuf,
@@ -796,7 +806,7 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     }
     if lower.ends_with(".cff") {
         std::fs::read(path)
-            .map_err(|e| fvb_core::comtrade::ComtradeError::Io(e.to_string()))
+            .map_err(|e| fvb_core::comtrade::read_error(path, e))
             .and_then(|b| fvb_core::comtrade::parse_cff_progress(&b, enc, prog))
     } else {
         fvb_core::comtrade::load_progress(path, enc, prog).map(|o| (o, Default::default()))
@@ -848,12 +858,10 @@ pub fn whole_period_mean(s: &[f64], p: usize) -> f64 {
 
 /// A channel's values as the channel math reads them: the ADC
 /// code in ADC mode, minus its DC with «Видалити постійну складову», negated with
-/// «Інвертувати».
-pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64), k: f64) -> Vec<f64> {
-    let base = if v.adc_counts { adc_codes(c) } else { c.samples.clone() };
-    // The accessor subtracts k·(the stored mean) — in ADC mode too, where the mean is
-    // of the codes and the code itself is not scaled (the units mix).
-    let dc = if v.adc_counts { k * dc_code } else { dc };
+/// «Інвертувати». The ratio is in none of it: [`shown_series`] applies it to the values, and the codes have none, so that
+/// their own mean is what stands them round zero (#580).
+pub fn flag_series(c: &fvb_core::comtrade::AnalogChannel, v: &ChanView, (dc, dc_code): (f64, f64)) -> Vec<f64> {
+    let (base, dc) = if v.adc_counts { (adc_codes(c), dc_code) } else { (c.samples.clone(), dc) };
     base.into_iter()
         .map(|x| {
             let x = if v.remove_dc { x - dc } else { x };
@@ -1077,6 +1085,9 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The scale above is the one the record opened with in a pane too narrow for it, and still follows the pane
+    /// ([`crate::lanes`], #620); `None` once it is settled.
+    pub open_fit: Option<OpenFit>,
     /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
     /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
     /// own document's width (#456).
@@ -1182,7 +1193,7 @@ pub struct Doc {
     pub open_recomputes: usize,
     /// The open's counter as each build step left it (tests).
     #[cfg(test)]
-    pub bar_trace: Vec<u32>,
+    pub bar_trace: Vec<u64>,
 }
 
 impl Doc {
@@ -1269,6 +1280,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            open_fit: None,
             panel_w: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
             time_unit: TimeUnit::Milli,
@@ -1322,8 +1334,8 @@ impl Doc {
 
     /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32): the recompute phase adds
     /// its steps while each channel is rebuilt, so the bar reaches its last value
-    /// when the build is done, not when the parse is. Half of the phase's steps are added once the shown values and
-    /// the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the build at the next
+    /// when the build is done, not when the parse is. Half of the phase's steps are added while the shown values and
+    /// each channel's phasors are built, the rest as each channel's sliding RMS is; a cancel stops the build at the next
     /// channel (the document is then thrown away, [`Doc::finish_open`]).
     pub fn recompute_counted(&mut self, show_primary: bool, prog: Option<&fvb_core::comtrade::Progress>) {
         #[cfg(test)]
@@ -1331,23 +1343,37 @@ impl Doc {
             self.open_recomputes += 1;
         }
         let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
-        // The counter is 32-bit and wraps, as the progress dialog's counter does.
-        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
+        let total = steps.iter().sum::<u64>();
         let first_half = total / 2;
         #[cfg(test)]
         if let Some(p) = prog {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
         self.flag_channels();
+        // A quarter of the first half for the shown values, the rest channel by channel with the phasors (#621: a long
+        // record stood at one percentage until all of them were in).
+        let channels = self.osc.analog.len() as u64;
+        let (flags, mut given) = (first_half / 4, 0);
+        #[cfg(test)]
+        let trace = std::cell::RefCell::new(Vec::new());
+        let step = |by: u64| {
+            if let Some(p) = prog {
+                p.advance(by);
+                #[cfg(test)]
+                trace.borrow_mut().push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
+        };
+        step(if channels == 0 { first_half } else { flags });
         // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
-        let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
+        let analysis = Analysis::compute_counted(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc), &mut |i| {
+            let upto = (first_half - flags) * (i as u64 + 1) / channels;
+            step(upto - given);
+            given = upto;
+        });
         self.analysis = analysis;
-        if let Some(p) = prog {
-            p.advance(first_half);
-            #[cfg(test)]
-            self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
-        }
+        #[cfg(test)]
+        self.bar_trace.append(&mut trace.into_inner());
         let mut left = total - first_half;
         #[allow(clippy::needless_range_loop)]
         for i in 0..self.osc.analog.len() {
@@ -1382,11 +1408,16 @@ impl Doc {
         self.flagged = self.osc.clone();
         self.series_gen += 1;
         self.dc_mean = self.osc.analog.iter().enumerate().map(|(i, c)| (whole_period_mean(&c.samples, self.period_of(i)), whole_period_mean(&adc_codes(c), self.period_of(i)))).collect();
+        if self.osc.as_0_11 {
+            // (There the ratio times the counts' mean was taken off the counts, #580.)
+            for ((m, c), v) in self.dc_mean.iter_mut().zip(&self.osc.analog).zip(&self.chans) {
+                m.1 *= display_k(c, v.primary);
+            }
+        }
         self.rms.resize(self.osc.analog.len(), Vec::new());
         self.shown.resize(self.osc.analog.len(), None);
         for i in 0..self.osc.analog.len() {
-            let k = display_k(&self.osc.analog[i], self.chans[i].primary);
-            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i], k);
+            self.flagged.analog[i].samples = flag_series(&self.osc.analog[i], &self.chans[i], self.dc_mean[i]);
             // Known phasors go with the values.
             let by = if self.chans[i].invert { -1.0 } else { 1.0 } * shown_factor(&self.osc.analog[i], &self.chans[i]);
             if let Some(p) = self.osc.analog[i].known_phasors().filter(|_| by != 1.0) {
@@ -1398,8 +1429,8 @@ impl Doc {
         self.flag_digital(false);
     }
 
-    /// Analog channel `i`'s window of statistics and phasors: its own rate
-    /// ÷ 50 when it has one, else the record's.
+    /// Analog channel `i`'s window of statistics and phasors: a period at its own rate
+    /// when it has one, else the record's.
     pub fn period_of(&self, i: usize) -> usize {
         self.osc.period_of(self.osc.analog.get(i).map_or(0.0, |c| c.own_rate)).max(2)
     }
@@ -1642,11 +1673,11 @@ impl Doc {
         let sign = if c.invert { -1.0 } else { 1.0 };
         if c.formula == crate::merge_ui::PENDING {
             // A pasted channel (bit 14) over its own samples: N from its own
-            // rate ÷ 50, its own rate for the correction.
+            // rate, which is the correction's too.
             let Some(p) = self.pending.iter().find(|p| p.lane == c.seq) else { return };
             match &p.pasted.channel {
                 Ok(a) => {
-                    let pn = if p.pasted.rate == 0.0 { n } else { (p.pasted.rate / 50.0).round().max(1.0) as usize };
+                    let pn = if p.pasted.rate == 0.0 { n } else { self.osc.period_of(p.pasted.rate).max(1) };
                     let own_corr = corr.map(|q| fvb_core::freqcorr::FreqCorr { fs: if p.pasted.rate == 0.0 { q.fs } else { p.pasted.rate }, ..q });
                     // Read ×k in the copied channel's display mode.
                     let k = p.display_k();
@@ -2123,7 +2154,7 @@ impl DocSnapshot {
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
             // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
-            xscale: _,
+            xscale: _, open_fit: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
@@ -2450,6 +2481,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// What the status line keeps of these opens ([`crate::opening`]).
+    pub opening: crate::opening::Opening,
     /// Very large records waiting for the user's word ([`crate::large_ui`]).
     pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
@@ -2662,6 +2695,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            opening: Default::default(),
             large: Default::default(),
             mru: Vec::new(),
             merge: None,
@@ -3535,6 +3569,12 @@ impl App {
         if !path.to_string_lossy().to_lowercase().ends_with(".sto") {
             self.dst_file = None;
         }
+        // The status line says what is being opened, then «Готово»: not a message from before the open. One that came
+        // while another record is being opened stays.
+        if self.loading.is_empty() {
+            self.status.clear();
+            self.opening = Default::default();
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
@@ -3566,14 +3606,24 @@ impl App {
     /// Collect finished loads (called every frame).
     pub fn poll_loading(&mut self) {
         let mut done = Vec::new();
-        self.loading.retain(|l| match l.rx.try_recv() {
-            Ok(r) => {
-                done.push((l.path.clone(), r));
-                false
+        let opening = &mut self.opening;
+        self.loading.retain(|l| {
+            let over = match l.rx.try_recv() {
+                Ok(r) => {
+                    done.push((l.path.clone(), r));
+                    true
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            };
+            if over {
+                opening.ended(&l.progress);
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            !over
         });
+        if self.loading.is_empty() {
+            self.opening = Default::default();
+        }
         for (path, r) in done {
             self.finish_load(&path, r);
         }
@@ -3593,10 +3643,16 @@ impl App {
                 self.remember_recent(path);
             }
             // The reader's error is reported in an MB_OK box: its
-            // text "<message> - <file>" (the file as detail).
-            Err(fvb_core::comtrade::ComtradeError::Plain(m)) => self.dlg.push_alert(m),
-            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{} - {d}", e.text(&crate::i18n::tr).unwrap_or_default())),
-            Err(e) => self.dlg.push_alert(format!("{} - {}", e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string()), path.display())),
+            // text "<message> - <file>" (the file as detail), but for one that names its file itself.
+            Err(e) => {
+                use fvb_core::comtrade::ComtradeError as E;
+                let text = e.text(&crate::i18n::tr_with);
+                self.dlg.push_alert(match &e {
+                    E::Plain(_) | E::Missing(_) | E::Io(..) => text,
+                    E::FormatAt(d) => format!("{text} - {d}"),
+                    _ => format!("{text} - {}", path.display()),
+                });
+            }
         }
     }
 
@@ -3670,13 +3726,9 @@ impl App {
             let Some((path, _)) = picked else { return };
             let Some(d) = app.doc_by_serial(serial).and_then(|i| app.docs.get_mut(i)) else { return };
             d.drop_bar_position();
-            let (cfg, dat) = fvb_core::comtrade::write(&d.osc, d.codepage);
             let csv = Self::csv_string(d);
-            let zip = crate::util::zip_store(&[
-                (format!("{}.cfg", d.name), cfg),
-                (format!("{}.dat", d.name), dat),
-                (format!("{}.csv", d.name), csv.into_bytes()),
-            ]);
+            let files = d.archive_files().into_iter().chain([("csv", csv.into_bytes())]);
+            let zip = crate::util::zip_store(&files.map(|(ext, b)| (format!("{}.{ext}", d.name), b)).collect::<Vec<_>>());
             match std::fs::write(&path, zip) {
                 Ok(()) => app.status = tr_args("status-archived", &[("path", path.display().to_string().into())]),
                 Err(e) => app.status = tr_args("status-archive-error", &[("error", e.to_string().into())]),
@@ -4651,7 +4703,7 @@ mod tests {
         // The merged channel keeps its period, the record's follows the new rate (#71).
         assert_eq!((d.osc.samples_per_cycle(), d.period_of(3)), (25, 40));
         let want = fvb_core::freqcorr::sliding_rms(fvb_core::freqcorr::of(&d.osc).map(|c| c.at_rate(r)), 3, d.shown_samples(3), d.period_of(3));
-        assert_eq!(d.rms[3], want, "the RMS window is the own rate / 50");
+        assert_eq!(d.rms[3], want, "the RMS window is a period at the own rate");
         assert_ne!(d.period_of(3), d.osc.samples_per_cycle());
         // A formula added now has none: it follows the record's rate.
         assert!(app.append_computed(&[("X".into(), "Ib".into())]).is_some());
@@ -5035,8 +5087,8 @@ mod tests {
 
     /// The shown factor: a «P» record shown in secondary values (the
     /// default) is scaled by secondary / primary, an «S» record shown
-    /// in primary values by primary / secondary; ADC + remove-DC subtracts k·mean
-    /// of the codes from the unscaled code.
+    /// in primary values by primary / secondary; ADC + remove-DC subtracts the mean
+    /// of the codes, which have no ratio (#580).
     #[test]
     fn display_factor_both_ways_and_adc_dc() {
         let app = demo_record_app();
@@ -5057,10 +5109,10 @@ mod tests {
         assert!(display_k(&ch, false).is_nan());
         ch.samples = vec![1.0, 3.0];
         let v = ChanView { adc_counts: false, remove_dc: true, invert: false, ..view.clone() };
-        assert_eq!(flag_series(&ch, &v, (2.0, 7.0), 4.0), [-1.0, 1.0], "the k of the raw values is applied later");
+        assert_eq!(flag_series(&ch, &v, (2.0, 7.0)), [-1.0, 1.0], "the k of the raw values is applied later");
         let v = ChanView { adc_counts: true, remove_dc: true, invert: false, ..view };
         let codes = adc_codes(&ch);
-        assert_eq!(flag_series(&ch, &v, (2.0, 7.0), 4.0), [codes[0] - 28.0, codes[1] - 28.0], "code − k·mean code");
+        assert_eq!(flag_series(&ch, &v, (2.0, 7.0)), [codes[0] - 7.0, codes[1] - 7.0], "code − mean code");
     }
 
     /// The formula editor: deleting a row removes the channel at
@@ -5145,6 +5197,56 @@ mod tests {
         app.finish_load(p, r);
         assert_eq!(app.dlg.alert(), Some("Помилка читання файлу /r/Запись.sto"), "no \" - <file>\" detail");
         assert!(app.docs.is_empty());
+    }
+
+    /// #615: a missing file and a `.cfg` that cannot be read are said in the interface language, with the file.
+    #[test]
+    fn open_errors_are_said_in_the_interface_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::write(at("lone.dat"), "1,0\n").unwrap();
+        std::fs::write(at("half.cfg"), "S,1,1999\n").unwrap();
+        std::fs::write(at("cut.cfg"), "S,1,1999\n").unwrap();
+        std::fs::write(at("cut.dat"), "1,0\n").unwrap();
+        let missing = |n: &str| format!("Не знайдено файл {}", at(n).display());
+        for (open, want) in [
+            ("lone.dat", missing("lone.cfg")),
+            ("half.cfg", missing("half.dat")),
+            ("none.cfg", missing("none.cfg")),
+            ("none.cff", missing("none.cff")),
+            ("cut.cfg", format!("Файл .cfg обривається (рядок 1) - {}", at("cut.cfg").display())),
+        ] {
+            let mut app = App::new();
+            app.finish_load(&at(open), open_file(&at(open), Encoding::Cp1251, None));
+            assert_eq!(app.dlg.alert(), Some(want.as_str()), "{open}");
+        }
+    }
+
+    /// A data file that is there and cannot be read is the one named, and a `.cfg` without its channel count is said in
+    /// both languages.
+    #[test]
+    fn a_file_that_cannot_be_read_is_named_in_both_languages() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::write(at("r.cfg"), DEMO_CFG).unwrap();
+        std::fs::create_dir(at("r.dat")).unwrap();
+        std::fs::write(at("c.cfg"), "S,1,1999\nhello\n").unwrap();
+        std::fs::write(at("c.dat"), "1,0\n").unwrap();
+        let _g = crate::i18n::isolate();
+        for (lang, unread, count) in [
+            ("uk", "Не вдалося прочитати файл {}: ", "У файлі .cfg не читається кількість аналогових каналів (рядок 2)"),
+            ("en", "The file {} cannot be read: ", "The number of analog channels in the .cfg file cannot be read (line 2)"),
+        ] {
+            assert!(crate::i18n::set_language(lang));
+            let alert = |n: &str| {
+                let mut app = App::new();
+                app.finish_load(&at(n), open_file(&at(n), Encoding::Cp1251, None));
+                app.dlg.alert().unwrap_or_default().to_string()
+            };
+            let got = alert("r.cfg");
+            assert!(got.starts_with(&unread.replace("{}", &at("r.dat").display().to_string())) && !got.contains("r.cfg"), "{got}");
+            assert_eq!(alert("c.cfg"), format!("{count} - {}", at("c.cfg").display()));
+        }
     }
 
     /// An `.osc` (OSC2) record is not supported (#59): the open fails with
@@ -6475,7 +6577,8 @@ mod undo_gap_tests {
         doc(&app).hdr_text()
     }
 
-    /// #522: a `.hdr` the document did not write is neither changed nor hidden by a `.cff` saved beside it.
+    /// #522, #595: a `.hdr` the document did not write is not changed by a `.cff` saved beside it, and the `.cff`, which has
+    /// no comment, does not show it.
     #[test]
     fn a_cff_leaves_a_comment_file_of_another_hand() {
         let dir = tempfile::tempdir().unwrap();
@@ -6486,7 +6589,7 @@ mod undo_gap_tests {
         let file = fvb_core::comtrade::FileType { rev: 2013, ..doc(&app).osc.file_type() };
         app.save_doc_with(0, &dir.path().join("out.cff"), crate::setfile::SaveHow { file, complex: Default::default() }).unwrap();
         assert_eq!(std::fs::read(&hdr).unwrap(), b"a note of the user's");
-        assert_eq!(comment_of_file(dir.path(), "out.cff"), "a note of the user's");
+        assert_eq!(comment_of_file(dir.path(), "out.cff"), "");
     }
 
     /// A 2013 record `rec.cff` in `dir` with the comment section `section`, and `hdr` as the file beside it.

@@ -69,15 +69,24 @@ impl Analysis {
     /// accessor returns them, the display factor already applied
     /// per sample. A channel whose phasors are known ([`crate::comtrade::Angle::Series`]) keeps those.
     pub fn compute_over(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>) -> Analysis {
+        Analysis::compute_counted(osc, series, corr, &mut |_| {})
+    }
+
+    /// [`Analysis::compute_over`] telling `done` each channel whose phasors are in (an open's progress).
+    pub fn compute_counted(osc: &Oscillogram, series: &[&[f64]], corr: Option<crate::freqcorr::FreqCorr<'_>>, done: &mut dyn FnMut(usize)) -> Analysis {
         let n = osc.samples_per_cycle().max(2);
         // Each channel at its own period (else the record's).
         let own = |i: usize| osc.analog.get(i).map_or(0.0, |c| c.own_rate);
         let phasors: Vec<Phasors> = series
             .iter()
             .enumerate()
-            .map(|(i, x)| match osc.analog.get(i).and_then(|c| c.known_phasors()) {
-                Some(p) => p.to_vec(),
-                None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)),
+            .map(|(i, x)| {
+                let p = match osc.analog.get(i).and_then(|c| c.known_phasors()) {
+                    Some(p) => p.to_vec(),
+                    None => crate::freqcorr::sliding_phasors(corr.map(|c| c.at_rate(own(i))), i, x, osc.period_of(own(i)).max(2)),
+                };
+                done(i);
+                p
             })
             .collect();
 

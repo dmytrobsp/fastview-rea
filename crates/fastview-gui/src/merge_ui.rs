@@ -1043,7 +1043,7 @@ impl App {
                 let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0).collect();
                 // Samples per period and the cursor in the pasted channel:
                 // a pasted channel by its own
-                // rate ÷ 50, the record's by R div trunc(f), R the record's
+                // rate, the record's by R div trunc(f), R the record's
                 // integer rate.
                 let rate = d.osc.int_rate_hz();
                 let n1 = merge::period_samples(0.0, rate, d.osc.line_freq);
@@ -1270,6 +1270,8 @@ impl App {
 mod values_tests;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod own_rate_tests;
 
 #[cfg(test)]
 mod tests {
@@ -2025,6 +2027,7 @@ mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("bad.cfg");
         std::fs::write(&path, "not a comtrade header").unwrap();
+        std::fs::write(dir.join("bad.dat"), "").unwrap();
         let mut app = App::new();
         app.load_comtrade_path(&path);
         for _ in 0..200 {
@@ -2035,6 +2038,7 @@ mod tests {
             std::thread::sleep(std::time::Duration::from_millis(10));
         }
         let _ = std::fs::remove_file(&path);
+        let _ = std::fs::remove_file(dir.join("bad.dat"));
         let _ = std::fs::remove_dir(&dir);
         assert!(app.docs.is_empty());
         let (msg, icon) = app.dlg.alerts.front().expect("a box");
