@@ -4011,7 +4011,7 @@ impl App {
 }
 
 #[cfg(test)]
-pub use computed::SeriesRange;
+pub use computed::{SeriesRange, SCANS};
 
 /// Test support for the commands that end in the diagrams' refresh-all (#23): a flag the sweeps would clear.
 #[cfg(test)]
