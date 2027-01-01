@@ -95,12 +95,12 @@ fn a_1991_file_has_the_values_over_the_samples_held() {
         let c = &d.osc.analog[d.osc.analog.iter().position(|c| c.id == *name).unwrap()];
         assert!(!c.missing.contains(&true), "{name}");
         let top = raw.iter().filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
-        for k in 20..N {
+        for (k, raw) in raw.iter().enumerate().skip(20) {
             let none = (200..224).contains(&k) || (300..320).contains(&k);
             if *name == "Z" && none {
                 assert!(c.samples[k] > 2.0 * top, "{name} at {k}: {}", c.samples[k]);
             } else if *name != "T" {
-                assert!((c.samples[k] - raw[k]).abs() <= 1e-6 * top, "{name} at {k}: {} for {}", c.samples[k], raw[k]);
+                assert!((c.samples[k] - raw).abs() <= 1e-6 * top, "{name} at {k}: {} for {}", c.samples[k], raw);
             }
         }
     }
