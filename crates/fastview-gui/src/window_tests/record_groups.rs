@@ -139,25 +139,33 @@ fn a_cross_leaves_the_active_record_active() {
     }
 }
 
-/// A press on a ✕ that is held too long for a click, or slips off it, is none: nothing closes, nothing is activated or moved,
-/// in the group of the active record and in the other one.
+/// A press on a ✕ that slips off it is no click: nothing closes, nothing is activated or moved, in the group of the active
+/// record and in the other one. One held in place for long is a click, as on every button of the program (`make_app`): while
+/// it is held nothing changes, let go it closes that record alone.
 #[test]
-fn a_press_on_a_cross_that_is_no_click_does_nothing() {
+fn a_held_or_slipped_press_on_a_cross_is_not_the_tabs() {
     for pressed in 1..=4 {
         for slip in [Vec2::ZERO, Vec2::new(8.0, 0.0), Vec2::new(-8.0, 0.0), Vec2::new(-60.0, 0.0), Vec2::new(0.0, 200.0)] {
             let mut w = grouped(&[2, 2], 1);
-            let (before, p) = (tabs(&w), cross(&w, pressed));
+            w.ctx.options_mut(|o| o.input_options.max_click_duration = f64::INFINITY);
+            let (mut want, p) = (tabs(&w), cross(&w, pressed));
             w.run(vec![egui::Event::PointerMoved(p)]);
             w.run(vec![event::primary(p, true)]);
-            let held = if slip == Vec2::ZERO { 30 } else { 2 };
             for k in 1..=4 {
                 w.run(vec![egui::Event::PointerMoved(p + slip * (k as f32 / 4.0))]);
             }
-            w.idle(held);
-            assert_eq!((tabs(&w), active(&w)), (before.clone(), Some(1)), "{pressed}, slipped {slip:?}: held");
+            // (30 frames are 1.5 s.)
+            w.idle(30);
+            assert_eq!((tabs(&w), active(&w)), (want.clone(), Some(1)), "{pressed}, slipped {slip:?}: held");
             w.run(vec![event::primary(p + slip, false)]);
             w.idle(2);
-            assert_eq!((tabs(&w), active(&w)), (before, Some(1)), "{pressed}, slipped {slip:?}: let go");
+            let mut stays = 1;
+            if slip == Vec2::ZERO {
+                want.retain(|t| t.0 != pressed);
+                // (The active one closed: the tab after it.)
+                stays = if pressed == 1 { 2 } else { 1 };
+            }
+            assert_eq!((tabs(&w), active(&w)), (want, Some(stays)), "{pressed}, slipped {slip:?}: let go");
         }
     }
 }
