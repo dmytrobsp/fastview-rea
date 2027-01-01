@@ -709,7 +709,7 @@ pub enum RectZoom {
 
 type ParseResult = Result<(Oscillogram, fvb_core::comtrade::CffSections), fvb_core::comtrade::ComtradeError>;
 /// A parsed record with its derived arrays, built on the worker.
-type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
+pub(crate) type LoadResult = Result<Box<Doc>, fvb_core::comtrade::ComtradeError>;
 
 /// The empty block the library loader puts first in each diagram's block list. Its name is its identity
 /// in saved settings (`SelectedBlock`), so it stays this text in every interface language; [`block_label`] is what
@@ -761,6 +761,16 @@ pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
         }
     };
     full(a) == full(b)
+}
+
+/// A scale worked out for a pane too narrow to show a record ([`Doc::open_fit`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenFit {
+    /// The scale given: another one is the user's.
+    pub scale: f64,
+    /// The plot's width it was worked out for, and when the plot took that width.
+    pub plot: f32,
+    pub since: f64,
 }
 
 /// A record being parsed on a worker thread.
@@ -1074,6 +1084,9 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The scale above is the one the record opened with in a pane too narrow for it, and still follows the pane
+    /// ([`crate::lanes`], #620); `None` once it is settled.
+    pub open_fit: Option<OpenFit>,
     /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
     /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
     /// own document's width (#456).
@@ -1179,7 +1192,7 @@ pub struct Doc {
     pub open_recomputes: usize,
     /// The open's counter as each build step left it (tests).
     #[cfg(test)]
-    pub bar_trace: Vec<u32>,
+    pub bar_trace: Vec<u64>,
 }
 
 impl Doc {
@@ -1266,6 +1279,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            open_fit: None,
             panel_w: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
             time_unit: TimeUnit::Milli,
@@ -1319,8 +1333,8 @@ impl Doc {
 
     /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32): the recompute phase adds
     /// its steps while each channel is rebuilt, so the bar reaches its last value
-    /// when the build is done, not when the parse is. Half of the phase's steps are added once the shown values and
-    /// the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the build at the next
+    /// when the build is done, not when the parse is. Half of the phase's steps are added while the shown values and
+    /// each channel's phasors are built, the rest as each channel's sliding RMS is; a cancel stops the build at the next
     /// channel (the document is then thrown away, [`Doc::finish_open`]).
     pub fn recompute_counted(&mut self, show_primary: bool, prog: Option<&fvb_core::comtrade::Progress>) {
         #[cfg(test)]
@@ -1328,23 +1342,37 @@ impl Doc {
             self.open_recomputes += 1;
         }
         let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
-        // The counter is 32-bit and wraps, as the progress dialog's counter does.
-        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
+        let total = steps.iter().sum::<u64>();
         let first_half = total / 2;
         #[cfg(test)]
         if let Some(p) = prog {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
         self.flag_channels();
+        // A quarter of the first half for the shown values, the rest channel by channel with the phasors (#621: a long
+        // record stood at one percentage until all of them were in).
+        let channels = self.osc.analog.len() as u64;
+        let (flags, mut given) = (first_half / 4, 0);
+        #[cfg(test)]
+        let trace = std::cell::RefCell::new(Vec::new());
+        let step = |by: u64| {
+            if let Some(p) = prog {
+                p.advance(by);
+                #[cfg(test)]
+                trace.borrow_mut().push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
+        };
+        step(if channels == 0 { first_half } else { flags });
         // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
-        let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
+        let analysis = Analysis::compute_counted(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc), &mut |i| {
+            let upto = (first_half - flags) * (i as u64 + 1) / channels;
+            step(upto - given);
+            given = upto;
+        });
         self.analysis = analysis;
-        if let Some(p) = prog {
-            p.advance(first_half);
-            #[cfg(test)]
-            self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
-        }
+        #[cfg(test)]
+        self.bar_trace.append(&mut trace.into_inner());
         let mut left = total - first_half;
         #[allow(clippy::needless_range_loop)]
         for i in 0..self.osc.analog.len() {
@@ -2103,7 +2131,7 @@ impl DocSnapshot {
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
             // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
-            xscale: _,
+            xscale: _, open_fit: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,
@@ -2428,6 +2456,8 @@ pub struct App {
     pub mru: Vec<std::path::PathBuf>,
     /// Records being parsed.
     pub loading: Vec<Loading>,
+    /// What the status line keeps of these opens ([`crate::opening`]).
+    pub opening: crate::opening::Opening,
     /// Very large records waiting for the user's word ([`crate::large_ui`]).
     pub large: crate::large_ui::LargeRecords,
     /// `-Dst <file>`: the `.dst` description the next `.sto`
@@ -2639,6 +2669,7 @@ impl App {
             drag_cursor: None,
             next_serial: 1,
             loading: Vec::new(),
+            opening: Default::default(),
             large: Default::default(),
             mru: Vec::new(),
             merge: None,
@@ -3512,6 +3543,12 @@ impl App {
         if !path.to_string_lossy().to_lowercase().ends_with(".sto") {
             self.dst_file = None;
         }
+        // The status line says what is being opened, then «Готово»: not a message from before the open. One that came
+        // while another record is being opened stays.
+        if self.loading.is_empty() {
+            self.status.clear();
+            self.opening = Default::default();
+        }
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
@@ -3543,14 +3580,24 @@ impl App {
     /// Collect finished loads (called every frame).
     pub fn poll_loading(&mut self) {
         let mut done = Vec::new();
-        self.loading.retain(|l| match l.rx.try_recv() {
-            Ok(r) => {
-                done.push((l.path.clone(), r));
-                false
+        let opening = &mut self.opening;
+        self.loading.retain(|l| {
+            let over = match l.rx.try_recv() {
+                Ok(r) => {
+                    done.push((l.path.clone(), r));
+                    true
+                }
+                Err(std::sync::mpsc::TryRecvError::Empty) => false,
+                Err(std::sync::mpsc::TryRecvError::Disconnected) => true,
+            };
+            if over {
+                opening.ended(&l.progress);
             }
-            Err(std::sync::mpsc::TryRecvError::Empty) => true,
-            Err(std::sync::mpsc::TryRecvError::Disconnected) => false,
+            !over
         });
+        if self.loading.is_empty() {
+            self.opening = Default::default();
+        }
         for (path, r) in done {
             self.finish_load(&path, r);
         }

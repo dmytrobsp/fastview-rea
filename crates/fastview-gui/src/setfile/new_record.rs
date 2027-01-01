@@ -879,6 +879,7 @@ pub(super) struct SetAside {
     comments: Vec<Comment>,
     first: usize,
     xscale: Option<f64>,
+    open_fit: Option<crate::app::OpenFit>,
     sel_anchor: Option<ChanKey>,
     offset: f64,
     set: super::DocSet,
@@ -897,6 +898,7 @@ impl Doc {
             comments: self.comments.clone(),
             first: self.first,
             xscale: self.xscale,
+            open_fit: self.open_fit,
             sel_anchor: self.sel_anchor,
             offset: self.merge_offset,
             set: self.set.clone(),
@@ -923,7 +925,7 @@ impl Doc {
         [self.undo, self.redo] = was.history;
         [self.main_cursor, self.aux_cursor, self.v3_cursor] = was.cursors;
         (self.visor_last, self.hviz, self.comments, self.first) = (was.visors, was.hviz, was.comments, was.first);
-        (self.xscale, self.sel_anchor, self.merge_offset) = (was.xscale, was.sel_anchor, was.offset);
+        (self.xscale, self.open_fit, self.sel_anchor, self.merge_offset) = (was.xscale, was.open_fit, was.sel_anchor, was.offset);
         (self.set, self.hdr_saved) = (was.set, was.hdr_saved);
         (self.analysis.u_abc, self.analysis.i_abc) = was.roles;
         self.recompute_signals();
@@ -973,7 +975,7 @@ impl App {
         d.dif_pairs = pairs("Diff Chart", recset::DIFF_KEYS).into_iter().map(|p| ChanPair { a: p.b, b: p.a, on: p.visible }).collect();
 
         (d.serial, d.mdi_group, d.front_stamp, d.tab_color) = (was.serial, was.mdi_group, was.front_stamp, was.tab_color);
-        (d.first, d.hscroll_pos, d.xscale, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.vscroll, was.vbar_pos);
+        (d.first, d.hscroll_pos, d.xscale, d.open_fit, d.vscroll, d.vbar_pos) = (was.first, was.hscroll_pos, was.xscale, was.open_fit, was.vscroll, was.vbar_pos);
         (d.print_ticks, d.bad_name_noted) = (was.print_ticks, was.bad_name_noted);
         d.visor_last = was.visor_last;
         d.selection = was.selection.iter().filter(|k| k.is_channel()).map(|&k| new.key(k)).collect();

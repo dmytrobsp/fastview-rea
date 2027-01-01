@@ -6,7 +6,7 @@
 //! follows is [`Rules`]: one switch per rule.
 
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod cff;
 mod cfg;
@@ -481,26 +481,26 @@ impl Oscillogram {
     }
 }
 
-/// Loading progress shared with the loading dialog: the
-/// document's position, total and cancel flag,
-/// plain 32-bit counters.
+/// How far an open is, shared by the loader's thread with the loading dialog and the status line, and the flag that
+/// cancels it. The whole is five times the data's bytes: a fifth is the reading, the rest what is built from the values.
 #[derive(Debug, Default)]
 pub struct Progress {
-    pub pos: AtomicU32,
-    pub total: AtomicU32,
+    pub pos: AtomicU64,
+    pub total: AtomicU64,
     pub cancel: AtomicBool,
 }
 
 impl Progress {
-    /// What the dialog's 500 ms timer shows:
-    /// `((pos·100) mod 2³²) / total`, 0 with no total, clamped to 100 by the
-    /// progress control.
-    pub fn percent(&self) -> u32 {
+    /// The part done in whole percent, at most 100; `None` until the reader knows the data's size (the file is still
+    /// being read from the disk).
+    pub fn known_percent(&self) -> Option<u32> {
         let t = self.total.load(Ordering::Relaxed);
-        if t == 0 {
-            return 0;
-        }
-        (self.pos.load(Ordering::Relaxed).wrapping_mul(100) / t).min(100)
+        (t > 0).then(|| (u128::from(self.pos.load(Ordering::Relaxed)) * 100 / u128::from(t)).min(100) as u32)
+    }
+
+    /// [`Progress::known_percent`], 0 while it is not known (the dialog's bar).
+    pub fn percent(&self) -> u32 {
+        self.known_percent().unwrap_or(0)
     }
 
     pub fn cancelled(&self) -> bool {
@@ -508,36 +508,49 @@ impl Progress {
     }
 
     fn set_total(&self, bytes: usize) {
-        self.total.store((bytes as u64 * 5) as u32, Ordering::Relaxed);
+        self.total.store(bytes as u64 * 5, Ordering::Relaxed);
     }
 
-    /// `T − remaining` (BINARY / binary32 records).
-    fn set_remaining(&self, remaining: usize) {
-        self.pos.store(self.total.load(Ordering::Relaxed).wrapping_sub(remaining as u32), Ordering::Relaxed);
+    /// The readers' position: the data's bytes read so far.
+    fn set_read(&self, bytes: usize) {
+        self.pos.store(bytes as u64, Ordering::Relaxed);
     }
 
     /// The recompute phase's counter: `step` is added per sample of every analog
     /// channel while its values are rebuilt. This is that `step` = ⌊T / (N·C)⌋, N the first channel's
     /// samples, C all analog + digital channels; 0 when N·C is 0.
-    pub fn step_per_sample(&self, rec: &Oscillogram) -> u32 {
+    pub fn step_per_sample(&self, rec: &Oscillogram) -> u64 {
         let n = rec.analog.first().map(|c| c.samples.len()).or_else(|| rec.digital.first().map(|c| c.samples.len())).unwrap_or(0);
         let c = rec.analog.len() + rec.digital.len();
-        let nc = (n as u64 * c as u64) as u32;
-        self.total.load(Ordering::Relaxed).checked_div(nc).unwrap_or(0)
+        self.total.load(Ordering::Relaxed).checked_div(n as u64 * c as u64).unwrap_or(0)
     }
 
     /// Per analog channel, what the recompute adds ([`Progress::step_per_sample`] × its samples); the caller adds
     /// each with [`Progress::advance`] as it builds that channel's derived values (#32), so the bar reaches its last
     /// value when the build does, not at the end of the parse.
-    pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u32> {
+    pub fn recompute_steps(&self, rec: &Oscillogram) -> Vec<u64> {
         let step = self.step_per_sample(rec);
-        rec.analog.iter().map(|ch| step.wrapping_mul(ch.samples.len() as u32)).collect()
+        rec.analog.iter().map(|ch| step * ch.samples.len() as u64).collect()
     }
 
-    /// Add `by` to the position (wrapping, as a 32-bit counter does).
-    pub fn advance(&self, by: u32) {
+    /// Add `by` to the position.
+    pub fn advance(&self, by: u64) {
         self.pos.fetch_add(by, Ordering::Relaxed);
     }
+}
+
+/// [`Progress::known_percent`] of several opens together, each weighed by its data; `None` until all of them are known.
+pub fn percent_of_all<'a>(all: impl Iterator<Item = &'a Progress>) -> Option<u32> {
+    let whole = Progress::default();
+    for p in all {
+        let t = p.total.load(Ordering::Relaxed);
+        if t == 0 {
+            return None;
+        }
+        whole.advance(p.pos.load(Ordering::Relaxed).min(t));
+        whole.total.fetch_add(t, Ordering::Relaxed);
+    }
+    whole.known_percent()
 }
 
 /// Load a COMTRADE record given the path to either the `.cfg` or `.dat` file

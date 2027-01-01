@@ -348,6 +348,54 @@ fn saved_placement_lands_in_device_pixels_on_another_monitor() {
     assert!(app.chrome.placement_px.is_none(), "once");
 }
 
+/// #619: a program started minimised (a shortcut's choice) sends it with its first frame, once, after the saved place and
+/// size, which the window then comes back to.
+#[test]
+fn a_minimised_start_is_sent_once_after_the_place() {
+    let ctx = egui::Context::default();
+    let mut app = App::new();
+    app.chrome.placement_px = Some(Rect::from_min_size(Pos2::new(40.0, 40.0), Vec2::new(900.0, 700.0)));
+    app.chrome.minimise = true;
+    let mut sent = || {
+        let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), ..Default::default() };
+        raw.viewports.entry(egui::ViewportId::ROOT).or_default().native_pixels_per_point = Some(1.0);
+        ctx.run(raw, |ctx| app.frame_ui(ctx)).viewport_output[&egui::ViewportId::ROOT].commands.clone()
+    };
+    let first = sent();
+    let at = |f: fn(&egui::ViewportCommand) -> bool| first.iter().position(f);
+    let min = at(|c| matches!(c, egui::ViewportCommand::Minimized(true))).expect("minimised");
+    assert!(at(|c| matches!(c, egui::ViewportCommand::InnerSize(_))).expect("the size") < min);
+    assert!(!sent().iter().any(|c| matches!(c, egui::ViewportCommand::Minimized(_))), "once");
+}
+
+/// #619: the window closed from the taskbar while it is minimised is saved as it was before that, maximised or not.
+#[test]
+fn a_window_closed_minimised_is_saved_as_it_was_before() {
+    for maximised in [true, false] {
+        let ctx = egui::Context::default();
+        let mut app = App::new();
+        app.persist = true;
+        let normal = Rect::from_min_size(Pos2::new(40.0, 30.0), Vec2::new(900.0, 700.0));
+        let full = Rect::from_min_size(Pos2::ZERO, Vec2::new(1280.0, 752.0));
+        let mut frame = |rect: Option<Rect>, max: bool, close: bool| {
+            let mut raw = egui::RawInput { screen_rect: Some(Rect::from_min_size(Pos2::ZERO, Vec2::new(900.0, 700.0))), ..Default::default() };
+            let v = raw.viewports.entry(egui::ViewportId::ROOT).or_default();
+            (v.native_pixels_per_point, v.inner_rect, v.outer_rect, v.minimized, v.maximized) = (Some(1.0), rect, rect, Some(rect.is_none()), Some(max));
+            if close {
+                v.events.push(egui::ViewportEvent::Close);
+            }
+            let _ = ctx.run(raw, |ctx| app.frame_ui(ctx));
+        };
+        frame(Some(normal), false, false);
+        if maximised {
+            frame(Some(full), true, false);
+        }
+        frame(None, false, false);
+        frame(None, false, true);
+        assert_eq!(app.store.view.get("Workspace/WindowPlacement").map(String::as_str), Some(if maximised { "40 30 940 730 1" } else { "40 30 940 730 0" }));
+    }
+}
+
 /// The saved placement is kept for the first frame only where device
 /// pixels are used; elsewhere nothing reads it (#83).
 #[test]

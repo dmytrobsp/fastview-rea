@@ -102,6 +102,9 @@ powershell -NoProfile -ExecutionPolicy Bypass -File $h rm             # always, 
   which go to the launcher; from the first step after it appears the child is driven. It costs: a partitionable host GPU with a driver in the DriverStore, about 5
   minutes for `new` and about 7 GB of overlay (the copied driver is most of it; a plain clone is 2 GB), and a clone still
   has no network. The host driver and the guest's must be the same files: renew the clone after a driver update.
+- **A start that stays hidden** (the process lives, no window shows; seen on the GPU path after a run was killed, #619): before ending
+  it, save which modules it has loaded and what its threads wait for, `exec 'tasklist /m /fi "imagename eq castor.exe"'` and
+  `exec 'powershell -NoProfile -Command "(Get-Process castor).Threads | Format-Table Id,ThreadState,WaitReason,TotalProcessorTime"'`.
 - **A larger screen** (a view wider than 1730 px, #277): a clone's resolution is the video adapter's. With the clone stopped
   (`Stop-VM -TurnOff`), `Set-VMVideo -VMName <clone> -HorizontalResolution 1920 -VerticalResolution 1080 -ResolutionType Single`,
   then `Start-VM`: the guest comes up at that size (checked: `GetSystemMetrics` 1920 x 1080); the program's panes can then be

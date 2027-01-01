@@ -52,10 +52,12 @@ mod minsize;
 mod modernprint;
 #[cfg(windows)]
 mod pagesetup_win;
+mod opening;
 mod oscgeom;
 mod paneid;
 mod pdfout;
 mod persist;
+mod placement;
 mod places;
 mod popmenu;
 mod print_ui;
@@ -139,6 +141,9 @@ fn min_visible_at(dpi: u32) -> [f32; 2] {
 /// The frame's minimum tracking size as a window rect (see [`MIN_VISIBLE`]).
 const MIN_TRACK_W: f32 = 866.0;
 const MIN_TRACK_H: f32 = 500.0;
+
+/// How long a new message of the status bar is shown as a toast, in seconds.
+const TOAST_S: f64 = 4.0;
 
 /// What a normal (not maximised) window reserves at the status bar's right end for the size grip, at 100 % in px.
 const STATUS_GRIP: f32 = 16.0;
@@ -469,7 +474,11 @@ fn main() -> eframe::Result<()> {
     // the work area less its borders (`first_run_client`; for example
     // 1906 × 1016 shown of a 2560 × 1392 work area at 100 %).
     let mut placement = None;
-    if let Some((r, max)) = window_placement(&persist::Store::load()) {
+    let saved = window_placement(&persist::Store::load());
+    // The monitor it was on may be gone.
+    #[cfg(windows)]
+    let saved = saved.map(|(r, max)| (placement::on_screen(r, &popmenu::monitors()), max));
+    if let Some((r, max)) = saved {
         viewport = viewport.with_inner_size(r.size()).with_position(r.min).with_maximized(max);
         placement = (!max).then_some(r);
     } else if let Some(size) = default_frame_size() {
@@ -485,6 +494,13 @@ fn main() -> eframe::Result<()> {
         viewport.inner_size = viewport.inner_size.map(|v| v / s);
         viewport.min_inner_size = viewport.min_inner_size.map(|v| v / s);
         viewport.position = viewport.position.map(|p| (p.to_vec2() / s).to_pos2());
+    }
+    // eframe's window is made restored on Windows and maximised when it is ready for it (`placement::maximise_hidden`).
+    #[cfg(windows)]
+    let maximised = saved.filter(|&(_, max)| max).map(|(r, _)| r);
+    #[cfg(windows)]
+    {
+        viewport.maximized = None;
     }
     let options = eframe::NativeOptions { viewport, ..Default::default() };
     // Command line: `-Dst <dir>`, `-Find` (open
@@ -517,6 +533,10 @@ fn main() -> eframe::Result<()> {
             #[cfg(windows)]
             if let Some(native) = window_scale(cc) {
                 device_window(&cc.egui_ctx, native);
+            }
+            #[cfg(windows)]
+            if let Some(r) = maximised {
+                placement::maximise_hidden(cc, r);
             }
             Ok(Box::new(app))
         }),
@@ -596,12 +616,14 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     let lang_report = langs::init_for_run(&persist::Store::load());
     let mut app = App::new().with_persistence();
     app.lang_dirs = Some(langs::user_language_dirs());
-    if let Some(m) = lang_report {
-        app.status = m;
-    }
     app.chrome.own_caption = own_caption;
     app.chrome.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
     app.chrome.splash_until = Some(2.0);
+    #[cfg(windows)]
+    if placement::started_minimised() {
+        app.chrome.minimise = true;
+        app.chrome.splash_until = None;
+    }
     app.print.fonts = fonts;
     let c = ctx.clone();
     app.instance = inst_dir.and_then(|d| instance::serve(d, move || c.request_repaint()));
@@ -613,6 +635,10 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     }
     for f in &args.files {
         app.load_comtrade_path(f);
+    }
+    // After the opens, which clear the message.
+    if let Some(m) = lang_report {
+        app.status = m;
     }
     app
 }
@@ -1051,14 +1077,16 @@ impl App {
         }
         // «Готово» or the last message at the right end, in what the fields leave of the bar; the full text in a
         // tooltip when it is cut.
-        let message = if self.status.is_empty() { i18n::tr("status-ready") } else { self.status.clone() };
         let free = room - dpi::s(STATUS_INSET) * 0.5 - (end + dpi::s(STATUS_GAP));
+        let new = self.status_is_new(ui.ctx());
+        let ctx = ui.ctx().clone();
+        let (message, whole) = self.status_message(new, &|t| !i18n::fit(&ctx, t, i18n::Face::Regular, size, free).cut);
         if free >= dpi::s(40.0) {
             let f = i18n::fit(ui.ctx(), &message, i18n::Face::Regular, size, free);
             let rect = painter.text(egui::pos2(room - dpi::s(STATUS_INSET) * 0.5, cy), egui::Align2::RIGHT_CENTER, &f.text, egui::FontId::proportional(f.size), p.text);
-            if f.cut {
+            if f.cut || message != whole {
                 let resp = ui.interact(rect, egui::Id::new("fv_status_message"), egui::Sense::hover());
-                crate::tips::pointer_tip(ui, &resp, "", &message, false);
+                crate::tips::pointer_tip(ui, &resp, "", &whole, false);
             }
         }
         let painter = ui.painter();
@@ -1132,6 +1160,10 @@ impl App {
                 ctx.send_viewport_cmd(egui::ViewportCommand::OuterPosition((r.min.to_vec2() / ppp).to_pos2()));
                 ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(r.size() / ppp));
             }
+            // After the size and the place, which the window comes back to, maximised or not.
+            if std::mem::take(&mut self.chrome.minimise) {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+            }
         }
         if self.chrome.min_size_ppp != native {
             self.chrome.min_size_ppp = native;
@@ -1162,18 +1194,22 @@ impl App {
         }
     }
 
-    /// The status bar has no free-text pane; CASTOR's own
-    /// messages appear as a short-lived toast above the bottom-right corner.
-    fn status_toast(&mut self, ctx: &egui::Context) {
-        const SHOW_S: f64 = 4.0;
+    /// The status bar's message is in its first seconds, in which the toast shows it.
+    fn status_is_new(&mut self, ctx: &egui::Context) -> bool {
         let now = ctx.input(|i| i.time);
         if self.chrome.toast.0 != self.status {
             self.chrome.toast = (self.status.clone(), now);
         }
-        let age = now - self.chrome.toast.1;
-        if self.chrome.toast.0.is_empty() || !(0.0..SHOW_S).contains(&age) {
+        !self.status.is_empty() && (0.0..TOAST_S).contains(&(now - self.chrome.toast.1))
+    }
+
+    /// The status bar has no free-text pane; CASTOR's own
+    /// messages appear as a short-lived toast above the bottom-right corner.
+    fn status_toast(&mut self, ctx: &egui::Context) {
+        if !self.status_is_new(ctx) {
             return;
         }
+        let age = ctx.input(|i| i.time) - self.chrome.toast.1;
         let screen = ctx.screen_rect();
         egui::Area::new(egui::Id::new("fv_status_toast"))
             .order(egui::Order::Tooltip)
@@ -1185,7 +1221,7 @@ impl App {
                     ui.label(egui::RichText::new(&self.chrome.toast.0).small());
                 });
             });
-        ctx.request_repaint_after(std::time::Duration::from_secs_f64(SHOW_S - age));
+        ctx.request_repaint_after(std::time::Duration::from_secs_f64(TOAST_S - age));
     }
 }
 
