@@ -644,6 +644,37 @@ fn a_deletion_is_undone_after_a_copy_was_made_and_undone() {
     assert_eq!(rows(&app.docs[0]), list("D3 Ua Ub Uc Ia F Y D0 D1 D2"));
 }
 
+/// The same for a deleted time axis: a copy made and undone after it closes the gap in the numbers that the axis left.
+#[test]
+fn a_deleted_axis_is_undone_after_a_copy_was_made_and_undone() {
+    let mut failed = Vec::new();
+    for (what, was) in [("D3", "D3 Ua t Ub Uc Ia F D0 D1 D2"), ("Ub", "Ub Ua t Uc Ia F D0 D1 D2 D3")] {
+        let (mut app, _dir) = opened();
+        drag(&mut app, what, "Ua");
+        app.docs[0].selection = [Analog(0)].into();
+        app.axis_step(0, |d| {
+            d.add_axis("t", TimeUnit::Milli, AxisZero::Start, true);
+        });
+        let was = list(was);
+        assert_eq!(rows(&app.docs[0]), was);
+        let id = app.docs[0].axes[0].id;
+        app.axis_step(0, |d| d.delete_axis(id));
+        let without: Vec<String> = was.iter().filter(|n| *n != "t").cloned().collect();
+        copied_and_undone(&mut app, "Ia");
+        for round in 0..2 {
+            app.undo();
+            if rows(&app.docs[0]) != was {
+                failed.push(format!("{what}, undone {round}: {:?}", rows(&app.docs[0])));
+            }
+            app.redo();
+            if rows(&app.docs[0]) != without {
+                failed.push(format!("{what}, redone {round}: {:?}", rows(&app.docs[0])));
+            }
+        }
+    }
+    assert!(failed.is_empty(), "{failed:#?}");
+}
+
 /// A computed channel made after the last lane was copied comes below the copy, not between the two; opened again too.
 #[test]
 fn a_new_computed_lane_comes_below_a_fresh_copy() {

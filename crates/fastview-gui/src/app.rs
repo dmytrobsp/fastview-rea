@@ -2081,8 +2081,8 @@ pub struct DocSnapshot {
     pub dropped: Vec<crate::setfile::DroppedComment>,
     /// The added time axes; their places are the lane steps' (put in with the lanes').
     pub axes: Vec<crate::timeaxis::TimeAxis>,
-    /// The step gave the lanes place numbers itself (a time axis added below an analog lane): its undo and redo put them
-    /// back too, which are the lane steps' otherwise.
+    /// The step gave the lanes place numbers itself (a time axis added below an analog lane), or took an axis away: its undo
+    /// and redo put the numbers back too, which are the lane steps' otherwise.
     pub places: bool,
 }
 

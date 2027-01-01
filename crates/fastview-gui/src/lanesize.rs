@@ -595,8 +595,8 @@ impl Doc {
         self.mixed().then(|| self.row_order().into_iter().rev().find_map(|k| self.lane_order_of(k).filter(|_| self.analog_lane(k)))).flatten()
     }
 
-    /// One side of a lane step goes in, or the places from before a deletion ([`Doc::put_lane_view_state`]). A computed channel made since does not know the count
-    /// of its places: it comes where a new one does.
+    /// One side of a lane step goes in, or the places from before a deletion ([`Doc::put_lane_view_state`]). A computed
+    /// channel made since does not know the count of its places: it comes where a new one does.
     pub(crate) fn put_lane_step(&mut self, s: &LaneViewState) {
         self.put_lane_view_state(s);
         if !s.has_places() {

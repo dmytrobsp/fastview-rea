@@ -386,7 +386,8 @@ pub(crate) fn axis_step(d: &mut Doc, change: impl FnOnce(&mut Doc)) {
     let (mut before, axes, order) = (App::snapshot_of_doc(d), d.axes.clone(), d.lane_orders());
     change(d);
     if d.axes != axes {
-        before.places = d.lane_orders() != order;
+        // A deleted axis comes back at its number, which means its place only beside the other rows' ones from then.
+        before.places = d.lane_orders() != order || d.axes.len() < axes.len();
         App::push_undo(d, before);
     }
 }
