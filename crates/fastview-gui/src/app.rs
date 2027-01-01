@@ -1538,6 +1538,34 @@ impl Doc {
         fvb_core::freqcorr::windows(crate::diagram_ui::pending_corr(self, j), fvb_core::freqcorr::OTHER, gaps, n, periods)
     }
 
+    /// Where the phasor that the diagrams read of channel `k` is none: one known by itself has its own say, as a quotient has one
+    /// at the poles of its curve, which the file marks too.
+    pub fn phasor_gaps(&self, k: ChanKey) -> std::borrow::Cow<'_, Gaps> {
+        use std::borrow::Cow;
+        match k {
+            ChanKey::Analog(i) => match self.osc.analog[i].known_phasors() {
+                Some(z) => Cow::Owned(self.gaps_of(k).of_known(z)),
+                None => Cow::Borrowed(self.window_gaps.get(i).unwrap_or(Gaps::NONE)),
+            },
+            ChanKey::Computed(j) if self.computed[j].phasors.is_some() => Cow::Borrowed(&self.computed[j].gaps.phasors),
+            ChanKey::Computed(j) => Cow::Owned(self.windows_of(k, 1).all(self.computed[j].samples.len())),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => Cow::Borrowed(Gaps::NONE),
+        }
+    }
+
+    /// Whether the phasor of channel `k` at sample `s` is none ([`Doc::phasor_gaps`]).
+    pub fn phasor_lacks(&self, k: ChanKey, s: usize) -> bool {
+        match k {
+            ChanKey::Analog(i) => match self.osc.analog[i].known_phasors() {
+                Some(z) => !self.gaps_of(k).is_empty() && z.get(s).is_some_and(|z| z.re.is_nan() || z.im.is_nan()),
+                None => self.window_gaps.get(i).is_some_and(|g| g.at(s)),
+            },
+            ChanKey::Computed(j) if self.computed[j].phasors.is_some() => self.computed[j].gaps.phasors.at(s),
+            ChanKey::Computed(_) => self.windows_of(k, 1).at(s),
+            ChanKey::Digital(_) | ChanKey::Axis(_) => false,
+        }
+    }
+
     /// The record's frequency correction at analog channel `i`'s own rate.
     fn corr_of(&self, i: usize) -> Option<fvb_core::freqcorr::FreqCorr<'_>> {
         fvb_core::freqcorr::of(&self.osc).map(|c| c.at_rate(self.osc.analog.get(i).map_or(0.0, |a| a.own_rate)))
