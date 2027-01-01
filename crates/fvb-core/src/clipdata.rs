@@ -24,6 +24,9 @@ pub const FORMAT_NAME: &str = "CASTOR Clipboard Data";
 pub struct ClipRecord {
     /// `discr_frequency` (written `%i`, read `_wtof`).
     pub rate: f64,
+    /// `file_rate`: the rate of the record's file where `rate` was rounded from it (1000 Hz to 1020 at 60 Hz), for the
+    /// frequency correction (#658); 0 and not written where `rate` is the one. An older release does not read it.
+    pub file_rate: f64,
     /// `time_multiplier`.
     pub time_multiplier: f64,
     /// `times`: the record's sample times in µs.
@@ -150,6 +153,9 @@ impl ClipRecord {
         root.set("num_values", &self.num_values);
         root.set("time_multiplier", &fmt_g(self.time_multiplier));
         root.set("discr_frequency", &format!("{}", self.rate as i32));
+        if self.file_rate > 0.0 {
+            root.set("file_rate", &fmt_exact(self.file_rate));
+        }
         root.set("times", &join(&self.times_us, i64::to_string));
         root.set("net_frequency", &join(&self.net_frequency, |&f| fmt_g(f)));
         root.set("stationID", &self.station_id);
@@ -236,6 +242,7 @@ impl ClipRecord {
         let freq_attr = root.get("net_frequency", "");
         let mut rec = ClipRecord {
             rate: wtof(&root.get("discr_frequency", "")),
+            file_rate: Some(wtof(&root.get("file_rate", ""))).filter(|r| *r > 0.0).unwrap_or(0.0),
             time_multiplier: wtof(&root.get("time_multiplier", "")),
             times_us: times_attr.split(',').take(n).map(wtoi).collect(),
             net_frequency: freq_attr.split(',').take(n).map(wtof).collect(),
@@ -336,6 +343,7 @@ mod tests {
     fn sample() -> ClipRecord {
         ClipRecord {
             rate: 1000.0,
+            file_rate: 0.0,
             time_multiplier: 1.0,
             times_us: vec![0, 1000, 2000],
             net_frequency: vec![50.0; 3],
@@ -407,6 +415,22 @@ mod tests {
         (r.channels[0].mul, r.channels[0].data[1]) = (0.001, -0.0035);
         r.channels[0].offset = 0.0005;
         assert!(r.to_text().contains(",-0.003500,"), "six decimals else");
+    }
+
+    /// The rate of the file goes along where the record's is rounded from it (#658); a text of an older release has none.
+    #[test]
+    fn the_files_rate_round_trips() {
+        let mut r = sample();
+        assert!(!r.to_text().contains("file_rate"), "absent while it is the rate");
+        (r.rate, r.file_rate) = (1020.0, 1000.0);
+        let text = r.to_text();
+        assert!(text.contains(" discr_frequency=\"1020\" file_rate=\"1000\" "), "{text}");
+        assert_eq!(ClipRecord::parse(&text).unwrap().file_rate, 1000.0);
+        r.file_rate = 4166.666667;
+        assert_eq!(ClipRecord::parse(&r.to_text()).unwrap().file_rate, 4166.666667);
+        for bad in ["-5", "x", "nan"] {
+            assert_eq!(ClipRecord::parse(&text.replace("file_rate=\"1000\"", &format!("file_rate=\"{bad}\""))).unwrap().file_rate, 0.0, "{bad}");
+        }
     }
 
     /// A value that is not a whole number of steps (a FLOAT32 file's, whatever its scale) has nine significant digits at
