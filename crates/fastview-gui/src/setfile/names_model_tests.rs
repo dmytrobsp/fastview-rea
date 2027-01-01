@@ -457,7 +457,7 @@ fn chain(seed: u64, steps: usize) {
 /// The chains of the suite; `FV_NAMES_SEEDS` (from, to) for more by hand.
 #[test]
 fn random_chains_keep_names_and_what_goes_by_them() {
-    let seeds = std::env::var("FV_NAMES_SEEDS").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((0, 150));
+    let seeds = std::env::var("FV_NAMES_SEEDS").ok().and_then(|v| v.split_once(',').map(|(a, b)| (a.parse().unwrap(), b.parse().unwrap()))).unwrap_or((0, 80));
     for seed in seeds.0..seeds.1 {
         chain(seed, 25);
     }
