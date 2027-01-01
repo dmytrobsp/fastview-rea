@@ -1935,8 +1935,9 @@ impl App {
             let named = two.then(|| [p.with_extension("cfg"), p.with_extension("dat")]);
             std::iter::once(p.to_path_buf()).chain(there.into_iter().chain(named).flatten()).collect()
         };
-        let ours = whole(target);
-        let is = |p: &std::path::Path| whole(p).iter().any(|a| ours.iter().any(|b| crate::app::same_file(a, b)));
+        let places = |p: &std::path::Path| whole(p).iter().map(|p| crate::samefile::Place::of(p)).collect::<Vec<_>>();
+        let ours = places(target);
+        let is = |p: &std::path::Path| places(p).iter().any(|a| ours.iter().any(|b| a.is(b)));
         let other = self.docs.iter().filter(|d| d.serial != serial).find(|d| d.rec_path.as_ref().or(d.path.as_ref()).is_some_and(|p| is(p)));
         let opening = || self.loading.iter().find(|l| is(&l.path)).and_then(|l| l.path.file_name()).map(|n| n.to_string_lossy().into_owned());
         other.map(|d| d.title()).or_else(opening)

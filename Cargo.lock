@@ -1181,6 +1181,7 @@ dependencies = [
  "num-complex",
  "raw-window-handle",
  "rfd",
+ "same-file",
  "sys-locale",
  "tempfile",
  "trash",
