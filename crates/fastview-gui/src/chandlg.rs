@@ -485,7 +485,9 @@ pub fn rename_noted(doc: &mut Doc, key: ChanKey, name: &str) -> Result<Option<(S
 }
 
 /// Commit an in-place rename: unchanged text does nothing; a
-/// name another channel already has is refused with [`MSG_NAME_TAKEN`].
+/// name another channel already has is refused with [`MSG_NAME_TAKEN`]. The one place where a channel of a document gets a
+/// name by hand, in «Канали» and in its lane: what names it in the document follows here (the formulas, the pages of the
+/// quick analysis, an automatic colour), what names it on the diagrams by [`App::rename_channel`].
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
     can_rename(doc, key)?;
     if name == row_name(doc, key) {
@@ -507,6 +509,7 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
     // naming the new name now resolves (the painters look the names up
     // among the shown ones each time).
     let recs: Vec<_> = doc.comments.iter().map(|c| doc.comment_rec(c)).collect();
+    let picks = doc.page_picks(None);
     doc.formulas_follow(key, name);
     match key {
         ChanKey::Analog(i) => doc.osc.analog[i].id = name.to_string(),
@@ -525,6 +528,8 @@ pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static st
         }
     }
     doc.mark_alias(key, alias);
+    doc.follow_page_picks(picks);
+    doc.recolor();
     doc.comments = recs.iter().map(|r| doc.comment_of(r)).collect();
     doc.set.modified = true;
     Ok(())
@@ -2277,6 +2282,7 @@ mod ui_tests {
     fn the_curve_colour_cell_recolours_its_own_channel_with_undo() {
         let mut h = Harness::new();
         h.app.docs[0].computed.push(crate::app::Computed::new("X".into(), "Ua".into(), vec![], Color32::RED));
+        h.app.docs[0].computed[0].custom_color = true;
         h.app.dispatch(Command::ChannelsDialog);
         h.frame(vec![]);
         h.frame(vec![]);

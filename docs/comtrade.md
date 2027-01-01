@@ -301,11 +301,14 @@ it came with.
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
 name's end is the byte 0xA0, which is «а» of 866 (#652). The program keeps the byte, and shows the name without it while
 the record's page is 1251, with «а» in 866: at the open (the guess, then the `.set`), after «Кодування», a loaded `.set`
-and an undo alike. Two or more in a row are blanks. The settings key of such a name has the byte in either page. A `.set`
-that has the key without it (written before «а» was kept, for one) is still applied, and what it says of that name
-(settings, formulas, pairs, marks, not the texts typed) goes to the channel; of «Фаз» and «Фаза» in one record, what it
-says of «Фаз» belongs to «Фаз». A new record that would have a name beginning or ending with the byte 0xA0 is written in
-1251 when that holds the names.
+and an undo alike. Two or more in a row are blanks. A new record that would have a name beginning or ending with the byte
+0xA0 is written in 1251 when that holds the names.
+
+A channel's key in the `.set` is its name's bytes as read, whatever page shows it (#667). Older versions cut the byte 0xA0
+at an end, or had «?» or a look-alike where the page guessed has no such letter: «Uі» of 1251 read as 866. A `.set` with
+such a key is still applied, and what it says of that name (settings, formulas, pairs, marks, not the texts typed) goes to
+the channel, unless two channels would fit («Фаза» and «аФаз», both «Фаз» in the older key); of «Фаз» and «Фаза» in
+one record, what it says of «Фаз» belongs to «Фаз».
 
 ## What is not supported
 

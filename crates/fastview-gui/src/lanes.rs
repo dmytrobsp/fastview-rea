@@ -3044,25 +3044,12 @@ impl App {
         // (MB_OK); an empty one shows the file's name again;
         // the document is marked modified
         // either way.
-        let d = &mut self.docs[ai];
-        let key = crate::app::ChanKey::Analog(i);
-        if crate::chandlg::name_taken(d, key, text) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_TAKEN));
-        } else if d.unsayable(key, &crate::chandlg::shown_after_rename(d, key, text)) {
-            self.dlg.push_alert(tr(crate::chandlg::MSG_NAME_IN_FORMULA));
-        } else {
-            // The levels and areas keep the names they were made on,
-            // as after a rename in the channels dialog.
-            let recs: Vec<_> = d.comments.iter().map(|c| d.comment_rec(c)).collect();
-            d.ensure_name_raw();
-            let new = crate::chandlg::shown_after_rename(d, key, text);
-            d.formulas_follow(key, &new);
-            let old = std::mem::replace(&mut d.osc.analog[i].id, new.clone());
-            d.mark_alias(key, !text.is_empty());
-            d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
+        match crate::chandlg::rename_noted(&mut self.docs[ai], crate::app::ChanKey::Analog(i), text) {
             // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
             // (#156: all diagrams equal).
-            self.rename_channel(ai, &old, &new);
+            Ok(Some((old, new))) => self.rename_channel(ai, &old, &new),
+            Ok(None) => {}
+            Err(why) => self.dlg.push_alert(tr(why)),
         }
         self.docs[ai].set.modified = true;
         // The rename ends in the refresh-all.
