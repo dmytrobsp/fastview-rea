@@ -64,7 +64,7 @@ pub struct LaneResize {
     /// only the view of this document follows the drag.
     pub doc: u64,
     /// The lanes' heights and places at the press: the release makes the drag one undo step from them (#394).
-    pub before: LaneViewState,
+    pub before: Box<LaneViewState>,
 }
 
 /// A panel-width drag under way: the pointer's x and the panel's width (px) at the press.
@@ -495,6 +495,7 @@ impl Doc {
     }
 
     /// Every channel's place number: whether a change gave them any.
+    #[cfg(test)]
     pub(crate) fn lane_orders(&self) -> Vec<Option<i32>> {
         self.chans.iter().map(|c| c.order).chain(self.computed.iter().map(|c| c.order)).chain(self.digital_orders()).collect()
     }

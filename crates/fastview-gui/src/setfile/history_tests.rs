@@ -598,3 +598,167 @@ fn a_lane_moved_one_deleted_two_copied_and_undone() {
         assert_eq!(rows(&app.docs[0]), was, "{moved}");
     }
 }
+
+/// Everything an undo and a redo have to give back when nothing was done in between: the settings, the channels with their
+/// values, the combined lanes.
+fn whole(app: &App) -> Vec<String> {
+    let d = &app.docs[0];
+    let analog = d.osc.analog.iter().map(|a| format!("{} {} {:?} {}", a.id, a.samples.len(), a.samples.get(37), a.own_rate));
+    let computed = d.computed.iter().map(|c| format!("{} {} {} {:?} {} {:?}", c.name, c.formula, c.samples.len(), c.samples.get(37).map(|v| v.to_bits()), c.own_rate, c.mode));
+    let rest = format!("{} {} {} {:?} {:?} {:?}", d.osc.rate_r, d.osc.sample_rate, d.osc.freq_sel, d.axes.iter().map(|a| (&a.name, a.unit, a.visible)).collect::<Vec<_>>(), d.pending.len(), groups(d));
+    // (A merge undone and redone may give the rows other numbers, #637.)
+    let settings = d.settings_print().lines().map(|l| l.split(' ').filter(|w| !w.starts_with("LaneOrder=")).collect::<Vec<_>>().join(" ")).collect::<Vec<_>>();
+    settings.into_iter().chain(analog).chain(computed).chain([rest]).collect()
+}
+
+/// Random runs of steps with pastes, merges, sampling rates and settings loads among them, and channels computed meanwhile:
+/// undone to the beginning and redone to the end, the document is at each step what it was, but for the channels computed
+/// since.
+#[test]
+fn random_runs_over_merges_and_loads() {
+    let mut failed = Vec::new();
+    for run in 0..MERGE_RUNS {
+        if let Err(e) = random_merge_run(run) {
+            failed.push(format!("run {run}: {e}"));
+        }
+    }
+    assert!(failed.is_empty(), "{} of {MERGE_RUNS} failed\n{}", failed.len(), failed.iter().take(4).cloned().collect::<Vec<_>>().join("\n\n"));
+}
+
+const MERGE_RUNS: u64 = 30;
+
+fn random_merge_run(run: u64) -> Result<(), String> {
+    let mut seed = 20270102u64.wrapping_add(run.wrapping_mul(0x9E37_79B9_7F4A_7C15));
+    let mut rnd = move |n: usize| {
+        seed = seed.wrapping_mul(6364136223846793005).wrapping_add(1442695040888963407);
+        ((seed >> 33) as usize) % n
+    };
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    make(&mut app, "L", "Ub*3");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    let mut log: Vec<String> = Vec::new();
+    let mut made = 0;
+    let mut kept: BTreeMap<String, String> = BTreeMap::new();
+    for _ in 0..14 {
+        let d = &app.docs[0];
+        let all: Vec<ChanKey> = d.row_order().into_iter().filter(|k| k.is_channel()).collect();
+        let k = all[rnd(all.len())];
+        let n = name(d, k);
+        let what = match rnd(13) {
+            0 | 1 if d.pending.is_empty() && d.osc.analog.len() < 12 => {
+                let at = if rnd(2) == 0 { String::new() } else { n.clone() };
+                let from = ["Ua", "D1"][rnd(2)];
+                if d.key_by_name(from).is_none() { continue }
+                paste(&mut app, from, &at);
+                format!("{from} pasted by «{at}»")
+            }
+            2 | 3 if !d.pending.is_empty() => {
+                app.merge_records();
+                "merged".into()
+            }
+            4 => {
+                let rate = [1000, 1250, 2000][rnd(3)];
+                let _ = app.apply_file_rate(0, &rate.to_string());
+                format!("rate {rate}")
+            }
+            5 => {
+                app.load_settings_from(0, &set);
+                kept.clear();
+                "loaded".into()
+            }
+            6 if matches!(k, Analog(_)) => {
+                made += 1;
+                // (A loaded formula over a deleted channel lets none be made.)
+                if app.append_computed(&[(format!("X{made}"), format!("\"{n}\"*2"))]).is_none() {
+                    app.dlg.alerts.clear();
+                    continue;
+                }
+                if n.starts_with('U') && !n.contains('(') || n == "Ia" || n == "F" {
+                    kept.insert(format!("X{made}"), n.clone());
+                }
+                format!("X{made} over {n}")
+            }
+            7 => {
+                let u: Vec<String> = all.iter().map(|&k| name(d, k)).filter(|n| n.starts_with('U')).collect();
+                if u.len() < 2 { continue }
+                app.docs[0].selection = [u[0].clone(), u[1 + rnd(u.len() - 1)].clone()].iter().map(|n| key(&app.docs[0], n)).collect();
+                app.run_menu_cmd(0, MenuCmd::Combine);
+                app.dlg.alerts.clear();
+                "combined".into()
+            }
+            8 => {
+                menu(&mut app, &[&n], MenuCmd::Split);
+                format!("{n} separated")
+            }
+            9 => {
+                menu(&mut app, &[&n], MenuCmd::NameFormat(NamePart::Bold));
+                format!("{n} bold")
+            }
+            10 if d.can_delete(&[k]) => {
+                app.delete_channels(0, &[k], true);
+                kept.retain(|x, from| *from != n && *x != n);
+                format!("{n} deleted")
+            }
+            11 => {
+                made += 1;
+                let t = format!("t{made}");
+                app.axis_step(0, |d| {
+                    d.selection = [k].into();
+                    d.add_axis(&t, TimeUnit::Milli, AxisZero::Start, true);
+                });
+                format!("axis {t} below {n}")
+            }
+            12 => {
+                let serial = d.serial;
+                app.lane_step(serial, |d| {
+                    d.set_shown_window(k, -10.0, 10.0);
+                });
+                format!("{n} limited")
+            }
+            _ => continue,
+        };
+        log.push(what);
+        app.dlg.alerts.clear();
+        for c in &app.docs[0].computed {
+            if c.formula != crate::merge_ui::PENDING && c.samples.len() != app.docs[0].osc.sample_count() {
+                return Err(format!("{} has {} samples\n{}", c.name, c.samples.len(), log.join("\n")));
+            }
+        }
+    }
+    let end = whole(&app);
+    for round in 0..2 {
+        let mut n = 0;
+        while !app.docs[0].undo.is_empty() {
+            app.undo();
+            n += 1;
+            for c in &app.docs[0].computed {
+                if c.formula != crate::merge_ui::PENDING && c.samples.len() != app.docs[0].osc.sample_count() {
+                    return Err(format!("{} has {} samples after {n} undos\n{}", c.name, c.samples.len(), log.join("\n")));
+                }
+            }
+            for g in groups(&app.docs[0]) {
+                if g.len() < 2 { return Err(format!("{g:?} after {n} undos\n{}", log.join("\n"))); }
+            }
+        }
+        for (x, from) in &kept {
+            if !computed(&app).contains(&format!("{x}={}", format!("\"{from}\"*2"))) {
+                return Err(format!("{x} over {from} is gone: {:?}\n{}", computed(&app), log.join("\n")));
+            }
+        }
+        while !app.docs[0].redo.is_empty() {
+            app.redo();
+        }
+        let now = whole(&app);
+        if now != end {
+            let sorted = |v: &[String]| { let mut v = v.to_vec(); v.sort(); v };
+            let diff: Vec<String> = sorted(&now).iter().filter(|l| !end.contains(l)).map(|l| format!("now {l}")).chain(end.iter().filter(|l| !now.contains(l)).map(|l| format!("was {l}"))).take(8).collect();
+            if !diff.is_empty() {
+                return Err(format!("round {round}: {diff:#?}\n{}", log.join("\n")));
+            }
+        }
+    }
+    Ok(())
+}

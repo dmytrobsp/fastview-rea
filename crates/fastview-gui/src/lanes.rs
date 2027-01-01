@@ -2229,7 +2229,7 @@ impl App {
             // A drag (not a still click) is one undo step, every lane it resized together (#394).
             Act::LaneResizeEnd => {
                 if let Some(r) = self.drags.lane_resize.take().filter(|r| r.engaged) {
-                    let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(r.before, d.lane_view_state()));
+                    let step = self.docs.iter().find(|d| d.serial == r.doc).and_then(|d| crate::lanesize::ViewStep::lanes(*r.before, d.lane_view_state()));
                     self.push_view_step(r.doc, step);
                 }
             }
@@ -2331,7 +2331,7 @@ impl App {
         if let Some((p, li)) = border_press {
             let r = &rows[li];
             let min_h = (crate::laneheader::lane_need(doc, r) / crate::dpi::kz()).ceil();
-            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.lane_view_state() }));
+            actions.push(Act::LaneResizeStart(crate::lanesize::LaneResize { lanes: doc.resize_targets(&r.members), start_y: p.y, start_h: r.h, min_h, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: Box::new(doc.lane_view_state()) }));
         } else if let Some(p) = edge_press {
             actions.push(Act::PanelStart(crate::lanesize::PanelResize { start_x: p.x, start_w: left_w, engaged: false, shift, ctrl, press: p, doc: doc.serial, before: doc.panel_w }));
         }
@@ -8313,7 +8313,7 @@ ASCII
             format!("{:?} {} {} {:?} {:?} {:?} {} {:?}", d.chans.iter().map(|c| c.window).collect::<Vec<_>>(), d.main_cursor, d.aux_cursor, d.v_shown, d.hviz, d.comments.iter().map(|c| format!("{:?}", c.kind)).collect::<Vec<_>>(), d.merge_offset, d.comment_hot)
         };
         let drag_state = |h: &mut Harness| {
-            h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: h.doc().lane_view_state() });
+            h.app.drags.lane_resize = Some(crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: Box::new(h.doc().lane_view_state()) });
             h.app.drags.panel_resize = Some(crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc: gone, before: None });
             h.app.drags.rect_zoom = RectZoom::Dragging { chan: 0, x: 400.0, y0: y0 - 20.0, y1: y0 + 20.0 };
             h.app.drags.vizir_drag = Some(VizDrag::V(0));
@@ -9682,7 +9682,7 @@ ASCII
         let serial = h.doc().serial;
         h.app.lane_step(serial, |d| d.set_lane_heights(&[vec![Lane::Analog(1)]], 140.0));
         let one = h.doc().chans[1].height;
-        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: h.doc().lane_view_state() };
+        let lane = |doc| crate::lanesize::LaneResize { lanes: vec![], start_y: 0.0, start_h: 20.0, min_h: 10.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: Box::new(h.doc().lane_view_state()) };
         let panel = |doc| crate::lanesize::PanelResize { start_x: 0.0, start_w: 100.0, engaged: true, shift: false, ctrl: false, press: Pos2::ZERO, doc, before: None };
         let grips = [(Some(lane(serial + 1)), None), (None, Some(panel(serial + 1)))];
         for (lane_resize, panel_resize) in grips {
