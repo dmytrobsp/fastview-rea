@@ -87,6 +87,8 @@ pub const DIALOG_SLOTS: &[Slot] = &[
     row("fileparams-device", "label", LABEL, 144.0),
     row("fileparams-start", "label", LABEL, 144.0),
     row("fileparams-trigger", "label", LABEL, 144.0),
+    row("fileparams-time-quality", "label", LABEL, 144.0),
+    row("fileparams-leap-second", "label", LABEL, 144.0),
     row("fileparams-duration", "label", LABEL, 144.0),
     row("fileparams-sample-rate", "label", LABEL, 144.0),
     row("fileparams-encoding", "label", LABEL, 144.0),

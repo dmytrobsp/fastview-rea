@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 
 mod cff;
 mod cfg;
+mod clock;
 mod convert;
 mod dat;
 mod encoding;
@@ -21,6 +22,7 @@ mod write;
 
 pub use cff::{cff_with_comment, parse_cff, parse_cff_progress, write_cff, CffRevisionError, CffSections};
 pub use cfg::{read_int, DataFormat};
+pub use clock::{leap_second_text, time_quality_text};
 pub use convert::{is_single, FileType, OldHeader};
 pub use encoding::{best_fit_1251, cfg_utf8, decode_bytes, detect_codepage, encode_shown, encode_text, recode, Encoding};
 pub use made::{field, made_channel};

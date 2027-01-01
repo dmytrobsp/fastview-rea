@@ -1288,6 +1288,31 @@ fileparams-start = Початок запису:
 
 fileparams-trigger = Момент запуску:
 
+fileparams-time-quality = Якість часу:
+
+fileparams-leap-second = Високосна секунда:
+
+# The clock of a record of COMTRADE 2013: how far its time may be off, $count being 1, 10 or 100 and $unit ns, us, ms or s, and
+# whether a second was put in or left out.
+time-quality-locked = Годинник синхронізовано
+
+time-quality-error = Годинник не синхронізовано, похибка до { $count } { $unit ->
+    [ns] нс
+    [us] мкс
+    [ms] мс
+   *[s] с
+ }
+
+time-quality-failed = Годинник несправний, час недостовірний
+
+leap-second-none = Не було
+
+leap-second-added = Додано в цьому записі
+
+leap-second-deleted = Вилучено в цьому записі
+
+leap-second-unknown = Джерело часу про неї не повідомляє
+
 fileparams-duration = Тривалість:
 
 fileparams-duration-value = { $duration } с

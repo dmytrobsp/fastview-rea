@@ -987,10 +987,17 @@ impl App {
                 let d = &self.docs[ai];
                 let o = &d.osc;
                 let (start, trig) = stamp_texts(o, utc);
+                // What the file says of its clock: a row each, where it says something, between the trigger and the duration.
+                let clock = [
+                    ("fileparams-time-quality", comtrade::time_quality_text(&o.stamps.tmq_code, &crate::i18n::tr_with)),
+                    ("fileparams-leap-second", comtrade::leap_second_text(&o.stamps.leapsec, &crate::i18n::tr_with)),
+                ];
+                let clock: Vec<_> = clock.into_iter().filter_map(|(key, text)| Some((key, text?))).collect();
+                let more = 18 * clock.len() as i32;
                 // The 347 × 277 DLU template (521 × 450 px): right-aligned
                 // labels at x 12–13, the values as static text at 120–121.
-                let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(347, 277), egui::Sense::hover());
-                let rows: [(i32, i32, String, Option<String>); 10] = [
+                let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(347, 277 + more), egui::Sense::hover());
+                let mut rows: Vec<(i32, i32, String, Option<String>)> = vec![
                     (12, 12, tr("fileparams-channels"), Some((o.analog.len() + o.digital.len()).to_string())),
                     (12, 30, tr("fileparams-analog"), Some(o.analog.len().to_string())),
                     (12, 48, tr("fileparams-digital"), Some(o.digital.len().to_string())),
@@ -1001,12 +1008,13 @@ impl App {
                     (13, 162, tr("fileparams-device"), Some(o.device.clone())),
                     (13, 181, tr("fileparams-start"), Some(start)),
                     (13, 199, tr("fileparams-trigger"), Some(trig)),
-                    (13, 217, tr("fileparams-duration"), Some(duration_text(o))),
+                    (13, 217 + more, tr("fileparams-duration"), Some(duration_text(o))),
                 ];
+                rows.extend(clock.into_iter().zip(0..).map(|((key, text), i)| (13, 217 + 18 * i, tr(key), Some(text))));
                 // The controls in the template's order, the tab order:
                 // «Закрити» first (the initial focus), the rate combo no tab
                 // stop, then «Кодування» and the correction combo.
-                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256, 80, 14), &tr("btn-close"), true).clicked();
+                apply = crate::dialogs::win_button(ui, dlu(client, 258, 256 + more, 80, 14), &tr("btn-close"), true).clicked();
                 for (x, y, label, value) in rows {
                     win_label_fit(ui, dlu(client, x, y, 96, 9), &label, true, true);
                     if let Some(v) = value {
@@ -1020,13 +1028,13 @@ impl App {
                 }
                 let rates: Vec<String> = rate_list(o.line_freq).iter().map(|r| r.to_string()).collect();
                 crate::dialogs::no_tab_stop(ui, |ui| crate::dialogs::win_combo_edit(ui, dlu(client, 120, 102, 80, 12), egui::Id::new("fv_rate"), &mut st.rate_text, &rates, focus));
-                win_label_fit(ui, dlu(client, 12, 234, 96, 9), &tr("fileparams-encoding"), true, true);
+                win_label_fit(ui, dlu(client, 12, 234 + more, 96, 9), &tr("fileparams-encoding"), true, true);
                 let items = codepage_items_for(d.read_enc, d.codepage);
                 let cps: Vec<String> = items.iter().map(|(_, l)| l.to_string()).collect();
                 // A stored value the combo has no entry for shows empty
                 // (`SetCurSel` out of range).
                 let cur = if d.cp_raw.is_some() { items.len() } else { items.iter().position(|(e, _)| *e == d.codepage).unwrap_or(0) };
-                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
+                if let Some(k) = crate::dialogs::win_combo_list(ui, dlu(client, 121, 233 + more, FILE_PARAMS_COMBO_W, 70), egui::Id::new("fv_codepage"), &cps, cur, true) {
                     cp_pick = Some(items[k].0);
                 }
                 win_label(ui, dlu(client, 12, 123, 96, 17), &tr("fileparams-correction"), true, true);

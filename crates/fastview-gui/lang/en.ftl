@@ -1290,6 +1290,31 @@ fileparams-start = Recording start:
 
 fileparams-trigger = Trigger time:
 
+fileparams-time-quality = Time quality:
+
+fileparams-leap-second = Leap second:
+
+# The clock of a record of COMTRADE 2013: how far its time may be off, $count being 1, 10 or 100 and $unit ns, us, ms or s, and
+# whether a second was put in or left out.
+time-quality-locked = Clock synchronised
+
+time-quality-error = Clock not synchronised, error up to { $count } { $unit ->
+    [ns] ns
+    [us] µs
+    [ms] ms
+   *[s] s
+ }
+
+time-quality-failed = Clock failure, time not reliable
+
+leap-second-none = None
+
+leap-second-added = Added in this record
+
+leap-second-deleted = Deleted in this record
+
+leap-second-unknown = The time source does not report it
+
 fileparams-duration = Duration:
 
 fileparams-duration-value = { $duration } s

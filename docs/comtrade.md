@@ -54,8 +54,12 @@ or does not parse, the record is read as 1991. Revisions 2001 to 2012 read as 19
   field means unknown. The record parameters show the stamps in UTC (the stamp less `time_code`; an unknown
   `time_code` counts as UTC) or in the site's local time (UTC plus `local_code`; an unknown `local_code` leaves
   the stamp in its own zone). With neither code the stamp is shown as written.
-- **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept and written
-  back, and nothing else uses them.
+- **`tmq_code,leapsec`** (2013): the clock's time quality and the leap-second indicator. They are kept, written back and shown
+  as text in «Параметри файлу», each where the file has it ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)); no value
+  depends on them. The time quality is the indicator of IEEE C37.118, a hexadecimal digit: `0` the clock is locked to its source,
+  `1` to `B` it is not and its time is within 10⁻⁹ s, 10⁻⁸ s … 10 s of UTC, ten times more with each, `F` the clock has failed
+  and the time is not reliable. The leap second: `0` none, `1` one added in the record, `2` one deleted, `3` the time source
+  cannot say. Another code is shown as it is.
 - At 2013 the lines after the data-file type are read by position. An empty `timemult` line reads as 1, and an
   empty time-code line keeps the time-quality line in its place.
 
@@ -372,11 +376,15 @@ says of «Фаз» belongs to «Фаз». A new record that would have a name be
 
 - A channel's `skew` is kept but the samples are not shifted by it
   ([#467](https://github.com/dmytrobsp/fastview-rea/issues/467)).
-- `tmq_code` and `leapsec` are kept but not shown or used
-  ([#468](https://github.com/dmytrobsp/fastview-rea/issues/468)).
 
 ## The standard
 
 IEEE C37.111-1999 and IEEE C37.111-2013 / IEC 60255-24:2013, "Common format for transient data exchange
 (COMTRADE) for power systems". The publishers sell the texts; a preview of the first pages of IEC 60255-24:2013 is
 public: <https://cdn.standards.iteh.ai/samples/18630/bd064b107fa141a0b814bf73e8a5c86d/IEC-60255-24-2013.pdf>.
+
+Public sources for two fields that the preview does not reach. The skew: B. Cockerham, J. Town, "Understanding the Limitations of
+Replaying Relay-Created COMTRADE Event Files Through Microprocessor-Based Relays", a timing offset in microseconds for each
+analog channel, <https://selinc.com/api/download/119832>. The time quality and the leap second: the documentation of an open
+reader of COMTRADE 2013, <https://docs.rs/crate/comtrade/0.2.1/source/src/lib.rs>; the same time quality codes in IEEE 1344,
+which IEEE C37.118 replaced: <https://en.wikipedia.org/wiki/IEEE_1344>.

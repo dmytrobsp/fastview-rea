@@ -1,0 +1,76 @@
+//! «Параметри файлу»: what the record says of its clock (#468), and the correction where there is none (#681).
+
+use super::*;
+use crate::app::Doc;
+use fvb_core::comtrade::parse;
+
+/// A record with a frequency channel; `lines`: its rate sections; `tail`: what follows the data-file type.
+fn record(rev: &str, lines: &[(u32, usize)], tail: &str) -> Doc {
+    let n = lines.last().unwrap().1;
+    let rates: String = lines.iter().map(|(r, e)| format!("{r},{e}\n")).collect();
+    let cfg = format!("S,D,{rev}\n2,2A,0D\n1,U,,,V,1,0,0,-99999,99999,1,1,S\n2,F,,,Hz,1,0,0,-99999,99999,1,1,S\n50\n{}\n{rates}01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n{tail}", lines.len());
+    let dat: String = (0..n).map(|k| format!("{},{},{},50\n", k + 1, k * 1000, k % 20)).collect();
+    Doc::new(parse(&cfg, dat.as_bytes()).unwrap(), "rec".into())
+}
+
+fn opened(d: Doc) -> Win {
+    let mut app = App::new();
+    app.add_doc(d);
+    let mut w = Win::over(app);
+    w.idle(2);
+    w.app.dispatch(app::Command::FileParams);
+    w.idle(4);
+    w
+}
+
+/// The texts drawn, each with its place.
+fn texts(w: &mut Win) -> Vec<(Rect, String)> {
+    let text = |s: egui::epaint::ClippedShape| if let egui::Shape::Text(t) = s.shape { Some((t.visual_bounding_rect(), t.galley.text().to_string())) } else { None };
+    w.shapes().into_iter().filter_map(text).collect()
+}
+
+/// The value beside the label with the key `label`; the labels one under another.
+fn value(all: &[(Rect, String)], label: &str) -> Option<String> {
+    let label = i18n::tr(label);
+    let at = all.iter().find(|t| t.1 == label)?.0;
+    all.iter().filter(|t| t.0.left() >= at.right() && (t.0.center().y - at.center().y).abs() < 6.0).min_by(|a, b| a.0.left().total_cmp(&b.0.left())).map(|t| t.1.clone())
+}
+
+#[test]
+fn the_time_quality_and_the_leap_second_are_said() {
+    let rates = [(1000, 100)];
+    for (codes, quality, leap) in [
+        ("0,0", Some("Годинник синхронізовано"), Some("Не було")),
+        ("1,1", Some("Годинник не синхронізовано, похибка до 1 нс"), Some("Додано в цьому записі")),
+        ("3,2", Some("Годинник не синхронізовано, похибка до 100 нс"), Some("Вилучено в цьому записі")),
+        ("4,3", Some("Годинник не синхронізовано, похибка до 1 мкс"), Some("Джерело часу про неї не повідомляє")),
+        ("8,0", Some("Годинник не синхронізовано, похибка до 10 мс"), Some("Не було")),
+        ("a,", Some("Годинник не синхронізовано, похибка до 1 с"), None),
+        ("B,7", Some("Годинник не синхронізовано, похибка до 10 с"), Some("7")),
+        ("F,3", Some("Годинник несправний, час недостовірний"), Some("Джерело часу про неї не повідомляє")),
+        // What the standard does not say is shown as it is.
+        ("C, x ", Some("C"), Some("x")),
+        (",1", None, Some("Додано в цьому записі")),
+        (",", None, None),
+        ("", None, None),
+    ] {
+        let mut w = opened(record("2013", &rates, &format!("1\n0,0\n{codes}\n")));
+        let all = texts(&mut w);
+        assert_eq!((value(&all, "fileparams-time-quality").as_deref(), value(&all, "fileparams-leap-second").as_deref()), (quality, leap), "{codes:?}");
+        // The rest is there, every row at a place of its own, the button under them.
+        let rows = ["fileparams-start", "fileparams-trigger", "fileparams-time-quality", "fileparams-leap-second", "fileparams-duration", "fileparams-encoding", "btn-close"];
+        let tops: Vec<f32> = rows.iter().filter_map(|k| all.iter().find(|t| t.1 == i18n::tr(k)).map(|t| t.0.center().y)).collect();
+        assert_eq!(tops.len(), 5 + usize::from(quality.is_some()) + usize::from(leap.is_some()), "{codes:?}");
+        assert!(tops.windows(2).all(|w| w[1] - w[0] > 15.0), "{codes:?}: {tops:?}");
+    }
+    // An older revision says nothing of its clock.
+    let mut w = opened(record("1999", &rates, "1\n0,0\n0,0\n"));
+    let all = texts(&mut w);
+    assert!(value(&all, "fileparams-start").is_some() && value(&all, "fileparams-time-quality").is_none() && value(&all, "fileparams-leap-second").is_none());
+    // In English.
+    let _own = i18n::isolate();
+    assert!(i18n::set_language("en"));
+    let mut w = opened(record("2013", &rates, "1\n0,0\n5,2\n"));
+    let all = texts(&mut w);
+    assert_eq!((value(&all, "fileparams-time-quality").as_deref(), value(&all, "fileparams-leap-second").as_deref()), (Some("Clock not synchronised, error up to 10 µs"), Some("Deleted in this record")));
+}
