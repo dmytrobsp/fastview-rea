@@ -597,6 +597,7 @@ impl Doc {
             }
         }
         self.follow_page_picks(picks);
+        self.recolor();
         // A level or area stays bound to its channel; one kept unbound
         // (from a `.set`, or a rename) is tried again with the new names.
         let comments = std::mem::take(&mut self.comments);

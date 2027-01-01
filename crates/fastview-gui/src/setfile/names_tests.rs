@@ -1,12 +1,13 @@
 //! What names a channel follows its name, and its settings find it: renames, «Кодування», settings files, Save As
 //! (#601, #603, #609, #573, #667).
 
-use super::beside_tests::{names_of, record_of};
+use super::beside_tests::{names_of, record_of, save};
 use super::new_record_tests::{again, opened};
 use super::own_set_tests::set;
 use crate::app::{App, ChanKey, Command};
 use crate::comments::{Comment, CommentKind};
 use crate::quick_ui::PAGE_KEYS;
+use eframe::egui;
 use fvb_core::comtrade::{self, Encoding};
 use std::path::Path;
 
@@ -264,6 +265,67 @@ fn an_older_lossy_key_is_never_another_channels() {
         let app = again(&rec);
         assert_eq!([0, 1].map(|i| app.docs[0].chans[i].invert), [whose == Some(0), whose == Some(1)], "{second}");
     }
+}
+
+/// The colour of analog channel `i`, and whether it is one of its own.
+fn colour(app: &App, i: usize) -> (egui::Color32, bool) {
+    let c = &app.docs[0].chans[i];
+    (c.color, c.custom_color)
+}
+
+/// #609: the automatic colour of a renamed channel is that of its name from the rename on, and a given one stays: the same in
+/// the tab, in the file after Save and Save As, and when the channels change later.
+#[test]
+fn a_renamed_channel_has_one_colour_everywhere() {
+    let (green, red) = (egui::Color32::from_rgb(0, 114, 41), egui::Color32::from_rgb(200, 10, 20));
+    for given in [false, true] {
+        let dir = tempfile::tempdir().unwrap();
+        let mut app = opened(dir.path(), "BINARY", 1999);
+        if given {
+            app.docs[0].set_color_of(ChanKey::Analog(2), red);
+        }
+        rename(&mut app, ChanKey::Analog(2), "Ib 2");
+        let want = if given { (red, true) } else { (green, false) };
+        assert_eq!(colour(&app, 2), want, "renamed, given: {given}");
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 2), want, "after a change of the channels, given: {given}");
+        app.dispatch(Command::Save);
+        assert_eq!(colour(&again(&dir.path().join("rec.cfg")), 2), want, "saved, given: {given}");
+        let out = dir.path().join("out.cfg");
+        save(&mut app, &out);
+        assert_eq!(colour(&app, 2), want, "the tab after Save As, given: {given}");
+        app.docs[0].channels_changed();
+        assert_eq!(colour(&app, 2), want, "and later, given: {given}");
+        let new = again(&out);
+        assert_eq!((new.docs[0].osc.analog[2].id.as_str(), colour(&new, 2)), ("Ib 2", want), "the new record, given: {given}");
+    }
+}
+
+/// #609: so it is with a name that another code page gives the channel, at the open too, and with an undo.
+#[test]
+fn an_automatic_colour_follows_the_name_in_the_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    // (Without a phase in the file, its name says it in 866: a Cyrillic «б».)
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Ia", "Пуск"], Encoding::Cp866);
+    let text = std::fs::read(&rec).unwrap();
+    let at = text.windows(6).position(|w| w == b"3,F,,,").unwrap();
+    let mut text = text;
+    text.splice(at + 2..at + 3, comtrade::encode_text("Iб", Encoding::Cp866));
+    std::fs::write(&rec, text).unwrap();
+    let green = egui::Color32::from_rgb(0, 114, 41);
+    let mut app = again(&rec);
+    assert_eq!((app.docs[0].osc.analog[2].id.as_str(), colour(&app, 2)), ("Iб", (green, false)), "opened");
+    app.snapshot_undo();
+    app.apply_codepage(0, Encoding::Cp1251);
+    let other = (crate::app::table_color(2), false);
+    assert_eq!(colour(&app, 2), other);
+    app.undo();
+    assert_eq!(colour(&app, 2), other, "the undo leaves the page");
+    app.apply_codepage(0, Encoding::Cp866);
+    assert_eq!(colour(&app, 2), (green, false));
+    let out = dir.path().join("out.cfg");
+    save(&mut app, &out);
+    assert_eq!(colour(&again(&out), 2), (green, false));
 }
 
 /// An undo or a redo of an older step leaves the code page as it is now, and so the names read in it, with what names them.

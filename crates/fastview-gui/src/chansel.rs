@@ -617,7 +617,7 @@ impl Doc {
         crate::chandlg::rows(self).into_iter().filter(|&k| !matches!(k, ChanKey::Computed(j) if self.computed[j].is_copy()) && !self.copied(k))
     }
 
-    /// The colours without a custom one follow the records' current places
+    /// The colours without a custom one follow the records' current names (#609) and places
     /// (the place is read at every call): the phase /
     /// name class for an analog-kind record, else the table by place mod
     /// 10 — a pasted digital lane is kind 1, never classed.

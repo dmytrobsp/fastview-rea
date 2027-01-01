@@ -1455,10 +1455,8 @@ impl Doc {
             }
             d.reflag_computed(j);
         }
-        // The copies among them give no places for the colours.
-        if d.computed.iter().any(|c| c.is_copy()) {
-            d.recolor();
-        }
+        // The automatic colours are those of the names as shown (#609), and the copies give no places for them.
+        d.recolor();
         alerts.extend(d.read_view_state_late(&late, used));
         if let Some(recs) = comment_recs {
             d.comments = recs.iter().map(|r| d.comment_of(r)).collect();
