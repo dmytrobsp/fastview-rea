@@ -90,19 +90,19 @@ pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
     samples[i + 1 - w..=i].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
 }
 
-/// The value a frequency-diagram bar's label prints. In «% of the fundamental» mode it is `100·v / norm`
+/// The percentage a frequency diagram gives for a bin. Of the fundamental it is `100·v / norm`
 /// except for the fundamental's own bar, which always reads 100: `(v·100)/v`
 /// lands one bit under 100 for some `v`, and a «%2.1f below 100» branch would then print
-/// «100.0» (#60). `norm == 0` gives 0. A norm that is only rounding noise
-/// (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|) gives 0 as well: dividing
+/// «100.0» (#60). `None`, a percentage of nothing, when the norm is 0 (#622) or no number, and when it is only rounding
+/// noise (below [`NOISE_FRACTION`] of `magnitude`, the window's largest |sample|): dividing
 /// noise by noise would print numbers like «37.5» for a channel stuck at one value (#93).
-pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -> f64 {
-    if norm == 0.0 || norm.abs() < NOISE_FRACTION * magnitude {
-        0.0
+pub fn percent_bar_value(v: f64, norm: f64, fundamental: bool, magnitude: f64) -> Option<f64> {
+    if norm == 0.0 || !norm.is_finite() || norm.abs() < NOISE_FRACTION * magnitude {
+        None
     } else if fundamental {
-        100.0
+        Some(100.0)
     } else {
-        100.0 * v / norm
+        Some(100.0 * v / norm)
     }
 }
 
@@ -463,34 +463,35 @@ mod tests {
             v = v * 1.0137 + 0.0113;
             let plain = 100.0 * v / v;
             under += usize::from(plain < 100.0);
-            let own = percent_bar_value(v, v, true, 0.0);
+            let own = percent_bar_value(v, v, true, 0.0).unwrap();
             assert_eq!(own, 100.0);
             assert_eq!(freq_label(own).trim(), "100", "{v}");
             // Other bars and the plain formula are untouched.
-            assert_eq!(percent_bar_value(v, v, false, 0.0), plain);
+            assert_eq!(percent_bar_value(v, v, false, 0.0), Some(plain));
             other += usize::from(freq_label(plain).trim() == "100.0");
         }
         assert!(under > 0 && other == under, "the synthetic values include ones under 100 ({under})");
-        assert_eq!(percent_bar_value(3.0, 0.0, true, 0.0), 0.0, "a zero norm gives 0");
-        assert_eq!(percent_bar_value(0.0, 0.0, false, 0.0), 0.0);
+        for (v, norm) in [(3.0, 0.0), (0.0, 0.0), (3.0, f64::NAN), (3.0, f64::INFINITY)] {
+            assert_eq!([true, false].map(|own| percent_bar_value(v, norm, own, 0.0)), [None; 2], "{v} of {norm} is no percentage");
+        }
     }
 
-    /// #93: a channel stuck at one value has only rounding noise in its fundamental, and the % labels print 0; a
+    /// #93: a channel stuck at one value has only rounding noise in its fundamental, of which there is no percentage; a
     /// near-constant but real signal keeps its labels.
     #[test]
-    fn a_constant_channels_percent_labels_are_zero() {
+    fn a_constant_channel_has_no_percentages() {
         let (n, periods, k_max) = (37, 2, 5);
         let labels = |x: &[f64]| -> Vec<String> {
             let i = x.len() - 1;
             let sp = crate::signal::spectrum(x, i, n, periods, k_max, 1.0);
             let mag = window_magnitude(x, i, n * periods);
-            sp.iter().enumerate().map(|(k, &v)| freq_label(percent_bar_value(v, sp[periods], k == periods, mag)).trim().to_string()).collect()
+            sp.iter().enumerate().map(|(k, &v)| percent_bar_value(v, sp[periods], k == periods, mag).map_or("—".into(), |p| freq_label(p).trim().to_string())).collect()
         };
         for level in [220.5, -17.3, 3.7e6, 0.00123] {
             let flat = vec![level; 200];
             let sp = crate::signal::spectrum(&flat, 199, n, periods, k_max, 1.0);
             assert!(sp[periods] > 0.0, "the DFT of {level} leaves noise, not an exact 0 (else the case proves nothing)");
-            assert_eq!(labels(&flat), vec!["0"; k_max + 1], "{level}");
+            assert_eq!(labels(&flat), vec!["—"; k_max + 1], "{level}");
         }
         // Real signals: a ripple of 1e-5 of a large level, and a plain sine.
         let ripple: Vec<f64> = (0..200).map(|j| 220.5 + 2.205e-3 * (std::f64::consts::TAU * j as f64 / n as f64).sin()).collect();
