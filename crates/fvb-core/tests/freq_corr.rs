@@ -17,7 +17,7 @@ fn with_unit(unit: &str) -> Oscillogram {
 }
 
 fn corr(freq: &[f64], fs: f64) -> FreqCorr<'_> {
-    FreqCorr { chan: 99, freq, fs }
+    FreqCorr { chan: 99, freq, fs, nominal: 50.0 }
 }
 
 /// The weights add up to exactly `P/f`: a constant's mean is the constant.
@@ -60,8 +60,8 @@ fn an_off_nominal_sine() {
     assert!(c.fault(&x, i).abs() < 0.05, "fault {}", c.fault(&x, i));
 }
 
-/// 0 while `idx ≤ K`; f = 0 reads as 50; past the frequency channel's end
-/// the DFT takes 50 and rms gives 0.
+/// 0 while `idx ≤ K`; f = 0 reads as the nominal 50; past the frequency channel's end
+/// the DFT takes that and rms gives 0.
 #[test]
 fn warm_up_and_fallbacks() {
     let x = vec![1.0; 200];
@@ -133,4 +133,34 @@ fn candidates_in_vector_order() {
     assert_eq!(freqcorr::selected_extra(&rec), None);
     rec.freq_sel = 3;
     assert_eq!(freqcorr::selected_extra(&rec), Some(7));
+}
+
+/// In a 60 Hz record a frequency channel that reads 0 (nothing measured yet), or ends early, leaves the window one period
+/// of 60 Hz, not of 50 (#566): the parts of a known signal come out whole.
+#[test]
+fn without_a_measured_frequency_the_window_is_the_records_period() {
+    for hz in [50.0, 60.0] {
+        let (fs, n) = (20.0 * hz, 400);
+        let wave = |k: usize| 3.0 + 2f64.sqrt() * (10.0 * (2.0 * PI * k as f64 / 20.0).sin() + 2.0 * (6.0 * PI * k as f64 / 20.0).sin());
+        let mut cfg = format!("S,D,1999\n2,2A,0D\n1,U,A,,V,0.00001,0,0,-9999999,9999999,1,1,S\n2,F,,,Hz,0.01,0,0,-9999999,9999999,1,1,S\n{hz}\n1\n{fs},{n}\n");
+        cfg += "01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n";
+        let dat: String = (0..n).map(|k| format!("{},{},{},0\n", k + 1, (k as f64 * 1e6 / fs).round(), (wave(k) * 1e5).round())).collect();
+        let rec = comtrade::parse(&cfg, dat.as_bytes()).unwrap();
+        let c = freqcorr::of(&rec).expect("corrected");
+        let x = &rec.analog[0].samples;
+        let short = FreqCorr { freq: &rec.analog[1].samples[..50], ..c };
+        for (c, what) in [(c, "0 Hz"), (short, "past its end")] {
+            for (k, want) in [(1.0, 10.0), (2.0, 0.0), (3.0, 2.0)] {
+                let got = c.harmonic(x, 300, k, false, 1.0).norm();
+                assert!((got - want).abs() < 1e-3, "{hz} Hz, {what}: harmonic {k} is {got}");
+            }
+            assert!((c.a0(x, 300, 1.0) - 3.0).abs() < 1e-3, "{hz} Hz, {what}: the mean");
+            assert!(c.fault(x, 300).abs() < 1e-3, "{hz} Hz, {what}: the fault component of a steady wave");
+        }
+        assert!((c.rms(x, 300, 1.0) - 113f64.sqrt()).abs() < 1e-3, "{hz} Hz: the RMS");
+        // A formula reads the same way.
+        use fvb_core::expr::Channels;
+        let chans = fvb_core::channels::OscChannels::new(&rec, &[], false);
+        assert!((chans.fourie(0, 3, 300) - 2.0).abs() < 1e-3, "{hz} Hz: the formula's harmonic {}", chans.fourie(0, 3, 300));
+    }
 }

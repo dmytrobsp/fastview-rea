@@ -437,12 +437,12 @@ impl Oscillogram {
     }
 
     /// The window of a channel's statistics and phasors (every
-    /// signal function): round(own rate / 50) for a channel with an
-    /// own rate (a fixed 50), else the record's
+    /// signal function): [`crate::signal::own_period`] for a channel with an
+    /// own rate, else the record's
     /// [`Oscillogram::samples_per_cycle`].
     pub fn period_of(&self, own_rate: f64) -> usize {
         if own_rate != 0.0 {
-            (own_rate / 50.0).round() as usize
+            crate::signal::own_period(own_rate, self.line_freq)
         } else {
             self.samples_per_cycle()
         }

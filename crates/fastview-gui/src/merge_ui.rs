@@ -1041,7 +1041,7 @@ impl App {
                 let t1: Vec<f64> = d.osc.time.iter().map(|t| t - t0).collect();
                 // Samples per period and the cursor in the pasted channel:
                 // a pasted channel by its own
-                // rate ÷ 50, the record's by R div trunc(f), R the record's
+                // rate, the record's by R div trunc(f), R the record's
                 // integer rate.
                 let rate = d.osc.int_rate_hz();
                 let n1 = merge::period_samples(0.0, rate, d.osc.line_freq);
@@ -1268,6 +1268,8 @@ impl App {
 mod values_tests;
 #[cfg(test)]
 mod time_tests;
+#[cfg(test)]
+mod own_rate_tests;
 
 #[cfg(test)]
 mod tests {

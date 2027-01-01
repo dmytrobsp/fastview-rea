@@ -6,7 +6,7 @@
 //! different fault.
 //!
 //! Every method takes `f` = the frequency channel's stored sample at the
-//! window's newest index (no ratio, no flags), 50 when it is 0; the window
+//! window's newest index (no ratio, no flags), the record's network frequency when it is 0; the window
 //! is `M = P·fs/f` samples, `K = ⌊M⌋`, `τ = P/f − K/fs`; the result is 0
 //! while `idx ≤ K`. Integrals are the trapezoid rule over the samples plus
 //! the linearly interpolated part interval at the old end, i.e. the weight
@@ -15,10 +15,6 @@
 
 use crate::comtrade::Oscillogram;
 use num_complex::Complex64;
-
-/// The frequency used when the channel reads 0 (a constant, not the
-/// record's nominal frequency).
-const F_ZERO: f64 = 50.0;
 
 /// The selected frequency channel of a record, as the methods use it.
 #[derive(Clone, Copy, Debug)]
@@ -29,6 +25,9 @@ pub struct FreqCorr<'a> {
     pub freq: &'a [f64],
     /// The record's sample rate.
     pub fs: f64,
+    /// The frequency used where the channel has none (it reads 0, or has ended): the record's network frequency
+    /// ([`crate::signal::nominal_freq`]), so that a 60 Hz record is not read over periods of 50 Hz (#566).
+    pub nominal: f64,
 }
 
 /// The frequency units of the candidate test (exact compares).
@@ -120,11 +119,11 @@ pub fn of(osc: &Oscillogram) -> Option<FreqCorr<'_>> {
         return None;
     }
     // P = the record's integer rate.
-    let fs = osc.int_rate_hz().trunc();
+    let (fs, nominal) = (osc.int_rate_hz().trunc(), crate::signal::nominal_freq(osc.line_freq));
     match *ordered(osc).get(osc.freq_sel as usize - 1)? {
-        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs }),
+        Cand::File(chan) => Some(FreqCorr { chan, freq: &osc.analog[chan].samples, fs, nominal }),
         // Not a file channel: no file channel is the frequency channel.
-        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs }),
+        Cand::Extra(j) => Some(FreqCorr { chan: EXTRA_CHAN, freq: &osc.extra_freq[j].samples, fs, nominal }),
     }
 }
 
@@ -144,9 +143,9 @@ impl<'a> FreqCorr<'a> {
         }
     }
 
-    /// `f` at `idx`, 50 when it is 0; `None` past the channel's end.
+    /// `f` at `idx`, the nominal one when it is 0; `None` past the channel's end.
     fn f_at(&self, idx: usize) -> Option<f64> {
-        self.freq.get(idx).map(|&f| if f == 0.0 { F_ZERO } else { f })
+        self.freq.get(idx).map(|&f| if f == 0.0 { self.nominal } else { f })
     }
 
     /// The window over `p` measured periods: `(K, τ, dt)`, `None` when it
@@ -179,9 +178,9 @@ impl<'a> FreqCorr<'a> {
     /// bin of the `p`-period window, so the angle per sample is
     /// `2π·(n/p)·f·dt`), RMS-scaled, sine-referenced at the newest sample:
     /// `(√2·f/p)·Σ w_j·x[idx−j]·(−sin jθ + i·cos jθ)`. Past the frequency
-    /// channel's end `f` is 50.
+    /// channel's end `f` is the nominal one.
     pub fn harmonic(&self, x: &[f64], idx: usize, n: f64, by_p: bool, p: f64) -> Complex64 {
-        let f = self.f_at(idx).unwrap_or(F_ZERO);
+        let f = self.f_at(idx).unwrap_or(self.nominal);
         let Some((k, tau, dt)) = self.window(f, p) else { return Complex64::default() };
         if idx <= k || idx >= x.len() {
             return Complex64::default();
@@ -215,7 +214,7 @@ impl<'a> FreqCorr<'a> {
 
     /// The signed mean `(f/p)·Σ w_j·x[idx−j]` (no √2).
     pub fn a0(&self, x: &[f64], idx: usize, p: f64) -> f64 {
-        let f = self.f_at(idx).unwrap_or(F_ZERO);
+        let f = self.f_at(idx).unwrap_or(self.nominal);
         let Some((k, tau, dt)) = self.window(f, p) else { return 0.0 };
         if idx <= k || idx >= x.len() {
             return 0.0;
@@ -228,7 +227,7 @@ impl<'a> FreqCorr<'a> {
     /// two measured periods back, each interpolated linearly:
     /// `x[idx] − 2·x̃(1/f) + x̃(2/f)`; 0 while `idx ≤ ⌊2fs/f⌋`.
     pub fn fault(&self, x: &[f64], idx: usize) -> f64 {
-        let f = self.f_at(idx).unwrap_or(F_ZERO);
+        let f = self.f_at(idx).unwrap_or(self.nominal);
         let dt = 1.0 / self.fs;
         let (m1, m2) = (self.fs / f, 2.0 * self.fs / f);
         if !m1.is_finite() || m1 < 1.0 || idx >= x.len() {

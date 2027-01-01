@@ -717,7 +717,7 @@ fn shown_by_name(d: &Doc, name: &str) -> fvb_core::units::Shown {
 /// raised to N, then capped at the sample count itself — so the default
 /// range ends one past the samples, at a (0, 0) point.
 /// A channel's bins in the frequency diagram: its window is
-/// round(own rate / 50) with an own rate, else the record's, and
+/// a period of the network frequency at its own rate when it has one, else the record's, and
 /// the correction runs at that rate too.
 /// The scale the frequency diagram's noise threshold is taken against (#93): the window's largest |sample|.
 pub(crate) fn freq_magnitude(samples: &[f64], pos: usize, n: usize, periods: usize) -> f64 {

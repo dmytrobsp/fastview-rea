@@ -18,9 +18,10 @@ pub struct OscChannels {
     samples: Vec<Vec<f64>>,
     phasors: Vec<Phasors>,
     n: usize,
-    /// Per channel: its own rate (0 = the record's), which gives
-    /// its window round(rate / 50) and the correction's rate.
+    /// Per channel: its own rate (0 = the record's), the correction's.
     rates: Vec<f64>,
+    /// Per channel: its window ([`Oscillogram::period_of`] its rate).
+    periods: Vec<usize>,
     /// Channels from here on are digital (appended after the computed
     /// ones): their RMS / a0 / harmonics /
     /// fault / phasor are 0.
@@ -29,9 +30,9 @@ pub struct OscChannels {
     freq: Vec<f64>,
     /// The record's harmonic-1 gain (1 for every record we open, #59).
     gain1: f64,
-    /// The frequency correction: the frequency channel, its stored samples
-    /// and the rate.
-    corr: Option<(usize, Vec<f64>, f64)>,
+    /// The frequency correction: the frequency channel, its stored samples,
+    /// the rate and the nominal frequency.
+    corr: Option<(usize, Vec<f64>, f64, f64)>,
     /// Per analog channel, its values as the late accessor returns them where they differ from the instantaneous accessor's
     /// (primary-stored data): what a channel reference after an analysis function reads (#30).
     late: Vec<Option<Vec<f64>>>,
@@ -118,10 +119,11 @@ impl OscChannels {
             samples,
             phasors,
             n,
-            rates: rates.clone(),
+            periods: rates.iter().map(|&r| np(r)).collect(),
+            rates,
             freq: osc.freq_track.clone(),
             gain1: osc.harmonic1_gain,
-            corr: corr.map(|c| (c.chan, c.freq.to_vec(), c.fs)),
+            corr: corr.map(|c| (c.chan, c.freq.to_vec(), c.fs, c.nominal)),
             late: Vec::new(),
         }
     }
@@ -134,16 +136,12 @@ impl OscChannels {
 
     /// The correction for channel `ch`, if any.
     fn fc(&self, ch: usize) -> Option<FreqCorr<'_>> {
-        self.corr.as_ref().and_then(|(chan, freq, fs)| FreqCorr { chan: *chan, freq, fs: *fs }.at_rate(self.rates[ch]).for_chan(ch))
+        self.corr.as_ref().and_then(|(chan, freq, fs, nominal)| FreqCorr { chan: *chan, freq, fs: *fs, nominal: *nominal }.at_rate(self.rates[ch]).for_chan(ch))
     }
 
     /// Channel `ch`'s window (used by the signal functions).
     fn n_of(&self, ch: usize) -> usize {
-        if self.rates[ch] != 0.0 {
-            ((self.rates[ch] / 50.0).round() as usize).max(2)
-        } else {
-            self.n
-        }
+        self.periods[ch]
     }
 
     pub fn len(&self) -> usize {
