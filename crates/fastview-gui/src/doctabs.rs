@@ -168,7 +168,8 @@ impl App {
                 let mid = egui::pos2(rect.right() - dpi::s(CROSS_RIGHT), strip.top() + dpi::s(TAB_MID));
                 let hit = egui::Rect::from_center_size(mid, egui::Vec2::splat(dpi::s(CROSS_BOX)));
                 // (Tab stops at the front one's alone.)
-                let sense = egui::Sense { focusable: front, ..egui::Sense::click() };
+                // It takes a drag too, and does nothing with it: a press that is held or slips off is not the tab's.
+                let sense = egui::Sense { focusable: front, ..egui::Sense::click_and_drag() };
                 let resp = ui.interact(hit, egui::Id::new(("fv_doc_tab_close", self.docs[i].serial)), sense);
                 crate::tips::pointer_tip(ui, &resp, "", &i18n::tr("tab-close"), false);
                 self.geo.tab_crosses.push((self.docs[i].serial, hit));

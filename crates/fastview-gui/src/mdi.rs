@@ -311,6 +311,39 @@ mod tests {
         assert_eq!(app.active_doc().map(|d| d.serial), Some(3), "the tab after it");
     }
 
+    /// The active record closed: the tab after it in its group comes, the one before it after the last; with its group empty,
+    /// the front record of the group before (of the next, if it was the first), which takes its room. By the tabs, however the
+    /// groups' records are mixed in the list.
+    #[test]
+    fn closing_the_active_record_brings_its_neighbour_in_the_group() {
+        // The groups 1 2 5 | 3 4 6 | 7, in the list mixed; another one of the group was in front later than the one that comes.
+        let mixed = [(3, 1), (1, 0), (7, 2), (4, 1), (2, 0), (6, 1), (5, 0)];
+        let with = |list: &[(u64, usize)], order: &[u64]| {
+            let mut app = App::new();
+            for _ in list {
+                app.dispatch(Command::Demo);
+            }
+            for (d, &(s, g)) in app.docs.iter_mut().zip(list) {
+                (d.serial, d.mdi_group, d.front_stamp) = (s, g, 0);
+            }
+            for &s in order {
+                app.active = Some(at(&app, s));
+                app.touch_front();
+            }
+            app
+        };
+        for (closed, comes, before) in [(1, 2, [2, 5]), (2, 5, [5, 1]), (5, 2, [2, 1]), (3, 4, [4, 6]), (4, 6, [6, 3]), (6, 4, [4, 3]), (7, 4, [6, 4])] {
+            let mut app = with(&mixed, &[before[0], before[1], closed]);
+            app.close_doc_now(at(&app, closed));
+            assert_eq!(app.active_doc().map(|d| d.serial), Some(comes), "{closed} closed");
+        }
+        // The first group empty: the next one's front record.
+        let mut app = with(&[(2, 1), (3, 1), (4, 2), (1, 0)], &[4, 3, 1]);
+        app.close_doc_now(at(&app, 1));
+        assert_eq!(app.active_doc().map(|d| d.serial), Some(3));
+        assert_eq!(groups(&app), [(2, 0), (3, 0), (4, 1)]);
+    }
+
     /// Three documents in a 1552 px area: the third tab
     /// let go over the view makes a second group (791 | 761); the second
     /// then over its own group's view a group between (403 | 403 | 746);

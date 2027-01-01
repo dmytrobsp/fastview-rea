@@ -139,6 +139,29 @@ fn a_cross_leaves_the_active_record_active() {
     }
 }
 
+/// A press on a ✕ that is held too long for a click, or slips off it, is none: nothing closes, nothing is activated or moved,
+/// in the group of the active record and in the other one.
+#[test]
+fn a_press_on_a_cross_that_is_no_click_does_nothing() {
+    for pressed in 1..=4 {
+        for slip in [Vec2::ZERO, Vec2::new(8.0, 0.0), Vec2::new(-8.0, 0.0), Vec2::new(-60.0, 0.0), Vec2::new(0.0, 200.0)] {
+            let mut w = grouped(&[2, 2], 1);
+            let (before, p) = (tabs(&w), cross(&w, pressed));
+            w.run(vec![egui::Event::PointerMoved(p)]);
+            w.run(vec![event::primary(p, true)]);
+            let held = if slip == Vec2::ZERO { 30 } else { 2 };
+            for k in 1..=4 {
+                w.run(vec![egui::Event::PointerMoved(p + slip * (k as f32 / 4.0))]);
+            }
+            w.idle(held);
+            assert_eq!((tabs(&w), active(&w)), (before.clone(), Some(1)), "{pressed}, slipped {slip:?}: held");
+            w.run(vec![event::primary(p + slip, false)]);
+            w.idle(2);
+            assert_eq!((tabs(&w), active(&w)), (before, Some(1)), "{pressed}, slipped {slip:?}: let go");
+        }
+    }
+}
+
 /// A pick in the ▾ list of the other group makes the record active, the one in front there too.
 #[test]
 fn a_pick_in_the_other_groups_list_activates_it() {
@@ -214,13 +237,14 @@ impl Model {
         self.tabs.iter_mut().for_each(|t| t.1 = used.iter().position(|&g| g == t.1).unwrap());
     }
     fn close(&mut self, s: u64) {
-        let i = self.tabs.iter().position(|t| t.0 == s).unwrap();
-        let g = self.tabs.remove(i).1;
+        let g = self.group(s);
+        let place = self.of(g).iter().position(|&x| x == s).unwrap();
+        self.tabs.retain(|t| t.0 != s);
         self.seen.retain(|&x| x != s);
         if self.active == s {
-            let next = self.tabs.get(i).filter(|t| t.1 == g).map(|t| t.0);
-            let other = self.tabs[i.min(self.tabs.len() - 1)].0;
-            let to = next.or_else(|| self.front(g)).unwrap_or(other);
+            let row = self.of(g);
+            let beside = row.get(place).or(row.last()).copied();
+            let to = beside.or_else(|| self.front(if g > 0 { g - 1 } else { 1 })).unwrap();
             self.activate(to);
         }
         self.prune();
@@ -248,7 +272,7 @@ impl Model {
 /// and Ctrl+Tab agrees with the plain lists.
 #[test]
 fn a_random_run_of_the_tabs_agrees_with_plain_lists() {
-    for seed in [1u64, 2, 3] {
+    for seed in 1u64..=4 {
         let mut w = grouped(&[3, 2], 1);
         let mut m = Model { tabs: tabs(&w), active: 1, seen: (2..=5).chain([1]).collect() };
         // (The groups' front records before the first step.)

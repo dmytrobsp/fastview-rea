@@ -2726,20 +2726,23 @@ impl App {
         self.view = View::Oscillogram;
     }
 
-    /// Close document `i` without asking.
+    /// Close document `i` without asking. Another one than the active one: that stays active. The active one: the tab after
+    /// it in its tab group comes, or the one before it, if it was the last; with its group empty, the front record of the
+    /// group before (of the next, if it was the first), which takes its room.
     pub fn close_doc_now(&mut self, i: usize) {
         if i < self.docs.len() {
-            let front = self.active_doc().map(|d| d.serial);
-            let g = self.docs.remove(i).mdi_group;
+            let active = self.active_doc().map(|d| d.serial);
+            let g = self.docs[i].mdi_group;
+            let in_group = |app: &App| (0..app.docs.len()).filter(|&k| app.docs[k].mdi_group == g).collect::<Vec<_>>();
+            let place = in_group(self).iter().position(|&k| k == i).unwrap_or(0);
+            self.docs.remove(i);
             // Indices shift: re-bind the settings sync on the next frame.
             self.setfile.sync = None;
-            self.active = if self.docs.is_empty() {
-                None
-            } else {
-                // Another record closed: the active one stays. Else the group's next document in front, or another group's.
-                let kept = front.and_then(|s| self.doc_by_serial(s));
-                kept.or_else(|| self.group_front(g)).or(Some(i.min(self.docs.len() - 1)))
-            };
+            self.active = active.and_then(|s| self.doc_by_serial(s));
+            if self.active.is_none() {
+                let row = in_group(self);
+                self.active = row.get(place).or(row.last()).copied().or_else(|| self.group_front(if g > 0 { g - 1 } else { g + 1 })).or(self.docs.len().checked_sub(1));
+            }
             self.prune_groups();
         }
     }
