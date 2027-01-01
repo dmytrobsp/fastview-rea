@@ -162,6 +162,32 @@ fn no_one_pixel_line_of_the_window_is_spread_over_two_pixels() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The vector diagram's two grey axes, four spokes from the centre, are level or upright and on whole pixels.
+#[test]
+fn the_vector_diagrams_axes_are_on_whole_pixels() {
+    let _lang = i18n::isolate();
+    for dpi in [96, 120, 144] {
+        crate::dpi::set(dpi);
+        let w = window(|_| {}, None);
+        let pane = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
+        // (The dashed spokes are short segments of the same grey, at 30° and 60°.)
+        let axes: Vec<([Pos2; 2], f32)> = w
+            .shapes
+            .iter()
+            .filter_map(|c| match &c.shape {
+                Shape::LineSegment { points: [a, b], stroke } if *stroke == Stroke::new(stroke.width, crate::theme::GRID).into() && pane.contains(*a) && ((a.x - b.x).abs() < 0.5 || (a.y - b.y).abs() < 0.5) => Some(([*a, *b], stroke.width)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(axes.len(), 4, "{dpi} dpi: {axes:?}");
+        for ([a, b], pen) in axes {
+            let across = if a.x == b.x { a.x } else { a.y };
+            assert!((a.x == b.x || a.y == b.y) && whole(across - pen / 2.0), "{dpi} dpi: {a:?} - {b:?}, pen {pen}");
+        }
+    }
+    crate::dpi::set(96);
+}
+
 /// The check itself sees the fault: an outline on a rectangle shrunk by half a point, and a line between two pixels.
 #[test]
 fn the_check_sees_a_soft_line() {

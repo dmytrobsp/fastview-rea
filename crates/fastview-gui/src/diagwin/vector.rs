@@ -197,7 +197,9 @@ fn paint(p: &egui::Painter, area: Rect, look: &Look, r: &VectorReading, round: C
         let a = k as f32 * std::f32::consts::PI / 6.0;
         let end = c + radius * vec2(a.sin(), -a.cos());
         if k % 3 == 0 {
-            p.line_segment([c, end], grid);
+            // The axes: exactly level or upright, on whole pixels.
+            let end = if k % 6 == 0 { egui::pos2(c.x, end.y) } else { egui::pos2(end.x, c.y) };
+            crate::oscgeom::PixelLines::px_segment(p, [c, end], grid);
         } else {
             p.extend(egui::Shape::dashed_line(&[c, end], grid, s(3.0), s(3.0)));
         }
