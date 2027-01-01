@@ -781,9 +781,8 @@ impl Doc {
     }
 
     /// The side `s` of a lane step goes in ([`Doc::put_lane_view_state`]), and `left`, the other one, is left. A computed
-    /// channel made since does not know the count of its places: it comes where a new one does. Returns whether the
-    /// diagrams have to follow.
-    pub(crate) fn put_lane_step(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) -> bool {
+    /// channel made since does not know the count of its places: it comes where a new one does.
+    pub(crate) fn put_lane_step(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) {
         // A computed channel made since stands where it is when the way goes back to the side left.
         if left.has_places() {
             for c in self.computed.iter().filter(|c| c.formula != crate::merge_ui::PENDING) {
@@ -800,8 +799,7 @@ impl Doc {
         let mut others = s.clone();
         others.each(|v| LaneView { mode: None, ..v });
         self.put_lane_view_state(&others);
-        let combined = others.chans.iter().flatten().chain(others.computed.iter().map(|c| &c.1)).any(|v| v.group.is_some());
-        let modes = self.put_modes(s, left);
+        self.put_modes(s, left);
         for (n, level) in s.levels.iter().enumerate() {
             let key = |k: ChanKey, seq: Option<u64>| match (k, seq) {
                 (_, Some(seq)) => self.computed.iter().position(|c| c.seq == seq).map(ChanKey::Computed),
@@ -818,7 +816,6 @@ impl Doc {
             }
         }
         self.put_places_of_new(s);
-        combined || modes
     }
 
     /// The places from before a deletion go back in.
@@ -829,11 +826,11 @@ impl Doc {
 
     /// The value modes of the side `s` go in, a lane's together: where its channels have the modes of `left` still. One
     /// chosen since, which is no step, stays, unless channels of two modes would be in one combined lane. Both sides then say what
-    /// is left and what is there, so that the way back gives the same again. Returns whether any mode changed.
-    fn put_modes(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) -> bool {
+    /// is left and what is there, so that the way back gives the same again.
+    fn put_modes(&mut self, s: &mut LaneViewState, left: &mut LaneViewState) {
         // (A step that holds modes is undone in the record it was made in: a merge after it keeps that one.)
         if (s.chans.len(), s.digs.len()) != (self.chans.len(), self.osc.digital.len()) {
-            return false;
+            return;
         }
         // The channels the step holds a mode of, each by its key in `s`, in `left` and now, by the combined lane of either side.
         let mut lanes: std::collections::BTreeMap<(Option<u32>, usize), Vec<[ChanKey; 3]>> = Default::default();
@@ -855,7 +852,6 @@ impl Doc {
                 lanes.entry((lane, if lane.is_some() { 0 } else { n })).or_default().push([k, other, now]);
             }
         }
-        let mut changed = false;
         for lane in lanes.into_values() {
             let was: Vec<(Option<u32>, ValueMode)> = lane.iter().map(|&[_, _, now]| (self.group_of(now), self.mode_of(now))).collect();
             let untouched = lane.iter().zip(&was).all(|(&[_, other, _], w)| left.view_mut(other).and_then(|v| v.mode) == Some(w.1));
@@ -869,11 +865,9 @@ impl Doc {
                 }
                 if new != m {
                     self.set_mode_of(now, new);
-                    changed = true;
                 }
             }
         }
-        changed
     }
 
     fn mode_of(&self, k: ChanKey) -> ValueMode {

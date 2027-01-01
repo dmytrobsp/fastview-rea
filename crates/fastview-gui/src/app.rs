@@ -3887,9 +3887,7 @@ impl App {
                 match &mut v {
                     crate::lanesize::ViewStep::Lanes { before, after } => {
                         let (side, left) = if back { (before, after) } else { (after, before) };
-                        if d.put_lane_step(side, left) {
-                            self.refresh_blocks();
-                        }
+                        d.put_lane_step(side, left);
                     }
                     crate::lanesize::ViewStep::Panel { before, after } => d.set_panel_w(if back { *before } else { *after }),
                     crate::lanesize::ViewStep::Height { before, after } => d.set_y_analog(if back { *before } else { *after }),

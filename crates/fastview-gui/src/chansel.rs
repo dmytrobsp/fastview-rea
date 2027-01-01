@@ -193,7 +193,7 @@ impl Doc {
         v
     }
 
-    /// After a formula evaluation: every group with a member
+    /// After a formula evaluation, and once channels have gone: every group with a member
     /// name that no longer resolves (exact, else ignoring case)
     /// is dissolved whole.
     pub fn prune_groups(&mut self) {

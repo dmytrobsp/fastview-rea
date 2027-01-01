@@ -1339,3 +1339,105 @@ fn the_phases_stay_over_a_load_and_a_rename() {
     app.undo();
     assert_eq!([app.docs[0].analysis.u_abc, app.docs[0].analysis.i_abc], was);
 }
+
+/// An undone combining shows a computed channel in the mode it had, with the values of that mode.
+#[test]
+fn a_mode_back_has_its_values() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "X", "Ua*2");
+    app.docs[0].computed[0].unit = "V".into();
+    app.docs[0].computed[0].mode = ValueMode::Rms;
+    app.docs[0].reflag_computed(0);
+    menu(&mut app, &["Ub", "X"], MenuCmd::Combine);
+    assert_eq!(app.docs[0].computed[0].mode, ValueMode::Instant);
+    app.undo();
+    assert_eq!(app.docs[0].computed[0].mode, ValueMode::Rms);
+    fresh(&mut app, "undone");
+}
+
+/// The same when a combined lane has been taken apart since by hiding a channel: the lanes are those of the side that comes
+/// in, whole, and none is left with one channel.
+#[test]
+fn no_combined_lane_of_one_channel() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "X", "Ua*2");
+    app.docs[0].computed[0].unit = "V".into();
+    menu(&mut app, &["Ua", "X"], MenuCmd::Combine);
+    app.docs[0].osc.analog[1].id = "Ia".into();
+    paste(&mut app, "Ua", "Ua");
+    app.merge_records();
+    app.docs[0].selection = [ChanKey::Computed(0)].into();
+    app.docs[0].hide_selected();
+    assert!(groups(&app.docs[0]).is_empty());
+    app.undo();
+    app.undo();
+    assert!(groups(&app.docs[0]).iter().all(|g| g.len() == 2), "{:?}", groups(&app.docs[0]));
+}
+
+/// A computed channel made since has no place in the steps before: undone and redone, by a drag and by a deletion, it stands
+/// where it was.
+#[test]
+fn a_channel_made_since_stands_where_it_was_after_a_redo() {
+    let (mut app, _dir) = opened();
+    drag(&mut app, "F", "D3");
+    delete(&mut app, &["F"], true);
+    make(&mut app, "X", "Ua*2");
+    let was = rows(&app.docs[0]);
+    assert_eq!(was, list("Ua Ub Uc Ia X D0 D1 D2 D3"));
+    app.undo();
+    app.undo();
+    app.redo();
+    app.redo();
+    assert_eq!(rows(&app.docs[0]), was, "by a deletion");
+    let (mut app, _dir) = opened();
+    make(&mut app, "L", "Ua*3");
+    drag(&mut app, "L", "");
+    make(&mut app, "X", "Ua*2");
+    // (The lane it came below goes in the editor.)
+    app.docs[0].removing_channels(|d| {
+        d.computed.remove(0);
+    });
+    let was = rows(&app.docs[0]);
+    assert_eq!(was, list("Ua Ub Uc Ia F D0 D1 D2 D3 X"));
+    app.undo();
+    app.redo();
+    assert_eq!(rows(&app.docs[0]), was, "by a drag");
+}
+
+/// A combined lane goes with a formula channel deleted in the editor at once, also when another formula names that channel
+/// and nothing can be evaluated.
+#[test]
+fn a_combined_lane_goes_with_its_formula() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "L", "Ua*2");
+    app.docs[0].computed[0].unit = "V".into();
+    make(&mut app, "X", "L*3");
+    menu(&mut app, &["Ua", "L"], MenuCmd::Combine);
+    app.formula_page_open();
+    app.formula_page.selected = Some(0);
+    app.fp_delete();
+    app.fp_apply();
+    assert!(app.dlg.alert().is_some() && groups(&app.docs[0]).is_empty());
+}
+
+/// The marks a load takes away, on a formula channel and on a copy, come back in the places they had among the others.
+#[test]
+fn marks_come_back_in_their_order() {
+    let (mut app, dir) = opened();
+    let set = dir.path().join("other.set");
+    let mut t = app.docs[0].set.tree.clone();
+    app.docs[0].store_settings(&mut t, false);
+    std::fs::write(&set, t.to_file_bytes()).unwrap();
+    make(&mut app, "X", "Ua*2");
+    app.duplicate_channels(0, &[Analog(0)]);
+    for n in ["X", "Ua (2)", "Ub", "X", "Ua (2)", "Uc"] {
+        let chan = at(&app.docs[0], n);
+        app.docs[0].comments.push(crate::comments::Comment::new(crate::comments::CommentKind::Level { chan, value: 1.0, from: 1, to: 9 }));
+    }
+    let of = |app: &App| app.docs[0].comment_names().into_iter().map(|n| n[0].clone().unwrap()).collect::<Vec<_>>();
+    let was = of(&app);
+    app.load_settings_from(0, &set);
+    assert!(of(&app).len() < was.len());
+    app.undo();
+    assert_eq!(of(&app), was);
+}

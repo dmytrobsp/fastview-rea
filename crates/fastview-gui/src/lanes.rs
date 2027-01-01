@@ -8148,7 +8148,7 @@ ASCII
         let d = app.active_doc().unwrap();
         assert!(d.group_of(ChanKey::Analog(0)).is_some(), "combined");
         assert!(crate::app::stale_flags::swept(&app));
-        // So do its undo and its redo; a step that is no matter of the diagrams does not.
+        // So do its undo and its redo.
         for command in [Command::Undo, Command::Redo] {
             crate::app::stale_flags::make(&mut app);
             app.dispatch(command);
@@ -10435,6 +10435,25 @@ ASCII
                 assert!(!egui::DragAndDrop::has_any_payload(&h.ctx));
             }
         }
+    }
+
+    /// The same with the hand going over a row's edge by a pixel.
+    #[test]
+    fn a_slow_click_at_a_rows_edge_moves_nothing() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let discrete = lane_layout(h.doc()).iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let keys: Vec<ChanKey> = lane_layout(h.doc()).iter().map(|r| r.key).collect();
+        pick_rows(&mut h, &[0, discrete]);
+        let edge = Pos2::new(40.0, border_y(&h, discrete) - 0.5);
+        h.frame(vec![egui::Event::PointerMoved(edge), event::primary(edge, true)]);
+        h.frame(vec![egui::Event::PointerMoved(edge + Vec2::new(0.0, 1.0))]);
+        h.idle(8);
+        assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx));
+        h.frame(vec![event::primary(edge + Vec2::new(0.0, 1.0), false)]);
+        h.idle(2);
+        assert_eq!((lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), h.doc().undo.len()), (keys.clone(), 0));
+        assert_eq!(h.doc().selection, [keys[discrete]].into());
     }
 
     /// #640: the right button pressed while the left one is held on a selected row ends the press: the rows stay selected. A

@@ -46,7 +46,9 @@ fn all(d: &Doc) -> Vec<String> {
     v.extend((0..2).map(|n| format!("hviz {n} {:?}", d.hviz[n].chan.map(|k| (name(d, k), d.hviz[n].value, d.hviz[n].shown)))));
     v.push(format!("roles {:?} {:?}", d.analysis.u_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone())), d.analysis.i_abc.map(|i| i.map(|i| d.osc.analog[i].id.clone()))));
     v.push(format!("panel {:?} y {}", d.panel_w, d.y_analog));
-    v.extend(d.settings_print().lines().map(|l| format!("set {l}")));
+    // (The section of a channel deleted from the record says how it was at any time before.)
+    let gone: Vec<String> = d.gone.iter().map(|g| format!(" name=\"{}\"", g.key())).collect();
+    v.extend(d.settings_print().lines().filter(|l| !gone.iter().any(|g| l.contains(g))).map(|l| format!("set {l}")));
     v
 }
 
@@ -112,7 +114,10 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     // Evaluated anew it is the same.
     let was: Vec<(String, u64)> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| (format!("{}={}", c.name, c.formula), h(&c.samples))).collect();
     let d = &mut *app.docs[di];
-    for c in d.comment_names() { if c == [None, None] { continue } if c[0].is_none() { return Err(format!("comment {c:?}")); } }
+    for (c, n) in d.comments.iter().zip(d.comment_names()) {
+        let on = match c.kind { CommentKind::Level { .. } => 1, CommentKind::Area { .. } => 2, _ => 0 };
+        if n[..on].contains(&None) { return Err(format!("comment {n:?}")); }
+    }
     let analog = (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).collect::<Vec<_>>();
     d.flag_channels();
     if (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).ne(analog) { return Err("STALE signals".into()); }
@@ -186,7 +191,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             10 if !d.axes.is_empty() => {
                 let a = &d.axes[r.n(d.axes.len())];
                 let (id, an) = (a.id, a.name.clone());
-                let c = [AxisCmd::Delete, AxisCmd::Hide, AxisCmd::Unit(TimeUnit::Sec)][r.n(3)].clone();
+                let c = [AxisCmd::Delete, AxisCmd::Hide, AxisCmd::Unit(TimeUnit::Sec)][r.n(3)];
                 let txt = format!("axis {an} {c:?}");
                 app.docs[di].selection.clear();
                 app.run_menu_cmd(di, MenuCmd::Axis(id, c));

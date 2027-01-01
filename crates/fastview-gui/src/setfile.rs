@@ -820,6 +820,8 @@ impl Doc {
         }
         self.rebind_hviz(hnames, true, &[]);
         self.comment_hot = None;
+        // A combined lane goes with a channel of it, whether the formulas can be evaluated after this or not.
+        self.prune_groups();
         Some(dropped)
     }
 
