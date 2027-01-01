@@ -69,8 +69,35 @@ fn groups(d: &Doc) -> Vec<Vec<String>> {
     v
 }
 
+thread_local! {
+    /// What the status line has said of this run's undos and redos: who was called otherwise, and how.
+    static TOLD: std::cell::RefCell<Vec<(String, String)>> = const { std::cell::RefCell::new(Vec::new()) };
+    /// A formula was left without its channel, and has the values from before: a name given later makes it one over a channel
+    /// again, with that one's values from the next evaluation on.
+    static UNREAD: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+fn note_unread(d: &Doc) {
+    let names = d.channel_names();
+    let unread = |f: &str| super::formula_refs(f).iter().any(|r| super::found(&names, r).is_none());
+    if d.computed.iter().any(|c| super::is_formula(c) && unread(&c.formula)) { UNREAD.set(true) }
+}
+
+/// A computed channel that gave way to one of the record keeps its new name.
+fn by_old_names(v: &[String]) -> Vec<String> {
+    let told = TOLD.with_borrow(|t| t.clone());
+    let values = |w: &str| UNREAD.get() && w.len() > 8 && w.bytes().all(|b| b.is_ascii_hexdigit());
+    v.iter()
+        .map(|l| {
+            let l = if told.is_empty() { l.clone() } else { told.iter().rev().fold(l.to_lowercase(), |l, (old, new)| l.replace(&new.to_lowercase(), &old.to_lowercase())) };
+            if UNREAD.get() && (l.starts_with("C ") || l.starts_with("c ")) { l.split(' ').filter(|w| !values(w)).collect::<Vec<_>>().join(" ") } else { l }
+        })
+        .collect()
+}
+
 /// Without the numbers a merge may give anew (#637): `soft`.
 fn diff(now: &[String], was: &[String], soft: bool) -> Vec<String> {
+    let (now, was) = (&by_old_names(now)[..], &by_old_names(was)[..]);
     let cut = |v: &[String]| -> Vec<String> {
         v.iter().filter(|l| !soft || !(l.starts_with("rows") || l.starts_with("drawn"))).map(|l| if l.starts_with("set") { l.split(' ').filter(|w| !w.starts_with("LaneOrder=") && !w.starts_with("Order=") && !w.starts_with("Before=")).collect::<Vec<_>>().join(" ") } else { l.clone() }).collect()
     };
@@ -82,7 +109,7 @@ fn diff(now: &[String], was: &[String], soft: bool) -> Vec<String> {
     if !lost.is_empty() { return lost; }
     if n == w { return Vec::new(); }
     let mut out: Vec<String> = n.iter().filter(|l| !w.contains(l)).map(|l| format!("NOW {l}")).chain(w.iter().filter(|l| !n.contains(l)).map(|l| format!("WAS {l}"))).collect();
-    if out.is_empty() { out.push("order of lines only".into()); }
+    if out.is_empty() && TOLD.with_borrow(|t| t.is_empty()) { out.push("order of lines only".into()); }
     out
 }
 
@@ -143,6 +170,10 @@ fn step(app: &mut App, back: bool) -> Result<(), String> {
     }
     let other: Vec<_> = names.iter().filter(|(key, n)| names_now.get(*key).is_some_and(|m| m != *n)).collect();
     let told = other.iter().filter(|(key, n)| app.status.contains(&format!("«{n}» → «{}»", names_now[*key]))).count();
+    TOLD.with_borrow_mut(|t| {
+        let all = app.status.split_once(": ").map_or("", |s| s.1).split("», «").map(|p| p.trim_matches(['«', '»']).split_once("» → «"));
+        t.extend(all.flatten().map(|(a, b)| (a.to_string(), b.to_string())));
+    });
     if other.len() - told > usize::from(rename) { return Err(format!("CALLED OTHERWISE, {k} back {back}: {other:?}, told «{}»", app.status)); }
     Ok(())
 }
@@ -200,7 +231,7 @@ fn sane(app: &mut App, di: usize) -> Result<(), String> {
     let analog = (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).collect::<Vec<_>>();
     d.flag_channels();
     if (0..d.osc.analog.len()).map(|i| h(&d.flagged.analog[i].samples)).ne(analog) { return Err("STALE signals".into()); }
-    if d.loose_defs.is_empty() {
+    if d.loose_defs.is_empty() && !UNREAD.get() {
         let p = d.primary_values();
         if d.run_batch(p).is_ok() {
             let now: Vec<(String, u64)> = d.computed.iter().filter(|c| super::is_formula(c)).map(|c| (format!("{}={}", c.name, c.formula), h(&c.samples))).collect();
@@ -236,6 +267,8 @@ fn d_has(d: &Doc, n: &str) -> bool {
 struct Opt { merges: bool, loads: bool, saves: bool, nonsteps: bool, ops: usize }
 
 fn run(seed: u64, o: &Opt) -> Result<(), String> {
+    TOLD.with_borrow_mut(Vec::clear);
+    UNREAD.set(false);
     let mut r = Rnd(777u64.wrapping_add(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15)));
     let (mut app, dir) = opened();
     let other = tempfile::tempdir().unwrap();
@@ -341,11 +374,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
                 if matches!(k, Computed(_)) && nn.to_lowercase() == "bus" { continue }
                 let x = match k {
                     Analog(i) if r.n(2) == 0 => { app.finish_rename(di, i, &nn, true); app.dlg.alert().is_some() }
-                    k => match crate::chandlg::rename_noted(&mut app.docs[di], k, &nn) {
-                        Ok(Some((a, b))) => { app.rename_channel(di, &a, &b); false }
-                        Ok(None) => false,
-                        Err(_) => true,
-                    },
+                    k => app.rename_channel(di, k, &nn).is_err(),
                 };
                 format!("rename {n} «{nn}» refused {x}")
             }
@@ -467,6 +496,7 @@ fn run(seed: u64, o: &Opt) -> Result<(), String> {
             _ => continue,
         };
         app.dlg.alerts.clear();
+        note_unread(&app.docs[di]);
         log.push(what.clone());
         app.track_settings();
         if let Err(e) = sane(&mut app, di) { fail!("after the command: {e}") }

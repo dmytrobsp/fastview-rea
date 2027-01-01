@@ -3858,9 +3858,9 @@ impl App {
         // The channels taken for the phases: in a list as long they have their places, in another one they are found by
         // what tells them apart.
         let record = d.record_idents(false);
+        let seqs: Vec<u64> = d.computed.iter().map(|c| c.seq).collect();
         let phases = [d.analysis.u_abc, d.analysis.i_abc].map(|p| p.map(|i| Some(record.get(i?)?.1.clone())));
-        let hviz_names = d.hviz_names();
-        let comment_names = d.comment_names();
+        let (mut hviz_names, mut comment_names) = (d.hviz_names(), d.comment_names());
         let keys_before = d.comment_keys();
         let (front, back_places) = (d.front, s.carried.take());
         let longer = crate::places::longer(&d.osc, &s.osc);
@@ -3870,6 +3870,20 @@ impl App {
         d.read_names_again();
         let mut moved = d.rejoin(live, &own, &other, sweep.is_some());
         moved.gave_way = room;
+        // What names a channel goes by the channel: a load may call it otherwise (its copies come and go, so that its place
+        // does not tell it).
+        let places = d.record_places(false);
+        let here = record.iter().filter_map(|(k, id)| Some((*k, *places.get(id)?)));
+        let here = here.chain(seqs.iter().enumerate().filter_map(|(j, seq)| Some((ChanKey::Computed(j), ChanKey::Computed(d.computed.iter().position(|c| c.seq == *seq)?)))));
+        let here: Vec<(ChanKey, String)> = here.map(|(was, now)| (was, d.key_name(now))).collect();
+        for (h, name) in d.hviz.iter().zip(&mut hviz_names) {
+            if let Some((_, now)) = here.iter().find(|x| Some(x.0) == h.chan) {
+                *name = Some(now.clone());
+            }
+        }
+        for (c, names) in d.comments.iter().zip(&mut comment_names) {
+            crate::setfile::follow_names(&c.kind, names, &here);
+        }
         if !same_channels {
             let places = d.record_places(false);
             let [u, i] = phases.map(|p| p.map(|id| if let ChanKey::Analog(i) = *places.get(&id?)? { Some(i) } else { None }));

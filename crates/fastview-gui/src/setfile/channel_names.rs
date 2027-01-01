@@ -12,7 +12,8 @@ use fvb_core::comtrade::{self, Encoding};
 use fvb_core::quick::unique_name;
 use fvb_core::recset::{CommentKindRec, CommentRec};
 
-/// The name is refused as the one a channel of the record has in the file, which is not shown: it has been renamed or deleted.
+/// The name is refused as the one a channel of the record has in the file, which is not shown: it has been renamed or deleted,
+/// or reads so in another code page.
 pub(crate) const MSG_NAME_IN_FILE: &str = "formula-msg-name-in-file";
 
 /// Whether formulas take `a` and `b` for one name.
@@ -33,8 +34,8 @@ struct Called {
     beside: Vec<Option<Chan>>,
 }
 
-/// A channel's rename as a step of the history. It holds the two names alone: what names the channel follows at the undo and
-/// the redo as at the rename itself, what was made since too.
+/// A channel's rename as a step of the history. What names the channel follows at the undo and the redo as at the rename
+/// itself, what was made since too.
 #[derive(Debug, Clone, PartialEq)]
 pub struct NameStep {
     chan: Chan,
@@ -44,8 +45,9 @@ pub struct NameStep {
     after: Called,
     /// The marks that were bound to a channel by the last name given, and were not before it.
     bound: Vec<MarkId>,
-    /// The formulas written anew for the names, with either of them: the way back gives the text as it was typed.
-    formulas: Vec<(String, String)>,
+    /// The formulas written anew for the names, and those that said the new name before, when nothing had it: by whose they are
+    /// ([`Doc::formula_texts`]), the text on either side. The way back gives the text as it was.
+    formulas: Vec<[String; 3]>,
     /// The picks on the pages of the quick analysis that said the new name before the rename: of a channel that is not there.
     picks: Vec<Spot>,
 }
@@ -84,9 +86,7 @@ impl NameStep {
             c.alias = !c.of_file;
         }
     }
-}
 
-impl NameStep {
     /// Whether the channel is a discrete one of the record, which no diagram names.
     pub(crate) fn of_discrete(&self) -> bool {
         matches!(self.chan, Chan::Record(ChanKey::Digital(_)))
@@ -110,22 +110,28 @@ impl Doc {
         }
     }
 
-    /// The names channel `k` of the record, or a pasted one, has in the file: as read, and its settings' key. A computed
-    /// channel has none. `anew`: as it reads in the code page of now, which a side of a step may not know.
-    fn file_names(&self, k: ChanKey, anew: bool) -> Vec<String> {
+    /// The names channel `k` of the record, or a pasted one, has in the file: as read, as it reads in the other code pages
+    /// «Кодування» has (#692), and its settings' key. A computed channel has none.
+    pub(crate) fn file_names(&self, k: ChanKey) -> Vec<String> {
         let key = match k {
             ChanKey::Analog(i) => Some(self.file_key(i)),
             ChanKey::Digital(i) => Some(self.file_key(self.osc.analog.len() + i)),
             _ => None,
         };
-        let seen = match self.raw_of(k) {
-            // (The bytes of a name that no page of theirs can say are no reading of it.)
-            Some(r) if !anew || r.alias && r.seen == self.key_name(k) => Some(r.seen.clone()),
-            Some(r) => Some(crate::recdlg::decode_name(&r.bytes, self.read_enc, self.codepage)),
-            None if matches!(k, ChanKey::Analog(_) | ChanKey::Digital(_)) => Some(self.original_name(k).unwrap_or_else(|| self.key_name(k))),
-            None => None,
+        let (seen, bytes) = match (self.raw_of(k), &key) {
+            (Some(r), _) => (r.seen.clone(), r.bytes.clone()),
+            (None, Some(key)) => (self.original_name(k).unwrap_or_else(|| self.key_name(k)), comtrade::encode_text(key, Encoding::Cp1251)),
+            (None, None) => return Vec::new(),
         };
-        seen.into_iter().chain(key).collect()
+        let mut out = vec![seen];
+        out.extend(self.readings(&bytes).into_iter().chain(key));
+        out.dedup();
+        out
+    }
+
+    /// The name with these bytes in each code page that the record can be shown in.
+    pub(super) fn readings(&self, bytes: &[u8]) -> Vec<String> {
+        [self.read_enc, Encoding::Cp1251, Encoding::Cp866].map(|cp| crate::recdlg::decode_name(bytes, self.read_enc, cp)).to_vec()
     }
 
     /// The names that channels of the record have in the file and are not shown by, those of the channels deleted from the
@@ -134,10 +140,9 @@ impl Doc {
         let pasted = (0..self.computed.len()).filter(|&j| self.computed[j].formula == PENDING).map(ChanKey::Computed);
         let there = self.record_channels().chain(pasted).flat_map(|k| {
             let shown = self.key_name(k);
-            self.file_names(k, false).into_iter().filter(move |n| *n != shown)
+            self.file_names(k).into_iter().filter(move |n| *n != shown)
         });
-        let read = |key: &String| crate::recdlg::decode_name(&comtrade::encode_text(key, Encoding::Cp1251), self.read_enc, self.codepage);
-        let gone = self.gone.iter().flat_map(|g| [g.key().clone(), read(g.key())]);
+        let gone = self.gone.iter().flat_map(|g| self.readings(&comtrade::encode_text(g.key(), Encoding::Cp1251)).into_iter().chain([g.key().clone()]));
         there.chain(gone).collect()
     }
 
@@ -177,7 +182,7 @@ impl Doc {
     /// formula editor's rows.
     fn all_names(&self) -> Vec<(String, Option<Chan>)> {
         let shown = self.channel_names().into_iter().map(|(n, k)| (n, Some(self.chan_of(k))));
-        let file = self.record_channels().flat_map(|k| self.file_names(k, false).into_iter().map(move |n| (n, Some(Chan::Record(k)))));
+        let file = self.record_channels().flat_map(|k| self.file_names(k).into_iter().map(move |n| (n, Some(Chan::Record(k)))));
         shown.chain(file).chain(self.loose_defs.iter().map(|l| (l.0.clone(), None))).collect()
     }
 
@@ -212,25 +217,6 @@ impl Doc {
         self.recolor();
     }
 
-    /// Whether a formula would read another channel than now with channel `k` called `name`, as another one has a name that
-    /// differs in the letter case alone: formulas ask for a name in small letters.
-    pub(crate) fn confused(&self, k: ChanKey, name: &str) -> bool {
-        let names = self.channel_names();
-        if !names.iter().any(|(n, c)| *c != k && *n != name && same_name(n, name)) {
-            return false;
-        }
-        let name = name.trim_end_matches(' ');
-        let then: Vec<(String, ChanKey)> = names.iter().map(|(n, c)| (if *c == k { name.to_string() } else { n.clone() }, *c)).collect();
-        let misread = |f: &String| {
-            super::formula_refs(f).iter().any(|r| {
-                let Some(c) = super::found(&names, r) else { return false };
-                let asked = if *c == k { name.to_lowercase() } else { r.clone() };
-                super::found(&then, &asked) != Some(c)
-            })
-        };
-        self.computed.iter().filter(|c| super::is_formula(c)).map(|c| &c.formula).chain(self.loose_defs.iter().map(|l| &l.1)).any(misread)
-    }
-
     /// The user gives channel `k` the name `name`: one step of the history, when that is another one than it has. The names
     /// as read have been taken ([`Doc::ensure_name_raw`]).
     pub(crate) fn name_step(&mut self, k: ChanKey, name: &str, alias: bool) {
@@ -242,10 +228,11 @@ impl Doc {
         // saved with that name; one naming the new name now resolves.
         let on: Vec<MarkId> = self.comments.iter().filter(|c| c.kind.is_on(k)).map(|c| c.id).collect();
         let recs = self.comments.iter().map(|c| self.comment_rec(c)).collect();
-        let (typed, picks) = (self.formula_texts(), self.picks_of(name));
+        let (left, unread, picks) = (self.formula_texts(), self.unread(name), self.picks_of(name));
         self.name_channel(k, name, alias);
         let bound = self.rebind_marks(k, recs, &on, name);
-        let formulas = typed.into_iter().zip(self.formula_texts()).filter(|(a, b)| a != b).collect();
+        let now = self.formula_texts();
+        let formulas = left.into_iter().zip(now).zip(unread).filter(|((a, b), unread)| *unread || a != b).map(|(((who, a), (_, b)), _)| [who, a, b]).collect();
         let file = self.record_idents(false).into_iter().find(|x| x.0 == k).map(|x| x.1);
         let step = NameStep { chan: self.chan_of(k), file, before, after: self.called_as(k), bound, formulas, picks };
         self.push_view_step(Some(crate::lanesize::ViewStep::Name(Box::new(step))));
@@ -256,8 +243,16 @@ impl Doc {
         self.computed.iter_mut().map(|c| &mut c.formula).chain(self.loose_defs.iter_mut().map(|l| &mut l.1))
     }
 
-    fn formula_texts(&self) -> Vec<String> {
-        self.computed.iter().map(|c| &c.formula).chain(self.loose_defs.iter().map(|l| &l.1)).cloned().collect()
+    /// Each with whose it is: the channel's number, the row's name.
+    fn formula_texts(&self) -> Vec<(String, String)> {
+        self.computed.iter().map(|c| (format!("{}", c.seq), c.formula.clone())).chain(self.loose_defs.iter().map(|l| (format!("row {}", l.0), l.1.clone()))).collect()
+    }
+
+    /// Which of them say `name` when no channel has it.
+    fn unread(&self, name: &str) -> Vec<bool> {
+        let names = self.channel_names();
+        let unread = |f: &String| super::formula_refs(f).iter().any(|r| same_name(r, name) && super::found(&names, r).is_none());
+        self.formula_texts().iter().map(|f| unread(&f.1)).collect()
     }
 
     /// The marks after channel `k` got another name, which they know as `name`; `recs`: with the names from before it. Those of
@@ -296,8 +291,7 @@ impl Doc {
         let name = if side.of_file {
             self.raw_of(k).map_or_else(|| side.name.clone(), |r| r.seen.clone())
         } else {
-            let beside = if self.confused(k, &side.name) { &[][..] } else { &side.beside };
-            let was: Vec<_> = beside.iter().map(|c| (side.name.clone(), *c)).collect();
+            let was: Vec<_> = side.beside.iter().map(|c| (side.name.clone(), *c)).collect();
             free_name(&side.name, &Some(s.chan), &self.all_names(), &was, &self.names_in_file()).unwrap_or_else(|| side.name.clone())
         };
         let (old, alias) = (self.key_name(k), side.alias);
@@ -314,18 +308,20 @@ impl Doc {
             room = self.make_room(std::slice::from_ref(&name), &since, &[]);
         }
         let recs = self.comments.iter().map(|c| self.comment_rec(c)).collect();
-        let left = self.formula_texts();
+        let (left, unread) = (self.formula_texts(), self.unread(&name));
         self.name_channel(k, &name, alias);
         if back {
             self.pick_again(&s.picks, &name, &old);
         }
         if name == side.name {
-            let typed = |f: &String| s.formulas.iter().find(|(a, b)| f == if back { b } else { a }).map(|(a, b)| if back { a } else { b });
+            let (of, to) = if back { (2, 1) } else { (1, 2) };
             let mut new = Vec::new();
-            for (now, was) in self.formulas_mut().zip(left) {
-                match typed(&was) {
-                    Some(t) => now.clone_from(t),
-                    None if *now != was => new.push(if back { (now.clone(), was) } else { (was, now.clone()) }),
+            for ((now, (who, was)), unread) in self.formulas_mut().zip(left).zip(unread) {
+                // (A row may have become a channel since.)
+                let typed = s.formulas.iter().find(|f| f[0] == who && f[of] == was).or_else(|| s.formulas.iter().find(|f| f[of] == was));
+                match typed {
+                    Some(t) => now.clone_from(&t[to]),
+                    None if unread || *now != was => new.push(if back { [who, now.clone(), was] } else { [who, was, now.clone()] }),
                     None => {}
                 }
             }
@@ -358,6 +354,7 @@ impl Doc {
             }
             let now = self.computed[j].def_name().to_string();
             self.def_order.iter_mut().filter(|n| **n == def).for_each(|n| n.clone_from(&now));
+            self.members_called(&name, &to);
             if to != name {
                 out.push((name, to));
             }
@@ -387,23 +384,29 @@ impl Doc {
         out
     }
 
+    /// The combined lanes know the computed channel `old` as `new`.
+    pub(super) fn members_called(&mut self, old: &str, new: &str) {
+        let [old, new] = [old, new].map(|n| comtrade::encode_text(n, Encoding::Cp1251));
+        self.group_names.values_mut().flatten().filter(|m| **m == old).for_each(|m| m.clone_from(&new));
+    }
+
     fn free_beside(&self, name: &str, coming: &[String], also: &[String]) -> String {
         let taken = self.all_names().into_iter().map(|n| n.0).chain(self.names_in_file()).chain(coming.iter().chain(also).cloned());
         unique_name(name, &taken.collect::<Vec<_>>())
     }
 
     /// The names the channels have in the file, and with `shown` the ones they are shown by, each with its channel.
-    fn told_names(&self, by_place: bool, shown: bool, anew: bool) -> Vec<(Ident, String)> {
+    fn told_names(&self, by_place: bool, shown: bool) -> Vec<(Ident, String)> {
         let pasted = self.computed.iter().enumerate().filter(|(_, c)| c.formula == PENDING).map(|(j, c)| (ChanKey::Computed(j), Ident::Computed(c.seq)));
         let all = self.record_idents(by_place).into_iter().chain(pasted);
-        all.flat_map(|(k, id)| self.file_names(k, anew).into_iter().chain(shown.then(|| self.key_name(k))).map(move |n| (id.clone(), n))).collect()
+        all.flat_map(|(k, id)| self.file_names(k).into_iter().chain(shown.then(|| self.key_name(k))).map(move |n| (id.clone(), n))).collect()
     }
 
     /// The side `s` of a step is about to go in: the computed channels made since that are called as its record's channels
     /// are in the file, or after a settings load (`load`) on the screen, give way ([`Doc::make_room`]).
     pub(crate) fn make_room_for(&mut self, s: &mut DocSnapshot, by_place: bool, load: bool) -> Vec<(String, String)> {
-        let (coming, mut also) = s.as_doc(self.read_enc, self.codepage, |d| (d.told_names(by_place, load, true), d.all_names().into_iter().map(|n| n.0).collect::<Vec<_>>()));
-        let now = self.told_names(by_place, load, false);
+        let (coming, mut also) = s.as_doc(self.read_enc, self.codepage, |d| (d.told_names(by_place, load), d.all_names().into_iter().map(|n| n.0).collect::<Vec<_>>()));
+        let now = self.told_names(by_place, load);
         let coming: Vec<String> = coming.into_iter().filter(|(id, n)| !now.iter().any(|(i, o)| i == id && same_name(o, n))).map(|c| c.1).collect();
         if coming.is_empty() {
             return Vec::new();

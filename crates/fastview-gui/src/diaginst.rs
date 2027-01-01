@@ -564,12 +564,6 @@ impl App {
         }
     }
 
-    /// The user renamed channel `old` of the record at `ai` to `new` (in its lane or in «Канали»): what named it on
-    /// the diagrams follows ([`App::rename_channels`]).
-    pub fn rename_channel(&mut self, ai: usize, old: &str, new: &str) {
-        self.rename_channels(ai, &[(old.to_string(), new.to_string())]);
-    }
-
     /// The channels of the record at `ai` renamed by `map` (old, new), all at once: what named them on the diagrams
     /// follows, as after a code page switch — the record's own circle / differential pairs (№1's) and, through
     /// [`App::rename_on_diagrams`], the angle references and every copy's choice (#156: all diagrams equal).
@@ -1668,7 +1662,7 @@ mod tests {
             app.opts_mut(p).vec_angle_ref = Some(a.clone());
         }
         app.docs[0].osc.analog[0].id = "Qz".into();
-        app.rename_channel(0, &a, "Qz");
+        app.rename_channels(0, &[(a.clone(), "Qz".into())]);
         for p in [PaneId::VECTOR, v] {
             assert_eq!(app.opts(p).vec_angle_ref.as_deref(), Some(a.as_str()), "{p:?}: record 2 still has {a}");
         }
@@ -1678,7 +1672,7 @@ mod tests {
         app.active = Some(0);
         app.opts_mut(PaneId::VECTOR).vec_angle_ref = Some("Qz".into());
         app.docs[0].osc.analog[0].id = "Qx".into();
-        app.rename_channel(0, "Qz", "Qx");
+        app.rename_channels(0, &[("Qz".into(), "Qx".into())]);
         assert_eq!(app.opts(PaneId::VECTOR).vec_angle_ref.as_deref(), Some("Qx"));
     }
 

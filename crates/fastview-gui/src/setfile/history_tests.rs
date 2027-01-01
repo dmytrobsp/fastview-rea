@@ -790,9 +790,7 @@ pub(super) fn fresh(app: &mut App, what: &str) {
 
 fn rename(app: &mut App, n: &str, to: &str) {
     let k = at(&app.docs[0], n);
-    if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, to).unwrap() {
-        app.rename_channel(0, &old, &new);
-    }
+    app.rename_channel(0, k, to).unwrap();
 }
 
 /// The value at sample 37 of the computed channel `n`, and of a channel of the record.

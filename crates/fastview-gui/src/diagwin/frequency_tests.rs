@@ -422,7 +422,7 @@ fn a_click_chooses_a_chart() {
     assert_eq!(chosen(&mut r), "IC Л-1");
     let old = r.app.docs[0].osc.analog[2].id.clone();
     r.app.docs[0].osc.analog[2].id = "IC".into();
-    r.app.rename_channel(0, &old, "IC");
+    r.app.rename_channels(0, &[(old.clone(), "IC".into())]);
     assert_eq!(chosen(&mut r), "IC");
     r.app.docs[0].chans[2].on_freq = false;
     assert_eq!(chosen(&mut r), "IB Л-1");
@@ -472,7 +472,7 @@ fn the_chosen_one_of_two_with_a_name_stays_itself() {
         assert_eq!(chosen(&mut r), Some(this), "and shown again");
         for (i, new) in [(other, "V"), (this, "W"), (other, "W")] {
             let old = std::mem::replace(&mut r.app.docs[0].osc.analog[i].id, new.into());
-            r.app.rename_channel(0, &old, new);
+            r.app.rename_channels(0, &[(old.clone(), new.to_string())]);
             assert_eq!(chosen(&mut r), Some(this), "{i} renamed {new}");
         }
     }

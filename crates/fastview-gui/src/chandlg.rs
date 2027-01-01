@@ -456,10 +456,11 @@ pub fn can_rename(doc: &Doc, key: ChanKey) -> Result<(), &'static str> {
 }
 
 /// The text a rename refuses ([`MSG_NAME_TAKEN`]): another channel's name as shown or as
-/// in its file (both checked per channel, in the dialog and on the lane), compared case-sensitively, but for the channels of
-/// formulas ([`Doc::confused`]).
+/// in its file, in whichever code page (#692; both checked per channel, in the dialog and on the lane), in any letter case:
+/// formulas do not tell capital letters from small ones and would read the wrong one of two channels.
 pub fn name_taken(doc: &Doc, key: ChanKey, name: &str) -> bool {
-    rows(doc).into_iter().any(|k| k != key && (row_name(doc, k) == name || doc.original_name(k).is_some_and(|f| f == name))) || doc.confused(key, name)
+    let of_file = |k: ChanKey| doc.original_name(k).into_iter().chain(doc.file_names(k)).any(|f| crate::setfile::same_name(&f, name));
+    rows(doc).into_iter().any(|k| k != key && (crate::setfile::same_name(&row_name(doc, k), name) || of_file(k)))
 }
 
 /// The name shown after a rename to `name`: it becomes the channel's alias,
@@ -473,20 +474,25 @@ pub fn shown_after_rename(doc: &Doc, key: ChanKey, name: &str) -> String {
     }
 }
 
-/// [`rename`], with the channel's name before and after when a copy's choice keys it by name (an analog or formula
-/// channel, [`crate::diaginst::ChanChoice`]) and it changed.
-pub fn rename_noted(doc: &mut Doc, key: ChanKey, name: &str) -> Result<Option<(String, String)>, &'static str> {
-    let old = row_name(doc, key);
-    rename(doc, key, name)?;
-    let new = row_name(doc, key);
-    Ok((!matches!(key, ChanKey::Digital(_)) && old != new).then_some((old, new)))
+impl App {
+    /// Channel `key` of document `ai` is given the name `name` by hand, in «Канали» or in its lane: one step of the undo history
+    /// (#655). What names it follows, in the document ([`rename`]) and on the diagrams, which know no discrete channels. A
+    /// refusal is the key of its message.
+    pub fn rename_channel(&mut self, ai: usize, key: ChanKey, name: &str) -> Result<(), &'static str> {
+        let doc = &mut self.docs[ai];
+        let old = row_name(doc, key);
+        rename(doc, key, name)?;
+        let new = row_name(doc, key);
+        if !matches!(key, ChanKey::Digital(_)) && old != new {
+            self.rename_channels(ai, &[(old, new)]);
+        }
+        Ok(())
+    }
 }
 
-/// Commit an in-place rename: unchanged text does nothing; a
-/// name another channel already has is refused with [`MSG_NAME_TAKEN`] ([`name_taken`]). The one place where a channel of a document gets a
-/// name by hand, in «Канали» and in its lane: what names it in the document follows here (the formulas, the pages of the
-/// quick analysis, an automatic colour), what names it on the diagrams by [`App::rename_channel`]. One step of the undo
-/// history (#655).
+/// The document's part of [`App::rename_channel`]: unchanged text does nothing; a
+/// name another channel already has is refused with [`MSG_NAME_TAKEN`] ([`name_taken`]). The formulas, the pages of the quick
+/// analysis, the pasted channel and an automatic colour follow.
 pub fn rename(doc: &mut Doc, key: ChanKey, name: &str) -> Result<(), &'static str> {
     can_rename(doc, key)?;
     if name == row_name(doc, key) {
@@ -1106,8 +1112,19 @@ impl App {
         }
         let mut open = true;
         let mut alert: Option<&'static str> = None;
-        // The renames committed in this pass, (old, new): what names the channel on the diagrams follows them.
-        let mut renamed: Vec<(String, String)> = Vec::new();
+        // A press outside the rename's edit commits it (its kill
+        // focus): a click on another name commits, then starts that
+        // one (IA → «X», then IB's edit).
+        if let (Some(er), Some(p)) = (st.rename_rect, ctx.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten())) {
+            if !er.contains(p) {
+                if let Some((k, name)) = st.rename.take() {
+                    alert = self.rename_channel(ai, k, &name).err();
+                }
+                st.rename_rect = None;
+            }
+        }
+        // The rename committed by a key in this pass.
+        let mut renamed: Option<(ChanKey, String)> = None;
         // A colour cell clicked: what the colour dialog changes and the colour it starts from.
         let mut pick_colour: Option<(crate::app::ColorTarget, Color32)> = None;
         // A row clicked with the right button: where, and the channels its menu is for.
@@ -1121,20 +1138,6 @@ impl App {
             .open(&mut open)
             .show(ctx, |ui| {
                 let doc = &mut self.docs[ai];
-                // A press outside the rename's edit commits it (its kill
-                // focus): a click on another name commits, then starts that
-                // one (IA → «X», then IB's edit).
-                if let (Some(er), Some(p)) = (st.rename_rect, ui.input(|i| i.pointer.any_pressed().then(|| crate::lanes::press_pos(i)).flatten())) {
-                    if !er.contains(p) {
-                        if let Some((k, name)) = st.rename.take() {
-                            match rename_noted(doc, k, &name) {
-                                Ok(r) => renamed.extend(r),
-                                Err(m) => alert = Some(m),
-                            }
-                        }
-                        st.rename_rect = None;
-                    }
-                }
                 // Under a strip that holds the «Форматування» toggle at its right edge (#469), the list: 463 DLU
                 // high (752 px at 100 %), a 24 px header, 17 px rows ruled in `sunken` across the whole list down to
                 // its bottom, the name column 172 px, the five image columns, then — while the toggle is pressed —
@@ -1302,16 +1305,7 @@ impl App {
                                         let name = text.clone();
                                         // A committed rename refreshes the views, refused or not (#258).
                                         doc.drop_bar_position();
-                                        match rename_noted(doc, k, &name) {
-                                            Ok(r) => {
-                                                renamed.extend(r);
-                                                st.rename = None;
-                                            }
-                                            Err(m) => {
-                                                alert = Some(m);
-                                                st.refused = true;
-                                            }
-                                        }
+                                        renamed = Some((k, name));
                                     }
                                     continue;
                                 }
@@ -1374,8 +1368,16 @@ impl App {
                 });
                 });
             });
-        for (old, new) in renamed {
-            self.rename_channel(ai, &old, &new);
+        if let Some((k, name)) = renamed {
+            match self.rename_channel(ai, k, &name) {
+                Ok(()) => st.rename = None,
+                Err(m) => {
+                    alert = Some(m);
+                    st.refused = true;
+                }
+            }
+            // (The list has been drawn with the name from before.)
+            ctx.request_repaint();
         }
         // The colour dialog for that one channel's curve or name; its OK is one undo step (as the menu's), none when
         // the colour stays.

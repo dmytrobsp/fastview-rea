@@ -254,8 +254,8 @@ fn chain(seed: u64, steps: usize) {
                 let name = [format!("Нова {count}"), format!("Ia {count}"), format!("ї{count}"), format!("Ub{count}а"), format!("√{count}")][random(5)].clone();
                 if kind == 0 && random(2) == 0 {
                     app.finish_rename(0, i, &name, true);
-                } else if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, &name).unwrap() {
-                    app.rename_channel(0, &old, &new);
+                } else {
+                    app.rename_channel(0, k, &name).unwrap();
                 }
                 undo.push(Step::Name(c.id, c.alias.clone()));
                 redo.clear();
@@ -263,10 +263,7 @@ fn chain(seed: u64, steps: usize) {
                 log.push(format!("rename {what} to {name}"));
             }
             3 => {
-                let r = crate::chandlg::rename_noted(&mut app.docs[0], k, "").unwrap();
-                if let Some((old, new)) = r {
-                    app.rename_channel(0, &old, &new);
-                }
+                app.rename_channel(0, k, "").unwrap();
                 if what != shown(&c.bytes, m.page) {
                     undo.push(Step::Name(c.id, c.alias.clone()));
                     redo.clear();

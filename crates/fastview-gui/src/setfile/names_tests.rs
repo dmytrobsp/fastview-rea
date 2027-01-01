@@ -12,9 +12,7 @@ use std::path::Path;
 
 /// Channel `k` gets the name `name` as «Канали» and the lane give it.
 fn rename(app: &mut App, k: ChanKey, name: &str) {
-    if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, name).unwrap() {
-        app.rename_channel(0, &old, &new);
-    }
+    app.rename_channel(0, k, name).unwrap();
 }
 
 /// The channels picked on the quick analysis's first page (Ia) and on the differential one (arm 1, Ia), by the settings.

@@ -212,11 +212,7 @@ fn a_hiding_undone_after_a_save_is_to_be_saved() {
 fn rename(app: &mut App, n: &str, to: &str, lane: bool) {
     match at(&app.docs[0], n) {
         Analog(i) if lane => app.finish_rename(0, i, to, true),
-        k => {
-            if let Some((old, new)) = crate::chandlg::rename_noted(&mut app.docs[0], k, to).unwrap() {
-                app.rename_channel(0, &old, &new);
-            }
-        }
+        k => app.rename_channel(0, k, to).unwrap(),
     }
     assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
 }
@@ -331,31 +327,113 @@ fn an_alias_given_away_since() {
     }
 }
 
-/// Names that differ in the letter case alone, which formulas do not tell: one that would make a formula read the other channel
-/// is refused, and not given by an undo.
+/// A rename refuses another channel's name in any letter case, which formulas do not tell, and in any code page (#692); so do
+/// the computed channels.
 #[test]
-fn names_alike_but_for_the_letter_case() {
+fn a_rename_refuses_names_alike() {
     let (mut app, _dir) = opened();
-    rename(&mut app, "Ub", "ua", false);
-    rename(&mut app, "ua", "Rail", false);
-    app.undo();
-    assert_eq!(app.docs[0].osc.analog[1].id, "ua");
-    app.redo();
-    make(&mut app, "X", "Ua*2");
-    app.undo();
-    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), computed(&app)), ("ua_2", vec!["X=Ua*2".to_string()]));
-    fresh(&mut app, "undone");
-    assert_eq!(crate::chandlg::rename(&mut app.docs[0], Analog(1), "ua"), Err(crate::chandlg::MSG_NAME_TAKEN));
-    assert_eq!(crate::chandlg::rename(&mut app.docs[0], Analog(1), "ub"), Ok(()), "the other case of its own name");
-    // A formula over the one in small letters finds it: both stay as they are.
+    assert_eq!(app.rename_channel(0, Analog(1), "ua"), Err(crate::chandlg::MSG_NAME_TAKEN));
+    assert_eq!(app.rename_channel(0, Analog(1), "ub"), Ok(()), "the other case of its own name");
+    let (mut app, _dir) = cyrillic();
+    let mut read = Vec::new();
+    for page in [Encoding::Cp866, Encoding::Cp1251] {
+        app.apply_codepage(0, page);
+        read.push(names(&app.docs[0])[1].clone());
+    }
+    assert_ne!(read[0], read[1]);
+    for page in [Encoding::Cp866, Encoding::Cp1251] {
+        app.apply_codepage(0, page);
+        for name in &read {
+            assert_eq!(app.rename_channel(0, Analog(0), name), Err(crate::chandlg::MSG_NAME_TAKEN), "{name} in {page:?}");
+            assert_ne!(app.append_computed(&[(name.clone(), "F*2".into())]).unwrap()[0], *name, "{page:?}");
+        }
+    }
+}
+
+/// A formula that says the new name before the rename, when nothing has it, says it after the undo too; and one of two written
+/// in different ways is each written so again.
+#[test]
+fn formulas_are_as_they_were_typed() {
     let (mut app, _dir) = opened();
-    rename(&mut app, "Ub", "ua", false);
-    make(&mut app, "X", "ua*2");
+    app.docs[0].loose_defs = vec![("A".into(), "Ub*3".into()), ("B".into(), "\"Ub\"*3".into()), ("C".into(), "Bus*3".into())];
+    let was = app.docs[0].loose_defs.clone();
+    rename(&mut app, "Ub", "Bus", false);
+    let renamed = app.docs[0].loose_defs.clone();
+    for _ in 0..2 {
+        app.undo();
+        assert_eq!(app.docs[0].loose_defs, was);
+        app.redo();
+        assert_eq!(app.docs[0].loose_defs, renamed);
+    }
+}
+
+/// The picks of the quick analysis that said the name before the rename are another channel's, a deleted one's.
+#[test]
+fn a_pick_of_a_deleted_channel_stays_its_own() {
+    let (mut app, _dir) = opened();
+    rename(&mut app, "Ub", "Bus", false);
+    app.docs[0].set.tree.section_mut(PAGE_KEYS[0]).child_mut("IA").set_str("channelName", "Bus");
+    delete(&mut app, &["Bus"], true);
+    rename(&mut app, "Ua", "Bus", false);
     app.undo();
-    assert_eq!(computed(&app)[0].replace('"', ""), "X=Ub*2");
-    app.redo();
-    assert_eq!((app.docs[0].osc.analog[1].id.as_str(), computed(&app)), ("ua", vec!["X=ua*2".to_string()]));
-    fresh(&mut app, "redone");
+    app.undo();
+    let pick = app.docs[0].set.tree.section(PAGE_KEYS[0]).unwrap().child("IA").unwrap().get_str("channelName", "");
+    assert_eq!((pick.as_str(), names(&app.docs[0])[1].as_str()), ("Bus", "Bus"));
+}
+
+/// A mark and a visor on a channel that a settings load calls otherwise, in a document with a copy, which the load takes away:
+/// the undo and the redo leave both on the channel.
+#[test]
+fn a_mark_stays_over_a_load_that_takes_a_copy() {
+    for mark in ["Uc", "D1"] {
+        let (mut app, dir) = opened();
+        let set = dir.path().join("other.set");
+        rename(&mut app, mark, "Bus", false);
+        let mut t = app.docs[0].set.tree.clone();
+        app.docs[0].store_settings(&mut t, false);
+        std::fs::write(&set, t.to_file_bytes()).unwrap();
+        app.undo();
+        app.docs[0].redo.clear();
+        app.duplicate_channels(0, &[Analog(0), Digital(0)]);
+        let on = at(&app.docs[0], mark);
+        app.docs[0].comments = vec![Comment::new(CommentKind::Area { chan_from: on, chan_to: Analog(0), from: 1, to: 9 })];
+        if mark == "Uc" {
+            app.docs[0].hviz[0] = crate::app::HVizir { shown: true, chan: Some(on), value: 3.0 };
+        }
+        app.load_settings_from(0, &set);
+        for (back, name) in [(None, "Bus"), (Some(true), mark), (Some(false), "Bus"), (Some(true), mark)] {
+            match back {
+                Some(true) => app.undo(),
+                Some(false) => app.redo(),
+                None => {}
+            }
+            let d = &app.docs[0];
+            assert!(d.comments.len() == 1 && d.comments[0].kind.is_on(at(d, name)), "{mark}, {back:?}: {:?}", d.comments);
+            assert!(mark != "Uc" || d.hviz[0].chan == Some(at(d, name)), "{back:?}");
+        }
+    }
+}
+
+/// A channel that comes back into its combined lane under another name keeps the lane together when the one that has its name
+/// goes.
+#[test]
+fn a_combined_lane_knows_a_channel_by_its_new_name() {
+    let (mut app, _dir) = opened();
+    make(&mut app, "L", "Ub*3");
+    select(&mut app, &["Ua", "L"]);
+    app.run_menu_cmd(0, MenuCmd::Combine);
+    delete(&mut app, &["L"], true);
+    make(&mut app, "L", "Uc*2");
+    app.undo();
+    assert!(app.docs[0].group_of(Analog(0)).is_some());
+    app.formula_page_open();
+    app.formula_page.rows.retain(|r| r.0 != "L");
+    app.formula_page.dirty = true;
+    app.fp_update();
+    app.fp_apply();
+    let d = &app.docs[0];
+    assert_eq!(names(d)[5], "L_2");
+    assert!(d.group_of(Analog(0)).is_some() && d.group_of(Analog(0)) == d.group_of(Computed(0)));
 }
 
 /// «Кодування» between a rename and its undo: the file's name comes back as it reads now, a name typed as it was typed.

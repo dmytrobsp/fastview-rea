@@ -1732,7 +1732,7 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Неправильне ім'я каналу.
 formula-msg-name-taken = Таке ім'я каналу вже існує.
-formula-msg-name-in-file = Таке ім'я має у файлі осцилограми перейменований або видалений канал.
+formula-msg-name-in-file = Таке ім'я має у файлі осцилограми інший її канал: перейменований, видалений або в іншому кодуванні.
 formula-no-params = Параметри відсутні
 formula-not-counted = Не враховувати
 formula-not-used = Не викор.

@@ -1737,7 +1737,7 @@ ffield-unk = Uнк:
 # The formula dialog: messages and the entries of a channel list that are not channels.
 formula-msg-bad-name = Invalid channel name.
 formula-msg-name-taken = A channel with this name already exists.
-formula-msg-name-in-file = A renamed or deleted channel has this name in the record's file.
+formula-msg-name-in-file = Another channel of the record has this name in the file: renamed, deleted, or in another code page.
 formula-no-params = There are no parameters
 formula-not-counted = Not counted
 formula-not-used = Not used

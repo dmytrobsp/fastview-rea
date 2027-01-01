@@ -3044,12 +3044,8 @@ impl App {
         // (MB_OK); an empty one shows the file's name again;
         // the document is marked modified
         // either way.
-        match crate::chandlg::rename_noted(&mut self.docs[ai], crate::app::ChanKey::Analog(i), text) {
-            // Every diagram keeps it under its new name: №1's pairs, the angle references, the copies' choices
-            // (#156: all diagrams equal).
-            Ok(Some((old, new))) => self.rename_channel(ai, &old, &new),
-            Ok(None) => {}
-            Err(why) => self.dlg.push_alert(tr(why)),
+        if let Err(why) = self.rename_channel(ai, ChanKey::Analog(i), text) {
+            self.dlg.push_alert(tr(why));
         }
         self.docs[ai].set.modified = true;
         // The rename ends in the refresh-all.
@@ -6482,8 +6478,12 @@ mod menu_tests {
         assert_eq!(h.doc().osc.analog[0].id, own, "refused");
         assert!(h.doc().set.modified, "modified even when refused");
         h.app.dlg.alerts.clear();
+        // In another letter case too: formulas would not tell the two apart.
         commit(&mut h, &other.to_lowercase());
-        assert!(h.app.dlg.alert().is_none(), "the comparison is case-sensitive");
+        assert!(h.app.dlg.alert().is_some() && h.doc().osc.analog[0].id == own);
+        h.app.dlg.alerts.clear();
+        commit(&mut h, &own.to_lowercase());
+        assert_eq!((h.app.dlg.alert(), h.doc().osc.analog[0].id.clone()), (None, own.to_lowercase()), "its own name");
         commit(&mut h, " Ia 2 ");
         assert_eq!(h.doc().osc.analog[0].id, " Ia 2 ", "no trim");
         // A press elsewhere in the view commits too; idle

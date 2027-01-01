@@ -840,8 +840,7 @@ fn a_rename_after_a_deletion_and_both_undone() {
     let deleted = all_of(&app);
     for (old, new) in [("Uc", "Third"), ("Ia", "Current")] {
         let k = at(&app.docs[0], old);
-        crate::chandlg::rename_noted(&mut app.docs[0], k, new).unwrap();
-        app.rename_channel(0, old, new);
+        app.rename_channel(0, k, new).unwrap();
     }
     let renamed = all_of(&app);
     for _ in 0..2 {

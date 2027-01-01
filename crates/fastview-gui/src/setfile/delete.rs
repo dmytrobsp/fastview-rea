@@ -732,7 +732,10 @@ impl Doc {
             }
         }
         // The names the channels have in the file are theirs, whatever has been called so since.
-        let of = |raw: &Option<RawName>, key: Option<&String>, id: &String| [raw.as_ref().map_or(id, |r| &r.seen).clone()].into_iter().chain(key.cloned()).collect::<Vec<_>>();
+        let of = |raw: &Option<RawName>, key: Option<&String>, id: &String| {
+            let read = raw.as_ref().map_or_else(|| vec![id.clone()], |r| [vec![r.seen.clone()], self.readings(&r.bytes)].concat());
+            read.into_iter().chain(key.cloned()).collect::<Vec<_>>()
+        };
         let of_record = r.analog.iter().map(|t| of(&t.raw, t.key.as_ref(), &t.chan.id)).chain(r.digital.iter().map(|t| of(&t.raw, t.key.as_ref(), &t.chan.id)));
         let pasted = r.computed.iter().filter(|c| c.1.formula == PENDING).map(|(_, c)| of(&c.name_raw, None, &c.name));
         let coming: Vec<String> = of_record.chain(pasted).flatten().collect();
@@ -803,6 +806,10 @@ impl Doc {
             if keys.len() == members.len() && keys.iter().all(|&k| self.group_of(k).is_none()) {
                 self.make_group(&keys);
                 self.group_names.insert(self.next_group - 1, names);
+                // (One of them may be called otherwise now.)
+                for (old, new) in named.iter().flatten() {
+                    self.members_called(old, new);
+                }
             }
         }
         for (n, level) in r.levels.into_iter().enumerate() {
