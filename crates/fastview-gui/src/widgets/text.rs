@@ -87,6 +87,28 @@ pub fn cut_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (St
     (cutting(lo), true)
 }
 
+/// A value in the room `width`: a number, with what follows it after a space (its unit), as it is, else with fewer
+/// digits, else «…» for all of it, empty when not even «…» fits. It is never cut in the middle, which would lose an
+/// exponent or the end of the number (#695). A text without a digit is cut as any ([`cut_in`]). Whether it is not as
+/// given (the whole value is then the tooltip's).
+pub(crate) fn number_in(ctx: &egui::Context, text: &str, font: &FontId, width: f32) -> (String, bool) {
+    if !text.contains(|c: char| c.is_ascii_digit()) {
+        return cut_in(ctx, text, font, width);
+    }
+    let fits = |t: &str| font_w(ctx, t, font) <= width + EPS;
+    if fits(text) {
+        return (text.to_owned(), false);
+    }
+    let (number, unit) = text.split_once(' ').unwrap_or((text, ""));
+    if let Some(v) = number.trim().parse::<f64>().ok().filter(|v| v.is_finite()) {
+        let shorter = (1..=6).rev().map(|digits| format!("{} {unit}", fvb_core::views::fmt_gp(v, digits)).trim_end().to_owned());
+        if let Some(t) = { shorter }.find(|t| fits(t)) {
+            return (t, true);
+        }
+    }
+    (if fits("…") { "…".to_owned() } else { String::new() }, true)
+}
+
 /// A piece of a label ([`label`]).
 #[derive(Clone, Copy, Debug)]
 pub(crate) enum Piece<'a> {

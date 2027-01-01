@@ -22,7 +22,7 @@ use crate::chansel::ChanFlag;
 use crate::i18n::tr;
 use crate::lanes::{lane_stats, stat_rows, Row};
 use crate::theme;
-use crate::widgets::text::{cut_in, font_w, EPS};
+use crate::widgets::text::{cut_in, font_w, number_in, EPS};
 use eframe::egui::{self, Align2, Color32, FontFamily, FontId, Pos2, Rect, Stroke, Vec2};
 
 /// The narrowest panel at 100 %.
@@ -194,7 +194,7 @@ pub struct StatFit {
     pub size: f32,
     /// Whether the label was cut (by its slot or by the panel).
     pub label_cut: bool,
-    /// The characters the number may take (it is cut with "…" to their measured width).
+    /// The characters the number may take (with fewer digits, or «…», where it does not fit).
     pub room: usize,
 }
 
@@ -281,9 +281,10 @@ impl Cols {
         self.unit_left - mono_w(ctx, &shown, m.font.size) - self.cells(NAME_VALUE_GAP) - m.pad_x
     }
 
-    /// A number cut with "…" to the measured width of `room` characters; whether it was cut.
+    /// A number in the measured width of `room` characters, never cut in the middle ([`number_in`]); whether it is not
+    /// as given.
     pub fn cut_number(&self, ctx: &egui::Context, num: &str, room: usize) -> (String, bool) {
-        cut_to(ctx, num, metrics().font.size, self.cells(room))
+        number_in(ctx, num, &FontId::new(metrics().font.size, FontFamily::Monospace), self.cells(room))
     }
 }
 
@@ -571,9 +572,14 @@ pub fn marker_on(doc: &Doc, members: &[ChanKey], t: Marker) -> bool {
 /// The display limits of a lane as its header shows them, when it is drawn in some: `[lower, upper] unit`, in the unit
 /// and the values its first channel that has them shows now.
 pub fn limits_text(doc: &Doc, r: &Row) -> Option<String> {
+    limits_to(doc, r, 6)
+}
+
+/// [`limits_text`] with `digits` significant digits.
+fn limits_to(doc: &Doc, r: &Row, digits: usize) -> Option<String> {
     let first = r.members.iter().find(|&&k| doc.shown_window(k).is_some())?;
     let (lo, hi) = crate::lanes::row_range(doc, r);
-    Some(fvb_core::views::range_text(lo, hi, doc.shown_unit_of(*first), &tr))
+    Some(fvb_core::views::range_text_to(lo, hi, doc.shown_unit_of(*first), &tr, digits))
 }
 
 /// The state chips of a lane as laid out in a panel `panel_w` wide, each with its left edge from the panel's, and where
@@ -590,12 +596,22 @@ fn chip_places(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f3
     (out, right)
 }
 
-/// A lane's limits fitted to the room left of the chips and markers: in smaller letters, then cut with "…"; and that
-/// room's right end.
+/// A lane's limits fitted to the room left of the chips and markers: in smaller letters, then with fewer digits, else
+/// «…» for all of them, never cut (#695); and that room's right end.
 fn limits_fit(ctx: &egui::Context, m: &Metrics, doc: &Doc, r: &Row, panel_w: f32) -> Option<(crate::i18n::fit::Fitted, f32)> {
-    let text = limits_text(doc, r)?;
     let right = chip_places(ctx, m, doc, r, panel_w).1;
-    Some((crate::i18n::fit::fit(ctx, &text, crate::i18n::fit::Face::Mono, m.font.size, (right - m.pad_x).max(0.0)), right))
+    let fit = |text: &str| crate::i18n::fit::fit(ctx, text, crate::i18n::fit::Face::Mono, m.font.size, (right - m.pad_x).max(0.0));
+    let whole = fit(&limits_text(doc, r)?);
+    if !whole.cut {
+        return Some((whole, right));
+    }
+    let mut fitted = (1..=5).rev().filter_map(|digits| limits_to(doc, r, digits)).map(|t| fit(&t)).find(|f| !f.cut).unwrap_or_else(|| fit("…"));
+    // (Nothing to draw where not even «…» fits.)
+    if fitted.cut {
+        fitted.text.clear();
+    }
+    fitted.cut = true;
+    Some((fitted, right))
 }
 
 /// The whole text of a lane's limits when the header had to cut it, for the tooltip of a pointer over them (from the
@@ -682,7 +698,7 @@ impl Paint<'_> {
             text_underlined(p, Pos2::new(self.x0 + m.pad_x, cy), Align2::LEFT_CENTER, t, font, col, underline)
         };
         if let Some((n, u)) = value {
-            // A narrow panel cuts the number (the full value is in the tooltip).
+            // A narrow panel gives the number fewer digits or «…» (the full value is in the tooltip).
             let n = cols.cut_number(p.ctx(), &n, room).0;
             p.text(Pos2::new(unit_left, cy), Align2::RIGHT_CENTER, n, m.font.clone(), theme::TEXT);
             p.text(Pos2::new(unit_left + cols.cells(1) * 0.5, cy), Align2::LEFT_CENTER, u, m.font.clone(), theme::TEXT);
@@ -868,7 +884,7 @@ mod tests {
                 assert!(c.value_room == 1 || c.name_w(&ctx, &m, Some(&"0".repeat(c.value_room))) >= c.cells(NAME_LEAST) - 0.01, "panel {panel}: {c:?}");
             }
             let five = Cols::for_units(&ctx, panel_width(doc), doc, lane_unit_chars(doc, &rows[1], 0));
-            assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123…".to_owned(), true));
+            assert_eq!(five.cut_number(&ctx, "-123.4567", 5), ("-123".to_owned(), true));
             assert_eq!(five.cut_number(&ctx, "-1.2", 5), ("-1.2".to_owned(), false));
             // The tooltip of the value column carries the full text; the name column has none (its own tip).
             let tip_at = |x: f32, y: f32| cut_value_tip(doc, &rows[1], &ctx, (x, y), narrow, 0, lane_unit_chars(doc, &rows[1], 0));
@@ -1038,7 +1054,10 @@ mod tests {
                     assert_eq!(tip, None, "nothing is cut in a panel of {w}");
                     if *size == metrics().font.size { full += 1 } else { smaller += 1 }
                 } else {
-                    assert!(t.ends_with('…') && *size >= metrics().font.size * 0.85 - 0.01);
+                    // (#695: fewer digits, or «…» for all of it.)
+                    let numbers = t.strip_prefix('[').and_then(|t| t.split_once(']')).map(|(n, _)| n.split(", ").map(|n| n.parse::<f64>().ok()).collect::<Vec<_>>());
+                    assert!(t == "…" || numbers.is_some_and(|n| n.len() == 2 && n.iter().all(Option::is_some)), "{t}");
+                    assert!(*size >= metrics().font.size * 0.85 - 0.01);
                     assert_eq!(tip.as_deref(), Some(whole.as_str()));
                     assert_eq!(cut_limits_tip(d, &r, &ctx, (chip.center().x, y), w, h), None, "right of the text");
                     assert_eq!(cut_limits_tip(d, &r, &ctx, (metrics().pad_x + 1.0, metrics().top + 1.0), w, h), None, "above it");
@@ -1244,6 +1263,38 @@ lane-stat-max = Max:
         assert!(cut_seen, "the narrow panels cut the long label");
         // Even the widest panel cuts it by the registered slot: the tooltip then has the full text.
         assert!(stat_fit(&ctx, &Cols::new(&ctx, 700.0, 8), Stat::Rms).label_cut, "the slot cuts a label longer than the registered width");
+    }
+
+    /// #695: a number is never cut. In every width it is whole, or given with fewer digits, or «…» takes all of it; so no
+    /// exponent is lost and no digit of the whole part.
+    #[test]
+    fn a_number_is_never_cut() {
+        crate::dpi::set(96);
+        let ctx = fonts_ctx();
+        let cols = Cols::new(&ctx, 600.0, 14);
+        for number in ["7.82291e-015", "-123.4567", "-1.23457e+015", "57735", "0.00123457", "-1.#INF"] {
+            let (mut whole, mut fewer, mut none) = (0, 0, 0);
+            for room in 1..=14 {
+                let (shown, cut) = cols.cut_number(&ctx, number, room);
+                assert!(mono_w(&ctx, &shown, metrics().font.size) <= cols.cells(room) + EPS, "{number} in {room}: {shown}");
+                if shown == number {
+                    assert!(!cut);
+                    whole += 1;
+                    continue;
+                }
+                assert!(cut, "{number} in {room}: {shown}");
+                if shown == "…" || shown.is_empty() {
+                    none += 1;
+                } else {
+                    let (full, less): (f64, f64) = (number.parse().expect("a number with fewer digits"), shown.parse().unwrap_or_else(|_| panic!("{number} in {room}: {shown}")));
+                    assert!((less / full - 1.0).abs() < 0.5, "{number} in {room}: {shown}");
+                    fewer += 1;
+                }
+            }
+            assert!(whole > 0 && none > 0, "{number}: {whole} whole, {fewer} with fewer digits, {none} none");
+        }
+        assert_eq!(cols.cut_number(&ctx, "7.82291e-015", 7), ("8e-015".to_owned(), true));
+        assert_eq!(cols.cut_number(&ctx, "-123.4567", 5), ("-123".to_owned(), true));
     }
 
     /// A name is cut with "…" to its measured width (never past it), not at all when it fits, and is empty when not

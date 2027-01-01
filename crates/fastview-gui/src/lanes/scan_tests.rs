@@ -209,7 +209,13 @@ fn check_ranges(d: &Doc, what: &str) {
     }
     for j in 0..d.computed.len() {
         let (.., mx, mn, _, _, _) = lane_stats(d, &Lane::Computed(j), 1);
-        assert_eq!(bits((mn, mx)), bits(before::stats_minmax(d, j)), "{what}: Min / Max of channel {j}");
+        // (The header shows 0 for what is only rounding beside the channel's samples, #695: never anything else.)
+        let (lo, hi) = before::stats_minmax(d, j);
+        let series = d.computed[j].shown_series().iter().chain(d.computed[j].own_series());
+        let peak = series.filter(|v| v.is_finite()).fold(0.0f64, |m, v| m.max(v.abs()));
+        for (got, want) in [(mn, lo), (mx, hi)] {
+            assert!(got.to_bits() == want.to_bits() || (got == 0.0 && want.abs() < 1e-9 * peak), "{what}: Min / Max of channel {j}: {got} for {want}");
+        }
         // A second reading is the first one's.
         assert_eq!(d.computed.shown_range(j), crate::app::SeriesRange::of(d.computed[j].shown_series(), d.computed[j].shown_gaps()), "{what}: channel {j}");
         assert_eq!(d.computed.own_range(j), crate::app::SeriesRange::of(d.computed[j].own_series(), d.computed[j].own_shown_gaps()), "{what}: channel {j}, own");

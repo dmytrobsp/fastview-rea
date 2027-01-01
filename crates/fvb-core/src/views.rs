@@ -90,6 +90,21 @@ pub fn window_magnitude(samples: &[f64], i: usize, w: usize) -> f64 {
     samples[i + 1 - w..=i].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
 }
 
+/// The scale of a channel near sample `i`: the largest finite |sample| of the `w` samples that end there, of the first `w`
+/// while `i` is nearer the start.
+pub fn peak_near(samples: &[f64], i: usize, w: usize) -> f64 {
+    let end = i.saturating_add(1).max(w).min(samples.len());
+    samples[end.saturating_sub(w)..end].iter().filter(|v| v.is_finite()).fold(0.0, |m, v| m.max(v.abs()))
+}
+
+/// `v` as it is shown: 0 when it is only what the rounding of a computation over samples as large as `scale` leaves
+/// (below [`NOISE_FRACTION`] of it, never an absolute limit). For what is read on the screen only: files and formulas
+/// have the value as computed.
+pub fn quiet(v: f64, scale: f64) -> f64 {
+    // (A zero keeps its sign.)
+    if v != 0.0 && v.abs() < NOISE_FRACTION * scale { 0.0 } else { v }
+}
+
 /// The percentage a frequency diagram gives for a bin. Of the fundamental it is `100·v / norm`
 /// except for the fundamental's own bar, which always reads 100: `(v·100)/v`
 /// lands one bit under 100 for some `v`, and a «%2.1f below 100» branch would then print
@@ -263,10 +278,15 @@ fn prefix_power(key: &str) -> (f64, bool) {
 /// A range as a channel's header shows it: `[-0.12, 75] кВ`, one SI prefix for both ends; without a unit the brackets
 /// alone.
 pub fn range_text(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr) -> String {
+    range_text_to(lo, hi, unit, tr, 6)
+}
+
+/// [`range_text`] with `digits` significant digits, for a room too narrow for six.
+pub fn range_text_to(lo: f64, hi: f64, unit: impl Into<crate::units::Shown>, tr: crate::Tr, digits: usize) -> String {
     let unit = unit.into();
     let prefix = if si_unit(&unit.canon) { si_prefix(lo, hi) } else { "" };
     let text = if unit.canon.to_lowercase() == "none" { String::new() } else { format!("{}{}", prefix_text(prefix, tr), unit.text(tr)) };
-    format!("[{}, {}] {text}", fmt_g(to_prefix(lo, prefix)), fmt_g(to_prefix(hi, prefix))).trim_end().to_owned()
+    format!("[{}, {}] {text}", fmt_gp(to_prefix(lo, prefix), digits), fmt_gp(to_prefix(hi, prefix), digits)).trim_end().to_owned()
 }
 
 /// The text of the prefix key [`si`] returns.

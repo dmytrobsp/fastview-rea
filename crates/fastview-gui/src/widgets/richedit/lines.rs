@@ -3,7 +3,7 @@
 use super::edit::Caret;
 use super::model::{joins, Fmt};
 use crate::dpi::{font, s};
-use crate::widgets::text::cut_in;
+use crate::widgets::text::number_in;
 use eframe::egui::{self, pos2, vec2, Color32, FontFamily, FontId, Galley, Pos2, Rect, Vec2};
 use std::ops::Range;
 use std::sync::Arc;
@@ -179,7 +179,7 @@ impl Lines {
                 Item::Field(value, _) => {
                     let beside = 2.0 * (s(FIELD_PAD) + s(FIELD_GAP));
                     let room = (width - beside).max(0.0);
-                    let cut = cut_in(ctx, value, &face(ctx, fmt, true).0, room).0;
+                    let cut = number_in(ctx, value, &face(ctx, fmt, true).0, room).0;
                     let (galley, base) = row_of(ctx, cut, fmt, true);
                     i += 1;
                     x = px(start + galley.size().x + beside);

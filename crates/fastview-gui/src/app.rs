@@ -1512,6 +1512,44 @@ impl Doc {
         self.osc.period_of(self.osc.analog.get(i).map_or(0.0, |c| c.own_rate)).max(2)
     }
 
+    /// The size of channel `k`'s samples in `periods` periods that end at sample `at` (its own sample, for a pasted lane):
+    /// what a value worked out from them is rounding against ([`fvb_core::views::quiet`]). A DC taken off counts, as its
+    /// rounding stays.
+    pub fn noise_scale(&self, k: ChanKey, at: usize, periods: usize) -> f64 {
+        use fvb_core::views::peak_near;
+        match k {
+            ChanKey::Analog(i) if i < self.flagged.analog.len() => {
+                let c = &self.chans[i];
+                let dc = if !c.remove_dc {
+                    0.0
+                } else if c.adc_counts {
+                    self.dc_mean[i].1
+                } else {
+                    self.dc_mean[i].0 * self.shown_k(i)
+                };
+                peak_near(self.shown_samples(i), at, self.period_of(i) * periods) + dc.abs()
+            }
+            ChanKey::Computed(j) => {
+                let Some(c) = self.computed.get(j) else { return 0.0 };
+                match self.pending_of(j) {
+                    Some(p) => {
+                        let n = if p.pasted.rate == 0.0 { self.osc.samples_per_cycle() } else { self.osc.period_of(p.pasted.rate) };
+                        let w = n.max(2) * periods;
+                        // (Before the DC was taken off: only then is it more than what is shown.)
+                        let copied = p.pasted.channel.as_ref().ok().filter(|_| c.remove_dc).map_or(0.0, |a| peak_near(&a.samples, at, w) * if c.adc_counts { 1.0 } else { p.display_k() });
+                        peak_near(&c.pending_own, at, w).max(copied)
+                    }
+                    None => {
+                        let w = self.computed_period(j) * periods;
+                        let before_dc = if c.remove_dc { peak_near(&c.raw, at, w) } else { 0.0 };
+                        peak_near(&c.samples, at, w).max(before_dc)
+                    }
+                }
+            }
+            _ => 0.0,
+        }
+    }
+
     /// The samples that analog-kind channel `k` lacks or, a computed one, has no value at; none of another.
     pub fn gaps_of(&self, k: ChanKey) -> &Gaps {
         match k {
