@@ -763,6 +763,16 @@ pub fn same_file(a: &std::path::Path, b: &std::path::Path) -> bool {
     full(a) == full(b)
 }
 
+/// A scale worked out for a pane too narrow to show a record ([`Doc::open_fit`]).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct OpenFit {
+    /// The scale given: another one is the user's.
+    pub scale: f64,
+    /// The plot's width it was worked out for, and when the plot took that width.
+    pub plot: f32,
+    pub since: f64,
+}
+
 /// A record being parsed on a worker thread.
 pub struct Loading {
     pub path: std::path::PathBuf,
@@ -1074,6 +1084,9 @@ pub struct Doc {
     /// sample); `None` until the view first lays out (initial = stored
     /// `View/XScale`, else twice the fit scale at 25 px a sample).
     pub xscale: Option<f64>,
+    /// The scale above is the one the record opened with in a pane too narrow for it, and still follows the pane
+    /// ([`crate::lanes`], #620); `None` once it is settled.
+    pub open_fit: Option<OpenFit>,
     /// The channel panel's width as the mouse set it, at 100 % (`View/PanelWidth` of this document's settings, read
     /// with them; [`Doc::set_panel_w`] writes it back); `None`: the content's width. Each tab group draws and drags its
     /// own document's width (#456).
@@ -1266,6 +1279,7 @@ impl Doc {
             first: 0,
             hscroll_pos: None,
             xscale: None,
+            open_fit: None,
             panel_w: None,
             y_analog: crate::oscgeom::Y_ANALOG_DEFAULT,
             time_unit: TimeUnit::Milli,
@@ -2103,7 +2117,7 @@ impl DocSnapshot {
             // Not copied, but settled by `App::restore_with` after the fields are put back: the horizontal visors and
             // the comments find their channels again, the selection's anchor goes, the places are kept inside the record and,
             // with the hidden visors' ones, at their moment when its times change, as the view's scale keeps its stretch.
-            xscale: _,
+            xscale: _, open_fit: _,
             hviz: _, comments: _, comment_hot: _, sel_anchor: _, main_cursor: _, aux_cursor: _, v3_cursor: _, first: _,
             // Built again there from the fields put back (the min / max cache is keyed by `series_gen`).
             analysis: _, rms: _, shown: _, flagged: _, series_gen: _, minmax_cache: _, dc_mean: _,

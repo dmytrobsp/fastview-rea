@@ -1884,6 +1884,10 @@ pub const MSG_COMBINE_UNITS: &str = "msg-combine-units";
 /// The refusal (error icon) of «Combine channels» with channels of different rates (the key of its text).
 pub const MSG_COMBINE_RATES: &str = "msg-combine-rates";
 
+/// How long the plot keeps one usable width before the scale of a record opened in a narrow pane stays ([`App::open_scale`]),
+/// in seconds.
+const OPEN_FIT_SETTLES: f64 = 0.5;
+
 /// A command chosen in one of the context menus.
 pub(crate) enum MenuCmd {
     Flag(ChanFlag),
@@ -1948,20 +1952,7 @@ impl App {
         ui.advance_cursor_after_rect(full);
         let resp = ui.interact(full, egui::Id::new(("fv_lanes_view", self.docs[ai].serial)), Sense::click_and_drag());
         self.geo.view_width = full.width();
-        {
-            let pref = self.xscale_pref;
-            if self.docs[ai].xscale.is_none() {
-                // Measured as a default-sized MDI child (see
-                // `view_width_at_creation`), not at its final size.
-                let area = self.geo.mdi_area;
-                let d = &self.docs[ai];
-                let band = band_h(d);
-                let lanes_h: f32 = lane_layout(d).iter().map(|r| r.h).sum::<f32>();
-                let w = if area.width() > 0.0 { g::view_width_at_creation(area.width(), area.height(), lanes_h, band, g::WinMetrics::at(crate::dpi::dpi())) } else { full.width() };
-                let n = d.osc.sample_count();
-                self.docs[ai].xscale = Some(g::initial_scale(pref, w, n));
-            }
-        }
+        self.open_scale(ui, ai, full);
         let mut actions: Vec<Act> = Vec::new();
         let menu_busy = self.lane_menu.is_some() || self.lane_menu_eat;
         let serial = self.docs[ai].serial;
@@ -2046,6 +2037,44 @@ impl App {
         if self.lane_menu_eat && !ui.input(|i| i.pointer.any_down()) {
             self.lane_menu_eat = false;
         }
+    }
+
+    /// The horizontal scale of document `ai` in the view `full` when it has none yet; and while the plot has been too
+    /// narrow for the record since then, and the user has neither zoomed nor scrolled, the scale worked out again as
+    /// the plot widens, until it has settled at a usable width (#620).
+    fn open_scale(&mut self, ui: &egui::Ui, ai: usize, full: Rect) {
+        let d = &self.docs[ai];
+        // A zoom changes the scale and a scroll the first sample: from then on the view is the user's.
+        let following = d.open_fit.filter(|o| d.xscale == Some(o.scale) && d.first == 0);
+        if d.xscale.is_some() && following.is_none() {
+            if d.open_fit.is_some() {
+                self.docs[ai].open_fit = None;
+            }
+            return;
+        }
+        let plot = full.width() - crate::laneheader::panel_width_set(d, full.width(), d.panel_w);
+        let usable = plot >= crate::dpi::s(g::USABLE_PLOT);
+        let now = ui.input(|i| i.time);
+        if let Some(o) = following.filter(|o| o.plot == plot) {
+            // A divider still held, or the window's edge (the system's own move loop: no button is seen here), goes on.
+            if usable && now - o.since >= OPEN_FIT_SETTLES && !ui.input(|i| i.pointer.any_down()) {
+                self.docs[ai].open_fit = None;
+            }
+            return;
+        }
+        // Measured as a default-sized MDI child (see `view_width_at_creation`), not at its final size.
+        let area = self.geo.mdi_area;
+        let w = if area.width() > 0.0 {
+            let lanes_h: f32 = lane_layout(d).iter().map(|r| r.h).sum::<f32>();
+            g::view_width_at_creation(area.width(), area.height(), lanes_h, band_h(d), g::WinMetrics::at(crate::dpi::dpi()))
+        } else {
+            full.width()
+        };
+        let pref = self.xscale_pref;
+        let scale = g::initial_scale(pref, g::opening_width(w, plot), d.osc.sample_count());
+        let d: &mut Doc = &mut self.docs[ai];
+        d.xscale = Some(scale);
+        d.open_fit = (pref.is_none() && (following.is_some() || !usable)).then_some(crate::app::OpenFit { scale, plot, since: now });
     }
 
     /// Applies the frame's acts in the order they were pushed, then keeps the offsets in their range and runs the
