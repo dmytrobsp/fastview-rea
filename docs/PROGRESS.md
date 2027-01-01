@@ -36,7 +36,7 @@ Last rewritten: 2027-01-01 (0.11.0 released).
 
 ## In flight
 
-Nothing. 0.12 is agreed with the maintainer (2026-12-31) and starts with their word.
+**0.12.0** ([ledger](milestones/0.12.0.md)): the bugs and inaccuracies first, then the functions; a test build in between.
 
 ## Next topics
 

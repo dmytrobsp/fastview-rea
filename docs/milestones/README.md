@@ -47,3 +47,4 @@ stays in the controller's scratch folder, uncommitted.
 - **At the end**: the final review's outcome, the checks, the milestone pull request, a short retro.
 
 Nothing private: no user data, no machine or account names, no emails. Public wording, as in commits and issues.
+- [0.12.0](0.12.0.md) — the bugs left after 0.11.0, then marks, snapping visors, harmonics, sections of channels, a round time scale, a small ribbon (open).
