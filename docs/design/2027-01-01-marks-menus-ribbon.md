@@ -79,7 +79,7 @@ Drawings: [the channel's menu](2027-01-01-marks-menus-ribbon/channel-menu.svg), 
 - What does not apply is not shown. A discrete channel: name and colours, −1, rename, duplicate, copy, paste, marks, hide, delete.
 - **Delete** on the oscillogram deletes the selected mark, else the selected channels, with today's question about dependants.
 - **Rename**: a double click on any channel's name, and the menu's item; computed channels too, here and in «Канали»: formulas follow, as with the others.
-- The limits' two items and «Лінія рівня» leave; «Прямокутне збільшення» goes to the plot itself: how it is reached there is Open 1.
+- The limits' two items and «Лінія рівня» leave; «Прямокутне збільшення» goes altogether (the maintainer, 2027-01-01): a new zoom takes its place, section 8.
 - **Lim.** (button 23) opens «Границі відображення» for the selected channels; off without one.
 - **Every submenu of every context menu** is a continuation of its menu: one outline, the submenu's top at its row or the menu's top, a thin line between, no overlap, on the left where the right has no room. If the joined outline cannot be made clean at some edge: flush, with a straight common border.
 
@@ -122,6 +122,10 @@ Drawings: [ribbon and tabs](2027-01-01-marks-menus-ribbon/ribbon-and-tabs.png), 
 - **Ctrl+Tab / Ctrl+Shift+Tab**: the next / previous record.
 - **The scale list**: as narrow as its button, the chosen value outlined; the last row is a field for a value of one's own, 50–300 %, Enter; outside the limits a red border and a tip, nothing changes. In the folded ribbon the four zoom buttons stand above it and do not close it. Line widths stay whole pixels.
 
+## 8. The zoom (#358)
+
+The maintainer, 2027-01-01: «прямокутне збільшення прибирай я розкажу як хочу зробити зум». The rectangle zoom of the lanes goes with the new menu; what comes instead is theirs to describe. The diagrams' zoom by a right drag is not meant **(C)**.
+
 ## Constraints
 
 - Behaviour not named here stays. Everything through `lang/uk.ftl` and `lang/en.ftl`. Right at 100–200 % display scale and 50–300 % of the channel area, on Linux and macOS too.
@@ -134,4 +138,4 @@ UNIT: each rule above, with the `.set` round trips and undo; a model test for ma
 
 ## Open
 
-1. **The plot's menu.** The right button on a curve places В2 today, so a context menu there needs another way in. Proposal: the rectangle zoom stands in the group «100%» of both ribbons and in a menu that opens by the right button **with Ctrl** on the plot. To be asked.
+1. **The zoom** (section 8): waits for the maintainer's description.
