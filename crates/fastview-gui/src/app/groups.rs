@@ -141,6 +141,9 @@ pub struct ViewDrags {
     /// the button is held past the drag delay): where the pointer was, when,
     /// and the channels.
     pub stats_drag_arm: Option<(egui::Pos2, f64, Vec<ChanKey>)>,
+    /// A plain press on one of several selected rows, the button still down: the document (`Doc::serial`), the row, which
+    /// is selected alone when the button goes up without a drag (#640), and the egui frame in which the document's view was last drawn.
+    pub pressed_row: Option<(u64, ChanKey, u64)>,
     /// The document (`Doc::serial`) whose view started the pointer drag under way (a visor, a comment, a pasted
     /// lane in time, the zoom rectangle, the channel drag's arming): with several tab groups every group's view is
     /// drawn each frame, and only that document's view follows the drag. `None`: any view (as set by tests).
@@ -178,7 +181,8 @@ impl ViewDrags {
             panel_resize,
             merge_drag,
             stats_drag_arm,
-            // What goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            // A press, which the drag's arming follows; what goes with a drag, the scrolling of a channel drag under way (egui's own drag), the in-place edits.
+            pressed_row: _,
             drag_doc: _,
             drag_scroll: _,
             last_grip: _,

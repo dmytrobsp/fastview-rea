@@ -1721,6 +1721,8 @@ enum Act {
     Hot(Option<usize>),
     Rename(usize),
     Select(ChanKey, SelClick),
+    /// A plain press on one of several selected rows; `None`: it is over.
+    PressRow(Option<ChanKey>),
     /// A click on a lane's -DC / -1 / RMS toggle: the lane's channels.
     LaneMarker(Vec<ChanKey>, crate::laneheader::Marker),
     ClearSelection,
@@ -1878,6 +1880,11 @@ fn drag_inset() -> f32 {
 }
 const DRAG_SCROLL_S: f64 = 0.05;
 
+/// Whether the row of `k` is one of several selected ones.
+fn several_selected(doc: &Doc, rows: &[Row], k: ChanKey) -> bool {
+    rows.iter().any(|r| r.key == k && r.selected(doc)) && rows.iter().filter(|r| r.selected(doc)).count() > 1
+}
+
 /// The refusal of «Combine channels» with channels of different units (the key of its text; show it through `tr`).
 pub const MSG_COMBINE_UNITS: &str = "msg-combine-units";
 
@@ -2001,6 +2008,10 @@ impl App {
         let (mut arm, mut drag_doc) = (self.drags.stats_drag_arm.take(), self.drags.drag_doc);
         self.stats_drag_input(ui, &inp, grip_pressed, &mut arm, &mut drag_doc);
         (self.drags.stats_drag_arm, self.drags.drag_doc) = (arm, drag_doc);
+        self.pressed_row_input(ui.ctx(), &inp, &mut actions);
+        if let Some(r) = self.drags.pressed_row.as_mut().filter(|r| r.0 == doc.serial) {
+            r.2 = ui.ctx().cumulative_pass_nr();
+        }
         let code = inp.drag_scroll_input(ui.ctx(), &mut self.drags.drag_scroll, &mut actions);
         if let Some(icon) = self.drop_input(ui.ctx(), &inp, code, &mut actions) {
             self.drag_cursor = Some(icon);
@@ -2193,6 +2204,11 @@ impl App {
                 select_click(&mut sel, &mut anchor, row_keys, k, how);
                 d.selection = sel;
                 d.sel_anchor = anchor;
+            }
+            Act::PressRow(k) => {
+                self.drags.pressed_row = k.map(|k| (d.serial, k, ui.ctx().cumulative_pass_nr()));
+                // The release is looked for in the next frames.
+                ui.ctx().request_repaint();
             }
             Act::LaneMarker(members, t) => self.lane_marker(&members, t),
             Act::MoveLanes(keys, slot) => {
@@ -2396,6 +2412,8 @@ impl App {
                         let toggle = (pressed_l && !pressed_r).then(|| inp.marker_hit(pos)).flatten();
                         match (row, toggle) {
                             (Some(_), Some((members, t))) => actions.push(Act::LaneMarker(members, t)),
+                            // One of several selected rows may be the start of a drag of them all.
+                            (Some(k), None) if how == SelClick::Plain && inp.primary_down && several_selected(doc, rows, k) => actions.push(Act::PressRow(Some(k))),
                             (Some(k), None) => actions.push(Act::Select(k, how)),
                             (None, _) if !(ctrl || pressed_r) => actions.push(Act::ClearSelection),
                             (None, _) => {}
@@ -2632,6 +2650,26 @@ impl App {
                     *arm = Some((p, t, sel));
                     *drag_doc = Some(serial);
                 }
+            }
+        }
+    }
+
+    /// The end of a plain press on one of several selected rows ([`crate::app::groups::ViewDrags::pressed_row`]): a drag begun from it, or another
+    /// button, leaves them selected; else that row is selected alone once the button is up.
+    fn pressed_row_input(&self, ctx: &egui::Context, inp: &LaneInput, actions: &mut Vec<Act>) {
+        let Some((serial, k, seen)) = self.drags.pressed_row else { return };
+        let doc = inp.lv.fr.doc;
+        if serial != doc.serial && !self.doc_gone(serial) {
+            return;
+        }
+        // (A view that was away meanwhile, behind another tab, has not seen the release.)
+        let away = ctx.cumulative_pass_nr() > seen + 1;
+        if away || serial != doc.serial || egui::DragAndDrop::has_any_payload(ctx) || ctx.input(|i| i.pointer.secondary_down()) {
+            actions.push(Act::PressRow(None));
+        } else if !inp.primary_down {
+            actions.push(Act::PressRow(None));
+            if inp.lv.fr.rows.iter().any(|r| r.key == k) {
+                actions.push(Act::Select(k, SelClick::Plain));
             }
         }
     }
@@ -10224,6 +10262,125 @@ ASCII
         h.held = egui::Modifiers::SHIFT;
         h.button(Pos2::new(900.0, y), egui::PointerButton::Primary);
         assert!(h.doc().hviz.iter().all(|v| !v.shown && v.chan.is_none()));
+    }
+
+    /// Rows `picked` selected by clicks with Ctrl, which is then let go.
+    fn pick_rows(h: &mut Harness, picked: &[usize]) -> std::collections::BTreeSet<ChanKey> {
+        h.app.active_doc_mut().unwrap().selection.clear();
+        for &li in picked {
+            let at = h.row(li);
+            h.arrive_and_click(at, egui::PointerButton::Primary, egui::Modifiers::COMMAND);
+            h.idle(8);
+        }
+        let keys = picked.iter().map(|&li| lane_layout(h.doc())[li].key).collect();
+        assert_eq!(h.doc().selection, keys);
+        keys
+    }
+
+    /// #640: a plain press on one of several selected rows keeps them all until the button goes up: a drag moves them together,
+    /// rows of every kind, and leaves them selected; without a drag the row is selected alone at the release.
+    #[test]
+    fn a_plain_press_on_a_selected_row_drags_them_all() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        h.app.active_doc_mut().unwrap().add_axis("t", TimeUnit::Milli, crate::timeaxis::AxisZero::Start, false);
+        h.idle(2);
+        let rows = lane_layout(h.doc());
+        let discrete = rows.iter().position(|r| is_discrete(h.doc(), r)).unwrap();
+        let axis = rows.iter().position(|r| matches!(r.key, ChanKey::Axis(_))).unwrap();
+        for (picked, pressed) in [(vec![0, 2], 2), (vec![0, 2], 0), (vec![1, discrete], discrete), (vec![1, axis], 1)] {
+            let keys = pick_rows(&mut h, &picked);
+            let own: Vec<ChanKey> = lane_layout(h.doc()).iter().map(|r| r.key).collect();
+            let (a, steps) = (h.row(pressed), h.doc().undo.len());
+            // The top border of the fourth lane.
+            let to = Pos2::new(a.x, border_y(&h, 2) + 1.0);
+            h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
+            h.frame(vec![]);
+            assert_eq!(h.doc().selection, keys, "{picked:?}: the press keeps them");
+            for k in 1..=8 {
+                h.frame(vec![egui::Event::PointerMoved(a + (to - a) * (k as f32 / 8.0))]);
+            }
+            h.frame(vec![event::primary(to, false)]);
+            h.idle(8);
+            let mut want: Vec<ChanKey> = own.iter().copied().filter(|k| !keys.contains(k)).collect();
+            let at = own[..3].iter().filter(|k| !keys.contains(k)).count();
+            want.splice(at..at, own.iter().copied().filter(|k| keys.contains(k)));
+            assert_eq!(lane_layout(h.doc()).iter().map(|r| r.key).collect::<Vec<_>>(), want, "{picked:?} by {pressed}");
+            assert_eq!((&h.doc().selection, h.doc().undo.len()), (&keys, steps + 1), "{picked:?}: still selected, one step");
+            h.app.undo();
+            h.idle(2);
+            // A press and a release in their places: that row alone.
+            h.frame(vec![egui::Event::PointerMoved(a), event::primary(a, true)]);
+            h.idle(4);
+            assert_eq!(h.doc().selection, keys, "{picked:?}: held");
+            h.frame(vec![event::primary(a, false)]);
+            h.idle(8);
+            assert_eq!((&h.doc().selection, h.doc().sel_anchor), (&[own[pressed]].into(), Some(own[pressed])), "{picked:?}: a click");
+            assert_eq!(h.doc().undo.len(), steps);
+        }
+    }
+
+    /// #640: what stays as it was: the keys at the press, the right button, a press on a row that is not selected or is the
+    /// only one, a double click on a name; a drag given up by Esc leaves the rows selected.
+    #[test]
+    fn the_other_presses_on_selected_rows_act_at_once() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let key = |h: &Harness, li: usize| lane_layout(h.doc())[li].key;
+        let (k0, k1, k2, k3) = (key(&h, 0), key(&h, 1), key(&h, 2), key(&h, 3));
+        let left = egui::PointerButton::Primary;
+        let none = egui::Modifiers::NONE;
+        for (li, button, keys, want) in [
+            (2, left, egui::Modifiers::COMMAND, vec![k0, k3]),
+            (3, left, egui::Modifiers::SHIFT, vec![k3]),
+            (2, egui::PointerButton::Secondary, none, vec![k0, k2, k3]),
+            (1, left, none, vec![k1]),
+        ] {
+            pick_rows(&mut h, &[0, 2, 3]);
+            let at = h.row(li);
+            h.frame(vec![egui::Event::PointerMoved(at)]);
+            h.frame_mod(vec![event::button_mod(at, button, true, keys)], keys);
+            h.frame_mod(vec![], keys);
+            assert_eq!(h.doc().selection, want.iter().copied().collect(), "row {li}, {button:?}, {keys:?}: at the press");
+            h.frame_mod(vec![event::button_mod(at, button, false, keys)], keys);
+            h.idle(8);
+            assert_eq!(h.doc().selection, want.into_iter().collect(), "row {li}, {button:?}, {keys:?}: after the release");
+            h.app.lane_menu = None;
+            h.idle(2);
+        }
+        // The channels of one combined lane are one row.
+        let d = h.app.active_doc_mut().unwrap();
+        d.selection = [k0, k1].into();
+        assert!(d.combine_selected());
+        h.idle(2);
+        let at = h.row(0);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![]);
+        assert_eq!(h.doc().selection, [k0].into());
+        h.frame(vec![event::primary(at, false)]);
+        h.app.active_doc_mut().unwrap().split_selected();
+        h.idle(8);
+        // A drag given up.
+        let keys = pick_rows(&mut h, &[0, 2]);
+        let at = h.row(2);
+        h.frame(vec![egui::Event::PointerMoved(at), event::primary(at, true)]);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 5.0))]);
+        h.frame(vec![egui::Event::PointerMoved(at + Vec2::new(0.0, 12.0))]);
+        assert!(egui::DragAndDrop::has_payload_of_type::<ChanDrag>(&h.ctx));
+        h.frame(vec![event::key(egui::Key::Escape)]);
+        h.frame(vec![event::primary(at, false)]);
+        h.idle(8);
+        assert_eq!(h.doc().selection, keys);
+        // A view that was behind another tab when the button went up.
+        h.app.drags.pressed_row = Some((h.doc().serial, k2, 0));
+        h.idle(2);
+        assert!(h.doc().selection == keys && h.app.drags.pressed_row.is_none());
+        // The name of one of several selected rows.
+        pick_rows(&mut h, &[0, 2]);
+        open_rename(&mut h, 2);
+        h.idle(2);
+        assert!(h.app.drags.rename_edit.as_ref().is_some_and(|r| ChanKey::Analog(r.0) == k2));
+        assert_eq!(h.doc().selection, [k2].into());
     }
 
     /// #556: a drop that combines lanes is one undo step with the limits it takes away, as the menu's command is; a refused one

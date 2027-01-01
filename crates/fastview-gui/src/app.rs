@@ -2597,6 +2597,7 @@ impl App {
         self.drags.comment_drag = None;
         self.drags.vizir_drag = None;
         self.drags.stats_drag_arm = None;
+        self.drags.pressed_row = None;
         self.drags.drag_scroll = None;
         self.drags.merge_drag = None;
         if matches!(self.drags.rect_zoom, RectZoom::Dragging { .. }) {
