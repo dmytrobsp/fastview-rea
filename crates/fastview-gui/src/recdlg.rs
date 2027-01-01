@@ -568,8 +568,10 @@ impl Doc {
                 let unique = new_f.iter().filter(|n| n.to_lowercase() == new_f[i].to_lowercase()).count() == 1;
                 (old_f[i] != new_f[i] && unique).then(|| new_f[i].clone())
             };
-            for c in self.computed.iter_mut().filter(|c| c.formula != crate::merge_ui::PENDING) {
-                c.formula = fvb_core::expr::rename_channel_refs(&c.formula, &by_ref);
+            // Those of the formula editor's rows that have no channel yet too (#603).
+            let formulas = self.computed.iter_mut().map(|c| &mut c.formula).filter(|f| *f != crate::merge_ui::PENDING);
+            for f in formulas.chain(self.loose_defs.iter_mut().map(|d| &mut d.1)) {
+                *f = fvb_core::expr::rename_channel_refs(f, &by_ref);
             }
         }
         self.gone_follow_codepage();

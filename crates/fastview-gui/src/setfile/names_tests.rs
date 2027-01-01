@@ -143,3 +143,26 @@ fn the_quick_analysis_follows_the_code_page() {
         assert_eq!(picks(&app), ["Струм"; 2], "deleted: {deleted}");
     }
 }
+
+/// #603: the formula editor's rows without a channel follow «Кодування» and a rename as the computed channels' formulas do,
+/// and can be calculated after it.
+#[test]
+fn a_row_without_a_channel_follows_the_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.append_computed(&[("K".into(), "Струм*2".into())]).unwrap();
+    app.docs[0].loose_defs.push(("R".into(), "струм*3+K".into()));
+    app.apply_codepage(0, Encoding::Cp1251);
+    let now = names_of(&app)[3].clone();
+    assert_ne!(now, "Струм");
+    assert_eq!(app.docs[0].computed[0].formula, format!("\"{now}\"*2"));
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), format!("\"{now}\"*3+K"))]);
+    app.apply_codepage(0, Encoding::Cp866);
+    rename(&mut app, ChanKey::Analog(1), "Перший");
+    assert_eq!(app.docs[0].loose_defs, [("R".to_string(), "\"Перший\"*3+K".to_string())]);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.run_definition_batch();
+    assert!(app.dlg.alert().is_none(), "{:?}", app.dlg.alert());
+    assert_eq!(app.docs[0].computed.len(), 2, "calculated");
+}
