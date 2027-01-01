@@ -105,8 +105,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
     {
         use egui::{Pos2, Rect, Vec2};
         let p = ui.painter();
-        p.rect_filled(at, 4.0, crate::theme::WINDOW);
-        p.outline(at, 4.0, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
+        p.boxed(at, 4.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, if focused { crate::theme::ACCENT } else { crate::theme::BORDER }));
         let text = st.long_date();
         let t = p.text(Pos2::new(at.left() + 4.0, at.center().y), egui::Align2::LEFT_CENTER, &text, crate::dialogs::dlg_font(), crate::theme::TEXT);
         // With the focus its day field is selected (e.g. Tab onto «З:»).
@@ -121,8 +120,7 @@ fn date_picker(ui: &mut egui::Ui, at: egui::Rect, id: &str, st: &mut Stamp) -> b
             p.text(Pos2::new(x0, at.center().y), egui::Align2::LEFT_CENTER, &day, crate::dialogs::dlg_font(), crate::theme::TEXT);
         }
         let cal = Rect::from_min_size(Pos2::new(at.right() - crate::dpi::s(27.0), at.center().y - 6.0), Vec2::new(11.0, 12.0));
-        p.rect_filled(cal, 2.0, crate::theme::WINDOW);
-        p.outline(cal, 2.0, egui::Stroke::new(1.0f32, crate::theme::MUTED));
+        p.boxed(cal, 2.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::MUTED));
         for k in 0..3 {
             p.px_hline(cal.left() + 2.0..=cal.right() - 2.0, cal.top() + 3.5 + 2.5 * k as f32, egui::Stroke::new(1.0f32, crate::theme::LINE));
         }
@@ -905,8 +903,7 @@ impl App {
                 let pr = r(233, 10, 330, 12);
                 {
                     let p = ui.painter();
-                    p.rect_filled(pr, 0.0, crate::theme::SUNKEN);
-                    crate::dialogs::frame_outline(p, pr);
+                    p.boxed(pr, 0.0, crate::theme::SUNKEN, egui::Stroke::new(1.0f32, crate::theme::BORDER));
                     p.with_clip_rect(pr.shrink(1.0)).text(Pos2::new(pr.left() + 3.0, pr.center().y), egui::Align2::LEFT_CENTER, f.folder.display().to_string(), dlg_font(), crate::theme::TEXT);
                 }
                 for (k, (lr, cr)) in [((194, 36, 36, 11), (233, 34, 118, 265)), ((354, 36, 25, 11), (380, 34, 116, 265))].into_iter().enumerate() {
@@ -945,8 +942,7 @@ impl App {
                 let rows = f.rows();
                 {
                     let p = ui.painter();
-                    p.rect_filled(lr, 0.0, crate::theme::WINDOW);
-                    crate::dialogs::frame_outline(p, lr);
+                    p.boxed(lr, 0.0, crate::theme::WINDOW, egui::Stroke::new(1.0f32, crate::theme::BORDER));
                 }
                 // At > 100 % the columns at the base units, the header and
                 // rows from the font's height (24 / 17 px at 100 %).

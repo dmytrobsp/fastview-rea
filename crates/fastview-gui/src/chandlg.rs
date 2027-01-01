@@ -978,8 +978,7 @@ pub fn mark_rect(r: Rect) -> Rect {
 fn color_mark(p: &egui::Painter, r: Rect, col: Color32) -> Rect {
     let b = mark_rect(r);
     let k = b.width() / 13.0;
-    p.rect_filled(b, 3.0 * k, col);
-    p.outline(b, 3.0 * k, Stroke::new(1.0f32, crate::theme::LINE));
+    p.boxed(b, 3.0 * k, col, Stroke::new(1.0f32, crate::theme::LINE));
     b
 }
 
@@ -1020,8 +1019,7 @@ fn cell_mark(p: &egui::Painter, r: Rect, v: Option<bool>, _accent: Color32) -> R
         Some(true) => (crate::theme::ACCENT, crate::theme::ACCENT),
         Some(false) => (crate::theme::WINDOW, crate::theme::LINE),
     };
-    p.rect_filled(b, 3.0 * k, fill);
-    p.outline(b, 3.0 * k, Stroke::new(1.0f32, frame));
+    p.boxed(b, 3.0 * k, fill, Stroke::new(1.0f32, frame));
     if v == Some(true) {
         let o = b.min;
         p.add(egui::Shape::line(vec![o + Vec2::new(3.0, 6.5) * k, o + Vec2::new(5.5, 9.0) * k, o + Vec2::new(10.0, 4.0) * k], Stroke::new(1.5f32 * k, Color32::WHITE)));
@@ -1064,8 +1062,7 @@ fn format_toggle(ui: &mut egui::Ui, r: Rect, on: bool) -> (bool, egui::Id) {
     };
     let radius = crate::dpi::s(crate::theme::RADIUS);
     let p = ui.painter();
-    p.rect_filled(r, radius, fill);
-    p.outline(r, radius, Stroke::new(1.0f32, edge));
+    p.boxed(r, radius, fill, Stroke::new(1.0f32, edge));
     let (icon_w, pad, gap) = toggle_metrics();
     let ink = if on { crate::theme::ACCENT } else { crate::theme::TEXT };
     // «Aa»: a capital and a small letter in the bold face, their baselines together.
@@ -1186,8 +1183,7 @@ impl App {
                 st.toggle_id = Some(id);
                 // The formatting columns' width: the window's change when they are shown or hidden.
                 fmt_w = col_x(COLS) - col_x(FORMAT_COLS);
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
+                ui.painter().boxed(list, 0.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::BORDER));
                 let grid = Stroke::new(1.0f32, crate::theme::SUNKEN);
                 let ink = crate::theme::TEXT;
                 for c in 0..ncols {
@@ -1495,8 +1491,7 @@ impl App {
                 let (client, _) = ui.allocate_exact_size(crate::dialogs::dlu_size(341, 255), Sense::hover());
                 let list = crate::dialogs::dp(client, 11.0, 11.0, 491.0, 359.0);
                 let inner = list.shrink(1.0);
-                ui.painter().rect_filled(list, 0.0, crate::theme::WINDOW);
-                crate::dialogs::frame_outline(ui.painter(), list);
+                ui.painter().boxed(list, 0.0, crate::theme::WINDOW, Stroke::new(1.0f32, crate::theme::BORDER));
                 let by = crate::dpi::base_units().1 as f32;
                 let (row_h, hdr_h) = (by + 6.0, by + 12.0);
                 let cols = [(0.0, dx(155.0)), (dx(155.0), dx(308.0) - dx(155.0)), (dx(308.0), dx(461.0) - dx(308.0))];
