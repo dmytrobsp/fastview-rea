@@ -2284,7 +2284,7 @@ impl App {
         let d = &mut self.docs[ai];
         d.selection.extend(chans.iter().chain([&target]).copied());
         if d.can_combine() {
-            if d.combine_selected() {
+            if d.combine_step() {
                 // The combine reaches the refresh-all.
                 self.refresh_blocks();
             } else {
@@ -3307,7 +3307,7 @@ impl App {
                     }
                     MenuCmd::Combine => {
                         let enabled = d.can_combine();
-                        if d.combine_selected() {
+                        if d.combine_step() {
                             if enabled {
                                 self.refresh_blocks();
                             }
@@ -3315,7 +3315,7 @@ impl App {
                             self.dlg.push_alert_icon(tr(MSG_COMBINE_RATES), crate::dialogs::MsgIcon::Error);
                         }
                     }
-                    MenuCmd::Split => d.split_selected(),
+                    MenuCmd::Split => d.lane_step(Doc::split_selected),
                     MenuCmd::LockComment(i) => d.comments[i].locked = !d.comments[i].locked,
                     MenuCmd::DeleteComment(i) => {
                         // The selection goes with it.
@@ -10224,6 +10224,34 @@ ASCII
         h.held = egui::Modifiers::SHIFT;
         h.button(Pos2::new(900.0, y), egui::PointerButton::Primary);
         assert!(h.doc().hviz.iter().all(|v| !v.shown && v.chan.is_none()));
+    }
+
+    /// #556: a drop that combines lanes is one undo step with the limits it takes away, as the menu's command is; a refused one
+    /// is none.
+    #[test]
+    fn a_drop_that_combines_is_one_step() {
+        crate::dpi::set(96);
+        let mut h = Harness::new();
+        let (a, b) = (ChanKey::Analog(0), ChanKey::Analog(1));
+        let serial = h.doc().serial;
+        h.app.lane_step(serial, |d| assert!(d.set_shown_window(a, -1.0, 1.0)));
+        h.app.active_doc_mut().unwrap().undo.clear();
+        h.idle(2);
+        let print = h.doc().settings_print();
+        drag_rows(&mut h, 0, 1);
+        assert!(h.doc().group_of(a).is_some() && h.doc().group_of(a) == h.doc().group_of(b) && h.doc().shown_window(a).is_none());
+        assert_eq!(h.doc().undo.len(), 1);
+        let combined = h.doc().settings_print();
+        h.app.undo();
+        h.idle(2);
+        assert_eq!((h.doc().group_of(a), h.doc().shown_window(a), h.doc().settings_print()), (None, Some((-1.0, 1.0)), print));
+        h.app.redo();
+        h.idle(2);
+        assert_eq!((h.doc().settings_print(), h.doc().undo.len()), (combined, 1));
+        // A lane of another unit.
+        let other = (1..h.rows()).find(|&li| !matches!(lane_layout(h.doc())[li].key, ChanKey::Analog(i) if h.doc().osc.analog[i].unit == h.doc().osc.analog[0].unit)).unwrap();
+        drag_rows(&mut h, 0, other);
+        assert!(h.app.dlg.alert().is_some() && h.doc().undo.len() == 1);
     }
 
     #[test]

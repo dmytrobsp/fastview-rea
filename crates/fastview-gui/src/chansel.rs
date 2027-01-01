@@ -522,9 +522,12 @@ impl Doc {
             return false;
         }
         let members = self.with_groups(&self.selected_visible_kind0());
-        // The old groups are dissolved first.
-        self.dissolve_groups(&members);
-        self.make_group(&members);
+        let whole = self.group_of(members[0]).filter(|&g| members.iter().all(|&k| self.group_of(k) == Some(g)));
+        // The old groups are dissolved first. (The channels of one combined lane are that lane already.)
+        if whole.is_none() {
+            self.dissolve_groups(&members);
+            self.make_group(&members);
+        }
         for &k in &members {
             self.set_window_of(k, None);
         }
