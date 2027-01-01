@@ -519,6 +519,10 @@ status-unit-s = с
 # The message at the right end of the status bar when nothing else is said.
 status-ready = Готово
 
+# The same place while records are being opened: the files' names, then with the part done in whole percent.
+status-opening = Відкривається: { $names }…
+status-opening-percent = Відкривається: { $names }… { $percent } %
+
 # The tooltip of the close button on the active record tab.
 tab-close = Закрити
 

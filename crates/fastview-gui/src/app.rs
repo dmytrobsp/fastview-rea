@@ -1192,7 +1192,7 @@ pub struct Doc {
     pub open_recomputes: usize,
     /// The open's counter as each build step left it (tests).
     #[cfg(test)]
-    pub bar_trace: Vec<u32>,
+    pub bar_trace: Vec<u64>,
 }
 
 impl Doc {
@@ -1333,8 +1333,8 @@ impl Doc {
 
     /// [`Doc::recompute`] advancing an open's counter as the derived arrays are built (#32): the recompute phase adds
     /// its steps while each channel is rebuilt, so the bar reaches its last value
-    /// when the build is done, not when the parse is. Half of the phase's steps are added once the shown values and
-    /// the phasors are in, the rest as each channel's sliding RMS is built; a cancel stops the build at the next
+    /// when the build is done, not when the parse is. Half of the phase's steps are added while the shown values and
+    /// each channel's phasors are built, the rest as each channel's sliding RMS is; a cancel stops the build at the next
     /// channel (the document is then thrown away, [`Doc::finish_open`]).
     pub fn recompute_counted(&mut self, show_primary: bool, prog: Option<&fvb_core::comtrade::Progress>) {
         #[cfg(test)]
@@ -1342,23 +1342,37 @@ impl Doc {
             self.open_recomputes += 1;
         }
         let steps = prog.map(|p| p.recompute_steps(&self.osc)).unwrap_or_default();
-        // The counter is 32-bit and wraps, as the progress dialog's counter does.
-        let total = steps.iter().fold(0u32, |a, &s| a.wrapping_add(s));
+        let total = steps.iter().sum::<u64>();
         let first_half = total / 2;
         #[cfg(test)]
         if let Some(p) = prog {
             self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
         }
         self.flag_channels();
+        // A quarter of the first half for the shown values, the rest channel by channel with the phasors (#621: a long
+        // record stood at one percentage until all of them were in).
+        let channels = self.osc.analog.len() as u64;
+        let (flags, mut given) = (first_half / 4, 0);
+        #[cfg(test)]
+        let trace = std::cell::RefCell::new(Vec::new());
+        let step = |by: u64| {
+            if let Some(p) = prog {
+                p.advance(by);
+                #[cfg(test)]
+                trace.borrow_mut().push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
+            }
+        };
+        step(if channels == 0 { first_half } else { flags });
         // The correction reads the frequency channel as stored.
         let series: Vec<&[f64]> = (0..self.osc.analog.len()).map(|i| self.shown_samples(i)).collect();
-        let analysis = Analysis::compute_over(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc));
+        let analysis = Analysis::compute_counted(&self.flagged, &series, fvb_core::freqcorr::of(&self.osc), &mut |i| {
+            let upto = (first_half - flags) * (i as u64 + 1) / channels;
+            step(upto - given);
+            given = upto;
+        });
         self.analysis = analysis;
-        if let Some(p) = prog {
-            p.advance(first_half);
-            #[cfg(test)]
-            self.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
-        }
+        #[cfg(test)]
+        self.bar_trace.append(&mut trace.into_inner());
         let mut left = total - first_half;
         #[allow(clippy::needless_range_loop)]
         for i in 0..self.osc.analog.len() {
@@ -3526,6 +3540,8 @@ impl App {
         if !path.to_string_lossy().to_lowercase().ends_with(".sto") {
             self.dst_file = None;
         }
+        // The status line says what is being opened, then «Готово»: not a message from before the open.
+        self.status.clear();
         let (tx, rx) = std::sync::mpsc::channel();
         let (p, enc) = (path.to_path_buf(), self.encoding);
         let progress = std::sync::Arc::new(fvb_core::comtrade::Progress::default());
@@ -3552,6 +3568,20 @@ impl App {
         let (tx, rx) = std::sync::mpsc::channel();
         self.loading.push(Loading { path: "held.cfg".into(), big: true, rx, progress: Default::default(), shown: (0, f64::NEG_INFINITY) });
         tx
+    }
+
+    /// The message at the right end of the status bar: what is being opened, with the percentage of all of it once the
+    /// reader knows how much there is (#621); else the last message, else «Готово».
+    pub fn status_message(&self) -> String {
+        if self.loading.is_empty() {
+            return if self.status.is_empty() { tr("status-ready") } else { self.status.clone() };
+        }
+        let names: Vec<String> = self.loading.iter().map(|l| l.path.file_name().unwrap_or(l.path.as_os_str()).to_string_lossy().into_owned()).collect();
+        let names = names.join(", ");
+        match fvb_core::comtrade::percent_of_all(self.loading.iter().map(|l| &*l.progress)) {
+            Some(percent) => tr_args("status-opening-percent", &[("names", names.into()), ("percent", percent.to_string().into())]),
+            None => tr_args("status-opening", &[("names", names.into())]),
+        }
     }
 
     /// Collect finished loads (called every frame).

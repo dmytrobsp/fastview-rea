@@ -149,52 +149,49 @@ fn temp_record(tag: &str, cfg: &str, dat: &[u8]) -> std::path::PathBuf {
     dir.join("rec.cfg")
 }
 
-/// The loading dialog's counters: total
-/// 5·S; ASCII position = bytes consumed (the parse fills 20 %), BINARY
-/// `T − remaining` (100 % already), binary32 no total (0 % throughout);
-/// then ⌊T/(N·C)⌋ per sample of every analog channel, added by the build of the document's derived arrays
-/// ([`Progress::recompute_steps`] / [`Progress::advance`], #32), not by the parse; the bar shows
-/// `((pos·100) mod 2³²)/T`, clamped to 100. A cancel stops the reader.
+/// The open's counters: the total is 5 · the data's bytes, the position the bytes read (the parse fills 20 %, in every
+/// format); then ⌊T/(N·C)⌋ per sample of every analog channel, added by the build of the document's derived arrays
+/// ([`Progress::recompute_steps`] / [`Progress::advance`], #32), not by the parse. A cancel stops the reader.
 #[test]
 fn loading_progress_follows_the_dialog_counters() {
     use comtrade::Progress;
     use std::sync::atomic::Ordering::Relaxed;
-    let (n, a, c) = (480u32, 6u32, 7u32);
+    let (n, a, c) = (480u64, 6u64, 7u64);
     let run = |tag: &str, cfg: &str, dat: &[u8]| {
         let p = Progress::default();
         let rec = comtrade::load_progress(temp_record(tag, cfg, dat), Encoding::Auto, Some(&p)).unwrap();
         (p, rec)
     };
     // ASCII.
-    let s = DAT.len() as u32;
+    let s = DAT.len() as u64;
     let (p, rec) = run("ascii", CFG, DAT);
-    assert_eq!((rec.analog.len() as u32, rec.analog[0].samples.len() as u32), (a, n));
+    assert_eq!((rec.analog.len() as u64, rec.analog[0].samples.len() as u64), (a, n));
     let t = 5 * s;
     assert_eq!(p.total.load(Relaxed), t);
     // The cursor after the last row: past its last value's delimiter, so
     // short of a CR LF's LF (a checkout with CR LF line ends).
-    let end = s - u32::from(DAT.ends_with(b"\r\n"));
+    let end = s - u64::from(DAT.ends_with(b"\r\n"));
     assert_eq!(p.pos.load(Relaxed), end, "the cursor after the parse: the steps are the build's");
-    assert_eq!(p.percent(), end * 100 / t, "the parse fills only a fifth of the bar");
+    assert_eq!(u64::from(p.percent()), end * 100 / t, "the parse fills only a fifth of the bar");
     let steps = p.recompute_steps(&rec);
     assert_eq!(steps, vec![n * (t / (n * c)); a as usize], "each analog channel's share");
     steps.iter().for_each(|&x| p.advance(x));
     assert_eq!(p.pos.load(Relaxed), end + a * n * (t / (n * c)), "then the steps");
-    assert_eq!(p.percent(), ((end + a * n * (t / (n * c))) * 100 / t).min(100));
+    assert_eq!(u64::from(p.percent()), ((end + a * n * (t / (n * c))) * 100 / t).min(100));
     // BINARY: 8 + 6·2 + 2 bytes a record.
     let numbered = |size: usize| -> Vec<u8> { (0..n as usize).flat_map(|k| { let mut r = vec![0u8; size]; r[..4].copy_from_slice(&(k as u32 + 1).to_le_bytes()); r }).collect() };
     let bin = numbered(22);
     let (p, rec) = run("binary", &CFG.replacen("\nASCII", "\nBINARY", 1), &bin);
-    let t = 5 * bin.len() as u32;
-    assert_eq!(p.pos.load(Relaxed), t, "T − 0 after the last record");
+    let t = 5 * bin.len() as u64;
+    assert_eq!((p.total.load(Relaxed), p.pos.load(Relaxed), p.percent()), (t, t / 5, 20), "the bytes read");
     p.recompute_steps(&rec).iter().for_each(|&x| p.advance(x));
-    assert_eq!(p.pos.load(Relaxed), t + a * n * (t / (n * c)));
+    assert_eq!(p.pos.load(Relaxed), t / 5 + a * n * (t / (n * c)));
     assert_eq!(p.percent(), 100);
-    // binary32: the total is never set.
+    // BINARY32 the same.
     let bin32 = numbered(34);
     let (p, rec) = run("binary32", &CFG.replacen("\nASCII", "\nbinary32", 1), &bin32);
-    assert_eq!(rec.analog[0].samples.len() as u32, n);
-    assert_eq!((p.total.load(Relaxed), p.percent()), (0, 0));
+    assert_eq!(rec.analog[0].samples.len() as u64, n);
+    assert_eq!((p.total.load(Relaxed), p.percent()), (5 * bin32.len() as u64, 20));
     // Cancelled before the first line: nothing is read, and the loader's
     // zero-sample check gives `FormatAt` with the record's
     // path less its extension.
@@ -219,11 +216,28 @@ fn loading_progress_follows_the_dialog_counters() {
         Err(comtrade::ComtradeError::FormatAt(d)) => assert!(d.contains("castor_") && d.ends_with("tmp_cfg"), "{d}"),
         r => panic!("{:?}", r.map(|r| r.0.analog.len())),
     }
-    // The display wraps like a 32-bit multiply.
-    let p = Progress::default();
-    p.total.store(1000, Relaxed);
-    p.pos.store(42_949_673, Relaxed);
-    assert_eq!(p.percent(), 0, "(42 949 673·100) mod 2³² = 4");
+}
+
+/// #621: the percentage of a very large record (here 2 GB of data) is right: the counters do not wrap. Nothing is known
+/// before the reader has the data's size; several opens count together by their data.
+#[test]
+fn the_percentage_of_a_very_large_record_does_not_wrap() {
+    use comtrade::{percent_of_all, Progress};
+    use std::sync::atomic::Ordering::Relaxed;
+    let at = |pos: u64, total: u64| {
+        let p = Progress::default();
+        p.total.store(total, Relaxed);
+        p.pos.store(pos, Relaxed);
+        p
+    };
+    let data = 2_000_000_000u64;
+    assert_eq!(at(5 * data / 2, 5 * data).known_percent(), Some(50));
+    assert_eq!(at(7 * data, 5 * data).known_percent(), Some(100), "never past the end");
+    assert_eq!((at(0, 0).known_percent(), at(0, 0).percent()), (None, 0), "the file is still being read");
+    let (half, start) = (at(500, 1000), at(0, 4000));
+    assert_eq!(percent_of_all([&half, &start].into_iter()), Some(10));
+    assert_eq!(percent_of_all([&half, &at(0, 0)].into_iter()), None);
+    assert_eq!(percent_of_all([&at(9000, 1000), &at(0, 1000)].into_iter()), Some(50));
 }
 
 /// The `.cfg` / `.dat` writer's layout: CR LF, coefficients in full (the shortest text that reads back the same,

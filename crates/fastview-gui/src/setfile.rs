@@ -1285,7 +1285,7 @@ impl Doc {
         let step = prog.map_or(0, |p| p.step_per_sample(&d.osc));
         for j in 0..d.computed.len() {
             if let Some(p) = prog.filter(|_| is_formula(&d.computed[j])) {
-                p.advance(step.wrapping_mul(d.computed[j].samples.len() as u32));
+                p.advance(step * d.computed[j].samples.len() as u64);
                 #[cfg(test)]
                 d.bar_trace.push(p.pos.load(std::sync::atomic::Ordering::Relaxed));
             }
@@ -2964,8 +2964,11 @@ mod tests {
         assert!(t.iter().any(|&v| v > first && v < last), "a value strictly between the parse's and the end: {t:?}");
         assert_eq!(last, p.pos.load(std::sync::atomic::Ordering::Relaxed));
         assert_eq!(p.percent(), 100);
-        let steps: u64 = p.recompute_steps(&doc.osc).iter().map(|&s| u64::from(s)).sum();
-        assert_eq!(u64::from(last - first), steps, "exactly the recompute's steps");
+        // #621: no step of the build is a large part of it (two channels here: the shown values, then each channel's
+        // phasors and RMS).
+        assert!(t.windows(2).all(|w| w[1] - w[0] <= (last - first) / 4 + 1), "{t:?}");
+        let steps: u64 = p.recompute_steps(&doc.osc).iter().sum();
+        assert_eq!(last - first, steps, "exactly the recompute's steps");
     }
 
     /// #289 / #32: an open builds the derived arrays once, counted, whatever the `.set` holds — none, one that
@@ -3061,7 +3064,7 @@ mod tests {
         assert!(doc.rms.iter().all(|r| r.is_empty()), "stopped at the first channel");
         assert!(doc.computed.is_empty(), "no formula channel for a cancelled open");
         assert!(doc.open_alerts.is_empty());
-        assert!(p.percent() < 100 && p.pos.load(std::sync::atomic::Ordering::Relaxed) < before.saturating_add(p.recompute_steps(&doc.osc).iter().sum::<u32>()));
+        assert!(p.percent() < 100 && p.pos.load(std::sync::atomic::Ordering::Relaxed) < before + p.recompute_steps(&doc.osc).iter().sum::<u64>());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

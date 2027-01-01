@@ -596,9 +596,6 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     let lang_report = langs::init_for_run(&persist::Store::load());
     let mut app = App::new().with_persistence();
     app.lang_dirs = Some(langs::user_language_dirs());
-    if let Some(m) = lang_report {
-        app.status = m;
-    }
     app.chrome.own_caption = own_caption;
     app.chrome.placement_px = placement_to_resend(placement, DEVICE_PIXELS);
     app.chrome.splash_until = Some(2.0);
@@ -613,6 +610,10 @@ fn make_app(ctx: &egui::Context, args: &StartupArgs, inst_dir: Option<&std::path
     }
     for f in &args.files {
         app.load_comtrade_path(f);
+    }
+    // After the opens, which clear the message.
+    if let Some(m) = lang_report {
+        app.status = m;
     }
     app
 }
@@ -1051,7 +1052,7 @@ impl App {
         }
         // «Готово» or the last message at the right end, in what the fields leave of the bar; the full text in a
         // tooltip when it is cut.
-        let message = if self.status.is_empty() { i18n::tr("status-ready") } else { self.status.clone() };
+        let message = self.status_message();
         let free = room - dpi::s(STATUS_INSET) * 0.5 - (end + dpi::s(STATUS_GAP));
         if free >= dpi::s(40.0) {
             let f = i18n::fit(ui.ctx(), &message, i18n::Face::Regular, size, free);
