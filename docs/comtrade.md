@@ -340,7 +340,9 @@ it came with.
 A new record has its names as they were shown, whatever page «Кодування» showed them in, and is read back with them. Of a
 record read in 1251 or 866 they go in the page shown, or in 1251 when that holds more of them; of one read in UTF-8 or
 KOI8-R in that encoding again (#683), and «Кодування» says that one afterwards. What KOI8-R has no letter for is in full in
-the `.set`. The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
+the `.set`. Save keeps the page shown, 1251 of such a record too. (An archive of a record that is read in KOI8-R by the
+program's setting alone, and shown in another page, is made as a new record: no other program reads those names from its bytes.)
+The texts that are no names (the phase, the circuit, the unit) and the INF section go back in the encoding they
 were read in, the program's setting.
 
 Blanks around a station, recorder or channel name go. U+00A0 is one too, but in a file read in 1251 a single one at a
