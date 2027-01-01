@@ -744,7 +744,7 @@ fn random_merge_run(run: u64) -> Result<(), String> {
             }
         }
         for (x, from) in &kept {
-            if !computed(&app).contains(&format!("{x}={}", format!("\"{from}\"*2"))) {
+            if !computed(&app).contains(&format!("{x}=\"{from}\"*2")) {
                 return Err(format!("{x} over {from} is gone: {:?}\n{}", computed(&app), log.join("\n")));
             }
         }
