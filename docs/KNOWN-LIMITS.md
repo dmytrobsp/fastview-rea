@@ -43,6 +43,9 @@ Planned work that lifts no limit listed here (a new feature, an improvement) is 
   the window says so. A date with two digits of the year is one of 1970 to 2069.
 - **Copies of channels in older versions.** CASTOR 0.10.1 and older do not show the copies a `.set` names, and a formula over a copy
   gives their message about a wrong channel name ([#591](https://github.com/dmytrobsp/fastview-rea/issues/591)).
+- **Discrete rows among the analog ones in older versions.** CASTOR 0.10.1 and older show the discrete rows below the others
+  and, when they save the settings, leave the places of the discrete rows out: opened again in a newer version, the discrete
+  rows are below the others too ([#627](https://github.com/dmytrobsp/fastview-rea/issues/627)).
 - **Times in very long ASCII records.** A revision 1991 one past 35 minutes opens with wrong times
   ([#549](https://github.com/dmytrobsp/fastview-rea/issues/549)); past 71 minutes the stamps CASTOR writes are too large for
   other readers ([#550](https://github.com/dmytrobsp/fastview-rea/issues/550)).
