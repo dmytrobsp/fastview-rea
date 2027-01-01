@@ -353,6 +353,21 @@ fn an_undo_leaves_the_names_in_the_code_page_of_now() {
     }
 }
 
+/// So it is with the file's name of a renamed channel when every other name reads alike in both pages.
+#[test]
+fn an_undo_reads_a_renamed_channels_own_name_again() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["S", "Струм", "Ia", "D1"], Encoding::Cp866);
+    let mut app = again(&rec);
+    rename(&mut app, ChanKey::Analog(0), "Ua 1");
+    app.snapshot_undo();
+    app.apply_codepage(0, Encoding::Cp1251);
+    let file = app.docs[0].original_name(ChanKey::Analog(0));
+    assert_ne!(file.as_deref(), Some("Струм"));
+    app.undo();
+    assert_eq!((names_of(&app)[2].as_str(), app.docs[0].original_name(ChanKey::Analog(0))), ("Ua 1", file));
+}
+
 /// The bytes of the files `name`.cfg and .dat in `dir`.
 fn bytes_of(dir: &Path, name: &str) -> [Vec<u8>; 2] {
     ["cfg", "dat"].map(|e| std::fs::read(dir.join(name).with_extension(e)).unwrap())

@@ -425,8 +425,11 @@ impl Doc {
     /// back: they are read in the one of now, and what the step has over them follows.
     pub(crate) fn read_names_again(&mut self) {
         let (read, cp) = (self.read_enc, self.codepage);
-        let other = |r: &crate::app::RawName| !r.alias && r.seen != decode_name(&r.bytes, read, cp);
-        if !self.name_raw.iter().chain(self.computed.iter().filter_map(|c| c.name_raw.as_ref())).any(other) {
+        let names = [&self.osc.station, &self.osc.device].into_iter().chain(self.osc.analog.iter().map(|c| &c.id)).chain(self.osc.digital.iter().map(|c| &c.id));
+        let pasted = self.computed.iter().filter_map(|c| Some((c.name_raw.as_ref()?, &c.name)));
+        // (The bytes of a name that no page of theirs can say are no reading of it, [`added_name`].)
+        let other = |(r, name): (&crate::app::RawName, &String)| !(r.alias && r.seen == *name) && r.seen != decode_name(&r.bytes, read, cp);
+        if !self.name_raw.iter().zip(names).chain(pasted).any(other) {
             return;
         }
         // (The comments are not the step's: they find their channels afterwards.)
