@@ -793,7 +793,7 @@ fn parse_file(path: &std::path::Path, enc: Encoding, prog: Option<&fvb_core::com
     }
     if lower.ends_with(".cff") {
         std::fs::read(path)
-            .map_err(|e| fvb_core::comtrade::ComtradeError::Io(e.to_string()))
+            .map_err(|e| fvb_core::comtrade::read_error(path, e))
             .and_then(|b| fvb_core::comtrade::parse_cff_progress(&b, enc, prog))
     } else {
         fvb_core::comtrade::load_progress(path, enc, prog).map(|o| (o, Default::default()))
@@ -3570,10 +3570,16 @@ impl App {
                 self.remember_recent(path);
             }
             // The reader's error is reported in an MB_OK box: its
-            // text "<message> - <file>" (the file as detail).
-            Err(fvb_core::comtrade::ComtradeError::Plain(m)) => self.dlg.push_alert(m),
-            Err(ref e @ fvb_core::comtrade::ComtradeError::FormatAt(ref d)) => self.dlg.push_alert(format!("{} - {d}", e.text(&crate::i18n::tr).unwrap_or_default())),
-            Err(e) => self.dlg.push_alert(format!("{} - {}", e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string()), path.display())),
+            // text "<message> - <file>" (the file as detail), but for one that names its file itself.
+            Err(e) => {
+                use fvb_core::comtrade::ComtradeError as E;
+                let text = e.text(&crate::i18n::tr_with);
+                self.dlg.push_alert(match &e {
+                    E::Plain(_) | E::Missing(_) => text,
+                    E::FormatAt(d) => format!("{text} - {d}"),
+                    _ => format!("{text} - {}", path.display()),
+                });
+            }
         }
     }
 
@@ -5108,6 +5114,29 @@ mod tests {
         app.finish_load(p, r);
         assert_eq!(app.dlg.alert(), Some("Помилка читання файлу /r/Запись.sto"), "no \" - <file>\" detail");
         assert!(app.docs.is_empty());
+    }
+
+    /// #615: a missing file and a `.cfg` that cannot be read are said in the interface language, with the file.
+    #[test]
+    fn open_errors_are_said_in_the_interface_language() {
+        let dir = tempfile::tempdir().unwrap();
+        let at = |n: &str| dir.path().join(n);
+        std::fs::write(at("lone.dat"), "1,0\n").unwrap();
+        std::fs::write(at("half.cfg"), "S,1,1999\n").unwrap();
+        std::fs::write(at("cut.cfg"), "S,1,1999\n").unwrap();
+        std::fs::write(at("cut.dat"), "1,0\n").unwrap();
+        let missing = |n: &str| format!("Не знайдено файл {}", at(n).display());
+        for (open, want) in [
+            ("lone.dat", missing("lone.cfg")),
+            ("half.cfg", missing("half.dat")),
+            ("none.cfg", missing("none.cfg")),
+            ("none.cff", missing("none.cff")),
+            ("cut.cfg", format!("Файл .cfg обривається (рядок 1) - {}", at("cut.cfg").display())),
+        ] {
+            let mut app = App::new();
+            app.finish_load(&at(open), open_file(&at(open), Encoding::Cp1251, None));
+            assert_eq!(app.dlg.alert(), Some(want.as_str()), "{open}");
+        }
     }
 
     /// An `.osc` (OSC2) record is not supported (#59): the open fails with

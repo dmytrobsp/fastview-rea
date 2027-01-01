@@ -970,7 +970,7 @@ impl App {
     /// file, and is looked at as the document was. The error, when it cannot be read: the document stays then.
     pub(super) fn open_new_record(&mut self, di: usize, target: &std::path::Path, new: &NewRecord) -> Result<(), String> {
         let read = crate::app::open_file(target, self.docs[di].read_enc, None).map_err(|e| {
-            let why = e.text(&crate::i18n::tr).unwrap_or_else(|| e.to_string());
+            let why = e.text(&crate::i18n::tr_with);
             crate::i18n::tr_args("error-new-record-unread", &[("error", why.into())])
         })?;
         let (was, mut d) = (&self.docs[di], *read);

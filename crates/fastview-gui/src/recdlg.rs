@@ -1068,7 +1068,7 @@ impl App {
         d.osc.set_rate_r(rate);
         if fvb_core::signal::samples_per_period(rate, d.osc.line_freq) == Some(0) {
             // The exception's text with an empty detail: no file name.
-            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr).unwrap_or_default());
+            self.dlg.push_alert(fvb_core::comtrade::ComtradeError::Format.text(&crate::i18n::tr_with));
             return Err(false);
         }
         let failed = d.recompute_with_batch();

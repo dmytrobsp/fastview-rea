@@ -73,7 +73,7 @@ pub(super) fn parse_cfg(text: &str) -> Result<(Oscillogram, DataFormat), Comtrad
             *li += 1;
         }
         if *li >= lines.len() {
-            return Err(ComtradeError::Cfg(*li, "unexpected end of file".into()));
+            return Err(ComtradeError::Cfg(*li, super::CFG_ENDS.into()));
         }
         let l = lines[*li];
         *li += 1;
