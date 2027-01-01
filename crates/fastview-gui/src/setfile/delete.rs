@@ -904,6 +904,8 @@ impl App {
         let lane = self.synced_lane(ai);
         let places = r.places.take();
         let formulas = self.docs[ai].put_channels_back(r);
+        let d = &mut self.docs[ai];
+        d.picks_called_now(|d, n| d.called_now(&names, n));
         if let Some(p) = places {
             self.docs[ai].put_lane_step(&p);
         }

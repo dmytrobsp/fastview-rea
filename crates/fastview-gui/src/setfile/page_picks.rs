@@ -68,6 +68,15 @@ impl Doc {
             .collect()
     }
 
+    /// The picks that name no channel get the names `called` knows for them.
+    pub(super) fn picks_called_now(&mut self, called: impl Fn(&Doc, &str) -> Option<String>) {
+        let there = self.quick_names();
+        let new: Vec<_> = in_pages(&self.set.tree).filter(|p| !there.contains(p.3)).filter_map(|(p, node, a, n)| Some((p, node.clone(), a, called(self, n)?))).collect();
+        for (page, node, attr, name) in new {
+            self.set.tree.section_mut(page).child_mut(&node).set_str(attr, &name);
+        }
+    }
+
     /// The pages name the channels `picks` as these are called now. One that is not there any more, or whose name means
     /// another channel, is left as it is.
     pub(crate) fn follow_page_picks(&mut self, picks: Vec<Pick>) {

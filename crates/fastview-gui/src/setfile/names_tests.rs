@@ -473,3 +473,20 @@ fn a_record_written_again_has_its_names_bytes() {
     let back = again(&rec);
     assert_eq!((names_of(&back), back.docs[0].chans[0].invert), (names, true));
 }
+
+/// #601: a picked copy that was deleted while the code page changed is picked still when it is back.
+#[test]
+fn a_picked_copy_comes_back_in_another_code_page() {
+    let dir = tempfile::tempdir().unwrap();
+    let rec = record_of(dir.path(), ["Станція", "Напруга", "Струм", "Пуск"], Encoding::Cp866);
+    let mut app = again(&rec);
+    app.duplicate_channels(0, &[ChanKey::Analog(1)]);
+    assert_eq!(names_of(&app)[4], "Струм (2)");
+    pick(&mut app, "Струм (2)");
+    app.delete_channels(0, &[ChanKey::Analog(2)], false);
+    app.apply_codepage(0, Encoding::Cp1251);
+    app.undo();
+    let now = names_of(&app)[4].clone();
+    assert_ne!(now, "Струм (2)");
+    assert_eq!(picks(&app), [now.clone(), now]);
+}
