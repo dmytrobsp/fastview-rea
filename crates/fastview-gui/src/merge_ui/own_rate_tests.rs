@@ -177,3 +177,112 @@ fn the_merge_bar_reads_a_pasted_channel_over_a_period_of_the_record() {
         assert!((offset + 1.0 / 12.0 / hz).abs() < 2e-6, "{hz} Hz: {offset} s");
     }
 }
+
+/// A steady sine of 10 V RMS at the network frequency, turned by `lag` degrees, half a second at `rate`, with a channel that
+/// says the frequency: the record's values are corrected by it.
+fn steady(rate: u32, hz: f64, lag: f64) -> Oscillogram {
+    let n = rate / 2;
+    let mut cfg = String::from("S,D,1999\n2,2A,0D\n1,U,A,,V,0.00001,0,0,-9999999,9999999,1,1,S\n2,F,,,Hz,0.01,0,0,-9999999,9999999,1,1,S\n");
+    cfg += &format!("{hz}\n1\n{rate},{n}\n01/01/2024,00:00:00.000000\n01/01/2024,00:00:00.000000\nASCII\n1\n");
+    let wave = |k: u32| std::f64::consts::SQRT_2 * 10.0 * (std::f64::consts::TAU * hz * f64::from(k) / f64::from(rate) - lag.to_radians()).sin();
+    let dat: String = (0..n).map(|k| format!("{},{},{},{}\n", k + 1, (f64::from(k) * 1e6 / f64::from(rate)).round(), (wave(k) * 1e5).round(), hz * 100.0)).collect();
+    fvb_core::comtrade::parse(&cfg, dat.as_bytes()).unwrap()
+}
+
+/// 10 within about a tenth of a per cent.
+fn ten(got: f64, what: &str) {
+    assert!((got - 10.0).abs() < 0.012, "{what}: {got}, not 10");
+}
+
+/// With the frequency correction a channel of a record whose rate is no multiple of the network frequency is read at the
+/// file's rate (#658): pasted, in its lane, its readouts and on the diagrams; merged, with the formula channels; and with a
+/// rate typed after that.
+#[test]
+fn a_corrected_channel_is_read_at_the_rate_of_its_file() {
+    for (own, other, hz) in [(1000, 1000, 60.0), (2000, 1000, 60.0), (1000, 2000, 60.0), (1234, 1234, 50.0), (1200, 1000, 60.0)] {
+        for lag in [0.0, 33.0, 71.0, 124.0, 160.0] {
+            let what = format!("{other} Hz into {own} Hz at {hz} Hz, {lag}°");
+            let mut app = pasted(steady(own, hz, 0.0), steady(other, hz, lag));
+            let reading = |app: &App, name: &str, what: &str| {
+                let (f, v) = (app.freq_reading(PaneId::FREQUENCY).unwrap(), app.vector_reading(PaneId::VECTOR).unwrap());
+                let c = f.chans.iter().rfind(|c| c.name == name).unwrap();
+                ten(c.bins[1], &format!("{what}: the frequency diagram's H1"));
+                ten(c.rms, &format!("{what}: the frequency diagram's RMS"));
+                ten(v.phasors.iter().rfind(|p| p.name == name).unwrap().z.norm(), &format!("{what}: the phasor"));
+            };
+            let d = &mut app.docs[0];
+            let j = d.computed.iter().position(|c| c.formula == PENDING).unwrap();
+            let name = d.computed[j].name.clone();
+            let (.., rms, a1, _) = lane_stats(d, &ChanKey::Computed(j), d.main_cursor);
+            ten(rms, &format!("{what}: the RMS readout"));
+            ten(a1, &format!("{what}: the first harmonic's readout"));
+            for mode in [ValueMode::Rms, ValueMode::FirstHarmonic] {
+                d.computed[j].mode = mode;
+                d.reflag_computed(j);
+                // (As far as the frequency goes: it is read at the channel's own index.)
+                let end = d.computed[j].own_series().len().min(own as usize / 2);
+                for v in &d.computed[j].own_series()[other as usize / 10..end] {
+                    ten(*v, &format!("{what}: the lane, {mode:?}"));
+                }
+            }
+            d.computed[j].mode = ValueMode::Instant;
+            d.reflag_computed(j);
+            reading(&app, &name, &what);
+
+            app.append_computed(&[("G".into(), "U*1".into())]).unwrap();
+            app.merge_records();
+            let d = &mut app.docs[0];
+            let i = d.osc.analog.iter().position(|c| c.id == name).unwrap();
+            d.osc.analog[i].id = "U2".into();
+            d.recompute(false);
+            app.append_computed(&[("R".into(), "rms:(U2)".into()), ("M".into(), "mod:(U2)".into())]).unwrap();
+            for typed in [false, true] {
+                let what = format!("{what}, merged{}", if typed { ", another rate typed" } else { "" });
+                if typed {
+                    assert_eq!(app.apply_file_rate(0, "2400"), Ok(()));
+                }
+                let d = &app.docs[0];
+                let k = d.main_cursor;
+                // (The record's own channel on a grid of a higher rate is a parabola between its samples.)
+                for i in [0, i] {
+                    ten(d.stat_rms(i, k), &format!("{what}: channel {i}, the RMS readout"));
+                    ten(d.analysis.phasors[i][k].norm(), &format!("{what}: channel {i}, the phasor"));
+                }
+                let g = d.computed.iter().position(|c| c.name == "G").unwrap();
+                let (.., rms, a1, _) = lane_stats(d, &ChanKey::Computed(g), k);
+                ten(rms, &format!("{what}: a formula channel's RMS"));
+                ten(a1, &format!("{what}: a formula channel's first harmonic"));
+                for f in ["R", "M"] {
+                    ten(d.computed.iter().find(|c| c.name == f).unwrap().samples[k], &format!("{what}: the formula {f}"));
+                }
+                reading(&app, "U2", &what);
+            }
+        }
+    }
+}
+
+/// The merge bar reads the phases of both records at the rates of their files.
+#[test]
+fn the_merge_bar_counts_with_the_rate_of_the_file() {
+    for lag in [0.0, 30.0, 77.0] {
+        let mut app = pasted(steady(1000, 60.0, 0.0), steady(1200, 60.0, lag));
+        let bar = app.merge.get_or_insert_with(MergeBar::default);
+        (bar.method, bar.ch1, bar.ch2) = (2, Some(ChanKey::Analog(0)), Some(0));
+        app.synchronise();
+        assert_eq!(app.merge.as_ref().unwrap().status, crate::i18n::tr(SyncMsg::Done.key()), "{lag}°");
+        let offset = app.docs[0].merge_offset;
+        // A tenth of a degree.
+        assert!((offset + lag / 360.0 / 60.0).abs() < 0.1 / 360.0 / 60.0, "{lag}°: {offset} s");
+    }
+}
+
+/// The clipboard says the rate of the file where the record's is a rounded one, and not once another was typed.
+#[test]
+fn the_clipboard_says_the_rate_of_the_file() {
+    let mut d = Doc::new(steady(1000, 60.0, 0.0), "a".into());
+    let rates = |d: &Doc| { let c = super::clip_record(d); (c.rate, c.file_rate) };
+    assert_eq!(rates(&d), (1020.0, 1000.0));
+    d.osc.set_rate_r(1200.0);
+    assert_eq!(rates(&d), (1200.0, 0.0));
+    assert_eq!(rates(&Doc::new(steady(1200, 60.0, 0.0), "b".into())), (1200.0, 0.0), "nothing to say");
+}
