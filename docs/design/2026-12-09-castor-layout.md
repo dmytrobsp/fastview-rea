@@ -74,7 +74,7 @@ the tokens and sizes needed to build are copied into this file.
 | separator | 1 | `line` |
 | Ribbon | 137 | buttons in the band 13–123, group captions under them (Inter 12, `muted`); 1 pt vertical separators between groups |
 | separator | 1 | |
-| Record tabs | 23 | 43: a tab per open record (162 × 19, top corners rounded 6), name cut with "…", full name in the tooltip; today's MDI groups and tab colours kept |
+| Record tabs | 28 | 43: a tab per open record, as the entry of 2027-01-01 at the end has it (until 0.12.0: a strip of 23, tabs 162 × 19, a colour per record) |
 | Channel area | rest | 44–46, the time ruler right under the last lane (pinned to the bottom when the lanes fill the view) |
 | Status bar | 18 | 47 |
 
@@ -432,7 +432,7 @@ vertical separators between the ribbon's groups, as drawn (§1).
   fonts and rows, toggles, chips, panel minimum, discrete rows, ruler labels and ticks, band, badges) follow the
   chrome's scaling (`dpi::s` / `dpi::font`) in unit h already, not device pixels; #155 keeps the rest (one scaling
   model, the channel-area scale drop-down 35).
-- 2026-12-10, the maintainer: a checked button changes only its fill and outline; its icon and text keep their colours (§4). The record tabs keep a 6 pt inset from the left edge.
+- 2026-12-10, the maintainer: a checked button changes only its fill and outline; its icon and text keep their colours (§4). The record tabs keep a 6 pt inset from the left edge (until 0.12.0).
 - 2026-12-10, the maintainer: the -DC / -1 / RMS items in a channel header are state MARKERS, shown only while that
   function is on for the channel (not always-present toggles; §3.1 changes accordingly): drawn as in the layout — a
   thin `text` outline, radius 6, `text` label, no fill; a click on a shown marker switches its function off (with a
@@ -524,3 +524,17 @@ vertical separators between the ribbon's groups, as drawn (§1).
   before. A bar without a colour of its own is grey, #7C8592, on the screen, on paper and wherever that colour is shown; the
   name stays black. The line between two discrete rows, one right under the other, is grey too, #8A919B; next to any other row
   it is the lanes' border. A colour given to a channel stays, black too.
+- 2027-01-01, the maintainer (#647, a drawing of three approved), **replacing the record tabs of §1**: the strip is 28 high and
+  right under the ribbon's line, without the 6 of splitter brush between them (the merge bar keeps its own) and without an
+  inset at the left. A tab is 50 wider than its name (14 before it, the ✕ 18.5 from its right end), 240 at most; the front one
+  has a square outline over the strip's whole height, `accent` on `checked`, its name in semibold; the front tab of a tab
+  group that is not the active one the same in `line` on `window`. After each other tab stands a divider 16 high, none beside
+  the front one. Every tab has its ✕, which closes that record and leaves the active one active. Names are 12.5, their numbers
+  in Roboto Mono, on one baseline. Tabs that do not fit: the long names give way first, down to 80 a tab, then tabs drop out
+  around the front one and are reached through the ▾ list; under 110 only the front one keeps its ✕. The records have no
+  colours of their own any more.
+  A record with unsaved changes (the flag a close asks by) has a blue dot before its name, 6 wide, its middle 9 in; the name
+  then starts 17 in and the tab stays as wide. The tab's tooltip and the ▾ list have the dot too.
+  Ctrl+Tab and Ctrl+Shift+Tab go to the next and the previous record in the order of the tabs, over all tab groups, round at
+  the ends, from an outside diagram window too; not under a dialog, with a menu or a list open, in the middle of a drag, or
+  over the print preview. The view gets the keyboard; what was being typed goes to the record it was typed for.
