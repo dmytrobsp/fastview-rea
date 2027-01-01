@@ -1644,7 +1644,7 @@ impl App {
         let record = (!same).then(|| new.record(d, converted));
         let t = new.file_tree(&if same { Vec::new() } else { self.idle_charts(di) });
         self.write_record(di, target, &t, record.as_ref().map(|r| (&r.0, new.codepage)), d.new_comment(), true)?;
-        if new.has_made() || put_in || converted.is_some() {
+        if new.has_made() || put_in || converted.is_some() || new.read_enc != self.docs[di].read_enc {
             self.open_new_record(di, target, &new)?;
             // The diagrams read the record in the tab anew.
             self.setfile.sync = self.setfile.sync.take().filter(|s| s.0 != di);
@@ -2588,6 +2588,8 @@ mod history_model_tests;
 mod order_tests;
 #[cfg(test)]
 mod own_set_tests;
+#[cfg(test)]
+mod pages_tests;
 #[cfg(test)]
 mod pasted_tests;
 #[cfg(test)]

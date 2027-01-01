@@ -4,19 +4,6 @@
 /// The UTF-8 BOM.
 pub(super) const UTF8_BOM: &[u8] = b"\xEF\xBB\xBF";
 
-/// Encode text as CP1251 (every text section is written in it).
-pub(super) fn to_cp1251(text: &str) -> Vec<u8> {
-    text.chars()
-        .map(|c| {
-            if (c as u32) < 0x80 {
-                c as u8
-            } else {
-                (0x80..=0xFFu8).find(|b| cp1251_to_char(*b) == c).unwrap_or(b'?')
-            }
-        })
-        .collect()
-}
-
 /// Text encoding for the `.cfg` (the program-settings dialog lets the
 /// user pick among these).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
@@ -42,6 +29,15 @@ pub(super) fn decode_text_enc(bytes: &[u8], enc: Encoding) -> String {
         Encoding::Cp1251 => bytes.iter().map(|&b| cp1251_to_char(b)).collect(),
         Encoding::Cp866 => bytes.iter().map(|&b| cp866_to_char(b)).collect(),
         Encoding::Koi8r => bytes.iter().map(|&b| koi8r_to_char(b)).collect(),
+    }
+}
+
+/// The encoding that [`decode_text_enc`] takes `bytes` in.
+pub(super) fn read_in(bytes: &[u8], enc: Encoding) -> Encoding {
+    match enc {
+        Encoding::Auto if std::str::from_utf8(bytes).is_ok() => Encoding::Utf8,
+        Encoding::Auto => Encoding::Cp1251,
+        _ => enc,
     }
 }
 

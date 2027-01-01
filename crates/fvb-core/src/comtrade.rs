@@ -329,6 +329,9 @@ pub struct Oscillogram {
     pub text_enc: Option<Encoding>,
     /// The `.cfg` (`.cff`) began with the UTF-8 BOM: written back with it.
     pub text_bom: bool,
+    /// What the texts that are no names (the phases, the circuits, the units) are in when `text_enc` does not say: the
+    /// encoding they were read in, and go back in.
+    pub rest_enc: Encoding,
     /// Its values are worked out as the release 0.11.0 worked them out, to tell a curve which that one saved from another
     /// (only then; no record shown has it). Whatever changes the values that formulas get goes behind this switch: the
     /// network frequency for a frequency channel that reads 0, the mean under the correction and the rate it counts with
@@ -440,6 +443,7 @@ impl Oscillogram {
             extra_freq: Vec::new(),
             text_enc: self.text_enc,
             text_bom: self.text_bom,
+            rest_enc: self.rest_enc,
             as_0_11: self.as_0_11,
         }
     }
@@ -636,6 +640,8 @@ pub fn load_progress(path: impl AsRef<Path>, enc: Encoding, prog: Option<&Progre
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = cfg_bytes.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = encoding::read_in(&cfg_bytes, enc);
     }
     let dat = std::fs::read(&dat_path).map_err(|e| read_error(&dat_path, e))?;
     parse_dat(&mut rec, fmt, &dat, prog)?;

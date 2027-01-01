@@ -238,7 +238,9 @@ impl Shown {
     fn check_record(&self, d: &Doc, what: &str) {
         let (was, now) = (&self.record, &d.osc);
         assert_eq!(now.file_type(), was.file_type(), "{what}");
-        assert_eq!((&now.station, &now.device), (&was.station, &was.device), "{what}");
+        // (A field of the file has no blanks at its ends.)
+        let texts = |o: &fvb_core::Oscillogram| [&o.station, &o.device].map(|t| fvb_core::comtrade::field(t));
+        assert_eq!(texts(now), texts(was), "{what}");
         assert_eq!(now.digital.len(), was.digital.len(), "{what}");
         for (a, b) in now.digital.iter().zip(&was.digital) {
             assert!((&a.id, a.normal) == (&b.id, b.normal) && a.samples == b.samples, "{what}: {}", b.id);

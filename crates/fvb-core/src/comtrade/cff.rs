@@ -2,7 +2,7 @@
 
 use super::cfg::{format_name, parse_cfg, trim_names, DataFormat};
 use super::dat::parse_dat;
-use super::encoding::{cfg_utf8, decode_text_enc, to_cp1251, Encoding, UTF8_BOM};
+use super::encoding::{cfg_utf8, decode_text_enc, encode_text, read_in, Encoding, UTF8_BOM};
 use super::write::{needs_bom, utf8_file, write_rows, written_format};
 use super::{check_samples, ComtradeError, Oscillogram, Progress};
 
@@ -107,6 +107,8 @@ pub fn parse_cff_progress(bytes: &[u8], enc: Encoding, prog: Option<&Progress>) 
     if utf8 {
         rec.text_enc = Some(Encoding::Utf8);
         rec.text_bom = bytes.starts_with(UTF8_BOM);
+    } else {
+        rec.rest_enc = read_in(&bytes[..nul], enc);
     }
     parse_dat(&mut rec, fmt, dat, prog)?;
     check_samples(&rec, cff_temp_base)?;
@@ -135,7 +137,7 @@ impl CffRevisionError {
 /// `--- file type: CFG ---` + the cfg (CRLF lines), then the INF, HDR, SET
 /// sections that came with the record, then the data section in the record's
 /// type: `--- file type: DAT ASCII ---` and the rows, or `--- file type: DAT
-/// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in CP1251 (all UTF-8, BOM as read, for a
+/// BINARY: n ---` (`BINARY32`, `FLOAT32`) and its n bytes. Text in the encoding it was read in (all UTF-8, BOM as read, for a
 /// record read as UTF-8 whose names still are: see [`write`](fn@super::write)).
 pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> Result<Vec<u8>, CffRevisionError> {
     if osc.rev_year < 2013 {
@@ -146,18 +148,21 @@ pub fn write_cff(osc: &Oscillogram, sections: &CffSections, names: Encoding) -> 
     let kind = written_format(osc);
     let (cfg, dat) = write_rows(osc, names, kind);
     let utf8 = utf8_file(osc, names);
-    let text = |t: &str| if utf8 { t.as_bytes().to_vec() } else { to_cp1251(t) };
-    let mut out = text("--- file type: CFG ---\r\n");
+    let rest = if utf8 { Encoding::Utf8 } else { osc.rest_enc };
+    // (A comment is read in the page it looks like, and 866 has not every letter.)
+    let hdr = if rest == Encoding::Cp866 { Encoding::Cp1251 } else { rest };
+    let mut out = b"--- file type: CFG ---\r\n".to_vec();
     out.extend(cfg);
     for (section, body) in [("INF", &sections.inf), ("HDR", &sections.hdr), ("SET", &sections.set)] {
         if let Some(b) = body {
-            out.extend(text(&format!("--- file type: {section} ---\r\n{b}")));
+            out.extend(encode_text(&format!("--- file type: {section} ---\r\n{b}"), if section == "HDR" { hdr } else { rest }));
         }
     }
-    out.extend(text(&match kind {
+    let header = match kind {
         DataFormat::Ascii => "--- file type: DAT ASCII ---\r\n".to_string(),
         _ => format!("--- file type: DAT {}: {} ---\r\n", format_name(kind), dat.len()),
-    }));
+    };
+    out.extend(header.into_bytes());
     if utf8 && needs_bom(osc, &out, true) {
         out.splice(0..0, UTF8_BOM.iter().copied());
     }
