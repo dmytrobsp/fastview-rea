@@ -1864,6 +1864,11 @@ impl App {
     /// whether the record was saved. A record that will not be the one in its file ([`Doc::is_new_record`]) is proposed under a
     /// new name ([`new_stem`]), and so is one of another file type.
     pub(crate) fn ask_file(&mut self, ai: usize, how: SaveHow, cff: bool, then: AfterSave) {
+        self.ask_file_again(ai, how, cff, None, then);
+    }
+
+    /// [`App::ask_file`]; `typed`: what has been given in the dialog and was not taken, which it opens with again.
+    fn ask_file_again(&mut self, ai: usize, how: SaveHow, cff: bool, typed: Option<std::path::PathBuf>, then: AfterSave) {
         let Some(d) = self.docs.get(ai) else { return };
         let serial = d.serial;
         let [two, one] = save_filters();
@@ -1880,7 +1885,11 @@ impl App {
             stem = new_stem(d.path.as_ref().and_then(|p| p.parent()), &stem);
             name = format!("{stem}.{}", filters[0].1);
         }
-        let dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        let mut dir = d.path.as_ref().and_then(|p| p.parent()).filter(|p| !p.as_os_str().is_empty()).map(|p| lower(p.to_string_lossy().into_owned()));
+        if let Some((folder, file)) = typed.as_deref().and_then(|p| Some((p.parent()?, p.file_name()?))) {
+            (dir, name) = (Some(folder.to_string_lossy().into_owned()), file.to_string_lossy().into_owned());
+            stem = std::path::Path::new(&name).file_stem().unwrap_or_default().to_string_lossy().into_owned();
+        }
         let job = crate::sysdlg::Job::SaveTyped { filters: filters.iter().map(|(a, b)| (a.to_string(), b.to_string())).collect(), filter: 0, dir, name, title: crate::i18n::tr("dialog-save-record"), owner: crate::sysdlg::owner() };
         self.pick(job, move |app, ctx, picked| {
             let Some((path, _)) = picked else { return then(app, ctx, false) };
@@ -1905,7 +1914,7 @@ impl App {
                 let text = crate::i18n::tr_args("error-save-onto-open-file", &[("file", file.into()), ("tab", tab.into())]);
                 // Back to the dialog, for another name.
                 return app.pick(crate::sysdlg::Job::Notice { text, owner: crate::sysdlg::owner() }, move |app, ctx, _| match app.doc_by_serial(serial) {
-                    Some(ai) => app.ask_file(ai, how, cff, then),
+                    Some(ai) => app.ask_file_again(ai, how, cff, Some(asked), then),
                     None => then(app, ctx, false),
                 });
             }
@@ -1919,7 +1928,7 @@ impl App {
             let owner = crate::sysdlg::owner();
             app.pick(crate::sysdlg::Job::Task(Box::new(move || crate::sysdlg::confirm(&text, owner))), move |app, ctx, yes| {
                 match app.doc_by_serial(serial) {
-                    Some(ai) if yes.is_none() => app.ask_file(ai, how, cff, then),
+                    Some(ai) if yes.is_none() => app.ask_file_again(ai, how, cff, Some(asked), then),
                     _ => app.save_picked(ctx, serial, &path, how, then),
                 }
             });

@@ -436,6 +436,8 @@ fn a_save_as_onto_the_file_of_another_tab_is_refused() {
     message.send(None).unwrap();
     answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
     assert_eq!(saved.get(), None, "nothing is settled yet");
+    let (folder, name, _) = testing::PROPOSED.take().unwrap();
+    assert_eq!((folder.as_deref(), name.as_str()), (dir.path().to_str(), if cfg!(windows) { "REC.CFG" } else { "rec.cfg" }), "with what was typed");
     assert_eq!((bytes_of(dir.path(), "rec"), bytes_of(dir.path(), "other")), files);
     second.send(Some((dir.path().join("third.cfg"), None))).unwrap();
     answered(&mut app, "saved", |_| saved.get().is_some());
@@ -558,4 +560,24 @@ fn a_copy_done_again_after_a_save_in_another_page_has_its_name() {
     app.apply_codepage(0, Encoding::Cp866);
     app.apply_codepage(0, Encoding::Cp1251);
     assert_eq!(names_of(&app)[3], "Uжаба (2)");
+}
+
+/// «Ні» to the question about replacing opens the file dialog with what was typed.
+#[test]
+fn no_to_replacing_opens_the_dialog_with_what_was_typed() {
+    use crate::sysdlg::testing;
+    let (_guard, first) = testing::gate();
+    let dir = tempfile::tempdir().unwrap();
+    let mut app = opened(dir.path(), "BINARY", 1999);
+    let there = tempfile::tempdir().unwrap();
+    std::fs::write(there.path().join("Its.dat"), "another record's").unwrap();
+    let how = super::SaveHow { file: app.docs[0].osc.file_type(), complex: Default::default() };
+    app.ask_file(0, how, false, Box::new(|_, _, _| {}));
+    let question = testing::next();
+    testing::PROPOSED.take();
+    first.send(Some((there.path().join("Its"), None))).unwrap();
+    question.send(None).unwrap();
+    answered(&mut app, "the file dialog again", |_| testing::PROPOSED.with_borrow(Option::is_some));
+    let (folder, name, _) = testing::PROPOSED.take().unwrap();
+    assert_eq!((folder.as_deref(), name.as_str()), (there.path().to_str(), "Its"));
 }
