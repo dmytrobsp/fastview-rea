@@ -43,7 +43,8 @@ fn soft(shape: &Shape, clip: Rect, ppp: f32, out: &mut Vec<String>) {
         }
         // A line painted as a thin filled rectangle. (A white strip on the white ground is no line.) Only where a point is
         // a pixel: off Windows the pass of `crisp` snaps strokes, not 1 pt fills.
-        Shape::Rect(r) if ppp == 1.0 && r.fill.a() > 0 && r.fill != egui::Color32::WHITE => {
+        // (A line is opaque: the sheer slivers of the backdrop round a dialog as large as the window are none.)
+        Shape::Rect(r) if ppp == 1.0 && r.fill.a() == 255 && r.fill != egui::Color32::WHITE => {
             let o = r.rect;
             let thin = |v: f32| v > 0.5 && v <= crate::dpi::line(1.0) + 0.01;
             if (thin(o.width()) || thin(o.height())) && seen(o) && !whole_rect(o) {
@@ -71,90 +72,235 @@ fn soft(shape: &Shape, clip: Rect, ppp: f32, out: &mut Vec<String>) {
     }
 }
 
-/// The scenes: the plain window, «Канали», dialogs with fields, menus, the quick analysis and the other places that
-/// frame boxes of their own.
-type Scene = (&'static str, fn(&mut App));
+/// A fill within a pixel and a half of an outline on every side is that box's fill: it does not reach outside it (an
+/// outline on whole pixels over a fill between them leaves the fill's colour round it).
+fn showing_fills(shapes: &[egui::epaint::ClippedShape], ppp: f32, out: &mut Vec<String>) {
+    fn rects(shape: &Shape, clip: Rect, ppp: f32, fills: &mut Vec<(Rect, Rect)>, lines: &mut Vec<(Rect, Rect)>) {
+        match shape {
+            Shape::Vec(v) => v.iter().for_each(|s| rects(s, clip, ppp, fills, lines)),
+            Shape::Rect(r) => {
+                if r.fill.a() > 0 {
+                    fills.push((r.rect, clip));
+                }
+                if !r.stroke.is_empty() && hair(r.stroke.width, ppp) {
+                    lines.push((r.rect.expand(r.stroke.width), clip));
+                }
+            }
+            _ => {}
+        }
+    }
+    let (mut fills, mut lines) = (Vec::new(), Vec::new());
+    shapes.iter().for_each(|s| rects(&s.shape, s.clip_rect, ppp, &mut fills, &mut lines));
+    for (o, clip) in lines {
+        for &(f, c) in &fills {
+            let d = [o.min.x - f.min.x, o.min.y - f.min.y, f.max.x - o.max.x, f.max.y - o.max.y];
+            if c == clip && d.iter().all(|v| (v * ppp).abs() <= 1.5) && d.iter().any(|v| v * ppp > 0.01) {
+                out.push(format!("fill {f:?} shows outside its outline {o:?}"));
+            }
+        }
+    }
+}
 
+/// Whether `text` is drawn.
+fn drawn(w: &Win, text: &str) -> bool {
+    texts(w).any(|(t, _)| t == text)
+}
+
+/// The drawn texts and where they stand.
+fn texts(w: &Win) -> impl Iterator<Item = (&str, &egui::epaint::TextShape)> {
+    w.shapes.iter().filter_map(|c| if let Shape::Text(t) = &c.shape { Some((t.galley.text(), t)) } else { None })
+}
+
+/// A scene: its name, what sets it up, the drawn text to click after that (if any) and how to tell that what it is named
+/// for is open.
+struct Scene {
+    name: &'static str,
+    setup: fn(&mut App),
+    click: Option<&'static str>,
+    open: fn(&Win) -> bool,
+}
+
+macro_rules! scene {
+    ($name:expr, $setup:expr, $open:expr) => {
+        Scene { name: $name, setup: $setup, click: None, open: $open }
+    };
+    ($name:expr, $setup:expr, click $click:expr, $open:expr) => {
+        Scene { name: $name, setup: $setup, click: Some($click), open: $open }
+    };
+}
+
+/// The plain window, «Канали», dialogs with fields, menus, the quick analysis and the other places that frame boxes of
+/// their own.
 const SCENES: &[Scene] = &[
-    ("plain window", |_| {}),
-    ("«Канали»", |a| a.dispatch(C::ChannelsDialog)),
-    ("settings", |a| a.dispatch(C::Settings)),
-    ("page setup", |a| a.dispatch(C::PageSetup)),
-    ("file parameters", |a| a.dispatch(C::FileParams)),
-    ("coefficients", |a| a.dispatch(C::Coefficients)),
-    ("about", |a| a.slots.show_about = true),
-    ("file explorer", |a| a.dispatch(C::ToggleExplorer)),
-    ("channel menu", |a| {
-        let doc = a.active_doc().map_or(0, |d| d.serial);
-        a.lane_menu_serial += 1;
-        a.lane_menu = Some(lanes::LaneMenu { serial: a.lane_menu_serial, doc, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
-    }),
-    ("quick analysis", |a| {
-        a.append_computed(&[("Uab".into(), "Ua-Ub".into())]);
-        a.dispatch(C::QuickAnalysis);
-    }),
-    ("quick analysis, symmetric", |a| {
-        a.dispatch(C::QuickAnalysis);
-        a.analysis_tab = AnalysisTab::Symmetric;
-        a.quick_show_page();
-    }),
-    ("add formula", |a| {
-        a.dispatch(C::QuickAnalysis);
-        a.open_formula_dlg();
-    }),
-    ("print preview", |a| a.dispatch(C::PrintPreview)),
-    ("windows dialog", |a| a.open_windows_dialog()),
-    ("pair dialog", |a| a.diag_cmd(PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs)),
-    ("message box", |a| a.dlg.push_alert("message")),
-    ("colour dialog", |a| a.slots.color_dialog = Some(egui::Color32::RED)),
-    ("limits dialog", |a| a.dlg.limits = a.active_doc().and_then(crate::limits_dlg::LimitsDlg::of)),
-    ("markers, visors and status fields", |a| {
-        for k in 0..3 {
-            a.dispatch(C::ToggleVizir(k));
-        }
-        if let Some(d) = a.active_doc_mut() {
-            (d.chans[0].remove_dc, d.chans[0].invert) = (true, true);
-        }
-    }),
-    ("auto-hidden diagrams", |a| {
-        a.dock.docks.leave(PaneId::VECTOR, |_| true);
-        let d = &mut a.dock.docks[PaneId::VECTOR];
-        d.pin();
-        (d.out, d.slide) = (true, 1.0);
-    }),
-    ("floating diagrams", |a| {
-        a.dock.docks.leave(PaneId::VECTOR, |_| true);
-        a.dock.docks[PaneId::VECTOR].double_click(egui::pos2(60.0, 220.0));
-    }),
-    ("two records", |a| {
-        let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
-        a.add_doc(app::Doc::new(osc, "second".into()));
-    }),
-    ("circle diagram with characteristics", |a| {
-        a.dispatch(C::ActivatePane(PaneId::CIRCLE));
-        a.plane_mut(PaneId::CIRCLE).block_idx = 1;
-        a.ensure_block_state(PaneId::CIRCLE);
-        a.dock.docks[PaneId::CIRCLE].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true };
-        a.dock.docks[PaneId::CIRCLE].extent = Some(600.0);
-    }),
-    ("vector diagram with values", |a| {
-        a.track_settings();
-        a.insts[PaneId::VECTOR].opts.vec_show_values = true;
-    }),
-    ("circle diagram", |a| a.dispatch(C::ActivatePane(PaneId::CIRCLE))),
-    ("differential diagram", |a| a.dispatch(C::ActivatePane(PaneId::DIFFERENTIAL))),
-    ("frequency diagram", |a| a.dispatch(C::ActivatePane(PaneId::FREQUENCY))),
+    scene!("plain window", |_| {}, |w| drawn(w, "demo_fault")),
+    scene!("«Канали»", |a| a.dispatch(C::ChannelsDialog), |w| drawn(w, "Відображення каналів")),
+    scene!("settings", |a| a.dispatch(C::Settings), |w| drawn(w, "Відображати в UTC")),
+    // (On Windows the page setup is the system's own.)
+    #[cfg(not(windows))]
+    scene!("page setup", |a| a.dispatch(C::PageSetup), |w| drawn(w, "Поля (мм)")),
+    scene!("file parameters", |a| a.dispatch(C::FileParams), |w| drawn(w, "01/01/2024, 00:00:00.000000")),
+    scene!("coefficients", |a| a.dispatch(C::Coefficients), |w| drawn(w, "Коефіцієнти трансформації")),
+    scene!("about", |a| a.slots.show_about = true, |w| drawn(w, "Перегляд і аналіз осцилограм COMTRADE")),
+    scene!("file explorer", |a| a.dispatch(C::ToggleExplorer), |w| drawn(w, "Пошук файлів")),
+    scene!("calendar", |a| a.dispatch(C::ToggleExplorer), click "1 січня 1970 р.", |w| drawn(w, "Січень 1970")),
+    scene!(
+        "channel menu",
+        |a| {
+            let doc = a.active_doc().map_or(0, |d| d.serial);
+            a.lane_menu_serial += 1;
+            a.lane_menu = Some(lanes::LaneMenu { serial: a.lane_menu_serial, doc, pos: Pos2::new(120.0, 230.0), kind: lanes::LaneMenuKind::Channels });
+        },
+        |w| drawn(w, "Видалити постійну складову")
+    ),
+    scene!("application menu", |_| {}, click "Файл", |w| drawn(w, "Налаштування")),
+    scene!(
+        "quick analysis",
+        |a| {
+            a.append_computed(&[("Uab".into(), "Ua-Ub".into())]);
+            a.dispatch(C::QuickAnalysis);
+        },
+        |w| drawn(w, "Ua-Ub")
+    ),
+    scene!(
+        "quick analysis, symmetric",
+        |a| {
+            a.dispatch(C::QuickAnalysis);
+            a.analysis_tab = AnalysisTab::Symmetric;
+            a.quick_show_page();
+        },
+        |w| drawn(w, "* - лише в мережах з ізольованою нейтраллю")
+    ),
+    scene!(
+        "add formula",
+        |a| {
+            a.dispatch(C::QuickAnalysis);
+            a.open_formula_dlg();
+        },
+        |w| drawn(w, "Cos кута між Uф та Iф")
+    ),
+    scene!("print preview", |a| a.dispatch(C::PrintPreview), |w| drawn(w, "Наступна")),
+    scene!("windows dialog", |a| a.open_windows_dialog(), |w| drawn(w, "Вибрати вікно:")),
+    scene!("pair dialog", |a| a.diag_cmd(PaneId::DIFFERENTIAL, diagram::DiagCmd::CreatePairs), |w| drawn(w, "Гальмівний струм")),
+    scene!("message box", |a| a.dlg.push_alert("message"), |w| drawn(w, "message")),
+    scene!("colour dialog", |a| a.slots.color_dialog = Some(egui::Color32::RED), |w| drawn(w, "Поточний")),
+    scene!(
+        "limits dialog",
+        |a| {
+            if let Some(d) = a.active_doc_mut() {
+                d.selection = (0..6).map(app::ChanKey::Analog).collect();
+            }
+            a.dlg.limits = a.active_doc().and_then(crate::limits_dlg::LimitsDlg::of);
+        },
+        |w| drawn(w, "Границі відображення")
+    ),
+    scene!(
+        "markers, visors and status fields",
+        |a| {
+            for k in 0..3 {
+                a.dispatch(C::ToggleVizir(k));
+            }
+            if let Some(d) = a.active_doc_mut() {
+                (d.chans[0].remove_dc, d.chans[0].invert) = (true, true);
+            }
+        },
+        // (The header's marker beside the ribbon's button of the same name.)
+        |w| texts(w).filter(|(t, _)| *t == "-DC").count() >= 2
+    ),
+    scene!(
+        "an auto-hidden diagram slid out",
+        |a| {
+            a.dock.docks.leave(PaneId::VECTOR, |_| true);
+            let d = &mut a.dock.docks[PaneId::VECTOR];
+            d.pin();
+            (d.out, d.slide) = (true, 1.0);
+        },
+        |w| texts(w).any(|(t, s)| t == "Векторна діаграма" && s.angle != 0.0)
+    ),
+    scene!(
+        "a strip of several panes",
+        // Too many for their names' lengths: they share the edge, in lengths between whole pixels.
+        |a| {
+            for _ in 0..5 {
+                a.dispatch(C::AddCopy(app::Pane::Vector));
+            }
+            a.dock.docks[PaneId::VECTOR].pin();
+        },
+        |w| texts(w).filter(|(_, s)| s.angle != 0.0).count() >= 6
+    ),
+    scene!(
+        "docking markers",
+        |a| {
+            a.dock.docks[PaneId::FREQUENCY].double_click(egui::pos2(80.0, 300.0));
+            a.dock.drag = Some((PaneId::FREQUENCY, Vec2::new(40.0, 10.0)));
+            a.dock.drag_hold = true;
+        },
+        |w| w.shapes.iter().filter(|c| matches!(&c.shape, Shape::Path(p) if p.points.len() == 3 && p.fill == crate::theme::ACCENT)).count() >= 4
+    ),
+    scene!(
+        "floating diagrams",
+        |a| {
+            a.dock.docks.leave(PaneId::VECTOR, |_| true);
+            a.dock.docks[PaneId::VECTOR].double_click(egui::pos2(60.0, 220.0));
+        },
+        |w| w.app.dock.docks[PaneId::VECTOR].place != crate::docking::Place::Docked && w.app.dock.docks[PaneId::VECTOR].float_rect.is_some()
+    ),
+    scene!(
+        "two records",
+        |a| {
+            let osc = fvb_core::comtrade::parse(app::DEMO_CFG, app::DEMO_DAT).unwrap();
+            a.add_doc(app::Doc::new(osc, "second".into()));
+        },
+        |w| drawn(w, "second")
+    ),
+    scene!(
+        "circle diagram with characteristics",
+        |a| {
+            a.dispatch(C::ActivatePane(PaneId::CIRCLE));
+            a.diag.chars_shown = true;
+            a.plane_mut(PaneId::CIRCLE).block_idx = 1;
+            a.ensure_block_state(PaneId::CIRCLE);
+            a.dock.docks[PaneId::CIRCLE].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true };
+            a.dock.docks[PaneId::CIRCLE].extent = Some(600.0);
+        },
+        |w| drawn(w, "Характеристики")
+    ),
+    scene!(
+        "vector diagram with values",
+        |a| {
+            a.track_settings();
+            a.insts[PaneId::VECTOR].opts.vec_show_values = true;
+            if let Some(d) = a.active_doc_mut() {
+                d.chans.iter_mut().for_each(|c| c.on_vector = true);
+                (d.main_cursor, d.v_shown, d.v1_placed) = (100, [true, false, false], true);
+            }
+            // Room for the table beside the circle at every scale.
+            a.dock.docks[PaneId::VECTOR].spot = docking::Spot::Edge { edge: docking::Edge::Left, outer: true };
+            a.dock.docks[PaneId::VECTOR].extent = Some(700.0);
+        },
+        |w| drawn(w, "Струми") || drawn(w, "Напруги")
+    ),
+    scene!("circle diagram", |a| a.dispatch(C::ActivatePane(PaneId::CIRCLE)), |w| drawn(w, "R, Ом")),
+    scene!("differential diagram", |a| a.dispatch(C::ActivatePane(PaneId::DIFFERENTIAL)), |w| drawn(w, "Iдиф, ном")),
+    scene!("frequency diagram", |a| a.dispatch(C::ActivatePane(PaneId::FREQUENCY)), |w| drawn(w, "Гармоніки") || drawn(w, "H")),
 ];
 
-/// The window tests' size, after `setup`, some frames on; with the pointer over `hover` and after a click at `click`.
-fn window(ppp: f32, setup: fn(&mut App), click: Option<Pos2>) -> Win {
+/// The scenes whose panels need more room at 150 %.
+const ROOMY: [&str; 2] = ["circle diagram with characteristics", "vector diagram with values"];
+
+/// The window tests' size, after the scene's setup and click, some frames on.
+fn window(ppp: f32, scene: &Scene) -> Win {
     let mut app = demo(&[]);
     app.dock.docks = docking::Docks::one_group();
-    setup(&mut app);
+    (scene.setup)(&mut app);
     let mut w = Win::over(app);
+    // A panel with a table or its characteristics needs a window as much larger as the chrome is.
+    if ROOMY.contains(&scene.name) {
+        w.size *= crate::dpi::k();
+    }
     w.ctx.set_pixels_per_point(ppp);
     w.idle(4);
-    if let Some(at) = click {
+    if let Some(label) = scene.click {
+        let at = texts(&w).find(|(t, _)| *t == label).map(|(_, s)| s.visual_bounding_rect().center()).unwrap_or_else(|| panic!("{}: no «{label}» to click", scene.name));
         w.arrive_and_click(at, egui::PointerButton::Primary, egui::Modifiers::NONE);
         w.idle(3);
     }
@@ -163,22 +309,29 @@ fn window(ppp: f32, setup: fn(&mut App), click: Option<Pos2>) -> Win {
 
 fn check(name: &str, ppp: f32, w: &Win, failures: &mut Vec<String>) {
     let mut out = Vec::new();
-    for s in &w.shapes {
+    // (A blinking text caret is no line of the chrome.)
+    let caret = egui::epaint::ColorMode::Solid(w.ctx.style().visuals.text_cursor.stroke.color);
+    for s in w.shapes.iter().filter(|s| !matches!(&s.shape, Shape::LineSegment { stroke, .. } if stroke.color == caret)) {
         soft(&s.shape, s.clip_rect, ppp, &mut out);
     }
+    showing_fills(&w.shapes, ppp, &mut out);
     if !out.is_empty() {
-        failures.push(format!("{name}: {} soft lines, e.g. {}", out.len(), out.iter().take(6).cloned().collect::<Vec<_>>().join("; ")));
+        failures.push(format!("{name}: {} faults, e.g. {}", out.len(), out.iter().take(4).cloned().collect::<Vec<_>>().join("; ")));
     }
 }
 
-/// Every scene, and the application menu opened by its button, on a screen of `ppp` device pixels a point at the
-/// chrome's `dpi`.
+/// Every scene on a screen of `ppp` device pixels a point at the chrome's `dpi`: what it is named for is open, and its
+/// lines are whole.
 fn all_scenes(dpi: u32, ppp: f32, failures: &mut Vec<String>) {
     crate::dpi::set(dpi);
-    for &(name, setup) in SCENES {
-        check(&format!("{dpi} dpi, ppp {ppp}, {name}"), ppp, &window(ppp, setup, None), failures);
+    for scene in SCENES {
+        let name = format!("{dpi} dpi, ppp {ppp}, {}", scene.name);
+        let w = window(ppp, scene);
+        if !(scene.open)(&w) {
+            failures.push(format!("{name}: not open"));
+        }
+        check(&name, ppp, &w, failures);
     }
-    check(&format!("{dpi} dpi, ppp {ppp}, application menu"), ppp, &window(ppp, |_| {}, Some(Pos2::new(48.0, 12.0))), failures);
     crate::dpi::set(96);
 }
 
@@ -211,7 +364,7 @@ fn the_vector_diagrams_axes_are_on_whole_pixels() {
     let _lang = i18n::isolate();
     for dpi in [96, 120, 144] {
         crate::dpi::set(dpi);
-        let w = window(1.0, |_| {}, None);
+        let w = window(1.0, &SCENES[0]);
         let pane = w.app.geo.pane_canvas.iter().find(|(p, _)| *p == PaneId::VECTOR).expect("the vector diagram").1;
         // (The dashed spokes are short segments of the same grey, at 30° and 60°.)
         let axes: Vec<([Pos2; 2], f32)> = w
