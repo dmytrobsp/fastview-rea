@@ -95,6 +95,71 @@ fn ascii_stamps_past_their_10_characters_raise_timemult() {
     assert_eq!(back.time, rec.time);
 }
 
+/// The times read from a record of 1991 without a whole rate whose data file has these stamps, ASCII as they are or the low
+/// 32 bits in BINARY (`us` are the µs).
+fn read_stamps(format: &str, us: &[i64]) -> Vec<f64> {
+    let dat: Vec<u8> = if format == "ASCII" {
+        us.iter().enumerate().flat_map(|(k, t)| format!("{},{t},1,0\r\n", k + 1).into_bytes()).collect()
+    } else {
+        us.iter().enumerate().flat_map(|(k, &t)| [&(k as i32 + 1).to_le_bytes()[..], &(t as i32).to_le_bytes(), &1i16.to_le_bytes(), &0u16.to_le_bytes()].concat()).collect()
+    };
+    record(1991, format, &format!("0\r\n0,{}\r\n", us.len()), "", &dat).time
+}
+
+fn seconds(us: &[i64]) -> Vec<f64> {
+    us.iter().map(|&t| t as f64 / 1e6).collect()
+}
+
+#[test]
+fn a_run_over_before_wider_steps_is_one() {
+    // 1 ms steps to 2000.007 s, then from 2200 s every 10 s: past the signed 32 bits.
+    let us: Vec<i64> = (0..8).map(|k| 2_000_000_000 + k * 1000).chain((0..8).map(|k| 2_200_000_000 + k * 10_000_000)).collect();
+    assert_eq!(read_stamps("BINARY", &us), seconds(&us));
+}
+
+#[test]
+fn one_row_an_event_rises() {
+    let mut random = Random(0x0BAD_5EED_0BAD_5EED);
+    for case in 0..3000 {
+        // Rows 1 to 600 s apart, up to three hours and more of them; the first three within the 35 minutes.
+        let mut t = 0;
+        let us: Vec<i64> = (0..5 + random.below(60)).map(|_| { let x = t; t += 1_000_000 + random.below(599_000_000) as i64; x }).collect();
+        let (format, counted): (&str, Vec<i64>) = match case % 3 {
+            0 => ("BINARY", us.clone()),
+            1 => ("ASCII", us.iter().map(|&t| i64::from(t as i32)).collect()),
+            _ => ("ASCII", us.iter().map(|&t| i64::from(t as u32)).collect()),
+        };
+        assert_eq!(read_stamps(format, &counted), seconds(&us), "case {case} {format}: {counted:?}");
+    }
+}
+
+#[test]
+fn full_numbers_that_fall_back_are_no_run_over() {
+    let s = 1_000_000;
+    // A count begun anew past 8000 s, and a clock of the day over midnight.
+    for us in [vec![7997 * s, 7998 * s, 7999 * s, 8000 * s, 0, s, 2 * s, 3 * s], vec![86_397 * s, 86_398 * s, 86_399 * s, 0, s, 2 * s, 3 * s], vec![5000 * s, 5001 * s, 5002 * s, 5003 * s, 0]] {
+        assert_eq!(read_stamps("ASCII", &us), seconds(&us), "{us:?}");
+    }
+}
+
+#[test]
+fn stamps_are_counted_on_at_1991_only() {
+    // From 1999 a stamp that falls back is as it says.
+    let rec = record(1999, "ASCII", "0\r\n0,4\r\n", "1", &rows(&["3000000000", "0", "1000", "2000"]));
+    assert_eq!(rec.time, [3000.0, 0.0, 0.001, 0.002]);
+}
+
+#[test]
+fn a_binary_1991_record_with_a_whole_rate_is_offered_however_long() {
+    // Forty minutes at 50 samples a second.
+    let n = 50 * 2400 + 1;
+    let dat: String = (0..n).map(|k| format!("{},{k},1,0\r\n", k + 1)).collect();
+    let mut rec = record(1991, "ASCII", &format!("1\r\n50,{n}\r\n"), "", dat.as_bytes());
+    rec.format = "BINARY".into();
+    rec.time = comtrade::rate_times(&rec.rate_segs, n);
+    assert!(rec.time[n - 1] > 2147.5 && rec.times_kept());
+}
+
 /// `rec`'s data file with the stamps of these rows replaced, read again.
 fn damaged(rec: &Oscillogram, rows: &[(usize, String)]) -> Vec<f64> {
     let (cfg, dat) = write(rec, Encoding::Cp1251);

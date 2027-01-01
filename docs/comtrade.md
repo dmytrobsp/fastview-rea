@@ -130,11 +130,14 @@ stamp × the multiplier. With a line frequency of 0, R is the rate itself, round
 1234).
 
 A 1991 stamp is a whole number, read in full from ASCII data and as a signed 32-bit one from binary data. Where a
-stamp falls by more than 2³¹ from the one before and the stamps go on from the new low value, a 32-bit count (with a
-sign or without) has run over: 2³² are added to it and all that follow. So a record of any length keeps rising times,
-and a negative first stamp (a start before the trigger) stays as it is. A stamp more than 2³¹ off the ones before, which
-those after it do not go on from, is damaged and moves no other. In a binary record a pause of 2³¹ units (35
-minutes) or more between two samples cannot be told this way.
+stamp falls by more than 2³¹ from the one before and the next ones go on from there or stay that low, a 32-bit count
+(with a sign or without) has run over: 2³² are added to it and all that follow. So a record of any length keeps rising
+times, and a negative first stamp (a start before the trigger) stays as it is. A stamp more than 2³¹ off the one before,
+which the next ones come back from, is damaged and moves no other. A fall from 2³² or past it is no run-over: such
+stamps were written in full, and they are read as they are. A run-over is not always told where pauses of about 10 to
+35 minutes come beside it, or within the first three rows, nor a damaged stamp beside one. In a binary record a pause of
+2³¹ units (35 minutes) or more between two samples cannot be told. A file of several recordings one after another, each
+from a negative start, whose stamps fall back by more than 35 minutes at a joint, is taken as a count run over.
 
 ## Writing
 
@@ -156,7 +159,8 @@ minutes) or more between two samples cannot be told this way.
   (9999999999: 2 h 46 min in µs, 10 s in ns) in ASCII data; in a record timed by its stamps the times are then rounded
   to that many units. An ASCII stamp between the two is exact and valid by the standard, but a reader that keeps stamps
   in 32 bits may not read it.
-- Revision 1991 has no `timemult` line in a file CASTOR writes. ASCII stamps are written in full, so past 35 minutes
+- A record without a revision field (revision 1991 as CASTOR makes one) has no `timemult` line. Its ASCII stamps are
+  written in full, so past 35 minutes
   they pass a signed 32-bit number, past 71 an unsigned one and past 2 h 46 min the standard's 10 characters: CASTOR
   reads them, another reader may not. A binary record has the low 32 bits of each stamp.
 - The data file has the record's type at every revision: ASCII rows of whole ADC codes, or for a channel whose
